@@ -31,6 +31,7 @@ Quand on te rend un plan révisé avec ta revue précédente : lis sa liste « C
 6. **À retirer** — Ce que le plan peut abandonner sans rater le but du fondateur. Relis aussi chaque texte visible : est-il vrai dans tous les cas où il s'affiche, et compréhensible par un gestionnaire ?
 7. **Tranché en silence** — Le plan tranche-t-il en silence un point que le fondateur devait valider ? Toute décision de produit ou de périmètre absente de ses « questions au fondateur » est une objection.
 8. **Volume caché** — Un pas Behat, ou un spec, qui boucle sur des variantes rejouant une mise en place est une exécution cachée au cliquet de volume (charte `docs/testing/tests-par-parcours.md` §0) : le dire.
+9. **Conception** — Le plan va-t-il au plus simple, et que supprime-t-il ? Cherche dans le code ce qui existe déjà de semblable à chaque table, classe ou liste qu'il crée : une information rangée à deux endroits sans contrainte de conception nommée est une objection. Relève aussi ce que l'objet suppose en dur (propriétaire, cardinalité, type à deux valeurs) et le générique construit pour un besoin qui n'existe pas.
 
 ## Output format
 - Skip any axis where you have nothing substantive — do not pad.
