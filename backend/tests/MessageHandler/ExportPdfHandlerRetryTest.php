@@ -11,6 +11,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Message\ExportPdfMessage;
 use App\MessageHandler\ExportPdfHandler;
+use App\Service\OutputCreditLedger;
 use App\Service\PdfGenerator;
 use App\Service\TenantConnectionContext;
 use App\Tests\ChoosesPlanVersionTrait;
@@ -61,7 +62,7 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
         [$clubId, $scheduleId] = $this->seedSchedule();
         $logger = new RecordingLogger;
         $calls = 0;
-        $generator = $this->generatorAnswering([$this->transientFailure(), ['pdf' => '/exports/retry.pdf']], $calls);
+        $generator = $this->generatorAnswering([$this->transientFailure(), ['pending' => 'retry-tmp.pdf', 'filename' => 'retry.pdf', 'url' => '/exports/retry.pdf']], $calls);
 
         $this->handler($generator, $logger)(new ExportPdfMessage(scheduleId: $scheduleId, clubId: $clubId));
 
@@ -87,7 +88,7 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
         [$clubId, $scheduleId] = $this->seedSchedule();
         $logger = new RecordingLogger;
         $calls = 0;
-        $generator = $this->generatorAnswering([$this->transientFailure(), $this->transientFailure(), ['pdf' => '/exports/never.pdf']], $calls);
+        $generator = $this->generatorAnswering([$this->transientFailure(), $this->transientFailure(), ['pending' => 'never-tmp.pdf', 'filename' => 'never.pdf', 'url' => '/exports/never.pdf']], $calls);
 
         $this->handler($generator, $logger)(new ExportPdfMessage(scheduleId: $scheduleId, clubId: $clubId));
 
@@ -111,7 +112,7 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
         [$clubId, $scheduleId] = $this->seedSchedule();
         $logger = new RecordingLogger;
         $calls = 0;
-        $generator = $this->generatorAnswering([['pdf' => '/exports/first.pdf']], $calls);
+        $generator = $this->generatorAnswering([['pending' => 'first-tmp.pdf', 'filename' => 'first.pdf', 'url' => '/exports/first.pdf']], $calls);
 
         $this->handler($generator, $logger)(new ExportPdfMessage(scheduleId: $scheduleId, clubId: $clubId));
 
@@ -130,7 +131,7 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
         [$clubId, $scheduleId] = $this->seedSchedule();
         $logger = new RecordingLogger;
         $calls = 0;
-        $generator = $this->generatorAnswering([new RuntimeException('Worker generation failed.'), ['pdf' => '/exports/never.pdf']], $calls);
+        $generator = $this->generatorAnswering([new RuntimeException('Worker generation failed.'), ['pending' => 'never-tmp.pdf', 'filename' => 'never.pdf', 'url' => '/exports/never.pdf']], $calls);
 
         $this->handler($generator, $logger)(new ExportPdfMessage(scheduleId: $scheduleId, clubId: $clubId));
 
@@ -143,7 +144,7 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
 
     private function transientFailure(): RuntimeException
     {
-        // Ce que `PdfGenerator::generate` lève quand le client HTTP abandonne (délai d'inactivité).
+        // Ce que `PdfGenerator::renderPending` lève quand le client HTTP abandonne (délai d'inactivité).
         return new RuntimeException(self::TIMEOUT_MESSAGE, 0, new TransportException('Idle timeout reached for "http://pdf-worker:3000/generate".'));
     }
 
@@ -151,12 +152,12 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
      * Générateur double qui rejoue `$answers` dans l'ordre : une exception est levée, un tableau
      * est rendu. `$calls` compte les appels.
      *
-     * @param list<Throwable|array{pdf: string}> $answers
+     * @param list<Throwable|array{pending: string, filename: string, url: string}> $answers
      */
     private function generatorAnswering(array $answers, int &$calls): PdfGenerator
     {
         $generator = $this->createMock(PdfGenerator::class);
-        $generator->method('generate')->willReturnCallback(static function () use (&$answers, &$calls): array {
+        $generator->method('renderPending')->willReturnCallback(static function () use (&$answers, &$calls): array {
             ++$calls;
             $answer = array_shift($answers);
             if ($answer instanceof Throwable) {
@@ -190,6 +191,7 @@ final class ExportPdfHandlerRetryTest extends KernelTestCase
             $generator,
             $hub,
             $container->get(TenantConnectionContext::class),
+            $container->get(OutputCreditLedger::class),
             $logger,
         );
     }
