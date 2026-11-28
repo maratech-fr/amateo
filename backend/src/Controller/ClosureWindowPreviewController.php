@@ -30,7 +30,7 @@ use Throwable;
  * LECTURE PURE (aucun persist, aucun flush), management (patron {@see RedatePreviewController}).
  *
  * Rend `effects` (liste FR chronologique — convert, copie validée/vide, pause de vacances, glissement/
- * disparition — dates en clair, aucun identifiant interne), `summary`, `futurePlansWarning` et un
+ * disparition — dates en clair, aucun identifiant interne), `summary` et un
  * `token` d'état que le PUT confirmera (recalcul sous verrous ; différent → 409). Le calcul vit dans
  * le foyer UNIQUE {@see ClosureWindowPlanner}, partagé avec l'apply — l'aperçu == l'appliqué.
  *
@@ -83,7 +83,6 @@ final class ClosureWindowPreviewController extends AbstractController
         return $this->json([
             'token' => $plan->token,
             'summary' => $plan->summary,
-            'futurePlansWarning' => $plan->futurePlansWarning,
             'effects' => $plan->effects,
             'pinRemoval' => $this->pinRemovalOf($context, $plan),
         ]);

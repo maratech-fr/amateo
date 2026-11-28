@@ -440,13 +440,12 @@ export interface ClosureWindowEffect {
 /**
  * L'aperçu SERVI par `POST /schedule_plans/{id}/window-preview` (lecture pure). `summary` = la phrase
  * de synthèse annoncée dans la région live ; `effects` = les lignes (ordre chronologique serveur, non
- * re-trié côté front) ; `futurePlansWarning` = des plannings de période FUTURS seraient balayés ;
+ * re-trié côté front) ;
  * `token` = l'état que l'apply renverra (recalculé sous verrous côté serveur → 409 s'il a péri).
  */
 export interface ClosureWindowPreview {
   token: string;
   summary: string;
-  futurePlansWarning: boolean;
   effects: ClosureWindowEffect[];
   /** Fermetures de gymnase (C3bis) — ce que confirmer retirerait des plans qui gouvernent les jours nouveaux. */
   pinRemoval?: PinRemoval | null;

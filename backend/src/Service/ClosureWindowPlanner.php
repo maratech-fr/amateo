@@ -79,7 +79,6 @@ final class ClosureWindowPlanner
         }
 
         $pointed = null !== $this->schedulePlanProvisioner->chosenScheduleIdOfPlan($plan->getId());
-        $today = $this->clock->now()->format('Y-m-d');
 
         /** @var list<array{kind: string, startDate: string, endDate: string, label: string}> $effects */
         $effects = [];
@@ -139,22 +138,12 @@ final class ClosureWindowPlanner
 
         usort($effects, static fn (array $a, array $b): int => $a['startDate'] <=> $b['startDate']);
 
-        $futurePlansWarning = false;
-        foreach ($copySegments as $segment) {
-            if ($segment['startDate'] > $today) {
-                $futurePlansWarning = true;
-
-                break;
-            }
-        }
-
         $summary = $this->summary($simpleRedate, \count($copySegments), [] !== $holidayWindows);
         $token = $this->token($plan->getId(), $oldStart, $oldEnd, $newStartIso, $newEndIso, $segments, $clubId, $seasonId);
 
         return new ClosureWindowPlan(
             effects: $effects,
             summary: $summary,
-            futurePlansWarning: $futurePlansWarning,
             token: $token,
             simpleRedate: $simpleRedate,
             convertSegment: $convertSegment,

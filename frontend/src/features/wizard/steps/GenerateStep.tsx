@@ -108,8 +108,8 @@ export function GenerateStep() {
   // « voir » (A le rend inutile — bug fondateur 2026-08-19).
   const inFlightOverlay = periodMode ? (schedules.find((s) => s.schedulePlanId === periodPlanId && IN_FLIGHT.includes(s.status)) ?? null) : null;
 
-  // §2bis warning: the FIRST overlay freezes the socle (editing the baseline
-  // afterwards destroys the overlays after an explicit confirm). Gated on the
+  // §2bis notice: the FIRST overlay starts from a copy of the socle (editing the
+  // baseline afterwards changes none of its rules, grid or sessions). Gated on the
   // loaded list — an empty in-flight default would flash it for a non-first overlay.
   const isFirstOverlay = periodMode && !schedulesLoading && !schedules.some((s) => !isSeasonPlanType(s.planType));
 

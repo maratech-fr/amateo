@@ -11,8 +11,6 @@ namespace App\Service;
  * - `effects` : la liste SERVIE au front (aperçu), ORDRE CHRONOLOGIQUE, chaque ligne {kind,
  *   startDate, endDate, label} — `label` en français, dates en clair, aucun identifiant interne.
  * - `summary` : phrase FR courte résumant le geste.
- * - `futurePlansWarning` : des segments à startDate > aujourd'hui naîtraient, que valider/rouvrir
- *   le socle balaierait (inv. 14).
  * - `token` : sha256 canonique de l'état lu ; le PUT le renvoie, un recalcul différent = 409.
  * - Les données d'APPLICATION (consommées par {@see ClosureWindowApplier}, jamais servies) :
  *   `simpleRedate` (une seule fenêtre résultante → le plan « d'un bloc » se contente de rétrécir/
@@ -30,7 +28,6 @@ final readonly class ClosureWindowPlan
     public function __construct(
         public array $effects,
         public string $summary,
-        public bool $futurePlansWarning,
         public string $token,
         public bool $simpleRedate,
         public ?array $convertSegment,

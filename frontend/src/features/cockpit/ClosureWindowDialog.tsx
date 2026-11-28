@@ -65,7 +65,7 @@ export function ClosureWindowDialog({ plan, onClose, onApplied, onOpenConflict, 
   const [endDate, setEndDate] = useState(plan.endDate);
 
   // L'aperçu VALIDE chargé (pour les dates courantes) ; null = pas d'aperçu → « Confirmer » verrouillé.
-  const [loaded, setLoaded] = useState<{ token: string; summary: string; futurePlansWarning: boolean; effects: ClosureWindowEffect[]; pinRemoval?: PinRemoval | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ token: string; summary: string; effects: ClosureWindowEffect[]; pinRemoval?: PinRemoval | null } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [staleWarning, setStaleWarning] = useState<string | null>(null);
   const [windowConflict, setWindowConflict] = useState<{ message: string; entryId: string } | null>(null);
@@ -251,7 +251,6 @@ export function ClosureWindowDialog({ plan, onClose, onApplied, onOpenConflict, 
                 );
               })}
             </ul>
-            {loaded.futurePlansWarning ? <NoticeBanner tone="muted" message={COCKPIT_TEXTS.futurePlansWarning} /> : null}
             {/* Fermetures (C3bis) — ce que « Confirmer » retirera, annoncé avant (mêmes textes que la création). */}
             <PinRemovalNotice pinRemoval={loaded.pinRemoval} />
           </section>

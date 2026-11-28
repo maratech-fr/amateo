@@ -627,16 +627,15 @@ function changesToConfirmFeedback(queryClient: QueryClient, error: unknown): voi
   void errorMessage(error).then((message) => toast.error(message));
 }
 
-/** Lock a COMPLETED schedule → VALIDATED (read-only), on the token of the announced list when it deletes. */
+/** Lock a COMPLETED schedule → VALIDATED (read-only). No token, no period plan deleted (ADR-0008). */
 export function useValidateSchedule() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, confirmChanges }: { id: string; confirmChanges?: string }) => planningApi.validateSchedule(id, { confirmChanges }),
+    mutationFn: ({ id }: { id: string }) => planningApi.validateSchedule(id),
     onError: (error) => changesToConfirmFeedback(queryClient, error),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
-      // Valider peut SUPPRIMER les plans secondaires (froid changé, lot 5) — sans ça le
-      // cockpit continue d'afficher des périodes dont l'overlay n'existe plus.
+      // Le cockpit relit le calendrier : l'état des périodes suit la version en vigueur.
       void queryClient.invalidateQueries({ queryKey: ["calendar-entries"] });
       // Le radar dérive désormais du POINTEUR, que ce geste déplace : ses conflits ET
       // son `seasonPlanChosen` changent. L'ancienne baseline était auto-posée et
@@ -675,7 +674,7 @@ export function useApplyPendingChanges() {
     mutationFn: ({ planId, confirmChanges }: { planId: string; confirmChanges: string }) => planningApi.applyPendingChanges(planId, confirmChanges),
     onError: (error) => changesToConfirmFeedback(queryClient, error),
     onSuccess: () => {
-      // Le coach des séances en vigueur change, des plannings de période peuvent disparaître : le planning, le
+      // Le coach des séances en vigueur change : le planning, le
       // cockpit, les conflits et ce qui attend se relisent.
       for (const key of ["schedules", "slots", "calendar-entries", "entry-conflicts", "training", "me", "pending-changes", "coach-wishes"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });

@@ -26,17 +26,15 @@ export interface OrphanImpact {
 /** Lot 5 — ce qu'une validation change par rapport au planning en vigueur, tel que le serveur l'annonce. */
 export interface ChangesAnnouncement {
   changes: readonly ValidateChange[];
-  destroyedTitles: readonly string[];
-  keptWishes: number;
   coachChanges: readonly ValidateCoachChange[];
 }
 
 /**
- * Ce que change la validation (lot 5) : la liste famille par famille (ou « rien ne change »), les plannings de
- * période supprimés (ou « aucun n'est supprimé » quand rien d'autre ne les touche) et les doléances conservées.
- * Le serveur décide ; l'écran affiche.
+ * Ce que change la validation (lot 5) : la liste famille par famille (ou « rien ne change ») ; pour le planning de
+ * saison, la phrase qui dit que les plannings de période gardent leurs règles, leur grille et leurs séances
+ * (ADR-0008). Le serveur décide ; l'écran affiche.
  */
-function ChangesList({ announcement }: { announcement: ChangesAnnouncement }) {
+function ChangesList({ announcement, isSeason }: { announcement: ChangesAnnouncement; isSeason: boolean }) {
   // Une règle (un groupe) porte sa ligne de plan (ses membres) à côté : la règle seule se dit, la ligne ne la double pas.
   const lines = announcement.changes.filter(
     (line) =>
@@ -72,12 +70,7 @@ function ChangesList({ announcement }: { announcement: ChangesAnnouncement }) {
           </ul>
         </>
       )}
-      {announcement.destroyedTitles.length > 0 ? (
-        <NoticeBanner tone="destructive" className="mt-3" message={PLANNING_TEXTS.validateDeletesPeriodPlans([...announcement.destroyedTitles])} />
-      ) : lines.length > 0 ? (
-        <p className="mt-2">{PLANNING_TEXTS.validateNoPeriodPlanDeleted}</p>
-      ) : null}
-      {announcement.keptWishes > 0 && lines.some((line) => line.destroys) ? <p className="mt-2">{PLANNING_TEXTS.validateKeptWishes(announcement.keptWishes)}</p> : null}
+      {isSeason ? <p className="mt-2">{PLANNING_TEXTS.validateKeepsPeriodPlans}</p> : null}
     </div>
   );
 }
@@ -86,14 +79,13 @@ function ChangesList({ announcement }: { announcement: ChangesAnnouncement }) {
  * La confirmation de validation d'un planning. Elle S'AFFICHE comme aujourd'hui (aucun dialogue
  * ajouté) ; l'annonce « salle perdue » de P2-52 n'apparaît QUE si N>0 (aucun bruit préventif),
  * et le bouton Valider reste désactivé tant que l'impact n'est pas connu (en vol / échec). Lot 5 :
- * elle dit aussi ce qui change par rapport au planning en vigueur (`announcement`) ; quand des
- * plannings de période seront supprimés, le bouton devient « Valider et supprimer ».
+ * elle dit aussi ce qui change par rapport au planning en vigueur (`announcement`), pour information :
+ * aucun planning de période n'est supprimé (ADR-0008).
  */
 export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy, orphan, announcement = null, isSeason = false, onConfirm, onCancel }: { hasAlerts: boolean; missingSessions: readonly { teamId: string; teamName: string; count: number }[]; siblingCount: number; busy: boolean; orphan: OrphanImpact; announcement?: ChangesAnnouncement | null; isSeason?: boolean; onConfirm: () => void; onCancel: () => void }) {
   // On ne laisse pas confirmer tant que l'impact n'est pas connu (en vol / échec) : confirmer à
   // l'aveugle est exactement ce que la route d'impact existe pour éviter.
   const confirmDisabled = busy || orphan.loading || orphan.failed;
-  const destroys = null !== announcement && announcement.destroyedTitles.length > 0;
   return (
     <Modal
       size="sm"
@@ -117,8 +109,8 @@ export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy,
           <Button variant="outline" size="sm" onClick={onCancel} disabled={busy}>
             Annuler
           </Button>
-          <Button size="sm" variant={destroys ? "destructive" : "default"} onClick={onConfirm} disabled={confirmDisabled}>
-            {destroys ? PLANNING_TEXTS.validateAndDelete : PLANNING_TEXTS.validate}
+          <Button size="sm" onClick={onConfirm} disabled={confirmDisabled}>
+            {PLANNING_TEXTS.validate}
           </Button>
         </>
       }
@@ -135,7 +127,7 @@ export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy,
           ))}
         </ul>
       ) : null}
-      {null === announcement ? null : <ChangesList announcement={announcement} />}
+      {null === announcement ? null : <ChangesList announcement={announcement} isSeason={isSeason} />}
       {/* P2-52 — l'annonce « salle perdue » N'APPARAÎT QUE si N>0 (aucun bruit préventif sinon).
           Ton destructif encadré, distinct des deux paragraphes en prose ci-dessus/dessous. */}
       {orphan.orphanCount > 0 ? (
@@ -182,12 +174,11 @@ export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy,
 }
 
 /**
- * Lot 5 — « Valider ces modifications », sans régénérer : ce qui change, les plannings de période supprimés, puis le
- * contrôle d'incohérences du serveur avec le planning en vigueur (règles cassées nommées, séances manquantes, contrôle
- * non concluant). Le contrôle avertit, il ne bloque pas : la confirmation reste possible dès que l'annonce est lue.
+ * Lot 5 — « Valider ces modifications », sans régénérer : ce qui change, puis le contrôle d'incohérences du serveur
+ * avec le planning en vigueur (règles cassées nommées, séances manquantes, contrôle non concluant). Le contrôle
+ * avertit, il ne bloque pas : la confirmation reste possible dès que l'annonce est lue.
  */
 export function ApplyPendingChangesDialog({ impact, loading, failed, busy, onRetry, onConfirm, onCancel }: { impact: PendingImpact | undefined; loading: boolean; failed: boolean; busy: boolean; onRetry: () => void; onConfirm: () => void; onCancel: () => void }) {
-  const destroys = undefined !== impact && impact.destroyedPeriodPlans.length > 0;
   return (
     <Modal
       size="sm"
@@ -203,8 +194,8 @@ export function ApplyPendingChangesDialog({ impact, loading, failed, busy, onRet
           <Button variant="outline" size="sm" onClick={onCancel} disabled={busy}>
             {PLANNING_TEXTS.cancel}
           </Button>
-          <Button size="sm" variant={destroys ? "destructive" : "default"} onClick={onConfirm} disabled={busy || loading || failed || undefined === impact}>
-            {destroys ? PLANNING_TEXTS.validateAndDelete : PLANNING_TEXTS.validate}
+          <Button size="sm" onClick={onConfirm} disabled={busy || loading || failed || undefined === impact}>
+            {PLANNING_TEXTS.validate}
           </Button>
         </>
       }
@@ -226,7 +217,7 @@ export function ApplyPendingChangesDialog({ impact, loading, failed, busy, onRet
       ) : null}
       {undefined === impact || loading ? null : (
         <>
-          <ChangesList announcement={{ changes: impact.changes, destroyedTitles: impact.destroyedPeriodPlans.map((plan) => plan.title), keptWishes: impact.keptWishes, coachChanges: impact.coachChanges ?? [] }} />
+          <ChangesList announcement={{ changes: impact.changes, coachChanges: impact.coachChanges ?? [] }} isSeason />
           <div aria-live="polite" className="mt-3 text-sm text-foreground">
             {/* Le contrôle n'est fait que pour un gestionnaire (seul à ouvrir ce dialogue) : non fait, il ne dit rien. */}
             {false === impact.checkPerformed ? null : impact.checkInconclusive ? (

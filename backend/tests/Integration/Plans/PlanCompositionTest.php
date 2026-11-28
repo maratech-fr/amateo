@@ -501,6 +501,8 @@ final class PlanCompositionTest extends WebTestCase
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType($type)->setTitle($type->value . ' ' . $start)
             ->setStartDate(new DateTimeImmutable($start))->setEndDate(new DateTimeImmutable($end));
         $this->em->persist($entry);
+        // Après une requête du client, le noyau a redémarré : le gestionnaire d'entités du conteneur n'est plus `$this->em`.
+        $this->em->flush();
 
         return $this->planIdOf($entry);
     }
