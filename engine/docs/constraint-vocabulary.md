@@ -376,10 +376,10 @@ Deux termes, jamais le même rôle :
 | **Départage « moindre trajet »** | s'applique dès que la règle est active, quel que soit le cran ; préfère l'enchaînement au barème le plus court | malus faible, `1 × palier(barème)` (palier 1 ≤15 min, 2 ≤40 min, 3 au-delà, sur le BARÈME brut) — vit dans la SOUS-BANDE de phase 2, SOUS le placement (verrouillé à l'optimum de phase 1) ET sous le chaînage (×4096) : ne départage QUE des ex æquo exacts, jamais dominant |
 | **Battement insuffisant** (`gap` entre fin de A et début de B < écart RÉELLEMENT exigé, barème moins tolérance) | `PREFERRED` (défaut) → violation SOFT, compromis nommé famille `travel_time` ; `MANDATORY` → interdit dur | `PREFERRED` : malus `−6` (même masse que les règles de bien-être PREFERRED) ; `MANDATORY` : `add_travel_time_hard_constraints`, patron passerelle MANDATORY — un résidu ne peut survenir qu'entre deux séances VERROUILLÉES contradictoires, ANNONCÉ par le diagnostic `travel_time_infeasible` (jamais INFEASIBLE muet) |
 
-Le vocabulaire d'intensité côté backend est DÉDIÉ, `App\Enum\VenueTravelRuleIntensity`
-(`OFF`/`PREFERRED`/`MANDATORY`) — **pas** `TeamLinkIntensity` (passerelles, sans `OFF`) ni
-`HARD`/`PREFERRED` comme les 5 règles de bien-être : le trajet suggère ou interdit (ou se tait), il
-ne « durcit » pas une préférence de confort ; côté payload moteur, seules `PREFERRED`/`MANDATORY`
+Côté backend, le trajet range son cran dans le vocabulaire unique `App\Enum\RuleIntensity`
+(`OFF`/`PREFERRED`/`HARD`), le même que les passerelles et les règles de bien-être ; le moteur,
+lui, lit `MANDATORY` : `RuleIntensity::engineValue()` traduit `HARD` à l'émission, le contrat
+(`CONTRACT_VERSION`) n'a pas bougé. Côté payload moteur, seules `PREFERRED`/`MANDATORY`
 voyagent (`OFF` ⇒ clé absente). Le MÊME gymnase n'est jamais concerné (l'exemption coach-coach
 même-gymnase D-14 reste intacte). `venueTravelTimes` absent/vide OU règle inactive ⇒ aucune variable
 posée, chemin byte-identique, goldens inchangés.

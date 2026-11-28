@@ -36,7 +36,7 @@ de l'UI (verrouillé par le test Vitest).
   l'enum — aucune sémantique définie nulle part : zéro ligne en base, zéro poids, zéro branche
   moteur. LOCK : ALIGN-18, 2026-10-03, décision fondateur « on ne verrouille que les créneaux » —
   un LOCK était un HARD déguisé de bout en bout, aucune sémantique propre)*.
-  `App\Enum\ConstraintRuleType` ne compte plus que HARD/PREFERRED ; une écriture
+  `App\Enum\RuleIntensity` n'accepte plus pour une contrainte que HARD/PREFERRED (`withoutOff()`) ; une écriture
   `ruleType: "BONUS"` ou `ruleType: "LOCK"` rend 422 au lieu d'être acceptée puis transformée en
   silence. Un `LOCK` legacy reçu par le moteur (donnée résiduelle, scripts) produit un
   `parse_warning` et n'est jamais appliqué (`engine/app/solver/constraints/parsing.py`) — distinct
