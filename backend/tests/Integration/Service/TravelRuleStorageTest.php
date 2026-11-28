@@ -7,16 +7,15 @@ namespace App\Tests\Integration\Service;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\ImplicitRuleSetting;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ImplicitRuleKey;
-use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Service\ImplicitRuleResolver;
+use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -25,6 +24,7 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use LogicException;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -32,8 +32,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 /**
  * Promesse (lot 9, PR 3, ligne 17 du plan) : la règle de trajet est rangée parmi les réglages de bien-être (la ligne
  * `travelTime` de `implicit_rule_setting`, hors de `ImplicitRuleKey`), et ces réglages ne la voient jamais : ni la liste
- * servie, ni leur route, ni le Récap, ni le repli d'un plan de période sans ligne de bien-être, ni la naissance d'un
- * plan. Le bloc de bien-être envoyé au moteur reste à ses clés : `CrossStack/ImplicitRulePayloadParityTest`, vert sans
+ * servie, ni leur route, ni le Récap, ni la naissance d'un plan. Chaque plan de période lit sa propre ligne de trajet,
+ * jamais celle de la saison (décision du fondateur, 2026-11-28 : chaque planning dans sa bulle). Le bloc de bien-être envoyé au moteur reste à ses clés : `CrossStack/ImplicitRulePayloadParityTest`, vert sans
  * modification. Ce qu'émet la ligne de trajet : `CrossStack/VenueTravelTimePayloadParityTest`.
  */
 #[Group('integration')]
@@ -46,15 +46,6 @@ final class TravelRuleStorageTest extends WebTestCase
     private KernelBrowser $client;
 
     private EntityManagerInterface $em;
-
-    /** @return list<string> les clés de bien-être, triées */
-    private function wellbeingKeys(): array
-    {
-        $keys = ImplicitRuleKey::values();
-        sort($keys);
-
-        return $keys;
-    }
 
     /** La liste des réglages de bien-être, du planning de saison comme d'un plan de période, ne sert pas la ligne de trajet. */
     public function testTheServedWellbeingListNeverCarriesTheTravelLine(): void
@@ -101,25 +92,26 @@ final class TravelRuleStorageTest extends WebTestCase
     }
 
     /**
-     * Un plan de période qui ne porte que sa ligne de trajet n'a aucune ligne de bien-être : il suit les règles du
-     * planning de saison, comme un plan qui n'en porte aucune.
+     * Décision du fondateur (2026-11-28) : chaque planning vit dans sa bulle, rien ne se lit en direct dans la saison.
+     * Un plan de période lit sa propre ligne de trajet, jamais celle du planning de saison ; il en porte toujours une
+     * (la migration et la naissance la posent) : son absence est un cas impossible, qui lève, jamais un repli sur la
+     * saison.
      */
-    public function testAPeriodPlanCarryingOnlyItsTravelLineFollowsTheSeasonWellbeingRules(): void
+    public function testAPeriodPlanReadsOnlyItsOwnTravelLineAndItsAbsenceRaises(): void
     {
         [, $club, $season, $seasonPlan] = $this->seed();
         $christmas = $this->christmasPlan($club, $season);
         $connection = $this->em->getConnection();
-        $connection->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id = ?', [$christmas]);
-        $this->storeTravelRule($connection, $club->getId(), $season->getId(), $christmas, 'HARD');
-        $this->em->persist((new ImplicitRuleSetting)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)
-            ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)->setIntensity(RuleIntensity::PREFERRED)->setParams(['minRestDays' => 2]));
-        $this->em->flush();
-        $this->em->clear();
-        $resolver = self::getContainer()->get(ImplicitRuleResolver::class);
+        $this->storeTravelRule($connection, $club->getId(), $season->getId(), $seasonPlan, 'HARD', 10, 15);
+        $this->storeTravelRule($connection, $club->getId(), $season->getId(), $christmas, 'PREFERRED');
+        $builder = self::getContainer()->get(ScheduleConstraintBuilder::class);
 
-        $seasonRules = $resolver->resolveForPlan($club->getId(), $season->getId(), $seasonPlan);
-        self::assertSame(['intensity' => 'PREFERRED', 'minRestDays' => 2], $seasonRules[ImplicitRuleKey::COACH_REST_DAY->value] ?? null, 'témoin : le planning de saison a réglé une règle de bien-être');
-        self::assertSame($seasonRules, $resolver->resolveForPlan($club->getId(), $season->getId(), $christmas), 'les vacances, sans ligne de bien-être, suivent la saison');
+        self::assertSame(['defaultMinutes' => 20, 'intensity' => 'PREFERRED', 'toleranceMinutes' => 20], $builder->travelRuleOf($christmas), 'les vacances lisent leur ligne, pas celle du planning de saison');
+
+        $connection->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id = ? AND rule_key = \'travelTime\'', [$christmas]);
+        $this->em->clear();
+        $this->expectException(LogicException::class);
+        $builder->travelRuleOf($christmas);
     }
 
     /**
@@ -147,6 +139,15 @@ final class TravelRuleStorageTest extends WebTestCase
     {
         $this->client = self::createClient();
         $this->em = self::getContainer()->get(EntityManagerInterface::class);
+    }
+
+    /** @return list<string> les clés de bien-être, triées */
+    private function wellbeingKeys(): array
+    {
+        $keys = ImplicitRuleKey::values();
+        sort($keys);
+
+        return $keys;
     }
 
     private function wellbeingLineCount(string $planId): int
