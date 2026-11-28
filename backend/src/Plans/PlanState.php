@@ -26,6 +26,28 @@ final readonly class PlanState
     /** @param array<string, array<string, array<string, mixed>>> $families */
     public function __construct(private array $families) {}
 
+    /**
+     * La ligne aux clés triées, à toute profondeur : l'ordre des clés n'est pas une différence (une copie réécrite en
+     * `jsonb` les réordonne). L'ordre d'une liste, lui, en est une : il est gardé.
+     *
+     * @param array<mixed> $value
+     *
+     * @return array<mixed>
+     */
+    private static function sortedKeys(array $value): array
+    {
+        if (!array_is_list($value)) {
+            ksort($value, \SORT_STRING);
+        }
+        foreach ($value as $key => $item) {
+            if (\is_array($item)) {
+                $value[$key] = self::sortedKeys($item);
+            }
+        }
+
+        return $value;
+    }
+
     /** @return array<string, array<string, array<string, mixed>>> */
     public function toArray(): array
     {
@@ -50,7 +72,7 @@ final readonly class PlanState
             $their = $theirs[$family] ?? [];
             $counted = [];
             foreach (array_unique([...array_keys($mine), ...array_keys($their)]) as $rowId) {
-                if (!isset($mine[$rowId], $their[$rowId]) || $mine[$rowId] !== $their[$rowId]) {
+                if (!isset($mine[$rowId], $their[$rowId]) || self::sortedKeys($mine[$rowId]) !== self::sortedKeys($their[$rowId])) {
                     $rows[$family][(string) $rowId] = [$mine[$rowId] ?? null, $their[$rowId] ?? null];
                     $by = self::COUNTED_BY[$family] ?? null;
                     $target = null === $by ? null : ($mine[$rowId][$by] ?? $their[$rowId][$by] ?? null);
