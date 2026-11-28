@@ -235,8 +235,8 @@ final class LoadVersionTest extends WebTestCase
         $this->em->getConnection()->executeStatement('UPDATE "constraint" SET config = ? WHERE id = ?', ['{"minStartTime":"20:00"}', $rule->getId()]);
         $this->em->getConnection()->executeStatement('UPDATE plan_team SET sessions_per_week = 3 WHERE schedule_plan_id = ? AND team_id = ?', [$this->soclePlanId, $sm1->getId()]);
         $this->em->getConnection()->executeStatement(
-            'INSERT INTO venue_travel_rule_setting (id, created_at, updated_at, club_id, season_id, intensity, tolerance_minutes, default_minutes) VALUES (gen_random_uuid(), now(), now(), ?, ?, ?, 10, 30)',
-            [$this->clubId, $this->seasonId, 'HARD'],
+            'INSERT INTO implicit_rule_setting (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, rule_key, intensity, params) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, \'travelTime\', ?, \'{"toleranceMinutes":10,"defaultMinutes":30}\')',
+            [$this->clubId, $this->seasonId, $this->soclePlanId, 'HARD'],
         );
         $p2 = $this->loadVersionOf($noel);
         $this->makeLoaded($p2);
@@ -537,8 +537,8 @@ final class LoadVersionTest extends WebTestCase
     {
         return (string) $this->loadScalar(
             'SELECT (SELECT config::text FROM "constraint" WHERE id = :r) || \' | \' || (SELECT sessions_per_week FROM plan_team WHERE schedule_plan_id = :s AND team_id = :t)'
-            . ' || \' | \' || COALESCE((SELECT intensity || \' \' || tolerance_minutes || \' \' || default_minutes FROM venue_travel_rule_setting WHERE season_id = :season), \'aucune\')',
-            ['r' => $ruleId, 's' => $this->soclePlanId, 't' => $teamId, 'season' => $this->seasonId],
+            . ' || \' | \' || COALESCE((SELECT intensity || \' \' || (params->>\'toleranceMinutes\') || \' \' || (params->>\'defaultMinutes\') FROM implicit_rule_setting WHERE schedule_plan_id = :s AND rule_key = \'travelTime\'), \'aucune\')',
+            ['r' => $ruleId, 's' => $this->soclePlanId, 't' => $teamId],
         );
     }
 

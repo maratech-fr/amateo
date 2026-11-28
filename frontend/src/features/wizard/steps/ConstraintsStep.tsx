@@ -820,22 +820,26 @@ export function ConstraintsStep() {
         <ProductRulesPanel />
       ) : "wellbeing" === mode ? (
         <>
-          {/* P2-53 RMM-8 — encart « Trajet entre gymnases », visible seulement si une matrice existe
-              (opt-in dérivé serveur-side). Réglages club+saison (cran + battement toléré + temps par
-              défaut), NON scindés par plan — d'où un rendu unique, hors du gate de période. */}
-          <TravelRuleNotice />
           {/* Même ancrage que « Réserver » : en période le panneau règle la COPIE du plan
-              (schedulePlanId), jamais le socle du club ; hors période, la saison (null). */}
+              (schedulePlanId), jamais le socle du club ; hors période, la saison (null). L'encart
+              « Trajet entre gymnases » (visible seulement si une matrice existe) règle de même la
+              règle du plan affiché, rendu sous la phrase de période (lot 9). */}
           {periodMode ? (
             <PeriodAnchorGate
               anchor={anchor}
               loadingLabel="Chargement du planning de la période…"
               errorLabel="Impossible de charger le planning de la période."
             >
-              {(schedulePlanId) => <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={schedulePlanId} />}
+              {(schedulePlanId) => (
+                <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={schedulePlanId}>
+                  <TravelRuleNotice schedulePlanId={schedulePlanId} />
+                </WellbeingRulesPanel>
+              )}
             </PeriodAnchorGate>
           ) : (
-            <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={null} />
+            <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={null}>
+              <TravelRuleNotice schedulePlanId={null} />
+            </WellbeingRulesPanel>
           )}
         </>
       ) : "reserve" === mode ? (

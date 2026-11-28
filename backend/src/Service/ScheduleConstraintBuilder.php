@@ -7,6 +7,7 @@ namespace App\Service;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlaceTravelTime;
 use App\Entity\PlanTeam;
 use App\Entity\PriorityTier;
@@ -21,7 +22,6 @@ use App\Entity\TeamLink;
 use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
@@ -32,9 +32,9 @@ use App\Enum\TeamCoachRole;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
+use App\Repository\ImplicitRuleSettingRepository;
 use App\Repository\PlaceTravelTimeRepository;
 use App\Repository\VenueTrainingSlotRepository;
-use App\Repository\VenueTravelRuleSettingRepository;
 use App\Structure\PersonDirectory;
 use App\Support\SchemaEpoch;
 use DateTimeInterface;
@@ -140,10 +140,9 @@ final class ScheduleConstraintBuilder
         // pour le mode léger sans DB : le chemin `build()` en mémoire retombe alors sur les
         // défauts (tout HARD), byte-identique au payload historique de PR 1 côté absence.
         private readonly ?ImplicitRuleResolver $implicitRuleResolver = null,
-        // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle `travelTime` (OFF|PREFERRED|HARD).
-        // Nullable pour le même mode léger sans DB : sans lui (ou sans matrice) → PREFERRED, le
-        // défaut, donc payload byte-identique à avant PR-4 pour un club qui n'a rien réglé.
-        private readonly ?VenueTravelRuleSettingRepository $travelRuleSettingRepository = null,
+        // La règle `travelTime` de chaque plan (lot 9) : sa ligne des réglages de règles. Nullable pour le mode léger
+        // sans DB : sans lui (ou sans matrice) → les défauts, payload byte-identique pour un club qui n'a rien réglé.
+        private readonly ?ImplicitRuleSettingRepository $ruleSettingRepository = null,
         // V1 « les verrous d'une période survivent à Régénérer » — résout la version SOURCE des
         // verrous d'un plan (maison unique) pour en greffer les HARD en forme canonique sur le
         // payload de période (buildForPlan). LAZY : SchedulePlanProvisioner injecte CE builder,
@@ -225,20 +224,6 @@ final class ScheduleConstraintBuilder
         $rule['intensity'] = RuleIntensity::from($rule['intensity'])->engineValue();
 
         return hash('sha256', $hash . '|travelRule|' . json_encode($rule, \JSON_THROW_ON_ERROR));
-    }
-
-    /**
-     * Les valeurs froides d'une règle de trajet, dans la forme que lit {@see self::fingerprint}.
-     *
-     * @return array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
-     */
-    public static function travelRuleValues(VenueTravelRuleSetting $setting): array
-    {
-        return [
-            'defaultMinutes' => $setting->getDefaultMinutes(),
-            'intensity' => $setting->getIntensity()->value,
-            'toleranceMinutes' => $setting->getToleranceMinutes(),
-        ];
     }
 
     /**
@@ -334,13 +319,35 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * La règle de trajet de la saison, lue en direct (ses défauts si rien n'est réglé).
+     * La règle de trajet du plan, lue en direct sur sa ligne `travelTime` des réglages de règles, et sur elle seule
+     * (lot 9 : chaque planning a la sienne). Le plan de saison sans ligne vaut les défauts ; un plan de période en
+     * porte toujours une (sa naissance, la conversion) : son absence est un cas impossible, qui lève — jamais un repli
+     * sur la saison. Mode léger sans DB (aucun dépôt) : les défauts.
      *
      * @return array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
      */
-    public function travelRuleOf(string $clubId, string $seasonId): array
+    public function travelRuleOf(string $planId): array
     {
-        return self::travelRuleValues($this->resolveTravelRuleSetting($clubId, $seasonId));
+        if (!$this->ruleSettingRepository instanceof ImplicitRuleSettingRepository) {
+            return self::TRAVEL_DEFAULTS;
+        }
+        $em = $this->entityManager;
+        if (!$em instanceof EntityManagerInterface) {
+            throw new LogicException('ScheduleConstraintBuilder requires Doctrine to read the travel rule of a plan.');
+        }
+        $plan = $em->getConnection()->fetchAssociative('SELECT club_id, season_id, type FROM schedule_plan WHERE id = :pid', ['pid' => $planId]);
+        if (false === $plan) {
+            throw new LogicException(\sprintf('Le plan %s n\'existe pas.', $planId));
+        }
+        $row = $this->ruleSettingRepository->travelRuleOfPlan((string) $plan['club_id'], (string) $plan['season_id'], $planId);
+        if ($row instanceof ImplicitRuleSetting) {
+            return $row->travelRuleValues();
+        }
+        if (SchedulePlanType::SEASON === SchedulePlanType::from((string) $plan['type'])) {
+            return self::TRAVEL_DEFAULTS;
+        }
+
+        throw new LogicException(\sprintf('Le planning de période %s ne porte pas sa règle de trajet : il la reçoit à sa naissance.', $planId));
     }
 
     /**
@@ -432,20 +439,21 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * @param array<Venue>                                                          $venues
-     * @param array<Team>                                                           $teams
-     * @param array<Coach>                                                          $coaches
-     * @param array<TeamCoach>                                                      $teamCoaches
-     * @param array<CoachPlayerMembership>                                          $coachPlayerMemberships
-     * @param array<ScheduleSlotTemplate>                                           $slotTemplates
-     * @param array<PriorityTier>                                                   $priorityTiers
-     * @param array<Constraint>                                                     $constraints
-     * @param array<Reservation>                                                    $reservations           persistent team→slot HARD pins (base/overlay)
-     * @param array<SharedTrainingBlock>                                            $sharedBlocks           P2-51 mutualisation blocks (base: season plan / period: = planId)
-     * @param array<TeamLink>                                                       $teamLinks              lot PASSERELLES — club+season bridges (roster-filtered)
-     * @param list<array{row: PlaceTravelTime, venueAId: string, venueBId: string}> $venueTravelTimes       P2-53 RMM-8 — temps de trajet servis pour la saison (PlaceTravelTimeRepository::forSeason)
-     * @param array<string, array<string, mixed>>|null                              $implicitRules          le bloc bien-être d'un plan de période déjà résolu ; null = la portée saison
-     * @param array<string, PlanTeam>                                               $teamLines              la ligne de chaque équipe dans le plan construit (séances, plafond), par équipe
+     * @param array<Venue>                                                              $venues
+     * @param array<Team>                                                               $teams
+     * @param array<Coach>                                                              $coaches
+     * @param array<TeamCoach>                                                          $teamCoaches
+     * @param array<CoachPlayerMembership>                                              $coachPlayerMemberships
+     * @param array<ScheduleSlotTemplate>                                               $slotTemplates
+     * @param array<PriorityTier>                                                       $priorityTiers
+     * @param array<Constraint>                                                         $constraints
+     * @param array<Reservation>                                                        $reservations           persistent team→slot HARD pins (base/overlay)
+     * @param array<SharedTrainingBlock>                                                $sharedBlocks           P2-51 mutualisation blocks (base: season plan / period: = planId)
+     * @param array<TeamLink>                                                           $teamLinks              lot PASSERELLES — club+season bridges (roster-filtered)
+     * @param list<array{row: PlaceTravelTime, venueAId: string, venueBId: string}>     $venueTravelTimes       P2-53 RMM-8 — temps de trajet servis pour la saison (PlaceTravelTimeRepository::forSeason)
+     * @param array<string, array<string, mixed>>|null                                  $implicitRules          le bloc bien-être d'un plan de période déjà résolu ; null = la portée saison
+     * @param array<string, PlanTeam>                                                   $teamLines              la ligne de chaque équipe dans le plan construit (séances, plafond), par équipe
+     * @param array{defaultMinutes: int, intensity: string, toleranceMinutes: int}|null $travelRule             la règle de trajet du plan construit ({@see self::travelRuleOf}) ; null = les défauts (mode léger sans DB)
      *
      * @return array<string, mixed>
      */
@@ -467,6 +475,7 @@ final class ScheduleConstraintBuilder
         array $venueTravelTimes = [],
         ?array $implicitRules = null,
         array $teamLines = [],
+        ?array $travelRule = null,
     ): array {
         $serializedConstraints = array_merge(
             $this->serializeTeamCoachConstraints($teamCoaches),
@@ -525,26 +534,26 @@ final class ScheduleConstraintBuilder
         // garde `implicitRules` (bien-être) == sortie du résolveur pour les 5 clés historiques
         // (invariant `ImplicitRulePayloadParityTest`).
         //
-        // PR-4 — l'INTENSITÉ, elle, devient un RÉGLAGE stocké (levier Obligatoire) : le cran émis
-        // = ce que le gestionnaire a réglé (`venue_travel_rule_setting`, club+saison, patron
-        // matrice) ?? PREFERRED. Un club qui n'a rien réglé garde PREFERRED — payload
-        // byte-identique à avant PR-4. L'intensité, le battement TOLÉRÉ (`toleranceMinutes`) et le
-        // temps par défaut (`defaultMinutes`) viennent du réglage stocké (`venue_travel_rule_setting`)
-        // ou des défauts (PREFERRED, 20, 20). Gardé par `VenueTravelTimePayloadParityTest`.
+        // L'INTENSITÉ, elle, est un RÉGLAGE stocké (levier Obligatoire), propre à chaque plan (lot 9 : la ligne
+        // `travelTime` des réglages de règles du plan construit, {@see self::travelRuleOf}) : le cran, le battement
+        // TOLÉRÉ (`toleranceMinutes`) et le temps par défaut (`defaultMinutes`) de la ligne, ou les défauts
+        // (PREFERRED, 20, 20) — un club qui n'a rien réglé garde un payload byte-identique. Gardé par
+        // `VenueTravelTimePayloadParityTest`.
         //
         // ⚠ Cran OFF « Inactive » (décision fondateur 2026-09-30) : la règle N'EST PAS émise ET la
         // matrice non plus — payload d'un club sans matrice (la matrice reste STOCKÉE, simplement pas
         // envoyée). On vide donc `serializedTravelTimes` avant l'émission.
-        $travelSetting = $this->resolveTravelRuleSetting($clubId, $seasonId);
+        $travelRule ??= self::TRAVEL_DEFAULTS;
+        $travelIntensity = RuleIntensity::from($travelRule['intensity']);
         $serializedTravelTimes = $this->serializeVenueTravelTimes($venueTravelTimes);
-        if (RuleIntensity::OFF === $travelSetting->getIntensity()) {
+        if (RuleIntensity::OFF === $travelIntensity) {
             $serializedTravelTimes = [];
         }
         if ([] !== $serializedTravelTimes) {
             $implicitRules['travelTime'] = [
-                'intensity' => $travelSetting->getIntensity()->engineValue(),
-                'defaultMinutes' => $travelSetting->getDefaultMinutes(),
-                'toleranceMinutes' => $travelSetting->getToleranceMinutes(),
+                'intensity' => $travelIntensity->engineValue(),
+                'defaultMinutes' => $travelRule['defaultMinutes'],
+                'toleranceMinutes' => $travelRule['toleranceMinutes'],
             ];
         }
 
@@ -924,6 +933,8 @@ final class ScheduleConstraintBuilder
             venueTravelTimes: $this->travelTimesOfSeason($clubId, $seasonId, $em),
             // Les séances et le plafond de chaque équipe : sa ligne du socle.
             teamLines: $this->teamLinesOf($soclePlanId),
+            // La règle de trajet du plan de saison, la sienne seule.
+            travelRule: $this->travelRuleOf($soclePlanId),
         );
 
         $this->currentAvailabilitiesByVenue = [];
@@ -1112,6 +1123,8 @@ final class ScheduleConstraintBuilder
             implicitRules: $this->implicitRuleResolver?->resolveForPlan($clubId, $seasonId, $schedulePlanId),
             // Les séances et le plafond de chaque équipe : sa ligne dans CE plan, posée à sa naissance.
             teamLines: $this->teamLinesOf($schedulePlanId),
+            // La règle de trajet de CE plan, posée à sa naissance : jamais celle de la saison.
+            travelRule: $this->travelRuleOf($schedulePlanId),
         );
 
         $this->currentAvailabilitiesByVenue = [];
@@ -1391,26 +1404,6 @@ final class ScheduleConstraintBuilder
         );
 
         return $result;
-    }
-
-    /**
-     * Le réglage de la règle `travelTime` (P2-53 RMM-8 PR-4 + décision fondateur 2026-09-30) : le
-     * réglage STOCKÉ du club+saison (`venue_travel_rule_setting`), ou un réglage TRANSIENT aux
-     * défauts (PREFERRED, tolérance 20, défaut 20) quand rien n'est réglé, ou en mode léger sans DB.
-     * Portée club+saison SEULEMENT (la matrice qu'elle gouverne l'est aussi), donc NON scindée par
-     * plan : un plan de période émet le même réglage que le socle.
-     */
-    private function resolveTravelRuleSetting(string $clubId, string $seasonId): VenueTravelRuleSetting
-    {
-        if ($this->travelRuleSettingRepository instanceof VenueTravelRuleSettingRepository && '' !== $clubId && '' !== $seasonId) {
-            $stored = $this->travelRuleSettingRepository->findOneByClubSeason($clubId, $seasonId);
-            if ($stored instanceof VenueTravelRuleSetting) {
-                return $stored;
-            }
-        }
-
-        // Réglage transient aux défauts — jamais persisté, sert uniquement à lire les défauts.
-        return (new VenueTravelRuleSetting)->setIntensity(RuleIntensity::PREFERRED);
     }
 
     /**

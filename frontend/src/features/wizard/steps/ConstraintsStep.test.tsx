@@ -39,6 +39,10 @@ const h = vi.hoisted(() => ({
   // P2-59 — genèses/faits lus PAR entrée : la clé est l'id passé à useWizardConstraints
   // (la semaine pour ses genèses, la mère pour ses faits). Vide → repli sur `list`.
   byEntry: {} as Record<string, Constraint[]>,
+  // Lot 9, PR 3 — la matrice de trajet servie (vide → encart absent) et le plan que chaque lecture de la règle de
+  // trajet demande : le mock HONORE son argument.
+  travelMatrix: [] as { id: string; venueAId: string; venueBId: string; drivingMinutes: number | null; walkingMinutes: number | null; drivingSource: string | null; walkingSource: string | null }[],
+  travelReads: [] as unknown[],
 }));
 
 const SEASON_TEAMS = [
@@ -150,8 +154,11 @@ vi.mock("../queries", () => ({
   useResetImplicitRuleSetting: () => ({ mutate: vi.fn(), isPending: false }),
   // P2-53 RMM-8 — l'entrée « Trajet entre gymnases » (onglet Base) lit la matrice puis le levier.
   // Matrice vide par défaut → entrée absente ; le détail est couvert par TravelRuleNotice.test.
-  useVenueTravelTimes: () => ({ data: [] }),
-  useTravelRuleSetting: () => ({ data: undefined }),
+  useVenueTravelTimes: () => ({ data: h.travelMatrix }),
+  useTravelRuleSetting: (schedulePlanId?: unknown) => {
+    h.travelReads.push(schedulePlanId);
+    return { data: undefined };
+  },
   useUpdateTravelRuleSetting: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -1061,6 +1068,8 @@ describe("ConstraintsStep — Réserver tab (slot grid + modal)", () => {
 // ── #9 (fondateur 2026-07-24) : la section héritée vit DANS l'onglet de sa famille ──
 describe("ConstraintsStep — inherited section lives inside the family tabs (period mode)", () => {
   beforeEach(() => {
+    h.travelMatrix = [];
+    h.travelReads = [];
     h.list = [];
     periodAnchorReady.value = true;
     useWizardStore.getState().startPeriodMode("entry-9");
@@ -1068,6 +1077,7 @@ describe("ConstraintsStep — inherited section lives inside the family tabs (pe
   afterEach(() => {
     cleanup();
     useWizardStore.getState().exitPeriodMode();
+    h.travelMatrix = [];
   });
 
   it("renders the inherited section inside the ACTIVE family tab and follows tab changes", async () => {
@@ -1132,6 +1142,16 @@ describe("ConstraintsStep — inherited section lives inside the family tabs (pe
     renderWithProviders(<ConstraintsStep />);
     await userEvent.click(screen.getByRole("button", { name: "Bien-être" }));
     expect(screen.getByText(/Chargement du planning de la période/)).toBeInTheDocument();
+  });
+
+  // Lot 9, PR 3 (ligne 21 du plan) : la règle de trajet est propre à chaque plan ; en période, l'encart lit celle du
+  // plan de la période, comme le panneau de bien-être.
+  it("Bien-être : l'encart du trajet lit la règle du plan de la période", async () => {
+    periodAnchorReady.value = true;
+    h.travelMatrix = [{ id: "r1", venueAId: "v1", venueBId: "v2", drivingMinutes: 15, walkingMinutes: null, drivingSource: "AUTO", walkingSource: null }];
+    renderWithProviders(<ConstraintsStep />);
+    await userEvent.click(screen.getByRole("button", { name: WIZARD_TEXTS.tabWellbeing }));
+    expect(h.travelReads).toContain("plan-1");
   });
 
   it("Bien-être : plan résolu → les règles réglables sont rendues", async () => {

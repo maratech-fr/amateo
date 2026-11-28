@@ -25,6 +25,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
+use App\Plans\PlanChanges;
 use App\Plans\PlanStates;
 use App\Service\DevScheduleReportWriter;
 use App\Service\EngineClient;
@@ -38,6 +39,7 @@ use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
+use App\Tests\StoresTravelRuleTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -69,6 +71,7 @@ final class PlanStatesTest extends KernelTestCase
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
+    use StoresTravelRuleTrait;
     use TenantGucTrait;
 
     private const string TEAM_NAME = 'U13 Filles Copie';
@@ -174,6 +177,32 @@ final class PlanStatesTest extends KernelTestCase
             $refused = $thrown;
         }
         self::assertInstanceOf(Throwable::class, $refused, 'une version sans copie fait lever PlanStates::of, jamais rendre un état vide');
+    }
+
+    /**
+     * Lot 9, PR 3 : la règle de trajet, rangée parmi les réglages de règles, s'annonce sur sa propre ligne de
+     * changement (famille {@see PlanChanges::TRAVEL_RULE}), jamais comme une règle de bien-être ; une règle de bien-être
+     * changée garde la sienne.
+     */
+    public function testATravelRuleChangeIsAnnouncedOnItsOwnLine(): void
+    {
+        $states = self::getContainer()->get(PlanStates::class);
+        $version = $this->completedVersionIn($this->soclePlanId);
+        $states->store($version, $states->capture($this->soclePlanId));
+
+        $this->storeTravelRule($this->em->getConnection(), $this->club->getId(), $this->season->getId(), $this->soclePlanId, RuleIntensity::HARD->value, 10, 15);
+        $this->em->clear();
+        $families = array_column($states->of($version->getId())->changesTo($states->capture($this->soclePlanId))->lines(), 'count', 'family');
+        self::assertSame([PlanChanges::TRAVEL_RULE => 1], $families, 'le trajet changé s\'annonce sur sa ligne, une fois, et pas comme une règle de bien-être');
+
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO implicit_rule_setting (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, rule_key, intensity, params) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, \'coachRestDay\', \'OFF\', NULL)',
+            [$this->club->getId(), $this->season->getId(), $this->soclePlanId],
+        );
+        $this->em->clear();
+        $families = array_column($states->of($version->getId())->changesTo($states->capture($this->soclePlanId))->lines(), 'count', 'family');
+        ksort($families);
+        self::assertSame(['ImplicitRuleSetting' => 1, PlanChanges::TRAVEL_RULE => 1], $families, 'une règle de bien-être changée s\'annonce sur la sienne, le trajet reste sur sa ligne');
     }
 
     protected function setUp(): void

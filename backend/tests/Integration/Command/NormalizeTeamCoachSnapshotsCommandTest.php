@@ -8,11 +8,11 @@ use App\Command\NormalizeTeamCoachSnapshotsCommand;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Coach;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\RuleIntensity;
@@ -123,8 +123,8 @@ final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
     {
         $f = $this->seedLegacyVersion();
         $this->scopeGucToClub($f['clubId']);
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])
-            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(35));
+        $this->em->persist((new ImplicitRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])->setSchedulePlanId($f['planId'])
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(35, 20)));
         $this->em->flush();
         $states = self::getContainer()->get(PlanStates::class);
         $states->store($this->reload($f), $states->capture($f['planId']));

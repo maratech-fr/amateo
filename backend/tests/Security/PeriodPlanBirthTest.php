@@ -126,7 +126,11 @@ final class PeriodPlanBirthTest extends WebTestCase
 
         $this->scopeGucToClub($club->getId());
         $this->em->clear();
-        $copies = $this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]);
+        // Lot 9 : la ligne de trajet du plan n'est pas une règle de bien-être.
+        $copies = array_values(array_filter(
+            $this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]),
+            static fn (ImplicitRuleSetting $copy): bool => !$copy->isTravelRule(),
+        ));
         // P2-42 — CINQ règles depuis l'arrivée de `maxConsecutiveDays`. La copie reste TOTALE
         // (toutes les clés, pas seulement celles que le club a réglées) : c'est ce qui rend la
         // période indépendante de la saison. Ce qui change, c'est l'intensité de naissance —
@@ -183,6 +187,9 @@ final class PeriodPlanBirthTest extends WebTestCase
         $this->em->clear();
         $byKey = [];
         foreach ($this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]) as $copy) {
+            if ($copy->isTravelRule()) {
+                continue; // lot 9 : la ligne de trajet n'est pas une règle de bien-être
+            }
             $byKey[$copy->getRuleKey()->value] = $copy->getIntensity();
         }
         self::assertSame(RuleIntensity::OFF, $byKey['ageAscending'] ?? null, 'l\'ordre des âges ignoré en saison reste ignoré sur la période');

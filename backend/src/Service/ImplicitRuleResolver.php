@@ -129,6 +129,9 @@ final class ImplicitRuleResolver
             }
             $inForce = [];
             foreach ($this->inForce->rows($seasonId, ImplicitRuleSetting::class) as $setting) {
+                if ($setting->isTravelRule()) {
+                    continue; // la règle de trajet n'est pas une règle de bien-être
+                }
                 $inForce[$setting->getRuleKey()->value] = $setting;
             }
 

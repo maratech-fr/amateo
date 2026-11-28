@@ -967,10 +967,10 @@ final class SchedulePlanProvisioner
                 return null;
             }
 
-            // Lot 5 : la règle de trajet (froide) est lue en direct, matrice saisie ou non.
+            // Lot 5 : la règle de trajet (froide) est lue en direct, matrice saisie ou non ; lot 9 : celle du plan.
             return ScheduleConstraintBuilder::fingerprint(
                 $this->constraintBuilder->buildForPlan($planId),
-                $this->constraintBuilder->travelRuleOf($context['clubId'], $context['seasonId']),
+                $this->constraintBuilder->travelRuleOf($planId),
             );
         } catch (Throwable) {
             return null;
