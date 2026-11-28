@@ -203,7 +203,8 @@ final class ParcImportExecuteTest extends WebTestCase
 
     /**
      * Lot 4, PR 3b (ligne 26 du plan) : un import qui ne crée qu'un gymnase — l'équipe de la case existe déjà — lui
-     * pose sa ligne dans chaque plan de période de la saison. C'est le seul cas où aucune équipe créée n'appelle la
+     * pose sa ligne dans chaque plan de période de la saison, décochée dans ceux déjà nés (chantier « bulle », PR 1,
+     * ADR-0008). C'est le seul cas où aucune équipe créée n'appelle la
      * porte des lignes après lui ; le balayage {@see PlanCompositionTest::testEveryVenueCreatorCallsTheDoor} voit
      * l'appel, pas qu'il est atteint.
      */
@@ -230,9 +231,9 @@ final class ParcImportExecuteTest extends WebTestCase
         $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'Palais Neuf']);
         self::assertInstanceOf(Venue::class, $venue, 'le gymnase dérivé est créé');
         self::assertSame(1, (int) $this->em->getConnection()->fetchOne(
-            'SELECT COUNT(*) FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ? AND participates AND NOT closure_lifted AND day_overrides IS NULL',
+            'SELECT COUNT(*) FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ? AND NOT participates AND NOT closure_lifted AND day_overrides IS NULL',
             [$holiday, $venue->getId()],
-        ), 'le gymnase créé a sa ligne au défaut dans les vacances');
+        ), 'le gymnase créé a sa ligne dans les vacances déjà nées, décochée');
     }
 
     public function testUncheckedDerivedLineIsNotWritten(): void

@@ -99,7 +99,10 @@ final class PlanBirthTeamDefaultTest extends KernelTestCase
         self::assertSame(['SM1' => [true, 2, 1], 'Loisir' => [true, 1, 1]], $this->linesByName($closure, $teams), 'une fermeture garde tout le club');
     }
 
-    /** Le gestionnaire coche tout dans des vacances neuves : rien ne le défait, ni la porte rappelée, ni une équipe ajoutée. */
+    /**
+     * Le gestionnaire coche tout dans des vacances neuves : rien ne le défait, ni la porte rappelée, ni une équipe ajoutée ;
+     * l'équipe ajoutée depuis arrive décochée (chantier « bulle », PR 1, ADR-0008), à lui de la cocher.
+     */
     public function testCheckingEveryTeamAfterBirthIsNeverUndone(): void
     {
         $teams = ['SM1' => $this->team('SM1', 1, 2), 'Loisir' => $this->team('Loisir', 5, 1)];
@@ -111,7 +114,7 @@ final class PlanBirthTeamDefaultTest extends KernelTestCase
         $teams['U9'] = $this->team('U9', 5, 1);
         $this->em->clear();
 
-        self::assertSame(['SM1' => [true, 2, 1], 'Loisir' => [true, 1, 1], 'U9' => [true, 1, 1]], $this->linesByName($holiday, $teams), 'tout reste coché ; une équipe ajoutée depuis l\'est aussi');
+        self::assertSame(['SM1' => [true, 2, 1], 'Loisir' => [true, 1, 1], 'U9' => [false, 1, 1]], $this->linesByName($holiday, $teams), 'tout reste coché ; une équipe ajoutée depuis arrive décochée');
     }
 
     protected function setUp(): void

@@ -737,8 +737,6 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
 
-        $planId = $this->planIdOf($entry);
-
         // (U11 ∩ FEMININE) − COMPETITION = A seule (B n'est pas féminine, C est exclue).
         $constraint = $this->constraint(
             $club,
@@ -751,6 +749,8 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             RuleIntensity::PREFERRED,
         );
         $this->em->flush();
+        // Le plan de la période naît après la règle : sa ligne est au défaut de sa nature.
+        $planId = $this->planIdOf($entry);
 
         return [$club, $season, $entry, $planId, $constraint->getId(), $teamA->getId()];
     }
@@ -854,15 +854,6 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
 
-        $planId = $this->planIdOf($entry);
-
-        // Réglages de période : l'équipe en pause, le gymnase désactivé.
-        $teamOverride = self::getContainer()->get(PlanComposition::class)->lineOf($planId, $teamPaused->getId());
-        $teamOverride->setParticipating(false);
-
-        self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueDisabled->getId()]->setParticipating(false);
-        $this->em->flush();
-
         $ids = [
             // Gardée : TEAM valide sur l'équipe active.
             'teamOk' => $this->constraint($club, $season, ConstraintScope::TEAM, $teamActive->getId(), ConstraintFamily::TIME, ['maxStartTime' => '20:00'], null)->getId(),
@@ -891,6 +882,16 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             // ferait échouer le récap sur une règle que le solveur ne verra jamais.
             'datedDeactivated' => $this->constraint($club, $season, ConstraintScope::TEAM, $teamPaused->getId(), ConstraintFamily::TIME, [], $entry->getId())->getId(),
         ];
+        $this->em->flush();
+
+        // Le plan de la période naît après les règles de saison : leurs lignes sont au défaut de sa nature.
+        $planId = $this->planIdOf($entry);
+
+        // Réglages de période : l'équipe en pause, le gymnase désactivé.
+        $teamOverride = self::getContainer()->get(PlanComposition::class)->lineOf($planId, $teamPaused->getId());
+        $teamOverride->setParticipating(false);
+
+        self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueDisabled->getId()]->setParticipating(false);
         $this->em->flush();
 
         // PR C (vacances) — une PERMANENTE de portée ÉQUIPE est désormais OFF par défaut dans un
@@ -1022,14 +1023,14 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
 
-        $planId = $this->planIdOf($entry);
-
         $ids = [
             'club' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ['maxStartTime' => '21:00'], null)->getId(),
             'team' => $this->constraint($club, $season, ConstraintScope::TEAM, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ConstraintFamily::TIME, ['maxStartTime' => '20:00'], null)->getId(),
             'coach' => $this->constraint($club, $season, ConstraintScope::COACH, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', ConstraintFamily::COACH_AVAILABILITY, ['unavailableDays' => [3]], null)->getId(),
         ];
         $this->em->flush();
+        // Le plan de la période naît après les règles : leurs lignes sont au défaut de sa nature.
+        $planId = $this->planIdOf($entry);
 
         return [$club, $season, $entry, $planId, $ids];
     }

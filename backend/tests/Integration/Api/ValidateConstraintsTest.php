@@ -541,13 +541,13 @@ final class ValidateConstraintsTest extends WebTestCase
     public function testPermanentConstraintsNamingADisabledVenueAreWarnedAndDropped(): void
     {
         $venueId = $this->venue('Barros');
-        $entry = $this->period(CalendarEntryPeriodType::CLOSURE);
-        $this->disableVenueForPeriod($this->planIdOf($entry), $venueId);
-
         // Deux HARD TIME sur CE gymnase, contradictoires entre elles : si le filtre
         // disparaissait, le conflit ressortirait en 422 — l'assertion n'est pas vacante.
+        // Posées avant la naissance de la période : la fermeture les applique (défaut de sa nature).
         $this->venueScopedConstraint('SM1 impose Barros', $venueId, ['maxStartTime' => '10:00']);
         $this->venueScopedConstraint('SM2 impose Barros', $venueId, ['minStartTime' => '12:00']);
+        $entry = $this->period(CalendarEntryPeriodType::CLOSURE);
+        $this->disableVenueForPeriod($this->planIdOf($entry), $venueId);
 
         $data = $this->validateForPeriod($entry);
 
@@ -578,6 +578,8 @@ final class ValidateConstraintsTest extends WebTestCase
     public function testDatedConstraintNamingADisabledVenueIsWarnedAndDropped(): void
     {
         $venueId = $this->venue('Barros');
+        // L'équipe existe avant la naissance de la période : la fermeture la coche.
+        $teamId = $this->team(sessionsPerWeek: 1);
         $entry = $this->period(CalendarEntryPeriodType::CLOSURE);
         $this->disableVenueForPeriod($this->planIdOf($entry), $venueId);
 
@@ -589,7 +591,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setSeasonId($this->season->getId());
         $constraint->setName('SM1 exige 2 séances à Barros');
         $constraint->setScope(ConstraintScope::TEAM);
-        $constraint->setScopeTargetId($this->team(sessionsPerWeek: 1));
+        $constraint->setScopeTargetId($teamId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
         $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['minAtVenueId' => $venueId, 'minAtVenueCount' => 2]);
