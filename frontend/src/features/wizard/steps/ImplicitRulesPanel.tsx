@@ -325,11 +325,6 @@ export function TravelRuleNotice({ schedulePlanId }: { schedulePlanId: string | 
         )}
       </div>
       <p className="text-xs text-muted-foreground">{T.travelIntro}</p>
-      {undefined !== season ? (
-        <p className="text-xs italic text-muted-foreground">
-          {T.travelSeasonReference(TRAVEL_INTENSITY_CRANS.find((cran) => cran.value === season.intensity)?.label ?? season.intensity, season.toleranceMinutes, season.defaultMinutes)}
-        </p>
-      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-foreground">{T.travelLevel}</span>
@@ -355,6 +350,12 @@ export function TravelRuleNotice({ schedulePlanId }: { schedulePlanId: string | 
           })}
         </div>
       </div>
+      {/* Le repère de la saison, collé au niveau qu'il compare (même style que les repères des règles de bien-être). */}
+      {undefined !== season ? (
+        <p className="text-xs italic text-muted-foreground">
+          {T.travelSeasonReference(TRAVEL_INTENSITY_CRANS.find((cran) => cran.value === season.intensity)?.label ?? season.intensity, season.toleranceMinutes, season.defaultMinutes)}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-end gap-4">
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">

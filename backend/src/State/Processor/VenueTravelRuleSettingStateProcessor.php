@@ -67,6 +67,8 @@ final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
 
         $planId = $this->soclePlan->fromApi($data->schedulePlanId, $seasonId);
         if (null !== $data->schedulePlanId) {
+            // Une chaîne vide passe `Assert\Uuid` : la garde commune la refuse comme un plan inconnu (jamais un 500).
+            $this->assertSchedulePlanExists($this->entityManager, $planId);
             $planSeasonId = $this->entityManager->getConnection()->fetchOne(
                 'SELECT season_id FROM schedule_plan WHERE id = :pid AND club_id = :club',
                 ['pid' => $planId, 'club' => $clubId],
