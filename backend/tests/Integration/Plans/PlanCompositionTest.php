@@ -474,7 +474,10 @@ final class PlanCompositionTest extends WebTestCase
     private function validateASeasonVersion(): void
     {
         $this->scopeGucToClub($this->club->getId());
-        $planId = $this->seasonPlan();
+        // Lu en SQL, pas par `SeasonPlanOf` : celui-ci rappelle la porte des lignes, qui poserait la ligne manquante avant
+        // la validation et ferait passer le test sans elle.
+        $planId = $this->em->getConnection()->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = \'SEASON\'', [$this->season->getId()]);
+        self::assertIsString($planId);
         $version = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V')->setStatus(ScheduleStatus::COMPLETED)->setSchedulePlanId($planId);
         $this->em->persist($version);
         $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
