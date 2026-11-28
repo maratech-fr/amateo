@@ -7,6 +7,8 @@
   Restent en vigueur ici : le modèle Plan → Versions → Pointeur, « valider = pointer », le « Rouvrir » d'un plan de
   PÉRIODE, la règle de la version chargée (amendement 2026-11-03, avec l'exception nommée de l'ADR-0007), la grille
   et les règles de bien-être possédées par la période, les verrous d'une période, les amendements de fermeture.
+- **Invariant 14 remplacé par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation en cours : le code livré
+  l'applique encore) : toucher au socle ne supprime plus aucun plan de période, la structure informe les plannings.
 - **Décidé avec le fondateur** point par point (session 2026-07-12) ; référence produit :
   [`specs/courantes/types-de-planning.md`](../../specs/courantes/types-de-planning.md).
 
