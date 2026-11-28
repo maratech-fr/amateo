@@ -372,7 +372,7 @@ export function GenerateStep() {
           ) : null}
           {/* Lancer / transcrire : gestes de gestionnaire, absents pour un Membre (il lit l'écran). */}
           <ManagerOnly>
-          <div className="flex flex-col items-center gap-3 sm:flex-row">
+          <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-center">
             <Button
               size="lg"
               onClick={start}

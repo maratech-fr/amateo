@@ -30,11 +30,12 @@ export interface ChangesAnnouncement {
 }
 
 /**
- * Ce que change la validation (lot 5) : la liste famille par famille (ou « rien ne change ») ; pour le planning de
- * saison, la phrase qui dit que les plannings de période gardent leurs règles, leur grille et leurs séances
- * (ADR-0008). Le serveur décide ; l'écran affiche.
+ * Ce que change la validation (lot 5) : la liste famille par famille (ou « rien ne change ») ; au dialogue de
+ * validation du planning de saison, la phrase qui dit que les plannings de période gardent leurs règles, leur grille
+ * et leurs séances (ADR-0008) — « Valider ces modifications » le dit déjà dans son introduction. Le serveur décide ;
+ * l'écran affiche.
  */
-function ChangesList({ announcement, isSeason }: { announcement: ChangesAnnouncement; isSeason: boolean }) {
+function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcement: ChangesAnnouncement; keepsPeriodPlansNote?: boolean }) {
   // Une règle (un groupe) porte sa ligne de plan (ses membres) à côté : la règle seule se dit, la ligne ne la double pas.
   const lines = announcement.changes.filter(
     (line) =>
@@ -70,7 +71,7 @@ function ChangesList({ announcement, isSeason }: { announcement: ChangesAnnounce
           </ul>
         </>
       )}
-      {isSeason ? <p className="mt-2">{PLANNING_TEXTS.validateKeepsPeriodPlans}</p> : null}
+      {keepsPeriodPlansNote ? <p className="mt-2">{PLANNING_TEXTS.validateKeepsPeriodPlans}</p> : null}
     </div>
   );
 }
@@ -127,7 +128,7 @@ export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy,
           ))}
         </ul>
       ) : null}
-      {null === announcement ? null : <ChangesList announcement={announcement} isSeason={isSeason} />}
+      {null === announcement ? null : <ChangesList announcement={announcement} keepsPeriodPlansNote={isSeason} />}
       {/* P2-52 — l'annonce « salle perdue » N'APPARAÎT QUE si N>0 (aucun bruit préventif sinon).
           Ton destructif encadré, distinct des deux paragraphes en prose ci-dessus/dessous. */}
       {orphan.orphanCount > 0 ? (
@@ -217,7 +218,7 @@ export function ApplyPendingChangesDialog({ impact, loading, failed, busy, onRet
       ) : null}
       {undefined === impact || loading ? null : (
         <>
-          <ChangesList announcement={{ changes: impact.changes, coachChanges: impact.coachChanges ?? [] }} isSeason />
+          <ChangesList announcement={{ changes: impact.changes, coachChanges: impact.coachChanges ?? [] }} />
           <div aria-live="polite" className="mt-3 text-sm text-foreground">
             {/* Le contrôle n'est fait que pour un gestionnaire (seul à ouvrir ce dialogue) : non fait, il ne dit rien. */}
             {false === impact.checkPerformed ? null : impact.checkInconclusive ? (
