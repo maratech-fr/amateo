@@ -347,7 +347,7 @@ final class ScheduleConstraintBuilder
             return self::TRAVEL_DEFAULTS;
         }
 
-        throw new LogicException(\sprintf('Le plan de période %s ne porte pas sa règle de trajet : il la reçoit à sa naissance.', $planId));
+        throw new LogicException(\sprintf('Le planning de période %s ne porte pas sa règle de trajet : il la reçoit à sa naissance.', $planId));
     }
 
     /**

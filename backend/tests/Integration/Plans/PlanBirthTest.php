@@ -199,7 +199,7 @@ final class PlanBirthTest extends KernelTestCase
     private function assertWellbeingRulesCopied(string $planId): void
     {
         $byKey = [];
-        foreach ($this->rows('SELECT rule_key, intensity, params FROM implicit_rule_setting WHERE schedule_plan_id = ? ORDER BY rule_key', $planId) as $row) {
+        foreach ($this->rows('SELECT rule_key, intensity, params FROM implicit_rule_setting WHERE schedule_plan_id = ? AND rule_key <> \'travelTime\' ORDER BY rule_key', $planId) as $row) {
             $byKey[(string) $row['rule_key']] = [(string) $row['intensity'], null === $row['params'] ? null : json_decode((string) $row['params'], true, 512, \JSON_THROW_ON_ERROR)];
         }
         self::assertSame(['ageAscending', 'coachRestDay', 'maxConsecutiveDays', 'maxConsecutiveSessions', 'salarieDistribution'], array_keys($byKey), 'les cinq règles de bien-être, copie totale');

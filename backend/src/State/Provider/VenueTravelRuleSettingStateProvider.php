@@ -66,7 +66,7 @@ final class VenueTravelRuleSettingStateProvider implements ProviderInterface
         }
         if (!$this->soclePlan->isSeasonPlan($planId)) {
             // Cas impossible : un plan de période reçoit sa règle de trajet à sa naissance. Jamais un repli sur la saison.
-            throw new LogicException(\sprintf('Le plan de période %s ne porte pas sa règle de trajet.', $planId));
+            throw new LogicException(\sprintf('Le planning de période %s ne porte pas sa règle de trajet.', $planId));
         }
         $defaults = ScheduleConstraintBuilder::TRAVEL_DEFAULTS;
 
