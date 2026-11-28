@@ -379,7 +379,7 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
 - **Décision** : [ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md), « chaque planning vit dans sa bulle ».
 - **Ce que le gestionnaire voit changer** : valider le planning de saison ne supprime plus aucune période ; une période ne suit plus les règles du planning de saison après sa naissance ; un changement de structure affiche « à revoir » sur les plannings touchés.
 - **Défait** : la suppression des plans de période futurs à la validation, la propagation des lignes de règle (`PlanComposition::propagateSocleChanges`), la lecture directe des règles du socle par une période (`PeriodConstraintSelector`). **Touche** les plans des lots 5 (comportements livrés) et 9 (décision 6, ligne A2, `onSocleAppliesChanged`, ligne 29), qui portent un bloc daté.
-- **Dépend de** : lot 5 (livré), et décide avec lui de l'ordre par rapport au lot 9.
+- **Dépend de** : après la PR 3 du lot 9 ; avant les PR 4 à 6 du lot 9 et avant le lot 6.
 
 ## 4. Ce qui n'est pas dans ces lots
 

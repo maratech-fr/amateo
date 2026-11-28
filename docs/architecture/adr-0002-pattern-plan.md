@@ -289,8 +289,8 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
 
 13. **Créer un plan CLOSURE/HOLIDAY exige que le plan SEASON soit pointé** (version
     choisie non-null) — reprend la règle actuelle « les plans secondaires attendent la
-    validation du socle ».
-14. **Toucher au socle quand des plans secondaires existent = destruction confirmée** :
+    validation du socle ». (La suite de la règle, « les plans secondaires attendent », reste ; ce que la validation du socle supprime ensuite est remplacé par l'[ADR-0008](adr-0008-planning-bubble.md), réalisation en cours.)
+14. **Toucher au socle quand des plans secondaires existent = destruction confirmée** (remplacé par l'[ADR-0008](adr-0008-planning-bubble.md), réalisation en cours : le code applique encore ce qui suit) :
     remettre le pointeur SEASON à null (re-travailler) ou le changer, alors qu'une période
     **pas encore commencée** (`startDate > aujourd'hui`) **PORTE un plan, validé ou non**
     (`CalendarEntryRepository::findWithPlanNotStarted`) → avertissement proportionné
