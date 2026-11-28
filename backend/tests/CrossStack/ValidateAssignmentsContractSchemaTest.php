@@ -12,8 +12,8 @@ use App\Entity\PlanTeam;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Service\EngineClient;
 use App\Service\ScheduleConstraintBuilder;
 use PHPUnit\Framework\Attributes\Group;
@@ -151,7 +151,7 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['type' => 'preferred']);
 
         // Le CONTEXTE vient du vrai builder (« même vocabulaire que /generate »).

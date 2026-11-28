@@ -4,10 +4,11 @@ import { useCalendarEntry, usePeriodAnchor } from "@/features/cockpit/queries";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { buildTagTeamIds, resolveConstraintTeamIds, targetsTags } from "@/shared/lib/tagTeamIds";
 import { cn } from "@/shared/lib/utils";
 
-import type { Constraint, ConstraintRuleType } from "../api";
+import type { Constraint } from "../api";
 import {
   useCreatePeriodConstraintOverride,
   useDeletePeriodConstraintOverride,
@@ -22,7 +23,7 @@ import {
 import { PeriodAnchorGate } from "./PeriodAnchorGate";
 
 /** Libellés gestionnaire (jamais l'enum brut à l'écran). */
-const RULE_LABEL: Record<ConstraintRuleType, string> = {
+const RULE_LABEL: Record<ActiveRuleIntensity, string> = {
   HARD: "Obligatoire",
   PREFERRED: "Préféré",
 };

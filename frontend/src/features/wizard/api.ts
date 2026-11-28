@@ -6,6 +6,7 @@ import type { DeletionImpact } from "@/shared/api/deletionImpact";
 import type { CoachGender } from "@/shared/lib/coachWording";
 import type { ToReplaceEntry } from "@/features/planning/lib/toReplaceReason";
 import { sortByName } from "@/shared/lib/nameOrder";
+import type { ActiveRuleIntensity, RuleIntensity } from "@/shared/lib/ruleIntensity";
 // P4-148 — `Gender`/`TeamLevel` (l'identité FFBB d'une équipe) sont descendus dans shared/lib/ ;
 // on les ré-exporte ici pour ne pas casser les ~consommateurs qui les lisent depuis ce module.
 import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
@@ -710,20 +711,15 @@ export const autofillVenueTravelTimes = (): Promise<{ queued: boolean; alreadyRu
 // --- Levier d'intensité de la règle de trajet (P2-53 RMM-8 PR-4) ---
 
 /**
- * Le cran de la règle « Trajet entre gymnases » — store DÉDIÉ, singleton par club+saison :
- * OFF (Inactive — la règle n'est pas émise, la matrice reste stockée), PREFERRED (préférence
- * souple) ou MANDATORY (obligatoire).
- */
-export type VenueTravelRuleIntensity = "OFF" | "PREFERRED" | "MANDATORY";
-
-/**
  * Le levier RÉSOLU (stocké OU défauts : PREFERRED, tolérance 20, défaut 20). `isDefault` : true
  * tant qu'aucune ligne stockée. `toleranceMinutes` = battement toléré retranché du barème ;
- * `defaultMinutes` = temps d'un couple de gymnases sans temps saisi.
+ * `defaultMinutes` = temps d'un couple de gymnases sans temps saisi. `intensity` : OFF (Inactive —
+ * la règle n'est pas émise, la matrice reste stockée), PREFERRED (préférence souple) ou HARD
+ * (obligatoire).
  */
 export interface VenueTravelRuleSetting {
   ruleKey: "travelTime";
-  intensity: VenueTravelRuleIntensity;
+  intensity: RuleIntensity;
   toleranceMinutes: number;
   defaultMinutes: number;
   isDefault: boolean;
@@ -731,7 +727,7 @@ export interface VenueTravelRuleSetting {
 
 /** Corps du PUT du levier. */
 export interface VenueTravelRuleSettingPayload {
-  intensity: VenueTravelRuleIntensity;
+  intensity: RuleIntensity;
   toleranceMinutes?: number;
   defaultMinutes?: number;
 }
@@ -751,7 +747,6 @@ export const updateTravelRuleSetting = (payload: VenueTravelRuleSettingPayload):
 // se rendent. Son effet moteur passe par socleReferenceAssignments (keep), pas par le payload.
 export type ConstraintFamily = "TIME" | "DAY" | "FACILITY" | "COACH_AVAILABILITY" | "SEASON_SLOTS";
 export type ConstraintScope = "CLUB" | "TEAM" | "COACH" | "FACILITY";
-export type ConstraintRuleType = "HARD" | "PREFERRED";
 
 export interface Constraint {
   id: string;
@@ -759,7 +754,7 @@ export interface Constraint {
   scope: ConstraintScope;
   scopeTargetId: string | null;
   family: ConstraintFamily;
-  ruleType: ConstraintRuleType;
+  ruleType: ActiveRuleIntensity;
   config: Record<string, unknown>;
   isActive: boolean;
 }
@@ -769,7 +764,7 @@ export interface ConstraintPayload {
   scope: ConstraintScope;
   scopeTargetId?: string | null;
   family: ConstraintFamily;
-  ruleType: ConstraintRuleType;
+  ruleType: ActiveRuleIntensity;
   config: Record<string, unknown>;
   isActive?: boolean;
   /** Attach to a CalendarEntry (period) → dated constraint, excluded from base generation. */
@@ -817,13 +812,12 @@ export const deleteConstraint = (id: string): Promise<void> => api.delete(`const
  * le serveur (422). Voir `App\ApiResource\ImplicitRuleSettingResource`.
  */
 export type ImplicitRuleKey = "coachRestDay" | "salarieDistribution" | "maxConsecutiveSessions" | "ageAscending" | "maxConsecutiveDays";
-/** `OFF` = « Ignorée » : la règle n'est pas appliquée. Une règle OPT-IN (P2-42) y naît ; les autres
- *  y sont réglées par le club. La présence d'un salarié n'accepte jamais `HARD` (422). */
-export type ImplicitRuleIntensity = "HARD" | "PREFERRED" | "OFF";
 
 export interface ImplicitRuleSetting {
   ruleKey: ImplicitRuleKey;
-  intensity: ImplicitRuleIntensity;
+  /** `OFF` = « Ignorée » : la règle n'est pas appliquée. Une règle OPT-IN (P2-42) y naît ; les autres
+   *  y sont réglées par le club. La présence d'un salarié n'accepte jamais `HARD` (422). */
+  intensity: RuleIntensity;
   /** Seuil de repos coach — non-null UNIQUEMENT pour coachRestDay (le serveur le résout ainsi). */
   minRestDays: number | null;
   /** Plafond de créneaux consécutifs — non-null UNIQUEMENT pour maxConsecutiveSessions. */
@@ -836,7 +830,7 @@ export interface ImplicitRuleSetting {
 }
 
 export interface ImplicitRuleSettingPayload {
-  intensity: ImplicitRuleIntensity;
+  intensity: RuleIntensity;
   minRestDays?: number;
   maxConsecutive?: number;
   maxConsecutiveDays?: number;

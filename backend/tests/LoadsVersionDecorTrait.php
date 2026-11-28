@@ -17,10 +17,10 @@ use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\PlacementStatus;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -129,7 +129,7 @@ trait LoadsVersionDecorTrait
         $this->scopeGucToClub($this->clubId);
         $rule = (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setName('Pas avant ' . $minStart)
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['minStartTime' => $minStart])->setIsActive(true);
+            ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => $minStart])->setIsActive(true);
         $this->em->persist($rule);
         $this->em->flush();
         static::getContainer()->get(PlanComposition::class)->ensureLines($this->seasonId);

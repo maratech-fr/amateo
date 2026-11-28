@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { coachShortName } from "@/shared/lib/coachName";
 import { downloadBlob } from "@/shared/lib/download";
 import { errorMessage } from "@/shared/lib/errorMessage";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { useMe } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
@@ -1010,7 +1011,7 @@ export function useCreateTeamLink() {
 export function useUpdateTeamLink() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ link, input }: { link: matchesApi.TeamLink; input: { linkType?: matchesApi.TeamLinkType; trainingIntensity?: matchesApi.TeamLinkIntensity } }) =>
+    mutationFn: ({ link, input }: { link: matchesApi.TeamLink; input: { linkType?: matchesApi.TeamLinkType; trainingIntensity?: ActiveRuleIntensity } }) =>
       matchesApi.updateTeamLink(link, input),
     onSuccess: () => invalidateTeamLinks(queryClient),
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),

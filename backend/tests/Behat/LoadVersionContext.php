@@ -129,7 +129,7 @@ final class LoadVersionContext extends BaseContext
             'teamIds' => [$this->smallClubTeamIds['U17F1'], $this->smallClubTeamIds['U15F1']], 'commonSessions' => 1, 'schedulePlanId' => null,
         ], $this->smallClubToken), 'le groupe U17F1 + U15F1');
         $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['intensity' => 'OFF'], $this->smallClubToken), [200], 'la règle de bien-être');
-        $this->expectStatus($this->apiPut('venue_travel_rule_settings/travelTime', ['intensity' => 'MANDATORY', 'toleranceMinutes' => 15, 'defaultMinutes' => 25], $this->smallClubToken), [200], 'la règle de trajet');
+        $this->expectStatus($this->apiPut('venue_travel_rule_settings/travelTime', ['intensity' => 'HARD', 'toleranceMinutes' => 15, 'defaultMinutes' => 25], $this->smallClubToken), [200], 'la règle de trajet');
         $this->playerId = $this->createdId($this->apiPost('coach_player_memberships', [
             'coachId' => $this->smallClubCoachIds['Dominique'], 'teamId' => $this->smallClubTeamIds['U20M1'], 'isActive' => true,
         ], $this->smallClubToken), 'Dominique joue en U20M1');

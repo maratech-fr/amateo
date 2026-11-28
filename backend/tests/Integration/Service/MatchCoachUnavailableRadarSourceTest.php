@@ -14,9 +14,9 @@ use App\Entity\Season;
 use App\Entity\TeamCoach;
 use App\Entity\User;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Service\ConflictRadarLoader;
@@ -196,7 +196,7 @@ final class MatchCoachUnavailableRadarSourceTest extends KernelTestCase
         $constraint = (new Constraint)
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('indispo wizard')->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId)
-            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)
             ->setConfig(['coachId' => $coachId, 'unavailableDays' => [$weekday], 'fromTime' => $from, 'untilTime' => $until]);
         $this->em->persist($constraint);
         $this->em->flush();
@@ -208,7 +208,7 @@ final class MatchCoachUnavailableRadarSourceTest extends KernelTestCase
         $constraint = (new MatchConstraint)
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId)
-            ->setRuleType(ConstraintRuleType::PREFERRED)->setDaysOfWeek([$weekday])
+            ->setRuleType(RuleIntensity::PREFERRED)->setDaysOfWeek([$weekday])
             ->setKickoffMin(DateTimeImmutable::createFromFormat('!H:i', $kickoffMin) ?: null)
             ->setKickoffMax(DateTimeImmutable::createFromFormat('!H:i', $kickoffMax) ?: null);
         $this->em->persist($constraint);

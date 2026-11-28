@@ -18,10 +18,10 @@ use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -152,7 +152,7 @@ final class ManualPlacementOutsideLiftedRuleTest extends KernelTestCase
 
         $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Vendredi imposé')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($teams['Seniors A'])->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::HARD)->setConfig(['forcedDays' => [self::FRIDAY]])->setIsActive(true));
+            ->setRuleType(RuleIntensity::HARD)->setConfig(['forcedDays' => [self::FRIDAY]])->setIsActive(true));
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setTeamId($teams['Cadets'])->setVenueId($venue->getId())
             ->setDayOfWeek(self::FRIDAY)->setStartTime(new DateTimeImmutable('1970-01-01 18:00'))->setDurationMinutes(90));
 

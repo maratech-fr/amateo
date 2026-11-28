@@ -26,7 +26,8 @@ import { excludeTagNames, targetTagNames } from "@/shared/lib/tagTeamIds";
 import { cn } from "@/shared/lib/utils";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 
-import type { Constraint, ConstraintFamily, ConstraintPayload, ConstraintRuleType } from "../api";
+import type { Constraint, ConstraintFamily, ConstraintPayload } from "../api";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { dayLabelLong } from "@/shared/lib/days";
 import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useUpdateConstraint, useWizardCoachPlayers, useWizardCoaches, useWizardConstraints, useWizardTeamCoaches, useWizardTeamTagAssignments, useWizardTeamTags, useWizardTeams, useActiveTeams, useActiveVenues, useWizardVenues, useReservations } from "../queries";
 import { useCalendarEntry, useEntryConflicts, usePeriodAnchor } from "@/features/cockpit/queries";
@@ -46,10 +47,10 @@ const FAMILIES: { key: ConstraintFamily; label: string }[] = [
 // sémantique propre nulle part, et LOCK (« on ne verrouille que les créneaux », ALIGN-18)
 // n'était qu'un HARD déguisé. Le backend ne peut plus émettre ni l'un ni l'autre — les
 // valeurs d'enum ont disparu.
-const RULES: ConstraintRuleType[] = ["PREFERRED", "HARD"];
+const RULES: ActiveRuleIntensity[] = ["PREFERRED", "HARD"];
 
 /** Libellés gestionnaire (jamais l'enum brut à l'écran). */
-const RULE_LABEL: Record<ConstraintRuleType, string> = {
+const RULE_LABEL: Record<ActiveRuleIntensity, string> = {
   HARD: "Obligatoire",
   PREFERRED: "Préféré",
 };
@@ -153,7 +154,7 @@ export function ConstraintsStep() {
   // seule, "wellbeing" = règles réglables (implicit_rule_settings). "constraint"/"reserve"
   // pilotent le formulaire de contraintes / la réservation.
   const [mode, setMode] = useState<"constraint" | "reserve" | "base" | "wellbeing">("constraint");
-  const [ruleType, setRuleType] = useState<ConstraintRuleType>("PREFERRED");
+  const [ruleType, setRuleType] = useState<ActiveRuleIntensity>("PREFERRED");
   // target: "" = toutes les équipes (CLUB) · "tag:NAME" = un groupe · sinon un id d'équipe (TEAM)
   const [target, setTarget] = useState("");
   // Affinage d'un groupe (P2-29) — visible SEULEMENT quand la cible est un tag. « ET AUSSI » =
@@ -355,7 +356,7 @@ export function ConstraintsStep() {
       // maxEndTime (fin de séance) n'existe que dur côté engine : le chemin soft
       // (preferredTime) ne lit que min/maxStartTime → une "Fini avant" préférée
       // serait un placebo. Dès qu'on impose une fin, la règle est obligatoire.
-      const timeRule: ConstraintRuleType = "" !== endTime ? "HARD" : ruleType;
+      const timeRule: ActiveRuleIntensity = "" !== endTime ? "HARD" : ruleType;
       return { name: `${who} · ${parts}`, scope, scopeTargetId, family, ruleType: timeRule, config };
     }
     if ("DAY" === family) {
@@ -396,7 +397,7 @@ export function ConstraintsStep() {
       const verb = "preferred" === effectiveVenueMode ? "préfère" : "évite";
       // D1 — « préfère » est TOUJOURS PREFERRED (épinglé, jamais la valeur d'état, qui peut
       // fuir d'un « évite » HARD posé juste avant) ; « évite » garde son sélecteur.
-      const venueRule: ConstraintRuleType = "preferred" === effectiveVenueMode ? "PREFERRED" : ruleType;
+      const venueRule: ActiveRuleIntensity = "preferred" === effectiveVenueMode ? "PREFERRED" : ruleType;
       return { name: `${who} · ${verb} ${venueName.get(venueId)}`, scope, scopeTargetId, family, ruleType: venueRule, config };
     }
     // COACH_AVAILABILITY
@@ -942,7 +943,7 @@ export function ConstraintsStep() {
                 // — une pastille figée « Préféré », comme « Obligatoire » l'est pour les règles dures.
                 <RuleBadge label={RULE_LABEL.PREFERRED} />
               ) : (
-                <Select aria-label={WIZARD_TEXTS.ruleLabel} wrapperClassName="w-28" value={ruleType} onChange={(e) => setRuleType(e.target.value as ConstraintRuleType)}>
+                <Select aria-label={WIZARD_TEXTS.ruleLabel} wrapperClassName="w-28" value={ruleType} onChange={(e) => setRuleType(e.target.value as ActiveRuleIntensity)}>
                   {RULES.map((r) => (
                     <option key={r} value={r}>
                       {RULE_LABEL[r]}

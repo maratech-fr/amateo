@@ -11,8 +11,8 @@ use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTravelRuleSetting;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Tests\CreatesPeopleAndPlacesTrait;
@@ -91,14 +91,16 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
     }
 
     /**
-     * PR-4 — le LEVIER Obligatoire : une intensité stockée MANDATORY est ÉMISE MANDATORY (le
-     * défaut 20 reste). Falsification sens 1 : un builder qui garderait PREFERRED en dur échoue.
+     * PR-4 — le LEVIER Obligatoire : une intensité rangée `HARD` (un seul vocabulaire, lot 9 PR 2) est ÉMISE
+     * `MANDATORY`, le mot que lit le moteur (`RuleIntensity::engineValue()`, demande inchangée ; le défaut 20 reste).
+     * Falsification sens 1 : un builder qui garderait PREFERRED en dur échoue ; un builder qui émettrait la valeur
+     * rangée telle quelle aussi.
      */
-    public function testStoredMandatoryIntensityIsEmitted(): void
+    public function testStoredHardIntensityIsEmittedMandatory(): void
     {
         [$club, $season] = $this->seed();
         $this->travelTime($club, $season, 'aaaaaaaa-0000-4000-8000-00000000000a', 'bbbbbbbb-0000-4000-8000-00000000000a', 10, 20);
-        $this->travelRuleSetting($club, $season, VenueTravelRuleIntensity::MANDATORY);
+        $this->travelRuleSetting($club, $season, RuleIntensity::HARD);
         $this->em->flush();
 
         $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
@@ -106,7 +108,7 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
         self::assertSame(
             ['intensity' => 'MANDATORY', 'defaultMinutes' => 20, 'toleranceMinutes' => 20],
             $payload['implicitRules']['travelTime'],
-            'l’intensité stockée MANDATORY est émise MANDATORY (le levier Obligatoire), défaut 20 conservé',
+            'l’intensité rangée HARD est émise MANDATORY (le levier Obligatoire), défaut 20 conservé',
         );
     }
 
@@ -120,7 +122,7 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $this->travelTime($club, $season, 'aaaaaaaa-0000-4000-8000-00000000000b', 'bbbbbbbb-0000-4000-8000-00000000000b', 10, 20);
-        $this->travelRuleSetting($club, $season, VenueTravelRuleIntensity::PREFERRED);
+        $this->travelRuleSetting($club, $season, RuleIntensity::PREFERRED);
         $this->em->flush();
 
         $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
@@ -141,7 +143,7 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $this->travelTime($club, $season, 'aaaaaaaa-0000-4000-8000-00000000000c', 'bbbbbbbb-0000-4000-8000-00000000000c', 10, 20);
-        $this->travelRuleSetting($club, $season, VenueTravelRuleIntensity::MANDATORY, tolerance: 15, default: 30);
+        $this->travelRuleSetting($club, $season, RuleIntensity::HARD, tolerance: 15, default: 30);
         $this->em->flush();
 
         $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
@@ -162,7 +164,7 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $this->travelTime($club, $season, 'aaaaaaaa-0000-4000-8000-00000000000d', 'bbbbbbbb-0000-4000-8000-00000000000d', 10, 20);
-        $this->travelRuleSetting($club, $season, VenueTravelRuleIntensity::OFF);
+        $this->travelRuleSetting($club, $season, RuleIntensity::OFF);
         $this->em->flush();
 
         $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
@@ -302,7 +304,7 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
         return $this->venues[$id];
     }
 
-    private function travelRuleSetting(Club $club, Season $season, VenueTravelRuleIntensity $intensity, int $tolerance = 20, int $default = 20): VenueTravelRuleSetting
+    private function travelRuleSetting(Club $club, Season $season, RuleIntensity $intensity, int $tolerance = 20, int $default = 20): VenueTravelRuleSetting
     {
         $setting = new VenueTravelRuleSetting;
         $setting->setClubId($club->getId());

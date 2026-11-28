@@ -18,9 +18,9 @@ use App\Entity\Venue;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Tests\ComposesPlanConstraintsTrait;
@@ -152,7 +152,7 @@ final class ConstraintApiTest extends WebTestCase
      * obtenait un autre, sans le savoir. Désormais la valeur est refusée à la SOURCE : un 422 qui
      * nomme le champ fautif, jamais une transformation muette.
      *
-     * Falsifiable : remettre le case `BONUS` dans `ConstraintRuleType` fait repasser cette écriture
+     * Falsifiable : remettre le case `BONUS` dans `RuleIntensity` fait repasser cette écriture
      * en 201 (le `Assert\Choice` dérivé de `values()` l'admet de nouveau) — le test rougit ; le
      * retirer le rend vert.
      *
@@ -188,7 +188,7 @@ final class ConstraintApiTest extends WebTestCase
      * « verrouillé » qui n'existait plus et obtenait un dur, sans le savoir. Désormais la valeur
      * est refusée à la SOURCE : un 422 qui nomme le champ fautif, jamais une normalisation muette.
      *
-     * Falsifiable : remettre le case `LOCK` dans `ConstraintRuleType` fait repasser cette écriture
+     * Falsifiable : remettre le case `LOCK` dans `RuleIntensity` fait repasser cette écriture
      * en 201 (le `Assert\Choice` dérivé de `values()` l'admet de nouveau) — le test rougit ; le
      * retirer le rend vert.
      *
@@ -305,7 +305,7 @@ final class ConstraintApiTest extends WebTestCase
     public function testChangingAPreferredVenueRuleToMandatoryIsRefused(): void
     {
         $venue = $this->createVenue();
-        $constraint = $this->createFacilityConstraint(ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venue->getId()]);
+        $constraint = $this->createFacilityConstraint(RuleIntensity::PREFERRED, ['preferredVenueId' => $venue->getId()]);
 
         $this->client->loginUser($this->user);
         // PUT = remplacement complet (le DTO exige name/scope/family/ruleType) : on renvoie
@@ -329,7 +329,7 @@ final class ConstraintApiTest extends WebTestCase
     public function testAddingAPreferredVenueKeyToAMandatoryRuleIsRefused(): void
     {
         $venue = $this->createVenue();
-        $constraint = $this->createFacilityConstraint(ConstraintRuleType::HARD, ['forcedVenueId' => $venue->getId()]);
+        $constraint = $this->createFacilityConstraint(RuleIntensity::HARD, ['forcedVenueId' => $venue->getId()]);
 
         $this->client->loginUser($this->user);
         // La règle reste HARD, mais le config bascule d'un « impose » (forcedVenueId) à une
@@ -738,7 +738,7 @@ final class ConstraintApiTest extends WebTestCase
     /**
      * @param array<string, mixed> $config
      */
-    private function createFacilityConstraint(ConstraintRuleType $rule, array $config): Constraint
+    private function createFacilityConstraint(RuleIntensity $rule, array $config): Constraint
     {
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
@@ -829,7 +829,7 @@ final class ConstraintApiTest extends WebTestCase
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::from($scope));
         $constraint->setFamily(ConstraintFamily::DAY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['forbiddenDays' => [6]]);
 
         if ('CLUB' !== $scope) {

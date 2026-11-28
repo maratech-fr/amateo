@@ -24,11 +24,11 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -378,7 +378,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $facility->setName('Gym désactivé interdit');
         $facility->setScope(ConstraintScope::FACILITY);
         $facility->setFamily(ConstraintFamily::FACILITY);
-        $facility->setRuleType(ConstraintRuleType::HARD);
+        $facility->setRuleType(RuleIntensity::HARD);
         $facility->setScopeTargetId($off->getId());
         $facility->setCalendarEntryId($entry->getId());
         $this->em->persist($facility);
@@ -791,7 +791,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setName('Tag rule');
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['targetTag' => 'FEMININE']);
         $this->em->persist($c);
         $schedule = $this->overlaySchedule($club, $season, $entry);
@@ -899,7 +899,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setName($name);
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['minStartTime' => '20:00']);
         $this->em->persist($c);
     }
@@ -1030,7 +1030,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE_CLOSED);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Salle fermée');
         $constraint->setConfig(['type' => 'venue_closed']);
         $this->em->persist($constraint);
@@ -1064,7 +1064,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE_CLOSED);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Salle fermée');
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);
@@ -1139,7 +1139,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setName('Contrainte permanente');
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $this->em->persist($c);
         self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
@@ -1164,7 +1164,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setScope($scope);
         $c->setScopeTargetId($targetId);
         $c->setFamily(ConstraintScope::FACILITY === $scope ? ConstraintFamily::FACILITY : ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig([]);
         $this->em->persist($c);
         self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
@@ -1191,7 +1191,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId(self::VENUE_CLOSED);
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setCalendarEntryId($entry->getId());
         $this->em->persist($dated);
 

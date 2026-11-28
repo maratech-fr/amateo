@@ -19,8 +19,8 @@ use App\Entity\TeamCoach;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -120,7 +120,7 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId())->setSeasonId($seasonId);
         $constraint->setName('Indisponibilité')->setScope(ConstraintScope::COACH)->setScopeTargetId($ctx['coach']);
-        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2]]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);

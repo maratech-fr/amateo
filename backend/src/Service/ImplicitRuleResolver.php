@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Entity\ImplicitRuleSetting;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Plans\InForce;
 use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
@@ -77,7 +77,7 @@ final class ImplicitRuleResolver
     /** @return array<string, mixed> */
     private static function defaultEntry(ImplicitRuleKey $ruleKey): array
     {
-        return self::entryFrom($ruleKey, ImplicitRuleIntensity::HARD, null);
+        return self::entryFrom($ruleKey, RuleIntensity::HARD, null);
     }
 
     /**
@@ -85,7 +85,7 @@ final class ImplicitRuleResolver
      *
      * @return array<string, mixed>
      */
-    private static function entryFrom(ImplicitRuleKey $ruleKey, ImplicitRuleIntensity $intensity, ?array $params): array
+    private static function entryFrom(ImplicitRuleKey $ruleKey, RuleIntensity $intensity, ?array $params): array
     {
         $entry = ['intensity' => $intensity->value];
 
@@ -152,7 +152,7 @@ final class ImplicitRuleResolver
 
         $ignored = [];
         foreach ($resolved as $ruleKey => $entry) {
-            if (ImplicitRuleIntensity::OFF->value === ($entry['intensity'] ?? null)) {
+            if (RuleIntensity::OFF->value === ($entry['intensity'] ?? null)) {
                 $ignored[] = $ruleKey;
             }
         }
@@ -184,7 +184,7 @@ final class ImplicitRuleResolver
             // moteur lit son absence comme « inactive ». Le PUT garde l'affichage inactif via le
             // repli `inactiveEntry()`. Une règle HISTORIQUE OFF, elle, part en `OFF` EXPLICITE
             // (contrat 1.11) : son absence vaudrait HARD au moteur.
-            if ($ruleKey->isOptIn() && ImplicitRuleIntensity::OFF === $setting->getIntensity()) {
+            if ($ruleKey->isOptIn() && RuleIntensity::OFF === $setting->getIntensity()) {
                 continue;
             }
             $resolved[$ruleKey->value] = self::entryFrom($ruleKey, $setting->getIntensity(), $setting->getParams());

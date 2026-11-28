@@ -10,8 +10,8 @@ use ApiPlatform\State\ProcessorInterface;
 use App\ApiResource\ImplicitRuleSettingResource;
 use App\Dto\ImplicitRuleSettingInput;
 use App\Entity\ImplicitRuleSetting;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Service\ImplicitRuleResolver;
@@ -113,7 +113,7 @@ final class ImplicitRuleSettingStateProcessor implements ProcessorInterface
         }
         $seasonRow = $this->repository->findOneByScopeKey($clubId, $seasonId, $this->soclePlan->idOf($seasonId), $ruleKey);
         // À défaut de réglage de saison : le défaut, sauf pour le salarié, jamais obligatoire.
-        $fallback = ImplicitRuleKey::SALARIE_DISTRIBUTION === $ruleKey ? ImplicitRuleIntensity::PREFERRED : ImplicitRuleIntensity::HARD;
+        $fallback = ImplicitRuleKey::SALARIE_DISTRIBUTION === $ruleKey ? RuleIntensity::PREFERRED : RuleIntensity::HARD;
         $planRow->setIntensity($seasonRow instanceof ImplicitRuleSetting ? $seasonRow->getIntensity() : $fallback);
         $planRow->setParams($seasonRow instanceof ImplicitRuleSetting ? $seasonRow->getParams() : null);
         $this->entityManager->flush();
@@ -121,13 +121,13 @@ final class ImplicitRuleSettingStateProcessor implements ProcessorInterface
 
     private function upsert(string $clubId, string $seasonId, string $planId, ImplicitRuleKey $ruleKey, ImplicitRuleSettingInput $input): ImplicitRuleSettingResource
     {
-        $intensity = ImplicitRuleIntensity::tryFrom($input->intensity ?? '')
-            ?? throw new UnprocessableEntityHttpException(\sprintf('« %s » n\'est pas une intensité connue. Valeurs acceptées : %s.', $input->intensity ?? '(absente)', implode(', ', ImplicitRuleIntensity::values())));
+        $intensity = RuleIntensity::tryFrom($input->intensity ?? '')
+            ?? throw new UnprocessableEntityHttpException(\sprintf('« %s » n\'est pas une intensité connue. Valeurs acceptées : %s.', $input->intensity ?? '(absente)', implode(', ', RuleIntensity::values())));
 
         // La présence d'un salarié n'est jamais obligatoire : deux crans seulement, Souhaitée ou
         // Ignorée. « Ignorée » (OFF) vaut pour toutes les règles : une règle historique part alors
         // au moteur en OFF explicite (`ImplicitRuleResolver`), son absence y vaudrait HARD.
-        if (ImplicitRuleKey::SALARIE_DISTRIBUTION === $ruleKey && ImplicitRuleIntensity::HARD === $intensity) {
+        if (ImplicitRuleKey::SALARIE_DISTRIBUTION === $ruleKey && RuleIntensity::HARD === $intensity) {
             throw new UnprocessableEntityHttpException('La présence d\'un salarié ne peut pas être obligatoire : choisissez Souhaitée ou Ignorée.');
         }
 

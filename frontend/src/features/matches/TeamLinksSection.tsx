@@ -6,10 +6,11 @@ import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { Select } from "@/shared/components/ui/select";
 import { TeamSelect } from "@/shared/components/ui/team-select";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import type { TeamLike, TierLike } from "@/shared/lib/teamTiers";
 import { useCanManage } from "@/shared/session/queries";
 
-import type { TeamLink, TeamLinkIntensity, TeamLinkType } from "./api";
+import type { TeamLink, TeamLinkType } from "./api";
 import { useCreateTeamLink, useDeleteTeamLink, useTeamLinks, useUpdateTeamLink } from "./queries";
 import { INTENSITY_LABEL } from "./lib/teamLinkLabel";
 import { linkableBTeams } from "./lib/linkableTeams";
@@ -122,7 +123,7 @@ function EditableLinks<T extends TeamLike>({
   const teamAId = filterTeamId ?? selectedA;
   const [linkTeamBId, setLinkTeamBId] = useState("");
   const [linkType, setLinkType] = useState<TeamLinkType>("NOT_SIMULTANEOUS");
-  const [linkIntensity, setLinkIntensity] = useState<TeamLinkIntensity>("PREFERRED");
+  const [linkIntensity, setLinkIntensity] = useState<ActiveRuleIntensity>("PREFERRED");
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const pendingDelete = links.find((l) => l.id === pendingDeleteId) ?? null;
 
@@ -180,10 +181,10 @@ function EditableLinks<T extends TeamLike>({
                 wrapperClassName="w-44"
                 value={link.trainingIntensity}
                 disabled={updateLink.isPending}
-                onChange={(e) => updateLink.mutate({ link, input: { trainingIntensity: e.target.value as TeamLinkIntensity } })}
+                onChange={(e) => updateLink.mutate({ link, input: { trainingIntensity: e.target.value as ActiveRuleIntensity } })}
               >
                 <option value="PREFERRED">{INTENSITY_LABEL.PREFERRED}</option>
-                <option value="MANDATORY">{INTENSITY_LABEL.MANDATORY}</option>
+                <option value="HARD">{INTENSITY_LABEL.HARD}</option>
               </Select>
             </label>
             <Button
@@ -236,9 +237,9 @@ function EditableLinks<T extends TeamLike>({
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             {TEXTS.training}
-            <Select aria-label={TEXTS.newIntensityAria} className="h-9" wrapperClassName="w-full" value={linkIntensity} onChange={(e) => setLinkIntensity(e.target.value as TeamLinkIntensity)}>
+            <Select aria-label={TEXTS.newIntensityAria} className="h-9" wrapperClassName="w-full" value={linkIntensity} onChange={(e) => setLinkIntensity(e.target.value as ActiveRuleIntensity)}>
               <option value="PREFERRED">{INTENSITY_LABEL.PREFERRED}</option>
-              <option value="MANDATORY">{INTENSITY_LABEL.MANDATORY}</option>
+              <option value="HARD">{INTENSITY_LABEL.HARD}</option>
             </Select>
           </label>
           <Button

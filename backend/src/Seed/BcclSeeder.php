@@ -40,10 +40,8 @@ use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ClubRole;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
@@ -51,6 +49,7 @@ use App\Enum\MatchWeek;
 use App\Enum\OpponentLocationPrecision;
 use App\Enum\OpponentVenueLinkSource;
 use App\Enum\OpponentVenueSuggestionSource;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\SubscriptionOrigin;
@@ -1034,7 +1033,7 @@ final class BcclSeeder
 
         // Helper idempotent (le nom fait office de clé naturelle) — défini en tête
         // pour que chaque groupe ci-dessous s'y appuie.
-        $addConstraint = function (string $name, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, ConstraintRuleType $rule, array $config) use ($manager, $club, $season): void {
+        $addConstraint = function (string $name, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, RuleIntensity $rule, array $config) use ($manager, $club, $season): void {
             $existing = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $club->getId(), 'name' => $name]);
             if ($existing instanceof Constraint) {
                 return;
@@ -1146,91 +1145,91 @@ final class BcclSeeder
         $manager->flush();
 
         // --- TIME (heures de début, portée club par tranche d'âge) ---
-        $addConstraint('Groupe EMB (U9-U11) · pas après 17:30', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['maxStartTime' => '17:30', 'targetTag' => 'EMB']);
+        $addConstraint('Groupe EMB (U9-U11) · pas après 17:30', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::HARD, ['maxStartTime' => '17:30', 'targetTag' => 'EMB']);
         // La règle des 18h50 vise « les adultes EN COMPÉTITION » : Senior + U21, sans le Basket
         // Santé (senior d'âge mais LOISIR). Cible combinée « ADULTE sauf LOISIR_ADULTE » — prouvé
         // en PR 2 : résout exactement SM1-4, SF1-3, U21M1-2. (Ex-tag maison SENIOR_COMPETITION,
         // retiré en PR 4 : une contrainte peut désormais croiser cible et exclusion.)
-        $addConstraint('Groupe Adulte (+ de 18) sauf Loisir adulte · pas avant 18:50', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['minStartTime' => '18:50', 'targetTags' => ['ADULTE'], 'excludeTags' => ['LOISIR_ADULTE']]);
+        $addConstraint('Groupe Adulte (+ de 18) sauf Loisir adulte · pas avant 18:50', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '18:50', 'targetTags' => ['ADULTE'], 'excludeTags' => ['LOISIR_ADULTE']]);
         // Saisie PAR LE FONDATEUR dans l'UI le 2026-08-15 (13:00), portée ici le même jour :
         // elle n'existait qu'en base — donc perdue au prochain reseed, et absente pour tout
         // autre poste ou pour la CI. C'est le SENIOR d'âge (+22) EN COMPÉTITION qui ne commence
         // pas avant 20:00 — plus tard que le plancher 18:50 des adultes ci-dessus, qu'elle
         // resserre pour ce sous-groupe (les deux HARD coexistent : la plus stricte gagne).
-        $addConstraint('Groupe Senior (+ de 22) + Compétition (hors loisir) · pas avant 20:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['minStartTime' => '20:00', 'targetTags' => ['SENIOR', 'COMPETITION']]);
-        $addConstraint('Groupe Jeune (U13-U18) · pas après 19:50', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['maxStartTime' => '19:50', 'targetTag' => 'JEUNE']);
+        $addConstraint('Groupe Senior (+ de 22) + Compétition (hors loisir) · pas avant 20:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '20:00', 'targetTags' => ['SENIOR', 'COMPETITION']]);
+        $addConstraint('Groupe Jeune (U13-U18) · pas après 19:50', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::HARD, ['maxStartTime' => '19:50', 'targetTag' => 'JEUNE']);
         // U15 : finir à 20h30 max ≈ début max 19h00 (séances ~90 min ; le modèle a maxStartTime, pas maxEndTime).
-        $addConstraint('Groupe U15 · pas après 19:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['maxStartTime' => '19:00', 'targetTag' => 'U15']);
-        $addConstraint('Groupe U13 · pas avant 17:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '17:00', 'targetTag' => 'U13']);
+        $addConstraint('Groupe U15 · pas après 19:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::HARD, ['maxStartTime' => '19:00', 'targetTag' => 'U15']);
+        $addConstraint('Groupe U13 · pas avant 17:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '17:00', 'targetTag' => 'U13']);
         // U13 : ne pas commencer après 19h00 (laisse la marge du vendredi 20h30, l'exception par-jour n'étant pas exprimable).
-        $addConstraint('Groupe U13 · pas après 19:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['maxStartTime' => '19:00', 'targetTag' => 'U13']);
+        $addConstraint('Groupe U13 · pas après 19:00', ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['maxStartTime' => '19:00', 'targetTag' => 'U13']);
 
         // --- DAY (jours imposés / interdits) ---
         // « uniquement » = allowedDays (whitelist : seul le vendredi permis). forcedDays
         // ne veut dire QUE « au moins une séance ce jour-là » côté engine (audit ENG-16).
-        $addConstraint(\sprintf('Veterans · uniquement %s', $dayLong(5)), ConstraintScope::TEAM, $teams['Veterans']->getId(), ConstraintFamily::DAY, ConstraintRuleType::HARD, ['allowedDays' => [5]]);
+        $addConstraint(\sprintf('Veterans · uniquement %s', $dayLong(5)), ConstraintScope::TEAM, $teams['Veterans']->getId(), ConstraintFamily::DAY, RuleIntensity::HARD, ['allowedDays' => [5]]);
         // Vétérans : créneau du soir imposé — début à 20h00 au plus tôt (réalité terrain :
         // ils passent après les jeunes/adultes, jamais avant 20h).
-        $addConstraint('Veterans · pas avant 20:00', ConstraintScope::TEAM, $teams['Veterans']->getId(), ConstraintFamily::TIME, ConstraintRuleType::HARD, ['minStartTime' => '20:00']);
+        $addConstraint('Veterans · pas avant 20:00', ConstraintScope::TEAM, $teams['Veterans']->getId(), ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '20:00']);
         // U21M2 : même plancher du soir (jeu Jean Vilar 20:30 + ven Debarros 20:30, réalité
         // terrain). La règle Senior+22 en compétition ci-dessus exclut les U21 (âge < 22),
         // d'où cette contrainte TEAM dédiée pour ce sous-groupe.
-        $addConstraint('U21M2 · pas avant 20:00', ConstraintScope::TEAM, $u21m2->getId(), ConstraintFamily::TIME, ConstraintRuleType::HARD, ['minStartTime' => '20:00']);
+        $addConstraint('U21M2 · pas avant 20:00', ConstraintScope::TEAM, $u21m2->getId(), ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '20:00']);
         // SM2 / SF2 : pas de séance le vendredi (nom auto-généré par le wizard « … · pas vendredi »).
-        $addConstraint(\sprintf('SM2 · pas %s', $dayLong(5)), ConstraintScope::TEAM, $teams['SM2']->getId(), ConstraintFamily::DAY, ConstraintRuleType::HARD, ['forbiddenDays' => [5]]);
-        $addConstraint(\sprintf('SF2 · pas %s', $dayLong(5)), ConstraintScope::TEAM, $teams['SF2']->getId(), ConstraintFamily::DAY, ConstraintRuleType::HARD, ['forbiddenDays' => [5]]);
+        $addConstraint(\sprintf('SM2 · pas %s', $dayLong(5)), ConstraintScope::TEAM, $teams['SM2']->getId(), ConstraintFamily::DAY, RuleIntensity::HARD, ['forbiddenDays' => [5]]);
+        $addConstraint(\sprintf('SF2 · pas %s', $dayLong(5)), ConstraintScope::TEAM, $teams['SF2']->getId(), ConstraintFamily::DAY, RuleIntensity::HARD, ['forbiddenDays' => [5]]);
         // Ajoutées dans l'app par le gestionnaire le 2026-08-18 (relevé de la base réelle) :
         // SM1 ne s'entraîne que le mardi et le jeudi, l'école de basket du mercredi que le
         // mercredi. Même forme que « Veterans · uniquement vendredi » : une whitelist de jours
         // (`allowedDays`), donc le nom auto-généré par le wizard énumère les jours permis.
-        $addConstraint(\sprintf('SM1 · uniquement %s, %s', $dayLong(2), $dayLong(4)), ConstraintScope::TEAM, $sm1->getId(), ConstraintFamily::DAY, ConstraintRuleType::HARD, ['allowedDays' => [2, 4]]);
-        $addConstraint(\sprintf('Mercredi Shark U9-U11 · uniquement %s', $dayLong(3)), ConstraintScope::TEAM, $teams['Mercredi Shark U9-U11']->getId(), ConstraintFamily::DAY, ConstraintRuleType::HARD, ['allowedDays' => [3]]);
+        $addConstraint(\sprintf('SM1 · uniquement %s, %s', $dayLong(2), $dayLong(4)), ConstraintScope::TEAM, $sm1->getId(), ConstraintFamily::DAY, RuleIntensity::HARD, ['allowedDays' => [2, 4]]);
+        $addConstraint(\sprintf('Mercredi Shark U9-U11 · uniquement %s', $dayLong(3)), ConstraintScope::TEAM, $teams['Mercredi Shark U9-U11']->getId(), ConstraintFamily::DAY, RuleIntensity::HARD, ['allowedDays' => [3]]);
 
         // Aucune séance le week-end pour les équipes EN COMPÉTITION (samedi ET dimanche) —
         // décision fondateur 2026-08-12. Le builder éclate cette règle CLUB en une contrainte
         // par équipe ; les réservations HARD du samedi (académies, Baby) restent posées.
-        $addConstraint(\sprintf('Groupe Compétition (hors loisir) · pas %s, %s', $dayLong(6), $dayLong(7)), ConstraintScope::CLUB, null, ConstraintFamily::DAY, ConstraintRuleType::HARD, ['forbiddenDays' => [6, 7], 'targetTag' => 'COMPETITION']);
+        $addConstraint(\sprintf('Groupe Compétition (hors loisir) · pas %s, %s', $dayLong(6), $dayLong(7)), ConstraintScope::CLUB, null, ConstraintFamily::DAY, RuleIntensity::HARD, ['forbiddenDays' => [6, 7], 'targetTag' => 'COMPETITION']);
 
         // --- FACILITY (gymnases imposés / interdits / préférés) ---
-        $addConstraint('Groupe Femme · évite ' . $venues['vJeanVilar']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ConstraintRuleType::HARD, ['forbiddenVenueId' => $venues['vJeanVilar']->getId(), 'targetTag' => 'FEMININE']);
+        $addConstraint('Groupe Femme · évite ' . $venues['vJeanVilar']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, RuleIntensity::HARD, ['forbiddenVenueId' => $venues['vJeanVilar']->getId(), 'targetTag' => 'FEMININE']);
         // Venue OBLIGATOIRE (HARD) = forcedVenueId : l'engine ne force la salle que
         // via forcedVenueId (ou preferredVenueId en HARD), jamais via un `venueId` —
         // clé qu'aucune branche du parseur ne lit (sinon contrainte silencieuse).
-        $addConstraint('SM4 · impose ' . $venues['vJeanVilar']->getName(), ConstraintScope::TEAM, $sm4->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::HARD, ['forcedVenueId' => $venues['vJeanVilar']->getId()]);
+        $addConstraint('SM4 · impose ' . $venues['vJeanVilar']->getName(), ConstraintScope::TEAM, $sm4->getId(), ConstraintFamily::FACILITY, RuleIntensity::HARD, ['forcedVenueId' => $venues['vJeanVilar']->getId()]);
         // SM2 : au moins une séance à Matéo (compte plancher minAtVenueId, toujours dur).
-        $addConstraint('SM2 · au moins 1 à ' . $venues['vMateo']->getName(), ConstraintScope::TEAM, $teams['SM2']->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::HARD, ['minAtVenueId' => $venues['vMateo']->getId(), 'minAtVenueCount' => 1]);
+        $addConstraint('SM2 · au moins 1 à ' . $venues['vMateo']->getName(), ConstraintScope::TEAM, $teams['SM2']->getId(), ConstraintFamily::FACILITY, RuleIntensity::HARD, ['minAtVenueId' => $venues['vMateo']->getId(), 'minAtVenueCount' => 1]);
         // Camus réservé EXCLUSIVEMENT aux Loisir 1/2/3 (HARD forcedVenueId, pas un simple nudge).
         foreach (['Loisir 1', 'Loisir 2', 'Loisir 3'] as $loisirName) {
-            $addConstraint($loisirName . ' · impose ' . $venues['vCamus']->getName(), ConstraintScope::TEAM, $teams[$loisirName]->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::HARD, ['forcedVenueId' => $venues['vCamus']->getId()]);
+            $addConstraint($loisirName . ' · impose ' . $venues['vCamus']->getName(), ConstraintScope::TEAM, $teams[$loisirName]->getId(), ConstraintFamily::FACILITY, RuleIntensity::HARD, ['forcedVenueId' => $venues['vCamus']->getId()]);
         }
         // Veterans interdits sur Camus/Jean Vilar/Tonkin/ADN (nom auto « Veterans · évite <gymnase> »).
         // JDR retiré de la liste (décision fondateur 2026-09-02) : l'interdit était une erreur du
         // planning de saison — l'overlay Matéo place précisément Veterans à JDR le vendredi 20:30.
         foreach (['vCamus', 'vJeanVilar', 'vTonkin', 'vAdn'] as $venueVar) {
             $venue = $venues[$venueVar];
-            $addConstraint('Veterans · évite ' . $venue->getName(), ConstraintScope::TEAM, $teams['Veterans']->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::HARD, ['forbiddenVenueId' => $venue->getId()]);
+            $addConstraint('Veterans · évite ' . $venue->getName(), ConstraintScope::TEAM, $teams['Veterans']->getId(), ConstraintFamily::FACILITY, RuleIntensity::HARD, ['forbiddenVenueId' => $venue->getId()]);
         }
         // Préférences de gymnase par niveau (portée club). Libellé du tag AFFICHÉ (« Départemental »,
         // « Loisir adulte/jeune ») exactement comme le sélecteur de cible du wizard.
-        $addConstraint('Groupe Départemental · préfère ' . $venues['vTonkin']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['targetTag' => 'DEPARTEMENTAL', 'preferredVenueId' => $venues['vTonkin']->getId()]);
-        $addConstraint('Groupe Départemental · préfère ' . $venues['vDebarrosAnnexe']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venues['vDebarrosAnnexe']->getId(), 'targetTag' => 'DEPARTEMENTAL']);
+        $addConstraint('Groupe Départemental · préfère ' . $venues['vTonkin']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['targetTag' => 'DEPARTEMENTAL', 'preferredVenueId' => $venues['vTonkin']->getId()]);
+        $addConstraint('Groupe Départemental · préfère ' . $venues['vDebarrosAnnexe']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['preferredVenueId' => $venues['vDebarrosAnnexe']->getId(), 'targetTag' => 'DEPARTEMENTAL']);
         $loisirLabels = [TeamLevel::LOISIR_ADULTE->value => 'Loisir adulte', TeamLevel::LOISIR_JEUNE->value => 'Loisir jeune'];
         foreach ([TeamLevel::LOISIR_ADULTE, TeamLevel::LOISIR_JEUNE] as $loisirLevel) {
-            $addConstraint('Groupe ' . $loisirLabels[$loisirLevel->value] . ' · préfère ' . $venues['vDebarrosAnnexe']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venues['vDebarrosAnnexe']->getId(), 'targetTag' => $loisirLevel->value]);
+            $addConstraint('Groupe ' . $loisirLabels[$loisirLevel->value] . ' · préfère ' . $venues['vDebarrosAnnexe']->getName(), ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['preferredVenueId' => $venues['vDebarrosAnnexe']->getId(), 'targetTag' => $loisirLevel->value]);
         }
         // Jean Vilar préféré pour les équipes départementales -2 (U15M2/U18M2/U21M2).
         foreach ([$u15m2, $u18m2, $u21m2] as $targetTeam) {
-            $addConstraint($targetTeam->getName() . ' · préfère ' . $venues['vJeanVilar']->getName(), ConstraintScope::TEAM, $targetTeam->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venues['vJeanVilar']->getId()]);
+            $addConstraint($targetTeam->getName() . ' · préfère ' . $venues['vJeanVilar']->getName(), ConstraintScope::TEAM, $targetTeam->getId(), ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['preferredVenueId' => $venues['vJeanVilar']->getId()]);
         }
         // U18M2 : Armand préféré. (U18F2 retirée le 2026-08-15 — terrain réel = JDR mardi +
         // Tonkin mercredi, zéro Armand ; voir la purge dans $staleNames.)
-        $addConstraint('U18M2 · préfère ' . $venues['vArmand']->getName(), ConstraintScope::TEAM, $u18m2->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venues['vArmand']->getId()]);
+        $addConstraint('U18M2 · préfère ' . $venues['vArmand']->getName(), ConstraintScope::TEAM, $u18m2->getId(), ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['preferredVenueId' => $venues['vArmand']->getId()]);
 
         // Préférences de gymnase saisies par le gestionnaire dans l'app le 2026-08-18 (relevé de
         // la base réelle). PREFERRED : le solveur s'y tient quand il peut, et signale l'écart
         // quand il ne peut pas — aucun risque d'infaisabilité, contrairement aux règles de jour.
         foreach ([['Baby 1', 'vMateo'], ['Baby 2', 'vMateo'], ['Section J.Macé', 'vMateo'], ['3x3', 'vAdn']] as [$teamName, $venueVar]) {
-            $addConstraint($teamName . ' · préfère ' . $venues[$venueVar]->getName(), ConstraintScope::TEAM, $teams[$teamName]->getId(), ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venues[$venueVar]->getId()]);
+            $addConstraint($teamName . ' · préfère ' . $venues[$venueVar]->getName(), ConstraintScope::TEAM, $teams[$teamName]->getId(), ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['preferredVenueId' => $venues[$venueVar]->getId()]);
         }
 
         // --- COACH_AVAILABILITY (indisponibilités ; 5 = vendredi, 4 = jeudi) ---
@@ -1240,7 +1239,7 @@ final class BcclSeeder
             // `coachId` en doublon est refusé depuis la validation stricte, et un club seedé
             // qui le porte ferme le gate du récap (bouton « Continuer » gris, e2e bloquée).
             // Nom auto-généré par le wizard : « <coach> · indispo <jour> » (indisponibilité).
-            $addConstraint($this->coachUnavailabilityName($coach, [$day]), ConstraintScope::COACH, $coach->getId(), ConstraintFamily::COACH_AVAILABILITY, ConstraintRuleType::HARD, ['unavailableDays' => [$day]]);
+            $addConstraint($this->coachUnavailabilityName($coach, [$day]), ConstraintScope::COACH, $coach->getId(), ConstraintFamily::COACH_AVAILABILITY, RuleIntensity::HARD, ['unavailableDays' => [$day]]);
         }
 
         $manager->flush();
@@ -1334,7 +1333,7 @@ final class BcclSeeder
                 $setting->setSeasonId($season->getId());
                 $setting->setSchedulePlanId($this->soclePlanOf($season));
                 $setting->setRuleKey($ruleKey);
-                $setting->setIntensity(ImplicitRuleIntensity::PREFERRED);
+                $setting->setIntensity(RuleIntensity::PREFERRED);
                 $manager->persist($setting);
             }
         }
@@ -2063,10 +2062,10 @@ final class BcclSeeder
      * overrides gymnase/équipe/contrainte, groupes de mutualisation, réservations, puis la
      * version transcrite pointée (validée). Tout idempotent.
      *
-     * @param array<string, Team>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  $teams
-     * @param array<string, Venue>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 $venues
-     * @param array<string, Coach>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 $coaches
-     * @param array{title: string, monday: string, sunday: string, activeVenues: list<string>, sessions: list<array{string, string, int, string, int}>, reservations?: list<array{string, string, int, string, int}>, groups: list<array{teams: list<string>, k: int}>, deactivatedConstraints: list<string|array{coach: string, day: int}>, constraints?: list<array{name: ?string, coach?: string, days?: list<int>, scope: ConstraintScope, target: string, family: ConstraintFamily, rule: ConstraintRuleType, config: array<string, mixed>}>} $week
+     * @param array<string, Team>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             $teams
+     * @param array<string, Venue>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            $venues
+     * @param array<string, Coach>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            $coaches
+     * @param array{title: string, monday: string, sunday: string, activeVenues: list<string>, sessions: list<array{string, string, int, string, int}>, reservations?: list<array{string, string, int, string, int}>, groups: list<array{teams: list<string>, k: int}>, deactivatedConstraints: list<string|array{coach: string, day: int}>, constraints?: list<array{name: ?string, coach?: string, days?: list<int>, scope: ConstraintScope, target: string, family: ConstraintFamily, rule: RuleIntensity, config: array<string, mixed>}>} $week
      */
     private function seedRepriseWeek(EntityManagerInterface $manager, Season $season, string $clubId, array $teams, array $venues, array $coaches, string $motherId, array $week): void
     {
@@ -2473,7 +2472,7 @@ final class BcclSeeder
             $closure->setScope(ConstraintScope::FACILITY);
             $closure->setScopeTargetId($mateo->getId());
             $closure->setFamily(ConstraintFamily::FACILITY);
-            $closure->setRuleType(ConstraintRuleType::HARD);
+            $closure->setRuleType(RuleIntensity::HARD);
             $closure->setName($incidentTitle);
             $closure->setConfig(['type' => 'venue_closed', 'startDate' => '2026-08-31', 'endDate' => '2026-10-16']);
             $closure->setCalendarEntryId($incident->getId());
@@ -2851,7 +2850,7 @@ final class BcclSeeder
      * future = une entrée de plus ici, pas du code. Séances : [équipe, gymnase, jour ISO,
      * 'HH:MM', durée]. capacity de grille et sessionsPerWeek se DÉRIVENT des séances.
      *
-     * @return list<array{title: string, monday: string, sunday: string, activeVenues: list<string>, sessions: list<array{string, string, int, string, int}>, reservations?: list<array{string, string, int, string, int}>, groups: list<array{teams: list<string>, k: int}>, deactivatedConstraints: list<string|array{coach: string, day: int}>, constraints?: list<array{name: ?string, coach?: string, days?: list<int>, scope: ConstraintScope, target: string, family: ConstraintFamily, rule: ConstraintRuleType, config: array<string, mixed>}>}>
+     * @return list<array{title: string, monday: string, sunday: string, activeVenues: list<string>, sessions: list<array{string, string, int, string, int}>, reservations?: list<array{string, string, int, string, int}>, groups: list<array{teams: list<string>, k: int}>, deactivatedConstraints: list<string|array{coach: string, day: int}>, constraints?: list<array{name: ?string, coach?: string, days?: list<int>, scope: ConstraintScope, target: string, family: ConstraintFamily, rule: RuleIntensity, config: array<string, mixed>}>}>
      */
     private function repriseWeeks(): array
     {
@@ -2906,9 +2905,9 @@ final class BcclSeeder
                 // indispo lundi + vendredi (U18M1, son équipe, ne s'entraîne que mardi/jeudi) — nom
                 // dérivé de l'entité (`name` null, `coach` + `days`).
                 'constraints' => [
-                    ['name' => 'Séniors masculins mutualisés · pas avant 20:30', 'scope' => ConstraintScope::TEAM, 'target' => 'SM1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['minStartTime' => '20:30']],
-                    ['name' => 'Séniors masculins mutualisés · pas avant 20:30', 'scope' => ConstraintScope::TEAM, 'target' => 'SM2', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['minStartTime' => '20:30']],
-                    ['name' => null, 'coach' => 'c11', 'days' => [1, 5], 'scope' => ConstraintScope::COACH, 'target' => 'c11', 'family' => ConstraintFamily::COACH_AVAILABILITY, 'rule' => ConstraintRuleType::HARD, 'config' => ['unavailableDays' => [1, 5]]],
+                    ['name' => 'Séniors masculins mutualisés · pas avant 20:30', 'scope' => ConstraintScope::TEAM, 'target' => 'SM1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['minStartTime' => '20:30']],
+                    ['name' => 'Séniors masculins mutualisés · pas avant 20:30', 'scope' => ConstraintScope::TEAM, 'target' => 'SM2', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['minStartTime' => '20:30']],
+                    ['name' => null, 'coach' => 'c11', 'days' => [1, 5], 'scope' => ConstraintScope::COACH, 'target' => 'c11', 'family' => ConstraintFamily::COACH_AVAILABILITY, 'rule' => RuleIntensity::HARD, 'config' => ['unavailableDays' => [1, 5]]],
                 ],
                 // Seuls les créneaux CHOISIS sont figés (équipes fanion — « on les impose au
                 // modèle car ça nous arrange », exercice solveur du 2026-09-01) : les deux blocs
@@ -3015,26 +3014,26 @@ final class BcclSeeder
                 // (preferredVenueVar → preferredVenueId dans seedRepriseWeek).
                 'constraints' => [
                     // Mineurs (U13/U15/U18 actifs de la semaine) · pas après 19:50 — une par équipe.
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U13F1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U13F2', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U13M1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15F1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15F2', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M2', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F2', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
-                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U18M1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U13F1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U13F2', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U13M1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15F1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15F2', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M2', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F2', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
+                    ['name' => 'Mineurs · pas après 19:50', 'scope' => ConstraintScope::TEAM, 'target' => 'U18M1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '19:50']],
                     // U15M · pas après 18:15 (les deux U15 masculins).
-                    ['name' => 'U15M · pas après 18:15', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M1', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '18:15']],
-                    ['name' => 'U15M · pas après 18:15', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M2', 'family' => ConstraintFamily::TIME, 'rule' => ConstraintRuleType::HARD, 'config' => ['maxStartTime' => '18:15']],
+                    ['name' => 'U15M · pas après 18:15', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M1', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '18:15']],
+                    ['name' => 'U15M · pas après 18:15', 'scope' => ConstraintScope::TEAM, 'target' => 'U15M2', 'family' => ConstraintFamily::TIME, 'rule' => RuleIntensity::HARD, 'config' => ['maxStartTime' => '18:15']],
                     // U18F · gymnase préféré JDR (PREFERRED, une par équipe — libellé par équipe).
-                    ['name' => 'U18F1 · préfère JDR', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F1', 'family' => ConstraintFamily::FACILITY, 'rule' => ConstraintRuleType::PREFERRED, 'config' => ['preferredVenueVar' => 'vJdr']],
-                    ['name' => 'U18F2 · préfère JDR', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F2', 'family' => ConstraintFamily::FACILITY, 'rule' => ConstraintRuleType::PREFERRED, 'config' => ['preferredVenueVar' => 'vJdr']],
+                    ['name' => 'U18F1 · préfère JDR', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F1', 'family' => ConstraintFamily::FACILITY, 'rule' => RuleIntensity::PREFERRED, 'config' => ['preferredVenueVar' => 'vJdr']],
+                    ['name' => 'U18F2 · préfère JDR', 'scope' => ConstraintScope::TEAM, 'target' => 'U18F2', 'family' => ConstraintFamily::FACILITY, 'rule' => RuleIntensity::PREFERRED, 'config' => ['preferredVenueVar' => 'vJdr']],
                     // SF1 · pas vendredi (SF1 ne s'entraîne pas le vendredi cette semaine).
-                    ['name' => 'SF1 · pas vendredi', 'scope' => ConstraintScope::TEAM, 'target' => 'SF1', 'family' => ConstraintFamily::DAY, 'rule' => ConstraintRuleType::HARD, 'config' => ['forbiddenDays' => [5]]],
+                    ['name' => 'SF1 · pas vendredi', 'scope' => ConstraintScope::TEAM, 'target' => 'SF1', 'family' => ConstraintFamily::DAY, 'rule' => RuleIntensity::HARD, 'config' => ['forbiddenDays' => [5]]],
                     // SM3 · gymnase préféré Armand (PREFERRED).
-                    ['name' => 'SM3 · préfère Armand', 'scope' => ConstraintScope::TEAM, 'target' => 'SM3', 'family' => ConstraintFamily::FACILITY, 'rule' => ConstraintRuleType::PREFERRED, 'config' => ['preferredVenueVar' => 'vArmand']],
+                    ['name' => 'SM3 · préfère Armand', 'scope' => ConstraintScope::TEAM, 'target' => 'SM3', 'family' => ConstraintFamily::FACILITY, 'rule' => RuleIntensity::PREFERRED, 'config' => ['preferredVenueVar' => 'vArmand']],
                 ],
                 // Seuls les créneaux CHOISIS sont figés (blocs fanion — « on les impose au modèle »,
                 // exercice solveur du 2026-09-01) : le bloc SM (lun/mar Armand 20:30 + jeu JDR

@@ -16,8 +16,8 @@ use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -152,7 +152,7 @@ trait EngineRequestTravelDecorTrait
         }
         $em->persist((new Constraint)->setId(self::erId('c057', 21))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_NEXT_SEASON)
             ->setName('Contrainte 21')->setScope(ConstraintScope::COACH)->setScopeTargetId(self::ER_NEXT_COACH_B)
-            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['unavailableDays' => [3]]));
+            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [3]]));
 
         $em->flush();
         // Les couples du lieu de Nord de cette saison. Nord–Sud est rangé lieu de Nord d'abord en base (le plus petit

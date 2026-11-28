@@ -12,8 +12,8 @@ use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\TeamCoach;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
 use App\Plans\PlanStates;
 use App\Structure\PersonEraser;
@@ -138,7 +138,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         $twinRule = $this->coachRule($this->decor['club'], $this->decor['current'], $twin->getId(), $twinRuleName);
         $teamRule = (new Constraint)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])
             ->setName($teamRuleName)->setScope(ConstraintScope::TEAM)->setScopeTargetId($this->decor['u13'])
-            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['unavailableDays' => [3]]);
+            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['unavailableDays' => [3]]);
         $this->em->persist($teamRule);
         $this->em->flush();
 
@@ -272,7 +272,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
     {
         $rule = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)
             ->setName($name)->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId)
-            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['unavailableDays' => [2]]);
+            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [2]]);
         $this->em->persist($rule);
         $this->em->flush();
 

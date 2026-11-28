@@ -15,8 +15,8 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
@@ -222,7 +222,7 @@ final class ReopenScheduleTest extends WebTestCase
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId('55555555-5555-4555-8555-555555555555');
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setCalendarEntryId($entry->getId());
         $this->em->persist($dated);
         $this->em->flush();

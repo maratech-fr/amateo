@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Repository\MatchConstraintRepository;
 use App\Structure\Family;
 use App\Structure\Level;
@@ -74,8 +74,8 @@ class MatchConstraint implements TenantOwnedInterface
     #[RefersTo(Coach::class, OnDelete::DELETE)]
     private ?string $scopeTargetId = null;
 
-    #[ORM\Column(length: 20, enumType: ConstraintRuleType::class)]
-    private ConstraintRuleType $ruleType = ConstraintRuleType::HARD;
+    #[ORM\Column(length: 20, enumType: RuleIntensity::class)]
+    private RuleIntensity $ruleType = RuleIntensity::HARD;
 
     /**
      * Jours ISO couverts par la règle (1=lundi..7=dimanche), plusieurs par règle.
@@ -184,12 +184,12 @@ class MatchConstraint implements TenantOwnedInterface
         return $this;
     }
 
-    public function getRuleType(): ConstraintRuleType
+    public function getRuleType(): RuleIntensity
     {
         return $this->ruleType;
     }
 
-    public function setRuleType(ConstraintRuleType $ruleType): self
+    public function setRuleType(RuleIntensity $ruleType): self
     {
         $this->ruleType = $ruleType;
 

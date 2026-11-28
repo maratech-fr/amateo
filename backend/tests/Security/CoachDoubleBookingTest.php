@@ -18,8 +18,8 @@ use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
@@ -508,7 +508,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($ctx['coachId']);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['coachId' => $ctx['coachId'], ...$config]);
         $constraint->setIsActive($isActive);
         $this->em->persist($constraint);
@@ -533,7 +533,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['coachId' => $coachId, ...$config]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);

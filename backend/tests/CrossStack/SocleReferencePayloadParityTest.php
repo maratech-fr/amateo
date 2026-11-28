@@ -15,8 +15,8 @@ use App\Entity\Team;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Message\GenerateScheduleMessage;
@@ -383,7 +383,7 @@ final class SocleReferencePayloadParityTest extends KernelTestCase
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($teamId)
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig([]);
         $this->em->persist($constraint);
     }

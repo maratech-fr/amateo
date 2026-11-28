@@ -8,7 +8,7 @@ use App\ApiResource\TeamLinkResource;
 use App\Dto\TeamLinkInput;
 use App\Entity\Team;
 use App\Entity\TeamLink;
-use App\Enum\TeamLinkIntensity;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
 
 /**
@@ -91,7 +91,7 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
         // création ; sur une édition on ne rétrograde pas silencieusement une valeur
         // envoyée. Seule une intensité EXPLICITE écrase.
         if (null !== $input->trainingIntensity) {
-            $entity->setTrainingIntensity(TeamLinkIntensity::from($input->trainingIntensity));
+            $entity->setTrainingIntensity(RuleIntensity::from($input->trainingIntensity));
         }
 
         // Foreign/unknown teams resolve to null through the tenant+season

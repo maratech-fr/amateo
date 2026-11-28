@@ -21,8 +21,8 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -237,7 +237,7 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId']);
         $constraint->setName('Indispo ' . $firstName)->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId());
-        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2], 'fromTime' => $from]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);

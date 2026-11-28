@@ -9,9 +9,10 @@ import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { Select } from "@/shared/components/ui/select";
 import { isNeverMandatory } from "@/shared/lib/implicitRules";
 import { readState } from "@/shared/lib/readState";
+import type { RuleIntensity } from "@/shared/lib/ruleIntensity";
 import { cn } from "@/shared/lib/utils";
 
-import type { ImplicitRuleIntensity, ImplicitRuleKey, ImplicitRuleSetting, ImplicitRuleSettingPayload, VenueTravelRuleIntensity } from "../api";
+import type { ImplicitRuleKey, ImplicitRuleSetting, ImplicitRuleSettingPayload } from "../api";
 import { PRODUCT_RULES, WELLBEING_RULES, isWellbeingKey } from "../lib/implicitRules";
 import { IMPLICIT_RULES_TEXTS as T } from "../texts/implicitRules";
 import { useImplicitRuleSettings, useResetImplicitRuleSetting, useTravelRuleSetting, useUpdateImplicitRuleSetting, useUpdateTravelRuleSetting, useVenueTravelTimes } from "../queries";
@@ -39,19 +40,19 @@ import { useImplicitRuleSettings, useResetImplicitRuleSetting, useTravelRuleSett
  */
 /** Les trois crans d'intensité, libellés humains, dans l'ordre « Obligatoire · Souhaitée · Ignorée ».
  *  Les valeurs techniques (HARD/PREFERRED/OFF) restent celles du contrat — jamais affichées telles quelles. */
-const INTENSITY_CRANS: { value: ImplicitRuleIntensity; label: string }[] = [
+const INTENSITY_CRANS: { value: RuleIntensity; label: string }[] = [
   { value: "HARD", label: T.cranMandatory },
   { value: "PREFERRED", label: T.cranPreferred },
   { value: "OFF", label: T.cranIgnored },
 ];
 
-function cransFor(ruleKey: ImplicitRuleKey): { value: ImplicitRuleIntensity; label: string }[] {
+function cransFor(ruleKey: ImplicitRuleKey): { value: RuleIntensity; label: string }[] {
   return isNeverMandatory(ruleKey) ? INTENSITY_CRANS.filter((cran) => "HARD" !== cran.value) : INTENSITY_CRANS;
 }
 
 /** Le cran affiché : une règle jamais obligatoire servie HARD (son défaut non stocké) se lit Souhaitée,
  *  le moteur traitant les deux en un même objectif. */
-function displayedIntensity(setting: ImplicitRuleSetting): ImplicitRuleIntensity {
+function displayedIntensity(setting: ImplicitRuleSetting): RuleIntensity {
   return isNeverMandatory(setting.ruleKey) && "HARD" === setting.intensity ? "PREFERRED" : setting.intensity;
 }
 
@@ -89,7 +90,7 @@ function thresholdOf(setting: ImplicitRuleSetting): { field: "minRestDays" | "ma
  * plus, optionnellement, un seuil ; l'omettre le ferait retomber au défaut. On renvoie donc
  * toujours le seuil résolu de la règle (ou la nouvelle valeur quand c'est lui qu'on change).
  */
-function buildPayload(setting: ImplicitRuleSetting, intensity: ImplicitRuleIntensity, nextThreshold?: number): ImplicitRuleSettingPayload {
+function buildPayload(setting: ImplicitRuleSetting, intensity: RuleIntensity, nextThreshold?: number): ImplicitRuleSettingPayload {
   const threshold = thresholdOf(setting);
   const payload: ImplicitRuleSettingPayload = { intensity };
   if (null !== threshold) {
@@ -136,7 +137,7 @@ function WellbeingRuleRow({
   seasonSetting: ImplicitRuleSetting | null;
   readOnly: boolean;
   highlighted: boolean;
-  onIntensity: (setting: ImplicitRuleSetting, intensity: ImplicitRuleIntensity) => void;
+  onIntensity: (setting: ImplicitRuleSetting, intensity: RuleIntensity) => void;
   onThreshold: (setting: ImplicitRuleSetting, value: number) => void;
   onReset: (ruleKey: ImplicitRuleKey) => void;
 }) {
@@ -229,8 +230,8 @@ export function ProductRulesPanel() {
   );
 }
 
-const TRAVEL_INTENSITY_CRANS: { value: VenueTravelRuleIntensity; label: string }[] = [
-  { value: "MANDATORY", label: T.cranMandatory },
+const TRAVEL_INTENSITY_CRANS: { value: RuleIntensity; label: string }[] = [
+  { value: "HARD", label: T.cranMandatory },
   { value: "PREFERRED", label: T.cranPreferred },
   { value: "OFF", label: T.cranIgnored },
 ];
@@ -271,7 +272,7 @@ export function TravelRuleNotice() {
   const canManage = useCanManage();
   const readOnly = true === useWorkingSeason()?.isReadonly || !canManage;
 
-  const intensity: VenueTravelRuleIntensity = settingQuery.data?.intensity ?? "PREFERRED";
+  const intensity: RuleIntensity = settingQuery.data?.intensity ?? "PREFERRED";
   const tolerance = settingQuery.data?.toleranceMinutes ?? 20;
   const defaultMinutes = settingQuery.data?.defaultMinutes ?? 20;
 
@@ -280,10 +281,10 @@ export function TravelRuleNotice() {
   }
 
   const off = "OFF" === intensity;
-  const commit = (patch: Partial<{ intensity: VenueTravelRuleIntensity; toleranceMinutes: number; defaultMinutes: number }>) =>
+  const commit = (patch: Partial<{ intensity: RuleIntensity; toleranceMinutes: number; defaultMinutes: number }>) =>
     update.mutate({ intensity, toleranceMinutes: tolerance, defaultMinutes, ...patch });
 
-  const applyIntensity = (next: VenueTravelRuleIntensity) => {
+  const applyIntensity = (next: RuleIntensity) => {
     if (next !== intensity) {
       commit({ intensity: next });
     }
@@ -426,7 +427,7 @@ export function WellbeingRulesPanel({ ruleTarget = null, schedulePlanId = null }
     requestAnimationFrame(() => el.scrollIntoView?.({ block: "center", behavior: "smooth" }));
   }, [ruleTarget, state]);
 
-  const applyIntensity = (setting: ImplicitRuleSetting, intensity: ImplicitRuleIntensity) => {
+  const applyIntensity = (setting: ImplicitRuleSetting, intensity: RuleIntensity) => {
     if (setting.intensity === intensity) {
       return;
     }

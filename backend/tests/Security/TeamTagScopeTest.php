@@ -12,8 +12,8 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLevel;
 use App\EventListener\CacheInvalidationListener;
@@ -322,7 +322,7 @@ final class TeamTagScopeTest extends KernelTestCase
         $rule->setName('Groupe U13 · pas avant 19:30');
         $rule->setScope(ConstraintScope::CLUB);
         $rule->setFamily(ConstraintFamily::TIME);
-        $rule->setRuleType(ConstraintRuleType::HARD);
+        $rule->setRuleType(RuleIntensity::HARD);
         $rule->setConfig(['targetTags' => ['U13'], 'minStartTime' => '19:30']);
         $this->em->persist($rule);
         $this->em->flush();

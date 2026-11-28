@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Repository\ConstraintRepository;
 use App\Structure\Family;
 use App\Structure\Level;
@@ -63,8 +63,8 @@ class Constraint implements TenantOwnedInterface
     #[ORM\Column(length: 20, enumType: ConstraintFamily::class)]
     private ConstraintFamily $family;
 
-    #[ORM\Column(length: 20, enumType: ConstraintRuleType::class)]
-    private ConstraintRuleType $ruleType;
+    #[ORM\Column(length: 20, enumType: RuleIntensity::class)]
+    private RuleIntensity $ruleType;
 
     /** @var array<string, mixed> */
     #[ORM\Column(type: 'json')]
@@ -233,12 +233,12 @@ class Constraint implements TenantOwnedInterface
         return $this;
     }
 
-    public function getRuleType(): ConstraintRuleType
+    public function getRuleType(): RuleIntensity
     {
         return $this->ruleType;
     }
 
-    public function setRuleType(ConstraintRuleType $ruleType): self
+    public function setRuleType(RuleIntensity $ruleType): self
     {
         $this->ruleType = $ruleType;
 

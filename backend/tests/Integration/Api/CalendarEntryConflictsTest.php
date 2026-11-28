@@ -17,8 +17,8 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
@@ -387,7 +387,7 @@ final class CalendarEntryConflictsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setCalendarEntryId($entry->getId());
         $this->em->persist($constraint);
 
@@ -416,7 +416,7 @@ final class CalendarEntryConflictsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $incidentStart, 'endDate' => $incidentEnd]);
         $this->em->persist($constraint);

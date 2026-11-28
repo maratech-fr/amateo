@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Entity\ImplicitRuleSetting;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -87,8 +87,8 @@ final class ImplicitRuleSettingRepository extends ServiceEntityRepository
             $valuesPlaceholders[] = \sprintf('(:k%d, :d%d)', $i, $i);
             $params['k' . $i] = $key->value;
             $params['d' . $i] = $key->isOptIn()
-                ? ImplicitRuleIntensity::OFF->value
-                : ImplicitRuleIntensity::HARD->value;
+                ? RuleIntensity::OFF->value
+                : RuleIntensity::HARD->value;
         }
 
         $this->getEntityManager()->getConnection()->executeStatement(

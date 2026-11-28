@@ -18,9 +18,9 @@ use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
 use App\Plans\SoclePlan;
@@ -167,7 +167,7 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
         $f = $this->seedLegacyVersion();
         $this->scopeGucToClub($f['clubId']);
         $this->em->persist((new VenueTravelRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])
-            ->setIntensity(VenueTravelRuleIntensity::MANDATORY)->setToleranceMinutes(35));
+            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(35));
         $this->em->flush();
         $states = self::getContainer()->get(PlanStates::class);
         $states->store($this->reloadLegacy($f), $states->capture($f['planId']));

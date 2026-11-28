@@ -13,8 +13,8 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
@@ -198,7 +198,7 @@ final class TenantIsolationTest extends WebTestCase
         $setting->setSeasonId($seasonA->getId());
         $setting->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonA->getId()));
         $setting->setRuleKey(ImplicitRuleKey::COACH_REST_DAY);
-        $setting->setIntensity(ImplicitRuleIntensity::PREFERRED);
+        $setting->setIntensity(RuleIntensity::PREFERRED);
         $this->em->persist($setting);
         $this->em->flush();
 

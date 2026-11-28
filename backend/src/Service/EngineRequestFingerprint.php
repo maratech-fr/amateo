@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamCoachRole;
 use App\Enum\TeamLinkType;
 
@@ -45,7 +45,7 @@ final class EngineRequestFingerprint
     private const array LITERALS = ['TEAM_COACH', 'COACH_PLAYER_UNAVAILABILITY', 'PRIORITY_TIER', 'TO_PLACE', 'AWAY', 'FIXED'];
 
     /** Énumérations dont les valeurs entrent dans une demande. */
-    private const array ENUMS = [LockLevel::class, ConstraintRuleType::class, ConstraintScope::class, ConstraintFamily::class, TeamLinkType::class, TeamCoachRole::class];
+    private const array ENUMS = [LockLevel::class, RuleIntensity::class, ConstraintScope::class, ConstraintFamily::class, TeamLinkType::class, TeamCoachRole::class];
 
     /** @var array<string, true>|null */
     private static ?array $clearWords = null;

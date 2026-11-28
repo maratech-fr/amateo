@@ -7,8 +7,8 @@ namespace App\Tests\Unit\State\Processor;
 use App\Dto\ConstraintInput;
 use App\Entity\Constraint;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\State\Processor\AbstractStateProcessor;
 use App\State\Processor\ConstraintStateProcessor;
 use Doctrine\ORM\EntityManagerInterface;
@@ -74,7 +74,7 @@ final class ConstraintStateProcessorTest extends TestCase
             ->setScope(ConstraintScope::CLUB)
             ->setScopeTargetId(null)
             ->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['maxStartTime' => '18:00'])
             ->setIsActive(true)
             ->setSortOrder(0);

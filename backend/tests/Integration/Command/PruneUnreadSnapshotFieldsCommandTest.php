@@ -18,12 +18,11 @@ use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\PendingChanges;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
@@ -193,7 +192,7 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         $f = $this->seedClub();
         $this->scopeGucToClub($f['clubId']);
         $this->em->persist((new VenueTravelRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])
-            ->setIntensity(VenueTravelRuleIntensity::MANDATORY)->setToleranceMinutes(35));
+            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(35));
         $this->em->flush();
         $f['scheduleId'] = $this->version($f, $this->freshPayload($f), hash('sha256', 'empreinte de la recette d\'avant le lot 5'));
         $this->storeACopyOf($f);
@@ -881,7 +880,7 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         foreach (['Pas le dimanche' => [7], 'Pas le samedi' => [6]] as $name => $days) {
             $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
                 ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
-                ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['forbiddenDays' => $days]));
+                ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['forbiddenDays' => $days]));
         }
         $this->em->flush();
 
