@@ -263,10 +263,12 @@ final class SoclePlansContext extends BaseContext
             ),
             admin: true,
         );
+        // Reçue une minute avant : la date du froid validé est à la seconde, et « Valider ces modifications » suit la
+        // doléance de moins d'une seconde — une réponse de la même seconde ne serait pas « avant ».
         $this->dbalExec(
             \sprintf(
                 'INSERT INTO coach_wish (id, version, created_at, updated_at, club_id, season_id, calendar_entry_id, week_start, team_id, slots_wanted, unavailable_days)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'%s\', \'%s\', \'%s\', 2, \'[]\')',
+                . ' VALUES (\'%s\', 1, now() - interval \'1 minute\', now() - interval \'1 minute\',\'%s\', \'%s\', \'%s\', \'%s\', \'%s\', 2, \'[]\')',
                 $this->collecteWishId,
                 $this->clubId,
                 $this->seasonId,
