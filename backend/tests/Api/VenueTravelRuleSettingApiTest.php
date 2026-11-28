@@ -185,9 +185,12 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => $otherPlan, 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422, 'le plan d\'un autre club est refusé');
         $foreign = $this->errorBody();
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => 'deadbeef-0000-4000-8000-000000000001', 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(422, 'un plan inconnu est refusé');
-        self::assertSame($this->errorBody(), $foreign, 'même réponse pour le plan d\'un autre club et pour un plan inconnu');
+        // Un plan inconnu, et un plan vide (une chaîne vide passe `Assert\Uuid`) : même refus, jamais un 500.
+        foreach (['deadbeef-0000-4000-8000-000000000001' => 'un plan inconnu', '' => 'un plan vide'] as $unknown => $what) {
+            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => (string) $unknown, 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(422, \sprintf('%s est refusé', $what));
+            self::assertSame($this->errorBody(), $foreign, \sprintf('même réponse pour le plan d\'un autre club et pour %s', $what));
+        }
 
         $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $otherPlan, [], [], $this->authHeaders($user));
         $read = json_decode((string) $this->client->getResponse()->getContent(), true);
