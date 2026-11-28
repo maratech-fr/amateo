@@ -254,7 +254,7 @@ describe("Gymnases de saison — le clic pose un créneau, ou une occupation si 
 describe("Gymnases de saison — planning validé (lot 5, PR 5) : la grille se modifie, la modification attend la validation", () => {
   /**
    * Le planning validé reste en vigueur pendant qu'on retravaille : le gestionnaire pose et ouvre un créneau comme
-   * avant la validation. Jumeau Behat, cité : `le-socle-commande-les-plans.feature`, « Le planning de saison et les
+   * avant la validation. Jumeau Behat, cité : `chaque-planning-vit-dans-sa-bulle.feature`, « Le planning de saison et les
    * vacances ont chacun leur grille » (un créneau ajouté sans valider, des vacances nées sur la grille en vigueur).
    */
   it("gestionnaire : « Créneau » est offert, la case pose un créneau, et le créneau existant s'ouvre", async () => {

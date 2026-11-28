@@ -12,13 +12,16 @@ use Behat\Step\When;
 use RuntimeException;
 
 /**
- * Le planning de saison commande les plannings de période (ADR-0002), sur la stack qui tourne.
+ * Chaque planning vit dans sa bulle (ADR-0008), sur la stack qui tourne.
  *
- * Prouve la souveraineté du socle : valider annonce ce qui change (`GET /api/schedules/{id}/validate-impact`, lot 5,
- * PR 6) et se confirme sur le jeton de la liste vue ; seul un changement du froid efface les plannings de période
- * ENTIÈREMENT à venir (critère `findWithPlanNotStarted` : date de début > aujourd'hui), jamais ceux déjà commencés ni la
- * collecte ; un nom, un verrou, une séance déplacée n'effacent rien (décor : petit club jetable pour l'annonce, qui
- * paie une génération ; club de démonstration pour les gestes sans génération, remis en place en fin de scénario) ;
+ * Prouve : valider le planning de saison (régénéré puis validé, sans jeton ; ou « Valider ces modifications ») annonce
+ * ce qui change (`GET /api/schedules/{id}/validate-impact`, `GET /api/schedule_plans/{id}/pending-impact`) et ne
+ * supprime aucun planning de période, à venir ou commencé ; une règle ajoutée au planning de saison ne part pas avec la
+ * génération d'une période déjà née (sa ligne y arrive décochée, chantier « bulle » PR 1), elle part avec celle d'une
+ * fermeture née ensuite ; une doléance reçue avant porte la mention ; une équipe ou un gymnase créé après la naissance
+ * de vacances y arrive décoché et n'y reçoit aucune séance, coché dans une fermeture née ensuite (décor : petit club
+ * jetable, palier 60 s) ; un nom, un verrou ne s'annoncent pas, une séance déplacée s'annonce sans être du froid (club
+ * de démonstration pour les gestes sans génération, remis en place en fin de scénario) ;
  * le retravailler (lot 5, PR 5) ne détruit rien, garde ce qui attend la validation, et l'état « en
  * attente » (`GET /api/schedule_plans/{id}/pending-changes`) le dit ; revenir au planning en vigueur
  * (« Charger » la version en vigueur) abandonne les modifications ; des vacances nées pendant des
@@ -40,7 +43,7 @@ final class SoclePlansContext extends BaseContext
 
     /**
      * La famille de la ligne « séances déplacées » de l'annonce (`changes`), pour information seulement : elle porte
-     * toujours `destroys: false`. Nom choisi par le test (contrat de la PR 6) ; un renommage côté code est mécanique.
+     * toujours `cold: false`. Nom choisi par le test (contrat de la PR 6) ; un renommage côté code est mécanique.
      */
     private const string MOVED_SESSIONS = 'ScheduleSlotTemplate';
 
@@ -103,8 +106,21 @@ final class SoclePlansContext extends BaseContext
 
     private string $replacingCoachId = '';
 
-    /** La version générée après des modifications froides (scénario de l'annonce). */
-    private string $candidateId = '';
+    /** Le planning de période du scénario de la bulle et sa version (née avant la règle). */
+    private string $periodPlanId = '';
+
+    private string $periodVersionId = '';
+
+    /** Le plan de période dont la prochaine étape « sa génération » parle : celui du scénario, puis la fermeture née ensuite. */
+    private string $currentPeriodPlanId = '';
+
+    /** La règle « pas le vendredi » ajoutée au planning de saison. */
+    private string $fridayRuleId = '';
+
+    /** Les vacances de février du scénario des objets créés après coup, et l'objet créé : `team|<id>` ou `venue|<id>`. */
+    private string $februaryPlanId = '';
+
+    private string $createdObject = '';
 
     /** @var array<mixed> la dernière annonce lue (`GET /api/schedules/{id}/validate-impact`) */
     private array $impact = [];
@@ -278,68 +294,207 @@ final class SoclePlansContext extends BaseContext
         }
     }
 
-    #[Given('une règle et deux créneaux ajoutés au planning de saison, puis une version générée')]
-    public function uneRegleEtDeuxCreneauxPuisUneVersionGeneree(): void
+    #[Given('/^le planning (?P<periode>de vacances à venir|d\'une fermeture commencée), préparé avec une version$/u')]
+    public function lePlanningDePeriodePrepareAvecUneVersion(string $periode): void
+    {
+        $holiday = 'de vacances à venir' === $periode;
+        $start = $this->smallClubFutureMonday($holiday ? 35 : 91, $holiday ? 5 : 4);
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period',
+            'periodType' => $holiday ? 'holiday' : 'closure',
+            'title' => $holiday ? 'Vacances à venir (bulle)' : 'Fermeture commencée (bulle)',
+            'startDate' => $start,
+            'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->token);
+        $this->periodPlanId = $this->openSmallClubPeriodPlan($this->idOf($entry, 'période du scénario'));
+        $this->currentPeriodPlanId = $this->periodPlanId;
+        // Une version, sans solve : la transcription du planning de saison en vigueur.
+        $this->periodVersionId = $this->transcribeSmallClubSocleToPlan($this->periodPlanId);
+        if (!$holiday) {
+            // Pointage : l'API refuse une fenêtre passée ; la fermeture, née à venir, a commencé hier.
+            $today = date('Y-m-d');
+            $startedOn = date('Y-m-d', (int) strtotime($today . ' -1 day'));
+            $endsOn = date('Y-m-d', (int) strtotime($today . ' +4 days'));
+            $this->dbalExec(\sprintf('UPDATE calendar_entry SET start_date=\'%s\', end_date=\'%s\' WHERE id=(SELECT calendar_entry_id FROM schedule_plan WHERE id=\'%s\')', $startedOn, $endsOn, $this->periodPlanId), admin: true);
+            $this->dbalExec(\sprintf('UPDATE schedule_plan SET start_date=\'%s 00:00:00+00\', end_date=\'%s 00:00:00+00\' WHERE id=\'%s\'', $startedOn, $endsOn, $this->periodPlanId), admin: true);
+        }
+    }
+
+    #[Given('la règle « pas le vendredi » pour tout le club ajoutée au planning de saison')]
+    public function laReglePasLeVendrediAjouteeAuPlanningDeSaison(): void
     {
         $rule = $this->apiPost('constraints', [
-            'name' => 'U11 · plutôt après 18:00', 'scope' => 'CLUB', 'family' => 'TIME', 'ruleType' => 'PREFERRED',
-            'config' => ['targetTags' => ['U11'], 'minStartTime' => '18:00'], 'isActive' => true,
+            'name' => 'Pas le vendredi (bulle)', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD',
+            'config' => ['forbiddenDays' => [5]], 'isActive' => true,
         ], $this->token);
-        if (!\in_array($rule['status'], [200, 201], true)) {
-            throw new RuntimeException(\sprintf('ajouter une règle au planning de saison a répondu %d — corps : %s', $rule['status'], json_encode($rule['json'], \JSON_UNESCAPED_UNICODE)));
-        }
-        foreach (['18:00', '19:30'] as $start) {
-            // Le vendredi : hors de la grille du petit club (lundi → jeudi).
-            $slot = $this->apiPost('venue_training_slots', ['venueId' => $this->smallClubVenueIds['Gymnase Centre'], 'dayOfWeek' => 5, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1], $this->token);
-            if (201 !== $slot['status']) {
-                throw new RuntimeException(\sprintf('ajouter un créneau à la grille du planning de saison a répondu %d (201 attendu)', $slot['status']));
-            }
-        }
-        $this->candidateId = $this->generateSmallClubSeason();
-        // La version terminée devient la version chargée (l'étoile suit chaque génération terminée) : témoin.
-        $loaded = $this->dbalScalar(\sprintf('SELECT lock_source_schedule_id AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->soclePlanId()), admin: true);
-        if ($loaded !== $this->candidateId) {
-            throw new RuntimeException(\sprintf('témoin : la version générée (%s) devrait être la version chargée, lu %s', $this->candidateId, $loaded));
-        }
+        $this->fridayRuleId = $this->idOf($rule, 'règle « pas le vendredi »');
     }
 
-    #[When('je demande ce que change la validation')]
-    public function jeDemandeCeQueChangeLaValidation(): void
+    /** Les deux voies de la validation : régénérer puis valider (sans jeton), ou valider ces modifications sans régénérer. */
+    #[When('/^(?P<voie>je régénère puis je valide|je valide ces modifications)$/u')]
+    public function jeValideLePlanningDeSaison(string $voie): void
     {
-        $this->impact = $this->validateImpactOf($this->candidateId);
+        if ('je régénère puis je valide' === $voie) {
+            $regenerated = $this->generateSmallClubSeason();
+            $this->impact = $this->validateImpactOf($regenerated);
+            $this->confirmValidationOf($regenerated);
+
+            return;
+        }
+        $impact = $this->apiGet(\sprintf('schedule_plans/%s/pending-impact', $this->soclePlanId()), $this->token);
+        if (200 !== $impact['status'] || !\is_string($impact['json']['changesToken'] ?? null)) {
+            throw new RuntimeException(\sprintf('l\'annonce de « Valider ces modifications » a répondu %d, sans jeton ?', $impact['status']));
+        }
+        $this->impact = $impact['json'];
+        $applied = $this->apiPost(\sprintf('schedule_plans/%s/apply-pending-changes', $this->soclePlanId()), ['confirmChanges' => $this->impact['changesToken']], $this->token);
+        if (200 !== $applied['status']) {
+            throw new RuntimeException(\sprintf('valider ces modifications a répondu %d (200 attendu) — corps : %s', $applied['status'], json_encode($applied['json'], \JSON_UNESCAPED_UNICODE)));
+        }
     }
 
-    #[Then('j\'apprends que 1 règle et 2 créneaux changent')]
-    public function jApprendsQueUneRegleEtDeuxCreneauxChangent(): void
+    /**
+     * La règle est la seule ligne de froid annoncée (sa ligne de plan, quand la copie en porte une, comptée avec elle) ;
+     * seules les séances déplacées d'une régénération s'annoncent en plus, sans être du froid. L'annonce ne porte plus
+     * aucune liste de plannings supprimés ni de plannings ou doléances gardés.
+     */
+    #[Then('l\'annonce dit que 1 règle change et ne nomme aucun planning de période')]
+    public function lAnnonceDitQueUneRegleChange(): void
     {
         $cold = [];
         foreach ($this->impactLines() as $line) {
-            if (true === $line['destroys']) {
-                $cold[$line['family']] = $line['count'];
-            } elseif (self::MOVED_SESSIONS !== $line['family']) {
-                throw new RuntimeException(\sprintf('seules les séances déplacées s\'annoncent sans supprimer ; ligne inattendue : %s', json_encode($line, \JSON_UNESCAPED_UNICODE)));
+            if (true === $line['cold']) {
+                $cold[(string) $line['family']] = $line['count'];
+            } elseif (self::MOVED_SESSIONS !== $line['family'] || false !== $line['cold']) {
+                throw new RuntimeException(\sprintf('seules les séances déplacées s\'annoncent sans être du froid ; ligne lue : %s', json_encode($line, \JSON_UNESCAPED_UNICODE)));
             }
         }
-        // La règle, avec sa ligne dans le plan de saison quand elle en reçoit une ; la grille, ses deux créneaux.
         unset($cold['PlanConstraint']);
-        ksort($cold);
-        if (['Constraint' => 1, 'VenueTrainingSlot' => 2] !== $cold) {
-            throw new RuntimeException(\sprintf('la liste devrait annoncer 1 règle et 2 créneaux qui changent ; lu : %s', json_encode($this->impact['changes'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        if (['Constraint' => 1] !== $cold) {
+            throw new RuntimeException(\sprintf('l\'annonce devrait dire que 1 règle change ; lu : %s', json_encode($this->impact['changes'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        }
+        foreach (['destroyedPeriodPlans', 'keptPeriodPlans', 'keptWishes'] as $retired) {
+            if (\array_key_exists($retired, $this->impact)) {
+                throw new RuntimeException(\sprintf('l\'annonce ne nomme plus aucun planning de période : « %s » servi (%s)', $retired, json_encode($this->impact[$retired], \JSON_UNESCAPED_UNICODE)));
+            }
         }
     }
 
-    #[Then('l\'annonce nomme les plannings de période à venir qui seront supprimés, et garde la doléance reçue')]
-    public function lAnnonceNommeLesPlanningsSupprimesEtGardeLaDoleance(): void
+    #[Then('le planning de période subsiste, avec sa version')]
+    public function lePlanningDePeriodeSubsiste(): void
     {
-        $destroyed = array_column(\is_array($this->impact['destroyedPeriodPlans'] ?? null) ? $this->impact['destroyedPeriodPlans'] : [], 'entryId');
-        sort($destroyed);
-        $expected = [$this->futureEntryId, $this->collecteEntryId];
-        sort($expected);
-        if ($expected !== $destroyed) {
-            throw new RuntimeException(\sprintf('l\'annonce devrait nommer les deux plannings de période à venir, jamais celui déjà commencé ; lu : %s', json_encode($this->impact['destroyedPeriodPlans'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        $plan = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->periodPlanId), admin: true);
+        $version = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE id=\'%s\' AND schedule_plan_id=\'%s\'', $this->periodVersionId, $this->periodPlanId), admin: true);
+        if ('1' !== $plan || '1' !== $version) {
+            throw new RuntimeException(\sprintf('valider le planning de saison ne supprime aucun planning de période : plan %s, version %s (1 et 1 attendus)', $plan, $version));
         }
-        if (1 !== ($this->impact['keptWishes'] ?? null)) {
-            throw new RuntimeException(\sprintf('l\'annonce devrait dire la doléance reçue conservée (keptWishes = 1) ; lu : %s', json_encode($this->impact['keptWishes'] ?? null)));
+    }
+
+    /**
+     * Une version du plan de période courant, générée maintenant. « respecte » : la règle part au moteur avec la demande
+     * (lue dans la demande enregistrée de la version). « ignore » : elle n'y part pas. Témoin : la version a des séances.
+     */
+    #[Then('/^sa génération (?P<verdict>ignore|respecte) « pas le vendredi »$/u')]
+    public function saGenerationRespecteOuIgnore(string $verdict): void
+    {
+        $version = $this->generateSmallClubPeriodVersion($this->currentPeriodPlanId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération du planning de période n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        $total = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'', $version['id']), admin: true);
+        if ('0' === $total) {
+            throw new RuntimeException('la version du planning de période est vide : le verdict ne prouverait rien');
+        }
+        $sent = '1' === $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE id=\'%s\' AND snapshot_data::text LIKE \'%%%s%%\'', $version['id'], $this->fridayRuleId),
+            admin: true,
+        );
+        if ('ignore' === $verdict && $sent) {
+            throw new RuntimeException('la règle « pas le vendredi », ajoutée au planning de saison après la naissance de la période, est partie au moteur avec sa demande');
+        }
+        if ('respecte' === $verdict && !$sent) {
+            throw new RuntimeException('la règle « pas le vendredi » n\'est pas partie au moteur avec la demande de la période née après elle');
+        }
+    }
+
+    #[When('je crée une fermeture pour la semaine suivante')]
+    public function jeCreeUneFermeturePourLaSemaineSuivante(): void
+    {
+        $start = $this->smallClubFutureMonday(70);
+        $entryId = $this->createSmallClubClosureEntry($start, date('Y-m-d', (int) strtotime($start . ' +4 days')), 'Fermeture née ensuite (bulle)');
+        $this->currentPeriodPlanId = $this->openSmallClubPeriodPlan($entryId);
+    }
+
+    #[Given('des vacances de février préparées')]
+    public function desVacancesDeFevrierPreparees(): void
+    {
+        $start = $this->smallClubFutureMonday(35, 5);
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances de février (bulle)',
+            'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->token);
+        $this->februaryPlanId = $this->openSmallClubPeriodPlan($this->idOf($entry, 'vacances de février'));
+        $this->currentPeriodPlanId = $this->februaryPlanId;
+    }
+
+    #[When('/^je crée (?P<objet>l\'équipe « Loisir 2 »|le gymnase « Est », ouvert dans la grille des vacances)$/u')]
+    public function jeCreeUnObjet(string $objet): void
+    {
+        if ('l\'équipe « Loisir 2 »' === $objet) {
+            $model = $this->apiGet(\sprintf('teams/%s', $this->smallClubTeamIds['Loisir']), $this->token)['json'];
+            $team = $this->apiPost('teams', [
+                'name' => 'Loisir 2', 'sportCategoryId' => $model['sportCategoryId'] ?? null, 'priorityTierId' => 5,
+                'sessionsPerWeek' => 1, 'maxSessionsPerDay' => 1, 'isActive' => true,
+            ], $this->token);
+            $this->createdObject = 'team|' . $this->idOf($team, 'équipe « Loisir 2 »');
+
+            return;
+        }
+        $venueId = $this->idOf($this->apiPost('venues', ['name' => 'Gymnase Est', 'source' => 'manual'], $this->token), 'gymnase « Est »');
+        $this->createdObject = 'venue|' . $venueId;
+        foreach ([1, 2] as $day) {
+            $slot = $this->apiPost('venue_training_slots', ['venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => '17:00', 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $this->februaryPlanId], $this->token);
+            if (201 !== $slot['status']) {
+                throw new RuntimeException(\sprintf('ouvrir le Gymnase Est dans la grille des vacances a répondu %d (201 attendu) — corps : %s', $slot['status'], json_encode($slot['json'], \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+    }
+
+    #[Then('sa ligne est décochée dans les vacances de février')]
+    public function saLigneEstDecocheeDansLesVacances(): void
+    {
+        $participates = $this->createdObjectParticipatesIn($this->februaryPlanId);
+        if ('false' !== $participates) {
+            throw new RuntimeException(\sprintf('créé après la naissance des vacances, il devrait y être décoché ; ligne lue : « %s »', $participates));
+        }
+    }
+
+    #[Then('leur génération ne lui donne aucune séance')]
+    public function leurGenerationNeLuiDonneAucuneSeance(): void
+    {
+        $version = $this->generateSmallClubPeriodVersion($this->februaryPlanId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération des vacances n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        [$kind, $id] = explode('|', $this->createdObject);
+        $counts = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) || \'|\' || COUNT(*) FILTER (WHERE %s_id = \'%s\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'', $kind, $id, $version['id']),
+            admin: true,
+        );
+        [$total, $own] = explode('|', $counts) + [1 => ''];
+        if ('0' === $total) {
+            throw new RuntimeException('la version des vacances est vide : « aucune séance » ne prouverait rien');
+        }
+        if ('0' !== $own) {
+            throw new RuntimeException(\sprintf('décoché dans les vacances, il y reçoit %s séance(s)', $own));
+        }
+    }
+
+    #[Then('sa ligne y est cochée')]
+    public function saLigneYEstCochee(): void
+    {
+        $participates = $this->createdObjectParticipatesIn($this->currentPeriodPlanId);
+        if ('true' !== $participates) {
+            throw new RuntimeException(\sprintf('une fermeture née après lui devrait le cocher ; ligne lue : « %s »', $participates));
         }
     }
 
@@ -361,12 +516,6 @@ final class SoclePlansContext extends BaseContext
         throw new RuntimeException(\sprintf('la doléance reçue est introuvable côté gestionnaire (HTTP %d)', $wishes['status']));
     }
 
-    #[When('je valide en confirmant ce que la liste annonce')]
-    public function jeValideEnConfirmant(): void
-    {
-        $this->confirmValidationOf($this->candidateId);
-    }
-
     #[When('/^je (?P<geste>renomme une équipe|renomme un groupe mutualisé|verrouille une séance sans la déplacer|déplace une séance à la main|déplace une séance à la main et la verrouille) puis je valide la copie de travail$/u')]
     public function jeFaisUnGestePuisJeValideLaCopie(string $geste): void
     {
@@ -384,7 +533,7 @@ final class SoclePlansContext extends BaseContext
     #[Then('/^la liste annonce (?P<liste>rien|1 séance déplacée)$/u')]
     public function laListeAnnonce(string $liste): void
     {
-        $expected = 'rien' === $liste ? [] : [['family' => self::MOVED_SESSIONS, 'count' => 1, 'destroys' => false]];
+        $expected = 'rien' === $liste ? [] : [['family' => self::MOVED_SESSIONS, 'count' => 1, 'cold' => false]];
         if ($expected !== $this->impactLines()) {
             throw new RuntimeException(\sprintf('la liste devrait annoncer « %s » ; lu : %s', $liste, json_encode($this->impact['changes'] ?? null, \JSON_UNESCAPED_UNICODE)));
         }
@@ -393,15 +542,12 @@ final class SoclePlansContext extends BaseContext
     #[Then('les plannings de période à venir sont gardés')]
     public function lesPlanningsDePeriodeAVenirSontGardes(): void
     {
-        if ([] !== ($this->impact['destroyedPeriodPlans'] ?? null)) {
-            throw new RuntimeException(\sprintf('l\'annonce ne devrait supprimer aucun planning de période ; lu : %s', json_encode($this->impact['destroyedPeriodPlans'] ?? null, \JSON_UNESCAPED_UNICODE)));
-        }
         $plans = $this->dbalScalar(
             \sprintf('SELECT COUNT(*) AS behatval FROM schedule_plan WHERE calendar_entry_id=\'%s\' OR id=\'%s\'', $this->futureEntryId, $this->startedPlanId),
             admin: true,
         );
         if ('2' !== $plans) {
-            throw new RuntimeException(\sprintf('aucun froid n\'a changé : les deux plannings de période (à venir, commencé) devraient subsister, %s trouvé(s)', $plans));
+            throw new RuntimeException(\sprintf('les deux plannings de période (à venir, commencé) devraient subsister, %s trouvé(s)', $plans));
         }
     }
 
@@ -622,26 +768,6 @@ final class SoclePlansContext extends BaseContext
         $chosen = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' AND chosen_schedule_id IS NOT NULL', $this->clubId), admin: true);
         if ('0' !== $chosen) {
             throw new RuntimeException('témoin : le planning de saison d\'un club neuf n\'a jamais été validé');
-        }
-    }
-
-    #[Then('le planning de période à venir a disparu et celui déjà commencé subsiste')]
-    public function lePlanAVenirADisparuLautreSubsiste(): void
-    {
-        $future = $this->dbalScalar(
-            \sprintf('SELECT COUNT(*) AS behatval FROM schedule_plan WHERE calendar_entry_id=\'%s\'', $this->futureEntryId),
-            admin: true,
-        );
-        if ('0' !== $future) {
-            throw new RuntimeException('le planning de période à venir aurait dû disparaître avec la bascule du socle');
-        }
-
-        $started = $this->dbalScalar(
-            \sprintf('SELECT COUNT(*) AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->startedPlanId),
-            admin: true,
-        );
-        if ('1' !== $started) {
-            throw new RuntimeException('le planning de période déjà commencé aurait dû subsister — jamais détruit au milieu');
         }
     }
 
@@ -959,22 +1085,22 @@ final class SoclePlansContext extends BaseContext
         return $impact['json'];
     }
 
-    /** Le geste « Valider » du dialogue, confirmé sur le jeton de la liste annoncée. */
+    /** Le geste « Valider » du dialogue, après l'annonce : sans jeton, rien n'est supprimé (ADR-0008). */
     private function confirmValidationOf(string $versionId): void
     {
-        $validated = $this->apiPost(\sprintf('schedules/%s/validate', $versionId), ['confirmChanges' => $this->impact['changesToken'] ?? null], $this->token);
+        $validated = $this->apiPost(\sprintf('schedules/%s/validate', $versionId), [], $this->token);
         if (200 !== $validated['status']) {
-            throw new RuntimeException(\sprintf('valider en confirmant la liste annoncée a répondu %d (200 attendu) — corps : %s', $validated['status'], json_encode($validated['json'], \JSON_UNESCAPED_UNICODE)));
+            throw new RuntimeException(\sprintf('valider, sans jeton, a répondu %d (200 attendu) — corps : %s', $validated['status'], json_encode($validated['json'], \JSON_UNESCAPED_UNICODE)));
         }
     }
 
-    /** @return list<array{family: mixed, count: mixed, destroys: mixed}> les lignes de l'annonce, triées par famille */
+    /** @return list<array{family: mixed, count: mixed, cold: mixed}> les lignes de l'annonce, triées par famille */
     private function impactLines(): array
     {
         $lines = [];
         foreach (\is_array($this->impact['changes'] ?? null) ? $this->impact['changes'] : [] as $line) {
             if (\is_array($line)) {
-                $lines[] = ['family' => $line['family'] ?? null, 'count' => $line['count'] ?? null, 'destroys' => $line['destroys'] ?? null];
+                $lines[] = ['family' => $line['family'] ?? null, 'count' => $line['count'] ?? null, 'cold' => $line['cold'] ?? null];
             }
         }
         usort($lines, static fn (array $a, array $b): int => strcmp((string) $a['family'], (string) $b['family']));
@@ -1102,6 +1228,17 @@ final class SoclePlansContext extends BaseContext
         }
 
         throw new RuntimeException(\sprintf('décor : aucun déplacement accepté sur la copie de travail (%d essais : %s)', \count($tried), implode(' ; ', $tried)));
+    }
+
+    /** La coche de l'objet créé dans un plan (`true`, `false`), ou `''` si sa ligne manque. */
+    private function createdObjectParticipatesIn(string $planId): string
+    {
+        [$kind, $id] = explode('|', $this->createdObject);
+
+        return $this->dbalScalar(
+            \sprintf('SELECT participates::text AS behatval FROM plan_%s WHERE schedule_plan_id=\'%s\' AND %s_id=\'%s\'', $kind, $planId, $kind, $id),
+            admin: true,
+        );
     }
 
     private function uuid(): string

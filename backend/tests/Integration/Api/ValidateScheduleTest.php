@@ -43,6 +43,9 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
  * the pointer alone. Choosing also DELETES the sibling versions of the same scope
  * (never the overlays); a sibling still generating blocks the choice (409). Only
  * within the caller's own club, and only when completed.
+ *
+ * ADR-0008 (chantier « bulle », PR 1) : validating never deletes a period plan and never
+ * asks for a token, whatever cold change it brings.
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -206,12 +209,13 @@ final class ValidateScheduleTest extends WebTestCase
         self::assertSame(ScheduleStatus::COMPLETED, $this->em->getRepository(Schedule::class)->find($v1->getId())?->getStatus(), 'nothing committed when a sibling is mid-solve');
     }
 
-    public function testValidatingAVersionWhoseColdChangedWithOverlaysRequiresConfirmation(): void
+    /**
+     * Chantier « bulle », PR 1 (ligne 4 du plan, ADR-0008) : valider une version dont le froid a changé, alors qu'un
+     * planning de période à venir est validé, passe sans jeton ; le planning de période et sa version restent, en
+     * vigueur ; le pointeur passe à la version validée, l'ancienne est supprimée.
+     */
+    public function testValidatingAVersionWhoseColdChangedKeepsThePeriodPlanAndNeedsNoToken(): void
     {
-        // The plan points at V1, with a period overlay built on it; V2 was born after
-        // a cold change (lot 5, PR 6 : only the cold destroys) → choosing it would leave
-        // the overlay composed over a different base plan (inv. 14). 409
-        // changes_to_confirm, then the token of the announced list deletes the overlay.
         [$user, $club, $season] = $this->seed('VAL9');
         $v1 = $this->createSchedule($season, ScheduleStatus::COMPLETED);
         $this->choosePlanVersion($v1);
@@ -225,35 +229,24 @@ final class ValidateScheduleTest extends WebTestCase
         $this->choosePlanVersion($overlay); // lot D-b : un plan secondaire RÉEL = plan validé
         $v2 = $this->candidateWithAColdChange($club, $season);
 
-        // Two sequential authenticated calls → Bearer on each (stateless firewall).
         $jwt = self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
-        $auth = ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json'];
-        // Without the token of the announced list → 409 escalation, nothing mutated.
-        $this->client->request('POST', "/api/schedules/{$v2->getId()}/validate", [], [], $auth);
-        self::assertResponseStatusCodeSame(409);
-        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertSame('changes_to_confirm', $body['code'] ?? null);
-        $this->em->clear();
-        self::assertSame(ScheduleStatus::COMPLETED, $this->em->getRepository(Schedule::class)->find($v2->getId())?->getStatus(), 'nothing committed on the 409 path');
-        self::assertSame($v1->getId(), $this->chosenPlanVersion($season), 'the pointer has not moved on the 409 path');
+        $this->client->request('POST', "/api/schedules/{$v2->getId()}/validate", [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json']);
 
-        // With the token of the announced list → overlay deleted, baseline moved, V2 validated.
-        $this->validateConfirmed($v2, $auth);
-        self::assertResponseIsSuccessful();
+        self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
         $this->em->clear();
-        self::assertNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'the stale overlay is deleted after explicit confirmation');
         self::assertSame($v2->getId(), $this->chosenPlanVersion($season), 'the pointer moved to V2');
         self::assertNull($this->em->getRepository(Schedule::class)->find($v1->getId()), 'the version it no longer points at is deleted');
+        self::assertNotNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'la version du planning de période à venir reste');
+        self::assertSame($overlay->getId(), self::getContainer()->get(SchedulePlanProvisioner::class)->chosenOfPeriodPlan($entry->getId()), 'et elle reste en vigueur');
     }
 
-    public function testValidatingWithLiveOverlaysAsksEvenWhenThePlanPointsAtNothing(): void
+    /**
+     * Chantier « bulle », PR 1 (ligne 4 du plan) : le plan de saison ne pointe rien (socle rouvert, donnée d'avant la
+     * bascule) mais un planning de période validé survit ; valider une version passe sans jeton, et le planning de
+     * période reste.
+     */
+    public function testValidatingWhileThePlanPointsAtNothingKeepsTheLiveOverlaysAndNeedsNoToken(): void
     {
-        // Le plan est un espace de travail (pointeur null) MAIS des plans secondaires
-        // survivent — cas réel : le socle a été rouvert, ou la donnée vient d'avant la
-        // bascule. Choisir une version donne alors aux overlays un autre socle que celui
-        // sur lequel ils ont été bâtis. La garde doit s'armer sur « le plan ne pointe pas
-        // DÉJÀ cette version », pas sur « le plan pointe quelque chose » — sinon elle
-        // saute exactement là où elle est nécessaire, et sans rien dire.
         [$user, , $season] = $this->seed('VAL10');
         $entry = (new CalendarEntry)
             ->setClubId($season->getClubId())->setSeasonId($season->getId())
@@ -262,36 +255,26 @@ final class ValidateScheduleTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
         $overlay = $this->createSchedule($season, ScheduleStatus::COMPLETED, $entry->getId());
-        $this->choosePlanVersion($overlay); // un plan secondaire VALIDÉ survit, même sans socle pointé (donnée d'avant la bascule / socle rouvert)
+        $this->choosePlanVersion($overlay);
         $v1 = $this->createSchedule($season, ScheduleStatus::COMPLETED);
 
-        self::assertNull($this->chosenPlanVersion($season), 'le plan de la SAISON ne pointe rien : c\'est le cas qui désarmait la garde');
+        self::assertNull($this->chosenPlanVersion($season), 'témoin : le plan de la saison ne pointe rien');
 
         $jwt = self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
-        $auth = ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json'];
-        $this->client->request('POST', "/api/schedules/{$v1->getId()}/validate", [], [], $auth);
+        $this->client->request('POST', "/api/schedules/{$v1->getId()}/validate", [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json']);
 
-        // Lot 5, PR 6 : sans version en vigueur et avec des plans de période, la suppression reste annoncée (§3.6).
-        self::assertResponseStatusCodeSame(409);
-        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertSame('changes_to_confirm', $body['code'] ?? null);
+        self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
         $this->em->clear();
-        self::assertNull($this->chosenPlanVersion($season), 'rien n\'est commité sur le 409');
-        self::assertNotNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'le plan secondaire survit tant que rien n\'est confirmé');
+        self::assertSame($v1->getId(), $this->chosenPlanVersion($season), 'la version est validée');
+        self::assertNotNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'le planning de période reste');
     }
 
-    public function testChoosingASeasonVersionWhoseColdChangedDestroysTheWholePlanOfAPeriodToCome(): void
+    /**
+     * Chantier « bulle », PR 1 (ligne 4 du plan) : une période à venir ADAPTÉE mais jamais générée garde son plan, sa
+     * grille copiée et ses réglages quand une version de saison au froid changé est validée, sans jeton.
+     */
+    public function testChoosingASeasonVersionWhoseColdChangedKeepsThePlanOfAPeriodToCome(): void
     {
-        // « Le planning de saison est notre base, donc on supprime TOUS les plannings
-        // overlay ou holidays qui sont à venir. Il faudra les recommencer. Je supprime
-        // les plannings et donc les versions liées » (décision fondateur 2026-07-24).
-        //
-        // Le cas qui échappait entièrement à l'ancienne garde : une période ADAPTÉE mais
-        // JAMAIS GÉNÉRÉE. Depuis #8 son plan naît du geste et possède aussitôt sa grille
-        // (copie du modèle de saison) ; comme il ne pointe aucune version, la garde —
-        // keyée sur chosenScheduleId — ne le voyait pas. Elle laissait donc vivre, sans
-        // le dire, la copie d'un socle qui n'existe plus, et la période gardait ses
-        // réglages en repartant d'une grille périmée.
         [$user, $club, $season] = $this->seed('VAL12');
         $v1 = $this->createSchedule($season, ScheduleStatus::COMPLETED);
         $this->choosePlanVersion($v1);
@@ -320,37 +303,24 @@ final class ValidateScheduleTest extends WebTestCase
 
         $v2 = $this->candidateWithAColdChange($club, $season);
         $jwt = self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
-        $auth = ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json'];
-
-        // Une période SANS version validée est bel et bien annoncée : sinon le
-        // gestionnaire confirme une destruction dont il ignore la moitié.
-        $this->client->request('POST', "/api/schedules/{$v2->getId()}/validate", [], [], $auth);
-        self::assertResponseStatusCodeSame(409);
-        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertSame('changes_to_confirm', $body['code'] ?? null);
-        self::assertSame(['Toussaint'], array_column($body['destroyedPeriodPlans'] ?? [], 'title'));
-
-        $this->validateConfirmed($v2, $auth);
-        self::assertResponseIsSuccessful();
+        $this->client->request('POST', "/api/schedules/{$v2->getId()}/validate", [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json']);
+        self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
 
         $this->em->clear();
         $this->scopeGucToClub($club->getId());
-        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
-        self::assertNull($provisioner->periodPlanId($entry->getId()), 'le PLAN de la période est détruit, pas seulement ses versions');
-        self::assertSame([], $this->em->getRepository(VenueTrainingSlot::class)->findBy(['schedulePlanId' => $planId]), 'sa grille copiée part avec lui');
-        self::assertSame([], $this->em->getRepository(PlanVenue::class)->findBy(['schedulePlanId' => $planId]), 'ses réglages de gymnase aussi');
-        // Ce qui SURVIT : le modèle de saison (la base, qu'on vient justement de changer)
-        // et l'entrée au calendrier — la période retombe « à traiter », à refaire.
+        self::assertSame($planId, self::getContainer()->get(SchedulePlanProvisioner::class)->periodPlanId($entry->getId()), 'le plan de la période reste');
+        self::assertCount(1, $this->em->getRepository(VenueTrainingSlot::class)->findBy(['schedulePlanId' => $planId]), 'sa grille copiée reste');
+        $setting = $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $planId, 'venueId' => $venue->getId()]);
+        self::assertInstanceOf(PlanVenue::class, $setting);
+        self::assertFalse($setting->isParticipating(), 'son réglage de gymnase reste');
         self::assertNotNull($this->em->getRepository(VenueTrainingSlot::class)->find($seasonal), 'le créneau de SAISON est intact');
-        self::assertNotNull($this->em->getRepository(CalendarEntry::class)->find($entry->getId()), 'la période reste au calendrier, à refaire');
     }
 
     public function testChoosingASeasonVersionWhoseColdChangedKeepsTheFutureHolidayCollecteAndItsTokens(): void
     {
-        // §7.1 planning lifecycle — lot 5, PR 6 (ligne 42 du plan) : la validation d'un socle au froid
-        // changé supprime le planning des vacances ENTIÈREMENT à venir, mais garde leur collecte, leurs
-        // doléances, leurs mutualisations et les liens des coachs. L'annonce compte les doléances
-        // conservées des vacances à venir (2), jamais celles d'une vacance déjà commencée.
+        // §7.1 planning lifecycle — chantier « bulle », PR 1 (ADR-0008) : la validation d'un socle au froid
+        // changé garde le planning des vacances à venir, leur collecte, leurs doléances, leurs mutualisations
+        // et les liens des coachs. L'annonce ne compte plus de plannings supprimés ni de doléances conservées.
         [$user, $club, $season] = $this->seed('VAL14');
         $v1 = $this->createSchedule($season, ScheduleStatus::COMPLETED);
         $this->choosePlanVersion($v1);
@@ -381,20 +351,20 @@ final class ValidateScheduleTest extends WebTestCase
         $jwt = self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
         $auth = ['HTTP_AUTHORIZATION' => 'Bearer ' . $jwt, 'CONTENT_TYPE' => 'application/json'];
 
-        // L'annonce compte les doléances conservées des vacances À VENIR (2), jamais celles déjà commencées.
         $this->client->request('GET', "/api/schedules/{$v2->getId()}/validate-impact", [], [], $auth);
         self::assertResponseIsSuccessful();
         $impact = json_decode((string) $this->client->getResponse()->getContent(), true);
         self::assertIsArray($impact);
-        self::assertSame(2, $impact['keptWishes'] ?? null, 'l\'annonce compte les doléances conservées des vacances À VENIR seulement');
-        self::assertSame(['Toussaint'], array_column(\is_array($impact['destroyedPeriodPlans'] ?? null) ? $impact['destroyedPeriodPlans'] : [], 'title'), 'le planning des vacances à venir est annoncé supprimé');
+        foreach (['destroyedPeriodPlans', 'keptPeriodPlans', 'keptWishes'] as $retired) {
+            self::assertArrayNotHasKey($retired, $impact, \sprintf('l\'annonce ne porte plus « %s » : rien n\'est supprimé', $retired));
+        }
 
-        $this->validateConfirmed($v2, $auth);
+        $this->client->request('POST', "/api/schedules/{$v2->getId()}/validate", [], [], $auth);
         self::assertResponseIsSuccessful();
 
         $this->em->clear();
         $this->scopeGucToClub($club->getId());
-        self::assertNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'témoin : le planning des vacances à venir est supprimé');
+        self::assertNotNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'le planning des vacances à venir reste');
         // Les vacances À VENIR gardent campagne, doléances, mutualisation et jetons ; les vacances commencées aussi.
         self::assertCount(1, $this->em->getRepository(CoachWishCampaign::class)->findBy(['calendarEntryId' => $future->getId()]), 'la campagne des vacances à venir est conservée');
         self::assertCount(2, $this->em->getRepository(CoachWish::class)->findBy(['calendarEntryId' => $future->getId()]), 'les doléances des vacances à venir sont conservées');
@@ -576,21 +546,6 @@ final class ValidateScheduleTest extends WebTestCase
         self::getContainer()->get(SchedulePlanProvisioner::class)->pointLockSource($planId, $candidate->getId());
 
         return $candidate;
-    }
-
-    /**
-     * Le geste « Valider » du dialogue : l'annonce, puis la validation confirmée sur le jeton de sa liste.
-     *
-     * @param array<string, string> $auth
-     */
-    private function validateConfirmed(Schedule $version, array $auth): void
-    {
-        $this->client->request('GET', "/api/schedules/{$version->getId()}/validate-impact", [], [], $auth);
-        self::assertResponseIsSuccessful();
-        $impact = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertIsArray($impact);
-        self::assertIsString($impact['changesToken'] ?? null, 'l\'annonce porte le jeton de sa liste');
-        $this->client->request('POST', "/api/schedules/{$version->getId()}/validate", [], [], $auth, json_encode(['confirmChanges' => $impact['changesToken']], \JSON_THROW_ON_ERROR));
     }
 
     private function uuid(): string

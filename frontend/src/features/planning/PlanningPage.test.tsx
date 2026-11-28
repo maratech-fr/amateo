@@ -144,7 +144,7 @@ vi.mock("./api", () => {
   getPendingChanges: vi.fn(() => Promise.resolve({ pending: false, hasWorkVersion: false, changes: [] })),
   // P2-52 : par défaut aucun match ne perd sa salle → l'annonce de validation ne s'affiche pas,
   // « Valider » part comme aujourd'hui (les cas dédiés surchargent).
-  getValidateImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", destroyedPeriodPlans: [], keptPeriodPlans: 0, keptWishes: 0, coachChanges: [] })),
+  getValidateImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] })),
   getDiagnostics: vi.fn(() =>
     Promise.resolve([
       { id: "diag-1", scheduleId: SID, type: "conflict", severity: "ERROR", teamId: null, venueId: "venue-1", coachId: null, dayOfWeek: null, startTime: null, ruleKey: null, message: "Conflit de gymnase.", suggestions: [], causes: [], openCandidates: null },
@@ -830,11 +830,11 @@ describe("PlanningPage (integration)", () => {
   /**
    * Lot 5, PR 5, ligne 33 du plan : l'écran dit quand des modifications attendent la validation du planning de saison
    * (servi par `GET /api/schedule_plans/{id}/pending-changes`), et ne dit rien quand rien n'attend. Jumeau Behat, cité :
-   * `le-socle-commande-les-plans.feature`, « L'écran sait quand des modifications attendent la validation ».
+   * `chaque-planning-vit-dans-sa-bulle.feature`, « L'écran sait quand des modifications attendent la validation ».
    */
   it("lot 5 — sur la version EN VIGUEUR, annonce les modifications qui attendent la validation", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }]);
-    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "TeamCoach", count: 1, destroys: true }] });
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
     renderWithProviders(<PlanningPage />);
 
     expect(await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).toBeInTheDocument();
@@ -1294,30 +1294,6 @@ describe("PlanningPage (integration)", () => {
     // devient la version en vigueur, consultable, portant le badge et « Rouvrir » (journey e2e).
     await waitFor(() => expect(vi.mocked(validateSchedule)).toHaveBeenCalled());
     expect(navigate).toHaveBeenCalledWith("/planning");
-  });
-
-  // planning lifecycle (§7.1) — valider une version dont le froid change supprime des plannings de période :
-  // le dialogue les NOMME avant le clic (annonce `validate-impact`, lot 5), le bouton le dit, et la
-  // validation part avec le jeton de la liste vue. Filet posé AVANT l'extraction de `useValidateReopen`
-  // (P4-255 PR 1), adapté au lot 5 (l'annonce remplace l'escalade 409).
-  it("« Valider » : l'annonce nomme les plannings de période supprimés → « Valider et supprimer » envoie le jeton de la liste", async () => {
-    const user = userEvent.setup();
-    vi.mocked(validateSchedule).mockReset(); // per-test call count + queued once-values
-    vi.mocked(validateSchedule).mockResolvedValueOnce({});
-    vi.mocked(getValidateImpact).mockResolvedValueOnce({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [{ family: "Constraint", count: 1, destroys: true }], changesToken: "jeton-annonce", destroyedPeriodPlans: [{ entryId: "e1", title: "Toussaint" }, { entryId: "e2", title: "Noël" }], keptPeriodPlans: 0, keptWishes: 0, coachChanges: [] });
-    renderWithProviders(<PlanningPage embedded />); // Valider vit dans le wizard (embedded)
-    await screen.findByText("U11");
-
-    // Toolbar « Valider » ouvre la modale d'impact ; elle nomme les plannings de période supprimés.
-    await user.click(screen.getByRole("button", { name: /valider/i }));
-    expect(await screen.findByText(PLANNING_TEXTS.validateDeletesPeriodPlans(["Toussaint", "Noël"]))).toBeInTheDocument();
-    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: PLANNING_TEXTS.validateAndDelete });
-    await waitFor(() => expect(confirm).toBeEnabled());
-    await user.click(confirm);
-
-    // Une seule validation, portant le jeton de la liste annoncée.
-    await waitFor(() => expect(vi.mocked(validateSchedule)).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(validateSchedule).mock.calls[0]).toEqual([SID, { confirmChanges: "jeton-annonce" }]);
   });
 
   // F2b — retouche du rail : le geste PARLE (toast + surlignage du conflit) et déverrouiller

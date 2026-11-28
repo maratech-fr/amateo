@@ -4,22 +4,17 @@ declare(strict_types=1);
 
 namespace App\Tests\Api;
 
-use App\Entity\CalendarEntry;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
-use App\Enum\CalendarEntryKind;
-use App\Enum\CalendarEntryPeriodType;
-use App\Enum\CalendarEntryStatus;
 use App\Enum\LockLevel;
 use App\Plans\PlanStates;
 use App\Service\EngineClient;
 use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\LoadsVersionDecorTrait;
-use App\Tests\ProvisionsPeriodPlanTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -29,21 +24,20 @@ use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
 /**
- * Promesse (lot conception 5, PR 6, ligne 43 du plan) : une confirmation porte le jeton de la liste vue ; si la liste de
- * ce qui change a bougé depuis l'annonce, la validation ne passe pas sur l'ancien jeton : 409 `changes_to_confirm`, la
- * liste du jour et son jeton, rien n'est écrit ; le nouveau jeton passe. Deux guichets : valider une version
- * (`POST /api/schedules/{id}/validate`) et valider les modifications en attente sans régénérer
- * (`POST /api/schedule_plans/{id}/apply-pending-changes`).
+ * Promesse (lot conception 5, PR 6, ligne 43 du plan) : « Valider ces modifications » sans régénérer
+ * (`POST /api/schedule_plans/{id}/apply-pending-changes`) porte le jeton de la liste vue ; si la liste de ce qui change
+ * a bougé depuis l'annonce, le geste ne passe pas sur l'ancien jeton : 409 `changes_to_confirm`, la liste du jour et son
+ * jeton, rien n'est écrit ; le nouveau jeton passe. Valider une version (`POST /api/schedules/{id}/validate`) n'exige
+ * plus de jeton depuis le chantier « bulle » (ADR-0008) : `Integration/Api/ValidateScheduleTest`.
  *
  * Les autres refus de `apply-pending-changes` (Membre, autre club, plan de période, rien en attente) :
- * `Api/ApplyPendingChangesGuardsTest`. Le parcours : `le-socle-commande-les-plans.feature` et
+ * `Api/ApplyPendingChangesGuardsTest`. Le parcours : `chaque-planning-vit-dans-sa-bulle.feature` et
  * `valider-des-modifications-sans-regenerer.feature`.
  */
 #[Group('integration')]
 final class ValidateChangesConfirmationTest extends WebTestCase
 {
     use LoadsVersionDecorTrait;
-    use ProvisionsPeriodPlanTrait;
 
     private KernelBrowser $client;
 
@@ -52,43 +46,6 @@ final class ValidateChangesConfirmationTest extends WebTestCase
     private Team $team;
 
     private Venue $venue;
-
-    /** Valider une version : la liste annoncée a changé (une séance déplacée depuis) — l'ancien jeton est refusé, le nouveau passe. */
-    public function testValidatingWithTheTokenOfAListThatChangedSinceIsRefusedUntilConfirmedAgain(): void
-    {
-        $inForce = $this->inForceVersion();
-        // La période naît avant le changement de froid : sa naissance par le décor recopie l'état du jour dans la copie en vigueur.
-        $entryId = $this->futurePeriodWithPlan();
-        $this->addGridSlot(2, '19:00'); // du froid change : un créneau de grille
-        $candidate = $this->loadVersionOf($this->soclePlanId);
-        $this->sessionOf($candidate, 1, '18:00');
-        $this->makeLoaded($candidate);
-
-        $impact = $this->get('/api/schedules/' . $candidate->getId() . '/validate-impact');
-        $announced = $impact['changesToken'] ?? null;
-        self::assertIsString($announced, 'l\'annonce porte le jeton de sa liste');
-        self::assertSame([$entryId], array_column(\is_array($impact['destroyedPeriodPlans'] ?? null) ? $impact['destroyedPeriodPlans'] : [], 'entryId'), 'témoin : la période à venir est annoncée supprimée');
-
-        $this->post('/api/schedules/' . $candidate->getId() . '/validate', []);
-        $this->assertChangesToConfirm('valider sans jeton');
-        $this->assertNothingValidated($inForce, $entryId);
-
-        // Depuis l'annonce, une séance de la version a été déplacée : la liste a changé.
-        $this->scopeGucToClub($this->clubId);
-        $this->em->getConnection()->executeStatement('UPDATE schedule_slot_template SET day_of_week = 3 WHERE schedule_id = ?', [$candidate->getId()]);
-
-        $this->post('/api/schedules/' . $candidate->getId() . '/validate', ['confirmChanges' => $announced]);
-        $refused = $this->assertChangesToConfirm('valider sur le jeton d\'une liste qui a changé');
-        $fresh = $refused['changesToken'] ?? null;
-        self::assertIsString($fresh, 'le refus porte la liste du jour et son jeton');
-        self::assertNotSame($announced, $fresh, 'la liste a changé : son jeton aussi');
-        $this->assertNothingValidated($inForce, $entryId);
-
-        $this->post('/api/schedules/' . $candidate->getId() . '/validate', ['confirmChanges' => $fresh]);
-        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'le jeton de la liste du jour passe : ' . $this->client->getResponse()->getContent());
-        self::assertSame($candidate->getId(), $this->chosenOfSocle(), 'la version est en vigueur');
-        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM schedule_plan WHERE calendar_entry_id = ?', [$entryId]), 'la période à venir annoncée est supprimée');
-    }
 
     /** Valider les modifications en attente : une autre modification froide depuis l'annonce — l'ancien jeton est refusé, rien n'est écrit, le nouveau passe. */
     public function testApplyingPendingChangesWithTheTokenOfAListThatChangedSinceIsRefusedUntilConfirmedAgain(): void
@@ -166,20 +123,6 @@ final class ValidateChangesConfirmationTest extends WebTestCase
         $this->em->flush();
     }
 
-    /** Une période à venir (dans 30 jours) portant son plan : la validation d'un socle dont le froid change la supprime. */
-    private function futurePeriodWithPlan(): string
-    {
-        $this->scopeGucToClub($this->clubId);
-        $entry = (new CalendarEntry)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setKind(CalendarEntryKind::PERIOD)
-            ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances à venir')->setIsDisruptive(false)->setStatus(CalendarEntryStatus::ACTIVE)
-            ->setStartDate(new DateTimeImmutable('today')->modify('+30 days'))->setEndDate(new DateTimeImmutable('today')->modify('+37 days'));
-        $this->em->persist($entry);
-        $this->em->flush();
-        $this->planIdOf($entry);
-
-        return $entry->getId();
-    }
-
     /** @return array<string, mixed> */
     private function assertChangesToConfirm(string $what): array
     {
@@ -188,19 +131,6 @@ final class ValidateChangesConfirmationTest extends WebTestCase
         self::assertSame('changes_to_confirm', $body['code'] ?? null, $what);
 
         return $body;
-    }
-
-    private function assertNothingValidated(Schedule $inForce, string $entryId): void
-    {
-        self::assertSame($inForce->getId(), $this->chosenOfSocle(), 'refusé : la version en vigueur reste en vigueur');
-        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM schedule_plan WHERE calendar_entry_id = ?', [$entryId]), 'refusé : la période à venir subsiste');
-    }
-
-    private function chosenOfSocle(): ?string
-    {
-        $chosen = $this->loadScalar('SELECT chosen_schedule_id FROM schedule_plan WHERE id = ?', [$this->soclePlanId]);
-
-        return \is_string($chosen) ? $chosen : null;
     }
 
     /** @return array<string, mixed> la copie du froid de la version, telle qu'elle est en base */

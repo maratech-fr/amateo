@@ -7,6 +7,8 @@ namespace App\Tests\Integration\Plans;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\PlanTeam;
+use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
@@ -14,8 +16,12 @@ use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
+use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Service\ScheduleConstraintBuilder;
+use App\Service\SchedulePlanProvisioner;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ComposesPlanVenuesTrait;
@@ -50,6 +56,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Lot 4, PR 4 (ligne 33 du plan) : même promesse pour les règles appliquées par une période — une ligne par (plan de
  * période, contrainte permanente), au défaut de la nature (fermeture : tout ; vacances : les règles de tout le club),
  * aucune au plan de saison ni pour une contrainte datée ; les créateurs de règles permanentes appellent la porte.
+ *
+ * Chantier « Les plannings dans leur bulle », PR 1 (ligne 2 du plan, ADR-0008) : seul le plan qui naît reçoit ses
+ * lignes au défaut de sa nature ; toute autre ligne posée dans un plan de période (équipe, gymnase ou règle créé
+ * après sa naissance, ligne manquante posée à la validation) y naît décochée.
  */
 #[Group('integration')]
 final class PlanCompositionTest extends WebTestCase
@@ -105,11 +115,11 @@ final class PlanCompositionTest extends WebTestCase
     private string $categoryId;
 
     /**
-     * Le gestionnaire crée une équipe de rang 5 (3 séances, 2 par jour) alors qu'une fermeture et des vacances ont déjà
-     * leur plan : elle a sa ligne au socle avec ses valeurs, et une ligne dans chaque plan de période qui participe,
-     * aux valeurs du socle du moment — même de rang 5 dans des vacances (la pré-sélection ne vaut qu'à la naissance).
+     * Chantier « bulle », PR 1 (ligne 2 du plan, ADR-0008) : le gestionnaire crée une équipe de rang 5 (3 séances, 2 par
+     * jour) alors qu'une fermeture et des vacances ont déjà leur plan. Elle a sa ligne au socle, cochée, avec ses
+     * valeurs ; dans chaque plan de période déjà né, sa ligne arrive décochée, aux valeurs du socle du moment.
      */
-    public function testATeamCreatedByTheManagerGetsItsLineInEveryPlanOfTheSeason(): void
+    public function testATeamCreatedAfterAPeriodsBirthArrivesUntickedInIt(): void
     {
         $closure = $this->periodPlan(CalendarEntryPeriodType::CLOSURE, '2025-11-03', '2025-11-09');
         $holiday = $this->periodPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
@@ -127,9 +137,10 @@ final class PlanCompositionTest extends WebTestCase
         self::assertIsString($teamId);
 
         $expected = ['participates' => true, 'sessionsPerWeek' => 3, 'maxSessionsPerDay' => 2, 'source' => null];
-        self::assertSame($expected, $this->lineRow($this->seasonPlan(), $teamId), 'le socle porte les séances et le plafond saisis');
-        self::assertSame($expected, $this->lineRow($closure, $teamId), 'la fermeture reçoit la ligne, aux valeurs du socle');
-        self::assertSame($expected, $this->lineRow($holiday, $teamId), 'les vacances aussi : une équipe ajoutée après leur naissance y est cochée');
+        $unticked = ['participates' => false] + $expected;
+        self::assertSame($expected, $this->lineRow($this->seasonPlan(), $teamId), 'le socle porte les séances et le plafond saisis, cochée');
+        self::assertSame($unticked, $this->lineRow($closure, $teamId), 'la fermeture, née avant, reçoit la ligne décochée, aux valeurs du socle');
+        self::assertSame($unticked, $this->lineRow($holiday, $teamId), 'les vacances, nées avant, aussi');
         self::assertSame(3, $this->lineCountOf($teamId), 'une ligne par plan, ni plus ni moins');
     }
 
@@ -174,6 +185,30 @@ final class PlanCompositionTest extends WebTestCase
     }
 
     /**
+     * Chantier « bulle », PR 1 (ligne 2 du plan) : une équipe sans ligne dans un plan de période au moment où le planning
+     * de saison est validé la reçoit, décochée, et la demande de la période se construit au lieu de lever.
+     */
+    public function testATeamWithoutItsLineInAPeriodAtValidationReceivesItUntickedAndThePeriodStillBuilds(): void
+    {
+        $sm1 = $this->team('SM1', 1);
+        $u13 = $this->team('U13', 4);
+        $this->layTeamLines($this->season->getId());
+        $holiday = $this->periodPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
+        $this->validateASeasonVersion();
+        self::assertNotNull($this->lineRow($holiday, $u13), 'témoin : les vacances portent une autre ligne d\'équipe');
+        $this->em->getConnection()->executeStatement('DELETE FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$holiday, $sm1]);
+        $this->em->clear();
+        self::assertNull($this->lineRow($holiday, $sm1), 'témoin : SM1 n\'a plus de ligne dans les vacances');
+
+        $this->validateASeasonVersion();
+
+        self::assertSame(['participates' => false, 'sessionsPerWeek' => PlanTeam::DEFAULT_SESSIONS_PER_WEEK, 'maxSessionsPerDay' => PlanTeam::DEFAULT_MAX_SESSIONS_PER_DAY, 'source' => null], $this->lineRow($holiday, $sm1), 'la validation pose la ligne manquante, décochée');
+        $this->scopeGucToClub($this->club->getId());
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan($holiday);
+        self::assertNotContains($sm1, array_column($payload['teams'], 'id'), 'la demande des vacances se construit, sans l\'équipe décochée');
+    }
+
+    /**
      * Balayage : chaque fichier de `src/` qui crée une équipe (`new Team`) appelle la porte `ensureLines`. Témoin : le
      * balayage voit les sept créateurs connus — un motif qui ne verrait rien ne prouverait rien.
      */
@@ -199,10 +234,11 @@ final class PlanCompositionTest extends WebTestCase
     }
 
     /**
-     * Lot 4, PR 3b : le gestionnaire crée un gymnase alors qu'une fermeture et des vacances ont déjà leur plan. Il a sa
-     * ligne dans chaque plan de période, qui participe, sans fermeture levée ni masque ; aucune au plan de saison.
+     * Chantier « bulle », PR 1 (ligne 2 du plan) : le gestionnaire crée un gymnase alors qu'une fermeture et des
+     * vacances ont déjà leur plan. Il a sa ligne dans chaque plan de période déjà né, décochée, sans fermeture levée ni
+     * masque ; aucune au plan de saison.
      */
-    public function testAVenueCreatedByTheManagerGetsItsLineInEveryPeriodPlan(): void
+    public function testAVenueCreatedAfterAPeriodsBirthArrivesUntickedInIt(): void
     {
         $closure = $this->periodPlan(CalendarEntryPeriodType::CLOSURE, '2025-11-03', '2025-11-09');
         $holiday = $this->periodPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
@@ -212,8 +248,8 @@ final class PlanCompositionTest extends WebTestCase
         $venueId = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
         self::assertIsString($venueId);
 
-        $expected = ['participates' => true, 'closureLifted' => false, 'dayOverrides' => null];
-        self::assertSame($expected, $this->venueLineRow($closure, $venueId), 'la fermeture reçoit la ligne du gymnase, au défaut');
+        $expected = ['participates' => false, 'closureLifted' => false, 'dayOverrides' => null];
+        self::assertSame($expected, $this->venueLineRow($closure, $venueId), 'la fermeture, née avant, reçoit la ligne du gymnase, décochée');
         self::assertSame($expected, $this->venueLineRow($holiday, $venueId), 'les vacances aussi');
         self::assertNull($this->venueLineRow($this->seasonPlan(), $venueId), 'aucune ligne au plan de saison');
         self::assertSame(2, $this->venueLineCountOf($venueId), 'une ligne par plan de période, ni plus ni moins');
@@ -243,7 +279,7 @@ final class PlanCompositionTest extends WebTestCase
         $after = $this->allVenueLines();
         self::assertSame($before, array_intersect_key($after, $before), 'la ligne du Gymnase Nord reste identique');
         self::assertCount(2, $after, 'le Gymnase Sud, créé depuis, reçoit sa ligne');
-        self::assertSame(['participates' => true, 'closureLifted' => false, 'dayOverrides' => null], $this->venueLineRow($holiday, $sud->getId()));
+        self::assertSame(['participates' => false, 'closureLifted' => false, 'dayOverrides' => null], $this->venueLineRow($holiday, $sud->getId()), 'créé après la naissance des vacances : décoché');
     }
 
     /** Lot 4, PR 3b : lire un plan de période dont un gymnase de la saison n'a pas de ligne lève, jamais un défaut silencieux. */
@@ -306,12 +342,12 @@ final class PlanCompositionTest extends WebTestCase
     }
 
     /**
-     * Lot 4, PR 4 (ligne 33 du plan) : le gestionnaire crée des règles de saison alors qu'une fermeture et des vacances
-     * ont déjà leur plan. Chaque règle permanente a sa ligne dans chaque plan de période, au défaut de la nature : une
-     * fermeture applique tout ; des vacances n'appliquent que les règles de tout le club. Aucune ligne au plan de saison,
-     * aucune pour une règle datée (elle appartient à sa période).
+     * Chantier « bulle », PR 1 (ligne 2 du plan ; état intermédiaire jusqu'à la PR 3b) : le gestionnaire crée des règles
+     * de saison alors qu'une fermeture et des vacances ont déjà leur plan. Chaque règle permanente y a sa ligne,
+     * décochée ; une fermeture née ensuite reçoit la sienne au défaut de sa nature (elle applique tout). Aucune ligne au
+     * plan de saison, aucune pour une règle datée (elle appartient à sa période).
      */
-    public function testAPermanentRuleCreatedByTheManagerGetsItsLineInEveryPeriodPlan(): void
+    public function testAPermanentRuleCreatedAfterAPeriodsBirthArrivesUntickedInIt(): void
     {
         [, $closure] = $this->periodEntryAndPlan(CalendarEntryPeriodType::CLOSURE, '2025-11-03', '2025-11-09');
         [$holidayEntry, $holiday] = $this->periodEntryAndPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
@@ -322,13 +358,17 @@ final class PlanCompositionTest extends WebTestCase
         $clubRule = $this->postRule(['name' => 'Toutes les équipes · pas le dimanche', 'scope' => 'CLUB', 'config' => ['forbiddenDays' => [7]]]);
         $datedRule = $this->postRule(['name' => 'SM1 · pas le mardi pendant les vacances', 'scope' => 'TEAM', 'scopeTargetId' => $sm1, 'config' => ['forbiddenDays' => [2]], 'calendarEntryId' => $holidayEntry]);
 
-        self::assertTrue($this->ruleLineRow($closure, $teamRule), 'une fermeture applique la règle d\'équipe');
-        self::assertFalse($this->ruleLineRow($holiday, $teamRule), 'des vacances ne l\'appliquent pas par défaut');
-        self::assertTrue($this->ruleLineRow($closure, $clubRule), 'une fermeture applique la règle de club');
-        self::assertTrue($this->ruleLineRow($holiday, $clubRule), 'des vacances aussi');
+        self::assertFalse($this->ruleLineRow($closure, $teamRule), 'la fermeture, née avant, reçoit la règle d\'équipe décochée');
+        self::assertFalse($this->ruleLineRow($holiday, $teamRule), 'les vacances, nées avant, aussi');
+        self::assertFalse($this->ruleLineRow($closure, $clubRule), 'la fermeture, née avant, reçoit la règle de club décochée');
+        self::assertFalse($this->ruleLineRow($holiday, $clubRule), 'les vacances, nées avant, aussi');
         self::assertNull($this->ruleLineRow($this->seasonPlan(), $teamRule), 'aucune ligne au plan de saison');
-        self::assertSame(2, $this->ruleLineCountOf($teamRule), 'une ligne par plan de période, ni plus ni moins');
-        self::assertSame(2, $this->ruleLineCountOf($clubRule));
+
+        $laterClosure = $this->periodPlan(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
+        self::assertTrue($this->ruleLineRow($laterClosure, $teamRule), 'une fermeture née après la règle d\'équipe l\'applique, défaut de sa nature');
+        self::assertTrue($this->ruleLineRow($laterClosure, $clubRule), 'et la règle de club aussi');
+        self::assertSame(3, $this->ruleLineCountOf($teamRule), 'une ligne par plan de période, ni plus ni moins');
+        self::assertSame(3, $this->ruleLineCountOf($clubRule));
         self::assertSame(0, $this->ruleLineCountOf($datedRule), 'une règle datée n\'a aucune ligne');
     }
 
@@ -354,7 +394,7 @@ final class PlanCompositionTest extends WebTestCase
         $after = $this->allRuleLines();
         self::assertSame($before, array_intersect_key($after, $before), 'la coche des vacances sur la règle d\'équipe reste');
         self::assertCount(2, $after, 'la règle de club, créée depuis, reçoit sa ligne');
-        self::assertTrue($this->ruleLineRow($holiday, $clubRule));
+        self::assertFalse($this->ruleLineRow($holiday, $clubRule), 'créée après la naissance des vacances : décochée');
     }
 
     /** Lot 4, PR 4 : lire un plan de période dont une règle permanente n'a pas de ligne lève, jamais un défaut silencieux. */
@@ -425,6 +465,28 @@ final class PlanCompositionTest extends WebTestCase
         $this->em->flush();
         $this->categoryId = $category->getId();
         SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+    }
+
+    /**
+     * Le planning de saison validé par le geste réel (`POST /api/schedules/{id}/validate`) sur une version terminée née
+     * maintenant, avec la copie de son plan, chargée — l'état que lui aurait laissé « Régénérer ».
+     */
+    private function validateASeasonVersion(): void
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $planId = $this->seasonPlan();
+        $version = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V')->setStatus(ScheduleStatus::COMPLETED)->setSchedulePlanId($planId);
+        $this->em->persist($version);
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $provisioner->linkSchedule($version);
+        $this->em->flush();
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($version, $states->capture($planId));
+        $provisioner->pointLockSource($planId, $version->getId());
+
+        $this->client->request('POST', '/api/schedules/' . $version->getId() . '/validate', [], [], $this->headers(), '{}');
+        self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
+        $this->em->clear();
     }
 
     private function seasonPlan(): string

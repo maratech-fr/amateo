@@ -85,7 +85,7 @@ final class ErrorDetailSurvivesProdModeTest extends WebTestCase
      * Une opération API Platform (`POST /api/fixtures`, garde du socle dans `FixtureStateProcessor`)
      * porte DÉJÀ son message en prod : API Platform la rend lui-même, le relais ne s'y substitue pas
      * (son corps garde le `type` d'API Platform, `/errors/409`). Jumeau Behat en debug :
-     * `le-socle-commande-les-plans.feature` (`SoclePlansContext` « l'ouverture est refusée… »).
+     * `chaque-planning-vit-dans-sa-bulle.feature` (`SoclePlansContext` « l'ouverture est refusée… »).
      */
     public function testAnApiPlatformOperationStillCarriesItsMessageWhenDebugIsOff(): void
     {

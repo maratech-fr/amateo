@@ -31,21 +31,22 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
- * NR d'axes *constraint semantics* et *planning lifecycle* (lot 5, PR 5, ligne 30 du plan ; avant : lot 4, PR 4, ligne
- * 32) : supprimer, élargir, restreindre ou dater une règle du planning de saison validé ne touche les lignes des plans
- * de période qu'à la validation du planning de saison. Avant : la ligne de la période et la sélection qui part au
- * moteur restent celles du planning en vigueur. À la validation : élargie, une règle d'équipe entre dans un plan de
- * vacances existant ; restreinte, une règle de club en sort ; supprimée ou datée, sa ligne de période part ; une coche
- * posée par le gestionnaire contre le défaut n'est jamais touchée (seules les lignes restées égales à l'ancien défaut
- * suivent le nouveau).
+ * NR d'axes *constraint semantics* et *planning lifecycle* (chantier « Les plannings dans leur bulle », PR 1, ligne 3
+ * du plan ; ADR-0008) : élargir ou restreindre la portée d'une règle du planning de saison ne touche aucune ligne d'un
+ * plan de période déjà né, ni avant ni après la validation du planning de saison, première validation comprise ; une
+ * coche posée par le gestionnaire ne bouge jamais. État intermédiaire, jusqu'à la PR 3b : supprimée ou datée, une
+ * règle perd encore ses lignes de période à la validation.
  *
- * « Valider » est le geste réel (`POST /api/schedules/{id}/validate`) sur une version de travail née après la
- * modification avec sa copie, chargée — l'état que lui aurait laissé « Régénérer ». Les deux plans de période sont
- * commencés (fermeture de février, vacances d'avril 2026) : la validation ne les supprime pas.
+ * Les règles naissent AVANT les deux plans de période : leurs lignes y sont au défaut de la nature (fermeture : tout ;
+ * vacances : les règles de tout le club), ce qu'un changement de portée suivait autrefois.
+ *
+ * « Valider » est le geste réel (`POST /api/schedules/{id}/validate`, sans jeton) sur une version de travail née
+ * après la modification avec sa copie, chargée — l'état que lui aurait laissé « Régénérer ». Les deux plans de période
+ * sont commencés (fermeture de février, vacances d'avril 2026).
  *
  * Deux preuves par cas : la ligne du plan (`plan_constraint.applies`, le contrat) et la sélection qui part au moteur
- * ({@see PeriodConstraintSelector}). Jumeau Behat de la sélection par nature et par coche :
- * `plan-de-periode-en-overlay.feature`, « Une règle de saison s'applique à une période selon sa nature et ma coche ».
+ * ({@see PeriodConstraintSelector}). Jumeau Behat : `chaque-planning-vit-dans-sa-bulle.feature`, premier scénario
+ * (une règle ajoutée au planning de saison n'entre pas dans une période née).
  *
  * Bloquant : step `Blocking suite` de `ci.yml` et `docs/testing/blocking-tests.md`.
  */
@@ -70,43 +71,63 @@ final class ConstraintScopeChangeTest extends WebTestCase
 
     private string $teamId;
 
-    private string $closure;
+    private string $closure = '';
 
-    private string $holiday;
+    private string $holiday = '';
 
     /** @var array<string, string> plan => entrée de calendrier */
     private array $entryOf = [];
 
     /**
-     * Élargir une règle d'équipe à tout le club : rien ne bouge dans les vacances tant que le planning de saison n'est
-     * pas validé ; à la validation, elle y entre (elle y restait au défaut, décochée) ; dans la fermeture, elle reste
-     * appliquée.
+     * Élargir une règle d'équipe à tout le club, planning de saison validé : les vacances, où elle est décochée, la
+     * gardent décochée avant comme après la validation ; la fermeture l'applique toujours.
      */
-    public function testWideningATeamRuleBringsItIntoAnExistingHolidayPlanAtValidation(): void
+    public function testWideningATeamRuleTouchesNoPeriodLineBeforeOrAfterValidation(): void
     {
         $ruleId = $this->postRule('TEAM');
+        $this->periodPlansBornNow();
         $this->validateTheSocle();
-        self::assertSame([true, false], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'témoin : la fermeture l\'applique, les vacances non (défaut d\'une règle d\'équipe)');
-        self::assertFalse($this->sentToTheEngine($this->holiday, $ruleId), 'témoin : elle ne part pas avec la demande des vacances');
+        self::assertSame([true, false], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'témoin : la fermeture l\'applique, les vacances non (défaut d\'une règle d\'équipe à leur naissance)');
 
         $this->changeScope($ruleId, 'CLUB');
 
-        self::assertSame([true, false], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'élargie sans valider : les lignes des périodes sont celles du planning en vigueur');
-        self::assertFalse($this->sentToTheEngine($this->holiday, $ruleId), 'élargie sans valider : elle ne part toujours pas avec la demande des vacances');
+        self::assertSame([true, false], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'élargie sans valider : aucune ligne de période ne bouge');
 
         $this->validateTheSocle();
 
-        self::assertSame([true, true], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'validée, la règle élargie s\'applique dans les vacances, et toujours dans la fermeture');
-        self::assertTrue($this->sentToTheEngine($this->holiday, $ruleId), 'elle part avec la demande des vacances');
+        self::assertSame([true, false], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'élargie puis validée : aucune ligne de période ne bouge');
+        self::assertFalse($this->sentToTheEngine($this->holiday, $ruleId), 'elle ne part toujours pas avec la demande des vacances');
+        self::assertTrue($this->sentToTheEngine($this->closure, $ruleId), 'elle part toujours avec celle de la fermeture');
     }
 
     /**
-     * Élargir ne touche pas une coche posée contre le défaut, ni avant ni après la validation : décochée par le
-     * gestionnaire pour la fermeture, la règle y reste décochée ; cochée pour les vacances, elle y reste cochée.
+     * Restreindre une règle de club à une équipe avant la toute première validation du planning de saison : les
+     * vacances, où elle est cochée, la gardent cochée, avant comme après cette validation.
      */
-    public function testWideningLeavesARuleTheManagerSetAgainstTheDefault(): void
+    public function testNarrowingAClubRuleBeforeTheFirstValidationTouchesNoPeriodLine(): void
+    {
+        $ruleId = $this->postRule('CLUB');
+        $this->periodPlansBornNow();
+        self::assertSame([true, true], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'témoin : une règle de club s\'applique aux deux périodes à leur naissance');
+
+        $this->changeScope($ruleId, 'TEAM');
+
+        self::assertSame([true, true], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'restreinte, planning de saison jamais validé : aucune ligne de période ne bouge');
+
+        $this->validateTheSocle();
+
+        self::assertSame([true, true], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'restreinte puis validée : aucune ligne de période ne bouge');
+        self::assertTrue($this->sentToTheEngine($this->holiday, $ruleId), 'elle part toujours avec la demande des vacances');
+    }
+
+    /**
+     * Une coche posée par le gestionnaire contre le défaut ne bouge pas quand la portée change puis est validée :
+     * décochée pour la fermeture, la règle y reste décochée ; cochée pour les vacances, elle y reste cochée.
+     */
+    public function testAScopeChangeLeavesTheTicksTheManagerSet(): void
     {
         $ruleId = $this->postRule('TEAM');
+        $this->periodPlansBornNow();
         $this->validateTheSocle();
         $this->publishRuleSetting($this->closure, $ruleId, false);
         $this->publishRuleSetting($this->holiday, $ruleId, true);
@@ -119,46 +140,29 @@ final class ConstraintScopeChangeTest extends WebTestCase
         self::assertFalse($this->sentToTheEngine($this->closure, $ruleId), 'décochée pour la fermeture, elle n\'en part toujours pas');
     }
 
-    /** Restreindre une règle de club à une équipe : dans les vacances, où elle restait au défaut (cochée), elle sort à la validation, pas avant. */
-    public function testNarrowingAClubRuleTakesItOutOfAnExistingHolidayPlanAtValidation(): void
-    {
-        $ruleId = $this->postRule('CLUB');
-        $this->validateTheSocle();
-        self::assertSame([true, true], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'témoin : une règle de club s\'applique aux deux périodes');
-        self::assertTrue($this->sentToTheEngine($this->holiday, $ruleId), 'témoin : elle part avec la demande des vacances');
-
-        $this->changeScope($ruleId, 'TEAM');
-
-        self::assertSame([true, true], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'restreinte sans valider : les lignes des périodes sont celles du planning en vigueur');
-        self::assertTrue($this->sentToTheEngine($this->holiday, $ruleId), 'restreinte sans valider : elle part toujours avec la demande des vacances');
-
-        $this->validateTheSocle();
-
-        self::assertSame([true, false], [$this->ruleLineRow($this->closure, $ruleId), $this->ruleLineRow($this->holiday, $ruleId)], 'validée, restreinte, elle sort des vacances et reste dans la fermeture');
-        self::assertFalse($this->sentToTheEngine($this->holiday, $ruleId), 'elle ne part plus avec la demande des vacances');
-    }
-
-    /** Supprimer une règle du planning de saison validé : ses lignes de période restent jusqu'à la validation, puis partent. */
+    /** État intermédiaire (jusqu'à la PR 3b) : une règle supprimée du planning de saison validé garde ses lignes de période jusqu'à la validation, puis les perd. */
     public function testDeletingARuleRemovesItsPeriodLinesAtValidation(): void
     {
         $ruleId = $this->postRule('CLUB');
+        $this->periodPlansBornNow();
         $this->validateTheSocle();
 
         $this->client->request('DELETE', '/api/constraints/' . $ruleId, [], [], $this->headers());
         self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
         $this->em->clear();
 
-        self::assertSame(2, $this->ruleLineCount($ruleId), 'supprimée sans valider : ses lignes de période sont celles du planning en vigueur');
+        self::assertSame(2, $this->ruleLineCount($ruleId), 'supprimée sans valider : ses lignes de période restent');
 
         $this->validateTheSocle();
 
         self::assertSame(0, $this->ruleLineCount($ruleId), 'validée, la suppression emporte ses lignes de période');
     }
 
-    /** Dater une règle du planning de saison validé (l'attacher à une période) : ses lignes de période restent jusqu'à la validation, puis partent. */
+    /** État intermédiaire (jusqu'à la PR 3b) : une règle datée (attachée à une période) garde ses lignes de période jusqu'à la validation, puis les perd. */
     public function testDatingARuleRemovesItsPeriodLinesAtValidation(): void
     {
         $ruleId = $this->postRule('CLUB');
+        $this->periodPlansBornNow();
         $this->validateTheSocle();
 
         $this->client->request('PUT', '/api/constraints/' . $ruleId, [], [], $this->headers(), json_encode([
@@ -173,7 +177,7 @@ final class ConstraintScopeChangeTest extends WebTestCase
         self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
         $this->em->clear();
 
-        self::assertSame(2, $this->ruleLineCount($ruleId), 'datée sans valider : ses lignes de période sont celles du planning en vigueur');
+        self::assertSame(2, $this->ruleLineCount($ruleId), 'datée sans valider : ses lignes de période restent');
 
         $this->validateTheSocle();
 
@@ -211,6 +215,11 @@ final class ConstraintScopeChangeTest extends WebTestCase
         $this->teamId = $team->getId();
         $this->ensureProductionPriorityTiers();
         $this->setSocleTeam($this->season->getId(), $this->teamId, 2);
+    }
+
+    /** Les deux plans de période naissent maintenant, après les règles du test : leurs lignes sont au défaut de leur nature. */
+    private function periodPlansBornNow(): void
+    {
         $this->closure = $this->periodPlan(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
         $this->holiday = $this->periodPlan(CalendarEntryPeriodType::HOLIDAY, '2026-04-06', '2026-04-12');
         self::assertTrue($this->teamLine($this->holiday, $this->teamId)->isParticipating(), 'témoin : SM1 joue les vacances');
@@ -300,7 +309,7 @@ final class ConstraintScopeChangeTest extends WebTestCase
         $states->store($version, $states->capture($planId));
         $provisioner->pointLockSource($planId, $version->getId());
 
-        $this->client->request('POST', '/api/schedules/' . $version->getId() . '/validate', [], [], $this->headers(), json_encode(['confirmDeleteOverlays' => true], \JSON_THROW_ON_ERROR));
+        $this->client->request('POST', '/api/schedules/' . $version->getId() . '/validate', [], [], $this->headers(), '{}');
         self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
         $this->em->clear();
     }
