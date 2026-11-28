@@ -111,8 +111,9 @@ trait EngineRequestPlanSettingsDecorTrait
         $this->erConstraint(32, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['forbiddenDays' => [4]], self::ER_HOLIDAY_MOTHER);
         $planId = $this->planIdOf($week);
 
-        // Plan ancien : sans copie des règles de bien-être, il lit celles de la saison.
-        $em->getConnection()->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id = :p', ['p' => $planId]);
+        // Plan ancien : sans copie des règles de bien-être, il lit celles de la saison. Sa règle de trajet, posée à sa
+        // naissance, reste la sienne (lot 9).
+        $em->getConnection()->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id = :p AND rule_key <> \'travelTime\'', ['p' => $planId]);
 
         $this->erTeamSetting(31, $planId, self::ER_TEAM_U13, false, null, null);
         $this->erTeamSetting(32, $planId, self::ER_TEAM_U15, true, 1, null);

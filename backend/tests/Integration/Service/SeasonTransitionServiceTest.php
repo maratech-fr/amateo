@@ -24,7 +24,6 @@ use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueTrainingSlot;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CoachGender;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
@@ -45,6 +44,7 @@ use App\Structure\PersonDirectory;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
+use App\Tests\StoresTravelRuleTrait;
 use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -65,6 +65,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use StoresTravelRuleTrait;
     use SubscribesClub;
     use TenantGucTrait;
 
@@ -398,24 +399,23 @@ final class SeasonTransitionServiceTest extends KernelTestCase
     }
 
     /**
-     * Le cran de la règle de trajet suit la saison suivante ; son battement et son temps par défaut, non : ils repartent à
-     * 20 minutes (comportement d'avant le lot 9, que sa PR 3 change ; jumeau : `preparer-la-saison-suivante-reprend-la-structure.feature`).
+     * Lot 9, PR 3 (ligne 19 du plan, décision 4 du fondateur) : la règle de trajet du planning de saison suit la saison
+     * suivante en entier, cran, battement et temps par défaut, rangée sur son planning de saison. Jumeau :
+     * `preparer-la-saison-suivante-reprend-la-structure.feature` (le même geste, lu par l'encart).
      */
-    public function testTheTravelRuleKeepsItsIntensityAndRestartsItsMinutesAtTwenty(): void
+    public function testTheTravelRuleFollowsTheNextSeasonWithItsMinutes(): void
     {
         [$club, $season] = $this->createClubGraph();
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(10)->setDefaultMinutes(15));
-        $this->em->flush();
+        $socle = self::getContainer()->get(SoclePlan::class)->idOf($season->getId());
+        $this->storeTravelRule($this->em->getConnection(), $club->getId(), $season->getId(), $socle, RuleIntensity::HARD->value, 10, 15);
 
         $target = $this->service->transition($season, $this->inPreparationWindow());
 
-        $copied = $this->em->getRepository(VenueTravelRuleSetting::class)->findOneBy(['seasonId' => $target->getId()]);
-        self::assertInstanceOf(VenueTravelRuleSetting::class, $copied, 'la règle de trajet suit la saison suivante');
+        $nextSocle = self::getContainer()->get(SoclePlan::class)->idOf($target->getId());
         self::assertSame(
-            [RuleIntensity::HARD, 20, 20],
-            [$copied->getIntensity(), $copied->getToleranceMinutes(), $copied->getDefaultMinutes()],
-            'le cran est repris, battement et temps par défaut repartent à 20 minutes',
+            ['intensity' => 'HARD', 'toleranceMinutes' => 10, 'defaultMinutes' => 15],
+            $this->storedTravelRule($this->em->getConnection(), $nextSocle),
+            'le planning de saison suivant porte la règle de trajet entière : cran, battement et temps par défaut',
         );
     }
 

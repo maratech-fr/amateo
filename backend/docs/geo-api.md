@@ -350,9 +350,11 @@ contraintes uniques concurrentes).
 ## 4. Le levier d'intensité (`GET`/`PUT /api/venue_travel_rule_settings/travelTime`)
 
 Le réglage qui décide si la règle implicite `travelTime` (§ ci-dessous) est inactive, une
-préférence souple ou une contrainte dure — store DÉDIÉ `VenueTravelRuleSetting` (singleton
-club+saison, `App\Entity\VenueTravelRuleSetting`) plutôt qu'une 6ᵉ clé d'`ImplicitRuleSetting`.
-Décision consignée `etat-des-lieux.md` §2.
+préférence souple ou une contrainte dure — **une ligne par plan** dans `implicit_rule_setting`
+(`App\Entity\ImplicitRuleSetting`, clé de rangement `ImplicitRuleSetting::TRAVEL_KEY` = `travelTime`,
+**hors** de l'énumération `ImplicitRuleKey` : aucun des parcours des règles de bien-être ne la voit).
+Chaque planning, de saison ou de période, porte la sienne (ADR-0008) ; régler l'une ne touche aucune
+autre. Aucune table dédiée.
 
 **Trois réglages** (décision fondateur 2026-09-30, la règle gagne un troisième cran) :
 
@@ -375,16 +377,27 @@ Mécanique commune :
   toute autre valeur de chemin rend **404** côté `GET` et `PUT` (le provider et le processor
   vérifient tous les deux `VenueTravelRuleSettingResource::RULE_KEY` : aucun alias silencieux sur
   l'unique réglage le jour où une 2ᵉ clé existera).
-- **`GET`** résout : la ligne stockée du club+saison, ou les défauts (`PREFERRED`/20/20) si rien
-  n'a jamais été réglé — `{ruleKey, intensity, toleranceMinutes, defaultMinutes, isDefault}`.
-  Lecture ouverte (pas de garde management).
-- **`PUT`** upserte les trois réglages — **management** (SEC-07, avant le 409 de saison archivée) ;
-  `intensity` hors `OFF`/`PREFERRED`/`HARD` (`MANDATORY`, par exemple) rend **422**
-  (`VenueTravelRuleSettingInput`, `Assert\Choice` dérivé de `RuleIntensity::values()`).
-- **Recopie N+1** (`SeasonTransitionService`) et **purge** (`SeasonDataPurger`) suivent le même
-  patron que la matrice qu'il gouverne.
-- Absence de ligne = défauts `PREFERRED`/20/20 : un club qui n'a jamais touché le levier garde un
-  payload byte-identique.
+- **Le plan** : `?schedulePlanId=` (GET) ou `schedulePlanId` dans le corps (PUT) ; absent = le
+  planning de saison (`SoclePlan::fromApi`).
+- **`GET`** rend la ligne du plan, ou les défauts (`PREFERRED`/20/20, `isDefault` vrai) pour un
+  planning de saison sans ligne — `{ruleKey, intensity, toleranceMinutes, defaultMinutes, isDefault}`.
+  Lecture ouverte (pas de garde management). Identifiant mal formé : **400** ; plan inconnu, d'un
+  autre club ou d'une autre saison que celle de la requête : **404**. Un plan de période sans ligne
+  est un cas impossible (la ligne naît avec le plan) : le provider lève, **500**, jamais un repli sur
+  la saison.
+- **`PUT`** upserte les trois réglages du plan — **management** (SEC-07, avant le 409) ; `intensity`
+  hors `OFF`/`PREFERRED`/`HARD` : **422** ; plan inconnu, d'un autre club, d'une autre saison que
+  celle de la requête ou identifiant vide : **422 au corps identique** (son existence ne se devine
+  pas) ; **409** si la saison de la requête ou celle du plan est archivée.
+- **Naissance** : un plan de période reçoit la règle du planning de saison en vigueur, en entier
+  (`PlanBirth::copyTravelRule`) ; dans une saison sans plan de saison, `ImplicitRuleSettingRepository::materializeForPlan`
+  lui pose la ligne aux défauts. **Une période ne lit jamais la saison** :
+  `ScheduleConstraintBuilder::travelRuleOf` lève pour un plan de période sans ligne.
+- **Saison suivante** : le planning de saison de la nouvelle saison reprend cran, battement et temps
+  par défaut (`SeasonTransitionService::copyImplicitRuleSettings`) ; sans ligne en N, sans ligne en N+1.
+- **Version** : la ligne entre dans la copie d'une version (`PlanStates::travelRuleIn`) ; la comparer
+  à l'état vivant ignore l'ordre des clés (`PlanState::changesTo`), et un écart s'annonce
+  « La règle de trajet change » (`PlanChanges::TRAVEL_RULE`).
 
 ## Ce que la matrice + le levier alimentent
 
@@ -397,7 +410,7 @@ Mécanique commune :
   ligne) — ELLE SEULE — active la règle implicite `travelTime` côté moteur (opt-in au premier
   geste, jamais silencieux : un club sans matrice reçoit un payload byte-identique à avant) ; sauf
   si le levier vaut `OFF`, auquel cas la règle n'est PAS émise malgré la matrice présente.
-  L'INTENSITÉ émise est le réglage stocké **?? PREFERRED** (`resolveTravelRuleIntensity`, §
+  L'INTENSITÉ émise est le réglage stocké **?? PREFERRED** (`travelRuleOf`, §
   ci-dessus). Détail du mécanisme moteur (départage « moindre trajet » + battement
   PREFERRED/MANDATORY, barème coach véhiculé/passerelle à vélo, battement toléré retranché, défaut
   20 min) : `engine/docs/constraint-vocabulary.md` §Trajet entre gymnases. Gardé par
@@ -416,14 +429,14 @@ Mécanique commune :
   d'office) et où régler le battement toléré. La case **« Véhiculé »** sur la fiche coach
   (`CoachesStep`) choisit le barème appliqué à ses enchaînements. **`TravelRuleNotice`** (encart de
   l'onglet **Bien-être** de l'étape Contraintes, PAS l'onglet Base) — visible seulement si la
-  matrice porte ≥1 ligne (même dérivation que `ScheduleConstraintBuilder`) — offre le sélecteur
+  matrice porte ≥1 ligne (même dérivation que `ScheduleConstraintBuilder`) — règle celle du plan affiché (en période, avec le repère « Saison : … ») et offre le sélecteur
   Inactive/Préféré/Obligatoire ainsi que les deux champs `toleranceMinutes`/`defaultMinutes` : la
   copie dit le risque d'Obligatoire (« peut rendre le planning infaisable »), toujours visible même
   en Préféré, pour être lu AVANT de basculer ; désactivé (lecture seule) sur une saison archivée.
   Détail écran complet : `frontend/docs/frontend-wizard.md` §Gymnases/§Coachs/§Contraintes.
 - Décisions fondateur détaillées (deux barèmes voiture/vélo, `Coach.isVehicled`, mode non véhiculé
   = vélo (noms techniques `walking*` conservés), battement toléré retranché du barème, cran OFF, le
-  trajet jamais dominant, le store dédié du levier) : `etat-des-lieux.md` §2 et §3.
+  trajet jamais dominant) : `etat-des-lieux.md` §2 et §3.
 
 ## 5. Contrôle de cohérence de la position d'un gymnase rattaché FFBB (`GET /api/venues/geo-check`)
 

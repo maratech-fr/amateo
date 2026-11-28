@@ -19,6 +19,12 @@ final readonly class PlanChanges
     public const string MOVED_SESSIONS = 'ScheduleSlotTemplate';
 
     /**
+     * La ligne de la règle de trajet : rangée parmi les réglages de règles (lot 9), elle s'annonce à part (« La règle
+     * de trajet change »), sous le nom de son ancienne famille, que l'écran connaît.
+     */
+    public const string TRAVEL_RULE = 'VenueTravelRuleSetting';
+
+    /**
      * @param list<array{family: string, count: int, destroys: bool}>                                         $lines
      * @param array<string, array<string, array{0: array<string, mixed>|null, 1: array<string, mixed>|null}>> $rows  famille => id => [avant, après]
      */

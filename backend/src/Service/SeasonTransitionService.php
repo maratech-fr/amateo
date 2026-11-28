@@ -23,7 +23,6 @@ use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintScope;
 use App\Enum\SeasonStatus;
 use App\Matches\FriendlyCompetitions;
@@ -92,7 +91,6 @@ final class SeasonTransitionService
         MatchConstraint::class => 'copyMatchConstraints',
         Constraint::class => 'copyConstraints',
         ImplicitRuleSetting::class => 'copyImplicitRuleSettings',
-        VenueTravelRuleSetting::class => 'copyTravelRule',
         Reservation::class => 'copyReservations',
     ];
 
@@ -716,7 +714,9 @@ final class SeasonTransitionService
      * Réglages des règles implicites (bien-être) du plan de saison : recopiés tels quels — aucune référence d'entité à
      * remapper, une règle est un cran d'intensité + un seuil. Une saison N+1 hérite donc des assouplissements décidés
      * en N (au lieu de repartir tout HARD). Les COPIES de période ne suivent pas : leurs plans N n'existent pas en N+1.
-     * La copie porte le plan de saison de la nouvelle saison. Pas comptabilisé dans `counts`.
+     * La règle de trajet du plan de saison (sa ligne `travelTime`) suit de même, en entier : cran, battement et temps
+     * par défaut ; absente, la nouvelle saison n'en a pas non plus (ses défauts). La copie porte le plan de saison de
+     * la nouvelle saison. Pas comptabilisé dans `counts`.
      *
      * @param Run $run
      */
@@ -727,29 +727,9 @@ final class SeasonTransitionService
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
             $copy->setSchedulePlanId($run['plan']);
-            $copy->setRuleKey($setting->getRuleKey());
+            $copy->setRuleKeyValue($setting->ruleKeyValue());
             $copy->setIntensity($setting->getIntensity());
             $copy->setParams($setting->getParams());
-            $this->entityManager->persist($copy);
-        }
-    }
-
-    /**
-     * P2-53 RMM-8 PR-4 — le levier d'intensité de la règle de trajet (OFF|PREFERRED|HARD) suit la saison, comme la
-     * matrice qu'il gouverne : un club qui a mis « Obligatoire » en N le retrouve en N+1. Seul le cran suit : battement
-     * et temps par défaut repartent à leurs défauts. Absence de ligne = défaut, rien à copier. Pas comptabilisé dans
-     * `counts`.
-     *
-     * @param Run $run
-     */
-    private function copyTravelRule(array &$run): void
-    {
-        $travelRule = $this->sourceRows($run, VenueTravelRuleSetting::class)[0] ?? null;
-        if ($travelRule instanceof VenueTravelRuleSetting) {
-            $copy = new VenueTravelRuleSetting;
-            $copy->setClubId($run['club']);
-            $copy->setSeasonId($run['target']);
-            $copy->setIntensity($travelRule->getIntensity());
             $this->entityManager->persist($copy);
         }
     }
