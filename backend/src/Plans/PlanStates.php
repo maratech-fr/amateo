@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Plans;
 
 use App\Entity\Constraint;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
 use App\Entity\PlanVenue;
@@ -12,7 +13,6 @@ use App\Entity\Schedule;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\SchedulePlanType;
 use App\Service\CoachWishCampaignTokenSync;
 use App\Service\ScheduleConstraintBuilder;
@@ -129,7 +129,7 @@ final class PlanStates
     /**
      * « Charger » (lot 5) : remet l'état de travail du plan d'après la copie. Les lignes absentes de la copie sont
      * retirées, les présentes mises à jour sur leurs seuls champs froids, les manquantes insérées. Une copie de
-     * période n'écrit que dans son plan (jamais le froid du socle, ni la règle de trajet de la saison) ; une copie du
+     * période n'écrit que dans son plan (jamais le froid du socle ; sa règle de trajet est celle de son plan) ; une copie du
      * socle remet aussi le froid du socle et celui des équipes et des gymnases existants (rang, catégorie, niveau,
      * « divisible »…), sans créer ni supprimer d'équipe ou de gymnase, sans toucher aucun nom.
      *
@@ -285,28 +285,26 @@ final class PlanStates
     }
 
     /**
-     * La règle de trajet que porte la copie (ses défauts si la saison n'en réglait aucune), dans la forme de
-     * {@see ScheduleConstraintBuilder::fingerprint}. Lève si la copie ne porte pas la famille.
+     * La règle de trajet que porte la copie (la ligne `travelTime` des réglages de règles de son plan ; ses défauts si
+     * le plan de saison n'en réglait aucune), dans la forme de {@see ScheduleConstraintBuilder::fingerprint}. Lève si
+     * la copie ne porte pas la famille des réglages de règles.
      *
      * @return array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
      */
     public function travelRuleIn(PlanState $state): array
     {
         $families = $state->toArray();
-        $key = $this->familyKey(VenueTravelRuleSetting::class);
+        $key = $this->familyKey(ImplicitRuleSetting::class);
         if (!\array_key_exists($key, $families)) {
-            throw new LogicException('La copie ne porte pas la règle de trajet.');
+            throw new LogicException('La copie ne porte pas les réglages de règles, règle de trajet comprise.');
         }
-        $rows = array_values($families[$key]);
-        if ([] === $rows) {
-            return ScheduleConstraintBuilder::travelRuleValues(new VenueTravelRuleSetting);
+        foreach ($families[$key] as $row) {
+            if (ImplicitRuleSetting::TRAVEL_KEY === ($row['ruleKey'] ?? null)) {
+                return ImplicitRuleSetting::travelRuleFrom((string) $row['intensity'], \is_array($row['params'] ?? null) ? $row['params'] : null);
+            }
         }
 
-        return [
-            'defaultMinutes' => (int) $rows[0]['defaultMinutes'],
-            'intensity' => (string) $rows[0]['intensity'],
-            'toleranceMinutes' => (int) $rows[0]['toleranceMinutes'],
-        ];
+        return ScheduleConstraintBuilder::TRAVEL_DEFAULTS;
     }
 
     /**

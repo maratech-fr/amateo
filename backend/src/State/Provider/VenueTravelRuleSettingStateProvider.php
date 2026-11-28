@@ -7,23 +7,35 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProviderInterface;
 use App\ApiResource\VenueTravelRuleSettingResource;
-use App\Entity\VenueTravelRuleSetting;
+use App\Entity\ImplicitRuleSetting;
 use App\Enum\RuleIntensity;
-use App\Repository\VenueTravelRuleSettingRepository;
+use App\Plans\SoclePlan;
+use App\Repository\ImplicitRuleSettingRepository;
+use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
+use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
- * Sert le levier de trajet RÉSOLU (stocké OU défaut PREFERRED) du club+saison courant.
+ * Sert le levier de trajet d'un plan (lot 9) : `?schedulePlanId=` nomme un plan de période, son absence le planning de
+ * saison. La règle servie est la ligne `travelTime` des réglages de règles de CE plan ; le planning de saison sans
+ * ligne sert les défauts (souhaitée, 20 et 20 minutes). Un plan inconnu, d'un autre club ou d'une autre saison que
+ * celle de la requête rend 404, sans rien dire de son existence ; un identifiant mal formé rend 400.
  *
  * @implements ProviderInterface<VenueTravelRuleSettingResource>
  */
 final class VenueTravelRuleSettingStateProvider implements ProviderInterface
 {
+    use ReadsUuidQueryParamTrait;
+
     public function __construct(
         private readonly RequestStack $requestStack,
-        private readonly VenueTravelRuleSettingRepository $repository,
+        private readonly ImplicitRuleSettingRepository $repository,
         private readonly SeasonResolver $seasonResolver,
+        private readonly SoclePlan $soclePlan,
+        private readonly EntityManagerInterface $entityManager,
     ) {}
 
     public function provide(Operation $operation, array $uriVariables = [], array $context = []): ?VenueTravelRuleSettingResource
@@ -34,18 +46,39 @@ final class VenueTravelRuleSettingStateProvider implements ProviderInterface
         if (VenueTravelRuleSettingResource::RULE_KEY !== ($uriVariables['ruleKey'] ?? null)) {
             return null;
         }
+        $request = $this->requestStack->getCurrentRequest();
+        $requestedPlanId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
         [$clubId, $seasonId] = $this->resolveScope();
         if (null === $clubId || null === $seasonId) {
             return null;
         }
 
-        $stored = $this->repository->findOneByClubSeason($clubId, $seasonId);
+        $planId = $this->soclePlan->fromApi($requestedPlanId, $seasonId);
+        if (null !== $requestedPlanId && !$this->isPlanOf($planId, $clubId, $seasonId)) {
+            return null;
+        }
 
-        return VenueTravelRuleSettingResource::from(
-            $stored instanceof VenueTravelRuleSetting ? $stored->getIntensity() : RuleIntensity::PREFERRED,
-            $stored instanceof VenueTravelRuleSetting ? $stored->getToleranceMinutes() : 20,
-            $stored instanceof VenueTravelRuleSetting ? $stored->getDefaultMinutes() : 20,
-            !$stored instanceof VenueTravelRuleSetting,
+        $stored = $this->repository->travelRuleOfPlan($clubId, $seasonId, $planId);
+        if ($stored instanceof ImplicitRuleSetting) {
+            $rule = $stored->travelRuleValues();
+
+            return VenueTravelRuleSettingResource::from(RuleIntensity::from($rule['intensity']), $rule['toleranceMinutes'], $rule['defaultMinutes'], false);
+        }
+        if (!$this->soclePlan->isSeasonPlan($planId)) {
+            // Cas impossible : un plan de période reçoit sa règle de trajet à sa naissance. Jamais un repli sur la saison.
+            throw new LogicException(\sprintf('Le plan de période %s ne porte pas sa règle de trajet.', $planId));
+        }
+        $defaults = ScheduleConstraintBuilder::TRAVEL_DEFAULTS;
+
+        return VenueTravelRuleSettingResource::from(RuleIntensity::from($defaults['intensity']), $defaults['toleranceMinutes'], $defaults['defaultMinutes'], true);
+    }
+
+    /** Le plan est-il un plan de ce club et de cette saison ? Club et saison en clause explicite (3e couche tenant). */
+    private function isPlanOf(string $planId, string $clubId, string $seasonId): bool
+    {
+        return false !== $this->entityManager->getConnection()->fetchOne(
+            'SELECT 1 FROM schedule_plan WHERE id = :pid AND club_id = :club AND season_id = :season',
+            ['pid' => $planId, 'club' => $clubId, 'season' => $seasonId],
         );
     }
 

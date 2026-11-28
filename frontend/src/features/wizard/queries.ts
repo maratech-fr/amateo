@@ -352,9 +352,14 @@ export { useGeocode } from "@/shared/hooks/useGeocode";
 
 const TRAVEL_RULE_SETTING_KEY = ["wizard", "venue_travel_rule_setting"] as const;
 
-/** Le levier d'intensité de la règle de trajet, RÉSOLU (stocké OU défaut PREFERRED). */
-export function useTravelRuleSetting(enabled = true) {
-  return useQuery({ queryKey: TRAVEL_RULE_SETTING_KEY, queryFn: wizardApi.getTravelRuleSetting, staleTime: 30_000, enabled });
+/** Le levier d'intensité de la règle de trajet d'un plan, RÉSOLU (stocké OU défaut PREFERRED) ; `null` = le planning de saison. */
+export function useTravelRuleSetting(schedulePlanId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [...TRAVEL_RULE_SETTING_KEY, schedulePlanId ?? "season"],
+    queryFn: () => wizardApi.getTravelRuleSetting(schedulePlanId),
+    staleTime: 30_000,
+    enabled,
+  });
 }
 
 /** PUT du levier (cran OFF/PREFERRED/HARD + battement toléré + temps par défaut). Réinvalide le levier après coup. */

@@ -14,6 +14,7 @@ use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\StoresTravelRuleTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -359,6 +360,8 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        // Lot 9, PR 3 : la règle de trajet du planning de saison se range sur son plan, que la saison reçoit ici.
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$user, $club, $season];
     }

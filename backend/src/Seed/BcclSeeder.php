@@ -1325,7 +1325,7 @@ final class BcclSeeder
                 'clubId' => $club->getId(),
                 'seasonId' => $season->getId(),
                 'schedulePlanId' => $this->soclePlanOf($season),
-                'ruleKey' => $ruleKey,
+                'ruleKey' => $ruleKey->value,
             ]);
             if (!$existingSetting instanceof ImplicitRuleSetting) {
                 $setting = new ImplicitRuleSetting;

@@ -725,15 +725,17 @@ export interface VenueTravelRuleSetting {
   isDefault: boolean;
 }
 
-/** Corps du PUT du levier. */
+/** Corps du PUT du levier. `schedulePlanId` : le plan de période réglé ; absent = le planning de saison. */
 export interface VenueTravelRuleSettingPayload {
   intensity: RuleIntensity;
   toleranceMinutes?: number;
   defaultMinutes?: number;
+  schedulePlanId?: string;
 }
 
-/** GET du levier résolu du club+saison courant (SeasonFilter serveur-side, identifiant fixe). */
-export const getTravelRuleSetting = (): Promise<VenueTravelRuleSetting> => api.get("venue_travel_rule_settings/travelTime").json();
+/** GET du levier résolu d'un plan (lot 9 : chaque planning a le sien) ; `null` = le planning de saison. */
+export const getTravelRuleSetting = (schedulePlanId: string | null): Promise<VenueTravelRuleSetting> =>
+  api.get("venue_travel_rule_settings/travelTime", schedulePlanId ? { searchParams: { schedulePlanId } } : undefined).json();
 
 /** PUT du levier (management) — 422 sur une valeur inconnue/hors bornes, 409 saison archivée. */
 export const updateTravelRuleSetting = (payload: VenueTravelRuleSettingPayload): Promise<VenueTravelRuleSetting> =>
