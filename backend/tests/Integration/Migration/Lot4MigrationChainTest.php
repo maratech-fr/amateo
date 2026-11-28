@@ -11,6 +11,7 @@ use App\Tests\EngineRequestPlanSettingsDecorTrait;
 use App\Tests\EngineRequestRunnerTrait;
 use App\Tests\EngineRequestTravelDecorTrait;
 use App\Tests\Integration\EngineRequestReferenceTest;
+use App\Tests\StoresTravelRuleTrait;
 use DAMA\DoctrineTestBundle\PHPUnit\SkipDatabaseRollback;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
@@ -55,6 +56,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
     use EngineRequestPlanSettingsDecorTrait;
     use EngineRequestRunnerTrait;
     use EngineRequestTravelDecorTrait;
+    use StoresTravelRuleTrait;
 
     /**
      * Les migrations du lot 4 que la chaîne joue, dans l'ordre.
@@ -85,11 +87,23 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * Lot 9, PR 2 « un seul vocabulaire d'intensité » : `MANDATORY` devient `HARD` sur les passerelles et le trajet,
      * copies des versions comprises ; cinq colonnes fermées par un CHECK ; s'annule sur une valeur hors liste
      * (testTheIntensityConversionRenamesMandatoryToHard, testTheIntensityConversionIsCancelledOnAWordOutsideTheList).
+     *
+     * Lot 9, PR 3 « le trajet rejoint les réglages de règles », irréversible : la ligne de trajet d'une saison devient la
+     * ligne `travelTime` de son plan de saison, même identifiant ; chaque plan de période reçoit la sienne, aux valeurs
+     * de sa saison ; copies converties ; table `venue_travel_rule_setting` supprimée ; s'annule si un plan de période ne
+     * porte aucune ligne de bien-être, ou si un plan de période ne reçoit pas sa ligne
+     * (testTheTravelConversionGivesEveryPlanItsTravelLine, testTheTravelConversionIsCancelled…).
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION];
 
     /** Lot 9, PR 2 : la migration du vocabulaire unique. */
     private const string INTENSITY_MIGRATION = 'DoctrineMigrations\Version20261207120000';
+
+    /** Lot 9, PR 3 : la migration de la règle de trajet vers les réglages de règles de chaque plan. */
+    private const string TRAVEL_MIGRATION = 'DoctrineMigrations\Version20261208120000';
+
+    /** La règle de trajet obligatoire (battement 10, défaut 15) des références 23 et 24 (`tests/Fixtures/lot-9/complements.sql`). */
+    private const string ER_TRAVEL_RULE_23 = '7a7e5e70-0000-4000-8000-000000000023';
 
     /**
      * Les contraintes permanentes du décor des références 12 et 13 (`EngineRequestDecorTrait`,
@@ -765,13 +779,80 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
 
         self::assertSame('HARD', $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [self::ER_LINK_23]), 'la passerelle obligatoire est rangée HARD');
-        self::assertSame('HARD', $admin->fetchOne('SELECT intensity FROM venue_travel_rule_setting WHERE season_id = ?', [self::DECOR_SEASON]), 'le trajet obligatoire est rangé HARD');
+        // Depuis la PR 3, le trajet est la ligne `travelTime` des réglages de règles, même identifiant que l'ancienne ligne.
+        self::assertSame('HARD', $admin->fetchOne('SELECT intensity FROM implicit_rule_setting WHERE id = ?', [self::ER_TRAVEL_RULE_23]), 'le trajet obligatoire est rangé HARD');
         self::assertSame('PREFERRED', $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [$preferred]), 'une passerelle souhaitée ne bouge pas');
         self::assertSame(0, (int) $admin->fetchOne(
             'SELECT (SELECT COUNT(*) FROM "constraint" WHERE rule_type = \'MANDATORY\') + (SELECT COUNT(*) FROM match_constraint WHERE rule_type = \'MANDATORY\')'
-            . ' + (SELECT COUNT(*) FROM team_link WHERE training_intensity = \'MANDATORY\') + (SELECT COUNT(*) FROM implicit_rule_setting WHERE intensity = \'MANDATORY\')'
-            . ' + (SELECT COUNT(*) FROM venue_travel_rule_setting WHERE intensity = \'MANDATORY\')',
+            . ' + (SELECT COUNT(*) FROM team_link WHERE training_intensity = \'MANDATORY\') + (SELECT COUNT(*) FROM implicit_rule_setting WHERE intensity = \'MANDATORY\')',
         ), 'plus aucune colonne d\'intensité ne range le mot du moteur');
+    }
+
+    /**
+     * Lot 9, PR 3 (ligne 14 du plan) : la règle de trajet d'une saison devient la ligne `travelTime` de son plan de
+     * saison, au même identifiant et aux mêmes valeurs ; chaque plan de période reçoit une ligne, une seule, aux valeurs
+     * de sa saison (ses défauts si la saison n'en réglait aucune, et le plan de saison n'en reçoit alors aucune) ; la
+     * table disparaît. Deux décors : un trajet obligatoire réglé (référence 24), aucun réglage (référence 12).
+     *
+     * @param array{intensity: string, toleranceMinutes: int, defaultMinutes: int}|null $seasonLine
+     * @param array{intensity: string, toleranceMinutes: int, defaultMinutes: int}      $periodLine
+     */
+    #[TestWith(['periode-24-vacances-regle-eteinte-cochee', ['intensity' => 'HARD', 'toleranceMinutes' => 10, 'defaultMinutes' => 15], ['intensity' => 'HARD', 'toleranceMinutes' => 10, 'defaultMinutes' => 15]])]
+    #[TestWith(['periode-12-vacances-reglages', null, ['intensity' => 'PREFERRED', 'toleranceMinutes' => 20, 'defaultMinutes' => 20]])]
+    public function testTheTravelConversionGivesEveryPlanItsTravelLine(string $decor, ?array $seasonLine, array $periodLine): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        $periodPlans = $admin->fetchFirstColumn('SELECT id FROM schedule_plan WHERE season_id = ? AND type <> \'SEASON\' ORDER BY id', [self::DECOR_SEASON]);
+        self::assertNotSame([], $periodPlans, 'témoin : le décor a au moins un plan de période');
+        self::assertSame(null === $seasonLine ? 0 : 1, (int) $admin->fetchOne('SELECT COUNT(*) FROM venue_travel_rule_setting WHERE season_id = ?', [self::DECOR_SEASON]), 'témoin : le réglage de trajet de la saison');
+
+        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = \'SEASON\'', [self::DECOR_SEASON]);
+        self::assertSame($seasonLine, $this->storedTravelRule($admin, $seasonPlan), 'le plan de saison porte la règle de sa saison, ou aucune');
+        if (null !== $seasonLine) {
+            self::assertSame($seasonPlan, $admin->fetchOne('SELECT schedule_plan_id FROM implicit_rule_setting WHERE id = ? AND rule_key = \'travelTime\'', [self::ER_TRAVEL_RULE_23]), 'la ligne de la saison garde son identifiant, sur le plan de saison');
+        }
+        foreach ($periodPlans as $plan) {
+            self::assertSame($periodLine, $this->storedTravelRule($admin, (string) $plan), \sprintf('le plan de période %s reçoit une ligne aux valeurs de sa saison', $plan));
+        }
+        self::assertSame(\count($periodPlans) + (null === $seasonLine ? 0 : 1), (int) $admin->fetchOne('SELECT COUNT(*) FROM implicit_rule_setting WHERE rule_key = \'travelTime\' AND season_id = ?', [self::DECOR_SEASON]), 'une ligne par plan de période, plus celle de la saison réglée');
+        self::assertNull($admin->fetchOne('SELECT to_regclass(\'public.venue_travel_rule_setting\')'), 'la table du réglage de trajet par saison n\'existe plus');
+    }
+
+    /**
+     * Lot 9, PR 3, décors faussés (ligne 14 du plan), joués entre la migration de la PR 2 et celle de la PR 3 : un plan
+     * de période sans aucune ligne de bien-être (la mesure 5 en attend zéro) ; une ligne `travelTime` déjà présente sur
+     * un plan de période, qui ne recevrait donc pas la sienne. La conversion s'annule : la migration n'est pas
+     * enregistrée, la table du réglage par saison est toujours là, aucune ligne de trajet n'a été écrite.
+     */
+    #[TestWith(['periode-24-vacances-regle-eteinte-cochee', 'aucune ligne de bien-être'])]
+    #[TestWith(['periode-24-vacances-regle-eteinte-cochee', 'une ligne de trajet déjà là'])]
+    public function testTheTravelConversionIsCancelledOnAPeriodPlanOutsideTheExpected(string $decor, string $fault): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::INTENSITY_MIGRATION);
+        self::assertSame(0, $code, 'la chaîne se joue jusqu\'à la PR 2 : ' . $output);
+        $holiday = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = \'HOLIDAY\' ORDER BY id LIMIT 1', [self::DECOR_SEASON]);
+        self::assertNotSame('', $holiday, 'témoin : le décor a un plan de vacances');
+        if ('aucune ligne de bien-être' === $fault) {
+            $admin->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id = ?', [$holiday]);
+            $planted = 0;
+        } else {
+            $admin->executeStatement(
+                'INSERT INTO implicit_rule_setting (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, rule_key, intensity, params)'
+                . ' VALUES (\'7a7e5e70-0000-4000-8000-0000000000f0\', 1, now(), now(), ?, ?, ?, \'travelTime\', \'OFF\', NULL)',
+                [self::DECOR_CLUB, self::DECOR_SEASON, $holiday],
+            );
+            $planted = 1;
+        }
+
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, \sprintf('la conversion refuse un plan de période hors attendu (%s) : %s', $fault, $output));
+        self::assertNotContains(self::TRAVEL_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
+        self::assertNotNull($admin->fetchOne('SELECT to_regclass(\'public.venue_travel_rule_setting\')'), 'la table du réglage par saison est toujours là');
+        self::assertSame($planted, (int) $admin->fetchOne('SELECT COUNT(*) FROM implicit_rule_setting WHERE rule_key = \'travelTime\''), 'aucune ligne de trajet n\'a été écrite');
     }
 
     /**
@@ -990,10 +1071,25 @@ final class Lot4MigrationChainTest extends KernelTestCase
      */
     private function runMigrations(): array
     {
+        return $this->runMigrationsUpTo(null);
+    }
+
+    /**
+     * `doctrine:migrations:migrate` jusqu'à une version (toutes si null), sans conclure : un décor se fausse entre deux
+     * migrations du lot quand une migration antérieure réparerait le faux.
+     *
+     * @return array{0: int, 1: string}
+     */
+    private function runMigrationsUpTo(?string $version): array
+    {
         $console = new Application(self::$kernel ?? throw new LogicException('noyau non démarré'));
         $console->setAutoExit(false);
         $output = new BufferedOutput;
-        $code = $console->run(new ArrayInput(['command' => 'doctrine:migrations:migrate', '--no-interaction' => true, '--allow-no-migration' => true]), $output);
+        $input = ['command' => 'doctrine:migrations:migrate', '--no-interaction' => true, '--allow-no-migration' => true];
+        if (null !== $version) {
+            $input['version'] = $version;
+        }
+        $code = $console->run(new ArrayInput($input), $output);
 
         return [$code, $output->fetch()];
     }

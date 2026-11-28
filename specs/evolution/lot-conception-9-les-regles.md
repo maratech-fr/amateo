@@ -199,6 +199,22 @@ Hors lot : le plancher de séances d'une équipe (`Team.php:76`) et les méthode
 - Écran : l'encart reçoit le plan affiché, se place sous la phrase de période, montre le repère « Saison : … ».
 - Tests : lignes 13 à 22. `/security-review` : oui.
 
+**Livrée le 2026-11-28 (PR 3), sur `lot/conception`, non déployée.** Écarts au plan, tels que livrés :
+- (a) Le repli « une période sans ligne lit la saison » est retiré (décision du 2026-11-28, ADR-0008) : `ScheduleConstraintBuilder::travelRuleOf`, le lecteur de la route et `PlanStates::travelRuleIn` ne lisent que la ligne du plan ; un plan de période sans ligne lève (cas impossible). Une période née ensuite reçoit la règle du planning de saison en vigueur (`PlanBirth::copyTravelRule`).
+- (b) `ImplicitRuleSettingRepository::materializeForPlan` pose une ligne de trajet aux défauts (souhaitée, 20 et 20 minutes) à un plan né dans une saison sans plan de saison, et ne compte pas la ligne de trajet pour décider qu'un plan porte déjà ses règles de bien-être.
+- (c) Le GET d'un plan de période sans ligne de trajet répond 500 : cas impossible, jamais un repli.
+- (d) `PlanState::changesTo` compare les copies sans tenir compte de l'ordre des clés ; cela corrige aussi le défaut latent de la conversion des copies de la PR 2. Un changement de trajet s'annonce toujours « La règle de trajet change » (`PlanChanges::TRAVEL_RULE`).
+- (e) L'API accepte `schedulePlanId` : en lecture 400 (identifiant mal formé) et 404 (plan hors club ou hors saison de la requête) ; en écriture 422 au corps identique (plan inconnu, d'un autre club ou vide) et 409 (saison archivée). La saison suivante reprend cran, battement et temps par défaut : les 20 minutes forcées disparaissent.
+- (f) Migration `Version20261208120000`, irréversible (aucun `down()`), dans `LOT_MIGRATIONS` ; elle convertit aussi les copies. `ImplicitRuleResolver` ignore la ligne de trajet dans son repli sur la saison en vigueur.
+- (g) Écran : l'encart lit et règle le plan affiché, se place sous la phrase de période et montre en période le repère « Saison : … ». `texts/implicitRules.ts` est exempté dans `timeFormatGuard` (des minutes de trajet, pas une durée de créneau).
+- (h) `CrossStack/ImplicitRulePayloadParityTest` : son décor est adapté, sans changer ce qu'il garde. `Api/VenueTravelRuleSettingApiTest` est bloquant (`ci.yml`, `docs/testing/blocking-tests.md`) ; `Integration/Service/TravelRuleStorageTest` est neuf et hors liste bloquante.
+
+Limites, écrites :
+- Le repli de bien-être d'`ImplicitRuleResolver.php:120-124` (un plan de période sans ligne de bien-être suit la saison en vigueur) reste ; il sera retiré par le chantier « bulle », PR 3b.
+- La densité de l'encart et la taille des crans sont une dette partagée avec les règles voisines.
+- Le rendu en lecture seule pour un Membre n'a pas été capturé.
+- Le scénario `plan-de-periode-en-overlay.feature:46` a été vu intermittent une fois.
+
 ### PR 4 · « Une lecture par sorte de règle de match » (aucun comportement ne change)
 - Trois méthodes de dépôt ; `MatchPlacementPayloadBuilder`, `ConflictRadarLoader`, `ClubRuleCoherenceController` les appellent.
 - Tests : lignes 23 et 24. `/security-review` : oui, courte.

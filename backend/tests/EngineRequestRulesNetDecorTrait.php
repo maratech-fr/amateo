@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Entity\Constraint;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\MatchConstraint;
 use App\Entity\TeamLink;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
@@ -43,6 +43,8 @@ trait EngineRequestRulesNetDecorTrait
 {
     /** La contrainte permanente éteinte : SM1 pas avant 20:30. */
     private const string ER_RULE_OFF = 'c0570000-0000-4000-8000-000000000023';
+    /** La règle de trajet obligatoire du plan de saison (battement 10, défaut 15), même identifiant que `complements.sql`. */
+    private const string ER_TRAVEL_RULE = '7a7e5e70-0000-4000-8000-000000000023';
     /** La passerelle obligatoire U15 M → SM1. */
     private const string ER_LINK_MANDATORY = '11c00000-0000-4000-8000-000000000023';
 
@@ -50,8 +52,16 @@ trait EngineRequestRulesNetDecorTrait
     private function seedEngineRequestRulesNet(): void
     {
         $em = $this->erEm();
-        $em->persist((new VenueTravelRuleSetting)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
-            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(10)->setDefaultMinutes(15));
+        // Lot 9, PR 3 : la règle de trajet est la ligne `travelTime` de chaque plan. Comme la conversion : celle du plan
+        // de saison (même identifiant que `complements.sql`), et chaque plan de période aux valeurs de sa saison.
+        $em->persist((new ImplicitRuleSetting)->setId(self::ER_TRAVEL_RULE)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+            ->setSchedulePlanId($this->erSeasonPlanId())->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)
+            ->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(10, 15)));
+        $em->flush();
+        $em->getConnection()->executeStatement(
+            'UPDATE implicit_rule_setting SET intensity = \'HARD\', params = :params WHERE rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type <> \'SEASON\')',
+            ['params' => json_encode(ImplicitRuleSetting::travelParams(10, 15), \JSON_THROW_ON_ERROR), 's' => self::ER_SEASON],
+        );
         $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setTeamAId(self::ER_TEAM_U15)->setTeamBId(self::ER_TEAM_SM1)->setLinkType(TeamLinkType::BACK_TO_BACK)
             ->setTrainingIntensity(RuleIntensity::HARD));
@@ -81,7 +91,7 @@ trait EngineRequestRulesNetDecorTrait
         $this->scopeGucToClub(self::ER_CLUB);
         $connection = $this->erEm()->getConnection();
         foreach ([
-            'SELECT COUNT(*) FROM venue_travel_rule_setting WHERE season_id = :s AND intensity = \'HARD\' AND tolerance_minutes = 10 AND default_minutes = 15' => 1,
+            'SELECT COUNT(*) FROM implicit_rule_setting WHERE season_id = :s AND rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\') AND intensity = \'HARD\' AND (params->>\'toleranceMinutes\')::int = 10 AND (params->>\'defaultMinutes\')::int = 15' => 1,
             'SELECT COUNT(*) FROM place_travel_time WHERE club_id = (SELECT club_id FROM season WHERE id = :s)' => 1,
             'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\'' => 1,
             'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL AND NOT is_active' => 1,

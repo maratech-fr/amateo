@@ -329,7 +329,7 @@ sa durée), le temps MANUEL reste une saisie libre. **OPT-IN à la PRÉSENCE de 
 n'émet la règle active que si le club a saisi au moins une ligne (précédent `maxConsecutiveDays`) —
 absent ⇒ payload byte-identique, ni départage ni battement. **La règle peut en plus être désactivée
 sans perdre la matrice** : `implicitRules.travelTime` absent alors même que `venueTravelTimes` est
-présent (cran `OFF` côté levier `VenueTravelRuleSetting`, backend n'émet alors PAS la clé) — la
+présent (cran `OFF` du levier de trajet du plan, backend n'émet alors PAS la clé) — la
 matrice reste stockée, simplement pas envoyée ce tour-ci. **Consommé par
 `/generate` (solveur d'entraînement) ET `/validate-assignments` (le VERDICT d'un déplacement manuel,
 P2-55/ENG-36)** — `/place-matches` ne reçoit pas ce bloc. **Parité génération⇄verdict** : le verdict

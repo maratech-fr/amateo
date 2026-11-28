@@ -40263,7 +40263,7 @@
             },
             "VenueTravelRuleSetting": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "ruleKey": {
                         "default": "travelTime",
@@ -40292,11 +40292,19 @@
             },
             "VenueTravelRuleSetting.VenueTravelRuleSettingInput": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
-                "required": [
-                    "intensity"
-                ],
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
+                    "schedulePlanId": {
+                        "format": "uuid",
+                        "description": "Le plan dont on r\u00e8gle la r\u00e8gle de trajet : NULL = le planning de saison, un UUID = un plan de p\u00e9riode. Un plan\ninconnu ou d'un autre club est refus\u00e9 en 422, m\u00eame r\u00e9ponse.",
+                        "externalDocs": {
+                            "url": "https://schema.org/identifier"
+                        },
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
                     "intensity": {
                         "enum": [
                             "HARD",
@@ -40326,11 +40334,14 @@
                             "null"
                         ]
                     }
-                }
+                },
+                "required": [
+                    "intensity"
+                ]
             },
             "VenueTravelRuleSetting.html": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "ruleKey": {
                         "default": "travelTime",
@@ -40391,7 +40402,7 @@
                         }
                     }
                 ],
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
             },
             "VenueTravelTime": {
                 "type": "object",
@@ -40794,7 +40805,7 @@
         },
         {
             "name": "VenueTravelRuleSetting",
-            "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
+            "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
         },
         {
             "name": "VenueTravelTime",

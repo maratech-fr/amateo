@@ -54,6 +54,9 @@ const MIN_FAMILY_EXEMPT = [
   "features/matches/lib/awayColumn.ts",
   "features/matches/lib/awayTravelTitle.ts",
   "features/wizard/steps/TravelMatrixModal.tsx",
+  // Le repère « Saison : …, battement N min, temps par défaut N min » de la règle de trajet (lot 9) : des minutes
+  // de TRAJET, pas une durée de créneau (« 90 min » de temps par défaut lu « 1h30 » changerait le sens).
+  "features/wizard/texts/implicitRules.ts",
   "features/admin/AdminDashboardPage.tsx",
   "shared/components/ui/dev-incident-details.tsx",
 ];

@@ -12,13 +12,13 @@ use App\Entity\CoachWish;
 use App\Entity\CoachWishToken;
 use App\Entity\Constraint;
 use App\Entity\Feedback;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\TeamCoach;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
@@ -137,11 +137,12 @@ final class PersonEraserTest extends KernelTestCase
     {
         $this->seedErasureDecor();
         $this->scopeGucToClub($this->decor['club']);
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])
-            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(35));
-        $this->em->flush();
         $v1 = $this->em->find(Schedule::class, $this->decor['v1']);
         self::assertInstanceOf(Schedule::class, $v1);
+        // Lot 9, PR 3 : la règle de trajet est la ligne `travelTime` du plan de la version.
+        $this->em->persist((new ImplicitRuleSetting)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])->setSchedulePlanId($v1->getSchedulePlanId())
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(35, 20)));
+        $this->em->flush();
         $states = self::getContainer()->get(PlanStates::class);
         $states->store($v1, $states->capture($v1->getSchedulePlanId()));
         $this->em->flush();

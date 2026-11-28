@@ -281,7 +281,7 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Lot 9, PR 1 (le filet) : aujourd'hui la saison suivante reprend le cran du trajet, ce que son encart lit. */
+    /** Lot 9 : la saison suivante reprend le cran du trajet, ce que l'encart de son planning de saison lit. */
     #[Then('la saison suivante garde le trajet « Obligatoire »')]
     public function laSaisonSuivanteGardeLeTrajet(): void
     {
@@ -291,7 +291,7 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Lot 9, PR 1 (le filet) : aujourd'hui battement et temps par défaut ne suivent pas la saison (la PR 3 du lot les fait suivre). */
+    /** Lot 9, PR 3 : battement et temps par défaut suivent la saison suivante avec le cran (décision 4 du plan). */
     #[Then('/^son battement est de (?P<tolerance>\d+) minutes, son temps par défaut de (?P<default>\d+) minutes$/u')]
     public function sonBattementEtSonTempsParDefaut(string $tolerance, string $default): void
     {

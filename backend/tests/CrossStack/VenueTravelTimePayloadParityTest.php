@@ -4,19 +4,23 @@ declare(strict_types=1);
 
 namespace App\Tests\CrossStack;
 
+use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Coach;
 use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenueTravelRuleSetting;
+use App\Enum\CalendarEntryKind;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
+use App\Tests\StoresTravelRuleTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -41,12 +45,17 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * Lot 3, PR 5 : la ligne vit au club entre deux LIEUX ; n'en part que le couple dont les deux lieux ont un
  * gymnase dans la saison demandée, nommé par ces gymnases. Jumeau : `Integration/EngineRequestReferenceTest`
  * (références 9 et 10, la demande entière à l'octet, couple rangé à l'envers d'une saison à l'autre).
+ *
+ * Lot 9, PR 3 : la règle de trajet est rangée plan par plan (la ligne `travelTime` des réglages de règles) : la
+ * demande de chaque plan émet la sienne, jamais celle d'un autre plan ; sans matrice, aucune n'est émise.
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class VenueTravelTimePayloadParityTest extends KernelTestCase
 {
     use CreatesPeopleAndPlacesTrait;
+    use ProvisionsPeriodPlanTrait;
+    use StoresTravelRuleTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -171,6 +180,55 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
 
         self::assertSame([], $payload['venueTravelTimes'], 'OFF ⇒ la matrice n’est pas émise (payload d’un club sans matrice)');
         self::assertArrayNotHasKey('travelTime', $payload['implicitRules'], 'OFF ⇒ la règle n’est pas émise');
+    }
+
+    /**
+     * Lot 9, PR 3 (ligne 16 du plan) — rangé = émis, plan par plan : la demande des vacances émet la règle de trajet
+     * rangée sur leur plan, celle du planning de saison la sienne ; éteindre la règle de la saison ne touche pas celle
+     * des vacances. Falsification : un builder qui lirait la règle de la saison pour tout plan échoue dans les deux sens.
+     */
+    public function testEachPlanEmitsItsOwnTravelRule(): void
+    {
+        [$club, $season] = $this->seed();
+        $this->travelTime($club, $season, 'aaaaaaaa-0000-4000-8000-0000000000f1', 'bbbbbbbb-0000-4000-8000-0000000000f1', 10, 20);
+        $this->em->flush();
+        $socle = self::getContainer()->get(SoclePlan::class)->idOf($season->getId());
+        $holiday = $this->holidayPlan($club, $season);
+        $this->travelRuleSetting($club, $season, RuleIntensity::HARD, tolerance: 10, default: 15, planId: $holiday);
+        self::getContainer()->get('cache.schedule')->clear();
+
+        self::assertSame(['intensity' => 'MANDATORY', 'defaultMinutes' => 15, 'toleranceMinutes' => 10], $this->builder->buildForPlan($holiday)['implicitRules']['travelTime'] ?? null, 'les vacances émettent la règle rangée sur leur plan');
+        self::assertSame(['intensity' => 'PREFERRED', 'defaultMinutes' => 20, 'toleranceMinutes' => 20], $this->builder->buildForPlan($socle)['implicitRules']['travelTime'] ?? null, 'le planning de saison émet la sienne, pas celle des vacances');
+
+        $this->travelRuleSetting($club, $season, RuleIntensity::OFF, planId: $socle);
+        self::getContainer()->get('cache.schedule')->clear();
+
+        $seasonRequest = $this->builder->buildForPlan($socle);
+        self::assertArrayNotHasKey('travelTime', $seasonRequest['implicitRules'], 'éteinte dans la saison, la règle n\'y est plus émise');
+        self::assertSame([], $seasonRequest['venueTravelTimes'], 'ni la matrice');
+        $holidayRequest = $this->builder->buildForPlan($holiday);
+        self::assertSame(['intensity' => 'MANDATORY', 'defaultMinutes' => 15, 'toleranceMinutes' => 10], $holidayRequest['implicitRules']['travelTime'] ?? null, 'les vacances gardent la leur');
+        self::assertNotSame([], $holidayRequest['venueTravelTimes'], 'et leur matrice part avec');
+    }
+
+    /**
+     * Lot 9, PR 3 (ligne 16 du plan) — une règle obligatoire rangée sans matrice saisie n'émet rien, ni au planning de
+     * saison ni dans des vacances : la règle reste opt-in, la demande d'un club sans matrice ne change pas.
+     */
+    public function testAHardTravelLineWithoutMatrixEmitsNothing(): void
+    {
+        [$club, $season] = $this->seed();
+        $socle = self::getContainer()->get(SoclePlan::class)->idOf($season->getId());
+        $holiday = $this->holidayPlan($club, $season);
+        $this->travelRuleSetting($club, $season, RuleIntensity::HARD, planId: $socle);
+        $this->travelRuleSetting($club, $season, RuleIntensity::HARD, planId: $holiday);
+        self::getContainer()->get('cache.schedule')->clear();
+
+        foreach ([$socle => 'planning de saison', $holiday => 'vacances'] as $planId => $plan) {
+            $request = $this->builder->buildForPlan($planId);
+            self::assertSame([], $request['venueTravelTimes'], \sprintf('%s : aucune matrice émise', $plan));
+            self::assertArrayNotHasKey('travelTime', $request['implicitRules'], \sprintf('%s : une règle obligatoire sans matrice n\'est pas émise', $plan));
+        }
     }
 
     /**
@@ -304,17 +362,35 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
         return $this->venues[$id];
     }
 
-    private function travelRuleSetting(Club $club, Season $season, RuleIntensity $intensity, int $tolerance = 20, int $default = 20): VenueTravelRuleSetting
+    /** La règle de trajet rangée sur un plan (le planning de saison par défaut), comme le lot 9 PR 3 la range. */
+    private function travelRuleSetting(Club $club, Season $season, RuleIntensity $intensity, int $tolerance = 20, int $default = 20, ?string $planId = null): void
     {
-        $setting = new VenueTravelRuleSetting;
-        $setting->setClubId($club->getId());
-        $setting->setSeasonId($season->getId());
-        $setting->setIntensity($intensity);
-        $setting->setToleranceMinutes($tolerance);
-        $setting->setDefaultMinutes($default);
-        $this->em->persist($setting);
+        $this->em->flush();
+        $this->storeTravelRule(
+            $this->em->getConnection(),
+            $club->getId(),
+            $season->getId(),
+            $planId ?? self::getContainer()->get(SoclePlan::class)->idOf($season->getId()),
+            $intensity->value,
+            $tolerance,
+            $default,
+        );
+    }
 
-        return $setting;
+    /** Des vacances de la saison et leur plan, né comme en production (`provisionPeriodPlan`). */
+    private function holidayPlan(Club $club, Season $season): string
+    {
+        $entry = new CalendarEntry;
+        $entry->setClubId($club->getId());
+        $entry->setSeasonId($season->getId());
+        $entry->setKind(CalendarEntryKind::PERIOD);
+        $entry->setPeriodType(CalendarEntryPeriodType::HOLIDAY);
+        $entry->setTitle('Vacances de Noël');
+        $entry->setStartDate(new DateTimeImmutable('2025-12-22'));
+        $entry->setEndDate(new DateTimeImmutable('2025-12-28'));
+        $this->em->persist($entry);
+
+        return $this->planIdOf($entry);
     }
 
     private function coach(Club $club, Season $season, bool $vehicled): Coach

@@ -20,9 +20,10 @@ use Symfony\Component\Serializer\Attribute\Groups;
 /**
  * Le levier de la règle « Trajet entre gymnases ».
  *
- * SINGLETON par club+saison — un seul réglage, pas une collection. L'identifiant est le nom de la
+ * Un réglage par planning — pas une collection. L'identifiant est le nom de la
  * règle gouvernée (`travelTime`), fixe : le front lit/écrit `…/venue_travel_rule_settings/travelTime`
- * sans connaître de ligne en base. Le GET résout (stocké OU défauts), le PUT UPSERTE. L'écriture
+ * sans connaître de ligne en base ; le planning se nomme par `schedulePlanId` (paramètre du GET, champ du PUT), son
+ * absence vise le planning de saison. Le GET résout (stocké OU défauts), le PUT UPSERTE. L'écriture
  * n'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) — toute autre valeur est
  * refusée en 422 (le DTO valide sur `RuleIntensity::values()`).
  */
