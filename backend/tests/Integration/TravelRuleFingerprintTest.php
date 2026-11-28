@@ -4,19 +4,23 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration;
 
+use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\PlaceTravelTime;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
-use App\Entity\VenueTravelRuleSetting;
+use App\Enum\CalendarEntryKind;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\VenueTravelTimeSource;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
+use App\Tests\StoresTravelRuleTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -27,7 +31,8 @@ use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 
 /**
  * NR d'axe *constraint semantics* (lot 5, PR 2, décision de l'orchestrateur du 2026-11-24 sur le §3.1, E1) : la RÈGLE de
- * trajet (`VenueTravelRuleSetting` : intensité, tolérance, temps par défaut) est FROIDE, le TEMPS de trajet est LIBRE.
+ * trajet (intensité, tolérance, temps par défaut ; depuis le lot 9 PR 3, la ligne `travelTime` des réglages de règles de
+ * chaque plan) est FROIDE, le TEMPS de trajet est LIBRE.
  * L'empreinte du plan — celle que l'écran compare au `snapshotHash` d'une version pour dire « périmé »
  * (`SchedulePlanProvisioner::structureHashOfPlan`) — suit donc la règle, matrice saisie ou non, et ignore la matrice,
  * y compris le PREMIER temps saisi, qui allume aujourd'hui le bloc `implicitRules.travelTime` de la demande.
@@ -43,6 +48,8 @@ use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 final class TravelRuleFingerprintTest extends KernelTestCase
 {
     use CreatesPeopleAndPlacesTrait;
+    use ProvisionsPeriodPlanTrait;
+    use StoresTravelRuleTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -61,34 +68,47 @@ final class TravelRuleFingerprintTest extends KernelTestCase
     #[TestWith([true])]
     public function testChangingTheTravelRuleChangesTheFingerprint(bool $withMatrix): void
     {
-        $rule = (new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(RuleIntensity::HARD);
-        $this->em->persist($rule);
         if ($withMatrix) {
             $this->addTravelTime(15);
         }
         $this->em->flush();
+        $this->storeTravelRule($this->em->getConnection(), $this->clubId, $this->seasonId, $this->planId, RuleIntensity::HARD->value);
         $mandatory = $this->fingerprint();
 
-        // L'empreinte vide l'EntityManager : la règle se relit avant d'être changée.
-        $rule = $this->em->find(VenueTravelRuleSetting::class, $rule->getId());
-        self::assertInstanceOf(VenueTravelRuleSetting::class, $rule);
-        $rule->setIntensity(RuleIntensity::PREFERRED);
-        $this->em->flush();
+        $this->storeTravelRule($this->em->getConnection(), $this->clubId, $this->seasonId, $this->planId, RuleIntensity::PREFERRED->value);
         $preferred = $this->fingerprint();
         self::assertNotSame($mandatory, $preferred, 'la règle de trajet passée d\'obligatoire à souhaitée périme le planning : elle est froide');
 
-        $rule = $this->em->find(VenueTravelRuleSetting::class, $rule->getId());
-        self::assertInstanceOf(VenueTravelRuleSetting::class, $rule);
-        $rule->setToleranceMinutes($rule->getToleranceMinutes() + 10);
-        $this->em->flush();
+        $this->storeTravelRule($this->em->getConnection(), $this->clubId, $this->seasonId, $this->planId, RuleIntensity::PREFERRED->value, 30);
         self::assertNotSame($preferred, $this->fingerprint(), 'la tolérance de la règle de trajet périme aussi le planning');
+    }
+
+    /**
+     * Lot 9, PR 3 (ligne 18 du plan), cas « période » : l'empreinte d'un plan de vacances lit la règle de trajet rangée
+     * sur son plan, pas celle du planning de saison. Changer la règle de la saison périme le planning de saison seul ;
+     * changer celle des vacances périme les vacances seules.
+     */
+    public function testAPeriodPlanFingerprintReadsItsOwnTravelRule(): void
+    {
+        $this->addTravelTime(15);
+        $this->em->flush();
+        $holiday = $this->holidayPlan();
+        $seasonBefore = $this->fingerprint();
+        $holidayBefore = $this->fingerprint($holiday);
+
+        $this->storeTravelRule($this->em->getConnection(), $this->clubId, $this->seasonId, $this->planId, RuleIntensity::HARD->value, 10, 15);
+        self::assertNotSame($seasonBefore, $seasonChanged = $this->fingerprint(), 'la règle de la saison changée périme le planning de saison');
+        self::assertSame($holidayBefore, $this->fingerprint($holiday), 'elle ne périme pas les vacances, qui ont la leur');
+
+        $this->storeTravelRule($this->em->getConnection(), $this->clubId, $this->seasonId, $holiday, RuleIntensity::HARD->value, 10, 15);
+        self::assertNotSame($holidayBefore, $this->fingerprint($holiday), 'la règle des vacances changée périme les vacances');
+        self::assertSame($seasonChanged, $this->fingerprint(), 'elle ne périme pas le planning de saison');
     }
 
     /** Saisir un temps de trajet, le premier compris (matrice vide au départ), puis le corriger, ne change pas l'empreinte. */
     public function testEnteringTheFirstTravelTimeLeavesTheFingerprint(): void
     {
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(RuleIntensity::HARD));
-        $this->em->flush();
+        $this->storeTravelRule($this->em->getConnection(), $this->clubId, $this->seasonId, $this->planId, RuleIntensity::HARD->value);
         $before = $this->fingerprint();
         self::assertSame([], $this->request()['venueTravelTimes'] ?? [], 'témoin : la matrice est vide au départ');
 
@@ -168,15 +188,31 @@ final class TravelRuleFingerprintTest extends KernelTestCase
         return $travel;
     }
 
-    /** L'empreinte du plan telle que l'écran la compare au `snapshotHash`, cache de la demande purgé. */
-    private function fingerprint(): string
+    /** L'empreinte du plan (le planning de saison par défaut) telle que l'écran la compare au `snapshotHash`, cache de la demande purgé. */
+    private function fingerprint(?string $planId = null): string
     {
         $this->em->clear();
         $this->cachePool()->invalidateTags([ScheduleConstraintBuilder::cacheTag($this->clubId)]);
-        $hash = self::getContainer()->get(SchedulePlanProvisioner::class)->structureHashOfPlan($this->planId);
+        $hash = self::getContainer()->get(SchedulePlanProvisioner::class)->structureHashOfPlan($planId ?? $this->planId);
         self::assertIsString($hash, 'le plan a une empreinte');
 
         return $hash;
+    }
+
+    /** Des vacances de la saison et leur plan, né comme en production (`provisionPeriodPlan`). */
+    private function holidayPlan(): string
+    {
+        $entry = new CalendarEntry;
+        $entry->setClubId($this->clubId);
+        $entry->setSeasonId($this->seasonId);
+        $entry->setKind(CalendarEntryKind::PERIOD);
+        $entry->setPeriodType(CalendarEntryPeriodType::HOLIDAY);
+        $entry->setTitle('Vacances de Noël');
+        $entry->setStartDate(new DateTimeImmutable('2025-12-22'));
+        $entry->setEndDate(new DateTimeImmutable('2025-12-28'));
+        $this->em->persist($entry);
+
+        return $this->planIdOf($entry);
     }
 
     /** @return array<string, mixed> la demande du plan, cache purgé */

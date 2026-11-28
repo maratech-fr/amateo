@@ -20,6 +20,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * à `HARD`, comme leurs lignes vivantes ; tout le reste de la copie est intact (cran souhaité ou éteint, minutes,
  * autres familles, ligne d'une passerelle supprimée depuis).
  *
+ * PR 3, le trajet rejoint les réglages de règles (ligne 14 du plan) : la règle de trajet de chaque copie devient la ligne
+ * `travelTime` des réglages de règles du plan de sa version (`ImplicitRuleSetting`), la famille du réglage par saison
+ * disparaît des copies.
+ *
  * Base dédiée née du schéma figé d'avant la PR 3b du lot 7 (`tests/Fixtures/lot-7/schema-avant.sql`, qui porte déjà
  * `schedule_state`), décor de la référence 16 (une version, une passerelle souhaitée), copies écrites à la main dans
  * ce schéma, puis `doctrine:migrations:migrate`. La conversion des lignes vivantes et le refus d'une valeur hors liste :
@@ -54,6 +58,11 @@ final class Lot9CopiesConversionTest extends KernelTestCase
     private const string GONE_LINK = '11c00000-0000-4000-8000-0000000000d1';
 
     private const string TRAVEL_RULE = '7a7e5e70-0000-4000-8000-0000000000c1';
+
+    /** Un plan de vacances ajouté au décor (PR 3), et sa règle de bien-être. */
+    private const string HOLIDAY_PLAN = 'e1a50000-0000-4000-8000-0000000000c3';
+
+    private const string HOLIDAY_RULE = '1a1e0000-0000-4000-8000-0000000000c4';
 
     /**
      * @param array<mixed> $value
@@ -115,10 +124,49 @@ final class Lot9CopiesConversionTest extends KernelTestCase
 
         $this->migrateOrFail();
 
-        $expected = $mandatory;
-        $expected['VenueTravelRuleSetting'][self::TRAVEL_RULE]['intensity'] = 'HARD';
-        self::assertSame(self::canonical($expected), $this->copyOf($admin, self::VERSION), 'le trajet obligatoire passe à HARD, ses minutes et la contrainte de la copie ne bougent pas');
-        self::assertSame(self::canonical($off), $this->copyOf($admin, $other), 'un trajet éteint reste OFF');
+        // Depuis la PR 3, la règle de trajet de la copie est sa ligne `travelTime` des réglages de règles (même identifiant).
+        $copy = $this->copyOf($admin, self::VERSION);
+        self::assertSame([self::TRAVEL_RULE => ['intensity' => 'HARD', 'toleranceMinutes' => 10, 'defaultMinutes' => 15]], $this->travelRowsOf($copy), 'le trajet obligatoire passe à HARD, ses minutes ne bougent pas');
+        self::assertSame(self::canonical(['Constraint' => $mandatory['Constraint']]), array_diff_key($copy, array_flip(['ImplicitRuleSetting'])), 'la contrainte de la copie ne bouge pas, rien d\'autre n\'y entre');
+        self::assertSame([self::TRAVEL_RULE => ['intensity' => 'OFF', 'toleranceMinutes' => 20, 'defaultMinutes' => 20]], $this->travelRowsOf($this->copyOf($admin, $other)), 'un trajet éteint reste OFF');
+    }
+
+    /**
+     * Lot 9, PR 3, cas « trajet par plan » (ligne 14 du plan) : la règle de trajet de chaque copie devient la ligne
+     * `travelTime` du plan de sa version, à l'identifiant de la ligne vivante de ce plan et aux valeurs que la copie
+     * portait. Une version du planning de saison garde l'identifiant de la ligne de la saison ; une version de vacances
+     * prend celui de la ligne née pour leur plan. Une copie égale à l'état vivant avant la migration l'est donc après ;
+     * la famille du réglage par saison n'y est plus ; les règles de bien-être de la copie des vacances ne bougent pas.
+     */
+    public function testEachCopyGetsTheTravelLineOfItsOwnPlan(): void
+    {
+        $admin = self::frozenCaseConnection();
+        $admin->executeStatement(
+            'INSERT INTO venue_travel_rule_setting (id, version, created_at, updated_at, club_id, season_id, intensity, tolerance_minutes, default_minutes) VALUES (?, 1, now(), now(), ?, ?, \'MANDATORY\', 10, 15)',
+            [self::TRAVEL_RULE, self::CLUB, self::SEASON],
+        );
+        $holidayVersion = $this->addHolidayPlanWithAVersion($admin);
+        $travel = ['defaultMinutes' => 15, 'intensity' => 'MANDATORY', 'toleranceMinutes' => 10];
+        $holidayWellbeing = [self::HOLIDAY_RULE => ['intensity' => 'HARD', 'params' => null, 'ruleKey' => 'coachRestDay']];
+        $this->writeCopy($admin, self::VERSION, ['VenueTravelRuleSetting' => [self::TRAVEL_RULE => $travel]]);
+        $this->writeCopy($admin, $holidayVersion, ['ImplicitRuleSetting' => $holidayWellbeing, 'VenueTravelRuleSetting' => [self::TRAVEL_RULE => $travel]]);
+
+        $this->migrateOrFail();
+
+        $hard = ['intensity' => 'HARD', 'toleranceMinutes' => 10, 'defaultMinutes' => 15];
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = \'SEASON\'', [self::SEASON]);
+        $holidayLine = (string) $admin->fetchOne('SELECT id FROM implicit_rule_setting WHERE schedule_plan_id = ? AND rule_key = \'travelTime\'', [self::HOLIDAY_PLAN]);
+        self::assertNotSame('', $holidayLine, 'témoin : le plan des vacances a reçu sa ligne de trajet');
+        self::assertSame(self::TRAVEL_RULE, $admin->fetchOne('SELECT id FROM implicit_rule_setting WHERE schedule_plan_id = ? AND rule_key = \'travelTime\'', [$seasonPlan]), 'témoin : la ligne de la saison garde son identifiant');
+
+        $seasonCopy = $this->copyOf($admin, self::VERSION);
+        self::assertArrayNotHasKey('VenueTravelRuleSetting', $seasonCopy, 'la copie du planning de saison ne porte plus le réglage par saison');
+        self::assertSame([self::TRAVEL_RULE => $hard], $this->travelRowsOf($seasonCopy), 'la copie du planning de saison porte la ligne de la saison, à son identifiant');
+
+        $holidayCopy = $this->copyOf($admin, $holidayVersion);
+        self::assertArrayNotHasKey('VenueTravelRuleSetting', $holidayCopy, 'la copie des vacances ne porte plus le réglage par saison');
+        self::assertSame([$holidayLine => $hard], $this->travelRowsOf($holidayCopy), 'la copie des vacances porte la ligne de leur plan, à son identifiant, aux valeurs de la copie');
+        self::assertSame(self::canonical($holidayWellbeing), array_diff_key($holidayCopy['ImplicitRuleSetting'] ?? [], [$holidayLine => true]), 'les règles de bien-être de la copie des vacances ne bougent pas');
     }
 
     protected function setUp(): void
@@ -130,6 +178,51 @@ final class Lot9CopiesConversionTest extends KernelTestCase
     {
         $this->tearDownFrozenCase();
         parent::tearDown();
+    }
+
+    /**
+     * Un plan de vacances de la saison du décor, avec sa règle de bien-être (la mesure 5 n'en attend aucun sans) et une
+     * version ; rend la version.
+     */
+    private function addHolidayPlanWithAVersion(Connection $admin): string
+    {
+        $admin->executeStatement(
+            'INSERT INTO schedule_plan SELECT * FROM json_populate_record(NULL::schedule_plan, (SELECT (row_to_json(p)::jsonb || jsonb_build_object(\'id\', ?::text, \'type\', \'HOLIDAY\', \'name\', \'Vacances de Noël\', \'calendar_entry_id\', NULL, \'chosen_schedule_id\', NULL, \'lock_source_schedule_id\', NULL, \'last_version_number\', 1))::json FROM schedule_plan p WHERE p.season_id = ? AND p.type = \'SEASON\'))',
+            [self::HOLIDAY_PLAN, self::SEASON],
+        );
+        $admin->executeStatement(
+            'INSERT INTO implicit_rule_setting (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, rule_key, intensity, params) VALUES (?, 1, now(), now(), ?, ?, ?, \'coachRestDay\', \'HARD\', NULL)',
+            [self::HOLIDAY_RULE, self::CLUB, self::SEASON, self::HOLIDAY_PLAN],
+        );
+        $id = '5c4e0000-0000-4000-8000-0000000000c3';
+        $admin->executeStatement(
+            'INSERT INTO schedule SELECT * FROM json_populate_record(NULL::schedule, (SELECT (row_to_json(s)::jsonb || jsonb_build_object(\'id\', ?::text, \'schedule_plan_id\', ?::text, \'version_number\', 1))::json FROM schedule s WHERE s.id = ?))',
+            [$id, self::HOLIDAY_PLAN, self::VERSION],
+        );
+
+        return $id;
+    }
+
+    /**
+     * Les lignes de trajet d'une copie (la ligne `travelTime` des réglages de règles), par identifiant, valeurs
+     * résolues (clé absente = 20).
+     *
+     * @param array<mixed> $copy
+     *
+     * @return array<string, array{intensity: string, toleranceMinutes: int, defaultMinutes: int}>
+     */
+    private function travelRowsOf(array $copy): array
+    {
+        $rows = [];
+        foreach ($copy['ImplicitRuleSetting'] ?? [] as $id => $row) {
+            if (!\is_array($row) || 'travelTime' !== ($row['ruleKey'] ?? null)) {
+                continue;
+            }
+            $params = \is_array($row['params'] ?? null) ? $row['params'] : [];
+            $rows[(string) $id] = ['intensity' => (string) $row['intensity'], 'toleranceMinutes' => (int) ($params['toleranceMinutes'] ?? 20), 'defaultMinutes' => (int) ($params['defaultMinutes'] ?? 20)];
+        }
+
+        return $rows;
     }
 
     private function migrateOrFail(): void

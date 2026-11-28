@@ -50,9 +50,9 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Et chaque saison du club a sa compétition « Amicaux », une seule
     Et la règle de la saison suivante impose le « Gymnase Nord » de la saison suivante, pas celui de la saison en cours
     Et la saison en cours a gardé toute sa structure
-    # La règle de trajet suit la saison par son cran seul : battement et temps par défaut repartent à 20 minutes.
+    # La règle de trajet suit la saison en entier : cran, battement et temps par défaut.
     Alors la saison suivante garde le trajet « Obligatoire »
-    Et son battement est de 20 minutes, son temps par défaut de 20 minutes
+    Et son battement est de 10 minutes, son temps par défaut de 15 minutes
     Quand je prépare la saison suivante une seconde fois
     Alors c'est refusé : « La saison suivante existe déjà. », et la saison suivante déjà préparée est désignée
     Et le club n'a que deux saisons

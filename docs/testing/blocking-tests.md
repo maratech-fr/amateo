@@ -447,6 +447,10 @@ engagée) ·
 `Security/PlanStateTenantIsolationTest` (axe *tenant isolation*, test d'abus, lot conception 5 PR 3 — une copie
 d'état qui cite l'équipe, la règle ou la ligne d'un autre club n'écrit rien chez lui et ne fait naître aucune ligne
 qui le désigne. Chute attendue si « Charger » écrit une ligne désignée par identifiant sans vérifier son club) ·
+`Api/VenueTravelRuleSettingApiTest` (axe *tenant isolation*, tests d'abus, lot conception 9 PR 3 — la règle de trajet
+se lit et s'écrit pour le plan nommé : le plan d'un autre club est refusé en 422, même réponse qu'un plan inconnu, et
+sa règle ne bouge ni ne se lit par lui ; un Membre (403), une saison archivée (409) et des minutes hors bornes (422)
+ne la touchent pas. Chute attendue si un `schedulePlanId` d'un autre club écrit ou lit chez lui) ·
 `Integration/Migration/Lot4MigrationChainTest` (axe *generation pipeline*, lot conception 4 PR 1 — le décor
 des quinze références, écrit en SQL dans le schéma figé d'avant le lot 4 [`tests/Fixtures/lot-4/`], chargé
 dans une base dédiée par référence, donne les mêmes demandes une fois toutes les migrations jouées ; la

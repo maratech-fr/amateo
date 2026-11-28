@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace App\Tests\Api;
 
+use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Season;
 use App\Entity\User;
+use App\Enum\CalendarEntryKind;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
+use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\StoresTravelRuleTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -27,10 +32,18 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * moteur `MANDATORY` compris (lot 9, PR 2 : un seul vocabulaire, `HARD` traduit à l'émission). Les
  * gardes management (403) et saison archivée (409) sont portées par les blocages `ManagementRoleTest`
  * / `SeasonReadonlyTest` (idiome partagé des processors).
+ *
+ * Lot 9, PR 3 : la règle se range plan par plan (`schedulePlanId` dans le corps du PUT, en paramètre du GET). Tests
+ * d'abus, bloquants (step `Blocking suite` de `ci.yml`, `docs/testing/blocking-tests.md`) : le plan d'un autre club,
+ * un Membre, une saison archivée, des minutes hors bornes visant un plan de période. Ce que voit le gestionnaire, plan
+ * par plan : `plan-de-periode-en-overlay.feature` (« Chaque plan a sa règle de trajet entre gymnases »).
  */
+#[Group('phase1')]
 #[Group('integration')]
 final class VenueTravelRuleSettingApiTest extends WebTestCase
 {
+    use ProvisionsPeriodPlanTrait;
+    use StoresTravelRuleTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -155,10 +168,153 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         self::assertSame('PREFERRED', $this->body()['intensity'], 'le PUT aliasé n\'a rien écrit');
     }
 
+    /**
+     * Lot 9, PR 3 (ligne 20 du plan), abus : le plan d'un autre club est refusé exactement comme un plan inconnu (422,
+     * même corps : son existence ne se devine pas), et sa règle de trajet ne bouge pas ; lu par `?schedulePlanId=`, il
+     * ne sert jamais la règle de l'autre club ; un identifiant mal formé en lecture rend 400.
+     */
+    public function testAPlanOfAnotherClubIsRefusedLikeAnUnknownPlan(): void
+    {
+        [$otherUser, $otherClub, $otherSeason] = $this->seed();
+        $otherPlan = $this->christmasPlan($otherClub, $otherSeason);
+        $this->storeTravelRule($this->em->getConnection(), $otherClub->getId(), $otherSeason->getId(), $otherPlan, 'HARD', 7, 33);
+        [$user] = $this->seed();
+        $auth = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
+
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => $otherPlan, 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(422, 'le plan d\'un autre club est refusé');
+        $foreign = $this->errorBody();
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => 'deadbeef-0000-4000-8000-000000000001', 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(422, 'un plan inconnu est refusé');
+        self::assertSame($this->errorBody(), $foreign, 'même réponse pour le plan d\'un autre club et pour un plan inconnu');
+
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $otherPlan, [], [], $this->authHeaders($user));
+        $read = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertFalse(
+            200 === $this->client->getResponse()->getStatusCode() && \is_array($read) && 'HARD' === ($read['intensity'] ?? null) && 7 === ($read['toleranceMinutes'] ?? null) && 33 === ($read['defaultMinutes'] ?? null),
+            'la règle de trajet d\'un autre club ne se lit jamais par son plan',
+        );
+
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=nope', [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(400, 'un identifiant de plan mal formé en lecture rend 400, jamais un 500');
+
+        $this->scopeGucToClub($otherClub->getId());
+        self::assertSame(['intensity' => 'HARD', 'toleranceMinutes' => 7, 'defaultMinutes' => 33], $this->storedTravelRule($this->em->getConnection(), $otherPlan), 'la règle de l\'autre club n\'a pas bougé');
+        self::assertNotSame('', $otherUser->getId());
+    }
+
+    /** Lot 9, PR 3 (ligne 20 du plan), abus : un Membre ne règle pas le trajet d'un plan de période (403), qui ne bouge pas. */
+    public function testAMemberCannotSetTheTravelRuleOfAPeriodPlan(): void
+    {
+        [, $club, $season] = $this->seed();
+        $plan = $this->christmasPlan($club, $season);
+        $before = $this->storedTravelRule($this->em->getConnection(), $plan);
+        $member = $this->addUser($club, 'member');
+
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($member) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $plan, 'intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(403);
+
+        $this->scopeGucToClub($club->getId());
+        self::assertSame($before, $this->storedTravelRule($this->em->getConnection(), $plan), 'la règle des vacances n\'a pas bougé');
+    }
+
+    /**
+     * Lot 9, PR 3 (ligne 20 du plan), abus : le plan de période d'une saison archivée ne se règle pas, qu'on y soit
+     * (409) ou qu'on vise son plan depuis la saison en cours (refusé) ; sa règle ne bouge pas.
+     */
+    public function testThePeriodPlanOfAnArchivedSeasonIsNotWritable(): void
+    {
+        [$user, $club] = $this->seed();
+        $year = SeasonResolver::seasonYear(new DateTimeImmutable('today')) - 1;
+        $past = new Season;
+        $past->setClubId($club->getId());
+        $past->setName($year . '-' . ($year + 1));
+        $past->setStartDate(new DateTimeImmutable($year . '-08-01'));
+        $past->setEndDate(new DateTimeImmutable(($year + 1) . '-07-15'));
+        $past->setStatus(SeasonStatus::ARCHIVED);
+        $past->setTransitionData([]);
+        $this->em->persist($past);
+        $this->em->flush();
+        $plan = $this->christmasPlan($club, $past);
+        $before = $this->storedTravelRule($this->em->getConnection(), $plan);
+        $auth = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
+        $body = json_encode(['schedulePlanId' => $plan, 'intensity' => 'HARD'], \JSON_THROW_ON_ERROR);
+
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['HTTP_X-Season-Id' => $past->getId()], $body);
+        self::assertResponseStatusCodeSame(409, 'dans la saison archivée : 409');
+
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, $body);
+        self::assertContains($this->client->getResponse()->getStatusCode(), [409, 422], 'depuis la saison en cours, le plan d\'une saison archivée est refusé');
+
+        $this->scopeGucToClub($club->getId());
+        self::assertSame($before, $this->storedTravelRule($this->em->getConnection(), $plan), 'la règle du plan archivé n\'a pas bougé');
+    }
+
+    /** Lot 9, PR 3 (ligne 20 du plan) : les bornes valent aussi pour un plan de période (422), dont la règle ne bouge pas. */
+    public function testOutOfBoundsMinutesAreRefusedForAPeriodPlanToo(): void
+    {
+        [$user, $club, $season] = $this->seed();
+        $plan = $this->christmasPlan($club, $season);
+        $before = $this->storedTravelRule($this->em->getConnection(), $plan);
+
+        foreach ([['toleranceMinutes' => 61], ['defaultMinutes' => 0]] as $bad) {
+            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $plan, 'intensity' => 'HARD'] + $bad, \JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(422, \sprintf('hors bornes pour un plan : %s', json_encode($bad)));
+        }
+
+        $this->scopeGucToClub($club->getId());
+        self::assertSame($before, $this->storedTravelRule($this->em->getConnection(), $plan), 'la règle des vacances n\'a pas bougé');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
         $this->em = self::getContainer()->get(EntityManagerInterface::class);
+    }
+
+    /** Des vacances de Noël de la saison et leur plan, né comme en production (`provisionPeriodPlan`). */
+    private function christmasPlan(Club $club, Season $season): string
+    {
+        $this->scopeGucToClub($club->getId());
+        $year = (int) $season->getStartDate()->format('Y');
+        $entry = new CalendarEntry;
+        $entry->setClubId($club->getId());
+        $entry->setSeasonId($season->getId());
+        $entry->setKind(CalendarEntryKind::PERIOD);
+        $entry->setPeriodType(CalendarEntryPeriodType::HOLIDAY);
+        $entry->setTitle('Vacances de Noël');
+        $entry->setStartDate(new DateTimeImmutable($year . '-12-21'));
+        $entry->setEndDate(new DateTimeImmutable($year . '-12-27'));
+        $this->em->persist($entry);
+
+        return $this->planIdOf($entry);
+    }
+
+    private function addUser(Club $club, string $role): User
+    {
+        $uid = uniqid('', true);
+        $user = new User;
+        $user->setEmail('travel-rule-' . $role . '-' . $uid . '@test.com');
+        $user->setFirstName('T');
+        $user->setLastName('M');
+        $user->setPasswordHash(self::getContainer()->get('security.user_password_hasher')->hashPassword($user, 'pass'));
+        $this->em->persist($user);
+        $this->em->flush();
+        $this->scopeGucToClub($club->getId());
+        $this->em->persist((new ClubUser)->setClubId($club->getId())->setUserId($user->getId())->setRole($role)->setIsActive(true));
+        $this->em->flush();
+
+        return $user;
+    }
+
+    /** @return array<mixed> le corps d'une erreur, sans ce qui dit où le code l'a levée */
+    private function errorBody(): array
+    {
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($body);
+        unset($body['trace'], $body['hydra:trace']);
+
+        return $body;
     }
 
     /** @return array{0: User, 1: Club, 2: Season} */

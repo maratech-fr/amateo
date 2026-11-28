@@ -226,12 +226,36 @@ final class PeriodOverlayContext extends BaseContext
     }
 
     /**
-     * Lot 9, PR 1 (le filet) : des vacances et leur plan, nés par les gestes du gestionnaire, et un temps de trajet saisi
-     * au club (l'écran ne montre l'encart du trajet qu'avec lui). Le réglage du trajet du club est relevé, pour être
-     * rendu tel quel à la fin du scénario.
+     * Lot 9, PR 3 : un temps de trajet saisi au club (l'écran ne montre l'encart du trajet qu'avec lui), entre deux
+     * gymnases du planning de saison. Le réglage du trajet du planning de saison est relevé, pour être rendu tel quel à
+     * la fin du scénario.
      */
-    #[Given('des vacances de Noël déjà créées et un temps de trajet saisi')]
-    public function desVacancesDeNoelDejaCreeesEtUnTempsDeTrajet(): void
+    #[Given('un temps de trajet saisi entre deux gymnases du club')]
+    public function unTempsDeTrajetSaisi(): void
+    {
+        $this->travelRuleBefore = $this->travelRuleOf(null);
+
+        if ('0' !== $this->dbalScalar(\sprintf('SELECT count(*) AS behatval FROM place_travel_time WHERE club_id=\'%s\'', $this->clubId), admin: true)) {
+            return; // le club a déjà un temps de trajet saisi
+        }
+        $venues = explode(',', $this->dbalScalar(
+            \sprintf(
+                'SELECT string_agg(id::text, \',\' ORDER BY id) AS behatval FROM (SELECT DISTINCT ON (place_id) id FROM venue'
+                . ' WHERE season_id = (SELECT season_id FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' LIMIT 1) AND parent_venue_id IS NULL ORDER BY place_id, id) v',
+                $this->clubId,
+            ),
+            admin: true,
+        ));
+        if (\count($venues) < 2) {
+            throw new RuntimeException('le club de démonstration n\'a pas deux gymnases sur deux lieux — la base est-elle seedée ?');
+        }
+        $created = $this->apiPost('venue_travel_times', ['venueAId' => $venues[0], 'venueBId' => $venues[1], 'drivingMinutes' => 12], $this->token);
+        $this->travelTimeId = $this->idOf($created, 'temps de trajet');
+    }
+
+    /** Des vacances et leur plan, nés par les gestes du gestionnaire (créer la période, puis l'adapter). */
+    #[When('je crée les vacances de Noël')]
+    public function jeCreeLesVacancesDeNoel(): void
     {
         $start = date('Y-m-d', (int) strtotime($this->holidayFreeMonday(77, 7)));
         $entry = $this->apiPost('calendar_entries', [
@@ -244,44 +268,32 @@ final class PeriodOverlayContext extends BaseContext
         $this->entryId = $this->idOf($entry, 'vacances de Noël');
         $plan = $this->apiPost('schedule_plans', ['calendarEntryId' => $this->entryId], $this->token);
         $this->redatePlanId = $this->idOf($plan, 'plan des vacances de Noël');
-
-        $this->travelRuleBefore = $this->travelRuleOfTheSeason();
-
-        if ('0' !== $this->dbalScalar(\sprintf('SELECT count(*) AS behatval FROM place_travel_time WHERE club_id=\'%s\'', $this->clubId), admin: true)) {
-            return; // le club a déjà un temps de trajet saisi
-        }
-        $venues = explode(',', $this->dbalScalar(
-            \sprintf(
-                'SELECT string_agg(id::text, \',\' ORDER BY id) AS behatval FROM (SELECT DISTINCT ON (place_id) id FROM venue'
-                . ' WHERE season_id = (SELECT season_id FROM calendar_entry WHERE id=\'%s\') AND parent_venue_id IS NULL ORDER BY place_id, id) v',
-                $this->entryId,
-            ),
-            admin: true,
-        ));
-        if (\count($venues) < 2) {
-            throw new RuntimeException('le club de démonstration n\'a pas deux gymnases sur deux lieux — la base est-elle seedée ?');
-        }
-        $created = $this->apiPost('venue_travel_times', ['venueAId' => $venues[0], 'venueBId' => $venues[1], 'drivingMinutes' => 12], $this->token);
-        $this->travelTimeId = $this->idOf($created, 'temps de trajet');
     }
 
-    /** Le geste de l'encart « Trajet entre gymnases », ouvert dans le Wizard des vacances : aujourd'hui, la même requête que dans celui de la saison. */
-    #[When('/^je règle le trajet entre gymnases sur « (?P<cran>Obligatoire|Souhaitée|Ignorée) » depuis les vacances de Noël$/u')]
-    public function jeRegleLeTrajetDepuisLesVacances(string $cran): void
+    /**
+     * Le geste de l'encart « Trajet entre gymnases », dans le Wizard du plan affiché : celui des vacances envoie leur
+     * plan (`schedulePlanId`), celui du planning de saison n'en envoie aucun.
+     */
+    #[When('/^je règle le trajet entre gymnases sur « (?P<cran>Obligatoire|Souhaitée|Ignorée) » depuis (?P<plan>les vacances de Noël|le planning de saison)$/u')]
+    public function jeRegleLeTrajetDepuis(string $cran, string $plan): void
     {
-        $set = $this->apiPut('venue_travel_rule_settings/travelTime', ['intensity' => self::TRAVEL_CRANS[$cran]], $this->token);
+        $body = ['intensity' => self::TRAVEL_CRANS[$cran]];
+        if ('les vacances de Noël' === $plan) {
+            $body['schedulePlanId'] = $this->christmasPlanId();
+        }
+        $set = $this->apiPut('venue_travel_rule_settings/travelTime', $body, $this->token);
         if (200 !== $set['status']) {
-            throw new RuntimeException(\sprintf('régler le trajet sur « %s » a répondu %d (200 attendu) : %s', $cran, $set['status'], json_encode($set['json'], \JSON_UNESCAPED_UNICODE)));
+            throw new RuntimeException(\sprintf('régler le trajet sur « %s » depuis %s a répondu %d (200 attendu) : %s', $cran, $plan, $set['status'], json_encode($set['json'], \JSON_UNESCAPED_UNICODE)));
         }
     }
 
-    /** Ce que l'encart du Wizard du planning de saison lit. */
-    #[Then('/^le trajet est « (?P<cran>Obligatoire|Souhaitée|Ignorée) » pour le planning de saison$/u')]
-    public function leTrajetEstPourLePlanningDeSaison(string $cran): void
+    /** Ce que l'encart du Wizard de ce plan lit. */
+    #[Then('/^(?:le trajet|il) est « (?P<cran>Obligatoire|Souhaitée|Ignorée) » pour (?P<plan>les vacances de Noël|le planning de saison)$/u')]
+    public function leTrajetEstPour(string $cran, string $plan): void
     {
-        $rule = $this->travelRuleOfTheSeason();
+        $rule = $this->travelRuleOf('les vacances de Noël' === $plan ? $this->christmasPlanId() : null);
         if (self::TRAVEL_CRANS[$cran] !== ($rule['intensity'] ?? null)) {
-            throw new RuntimeException(\sprintf('le planning de saison lit le trajet %s, « %s » attendu', json_encode($rule, \JSON_UNESCAPED_UNICODE), $cran));
+            throw new RuntimeException(\sprintf('%s lit le trajet %s, « %s » attendu', $plan, json_encode($rule, \JSON_UNESCAPED_UNICODE), $cran));
         }
     }
 
@@ -930,10 +942,24 @@ final class PeriodOverlayContext extends BaseContext
         }
     }
 
-    /** @return array<string, mixed> le réglage du trajet du club, tel que l'encart le lit */
-    private function travelRuleOfTheSeason(): array
+    private function christmasPlanId(): string
     {
-        $read = $this->apiGet('venue_travel_rule_settings/travelTime', $this->token);
+        if ('' === $this->redatePlanId) {
+            throw new RuntimeException('les vacances de Noël ne sont pas créées — décor non tenu');
+        }
+
+        return $this->redatePlanId;
+    }
+
+    /**
+     * Le réglage du trajet d'un plan, tel que l'encart de son Wizard le lit : `?schedulePlanId=` pour un plan de
+     * période, rien pour le planning de saison.
+     *
+     * @return array<string, mixed>
+     */
+    private function travelRuleOf(?string $planId): array
+    {
+        $read = $this->apiGet('venue_travel_rule_settings/travelTime' . (null === $planId ? '' : '?schedulePlanId=' . $planId), $this->token);
         if (200 !== $read['status']) {
             throw new RuntimeException(\sprintf('lire le réglage du trajet a répondu %d (200 attendu)', $read['status']));
         }
@@ -941,7 +967,11 @@ final class PeriodOverlayContext extends BaseContext
         return $read['json'];
     }
 
-    /** Rend au club le réglage du trajet d'avant le scénario, et retire le temps de trajet qu'il a posé. */
+    /**
+     * Rend au planning de saison le réglage du trajet d'avant le scénario, et retire le temps de trajet qu'il a posé.
+     * Le plan des vacances part avec leur période, sa ligne de trajet avec lui. Le club de démonstration n'a qu'un
+     * planning de saison (même hypothèse que l'étape qui pointe sa version) et la graine ne règle aucun trajet.
+     */
     private function rendLeTrajet(): void
     {
         if (null === $this->travelRuleBefore) {
@@ -952,7 +982,7 @@ final class PeriodOverlayContext extends BaseContext
         }
         if (true === ($this->travelRuleBefore['isDefault'] ?? null)) {
             $this->dbalExec(
-                \sprintf('DELETE FROM venue_travel_rule_setting WHERE club_id=\'%s\' AND season_id = (SELECT season_id FROM schedule_plan WHERE id=\'%s\')', $this->clubId, $this->redatePlanId),
+                \sprintf('DELETE FROM implicit_rule_setting WHERE club_id=\'%s\' AND rule_key=\'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\')', $this->clubId, $this->clubId),
                 admin: true,
             );
         } else {
