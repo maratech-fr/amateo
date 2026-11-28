@@ -2,6 +2,9 @@
 
 - **Status**: accepted — Date: 2026-08-19 (besoin fondateur, plan validé en session)
 - Programme **P2-44**.
+- **Remplacé en un point par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation en cours : le code livré
+  applique encore l'ancienne règle) : revalider le socle ne détruit plus les plans de période non commencés ; la copie à
+  la naissance reste.
 
 ## Contexte
 
@@ -67,7 +70,7 @@ Invariants qui tiennent le mécanisme :
    réutilisé pour dire « cette version n'est pas née d'un solve ».
 5. **Zéro appel moteur, contrat inchangé** — le service n'émet aucun payload engine.
 
-**Revalider une AUTRE version de saison détruit les plans de période non commencés** —
+**Revalider une AUTRE version de saison détruit les plans de période non commencés** (règle remplacée par l'ADR-0008, code non encore défait) —
 `ValidateScheduleController::__invoke` calcule `OverlayManager::periodPlansInvalidatedBySeasonChange`
 puis appelle `deletePeriodPlanForEntry(force: true)` sur le **plan entier** de chaque période non
 commencée (grille copiée comprise), pas seulement ses versions : une copie transcrite ne survit

@@ -2,6 +2,12 @@
 
 **Statut : validé par le fondateur le 2026-11-27 (v4 sur 4, dernière version, après deux passes de `smith` ; décisions 1 à 6, §10). Tout le reste est tranché ou écrit en limite (§11).** Voie **Full**. Branche cible `lot/conception`, une PR ouverte à la fois, « Lot Gate » seul ; avant chaque merge : `make -C backend tests-complete` et les features et specs de la zone sur la stack d'épreuve. Exécutant de chaque PR : `neo`, après les rouges de `tank`. Fichier à créer par `trinity` : `specs/evolution/lot-conception-9-les-regles.md` (ce texte).
 
+> **Décision du 2026-11-28 (fondateur), qui change ce plan sans le réécrire** — « chaque planning est indépendant, chaque planning vit dans sa bulle » ([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). À lire AVANT le reste ; en cas de conflit, ce bloc fait foi.
+> - **La décision 6 tombe** (« à Noël, la règle est décochée à la validation du planning de saison si personne n'y avait touché, gardée si elle y avait été cochée exprès ») : valider le planning de saison ne touche plus aucune période. Une période reçoit les règles du planning de saison à sa naissance, « c'est tout ».
+> - **Tombent avec elle** : la ligne A2 du tableau comportement → scénario, `PlanComposition::onSocleAppliesChanged` (rien ne décoche plus une période à la validation), et la ligne 29 (« une contrainte datée survit à la destruction de son plan de vacances » : aucun plan de vacances n'est plus détruit par une validation, le scénario « Noël supprimé » n'a plus d'objet).
+> - **La décision 5 se lit « planning de saison »** là où elle dit « socle », et **le coach principal est de la structure**, pas du plan : il ne passe pas « au plan » dans ce lot ; un planning de période ne le change jamais.
+> - Le reste du plan n'est pas relu ici ; chaque PR l'est à son ouverture, avec le chantier « défaire » ([`lot-conception-decoupage.md`](lot-conception-decoupage.md)).
+
 **Cadrage** : la conception validée en tient lieu (découpage §5, décision 3). Fiche : `specs/evolution/lot-conception-decoupage.md` § Lot 9. Cible : `conception-cible.md` §3, §11, §12, §13.3, §15, §16, §17, §26.
 
 **Ce que ce plan suppose** : tête `01cc38b18` de `lot/conception`. Les `fichier:ligne` datent du 2026-11-26 et du 2026-11-27, **à relire à l'ouverture de chaque PR**. Les PR 2 à 6 passent après le lot 7 et la PR 7 du lot 5 (décision 3) : ceux-ci sont supposés livrés tels que leurs plans l'écrivent ; leur code n'a pas pu être lu.

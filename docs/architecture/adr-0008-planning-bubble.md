@@ -1,0 +1,63 @@
+# ADR-0008 — Chaque planning vit dans sa bulle ; la structure informe, elle ne supprime pas
+
+- **Status**: accepted — Date: 2026-11-28 — **réalisation en cours** : le code livré applique encore l'ancienne règle
+  (voir « État de la réalisation »). **Remplace** les décisions 6 et 10 de l'[ADR-0007](adr-0007-cold-socle-in-force.md),
+  l'invariant 14 de l'[ADR-0002](adr-0002-pattern-plan.md) et le point « revalider une autre version de saison détruit
+  les plans de période non commencés » de l'[ADR-0004](adr-0004-period-plan-birth-as-socle-copy.md).
+- Décision du fondateur, 2026-11-28. Cible produit : [`specs/evolution/conception-cible.md`](../../specs/evolution/conception-cible.md) §14.
+
+## Contexte
+
+L'[ADR-0002](adr-0002-pattern-plan.md) (invariant 14) puis l'[ADR-0007](adr-0007-cold-socle-in-force.md) (décisions 6 et 10)
+faisaient commander les plans de période par le socle : valider un socle dont le froid avait changé supprimait les plans de
+période pas commencés, et les lignes de règle du socle étaient propagées aux périodes à la validation. Un changement de coach
+principal ou une règle retouchée en janvier coûtait donc des plannings entiers, ou changeait en silence un planning que le
+gestionnaire avait déjà validé.
+
+## Décision
+
+1. **Chaque planning est indépendant, chaque planning vit dans sa bulle.** Les règles du planning de saison se copient dans
+   une période à sa naissance, et c'est tout. Une règle ajoutée, modifiée ou supprimée dans le planning de saison après la
+   naissance d'une période ne touche pas cette période. Exemple : « SM1 pas avant 20h30 » passe à 21h en janvier et est
+   validée ; février, né en décembre, garde 20h30 ; Pâques, né ensuite, reçoit 21h ; rien n'est supprimé.
+2. **La structure vit au-dessus de tous les plannings** : équipes, gymnases, coachs, et le coach principal de chaque équipe
+   (« on ne change pas de coach, c'est pas neutre dans un club »). Le planning porte sa participation (cocher ou décocher une
+   équipe ou un gymnase), ses séances, sa grille, ses règles et ses réservations. Décocher U17F dans le planning de saison ne
+   touche aucune période ; un planning de période ne change jamais la structure.
+3. **Un changement de structure informe les plannings, il ne les supprime jamais.** Chaque planning touché affiche « La
+   structure du club a changé : ce planning est à revoir », et le gestionnaire décide de régénérer. Valider le planning de
+   saison ne supprime plus aucun plan de période. Une équipe ou un gymnase créé après la naissance d'une période y arrive
+   décoché, avec « à revoir ». Le message s'affiche sur le planning de saison et sur les périodes non terminées, à leur écran
+   et à l'accueil ; il s'éteint à la régénération du plan ou par « J'ai vu ».
+4. **Supprimer un objet de la structure** : avant, l'alerte liste tous les impacts (exemple : « Gymnase Nord : planning de
+   saison (6 séances), vacances de février (2 séances), 4 matchs »). Après, chaque planning touché affiche « à revoir ». Les
+   séances, créneaux et réservations de l'objet supprimé partent des plannings : une séance ne peut pas désigner un gymnase qui
+   n'existe plus. Les matchs d'un gymnase supprimé sont dépointés : un match n'est pas un planning.
+5. **Restent en vigueur** : le socle froid et sa copie par version ; la porte `InForce` ; « Retravailler » ; « Valider ces
+   modifications » (valider sans régénérer, exception E6) ; la copie à la naissance d'une période ; la saison suivante qui
+   reprend le socle en vigueur ; l'annonce de « ce qui change » ; `SocleGuard` (aucune génération de période sans socle en
+   vigueur) ; la mention « Réponse donnée avant la modification du planning de saison » sur une doléance.
+
+## État de la réalisation
+
+Le code livré applique encore l'ancienne règle : la validation supprime les périodes futures quand le froid change, propage
+les lignes de règle aux périodes (`PlanComposition::propagateSocleChanges`), et une période lit en direct le contenu des
+règles du socle (`PeriodConstraintSelector`). Un chantier « défaire » les remplace par les décisions ci-dessus ; son plan
+s'écrit à part. Tant qu'il n'est pas livré, les docs de `specs/courantes/` décrivent le code tel qu'il est.
+
+## Conséquences
+
+- Changer de coach principal ou valider un planning de saison ne coûte plus aucun planning de période : le coût devient un
+  message « à revoir » que le gestionnaire traite quand il le décide.
+- Une période ne reflète plus le planning de saison après sa naissance : l'écart est voulu, et le message ne porte que sur la
+  structure.
+- Le gestionnaire doit pouvoir lire, avant une suppression, la liste complète des plannings touchés.
+
+## Alternatives considérées
+
+- **Détruire les périodes futures à la validation (ADR-0002 inv. 14, option A)** : écarté, le coût d'un changement de
+  structure dépassait celui d'un planning à revoir.
+- **Suivre le socle en direct, ou propager ses lignes à la validation (ADR-0007 décisions 6 et 10)** : écarté, une période
+  validée changerait sans que le gestionnaire l'ait décidé.
+- **Régénérer d'office les plannings touchés** : écarté, régénérer peut déplacer sans raison des séances non verrouillées ; le
+  gestionnaire décide.

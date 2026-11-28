@@ -124,14 +124,15 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   prise à la naissance du plan, jamais d'union avec la saison ; overrides sparse ; pin orphelin
   → 422 (`OrphanPinGuard`). Les verrous HARD d'une période survivent à « Régénérer » (version
   SOURCE du plan, `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan` ; « Charger » les pose).
-- **Le socle commande les plans de période** (ADR-0002, révisé par l'ADR-0007) : (1) **aucune génération de période sans
-  socle EN VIGUEUR** (`SocleGuard`) — « et si le socle n'a pas de version ? » est un cas
-  IMPOSSIBLE, jamais un repli à écrire ; (2) **valider un socle dont le FROID change DÉTRUIT les plans de
-  période FUTURS** (l'entrée de calendrier survit ; une séance déplacée ou un verrou n'y change rien ;
-  le socle ne se rouvre plus, il se retravaille) — ⚠ critère = la **DATE** (`startDate >
-  today`), PAS l'avancement : un plan futur DÉJÀ généré est balayé aussi. Corollaire : la grille
-  copiée ne peut périmer en silence que pour une période **déjà commencée**. La collecte de
-  doléances des vacances à venir, elle, reste.
+- **Chaque planning vit dans sa bulle** (ADR-0008, décision du fondateur du 2026-11-28, **réalisation
+  en cours** — remplace « le socle commande les plans de période » : décisions 6 et 10 de l'ADR-0007,
+  invariant 14 de l'ADR-0002) : une période copie les règles du planning de saison à sa naissance et ne
+  les suit plus ; un changement de structure (équipes, gymnases, coachs, coach principal) INFORME les
+  plannings (« à revoir »), il n'en supprime aucun. ⚠ **Le code est en transition** : il applique encore
+  l'ancienne règle (valider un socle dont le froid change détruit les plans de période futurs, critère
+  `startDate > today` ; les lignes de règle sont propagées aux périodes) — lire le code, pas la cible.
+  Reste vrai : **aucune génération de période sans socle EN VIGUEUR** (`SocleGuard`) — « et si le socle
+  n'a pas de version ? » est un cas IMPOSSIBLE, jamais un repli à écrire.
 - **Contrat backend⇄engine** : Pydantic ⇄ payload, `engine/CONTRACT_VERSION` (**1.12**, un seul
   contrat pour `/generate` · `/place-matches` · `/validate-assignments`, **allégé** : un champ que le
   solveur ne lit pas n'est ni envoyé ni accepté), **sync manuelle, pas de codegen** — gardé par les 3 `*ContractSchemaTest`.
