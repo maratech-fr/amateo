@@ -81,15 +81,6 @@
             "sessionsPerWeek": 2,
             "matchDay": null,
             "forcedVenueId": null
-        },
-        {
-            "id": "7ea00000-0000-4000-8000-000000000041",
-            "ageMin": null,
-            "priorityTierId": 2,
-            "name": "U17 F",
-            "sessionsPerWeek": 2,
-            "matchDay": null,
-            "forcedVenueId": null
         }
     ],
     "coaches": [
@@ -206,18 +197,6 @@
                 "type": "venue_closed",
                 "startDate": "2026-03-10",
                 "endDate": "2026-03-11"
-            },
-            "isActive": true
-        },
-        {
-            "id": "c0570000-0000-4000-8000-000000000042",
-            "scope": "TEAM",
-            "scopeTargetId": "7ea00000-0000-4000-8000-000000000003",
-            "family": "TIME",
-            "ruleType": "PREFERRED",
-            "name": "Contrainte 42",
-            "config": {
-                "minStartTime": "19:00"
             },
             "isActive": true
         }
