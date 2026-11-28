@@ -4,6 +4,8 @@
   vie du plan de SAISON (valider, rouvrir, charger, ce que lisent matchs, radar et plans de période). Le modèle
   Plan → Versions → Pointeur, la grille possédée par la période, les verrous d'une période, la règle de la version
   chargée et le « Rouvrir » d'un plan de PÉRIODE restent ceux de l'ADR-0002.
+- **Décisions 6 et 10 remplacées par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation en cours : le code livré applique encore
+  ces deux décisions) — valider ne supprime plus aucun plan de période, les lignes de règle ne se propagent plus aux périodes.
 - Produit : [`specs/courantes/planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md).
 
 ## Contexte

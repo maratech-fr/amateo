@@ -4,7 +4,7 @@
 
 ## Le besoin
 
-Un gestionnaire veut essayer des organisations (exemple : un changement de coach) sans toucher au vrai planning. Aujourd'hui le seul chemin est de modifier la structure réelle, de rouvrir le socle (ce qui détruit les plans de période futurs), de générer une V2 puis de « Charger » l'ancienne version pour revenir. L'essai a un coût réel et modifie la structure vivante.
+Un gestionnaire veut essayer des organisations (exemple : un changement de coach) sans toucher au vrai planning. Aujourd'hui le seul chemin est de modifier la structure réelle, de rouvrir le socle (ce qui détruit les plans de période futurs ; règle remplacée par la décision du 2026-11-28, ADR-0008, en cours de réalisation), de générer une V2 puis de « Charger » l'ancienne version pour revenir. L'essai a un coût réel et modifie la structure vivante.
 
 Le bac à sable est un **socle de saison indépendant, relié à rien**, qui part d'une copie du club actuel pour ne pas repartir de zéro. On y ajoute ou retire des équipes et des gymnases, on y génère, on y fait des versions : comme si l'on configurait le socle d'un autre club.
 
