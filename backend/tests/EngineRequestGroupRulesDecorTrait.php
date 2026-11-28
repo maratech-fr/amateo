@@ -7,9 +7,9 @@ namespace App\Tests;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLevel;
 use PHPUnit\Framework\Assert;
 
@@ -78,16 +78,16 @@ trait EngineRequestGroupRulesDecorTrait
     /** Les trois règles de club de la saison qui ciblent un groupe, une par forme de ciblage. */
     private function seedEngineRequestSeasonGroupRules(): void
     {
-        $this->erConstraint(7, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['targetTags' => ['JEUNE', 'MASCULINE'], 'maxStartTime' => '19:30']);
-        $this->erConstraint(8, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['excludeTags' => ['JEUNE'], 'minStartTime' => '19:00']);
-        $this->erConstraint(9, ConstraintScope::CLUB, null, ConstraintFamily::DAY, ConstraintRuleType::PREFERRED, ['targetTag' => 'U13', 'preferredDays' => [1, 4]]);
+        $this->erConstraint(7, ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['targetTags' => ['JEUNE', 'MASCULINE'], 'maxStartTime' => '19:30']);
+        $this->erConstraint(8, ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['excludeTags' => ['JEUNE'], 'minStartTime' => '19:00']);
+        $this->erConstraint(9, ConstraintScope::CLUB, null, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['targetTag' => 'U13', 'preferredDays' => [1, 4]]);
         $this->erEm()->flush();
     }
 
     /** Une règle de groupe datée, attachée à la fermeture du gymnase Sud (`seedEngineRequestPeriod`). */
     private function seedEngineRequestPeriodGroupRule(): void
     {
-        $this->erConstraint(10, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['targetTags' => ['JEUNE', 'FEMININE'], 'minStartTime' => '18:00'], self::ER_ENTRY);
+        $this->erConstraint(10, ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['targetTags' => ['JEUNE', 'FEMININE'], 'minStartTime' => '18:00'], self::ER_ENTRY);
         $this->erEm()->flush();
     }
 

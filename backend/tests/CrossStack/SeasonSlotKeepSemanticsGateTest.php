@@ -13,8 +13,8 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
@@ -219,16 +219,16 @@ final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
 
     private function preferredDay(Club $club, Season $season, string $teamId, int $day): void
     {
-        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, ConstraintRuleType::PREFERRED, ['preferredDays' => [$day]]);
+        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['preferredDays' => [$day]]);
     }
 
     private function allowedDaysHard(Club $club, Season $season, string $teamId, array $days): void
     {
-        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, ConstraintRuleType::HARD, ['allowedDays' => $days]);
+        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, RuleIntensity::HARD, ['allowedDays' => $days]);
     }
 
     /** @param array<string, mixed> $config */
-    private function constraint(Club $club, Season $season, string $teamId, ConstraintFamily $family, ConstraintRuleType $ruleType, array $config): void
+    private function constraint(Club $club, Season $season, string $teamId, ConstraintFamily $family, RuleIntensity $ruleType, array $config): void
     {
         $constraint = (new Constraint)
             ->setClubId($club->getId())->setSeasonId($season->getId())

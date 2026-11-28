@@ -19,10 +19,10 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -466,7 +466,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // (sa copie du froid la porte, comme après une génération).
         $this->scopeGucToClub($club->getId());
         $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Plutôt après 17:00')
-            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['minStartTime' => '17:00']));
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '17:00']));
         $this->em->flush();
         $workVersion = $this->em->getRepository(Schedule::class)->find($work);
         self::assertInstanceOf(Schedule::class, $workVersion);
@@ -973,7 +973,7 @@ final class ClosureWindowExtendTest extends WebTestCase
             ->setName('Barros fermé')
             ->setScope(ConstraintScope::FACILITY)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setScopeTargetId(self::VENUE_ID)
             ->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $constraint->setCalendarEntryId($entryId);

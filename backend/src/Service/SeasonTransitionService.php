@@ -735,7 +735,7 @@ final class SeasonTransitionService
     }
 
     /**
-     * P2-53 RMM-8 PR-4 — le levier d'intensité de la règle de trajet (PREFERRED|MANDATORY) suit la saison, comme la
+     * P2-53 RMM-8 PR-4 — le levier d'intensité de la règle de trajet (OFF|PREFERRED|HARD) suit la saison, comme la
      * matrice qu'il gouverne : un club qui a mis « Obligatoire » en N le retrouve en N+1. Seul le cran suit : battement
      * et temps par défaut repartent à leurs défauts. Absence de ligne = défaut, rien à copier. Pas comptabilisé dans
      * `counts`.

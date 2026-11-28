@@ -357,7 +357,7 @@ export function useTravelRuleSetting(enabled = true) {
   return useQuery({ queryKey: TRAVEL_RULE_SETTING_KEY, queryFn: wizardApi.getTravelRuleSetting, staleTime: 30_000, enabled });
 }
 
-/** PUT du levier (cran OFF/PREFERRED/MANDATORY + battement toléré + temps par défaut). Réinvalide le levier après coup. */
+/** PUT du levier (cran OFF/PREFERRED/HARD + battement toléré + temps par défaut). Réinvalide le levier après coup. */
 export function useUpdateTravelRuleSetting() {
   const queryClient = useQueryClient();
   return useMutation({

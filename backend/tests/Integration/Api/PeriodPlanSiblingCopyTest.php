@@ -20,10 +20,10 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
@@ -328,7 +328,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         // Déviation d'une règle bien-être DÉJÀ matérialisée par l'adaptation (pas d'insert : UPDATE).
         $rule = $this->em->getRepository(ImplicitRuleSetting::class)->findOneBy(['schedulePlanId' => $planId, 'ruleKey' => ImplicitRuleKey::COACH_REST_DAY]);
         if ($rule instanceof ImplicitRuleSetting) {
-            $rule->setIntensity(ImplicitRuleIntensity::PREFERRED)->setParams(['minRestDays' => 2]);
+            $rule->setIntensity(RuleIntensity::PREFERRED)->setParams(['minRestDays' => 2]);
             $this->em->flush();
         }
     }

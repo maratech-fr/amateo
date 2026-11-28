@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Tests\Unit\Enum;
 
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -31,8 +31,8 @@ final class ConstraintEnumsTest extends TestCase
 
     public function testConstraintRuleTypeValues(): void
     {
-        self::assertSame('HARD', ConstraintRuleType::HARD->value);
-        self::assertSame('PREFERRED', ConstraintRuleType::PREFERRED->value);
-        self::assertSame(['HARD', 'PREFERRED'], ConstraintRuleType::values());
+        self::assertSame('HARD', RuleIntensity::HARD->value);
+        self::assertSame('PREFERRED', RuleIntensity::PREFERRED->value);
+        self::assertSame(['HARD', 'PREFERRED'], RuleIntensity::withoutOff());
     }
 }

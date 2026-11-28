@@ -13,8 +13,8 @@ use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Tests\TenantGucTrait;
@@ -386,7 +386,7 @@ final class PeriodRedateTest extends WebTestCase
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setScopeTargetId(self::VENUE_ID);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $constraint->setCalendarEntryId($entryId);

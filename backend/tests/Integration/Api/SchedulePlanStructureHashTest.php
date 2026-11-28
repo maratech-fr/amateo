@@ -24,10 +24,10 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -257,7 +257,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('Pas le lundi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::HARD)->setCalendarEntryId(null);
+            ->setRuleType(RuleIntensity::HARD)->setCalendarEntryId(null);
         $this->em->persist($constraint);
         $this->em->flush();
         $this->invalidateSeasonCache($club, $season);

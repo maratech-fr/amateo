@@ -10,8 +10,8 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTravelRuleSetting;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Enum\VenueTravelTimeSource;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
@@ -61,7 +61,7 @@ final class TravelRuleFingerprintTest extends KernelTestCase
     #[TestWith([true])]
     public function testChangingTheTravelRuleChangesTheFingerprint(bool $withMatrix): void
     {
-        $rule = (new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(VenueTravelRuleIntensity::MANDATORY);
+        $rule = (new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(RuleIntensity::HARD);
         $this->em->persist($rule);
         if ($withMatrix) {
             $this->addTravelTime(15);
@@ -72,7 +72,7 @@ final class TravelRuleFingerprintTest extends KernelTestCase
         // L'empreinte vide l'EntityManager : la règle se relit avant d'être changée.
         $rule = $this->em->find(VenueTravelRuleSetting::class, $rule->getId());
         self::assertInstanceOf(VenueTravelRuleSetting::class, $rule);
-        $rule->setIntensity(VenueTravelRuleIntensity::PREFERRED);
+        $rule->setIntensity(RuleIntensity::PREFERRED);
         $this->em->flush();
         $preferred = $this->fingerprint();
         self::assertNotSame($mandatory, $preferred, 'la règle de trajet passée d\'obligatoire à souhaitée périme le planning : elle est froide');
@@ -87,7 +87,7 @@ final class TravelRuleFingerprintTest extends KernelTestCase
     /** Saisir un temps de trajet, le premier compris (matrice vide au départ), puis le corriger, ne change pas l'empreinte. */
     public function testEnteringTheFirstTravelTimeLeavesTheFingerprint(): void
     {
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(VenueTravelRuleIntensity::MANDATORY));
+        $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(RuleIntensity::HARD));
         $this->em->flush();
         $before = $this->fingerprint();
         self::assertSame([], $this->request()['venueTravelTimes'] ?? [], 'témoin : la matrice est vide au départ');

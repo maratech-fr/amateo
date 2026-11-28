@@ -9,7 +9,6 @@ use App\Entity\MatchConstraint;
 use App\Entity\TeamLink;
 use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
@@ -56,7 +55,7 @@ trait EngineRequestRulesNetDecorTrait
         $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setTeamAId(self::ER_TEAM_U15)->setTeamBId(self::ER_TEAM_SM1)->setLinkType(TeamLinkType::BACK_TO_BACK)
             ->setTrainingIntensity(RuleIntensity::HARD));
-        $this->erConstraint(23, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['minStartTime' => '20:30']);
+        $this->erConstraint(23, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '20:30']);
         $em->flush();
         $off = $em->find(Constraint::class, self::ER_RULE_OFF);
         Assert::assertInstanceOf(Constraint::class, $off);
@@ -105,13 +104,13 @@ trait EngineRequestRulesNetDecorTrait
         $em = $this->erEm();
         foreach ([
             // [n, portée, cible, cran, jours, début, fin, gymnase]
-            [25, ConstraintScope::CLUB, null, ConstraintRuleType::HARD, [7], '10:00', null, null],
-            [26, ConstraintScope::CLUB, null, ConstraintRuleType::PREFERRED, [6], null, '20:00', null],
-            [27, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintRuleType::HARD, [], null, null, self::ER_VENUE_NORD],
-            [28, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintRuleType::PREFERRED, [], null, null, self::ER_VENUE_SUD],
-            [29, ConstraintScope::COACH, self::ER_COACH_B, ConstraintRuleType::PREFERRED, [6], '18:00', null, null],
-            [30, ConstraintScope::COACH, self::ER_COACH_A, ConstraintRuleType::PREFERRED, [6], null, '11:00', null],
-            [31, ConstraintScope::COACH, self::ER_COACH_B, ConstraintRuleType::PREFERRED, [7], null, null, null],
+            [25, ConstraintScope::CLUB, null, RuleIntensity::HARD, [7], '10:00', null, null],
+            [26, ConstraintScope::CLUB, null, RuleIntensity::PREFERRED, [6], null, '20:00', null],
+            [27, ConstraintScope::TEAM, self::ER_TEAM_SM1, RuleIntensity::HARD, [], null, null, self::ER_VENUE_NORD],
+            [28, ConstraintScope::TEAM, self::ER_TEAM_U13, RuleIntensity::PREFERRED, [], null, null, self::ER_VENUE_SUD],
+            [29, ConstraintScope::COACH, self::ER_COACH_B, RuleIntensity::PREFERRED, [6], '18:00', null, null],
+            [30, ConstraintScope::COACH, self::ER_COACH_A, RuleIntensity::PREFERRED, [6], null, '11:00', null],
+            [31, ConstraintScope::COACH, self::ER_COACH_B, RuleIntensity::PREFERRED, [7], null, null, null],
         ] as [$n, $scope, $target, $ruleType, $days, $min, $max, $venue]) {
             $em->persist((new MatchConstraint)->setId(self::erId('acc0', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
                 ->setScope($scope)->setScopeTargetId($target)->setRuleType($ruleType)->setDaysOfWeek($days)

@@ -11,8 +11,8 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
@@ -83,7 +83,7 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         $rule->setClubId($club->getId());
         $rule->setSeasonId($season->getId());
         $rule->setScope(ConstraintScope::CLUB);
-        $rule->setRuleType(ConstraintRuleType::HARD);
+        $rule->setRuleType(RuleIntensity::HARD);
         $rule->setDaysOfWeek([6]);
         $rule->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($rule);
@@ -148,7 +148,7 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         $ban->setScope(ConstraintScope::TEAM);
         $ban->setScopeTargetId($team->getId());
         $ban->setVenueId($venue->getId());
-        $ban->setRuleType(ConstraintRuleType::HARD);
+        $ban->setRuleType(RuleIntensity::HARD);
         $ban->setDaysOfWeek([]);
         $this->em->persist($ban);
 

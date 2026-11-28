@@ -26,9 +26,9 @@ use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
@@ -57,6 +57,13 @@ final class ScheduleConstraintBuilder
      * `PayloadVersionMatchesContractVersionTest`.
      */
     public const string CONTRACT_VERSION = '1.12';
+
+    /**
+     * La règle de trajet quand rien n'est réglé, dans la forme que lit {@see self::fingerprint} (vocabulaire rangé).
+     *
+     * @var array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
+     */
+    public const array TRAVEL_DEFAULTS = ['defaultMinutes' => 20, 'intensity' => 'PREFERRED', 'toleranceMinutes' => 20];
     private const CACHE_TTL_SECONDS = 14_400;
     private const DEFAULT_SOLVER_SEED = 42;
     /**
@@ -133,7 +140,7 @@ final class ScheduleConstraintBuilder
         // pour le mode léger sans DB : le chemin `build()` en mémoire retombe alors sur les
         // défauts (tout HARD), byte-identique au payload historique de PR 1 côté absence.
         private readonly ?ImplicitRuleResolver $implicitRuleResolver = null,
-        // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle `travelTime` (PREFERRED|MANDATORY).
+        // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle `travelTime` (OFF|PREFERRED|HARD).
         // Nullable pour le même mode léger sans DB : sans lui (ou sans matrice) → PREFERRED, le
         // défaut, donc payload byte-identique à avant PR-4 pour un club qui n'a rien réglé.
         private readonly ?VenueTravelRuleSettingRepository $travelRuleSettingRepository = null,
@@ -195,6 +202,9 @@ final class ScheduleConstraintBuilder
      * celle d'une version sans copie du froid (version échouée, ou ni validée ni chargée née avant le lot) — elle
      * compte comme les défauts.
      *
+     * La règle arrive dans le vocabulaire rangé (`HARD`) ; l'empreinte hache le mot du moteur
+     * ({@see RuleIntensity::engineValue()}), si bien qu'une version générée avant le vocabulaire unique garde la même.
+     *
      * @param array<mixed>                                                              $payload
      * @param array{defaultMinutes: int, intensity: string, toleranceMinutes: int}|null $travelRule
      */
@@ -209,10 +219,12 @@ final class ScheduleConstraintBuilder
             'intensity' => $travelRule['intensity'],
             'toleranceMinutes' => $travelRule['toleranceMinutes'],
         ];
+        if (self::TRAVEL_DEFAULTS === $rule) {
+            return $hash;
+        }
+        $rule['intensity'] = RuleIntensity::from($rule['intensity'])->engineValue();
 
-        return $rule === self::travelRuleValues(new VenueTravelRuleSetting)
-            ? $hash
-            : hash('sha256', $hash . '|travelRule|' . json_encode($rule, \JSON_THROW_ON_ERROR));
+        return hash('sha256', $hash . '|travelRule|' . json_encode($rule, \JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -525,12 +537,12 @@ final class ScheduleConstraintBuilder
         // envoyée). On vide donc `serializedTravelTimes` avant l'émission.
         $travelSetting = $this->resolveTravelRuleSetting($clubId, $seasonId);
         $serializedTravelTimes = $this->serializeVenueTravelTimes($venueTravelTimes);
-        if (VenueTravelRuleIntensity::OFF === $travelSetting->getIntensity()) {
+        if (RuleIntensity::OFF === $travelSetting->getIntensity()) {
             $serializedTravelTimes = [];
         }
         if ([] !== $serializedTravelTimes) {
             $implicitRules['travelTime'] = [
-                'intensity' => $travelSetting->getIntensity()->value,
+                'intensity' => $travelSetting->getIntensity()->engineValue(),
                 'defaultMinutes' => $travelSetting->getDefaultMinutes(),
                 'toleranceMinutes' => $travelSetting->getToleranceMinutes(),
             ];
@@ -1315,7 +1327,7 @@ final class ScheduleConstraintBuilder
      * Sérialise les passerelles en `{id, teamAId, teamBId, intensity}`. FILTRÉ au ROSTER du
      * payload : une passerelle dont l'une des deux équipes est absente du roster (désactivée pour
      * la période) est ABANDONNÉE — jamais un teamId fantôme (miroir de serializeSharedBlocks).
-     * `intensity` = l'intensité CÔTÉ ENTRAÎNEMENT (PREFERRED/MANDATORY). Inerte en PR-1.
+     * `intensity` = l'intensité CÔTÉ ENTRAÎNEMENT (rangée HARD/PREFERRED, émise par `RuleIntensity::engineValue()` : HARD part MANDATORY). Inerte en PR-1.
      *
      * @param array<TeamLink> $links
      * @param array<Team>     $teams
@@ -1342,7 +1354,7 @@ final class ScheduleConstraintBuilder
                 'id' => $link->getId(),
                 'teamAId' => $link->getTeamAId(),
                 'teamBId' => $link->getTeamBId(),
-                'intensity' => $link->getTrainingIntensity()->value,
+                'intensity' => $link->getTrainingIntensity()->engineValue(),
             ];
         }
 
@@ -1398,7 +1410,7 @@ final class ScheduleConstraintBuilder
         }
 
         // Réglage transient aux défauts — jamais persisté, sert uniquement à lire les défauts.
-        return (new VenueTravelRuleSetting)->setIntensity(VenueTravelRuleIntensity::PREFERRED);
+        return (new VenueTravelRuleSetting)->setIntensity(RuleIntensity::PREFERRED);
     }
 
     /**

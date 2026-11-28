@@ -12,8 +12,8 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
@@ -65,7 +65,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $clubRule->setClubId($club->getId());
         $clubRule->setSeasonId($season->getId());
         $clubRule->setScope(ConstraintScope::CLUB);
-        $clubRule->setRuleType(ConstraintRuleType::HARD);
+        $clubRule->setRuleType(RuleIntensity::HARD);
         $clubRule->setDaysOfWeek([6]);
         $clubRule->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($clubRule);
@@ -113,7 +113,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $ban->setScope(ConstraintScope::TEAM);
         $ban->setScopeTargetId($team->getId());
         $ban->setVenueId($venue->getId());
-        $ban->setRuleType(ConstraintRuleType::HARD);
+        $ban->setRuleType(RuleIntensity::HARD);
         $ban->setDaysOfWeek([]);
         $this->em->persist($ban);
         $this->em->flush();
@@ -169,7 +169,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $unavailability->setSeasonId($season->getId());
         $unavailability->setScope(ConstraintScope::COACH);
         $unavailability->setScopeTargetId($coach->getId());
-        $unavailability->setRuleType(ConstraintRuleType::PREFERRED);
+        $unavailability->setRuleType(RuleIntensity::PREFERRED);
         $unavailability->setDaysOfWeek($daysOfWeek);
         $unavailability->setKickoffMin(null !== $min ? new DateTimeImmutable($min) : null);
         $unavailability->setKickoffMax(null !== $max ? new DateTimeImmutable($max) : null);

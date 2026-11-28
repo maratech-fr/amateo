@@ -15,10 +15,10 @@ use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
@@ -104,7 +104,7 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
                 && \in_array(self::LOCK_DAY, $this->intList($c['config']['forbiddenDays'] ?? []), true),
         ));
         self::assertCount(1, $dayRulesForTeam, 'la règle de jours contraire doit voyager avec le verrou : le moteur arbitre, elle n’est jamais retirée en amont');
-        self::assertSame(ConstraintRuleType::HARD->value, $dayRulesForTeam[0]['ruleType'] ?? null, 'la règle contraire garde son caractère HARD dans le payload');
+        self::assertSame(RuleIntensity::HARD->value, $dayRulesForTeam[0]['ruleType'] ?? null, 'la règle contraire garde son caractère HARD dans le payload');
     }
 
     /** Deux versions terminées : le verrou de la version chargée voyage, celui de l'autre non. */
@@ -204,7 +204,7 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
         $c->setScope(ConstraintScope::TEAM);
         $c->setScopeTargetId($team->getId());
         $c->setFamily(ConstraintFamily::DAY);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['forbiddenDays' => $forbiddenDays]);
         $this->em->persist($c);
     }

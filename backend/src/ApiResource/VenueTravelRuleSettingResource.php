@@ -12,7 +12,7 @@ use App\Access\Audience;
 use App\Access\ClubResource;
 use App\Access\Module;
 use App\Dto\VenueTravelRuleSettingInput;
-use App\Enum\VenueTravelRuleIntensity;
+use App\Enum\RuleIntensity;
 use App\State\Processor\VenueTravelRuleSettingStateProcessor;
 use App\State\Provider\VenueTravelRuleSettingStateProvider;
 use Symfony\Component\Serializer\Attribute\Groups;
@@ -23,8 +23,8 @@ use Symfony\Component\Serializer\Attribute\Groups;
  * SINGLETON par club+saison — un seul réglage, pas une collection. L'identifiant est le nom de la
  * règle gouvernée (`travelTime`), fixe : le front lit/écrit `…/venue_travel_rule_settings/travelTime`
  * sans connaître de ligne en base. Le GET résout (stocké OU défauts), le PUT UPSERTE. L'écriture
- * n'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) — toute autre valeur est
- * refusée en 422 (le DTO valide sur `VenueTravelRuleIntensity::values()`).
+ * n'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) — toute autre valeur est
+ * refusée en 422 (le DTO valide sur `RuleIntensity::values()`).
  */
 #[ApiResource(shortName: 'VenueTravelRuleSetting', operations: [
     new Get,
@@ -41,7 +41,7 @@ class VenueTravelRuleSettingResource
     public string $ruleKey = self::RULE_KEY;
 
     #[Groups(['read'])]
-    public string $intensity = VenueTravelRuleIntensity::PREFERRED->value;
+    public string $intensity = RuleIntensity::PREFERRED->value;
 
     /** Battement toléré (minutes), retranché du barème pour l'écart exigé. */
     #[Groups(['read'])]
@@ -55,7 +55,7 @@ class VenueTravelRuleSettingResource
     #[Groups(['read'])]
     public bool $isDefault = true;
 
-    public static function from(VenueTravelRuleIntensity $intensity, int $toleranceMinutes, int $defaultMinutes, bool $isDefault): self
+    public static function from(RuleIntensity $intensity, int $toleranceMinutes, int $defaultMinutes, bool $isDefault): self
     {
         $dto = new self;
         $dto->intensity = $intensity->value;

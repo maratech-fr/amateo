@@ -21,8 +21,8 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
@@ -103,7 +103,7 @@ final class CoachWishTransferTest extends WebTestCase
         self::assertSame(ConstraintScope::COACH, $constraint->getScope());
         self::assertSame($this->coach->getId(), $constraint->getScopeTargetId());
         self::assertSame(ConstraintFamily::COACH_AVAILABILITY, $constraint->getFamily());
-        self::assertSame(ConstraintRuleType::HARD, $constraint->getRuleType());
+        self::assertSame(RuleIntensity::HARD, $constraint->getRuleType());
         self::assertSame(['unavailableDays' => [4, 5]], $constraint->getConfig());
         self::assertSame($this->mother->getId(), $constraint->getCalendarEntryId(), 'datée sur la mère (plan bloc)');
         self::assertSame(CoachWishTransferService::SOURCE, $constraint->getSource());
@@ -156,7 +156,7 @@ final class CoachWishTransferTest extends WebTestCase
         self::assertSame(ConstraintScope::TEAM, $constraints[0]->getScope());
         self::assertSame($this->teamS->getId(), $constraints[0]->getScopeTargetId());
         self::assertSame(ConstraintFamily::DAY, $constraints[0]->getFamily());
-        self::assertSame(ConstraintRuleType::HARD, $constraints[0]->getRuleType());
+        self::assertSame(RuleIntensity::HARD, $constraints[0]->getRuleType());
         self::assertSame(['forbiddenDays' => [4, 5]], $constraints[0]->getConfig());
         self::assertSame(['forbiddenDays' => [6]], $this->transferConstraintsFor($withoutCoach->getId())[0]->getConfig());
     }
@@ -182,7 +182,7 @@ final class CoachWishTransferTest extends WebTestCase
         foreach ($this->transferConstraintsFor($wish->getId()) as $constraint) {
             self::assertSame(ConstraintScope::COACH, $constraint->getScope());
             self::assertSame(ConstraintFamily::COACH_AVAILABILITY, $constraint->getFamily());
-            self::assertSame(ConstraintRuleType::HARD, $constraint->getRuleType());
+            self::assertSame(RuleIntensity::HARD, $constraint->getRuleType());
             self::assertSame($this->mother->getId(), $constraint->getCalendarEntryId());
             $byCoach[(string) $constraint->getScopeTargetId()] = $constraint;
         }
@@ -278,7 +278,7 @@ final class CoachWishTransferTest extends WebTestCase
         $constraint = $this->transferConstraintsFor($wish->getId())[0];
         self::assertSame(ConstraintScope::TEAM, $constraint->getScope());
         self::assertSame(ConstraintFamily::DAY, $constraint->getFamily());
-        self::assertSame(ConstraintRuleType::PREFERRED, $constraint->getRuleType());
+        self::assertSame(RuleIntensity::PREFERRED, $constraint->getRuleType());
         self::assertSame(['preferredDays' => [1]], $constraint->getConfig());
     }
 
@@ -301,7 +301,7 @@ final class CoachWishTransferTest extends WebTestCase
         self::assertCount(1, $seasonSlots, 'une case « garder ses créneaux » cochée crée UNE contrainte SEASON_SLOTS');
         self::assertSame(ConstraintScope::TEAM, $seasonSlots[0]->getScope());
         self::assertSame($this->teamS->getId(), $seasonSlots[0]->getScopeTargetId());
-        self::assertSame(ConstraintRuleType::PREFERRED, $seasonSlots[0]->getRuleType());
+        self::assertSame(RuleIntensity::PREFERRED, $seasonSlots[0]->getRuleType());
         self::assertSame([], $seasonSlots[0]->getConfig());
     }
 
@@ -327,7 +327,7 @@ final class CoachWishTransferTest extends WebTestCase
         $manual = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setCalendarEntryId($this->mother->getId())->setName('Jours interdits (manuel)')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($this->teamS->getId())
-            ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['forbiddenDays' => [7]]);
+            ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);
         $this->em->persist($manual);
         $this->em->flush();
         $manualId = $manual->getId();

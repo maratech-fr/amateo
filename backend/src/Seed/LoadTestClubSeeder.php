@@ -31,13 +31,13 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\ClubRole;
 use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\Gender;
 use App\Enum\LockLevel;
 use App\Enum\MatchWeek;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\SubscriptionOrigin;
@@ -678,9 +678,9 @@ final class LoadTestClubSeeder
     private function seedMatchConstraints(EntityManagerInterface $manager, string $clubId, string $seasonId, array $teams, array $venues, array $coaches): void
     {
         // CLUB PREFERRED : le samedi, pas avant 14h00 (pénalité).
-        $manager->persist($this->clubRule($clubId, $seasonId, ConstraintRuleType::PREFERRED, [6], '14:00', null));
+        $manager->persist($this->clubRule($clubId, $seasonId, RuleIntensity::PREFERRED, [6], '14:00', null));
         // CLUB HARD : le dimanche, pas après 19h00 (honorée).
-        $manager->persist($this->clubRule($clubId, $seasonId, ConstraintRuleType::HARD, [7], null, '19:00'));
+        $manager->persist($this->clubRule($clubId, $seasonId, RuleIntensity::HARD, [7], null, '19:00'));
 
         // TEAM : la première équipe s'interdit le DERNIER gymnase (HARD, tous jours/toute heure).
         if (\count($venues) > 1 && [] !== $teams) {
@@ -690,7 +690,7 @@ final class LoadTestClubSeeder
             $ban->setScope(ConstraintScope::TEAM);
             $ban->setScopeTargetId($teams[0]['entity']->getId());
             $ban->setVenueId($venues[\count($venues) - 1]->getId());
-            $ban->setRuleType(ConstraintRuleType::HARD);
+            $ban->setRuleType(RuleIntensity::HARD);
             $ban->setDaysOfWeek([]);
             $manager->persist($ban);
         }
@@ -702,7 +702,7 @@ final class LoadTestClubSeeder
             $unavail->setSeasonId($seasonId);
             $unavail->setScope(ConstraintScope::COACH);
             $unavail->setScopeTargetId($coaches[0]->getId());
-            $unavail->setRuleType(ConstraintRuleType::PREFERRED);
+            $unavail->setRuleType(RuleIntensity::PREFERRED);
             $unavail->setDaysOfWeek([6]);
             $unavail->setKickoffMin(new DateTimeImmutable('18:00'));
             $unavail->setKickoffMax(new DateTimeImmutable('22:00'));
@@ -713,7 +713,7 @@ final class LoadTestClubSeeder
     /**
      * @param list<int> $daysOfWeek
      */
-    private function clubRule(string $clubId, string $seasonId, ConstraintRuleType $ruleType, array $daysOfWeek, ?string $min, ?string $max): MatchConstraint
+    private function clubRule(string $clubId, string $seasonId, RuleIntensity $ruleType, array $daysOfWeek, ?string $min, ?string $max): MatchConstraint
     {
         $rule = new MatchConstraint;
         $rule->setClubId($clubId);

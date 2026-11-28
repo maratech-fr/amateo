@@ -1,4 +1,4 @@
-import type { TeamLinkIntensity } from "../api";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 
 /**
  * Maison UNIQUE du libellé d'intensité de passerelle (P2-45) — PRÉSENTATION pure,
@@ -12,4 +12,4 @@ import type { TeamLinkIntensity } from "../api";
  * Vit dans `lib/` et non dans le composant : un fichier qui exporte autre chose que
  * des composants casse le Fast Refresh (règle `react-refresh/only-export-components`).
  */
-export const INTENSITY_LABEL: Record<TeamLinkIntensity, string> = { PREFERRED: "Préféré", MANDATORY: "Obligatoire" };
+export const INTENSITY_LABEL: Record<ActiveRuleIntensity, string> = { PREFERRED: "Préféré", HARD: "Obligatoire" };

@@ -1,6 +1,7 @@
 import { api } from "@/shared/api/client";
 import { collection, collectionAll } from "@/shared/api/collection";
 import type { CoachGender } from "@/shared/lib/coachWording";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
 
 /** Team reference row — carries the axes the league envelope maps on. */
@@ -108,23 +109,19 @@ export interface TeamMatchHabit {
 
 export type TeamLinkType = "NOT_SIMULTANEOUS" | "BACK_TO_BACK";
 
-/**
- * Intensité d'une passerelle CÔTÉ ENTRAÎNEMENT (lot PASSERELLES, arbitrage fondateur n°1).
- * Miroir de `App\Enum\TeamLinkIntensity`. Ne gouverne QUE le solveur d'entraînement — le rail
- * matchs garde sa pénalité SOFT historique (`linkType`), insensible à ce réglage.
- * `PREFERRED` (défaut) : le solveur préfère éviter le chevauchement des séances. `MANDATORY` :
- * il l'interdit (contrainte dure — peut rendre le planning infaisable si trop contraint).
- */
-export type TeamLinkIntensity = "PREFERRED" | "MANDATORY";
-
 /** A declared team bridge — symmetric (teamAId < teamBId), one per couple. */
 export interface TeamLink {
   id: string;
   teamAId: string;
   teamBId: string;
   linkType: TeamLinkType;
-  /** Training-only intensity (PREFERRED default). Never governs matches. */
-  trainingIntensity: TeamLinkIntensity;
+  /**
+   * Intensité CÔTÉ ENTRAÎNEMENT (lot PASSERELLES, arbitrage fondateur n°1). Ne gouverne QUE le
+   * solveur d'entraînement — le rail matchs garde sa pénalité SOFT historique (`linkType`).
+   * `PREFERRED` (défaut) : le solveur préfère éviter le chevauchement des séances. `HARD` : il
+   * l'interdit (contrainte dure — peut rendre le planning infaisable si trop contraint).
+   */
+  trainingIntensity: ActiveRuleIntensity;
 }
 
 export const getTeamMatchHabits = (): Promise<TeamMatchHabit[]> =>
@@ -151,7 +148,7 @@ export const deleteTeamMatchHabit = (id: string): Promise<void> => api.delete(`t
 
 export const getTeamLinks = (): Promise<TeamLink[]> => collectionAll<TeamLink>("team_links");
 
-export const createTeamLink = (input: { teamAId: string; teamBId: string; linkType: TeamLinkType; trainingIntensity?: TeamLinkIntensity }): Promise<TeamLink> =>
+export const createTeamLink = (input: { teamAId: string; teamBId: string; linkType: TeamLinkType; trainingIntensity?: ActiveRuleIntensity }): Promise<TeamLink> =>
   api.post("team_links", { json: input }).json<TeamLink>();
 
 /**
@@ -159,7 +156,7 @@ export const createTeamLink = (input: { teamAId: string; teamBId: string; linkTy
  * (teams + matches linkType) is echoed and only the changed axis moves. Today the
  * one editable axis is the training intensity (matches linkType stays as declared).
  */
-export const updateTeamLink = (link: TeamLink, input: { linkType?: TeamLinkType; trainingIntensity?: TeamLinkIntensity }): Promise<TeamLink> =>
+export const updateTeamLink = (link: TeamLink, input: { linkType?: TeamLinkType; trainingIntensity?: ActiveRuleIntensity }): Promise<TeamLink> =>
   api
     .put(`team_links/${link.id}`, {
       json: {

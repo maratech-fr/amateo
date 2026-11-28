@@ -29,11 +29,11 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CompetitionType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
@@ -99,7 +99,7 @@ final class CascadeDeleteApiTest extends WebTestCase
         $constraintId = $this->persist((new Constraint)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setName('SM1 le mardi')->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
-            ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig([]));
+            ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig([]));
         // A period had disabled that TEAM-scoped constraint → the override must go
         // with the constraint when the team's cascade bulk-deletes it (else it orphans).
         $periodPlanId = $this->periodPlanId();

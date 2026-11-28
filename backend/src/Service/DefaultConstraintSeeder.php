@@ -8,8 +8,8 @@ use App\Entity\Club;
 use App\Entity\Constraint;
 use App\Entity\Season;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Plans\PlanComposition;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -65,7 +65,7 @@ final class DefaultConstraintSeeder
             $constraint->setName($name);
             $constraint->setScope(ConstraintScope::CLUB);
             $constraint->setFamily($family);
-            $constraint->setRuleType(ConstraintRuleType::PREFERRED);
+            $constraint->setRuleType(RuleIntensity::PREFERRED);
             $constraint->setConfig($config);
             $constraint->setSource(self::SOURCE);
             $constraint->setSortOrder($order);
