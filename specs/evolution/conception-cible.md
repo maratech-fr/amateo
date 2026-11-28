@@ -10,6 +10,12 @@ Ce qui est rangé à plusieurs endroits aujourd'hui, et ce que cette cible en r�
 Ce document décrit le **modèle**, pas sa réalisation : comment les tables sont faites et dans quel
 ordre on migre se décide au découpage.
 
+**Décision du 2026-11-28 (fondateur) : chaque planning vit dans sa bulle.** Elle remplace celle du
+2026-11-19 sur un point : valider le socle ne détruit plus aucun plan de période, un changement de
+structure informe les plannings sans les supprimer, et le coach principal vit dans la structure
+([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Les passages de ce document qui
+disent l'ancienne règle sont réécrits en conséquence.
+
 ## Sommaire
 
 | Partie | Sections |
@@ -32,9 +38,10 @@ ordre on migre se décide au découpage.
    saison ; l'identité d'une personne et d'un lieu appartient au club.
 2. **Les règles, les contraintes et la grille des créneaux appartiennent au plan.** Le socle est un
    plan comme les autres.
-3. **Le socle est froid.** Travailler dans un plan n'affecte rien d'autre tant qu'il n'est pas
-   validé. Valider le socle, c'est dire « la structure a changé » ; le reste de l'application copie
-   à partir de là.
+3. **Le socle est froid, et chaque planning vit dans sa bulle** (fondateur, 2026-11-28). Travailler
+   dans un plan n'affecte rien d'autre tant qu'il n'est pas validé. Valider le socle ne touche
+   aucun autre planning : une période copie les règles du planning de saison à sa naissance,
+   « c'est tout », et ne les suit plus ensuite. La structure vit au-dessus de tous les plannings.
 4. **Deux sortes d'informations.** Celles qui **décident du planning** sont froides. Celles qui
    **accompagnent** (un nom, un téléphone, un adjoint) sont libres : effet immédiat, rien de détruit.
 5. **Une information a un seul porteur**, et ce qui doit suivre un objet (copie, photo, purge) est
@@ -66,7 +73,7 @@ flowchart TB
 | **Plateforme** | Vacances scolaires, jours fériés, offres ; pack sport (catégories, niveaux, fédération) | Permanent |
 | **Club** | Comptes et droits d'accès ; l'abonnement de chaque saison ; **personnes** (nom, contact) ; **lieux** (adresse, coordonnées) et temps de trajet entre eux | Traverse les saisons |
 | **Saison** | L'année sportive ; le calendrier (fermetures, vacances) ; la **structure** ; les **matchs** | Une année |
-| **Plan** | Sa **composition** (quelles équipes, combien de séances, quels gymnases, quel coach principal) ; ses **règles** ; sa **grille** ; ses **réservations** | Tant que le plan existe |
+| **Plan** | Sa **participation** (quelles équipes et quels gymnases sont cochés) ; ses **séances** par équipe ; ses **règles** ; sa **grille** ; ses **réservations**. Jamais la structure, coach principal compris | Tant que le plan existe |
 | **Version** | Une **copie complète de l'état du plan** au moment de la génération, et les séances placées | Tant qu'on la garde |
 
 ## 3. Qui porte quoi
@@ -81,7 +88,7 @@ flowchart TB
 | Catégorie, niveau, genre, rang de priorité d'une équipe | Équipe de saison | Équipe de saison | Froid (le niveau est protégé si l'équipe est engagée en compétition) |
 | Adjoints d'une équipe | Lien équipe-coach, dans l'empreinte | Structure de saison | **Libre** |
 | Existence d'une équipe dans le planning, nombre de séances | Équipe de saison + surcharges de période | **Composition du plan** | Froid |
-| Coach principal d'une équipe | Lien équipe-coach de saison | **Composition du socle** ; les plans de période le reçoivent du socle | Froid |
+| Coach principal d'une équipe | Lien équipe-coach de saison | **Structure** (au-dessus de tous les plannings, décision du 2026-11-28) ; un planning de période ne le change jamais | Froid |
 | Gymnases utilisés, grille des créneaux | Saison pour le socle, copie pour une période | **Plan**, pour tous | Froid |
 | Règles et contraintes (indisponibilités comprises) | Saison, surchargées par exception en période | **Plan**, pour tous | Froid |
 | Réservations, verrous, mutualisations | Plan (socle = « pas de plan ») | **Plan**, pour tous | Froid |
@@ -121,19 +128,20 @@ structure du club et les plans ; il découvre les conséquences au moment d'un g
    la lit comme un souhait qui ne bloque jamais (`ScheduleConstraintBuilder.php:1485`,
    `engine/app/solver/constraints/wellness/salarie.py:42-71`) : la prochaine génération prend la
    nouvelle valeur, les plannings déjà faits restent tels quels. Même famille que les adjoints.
-2. **Le coach principal d'une équipe : tranché, froid, dans le socle** (fondateur, 2026-11-19).
-   Changer de coach change l'organisation, les entraînements, les conflits et les dérogations : ça
-   passe par le travail du socle et ne vaut qu'à sa validation. Les plans de période le reçoivent
-   du socle, sans pouvoir en choisir un autre, comme aujourd'hui (un plan de période ne règle que
-   la participation, le nombre de séances et le plafond par jour, `TeamPeriodOverride.php:56-65`).
-   Coût assumé : changer de coach en cours de saison, c'est valider un socle changé, donc détruire
-   les plans de période pas encore commencés (option A).
+2. **Le coach principal d'une équipe : tranché, froid, dans le socle** (fondateur, 2026-11-19),
+   **et il vit dans la structure** (fondateur, 2026-11-28 : « on ne change pas de coach, c'est pas
+   neutre dans un club »). Changer de coach change l'organisation, les entraînements, les conflits
+   et les dérogations : ça passe par le travail du socle et ne vaut qu'à sa validation. Un plan de
+   période ne le change jamais (il ne règle que la participation, le nombre de séances et le
+   plafond par jour, `TeamPeriodOverride.php:56-65`). Changer de coach en cours de saison
+   n'emporte plus aucun plan de période : chaque planning touché affiche « La structure du club a
+   changé : ce planning est à revoir », et le gestionnaire décide de régénérer (§14).
 3. **Suppressions** : tranché (§14). Équipe, gymnase, coach : suppression forte avec alerte ; le
    niveau d'une équipe engagée reste figé ; les matchs d'un gymnase supprimé redeviennent « à
    placer ».
-4. **Validation d'un socle changé** : les plans de période futurs sont détruits (option A) ; dans
-   ce qui survit (plan de période en cours, matchs), ce qui a été retiré du socle est retiré aussi.
-   Confirmé par le fondateur (2026-11-19).
+4. **Validation d'un socle changé** : aucun plan de période n'est supprimé (fondateur, 2026-11-28,
+   qui remplace l'option A du 2026-11-19). Les plannings touchés sont signalés « à revoir » (§14) ;
+   les matchs d'un gymnase supprimé redeviennent « à placer ».
 5. **Écran** : tranché (§14). On ne montre pas la différence entre libre et froid ; une information
    froide se modifie sur l'écran de structure ou dans le socle, avec le même effet à la validation.
 
@@ -380,7 +388,8 @@ stateDiagram-v2
   période. Pour le socle, sa composition **est** la structure en vigueur du club.
 - **Retravailler ne détruit rien** : la version en vigueur le reste jusqu'à la validation suivante.
 
-- **Valider supprime les autres versions du plan** (règle actuelle, maintenue) : un plan validé est
+- **Valider supprime les autres versions du plan** (règle actuelle, maintenue ; elle ne vaut que pour
+  le plan validé, jamais pour un autre planning) : un plan validé est
   la fin du travail, les essais non retenus ne sont pas gardés. « Charger » ne sert donc que
   pendant le travail, entre deux validations.
 
@@ -388,8 +397,8 @@ stateDiagram-v2
 
 | Porte | Ce qu'on y modifie | Quand ça vaut | Propagation |
 |---|---|---|---|
-| **La structure du club**, directement | Les informations libres (nom, contact, adjoints) ; **supprimer** une équipe, un gymnase ou un coach (l'objet lui-même cesse d'exister dans le club) | Tout de suite | Partout, immédiatement ; une suppression retire l'objet de tous les plans, après alerte et « supprimer » en toutes lettres. Une information froide modifiée ici suit la ligne du dessous : elle vaut à la validation du socle |
-| **Le planning du socle** | Le froid : retirer ou ajouter une équipe au planning, ses séances, la grille, les règles | À la validation | À la validation, le changement vaut partout : une équipe retirée du socle n'est plus prise en compte nulle part |
+| **La structure du club**, directement | Les informations libres (nom, contact, adjoints) ; **supprimer** une équipe, un gymnase ou un coach (l'objet lui-même cesse d'exister dans le club) ; le coach principal d'une équipe | Tout de suite | Les informations libres valent partout, immédiatement. Une suppression retire les séances, créneaux et réservations de l'objet des plannings (une séance ne peut pas désigner un gymnase qui n'existe plus), après alerte et « supprimer » en toutes lettres ; chaque planning touché affiche « à revoir » (voir « Valider le socle, la structure informe »). Une information froide modifiée ici suit la ligne du dessous : elle vaut à la validation du socle |
+| **Le planning** (celui de saison, ou celui d'une période) | Sa participation (cocher ou décocher une équipe ou un gymnase), ses séances, sa grille, ses règles, ses réservations | À la validation de ce planning | Aucune : un planning ne touche jamais un autre planning. Décocher une équipe dans le planning de saison ne touche aucune période ; un planning de période ne change jamais la structure |
 
 **Règle des gestes (confirmée par le fondateur, 2026-11-19) : dans un plan, on ne supprime jamais
 rien, on choisit ce qui participe ; supprimer se fait dans la structure.** Tous les plans suivent
@@ -458,19 +467,42 @@ Précision de réalisation : une équipe, un gymnase ou un coach reçoit son ide
 saisie et le garde ; la validation change ce qui est en vigueur, elle ne recopie pas les objets.
 Sinon les règles, les verrous et les séances posés avant la validation perdraient leur cible.
 
-### Valider le socle : l'effet destructeur
+### Valider le socle, la structure informe
 
-| Geste | Effet sur les plans de période pas encore commencés |
+**Chaque planning est indépendant, chaque planning vit dans sa bulle** (fondateur, 2026-11-28).
+
+- **La copie à la naissance, « c'est tout ».** Les règles du planning de saison se copient dans une
+  période à sa naissance. Une règle ajoutée, modifiée ou supprimée dans le planning de saison après
+  cette naissance ne touche pas la période. Exemple : « SM1 pas avant 20h30 » passe à 21h en janvier
+  et est validée ; février, né en décembre, garde 20h30 ; Pâques, né ensuite, reçoit 21h ; rien n'est
+  supprimé.
+- **La structure vit au-dessus de tous les plannings** : équipes, gymnases, coachs, et le coach
+  principal de chaque équipe. Un planning porte sa participation (cocher ou décocher une équipe ou
+  un gymnase), ses séances, sa grille, ses règles et ses réservations. Décocher U17F dans le planning
+  de saison ne touche aucune période ; un planning de période ne change jamais la structure.
+- **Un changement de structure informe les plannings, il ne les supprime jamais.** Chaque planning
+  touché affiche « La structure du club a changé : ce planning est à revoir » ; le gestionnaire
+  décide de régénérer. Le message s'affiche sur le planning de saison et sur les périodes non
+  terminées, à leur écran et à l'accueil ; il s'éteint à la régénération du plan ou par « J'ai vu ».
+- **Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché**, avec « à
+  revoir ».
+- **Supprimer un objet de la structure** : avant, l'alerte liste tous les impacts (exemple :
+  « Gymnase Nord : planning de saison (6 séances), vacances de février (2 séances), 4 matchs »).
+  Après, chaque planning touché affiche « à revoir ». Les séances, créneaux et réservations de
+  l'objet supprimé partent des plannings : une séance ne peut pas désigner un gymnase qui n'existe
+  plus. Les matchs d'un gymnase supprimé sont dépointés (un match n'est pas un planning).
+
+| Geste | Effet sur les autres plannings |
 |---|---|
 | Modifier une information libre | Aucun |
 | Retravailler le socle, générer, charger | Aucun |
-| Valider un socle dont rien de froid n'a changé | Aucun |
-| Valider un socle dont quelque chose de froid a changé | **Détruits**, après affichage de la liste (option A, décision du fondateur) |
+| Valider le planning de saison (froid changé ou non) | Aucun plan de période supprimé ; les périodes gardent leurs règles |
+| Changer la structure (coach principal, équipe ou gymnase créé ou supprimé) | « À revoir » sur le planning de saison et les périodes non terminées |
 
-Passage possible plus tard au cas par cas (seuls les plans touchés par le changement) si l'usage le
-demande. Un plan de période **déjà commencé** n'est pas détruit, comme aujourd'hui ; mais ce qui a
-été retiré du socle (une équipe, un gymnase) en est retiré aussi, pour ne plus être pris en compte
-nulle part (confirmé par le fondateur, §5).
+Restent en vigueur : le socle froid et sa copie par version, la porte « en vigueur », « Retravailler »,
+la validation sans régénérer, la saison suivante qui reprend le socle en vigueur, l'annonce de « ce
+qui change », et la mention « Réponse donnée avant la modification du planning de saison » sur une
+doléance.
 
 À la validation, les matchs concernés sont annoncés aussi (gymnase disparu, créneau désormais pris
 par un entraînement) : c'est déjà le comportement actuel, il devient la règle générale.
@@ -524,8 +556,8 @@ Décidé avec le fondateur le 2026-11-20.
    vacances et à une semaine, jamais à un plan ; seul le geste « Transférer au planning » du
    gestionnaire la convertit en réglages du plan (`CoachWish.php`, `CoachWishTransferService.php`,
    en-têtes).
-2. **Valider un socle changé ne détruit plus les doléances ni la campagne des vacances à venir.**
-   Seuls les plans de période sont détruits. Une doléance reçue avant le changement porte la
+2. **Valider un socle changé ne détruit ni les doléances ni la campagne des vacances à venir, ni
+   aucun plan de période** (décision du 2026-11-28). Une doléance reçue avant le changement porte la
    mention « réponse donnée avant la modification du planning de saison ». Remplace la règle
    actuelle, qui détruit campagne, doléances et demandes de mutualisation
    (`FutureHolidayCollectePurger.php`, en-tête). Raison : resolliciter des coachs qui ont déjà
@@ -673,8 +705,8 @@ socle.
    les mêmes écrans. Les écrans en double disparaissent ; le socle reçoit la case « participe ou
    non ».
 3. **Un état visible « des modifications attendent la validation »** : le gestionnaire voit que
-   son socle a été retravaillé et pas encore validé. À la validation, la liste de ce qui change et
-   de ce qui est détruit s'affiche (§14).
+   son socle a été retravaillé et pas encore validé. À la validation, la liste de ce qui change
+   s'affiche, sans rien détruire (§14).
 
 Rangement de code, sans décision : la page du planning (1 876 lignes, trois usages) se traite
 quand ce domaine est refondu.
@@ -906,9 +938,9 @@ contraintes et les trois journaux de rappel.
 | ADR | Sort |
 |---|---|
 | ADR-0001 (solve en une passe) | Maintenu |
-| ADR-0002 (pattern Plan) | **Remplacé** par un nouvel ADR : socle froid, état de travail et version en vigueur, composition portée par le plan, type de plan avec sa fiche de comportements, retravailler ne détruit rien, destruction à la validation d'un socle changé |
+| ADR-0002 (pattern Plan) | **Remplacé** par un nouvel ADR : socle froid, état de travail et version en vigueur, composition portée par le plan, type de plan avec sa fiche de comportements, retravailler ne détruit rien, valider un socle ne détruit aucun autre planning (ADR-0007, puis ADR-0008 : chaque planning vit dans sa bulle) |
 | ADR-0003 (placement des matchs) | Maintenu ; un ADR à part pour le modèle de la compétition |
-| ADR-0004 (un plan de période naît en copie du socle) | Maintenu : la copie se fait depuis le socle **en vigueur** |
+| ADR-0004 (un plan de période naît en copie du socle) | Maintenu : la copie se fait depuis le socle **en vigueur** ; son point « un socle changé détruit la copie » est remplacé par l'ADR-0008 |
 | ADR nouveaux | Personne et rôles ; froid et libre ; déclaration unique des familles ; clés étrangères ; frontière du sport |
 
 Règles écrites dans `CLAUDE.md` que les décisions du 2026-11-19 et du 2026-11-20 changent, à
@@ -917,7 +949,7 @@ reprendre quand chaque domaine est refondu :
 | Règle actuelle | Ce qui change | Section |
 |---|---|---|
 | Axe « périmètre engagé » : ni suppression ni changement de niveau | La suppression devient possible, par suppression forte ; le niveau reste figé | §14 |
-| Valider ou rouvrir le socle détruit les plans de période futurs | Seulement si une information froide a changé | §14 |
+| Valider ou rouvrir le socle détruit les plans de période futurs | Plus jamais : la structure informe les plannings (« à revoir »), elle ne les supprime pas (décision du 2026-11-28, ADR-0008) | §14 |
 | La même bascule emporte la collecte de doléances des vacances à venir | Les doléances et la campagne sont conservées | §16 |
 | Grille de gymnase possédée par la période, en copie | La grille appartient à tout plan, socle compris | §3 |
 | Contrat avec le moteur | Inchangé pendant la refonte ; « construire sans résoudre » après | §24 |

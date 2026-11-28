@@ -54,7 +54,7 @@ Ce que veut le fondateur : déclarer une **indisponibilité régulière** et avo
 - Les occupations de gymnase (PR 6) disent pourquoi une salle n'est pas libre, sans aucun effet sur le moteur (`VenueOccupancy.php`).
 - Le radar signale qu'un match à domicile chevauche une séance d'une autre équipe (`VENUE_TRAINING_OVERLAP`, `Conflicts/VenueConflicts.php`), mais la fenêtre de salle d'un match va du coup d'envoi à la fin du match, sans échauffement (`MatchFootprint.php`) : une séance qui finit pile avant le coup d'envoi n'est pas vue. Revenir sur ce choix est une décision de fondateur.
 
-**Ce qui coince.** Une variante sans date doit coexister avec le plan de saison (validation et réouverture du socle, ADR-0002 : valider ou rouvrir le socle détruit les plans de période futurs). Question à instruire au cadrage : une fermeture partielle dans la journée suffit-elle, ou faut-il une règle récurrente ? Construction envisagée : saison plus fermeture à l'heure, puis replacement.
+**Ce qui coince.** Une variante sans date doit coexister avec le plan de saison (validation et réouverture du socle, ADR-0002 : valider ou rouvrir le socle détruit les plans de période futurs ; règle remplacée par la décision du 2026-11-28, ADR-0008, en cours de réalisation). Question à instruire au cadrage : une fermeture partielle dans la journée suffit-elle, ou faut-il une règle récurrente ? Construction envisagée : saison plus fermeture à l'heure, puis replacement.
 
 **Taille.** M à L selon la voie : fermeture à l'heure seule (M) ; variante de semaine complète avec export des deux plannings (L).
 **Axes §7.1.** planning lifecycle (ADR-0002), constraint semantics. `smith` obligatoire au plan.
