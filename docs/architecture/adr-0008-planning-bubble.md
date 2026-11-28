@@ -43,7 +43,8 @@ gestionnaire avait déjà validé.
 Le code livré applique encore l'ancienne règle : la validation supprime les périodes futures quand le froid change, propage
 les lignes de règle aux périodes (`PlanComposition::propagateSocleChanges`), et une période lit en direct le contenu des
 règles du socle (`PeriodConstraintSelector`). Un chantier « défaire » les remplace par les décisions ci-dessus ; son plan
-s'écrit à part. Tant qu'il n'est pas livré, les docs de `specs/courantes/` décrivent le code tel qu'il est.
+est [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md)
+(quatre PR : 1, 2, 3a, 3b). Tant qu'il n'est pas livré, les docs de `specs/courantes/` décrivent le code tel qu'il est.
 
 ## Conséquences
 
