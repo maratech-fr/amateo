@@ -10,6 +10,7 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\PlaceTravelTime;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
@@ -276,6 +277,10 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
         $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
+        // Créé après la naissance des vacances, il y arrive décoché (ADR-0008) : le gestionnaire le coche.
+        self::getContainer()->get(PlanComposition::class)->ensureLines($venue->getSeasonId());
+        $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $this->planId, 'venueId' => $venue->getId()])?->setParticipating(true);
+        $this->em->flush();
 
         return $venue;
     }
@@ -296,6 +301,8 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
         $this->em->persist($team);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
+        // Créée après la naissance des vacances, elle y arrive décochée (ADR-0008) : le gestionnaire la coche.
+        self::getContainer()->get(PlanComposition::class)->lineOf($this->planId, $team->getId())->setParticipating(true);
         $this->em->flush();
 
         return $team;
