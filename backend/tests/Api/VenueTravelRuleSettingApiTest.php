@@ -195,6 +195,13 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
             200 === $this->client->getResponse()->getStatusCode() && \is_array($read) && 'HARD' === ($read['intensity'] ?? null) && 7 === ($read['toleranceMinutes'] ?? null) && 33 === ($read['defaultMinutes'] ?? null),
             'la règle de trajet d\'un autre club ne se lit jamais par son plan',
         );
+        // La RLS et le filtre tenant cachent déjà la ligne : le 404 est ce que la garde du fournisseur ajoute (sans
+        // elle, la lecture d'un plan invisible tomberait sur le « cas impossible » et répondrait 500).
+        self::assertResponseStatusCodeSame(404, 'le plan d\'un autre club ne se lit pas : 404');
+        $foreignRead = $this->errorBody();
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=deadbeef-0000-4000-8000-000000000001', [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(404, 'un plan inconnu ne se lit pas : 404');
+        self::assertSame($this->errorBody(), $foreignRead, 'même réponse en lecture pour le plan d\'un autre club et pour un plan inconnu');
 
         $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=nope', [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(400, 'un identifiant de plan mal formé en lecture rend 400, jamais un 500');

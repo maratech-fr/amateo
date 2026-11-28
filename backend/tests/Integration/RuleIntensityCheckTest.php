@@ -34,17 +34,18 @@ final class RuleIntensityCheckTest extends KernelTestCase
     #[TestWith(['team_link', 'training_intensity', 'HARD', 'OFF'])]
     #[TestWith(['team_link', 'training_intensity', 'HARD', 'MANDATORY'])]
     #[TestWith(['implicit_rule_setting', 'intensity', 'OFF', 'MANDATORY'])]
-    #[TestWith(['implicit_rule_setting', 'intensity', 'HARD', 'MANDATORY'])]
-    public function testTheDatabaseRefusesAWordOutsideTheVocabulary(string $table, string $column, string $allowed, string $forbidden): void
+    // La ligne de trajet (lot 9, PR 3) est fermée par le même CHECK que les règles de bien-être.
+    #[TestWith(['implicit_rule_setting', 'intensity', 'HARD', 'MANDATORY', 'travelTime'])]
+    public function testTheDatabaseRefusesAWordOutsideTheVocabulary(string $table, string $column, string $allowed, string $forbidden, string $ruleKey = 'maxConsecutiveDays'): void
     {
         $this->admin->beginTransaction();
         try {
             $this->admin->executeStatement('SET LOCAL session_replication_role = replica');
-            $this->insert($table, $column, $allowed);
+            $this->insert($table, $column, $allowed, $ruleKey);
 
             $refusal = null;
             try {
-                $this->insert($table, $column, $forbidden);
+                $this->insert($table, $column, $forbidden, $ruleKey);
             } catch (DriverException $exception) {
                 $refusal = $exception;
             }
@@ -69,13 +70,13 @@ final class RuleIntensityCheckTest extends KernelTestCase
     }
 
     /** Une ligne minimale de la table, l'intensité à `$word`, club, saison et plan neufs (aucune unicité croisée). */
-    private function insert(string $table, string $column, string $word): void
+    private function insert(string $table, string $column, string $word, string $ruleKey): void
     {
         $columns = match ($table) {
             '"constraint"' => ['name' => 'Règle', 'scope' => 'CLUB', 'family' => 'DAY', 'config' => '{"forbiddenDays":[6]}', 'sort_order' => 0],
             'match_constraint' => ['scope' => 'CLUB', 'days_of_week' => '[6]'],
             'team_link' => ['team_a_id' => $this->uuid(), 'team_b_id' => $this->uuid(), 'link_type' => 'NOT_SIMULTANEOUS'],
-            'implicit_rule_setting' => ['rule_key' => 'maxConsecutiveDays', 'schedule_plan_id' => $this->uuid()],
+            'implicit_rule_setting' => ['rule_key' => $ruleKey, 'schedule_plan_id' => $this->uuid()],
             default => self::fail('table inconnue : ' . $table),
         };
         $columns = ['id' => $this->uuid(), 'club_id' => $this->uuid(), 'season_id' => $this->uuid()] + $columns + [$column => $word];

@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Migration;
 
+use App\Plans\PlanStates;
+use App\Service\TenantConnectionContext;
 use App\Tests\FrozenSchemaDatabaseTrait;
 use DAMA\DoctrineTestBundle\PHPUnit\SkipDatabaseRollback;
 use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use PHPUnit\Framework\Attributes\Group;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
  * Promesse (lot 9, plan §6) : la copie du froid d'une version (`schedule_state.data`) suit les conversions du lot, si
@@ -167,6 +174,40 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         self::assertArrayNotHasKey('VenueTravelRuleSetting', $holidayCopy, 'la copie des vacances ne porte plus le réglage par saison');
         self::assertSame([$holidayLine => $hard], $this->travelRowsOf($holidayCopy), 'la copie des vacances porte la ligne de leur plan, à son identifiant, aux valeurs de la copie');
         self::assertSame(self::canonical($holidayWellbeing), array_diff_key($holidayCopy['ImplicitRuleSetting'] ?? [], [$holidayLine => true]), 'les règles de bien-être de la copie des vacances ne bougent pas');
+    }
+
+    /**
+     * Lot 9, PR 3 (plan §6, règle « une version sans différence avant la conversion n'en a pas après ») : la copie d'une
+     * version du planning de saison, égale à l'état de son plan juste avant la conversion du trajet (prise par la
+     * capture, la règle de trajet de la saison ajoutée comme le code d'avant la rangeait), n'annonce aucun changement
+     * une fois la conversion jouée : ni la règle de trajet, ni une famille dont la conversion aurait réordonné les clés.
+     */
+    public function testAVersionEqualToItsPlanBeforeTheConversionAnnouncesNothingAfter(): void
+    {
+        $admin = self::frozenCaseConnection();
+        $admin->executeStatement(
+            'INSERT INTO venue_travel_rule_setting (id, version, created_at, updated_at, club_id, season_id, intensity, tolerance_minutes, default_minutes) VALUES (?, 1, now(), now(), ?, ?, \'MANDATORY\', 10, 15)',
+            [self::TRAVEL_RULE, self::CLUB, self::SEASON],
+        );
+        $console = new Application(self::$kernel ?? throw new LogicException('noyau non démarré'));
+        $console->setAutoExit(false);
+        $output = new BufferedOutput;
+        self::assertSame(0, $console->run(new ArrayInput(['command' => 'doctrine:migrations:migrate', 'version' => 'DoctrineMigrations\Version20261207120000', '--no-interaction' => true]), $output), 'la chaîne se joue jusqu\'à la PR 2 : ' . $output->fetch());
+
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = \'SEASON\'', [self::SEASON]);
+        self::getContainer()->get(TenantConnectionContext::class)->setClubId(self::CLUB);
+        $states = self::getContainer()->get(PlanStates::class);
+        $before = $states->capture($seasonPlan)->toArray();
+        self::assertNotSame([], array_filter($before), 'témoin : la copie porte des lignes froides');
+        $before['VenueTravelRuleSetting'] = [self::TRAVEL_RULE => ['defaultMinutes' => 15, 'intensity' => 'HARD', 'toleranceMinutes' => 10]];
+        ksort($before);
+        $this->writeCopy($admin, self::VERSION, $before);
+
+        $this->migrateOrFail();
+
+        self::getContainer()->get(EntityManagerInterface::class)->clear();
+        $changes = $states->of(self::VERSION)->changesTo($states->capture($seasonPlan));
+        self::assertSame([], $changes->lines(), 'la version égale à son plan avant la conversion n\'annonce aucun changement après : ' . json_encode($changes->rows(), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
     }
 
     protected function setUp(): void
