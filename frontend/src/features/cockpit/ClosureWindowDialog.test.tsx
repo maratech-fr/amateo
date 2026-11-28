@@ -77,16 +77,6 @@ const PREVIEW = {
   ],
 };
 
-// Raccourcissement : au moins un plan DISPARAÎT (kind vanish) → « Confirmer » devient destructif.
-const PREVIEW_VANISH = {
-  token: "tok-vanish",
-  summary: "1 planning supprimé.",
-  effects: [
-    { kind: "convert", startDate: "2026-08-31", endDate: "2026-10-11", label: "Planning de la fermeture conservé du 31 août au 11 octobre." },
-    { kind: "vanish", startDate: "2026-11-02", endDate: "2026-12-18", label: "Le planning du 2 novembre au 18 décembre est supprimé." },
-  ],
-};
-
 function open(over: Partial<React.ComponentProps<typeof ClosureWindowDialog>> = {}) {
   const onClose = vi.fn();
   const onApplied = vi.fn();
@@ -280,15 +270,6 @@ describe("ClosureWindowDialog — « Confirmer » n'applique QUE l'aperçu vu", 
 
     const msg = await screen.findByText("La fenêtre sort de la saison.");
     expect(msg.closest("[aria-live]"), "le refus 422 s'annonce dans la région live").not.toBeNull();
-  });
-
-  // Raccourcir = au moins un plan DISPARAÎT (kind vanish) → « Confirmer » prend la variante destructive.
-  it("rend « Confirmer » destructif quand l'aperçu supprime un plan (raccourcissement)", async () => {
-    const user = userEvent.setup();
-    open();
-    await loadPreview(user, PREVIEW_VANISH, "2026-11-20");
-    const confirm = screen.getByRole("button", { name: "Confirmer" });
-    expect(confirm.className).toMatch(/destructive/);
   });
 
   /**

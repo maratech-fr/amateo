@@ -61,7 +61,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  *          summary            : string,   // phrase FR courte servie (« 4 plannings, 1 pause… »)
  *          effects            : list<{kind, startDate, endDate, label}>  // ORDRE CHRONOLOGIQUE
  *        }
- *      kinds : unchanged | convert | birth_copy | birth_empty | shift | vanish | holiday_pause |
+ *      kinds : unchanged | convert | birth_copy | birth_empty | shift | holiday_pause |
  *              holiday_takes_over  (NEO peut renommer : le test nomme ceux qu'il assère).
  *
  *  POST /api/schedule_plans/{id}/window            body {startDate, endDate, previewToken}  (APPLY)
@@ -338,7 +338,10 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertStringNotContainsString('votre planning de reprise reste tel quel', $pause['label'], 'sans reprise, jamais « votre planning de reprise reste tel quel »');
     }
 
-    /** ② Raccourcir : même geste, le passé ne bouge pas, verdicts annoncés == appliqués. */
+    /**
+     * ② Raccourcir une fermeture d'un bloc : l'aperçu annonce un glissement et rien d'autre (aucune disparition, ADR-0008 :
+     * le plan est conservé avec sa version), le passé ne bouge pas, verdicts annoncés == appliqués.
+     */
     public function testShrinkingKeepsThePastAndAppliesTheAnnouncedVerdicts(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
@@ -351,7 +354,8 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Rétrécir la fin de sun(+3) à sun(+1).
         $preview = $this->preview($user, $planId, $this->mon(-2), $this->sun(1));
         $kinds = array_keys($this->effectsByKind($preview['effects']));
-        self::assertTrue(\in_array('shift', $kinds, true) || \in_array('vanish', $kinds, true), 'raccourcir annonce un glissement/une disparition');
+        self::assertSame(['shift'], $kinds, 'raccourcir d\'un bloc annonce un glissement, jamais une disparition');
+        self::assertCount(1, $preview['effects'], 'un seul effet : le plan glisse, rien n\'est supprimé');
 
         $this->applyWindow($user, $planId, $this->mon(-2), $this->sun(1), $preview['token']);
 
@@ -360,6 +364,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Le passé est intact : la version du socle-de-période survit, la fenêtre du plan rétrécit,
         // son début reste figé.
         self::assertTrue($this->scheduleExists($club, $versionId), 'la version (passé) survit au raccourcissement');
+        self::assertTrue($this->planExists($club, $planId), 'le plan de la fermeture survit au raccourcissement');
         [$start, $end] = $this->planWindow($club, $planId);
         self::assertSame($this->mon(-2), $start, 'le début figé ne bouge pas');
         self::assertSame($this->sun(1), $end, 'la fin appliquée == la fin annoncée');
