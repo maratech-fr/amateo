@@ -36,6 +36,7 @@ use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\Security\PeriodCopyBirthTest;
+use App\Tests\StoresTravelRuleTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -71,6 +72,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use StoresTravelRuleTrait;
     use TenantGucTrait;
 
     /**
@@ -171,11 +173,15 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $sourcePlanId = $this->planIdOf($club, $sourceEntry);
         $this->seedPointedVersionWithLockedSlots($club, $season, $sourcePlanId, $venue->getId());
         $this->seedAnchoredFamilies($club, $season, $sourcePlanId, $venue->getId());
+        // Lot 9, PR 3 (ligne 19 du plan) : la règle de trajet réglée pour la source, rangée sur son plan.
+        $this->storeTravelRule($this->em->getConnection(), $club->getId(), $season->getId(), $sourcePlanId, 'HARD', 10, 15);
         $targetEntry = $this->adaptedPeriod($user, 'Barros (réglages, après)', '2026-03-30', '2026-04-05');
         $targetPlanId = $this->planIdOf($club, $targetEntry);
 
         self::getContainer()->get(PeriodPlanSiblingCopier::class)->copyInto($sourcePlanId, $targetEntry);
 
+        $this->scopeGucToClub($club->getId());
+        self::assertSame(['intensity' => 'HARD', 'toleranceMinutes' => 10, 'defaultMinutes' => 15], $this->storedTravelRule($this->em->getConnection(), $targetPlanId), 'le plan sœur reprend la règle de trajet de la source');
         $source = $this->settingsOf($club, $sourcePlanId);
         foreach ($source as $table => $rows) {
             self::assertNotSame([], $rows, \sprintf('témoin : le plan source porte des lignes de %s (sinon l\'égalité serait creuse)', $table));

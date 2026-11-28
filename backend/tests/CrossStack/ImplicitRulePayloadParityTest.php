@@ -152,8 +152,11 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
         $planId = $this->planIdOf($entry);
 
         // On simule un plan d'AVANT la fonctionnalité : ses 4 lignes copiées sont supprimées.
+        // Sa règle de trajet, posée à sa naissance, reste la sienne (lot 9).
         foreach ($this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]) as $copied) {
-            $this->em->remove($copied);
+            if (!$copied->isTravelRule()) {
+                $this->em->remove($copied);
+            }
         }
         $this->em->flush();
         $this->em->clear();

@@ -12,10 +12,19 @@ use Symfony\Component\Validator\Constraints as Assert;
  * Corps d'un upsert du levier de trajet (PUT). Trois réglages : l'intensité — OFF (Inactive),
  * PREFERRED (préférence souple) ou HARD (obligatoire) — validée sur
  * {@see RuleIntensity::values()} (aucune liste en dur, `EnumChoicesAreDerivedTest`) ; le
- * battement toléré (0-60 min) et le temps par défaut d'un couple sans temps (1-120 min).
+ * battement toléré (0-60 min) et le temps par défaut d'un couple sans temps (1-120 min). La règle visée est celle du
+ * plan nommé (`schedulePlanId`), sinon celle du planning de saison.
  */
 class VenueTravelRuleSettingInput
 {
+    /**
+     * Le plan dont on règle la règle de trajet : NULL = le planning de saison, un UUID = un plan de période. Un plan
+     * inconnu ou d'un autre club est refusé en 422, même réponse.
+     */
+    #[Assert\Uuid]
+    #[Groups(['write'])]
+    public ?string $schedulePlanId = null;
+
     #[Assert\NotBlank]
     #[Assert\Choice(callback: [RuleIntensity::class, 'values'])]
     #[Groups(['write'])]

@@ -71,12 +71,23 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
       | des vacances déjà créées | pour une équipe de la période | je laisse les règles de la période à leur défaut | ignore   |
       | des vacances déjà créées | pour tout le club             | je laisse les règles de la période à leur défaut | ignore   |
 
-  Scénario: Le trajet entre gymnases réglé depuis des vacances règle toute la saison
-    Aujourd'hui la règle de trajet est un réglage de la saison : l'encart des vacances règle celui du planning de saison.
+  Plan du scénario: Chaque plan a sa règle de trajet entre gymnases ; des vacances naissent avec celle du planning de saison en vigueur
+    La règle de trajet se règle plan par plan : la régler dans des vacances ne touche pas le planning de saison, la
+    régler dans le planning de saison ne touche pas des vacances déjà créées. Des vacances créées ensuite reçoivent la
+    règle du planning de saison en vigueur, comme ses règles de bien-être : une modification qui attend la validation
+    ne les suit pas.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
-    Et des vacances de Noël déjà créées et un temps de trajet saisi
-    Quand je règle le trajet entre gymnases sur « Obligatoire » depuis les vacances de Noël
-    Alors le trajet est « Obligatoire » pour le planning de saison
+    Et un temps de trajet saisi entre deux gymnases du club
+    Quand <premier geste>
+    Et <second geste>
+    Alors le trajet est « <noël> » pour les vacances de Noël
+    Et il est « <saison> » pour le planning de saison
+
+    Exemples:
+      | premier geste                                                                       | second geste                                                                        | noël        | saison      |
+      | je crée les vacances de Noël                                                        | je règle le trajet entre gymnases sur « Obligatoire » depuis les vacances de Noël   | Obligatoire | Souhaitée   |
+      | je crée les vacances de Noël                                                        | je règle le trajet entre gymnases sur « Obligatoire » depuis le planning de saison  | Souhaitée   | Obligatoire |
+      | je règle le trajet entre gymnases sur « Obligatoire » depuis le planning de saison  | je crée les vacances de Noël                                                        | Souhaitée   | Obligatoire |
 
   Plan du scénario: J'écarte une équipe des vacances, je lui donne une séance, puis je lui rends ses réglages de saison
     Chaque génération des vacances suit le réglage du moment : écartée, l'équipe n'y joue pas, sauf la séance qu'elle

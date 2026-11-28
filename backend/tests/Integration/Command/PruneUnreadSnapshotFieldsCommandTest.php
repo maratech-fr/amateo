@@ -8,13 +8,13 @@ use App\Command\PruneUnreadSnapshotFieldsCommand;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Constraint;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Place;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
@@ -191,8 +191,8 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
     {
         $f = $this->seedClub();
         $this->scopeGucToClub($f['clubId']);
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])
-            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(35));
+        $this->em->persist((new ImplicitRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])->setSchedulePlanId($f['planId'])
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(35, 20)));
         $this->em->flush();
         $f['scheduleId'] = $this->version($f, $this->freshPayload($f), hash('sha256', 'empreinte de la recette d\'avant le lot 5'));
         $this->storeACopyOf($f);

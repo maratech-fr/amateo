@@ -7,12 +7,14 @@ namespace App\Entity;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\RuleIntensity;
 use App\Repository\ImplicitRuleSettingRepository;
+use App\Service\ScheduleConstraintBuilder;
 use App\Structure\Family;
 use App\Structure\Level;
 use App\Structure\OnDelete;
 use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
+use LogicException;
 
 /**
  * Le réglage d'UNE règle implicite « bien-être », par PORTÉE.
@@ -27,6 +29,12 @@ use Doctrine\ORM\Mapping as ORM;
  * reste distinguable d'un plan legacy sans copie. Le payload est RÉSOLU à la lecture
  * (`ImplicitRuleResolver` : `resolve` pour la saison, `resolveForPlan` pour un plan). Unicité
  * (club, saison, plan, règle).
+ *
+ * La règle de trajet entre gymnases y est rangée aussi (lot 9) : la ligne {@see self::TRAVEL_KEY} d'un plan, hors de
+ * {@see ImplicitRuleKey} (les parcours des règles de bien-être ne la voient jamais), cran dans `intensity`, battement
+ * et temps par défaut dans `params` (`{toleranceMinutes, defaultMinutes}`, clé absente = 20). Chaque plan a la sienne :
+ * un plan de période en porte toujours une (posée à sa naissance), le plan de saison seulement quand le gestionnaire
+ * l'a réglée (absence = défauts, pour lui seul).
  */
 #[Family(Level::PLAN, copiedAtPlanBirth: true, cold: Family::ALL, copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: ImplicitRuleSettingRepository::class)]
@@ -37,6 +45,12 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\HasLifecycleCallbacks]
 class ImplicitRuleSetting implements TenantOwnedInterface
 {
+    /** La clé de rangement de la règle de trajet entre gymnases : PAS un cas de {@see ImplicitRuleKey}. */
+    public const string TRAVEL_KEY = 'travelTime';
+
+    /** Battement et temps par défaut d'une règle de trajet qui ne les porte pas. */
+    public const int TRAVEL_DEFAULT_MINUTES = 20;
+
     #[ORM\Id]
     #[ORM\Column(type: 'guid')]
     private string $id;
@@ -66,8 +80,13 @@ class ImplicitRuleSetting implements TenantOwnedInterface
     #[RefersTo(SchedulePlan::class, OnDelete::DELETE)]
     private string $schedulePlanId;
 
-    #[ORM\Column(length: 40, enumType: ImplicitRuleKey::class)]
-    private ImplicitRuleKey $ruleKey;
+    /**
+     * La clé de rangement : une règle de bien-être (un cas de {@see ImplicitRuleKey}), ou la règle de trajet
+     * ({@see self::TRAVEL_KEY}, hors de l'énumération). Texte en base comme dans l'objet : l'ORM hydrate la ligne de
+     * trajet sans lever ; {@see self::getRuleKey} ne rend qu'une règle de bien-être.
+     */
+    #[ORM\Column(length: 40)]
+    private string $ruleKey;
 
     #[ORM\Column(length: 20, enumType: RuleIntensity::class)]
     private RuleIntensity $intensity = RuleIntensity::HARD;
@@ -88,6 +107,35 @@ class ImplicitRuleSetting implements TenantOwnedInterface
         $now = new DateTimeImmutable;
         $this->createdAt = $now;
         $this->updatedAt = $now;
+    }
+
+    /**
+     * La règle de trajet d'un cran et de ses `params` rangés (clé absente = 20).
+     *
+     * @param array<mixed>|null $params
+     *
+     * @return array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
+     */
+    public static function travelRuleFrom(string $intensity, ?array $params): array
+    {
+        $default = $params['defaultMinutes'] ?? null;
+        $tolerance = $params['toleranceMinutes'] ?? null;
+
+        return [
+            'defaultMinutes' => \is_int($default) ? $default : self::TRAVEL_DEFAULT_MINUTES,
+            'intensity' => $intensity,
+            'toleranceMinutes' => \is_int($tolerance) ? $tolerance : self::TRAVEL_DEFAULT_MINUTES,
+        ];
+    }
+
+    /**
+     * Les `params` d'une règle de trajet : battement et temps par défaut, toujours écrits.
+     *
+     * @return array{toleranceMinutes: int, defaultMinutes: int}
+     */
+    public static function travelParams(int $toleranceMinutes, int $defaultMinutes): array
+    {
+        return ['toleranceMinutes' => $toleranceMinutes, 'defaultMinutes' => $defaultMinutes];
     }
 
     public function getId(): string
@@ -173,16 +221,56 @@ class ImplicitRuleSetting implements TenantOwnedInterface
         return $this;
     }
 
+    /** La règle de bien-être de la ligne ; lève sur la ligne de trajet, qui n'en est pas une. */
     public function getRuleKey(): ImplicitRuleKey
     {
-        return $this->ruleKey;
+        return ImplicitRuleKey::tryFrom($this->ruleKey)
+            ?? throw new LogicException(\sprintf('La ligne %s range la clé « %s », qui n\'est pas une règle de bien-être.', $this->id, $this->ruleKey));
     }
 
     public function setRuleKey(ImplicitRuleKey $ruleKey): self
     {
+        $this->ruleKey = $ruleKey->value;
+
+        return $this;
+    }
+
+    /** La clé de rangement telle qu'en base : une règle de bien-être ou {@see self::TRAVEL_KEY}. */
+    public function ruleKeyValue(): string
+    {
+        return $this->ruleKey;
+    }
+
+    /** Range la clé d'une autre ligne (une copie) ; lève sur une clé qui n'est ni de bien-être ni de trajet. */
+    public function setRuleKeyValue(string $ruleKey): self
+    {
+        if (self::TRAVEL_KEY !== $ruleKey && null === ImplicitRuleKey::tryFrom($ruleKey)) {
+            throw new LogicException(\sprintf('« %s » n\'est pas une clé de réglage de règle.', $ruleKey));
+        }
         $this->ruleKey = $ruleKey;
 
         return $this;
+    }
+
+    /** La ligne est-elle la règle de trajet du plan ? */
+    public function isTravelRule(): bool
+    {
+        return self::TRAVEL_KEY === $this->ruleKey;
+    }
+
+    /**
+     * La règle de trajet rangée sur la ligne, dans la forme de {@see ScheduleConstraintBuilder::fingerprint}
+     * (clé absente = 20) ; lève sur une ligne de bien-être.
+     *
+     * @return array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
+     */
+    public function travelRuleValues(): array
+    {
+        if (!$this->isTravelRule()) {
+            throw new LogicException(\sprintf('La ligne %s n\'est pas la règle de trajet.', $this->id));
+        }
+
+        return self::travelRuleFrom($this->intensity->value, $this->params);
     }
 
     public function getIntensity(): RuleIntensity

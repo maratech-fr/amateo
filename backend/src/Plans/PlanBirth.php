@@ -16,6 +16,7 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
+use App\Service\ScheduleConstraintBuilder;
 use App\Structure\FamilyCatalog;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Types\Types;
@@ -92,8 +93,12 @@ final readonly class PlanBirth
                 case ImplicitRuleSetting::class:
                     if (null === $venueId) {
                         // Copie TOTALE des règles de bien-être du plan de saison (valeur, sinon défaut ; opt-in à OFF) :
-                        // un plan « tout au défaut » garde ses lignes, donc reste distinguable d'un plan sans copie.
-                        $this->copyWellbeingRules($target, $this->inForce->rows($target['seasonId'], ImplicitRuleSetting::class));
+                        // un plan « tout au défaut » garde ses lignes, donc reste distinguable d'un plan sans copie. La
+                        // règle de trajet du plan de saison en vigueur (ses défauts s'il n'en règle aucune) devient la
+                        // sienne : il ne la relira jamais dans la saison.
+                        $seasonRules = $this->inForce->rows($target['seasonId'], ImplicitRuleSetting::class);
+                        $this->copyWellbeingRules($target, $seasonRules);
+                        $this->copyTravelRule($target, $seasonRules);
                     }
                     break;
                 default:
@@ -173,7 +178,7 @@ final readonly class PlanBirth
                     foreach ($this->entityManager->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $sourcePlanId]) as $row) {
                         $this->entityManager->persist(
                             (new ImplicitRuleSetting)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($targetPlanId)
-                                ->setRuleKey($row->getRuleKey())->setIntensity($row->getIntensity())->setParams($row->getParams()),
+                                ->setRuleKeyValue($row->ruleKeyValue())->setIntensity($row->getIntensity())->setParams($row->getParams()),
                         );
                     }
                     break;
@@ -237,7 +242,9 @@ final readonly class PlanBirth
     {
         $byKey = [];
         foreach ($seasonRules as $rule) {
-            $byKey[$rule->getRuleKey()->value] = $rule;
+            if (!$rule->isTravelRule()) {
+                $byKey[$rule->getRuleKey()->value] = $rule;
+            }
         }
         $connection = $this->entityManager->getConnection();
         foreach (ImplicitRuleKey::cases() as $key) {
@@ -257,6 +264,37 @@ final readonly class PlanBirth
                 ['params' => Types::JSON],
             );
         }
+    }
+
+    /**
+     * La règle de trajet du plan de saison (sa ligne, sinon les défauts : souhaitée, 20 et 20 minutes), copiée en
+     * entier sur le plan né. Une ligne que le plan porte déjà n'est pas réécrite.
+     *
+     * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
+     * @param list<ImplicitRuleSetting>                                                   $seasonRules
+     */
+    private function copyTravelRule(array $target, array $seasonRules): void
+    {
+        $rule = ScheduleConstraintBuilder::TRAVEL_DEFAULTS;
+        foreach ($seasonRules as $row) {
+            if ($row->isTravelRule()) {
+                $rule = $row->travelRuleValues();
+            }
+        }
+        $this->entityManager->getConnection()->executeStatement(
+            'INSERT INTO implicit_rule_setting (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, rule_key, intensity, params) '
+            . 'VALUES (gen_random_uuid(), 1, now(), now(), :clubId, :seasonId, :planId, :ruleKey, :intensity, :params) '
+            . 'ON CONFLICT (club_id, season_id, schedule_plan_id, rule_key) DO NOTHING',
+            [
+                'clubId' => $target['clubId'],
+                'seasonId' => $target['seasonId'],
+                'planId' => $target['id'],
+                'ruleKey' => ImplicitRuleSetting::TRAVEL_KEY,
+                'intensity' => $rule['intensity'],
+                'params' => ImplicitRuleSetting::travelParams($rule['toleranceMinutes'], $rule['defaultMinutes']),
+            ],
+            ['params' => Types::JSON],
+        );
     }
 
     /**

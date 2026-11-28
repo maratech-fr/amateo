@@ -30,6 +30,7 @@ export const IMPLICIT_RULES_TEXTS = {
   travelLevel: "Niveau",
   travelLevelGroup: "Niveau de la règle de trajet entre gymnases",
   travelCranOf: (cran: string) => `${cran} — trajet entre gymnases`,
+  travelSeasonReference: (cran: string, toleranceMinutes: number, defaultMinutes: number) => `Saison : ${cran}, battement ${toleranceMinutes} min, temps par défaut ${defaultMinutes} min`,
   travelToleranceLabel: "Battement toléré (min)",
   travelToleranceAria: "Battement toléré, en minutes",
   travelDefaultLabel: "Temps par défaut (min)",

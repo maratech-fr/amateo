@@ -1465,6 +1465,11 @@ jobs:
           # NR d'axe TENANT ISOLATION + test d'abus (lot conception 5, PR 3) — une copie d'état qui cite l'équipe, la
           # règle ou la ligne d'un autre club n'écrit rien chez lui et ne fait naître aucune ligne qui le désigne.
           FILES="$FILES tests/Security/PlanStateTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + tests d'abus (lot conception 9, PR 3) — la règle de trajet se règle plan par plan :
+          # le plan d'un autre club est refusé exactement comme un plan inconnu et sa règle ne bouge ni ne se lit, un
+          # Membre ne la règle pas, le plan d'une saison archivée non plus. Sans ce gate, un `schedulePlanId` d'un autre
+          # club écrirait chez lui en passant le Lot Gate.
+          FILES="$FILES tests/Api/VenueTravelRuleSettingApiTest.php"
           # NR d'axe GENERATION PIPELINE (lot conception 4, PR 1) — le décor des quinze demandes de
           # référence, écrit en SQL dans le schéma figé d'avant le lot 4, donne les mêmes demandes une
           # fois toutes les migrations jouées, sur une base dédiée par référence ; la chaîne joue

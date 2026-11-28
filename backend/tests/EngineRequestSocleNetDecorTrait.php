@@ -7,12 +7,12 @@ namespace App\Tests;
 use App\Entity\Coach;
 use App\Entity\Competition;
 use App\Entity\Fixture;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Schedule;
 use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\Gender;
@@ -80,7 +80,9 @@ trait EngineRequestSocleNetDecorTrait
         $em = $this->erEm();
         $this->seedEngineRequestCompleteSocle();
         $this->seedEngineRequestTravelOfCurrentSeason();
-        $em->persist((new VenueTravelRuleSetting)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setIntensity(RuleIntensity::HARD));
+        // Lot 9, PR 3 : la règle de trajet est la ligne `travelTime` du plan de saison.
+        $em->persist((new ImplicitRuleSetting)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(20, 20)));
         $u13 = $em->find(Team::class, self::ER_TEAM_U13);
         $u15 = $em->find(Team::class, self::ER_TEAM_U15);
         $sm1 = $em->find(Team::class, self::ER_TEAM_SM1);
@@ -195,12 +197,13 @@ trait EngineRequestSocleNetDecorTrait
             'reservation' => 2,
             'shared_training_block' => 1,
             'venue_occupancy' => 1,
-            'implicit_rule_setting' => 1,
+            // Une règle de bien-être et, depuis le lot 9, la règle de trajet du plan de saison.
+            'implicit_rule_setting' => 2,
         ] as $table => $expected) {
             Assert::assertSame($expected, (int) $connection->fetchOne(\sprintf('SELECT COUNT(*) FROM %s WHERE schedule_plan_id = :p', $table), ['p' => $plan]), \sprintf('témoin 20 : %s du socle', $table));
         }
         foreach ([
-            'SELECT COUNT(*) FROM venue_travel_rule_setting WHERE season_id = :s' => 1,
+            'SELECT COUNT(*) FROM implicit_rule_setting WHERE season_id = :s AND rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
             'SELECT COUNT(*) FROM team_link WHERE season_id = :s' => 1,
             'SELECT COUNT(*) FROM coach_player_membership WHERE season_id = :s' => 1,
             'SELECT COUNT(*) FROM team WHERE season_id = :s AND forced_venue_id IS NOT NULL' => 1,
@@ -239,6 +242,16 @@ trait EngineRequestSocleNetDecorTrait
                 $pending[(string) $table] = array_map(strval(...), $rows);
             }
         }
+        // Lot 9, PR 3 : la règle de trajet est rangée parmi les réglages de règles ; elle garde le rang de numérotation
+        // de son ancienne table (`venue_travel_rule_setting`), sinon tous les identifiants fixés après elle se décalent.
+        foreach ($pending['implicit_rule_setting'] ?? [] as $id => $content) {
+            if (str_contains($content, '"rule_key": "travelTime"')) {
+                $pending['venue_travel_rule_setting'][$id] = $content;
+                unset($pending['implicit_rule_setting'][$id]);
+            }
+        }
+        $pending = array_filter($pending, static fn (array $rows): bool => [] !== $rows);
+        ksort($pending, \SORT_STRING);
         $born = [$nextSeasonId => true];
         foreach ($pending as $rows) {
             foreach (array_keys($rows) as $id) {

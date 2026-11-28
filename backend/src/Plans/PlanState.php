@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Plans;
 
+use App\Entity\ImplicitRuleSetting;
 use App\Structure\Family;
 
 /**
@@ -19,8 +20,33 @@ final readonly class PlanState
      */
     private const array COUNTED_BY = ['TeamCoach' => 'teamId'];
 
+    /** La famille qui range la règle de trajet ; sa ligne `travelTime` s'annonce sous {@see PlanChanges::TRAVEL_RULE}. */
+    private const string TRAVEL_FAMILY = 'ImplicitRuleSetting';
+
     /** @param array<string, array<string, array<string, mixed>>> $families */
     public function __construct(private array $families) {}
+
+    /**
+     * La ligne aux clés triées, à toute profondeur : l'ordre des clés n'est pas une différence (une copie réécrite en
+     * `jsonb` les réordonne). L'ordre d'une liste, lui, en est une : il est gardé.
+     *
+     * @param array<mixed> $value
+     *
+     * @return array<mixed>
+     */
+    private static function sortedKeys(array $value): array
+    {
+        if (!array_is_list($value)) {
+            ksort($value, \SORT_STRING);
+        }
+        foreach ($value as $key => $item) {
+            if (\is_array($item)) {
+                $value[$key] = self::sortedKeys($item);
+            }
+        }
+
+        return $value;
+    }
 
     /** @return array<string, array<string, array<string, mixed>>> */
     public function toArray(): array
@@ -46,15 +72,21 @@ final readonly class PlanState
             $their = $theirs[$family] ?? [];
             $counted = [];
             foreach (array_unique([...array_keys($mine), ...array_keys($their)]) as $rowId) {
-                if (!isset($mine[$rowId], $their[$rowId]) || $mine[$rowId] !== $their[$rowId]) {
+                if (!isset($mine[$rowId], $their[$rowId]) || self::sortedKeys($mine[$rowId]) !== self::sortedKeys($their[$rowId])) {
                     $rows[$family][(string) $rowId] = [$mine[$rowId] ?? null, $their[$rowId] ?? null];
                     $by = self::COUNTED_BY[$family] ?? null;
                     $target = null === $by ? null : ($mine[$rowId][$by] ?? $their[$rowId][$by] ?? null);
-                    $counted[\is_string($target) ? $target : (string) $rowId] = true;
+                    // La règle de trajet, rangée parmi les réglages de règles (lot 9), s'annonce à part.
+                    $line = self::TRAVEL_FAMILY === $family && ImplicitRuleSetting::TRAVEL_KEY === ($mine[$rowId]['ruleKey'] ?? $their[$rowId]['ruleKey'] ?? null)
+                        ? PlanChanges::TRAVEL_RULE
+                        : $family;
+                    $counted[$line][\is_string($target) ? $target : (string) $rowId] = true;
                 }
             }
-            if ([] !== $counted) {
-                $lines[] = ['family' => $family, 'count' => \count($counted), 'destroys' => true];
+            foreach ([$family, PlanChanges::TRAVEL_RULE] as $line) {
+                if (isset($counted[$line])) {
+                    $lines[] = ['family' => $line, 'count' => \count($counted[$line]), 'destroys' => true];
+                }
             }
         }
 
