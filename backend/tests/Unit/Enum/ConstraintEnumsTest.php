@@ -29,7 +29,8 @@ final class ConstraintEnumsTest extends TestCase
         self::assertSame('COACH_AVAILABILITY', ConstraintFamily::COACH_AVAILABILITY->value);
     }
 
-    public function testConstraintRuleTypeValues(): void
+    /** Une contrainte, une règle de match, une passerelle ne prennent que `HARD` ou `PREFERRED` : jamais « éteint ». */
+    public function testAnActiveRuleTakesHardOrPreferredOnly(): void
     {
         self::assertSame('HARD', RuleIntensity::HARD->value);
         self::assertSame('PREFERRED', RuleIntensity::PREFERRED->value);
