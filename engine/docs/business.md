@@ -63,8 +63,8 @@ Une regle metier qui faconne l'emploi du temps. Chaque contrainte a :
 - **Type de regle (`ruleType`)** — liste **fermee** a deux valeurs (`BONUS` absent du produit :
   zero semantique propre, jamais de ligne en base ; `LOCK` retire a son tour — ALIGN-18,
   2026-10-03, decision fondateur « on ne verrouille que les creneaux » : un `LOCK` n'avait aucune
-  semantique propre, le moteur le traitait de bout en bout comme `HARD`. `App\Enum\ConstraintRuleType`
-  ne porte plus ni l'un ni l'autre) :
+  semantique propre, le moteur le traitait de bout en bout comme `HARD`. `App\Enum\RuleIntensity`
+  n'accepte pour une contrainte plus ni l'un ni l'autre) :
   - `HARD` : doit absolument etre respectee. Si ce n'est pas possible, le solveur declare l'instance infaisable
   - `PREFERRED` : souhaitable, mais pas obligatoire. Penalisee si non respectee
   - un `LOCK` legacy residuel recu par le moteur produit un `parse_warning` et n'est jamais applique

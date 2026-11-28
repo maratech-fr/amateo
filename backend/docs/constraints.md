@@ -86,7 +86,7 @@ Clés : `unavailableDays`/`availableDays` (whitelist), et `fromTime`/`untilTime`
 
 ### 2.3 Rule Type — Quelle sévérité ?
 
-Le champ `ruleType` (enum `ConstraintRuleType`) définit comment le solveur traite la contrainte.
+Le champ `ruleType` (enum `App\Enum\RuleIntensity`, restreint à HARD/PREFERRED par `withoutOff()`) définit comment le solveur traite la contrainte.
 
 | Valeur | Comportement | Analogie |
 |--------|--------------|----------|

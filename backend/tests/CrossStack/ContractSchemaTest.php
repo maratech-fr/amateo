@@ -17,8 +17,8 @@ use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamCoachRole;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
@@ -388,7 +388,7 @@ final class ContractSchemaTest extends TestCase
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['type' => 'preferred']);
 
         return new ScheduleConstraintBuilder(new NullLogger)->buildPayload(

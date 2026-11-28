@@ -6,8 +6,8 @@ namespace App\Tests\Unit\Service;
 
 use App\Entity\Constraint;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Service\VenueClosureDays;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
@@ -285,7 +285,7 @@ final class VenueClosureDaysTest extends TestCase
         $c->setFamily(ConstraintFamily::FACILITY);
         $c->setScope(ConstraintScope::FACILITY);
         $c->setScopeTargetId(self::VENUE);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setName($name);
         $config = ['type' => 'venue_closed'];
         if (null !== $start) {

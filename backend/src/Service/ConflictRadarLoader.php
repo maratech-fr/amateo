@@ -16,8 +16,8 @@ use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\TeamMatchHabit;
 use App\Entity\VenueMatchWindow;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Matches\CompetitionRegistry;
 use App\Plans\InForce;
 use App\Repository\ClubRepository;
@@ -143,7 +143,7 @@ final class ConflictRadarLoader
         foreach ($teamVenueBanRows as $ban) {
             $teamId = $ban->getScopeTargetId();
             $venueId = $ban->getVenueId();
-            if (ConstraintRuleType::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
+            if (RuleIntensity::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
                 continue;
             }
             $forbiddenVenuesByTeam[$teamId][$venueId] = true;

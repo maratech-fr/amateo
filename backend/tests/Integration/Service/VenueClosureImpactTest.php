@@ -11,10 +11,10 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
+use App\Enum\RuleIntensity;
 use App\Plans\PlanComposition;
 use App\Service\ClosurePinRemover;
 use App\Service\SchedulePlanProvisioner;
@@ -201,7 +201,7 @@ final class VenueClosureImpactTest extends WebTestCase
         $this->em->persist($entry);
         $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setName('Mistral indisponible')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId((string) $d['mistral'])
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)->setCalendarEntryId($entry->getId());
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $d['closedTuesday'], 'endDate' => $d['closedTuesday']]);
         $constraint->setCreatedAt(new DateTimeImmutable('-1 hour'));
         $this->em->persist($constraint);

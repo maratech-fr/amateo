@@ -16,9 +16,9 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Service\ClubGenerationLock;
 use App\Tests\ClosurePinDecorTrait;
@@ -344,7 +344,7 @@ final class ClosureRemovesPinsAtomicallyTest extends WebTestCase
         $this->em->persist($entry);
         $constraint = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Mistral en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId((string) $d['mistral'])
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $this->decorMonday(12), 'endDate' => $this->decorDay(12, 7)]);
         $this->em->persist($constraint);

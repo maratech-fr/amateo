@@ -27,17 +27,14 @@ use App\Entity\VenueTrainingSlot;
 use App\Entity\VenueTravelRuleSetting;
 use App\Enum\CoachGender;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\MatchWeek;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
-use App\Enum\TeamLinkIntensity;
 use App\Enum\TeamLinkType;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
@@ -133,7 +130,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $newClubRule = $this->em->getRepository(MatchConstraint::class)->findOneBy(['seasonId' => $target->getId(), 'scope' => ConstraintScope::CLUB]);
         self::assertNotNull($newClubRule);
         self::assertSame(ConstraintScope::CLUB, $newClubRule->getScope());
-        self::assertSame(ConstraintRuleType::HARD, $newClubRule->getRuleType());
+        self::assertSame(RuleIntensity::HARD, $newClubRule->getRuleType());
         self::assertSame([6], $newClubRule->getDaysOfWeek());
         self::assertNull($newClubRule->getKickoffMin());
         self::assertSame('21:00', $newClubRule->getKickoffMax()?->format('H:i'));
@@ -141,7 +138,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         // l'équipe pointe l'équipe COPIÉE, le gymnase le gymnase COPIÉ (jamais un id de N).
         $newVenueBan = $this->em->getRepository(MatchConstraint::class)->findOneBy(['seasonId' => $target->getId(), 'scope' => ConstraintScope::TEAM]);
         self::assertNotNull($newVenueBan);
-        self::assertSame(ConstraintRuleType::HARD, $newVenueBan->getRuleType());
+        self::assertSame(RuleIntensity::HARD, $newVenueBan->getRuleType());
         self::assertSame([], $newVenueBan->getDaysOfWeek());
         self::assertContains($newVenueBan->getScopeTargetId(), $newTeamIds, 'l\'équipe visée est l\'équipe COPIÉE');
         self::assertSame($newVenues[0]->getId(), $newVenueBan->getVenueId(), 'le gymnase interdit est le gymnase COPIÉ (Gym A)');
@@ -149,7 +146,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         // le coach pointe le coach COPIÉ (jamais un id de N), jours + fourchette conservés, SOFT.
         $newCoachUnavailability = $this->em->getRepository(MatchConstraint::class)->findOneBy(['seasonId' => $target->getId(), 'scope' => ConstraintScope::COACH]);
         self::assertNotNull($newCoachUnavailability);
-        self::assertSame(ConstraintRuleType::PREFERRED, $newCoachUnavailability->getRuleType());
+        self::assertSame(RuleIntensity::PREFERRED, $newCoachUnavailability->getRuleType());
         self::assertSame([6], $newCoachUnavailability->getDaysOfWeek());
         self::assertSame('14:00', $newCoachUnavailability->getKickoffMin()?->format('H:i'));
         self::assertSame('16:00', $newCoachUnavailability->getKickoffMax()?->format('H:i'));
@@ -161,7 +158,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         self::assertContains($newTeamLink->getTeamBId(), $newTeamIds);
         self::assertLessThan(0, strcasecmp($newTeamLink->getTeamAId(), $newTeamLink->getTeamBId()));
         // L'intensité côté entraînement suit la recopie (non-défaut : prouve le set).
-        self::assertSame(TeamLinkIntensity::MANDATORY, $newTeamLink->getTrainingIntensity());
+        self::assertSame(RuleIntensity::HARD, $newTeamLink->getTrainingIntensity());
 
         // Lot 3, PR 5 — le temps de trajet vit au club, entre deux lieux : la saison suivante n'en reçoit
         // AUCUNE copie, elle lit la même ligne, puisque ses gymnases copiés sont aux mêmes lieux ; minutes ET
@@ -257,7 +254,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $ghost->setScope(ConstraintScope::TEAM);
         $ghost->setScopeTargetId('deadbeef-0000-4000-8000-000000000000');
         $ghost->setFamily(ConstraintFamily::TIME);
-        $ghost->setRuleType(ConstraintRuleType::HARD);
+        $ghost->setRuleType(RuleIntensity::HARD);
         $ghost->setConfig(['maxStartTime' => '19:30']);
         $this->em->persist($ghost);
 
@@ -267,7 +264,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $ghostConfig->setName('Config fantôme');
         $ghostConfig->setScope(ConstraintScope::CLUB);
         $ghostConfig->setFamily(ConstraintFamily::FACILITY);
-        $ghostConfig->setRuleType(ConstraintRuleType::PREFERRED);
+        $ghostConfig->setRuleType(RuleIntensity::PREFERRED);
         $ghostConfig->setConfig(['forbiddenVenueId' => 'deadbeef-1111-4000-8000-000000000000']);
         $this->em->persist($ghostConfig);
         $this->em->flush();
@@ -301,7 +298,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $ghostBan->setScope(ConstraintScope::TEAM);
         $ghostBan->setScopeTargetId('deadbeef-2222-4000-8000-000000000000');
         $ghostBan->setVenueId($venue->getId());
-        $ghostBan->setRuleType(ConstraintRuleType::HARD);
+        $ghostBan->setRuleType(RuleIntensity::HARD);
         $ghostBan->setDaysOfWeek([]);
         $this->em->persist($ghostBan);
         $this->em->flush();
@@ -327,7 +324,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $ghost->setSeasonId($season->getId());
         $ghost->setScope(ConstraintScope::COACH);
         $ghost->setScopeTargetId('deadbeef-3333-4000-8000-000000000000');
-        $ghost->setRuleType(ConstraintRuleType::PREFERRED);
+        $ghost->setRuleType(RuleIntensity::PREFERRED);
         $ghost->setDaysOfWeek([6]);
         $ghost->setKickoffMin(new DateTimeImmutable('14:00'));
         $this->em->persist($ghost);
@@ -386,7 +383,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setRuleKey(ImplicitRuleKey::AGE_ASCENDING)
-            ->setIntensity(ImplicitRuleIntensity::OFF));
+            ->setIntensity(RuleIntensity::OFF));
         $this->em->flush();
 
         $target = $this->service->transition($season, $this->inPreparationWindow());
@@ -397,7 +394,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
             'ruleKey' => ImplicitRuleKey::AGE_ASCENDING,
         ]);
         self::assertInstanceOf(ImplicitRuleSetting::class, $copied, 'le réglage de la règle suit la saison suivante');
-        self::assertSame(ImplicitRuleIntensity::OFF, $copied->getIntensity());
+        self::assertSame(RuleIntensity::OFF, $copied->getIntensity());
     }
 
     /**
@@ -408,7 +405,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
     {
         [$club, $season] = $this->createClubGraph();
         $this->em->persist((new VenueTravelRuleSetting)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setIntensity(VenueTravelRuleIntensity::MANDATORY)->setToleranceMinutes(10)->setDefaultMinutes(15));
+            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(10)->setDefaultMinutes(15));
         $this->em->flush();
 
         $target = $this->service->transition($season, $this->inPreparationWindow());
@@ -416,7 +413,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $copied = $this->em->getRepository(VenueTravelRuleSetting::class)->findOneBy(['seasonId' => $target->getId()]);
         self::assertInstanceOf(VenueTravelRuleSetting::class, $copied, 'la règle de trajet suit la saison suivante');
         self::assertSame(
-            [VenueTravelRuleIntensity::MANDATORY, 20, 20],
+            [RuleIntensity::HARD, 20, 20],
             [$copied->getIntensity(), $copied->getToleranceMinutes(), $copied->getDefaultMinutes()],
             'le cran est repris, battement et temps par défaut repartent à 20 minutes',
         );
@@ -693,7 +690,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $clubRule->setClubId($club->getId());
         $clubRule->setSeasonId($season->getId());
         $clubRule->setScope(ConstraintScope::CLUB);
-        $clubRule->setRuleType(ConstraintRuleType::HARD);
+        $clubRule->setRuleType(RuleIntensity::HARD);
         $clubRule->setDaysOfWeek([6]);
         $clubRule->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($clubRule);
@@ -706,7 +703,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $venueBan->setScope(ConstraintScope::TEAM);
         $venueBan->setScopeTargetId($teamA->getId());
         $venueBan->setVenueId($venueA->getId());
-        $venueBan->setRuleType(ConstraintRuleType::HARD);
+        $venueBan->setRuleType(RuleIntensity::HARD);
         $venueBan->setDaysOfWeek([]);
         $this->em->persist($venueBan);
 
@@ -718,7 +715,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $coachUnavailability->setSeasonId($season->getId());
         $coachUnavailability->setScope(ConstraintScope::COACH);
         $coachUnavailability->setScopeTargetId($anna->getId());
-        $coachUnavailability->setRuleType(ConstraintRuleType::PREFERRED);
+        $coachUnavailability->setRuleType(RuleIntensity::PREFERRED);
         $coachUnavailability->setDaysOfWeek([6]);
         $coachUnavailability->setKickoffMin(new DateTimeImmutable('14:00'));
         $coachUnavailability->setKickoffMax(new DateTimeImmutable('16:00'));
@@ -734,7 +731,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $teamLink->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
         // Intensité NON-DÉFAUT : la recopie N+1 doit la transporter (le test rougit si
         // SeasonTransitionService omet setTrainingIntensity — la copie retomberait à PREFERRED).
-        $teamLink->setTrainingIntensity(TeamLinkIntensity::MANDATORY);
+        $teamLink->setTrainingIntensity(RuleIntensity::HARD);
         $this->em->persist($teamLink);
 
         $link = new TeamCoach;
@@ -762,7 +759,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $coachConstraint->setScope(ConstraintScope::COACH);
         $coachConstraint->setScopeTargetId($anna->getId());
         $coachConstraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $coachConstraint->setRuleType(ConstraintRuleType::HARD);
+        $coachConstraint->setRuleType(RuleIntensity::HARD);
         // D-08 — le fixture portait `config.coachId`, clé SUPPRIMÉE par SEC-13 (doublon
         // exact du scope, refusée à l'écriture) : le test vérifiait le remap d'une clé qui
         // ne peut plus exister. La cible du coach, c'est le scope.
@@ -776,7 +773,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $venueConstraint->setScope(ConstraintScope::TEAM);
         $venueConstraint->setScopeTargetId($teamA->getId());
         $venueConstraint->setFamily(ConstraintFamily::FACILITY);
-        $venueConstraint->setRuleType(ConstraintRuleType::PREFERRED);
+        $venueConstraint->setRuleType(RuleIntensity::PREFERRED);
         $venueConstraint->setConfig(['forbiddenVenueId' => $venueB->getId()]);
         $this->em->persist($venueConstraint);
 
@@ -788,7 +785,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $forcedConstraint->setScope(ConstraintScope::TEAM);
         $forcedConstraint->setScopeTargetId($teamA->getId());
         $forcedConstraint->setFamily(ConstraintFamily::FACILITY);
-        $forcedConstraint->setRuleType(ConstraintRuleType::HARD);
+        $forcedConstraint->setRuleType(RuleIntensity::HARD);
         $forcedConstraint->setConfig(['forcedVenueId' => $venueB->getId()]);
         $this->em->persist($forcedConstraint);
 
@@ -799,7 +796,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId($venueA->getId());
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setConfig(['type' => 'venue_closed', 'startDate' => '2026-05-04', 'endDate' => '2026-05-10']);
         $dated->setCalendarEntryId('99999999-9999-4999-8999-999999999999');
         $this->em->persist($dated);

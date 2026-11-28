@@ -88,7 +88,7 @@ vigueur, il n'a rien à comparer.
   radar continue de porter `LEAGUE_WINDOW_VIOLATION` sur une copie non vide, pour un championnat ou un brassage seulement : une coupe n'a pas de fenêtre de ligue (règle : `module-matchs-radar-et-placement.md` § Coupes).
 - **`MatchConstraint`** (table `match_constraint`, P4-272 ③+④+⑤) : une RÈGLE DE MATCH — `scope`
   `ConstraintScope` tranche la FORME (`CLUB`, `TEAM` et `COACH` sont saisis ; `FACILITY` seul reste
-  refusé — une règle inerte serait illisible), `ruleType` `ConstraintRuleType`, `daysOfWeek` (ISO
+  refusé — une règle inerte serait illisible), `ruleType` `RuleIntensity` (HARD/PREFERRED, `OFF` refusé 422), `daysOfWeek` (ISO
   1=lundi..7=dimanche) et une fourchette de coup d'envoi `kickoffMin`/`kickoffMax` (HH:MM). Trois
   formes :
   - **CLUB** (③) : `scopeTargetId`/`venueId` nuls, `daysOfWeek` + fourchette portent la règle
@@ -140,7 +140,7 @@ vigueur, il n'a rien à comparer.
   `TeamLinkType` `NOT_SIMULTANEOUS`/`BACK_TO_BACK` — rail SOFT **placement seul** ; le radar de
   conflits ne charge jamais `TeamLink` (décision fermée, `etat-des-lieux.md` §2 : « ça fait plus de
   bruit qu'autre chose » côté radar) — § « Détecteur de conflits » ci-dessous ; côté ENTRAÎNEMENT
-  `TeamLinkIntensity` `PREFERRED`/`MANDATORY` (honoré par le solveur d'entraînement — arbitrage :
+  `RuleIntensity` `PREFERRED`/`HARD` (émis `MANDATORY` au moteur ; honoré par le solveur d'entraînement — arbitrage :
   cette intensité ne gouverne jamais les matchs, `engine/docs/constraint-vocabulary.md` §Passerelles).
 - **`TeamMatchHabit.week`** (`MatchWeek` `A`\|`B`, P4-271) : le créneau idéal (ci-dessus)
   porte un tag de semaine d'alternance — **AIDE VISUELLE**, jamais une contrainte : il alimente la

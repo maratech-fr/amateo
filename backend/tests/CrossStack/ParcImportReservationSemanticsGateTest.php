@@ -14,8 +14,8 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
@@ -290,7 +290,7 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
         $constraint = (new Constraint)
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('préférence de test')->setScope(ConstraintScope::TEAM)->setScopeTargetId($teamId)
-            ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['preferredDays' => [$day]]);
+            ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['preferredDays' => [$day]]);
         $this->em->persist($constraint);
     }
 

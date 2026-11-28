@@ -25,8 +25,8 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -143,7 +143,7 @@ trait PersonErasureDecorTrait
         $this->erasureLink($club, $current, $sm1, $dominique, '2025-09-02');
         $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($current->getId())
             ->setName($this->decor['fullName'] . ' · indispo lundi')->setScope(ConstraintScope::COACH)->setScopeTargetId($camille->getId())
-            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['unavailableDays' => [1]]);
+            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [1]]);
         $em->persist($rule);
         $em->flush();
 

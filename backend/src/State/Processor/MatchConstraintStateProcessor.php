@@ -10,8 +10,8 @@ use App\Entity\Coach;
 use App\Entity\MatchConstraint;
 use App\Entity\Team;
 use App\Entity\Venue;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use DateTimeImmutable;
 
 /**
@@ -99,7 +99,7 @@ class MatchConstraintStateProcessor extends AbstractStateProcessor
         }
         $entity->setVenueId(null);
         if (null !== $input->ruleType) {
-            $entity->setRuleType(ConstraintRuleType::from($input->ruleType));
+            $entity->setRuleType(RuleIntensity::from($input->ruleType));
         }
         // Full-replace : les jours de la règle sont toujours ré-émis en entier. Au moins
         // un jour (le format 1..7 est gardé par l'input ; la présence l'est ici, car une
@@ -152,10 +152,10 @@ class MatchConstraintStateProcessor extends AbstractStateProcessor
         $entity->setScopeTargetId($teamId);
         $entity->setVenueId($venueId);
 
-        if (null !== $input->ruleType && ConstraintRuleType::HARD !== ConstraintRuleType::from($input->ruleType)) {
+        if (null !== $input->ruleType && RuleIntensity::HARD !== RuleIntensity::from($input->ruleType)) {
             $this->refuse('Une interdiction de gymnase est toujours obligatoire — la préférence de gymnase se règle dans la semaine type.');
         }
-        $entity->setRuleType(ConstraintRuleType::HARD);
+        $entity->setRuleType(RuleIntensity::HARD);
 
         // Jours / coup d'envoi non pertinents : une interdiction vaut tous les jours,
         // à toute heure. Renseignés = refus nommé (jamais une règle à moitié comprise).
@@ -200,10 +200,10 @@ class MatchConstraintStateProcessor extends AbstractStateProcessor
 
         // TOUJOURS une préférence : le placement l'évite quand il le peut, sans jamais
         // l'interdire (jamais de match « impossible » faute d'un coach). HARD refusé.
-        if (null !== $input->ruleType && ConstraintRuleType::PREFERRED !== ConstraintRuleType::from($input->ruleType)) {
+        if (null !== $input->ruleType && RuleIntensity::PREFERRED !== RuleIntensity::from($input->ruleType)) {
             $this->refuse('Une indisponibilité d\'entraîneur est une préférence : le placement l\'évite sans jamais l\'interdire.');
         }
-        $entity->setRuleType(ConstraintRuleType::PREFERRED);
+        $entity->setRuleType(RuleIntensity::PREFERRED);
 
         // Full-replace : les jours sont ré-émis en entier. Au moins un jour (le format 1..7
         // est gardé par l'input ; la présence l'est ici).

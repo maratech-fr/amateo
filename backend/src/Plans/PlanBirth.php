@@ -13,8 +13,8 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Structure\FamilyCatalog;
 use Doctrine\DBAL\ParameterType;
@@ -251,7 +251,7 @@ final readonly class PlanBirth
                     'seasonId' => $target['seasonId'],
                     'planId' => $target['id'],
                     'ruleKey' => $key->value,
-                    'intensity' => ($rule?->getIntensity() ?? ($key->isOptIn() ? ImplicitRuleIntensity::OFF : ImplicitRuleIntensity::HARD))->value,
+                    'intensity' => ($rule?->getIntensity() ?? ($key->isOptIn() ? RuleIntensity::OFF : RuleIntensity::HARD))->value,
                     'params' => $rule?->getParams(),
                 ],
                 ['params' => Types::JSON],

@@ -9,8 +9,8 @@ use App\Entity\ClubUser;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
 use App\Tests\CrossStack\ImplicitRulePayloadParityTest;
@@ -227,7 +227,7 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         $stored->setSeasonId($season->getId());
         $stored->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $stored->setRuleKey(ImplicitRuleKey::SALARIE_DISTRIBUTION);
-        $stored->setIntensity(ImplicitRuleIntensity::HARD);
+        $stored->setIntensity(RuleIntensity::HARD);
         $this->em->persist($stored);
         $this->em->flush();
 

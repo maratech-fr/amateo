@@ -22,8 +22,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * La porte API du levier d'intensité de la règle « Trajet entre gymnases » (P2-53 RMM-8 PR-4).
  *
  * SINGLETON par club+saison, identifiant fixe `travelTime` : GET résout (défauts PREFERRED /
- * tolérance 20 / défaut 20, `isDefault=true`), PUT upserte (cran OFF|PREFERRED|MANDATORY + battement
- * toléré 0-60 + temps par défaut 1-120), une valeur inconnue ou hors bornes est refusée 422. Les
+ * tolérance 20 / défaut 20, `isDefault=true`), PUT upserte (cran OFF|PREFERRED|HARD + battement
+ * toléré 0-60 + temps par défaut 1-120), une valeur inconnue ou hors bornes est refusée 422 — le mot du
+ * moteur `MANDATORY` compris (lot 9, PR 2 : un seul vocabulaire, `HARD` traduit à l'émission). Les
  * gardes management (403) et saison archivée (409) sont portées par les blocages `ManagementRoleTest`
  * / `SeasonReadonlyTest` (idiome partagé des processors).
  */
@@ -89,27 +90,28 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         }
     }
 
-    public function testUpsertMandatoryAndGetReflectsIt(): void
+    /** « Obligatoire » s'écrit `HARD` et se relit `HARD` (lot 9, PR 2, ligne 9 du plan ; jumeau passerelle : `RuleIntensityTest`). */
+    public function testUpsertHardAndGetReflectsIt(): void
     {
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'MANDATORY'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
-        self::assertSame('MANDATORY', $this->body()['intensity']);
+        self::assertSame('HARD', $this->body()['intensity']);
 
         $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime', [], [], $auth);
         $body = $this->body();
-        self::assertSame('MANDATORY', $body['intensity'], 'le GET reflète le levier stocké');
+        self::assertSame('HARD', $body['intensity'], 'le GET reflète le levier stocké');
         self::assertFalse($body['isDefault']);
     }
 
-    public function testUpsertPreferredAfterMandatoryReturnsToPreferred(): void
+    public function testUpsertPreferredAfterHardReturnsToPreferred(): void
     {
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'MANDATORY'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
         // Repasser à Préféré : le même singleton est mis à jour (pas une seconde ligne).
@@ -120,13 +122,15 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         self::assertSame('PREFERRED', $this->body()['intensity']);
     }
 
-    public function testAWellbeingVocabularyIntensityIs422(): void
+    /**
+     * Le mot du moteur `MANDATORY` n'est plus un cran de trajet (lot 9, PR 2, ligne 9 du plan : `HARD` seul dit
+     * « Obligatoire ») : refusé 422, comme toute chaîne inconnue.
+     */
+    public function testTheEngineWordMandatoryIs422(): void
     {
         [$user] = $this->seed();
 
-        // HARD n'est PAS un cran de trajet (OFF/PREFERRED/MANDATORY seulement) : Assert\Choice le
-        // refuse en 422, comme toute chaîne inconnue.
-        foreach (['HARD', 'nope', 'preferred'] as $bad) {
+        foreach (['MANDATORY', 'nope', 'preferred'] as $bad) {
             $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => $bad], \JSON_THROW_ON_ERROR));
             self::assertResponseStatusCodeSame(422, \sprintf('« %s » n’est pas une intensité de trajet valide', $bad));
         }
@@ -142,7 +146,7 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         $this->client->request('GET', '/api/venue_travel_rule_settings/nonsense', [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(404, 'lecture sur clé inconnue → 404');
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/nonsense', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'MANDATORY'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/nonsense', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(404, 'écriture sur clé inconnue → 404, jamais un alias');
 
         // Et le réglage réel n'a PAS bougé : toujours le défaut.

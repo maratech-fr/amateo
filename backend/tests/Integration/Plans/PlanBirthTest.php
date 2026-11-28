@@ -14,8 +14,8 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanBirth;
@@ -159,7 +159,7 @@ final class PlanBirthTest extends KernelTestCase
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($this->soclePlanId)
             ->setTeamId(self::TEAM_A)->setVenueId($this->venueSud)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
         $this->em->persist((new ImplicitRuleSetting)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($this->soclePlanId)
-            ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)->setIntensity(ImplicitRuleIntensity::PREFERRED)->setParams(['minRestDays' => 3]));
+            ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)->setIntensity(RuleIntensity::PREFERRED)->setParams(['minRestDays' => 3]));
         $this->em->flush();
 
         // Les occupations, en base sur les colonnes du contrat : celle du Gymnase Nord, et une dormante (gymnase absent).
@@ -203,9 +203,9 @@ final class PlanBirthTest extends KernelTestCase
             $byKey[(string) $row['rule_key']] = [(string) $row['intensity'], null === $row['params'] ? null : json_decode((string) $row['params'], true, 512, \JSON_THROW_ON_ERROR)];
         }
         self::assertSame(['ageAscending', 'coachRestDay', 'maxConsecutiveDays', 'maxConsecutiveSessions', 'salarieDistribution'], array_keys($byKey), 'les cinq règles de bien-être, copie totale');
-        self::assertSame([ImplicitRuleIntensity::PREFERRED->value, ['minRestDays' => 3]], $byKey['coachRestDay'], 'la déviation du socle est copiée avec sa valeur');
-        self::assertSame(ImplicitRuleIntensity::OFF->value, $byKey['maxConsecutiveDays'][0], 'la règle opt-in non réglée naît OFF');
-        self::assertSame([ImplicitRuleIntensity::HARD->value, null], $byKey['ageAscending'], 'une règle non réglée naît au défaut');
+        self::assertSame([RuleIntensity::PREFERRED->value, ['minRestDays' => 3]], $byKey['coachRestDay'], 'la déviation du socle est copiée avec sa valeur');
+        self::assertSame(RuleIntensity::OFF->value, $byKey['maxConsecutiveDays'][0], 'la règle opt-in non réglée naît OFF');
+        self::assertSame([RuleIntensity::HARD->value, null], $byKey['ageAscending'], 'une règle non réglée naît au défaut');
     }
 
     /** @return list<array{0: string, 1: int, 2: string, 3: int, 4: int, 5: ?string}> gymnase, jour, début, durée, capacité, libellé */

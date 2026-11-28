@@ -9,8 +9,8 @@ use App\Entity\ClubUser;
 use App\Entity\MatchConstraint;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Tests\TenantGucTrait;
@@ -52,7 +52,7 @@ final class ClubRulePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         // « Pas après 21h » le samedi : HARD, jours [6], min nul, max 21:00.
-        $this->clubRule($club, $season, ConstraintRuleType::HARD, [6], null, '21:00');
+        $this->clubRule($club, $season, RuleIntensity::HARD, [6], null, '21:00');
         $this->em->flush();
 
         $rules = $this->clubRulesOf($club, $season->getId());
@@ -71,14 +71,14 @@ final class ClubRulePayloadParityTest extends KernelTestCase
     public function testNonClubScopedRuleDoesNotLeakIntoTheBlock(): void
     {
         [$club, $season] = $this->seed();
-        $this->clubRule($club, $season, ConstraintRuleType::PREFERRED, [3], '09:00', '18:00');
+        $this->clubRule($club, $season, RuleIntensity::PREFERRED, [3], '09:00', '18:00');
         // Une règle scope TEAM ne doit PAS atteindre le bloc club-level.
         $team = new MatchConstraint;
         $team->setClubId($club->getId());
         $team->setSeasonId($season->getId());
         $team->setScope(ConstraintScope::TEAM);
         $team->setScopeTargetId($this->uuid());
-        $team->setRuleType(ConstraintRuleType::HARD);
+        $team->setRuleType(RuleIntensity::HARD);
         $team->setDaysOfWeek([6]);
         $team->setKickoffMax(new DateTimeImmutable('20:00'));
         $this->em->persist($team);
@@ -101,7 +101,7 @@ final class ClubRulePayloadParityTest extends KernelTestCase
     {
         [$clubA, $seasonA] = $this->seed();
         [$clubB, $seasonB] = $this->seed();
-        $this->clubRule($clubB, $seasonB, ConstraintRuleType::HARD, [1], null, '19:00');
+        $this->clubRule($clubB, $seasonB, RuleIntensity::HARD, [1], null, '19:00');
         $this->em->flush();
 
         // GUC sur A : le payload de A ne doit porter AUCUNE règle (B est invisible).
@@ -133,7 +133,7 @@ final class ClubRulePayloadParityTest extends KernelTestCase
     /**
      * @param list<int> $days
      */
-    private function clubRule(Club $club, Season $season, ConstraintRuleType $type, array $days, ?string $min, ?string $max): MatchConstraint
+    private function clubRule(Club $club, Season $season, RuleIntensity $type, array $days, ?string $min, ?string $max): MatchConstraint
     {
         $rule = new MatchConstraint;
         $rule->setClubId($club->getId());

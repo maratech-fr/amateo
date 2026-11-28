@@ -15,8 +15,8 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
@@ -217,7 +217,7 @@ final class PeriodSettingUpsertTest extends WebTestCase
         $this->em->flush();
         SeasonPlanOf::id(self::getContainer(), $past->getId());
         $pastRule = (new Constraint)->setClubId($this->clubId)->setSeasonId($past->getId())->setName('Pas le dimanche')
-            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['forbiddenDays' => [7]]);
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);
         $this->em->persist($pastRule);
         $entry = (new CalendarEntry)->setClubId($this->clubId)->setSeasonId($past->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Noël passé')

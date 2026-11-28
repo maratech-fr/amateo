@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Structure\Family;
 use App\Structure\Level;
@@ -69,8 +69,8 @@ class ImplicitRuleSetting implements TenantOwnedInterface
     #[ORM\Column(length: 40, enumType: ImplicitRuleKey::class)]
     private ImplicitRuleKey $ruleKey;
 
-    #[ORM\Column(length: 20, enumType: ImplicitRuleIntensity::class)]
-    private ImplicitRuleIntensity $intensity = ImplicitRuleIntensity::HARD;
+    #[ORM\Column(length: 20, enumType: RuleIntensity::class)]
+    private RuleIntensity $intensity = RuleIntensity::HARD;
 
     /**
      * Porte le seuil réglable de la règle (`minRestDays` pour coachRestDay, `maxConsecutive`
@@ -185,12 +185,12 @@ class ImplicitRuleSetting implements TenantOwnedInterface
         return $this;
     }
 
-    public function getIntensity(): ImplicitRuleIntensity
+    public function getIntensity(): RuleIntensity
     {
         return $this->intensity;
     }
 
-    public function setIntensity(ImplicitRuleIntensity $intensity): self
+    public function setIntensity(RuleIntensity $intensity): self
     {
         $this->intensity = $intensity;
 

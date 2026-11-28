@@ -18,9 +18,9 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
@@ -786,7 +786,7 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setName($title)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($this->entryId);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $startDate, 'endDate' => $endDate]);
         $this->em->persist($constraint);

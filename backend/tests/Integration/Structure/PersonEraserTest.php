@@ -20,11 +20,10 @@ use App\Entity\Season;
 use App\Entity\TeamCoach;
 use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
 use App\Enum\TeamCoachRole;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\PlanStates;
 use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
@@ -139,7 +138,7 @@ final class PersonEraserTest extends KernelTestCase
         $this->seedErasureDecor();
         $this->scopeGucToClub($this->decor['club']);
         $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])
-            ->setIntensity(VenueTravelRuleIntensity::MANDATORY)->setToleranceMinutes(35));
+            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(35));
         $this->em->flush();
         $v1 = $this->em->find(Schedule::class, $this->decor['v1']);
         self::assertInstanceOf(Schedule::class, $v1);
@@ -335,7 +334,7 @@ final class PersonEraserTest extends KernelTestCase
         $this->scopeGucToClub($this->decor['club']);
         $rule = (new Constraint)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])
             ->setName('Indispo de ' . self::ERASED_FIRST_NAME . ' mardi')->setScope(ConstraintScope::COACH)->setScopeTargetId($this->decor['coach'])
-            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['unavailableDays' => [2]]);
+            ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [2]]);
         $this->em->persist($rule);
         $this->em->flush();
         $this->refreezeV1();

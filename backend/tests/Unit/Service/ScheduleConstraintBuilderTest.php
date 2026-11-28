@@ -12,9 +12,9 @@ use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamCoachRole;
 use App\Enum\TeamLevel;
 use App\Service\PreSolvePreventionWarnings;
@@ -160,7 +160,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Toutes les équipes · pas mercredi')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['forbiddenDays' => [3]])
             ->setSortOrder(0)
             ->setIsActive(true);
@@ -189,7 +189,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Groupe fantôme · préfère Gymnase A')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['targetTag' => 'FANTOME', 'preferredVenueId' => 'v-1'])
             ->setSortOrder(0)
             ->setIsActive(true);
@@ -212,7 +212,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Groupe FEMININE · impose Gymnase A')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['targetTag' => 'FEMININE', 'forcedVenueId' => 'v-1'])
             ->setSortOrder(0)
             ->setIsActive(true);
@@ -243,7 +243,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Adultes en compétition · pas le mercredi')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['targetTags' => ['ADULTE', 'COMPETITION'], 'forbiddenDays' => [3]])
             ->setSortOrder(0)
             ->setIsActive(true);
@@ -272,7 +272,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Adultes hors loisir · finissent avant 22h')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['targetTags' => ['ADULTE'], 'excludeTags' => ['LOISIR_ADULTE'], 'maxStartTime' => '20:00'])
             ->setSortOrder(0)
             ->setIsActive(true);
@@ -297,7 +297,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Tout le monde sauf les bébés · pas le dimanche')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['excludeTags' => ['BABY'], 'forbiddenDays' => [7]])
             ->setSortOrder(0)
             ->setIsActive(true);
@@ -330,7 +330,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('Adultes en compétition hors loisir')
             ->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig([
                 'targetTags' => ['ADULTE', 'COMPETITION'],
                 'excludeTags' => ['LOISIR_ADULTE'],
@@ -358,7 +358,7 @@ final class ScheduleConstraintBuilderTest extends TestCase
             ->setName('coach indispo')
             ->setScope(ConstraintScope::COACH)
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['coachId' => 'co-1', 'unavailableDays' => [1]])
             ->setSortOrder(0)
             ->setIsActive(true);

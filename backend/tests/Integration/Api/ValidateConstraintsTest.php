@@ -21,10 +21,9 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
@@ -138,7 +137,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId($teamId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['minAtVenueId' => 'venue-x', 'minAtVenueCount' => 2]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -370,7 +369,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         // SEC-13 PR B : la cible du coach est le scope (l. 174), plus une clé du config.
         $constraint->setConfig(['unavailableDays' => [2]]);
         $constraint->setIsActive(true);
@@ -592,7 +591,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId($this->team(sessionsPerWeek: 1));
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['minAtVenueId' => $venueId, 'minAtVenueCount' => 2]);
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setIsActive(true);
@@ -893,10 +892,10 @@ final class ValidateConstraintsTest extends WebTestCase
         self::assertResponseStatusCodeSame(200);
         self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['ignoredRules'] ?? null, 'rien d\'ignoré : la liste existe, vide');
 
-        $this->storeRule(ImplicitRuleKey::AGE_ASCENDING, ImplicitRuleIntensity::OFF);
-        $this->storeRule(ImplicitRuleKey::MAX_CONSECUTIVE_DAYS, ImplicitRuleIntensity::OFF);
-        $this->storeRule(ImplicitRuleKey::COACH_REST_DAY, ImplicitRuleIntensity::OFF);
-        $this->storeRule(ImplicitRuleKey::SALARIE_DISTRIBUTION, ImplicitRuleIntensity::PREFERRED);
+        $this->storeRule(ImplicitRuleKey::AGE_ASCENDING, RuleIntensity::OFF);
+        $this->storeRule(ImplicitRuleKey::MAX_CONSECUTIVE_DAYS, RuleIntensity::OFF);
+        $this->storeRule(ImplicitRuleKey::COACH_REST_DAY, RuleIntensity::OFF);
+        $this->storeRule(ImplicitRuleKey::SALARIE_DISTRIBUTION, RuleIntensity::PREFERRED);
 
         $this->client->request('POST', '/api/constraints/validate', [], [], $this->bearer());
         self::assertResponseStatusCodeSame(200);
@@ -908,7 +907,7 @@ final class ValidateConstraintsTest extends WebTestCase
     {
         $this->constraint(['maxStartTime' => '10:00']);
         $this->constraint(['minStartTime' => '12:00']);
-        $this->storeRule(ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS, ImplicitRuleIntensity::OFF);
+        $this->storeRule(ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS, RuleIntensity::OFF);
 
         $this->client->loginUser($this->user);
         $this->client->request('POST', '/api/constraints/validate', [], [], []);
@@ -929,7 +928,7 @@ final class ValidateConstraintsTest extends WebTestCase
             'ruleKey' => ImplicitRuleKey::SALARIE_DISTRIBUTION,
         ]);
         self::assertInstanceOf(ImplicitRuleSetting::class, $planRow, 'précondition : le plan de période porte sa copie des règles');
-        $planRow->setIntensity(ImplicitRuleIntensity::OFF);
+        $planRow->setIntensity(RuleIntensity::OFF);
         $this->em->flush();
 
         self::assertSame(['salarieDistribution'], $this->validateForPeriod($entry)['ignoredRules'] ?? null);
@@ -988,7 +987,7 @@ final class ValidateConstraintsTest extends WebTestCase
         SeasonPlanOf::id(self::getContainer(), $this->season->getId());
     }
 
-    private function storeRule(ImplicitRuleKey $ruleKey, ImplicitRuleIntensity $intensity): void
+    private function storeRule(ImplicitRuleKey $ruleKey, RuleIntensity $intensity): void
     {
         $setting = new ImplicitRuleSetting;
         $setting->setClubId($this->club->getId());
@@ -1010,7 +1009,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig($config);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -1041,7 +1040,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setName('rule');
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setFamily(ConstraintFamily::TIME);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig($config);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -1084,7 +1083,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId($teamId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['minAtVenueId' => $venueId, 'minAtVenueCount' => $count]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -1105,7 +1104,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => $days]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -1292,7 +1291,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId())->setSeasonId($this->season->getId());
         $constraint->setName('indispo')->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId);
-        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [$dayOfWeek], 'fromTime' => $from, 'untilTime' => $until]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -1342,7 +1341,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::TIME);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig($config);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);

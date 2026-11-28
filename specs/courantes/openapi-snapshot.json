@@ -37955,8 +37955,8 @@
                     },
                     "trainingIntensity": {
                         "enum": [
-                            "PREFERRED",
-                            "MANDATORY"
+                            "HARD",
+                            "PREFERRED"
                         ],
                         "description": "Intensit\u00e9 c\u00f4t\u00e9 entra\u00eenement. Optionnel : absent \u21d2 PREFERRED (r\u00e9tro-compatible).",
                         "type": [
@@ -40263,7 +40263,7 @@
             },
             "VenueTravelRuleSetting": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `VenueTravelRuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "ruleKey": {
                         "default": "travelTime",
@@ -40292,16 +40292,16 @@
             },
             "VenueTravelRuleSetting.VenueTravelRuleSettingInput": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `VenueTravelRuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "required": [
                     "intensity"
                 ],
                 "properties": {
                     "intensity": {
                         "enum": [
-                            "OFF",
+                            "HARD",
                             "PREFERRED",
-                            "MANDATORY"
+                            "OFF"
                         ],
                         "type": [
                             "string",
@@ -40330,7 +40330,7 @@
             },
             "VenueTravelRuleSetting.html": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `VenueTravelRuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "ruleKey": {
                         "default": "travelTime",
@@ -40391,7 +40391,7 @@
                         }
                     }
                 ],
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `VenueTravelRuleIntensity::values()`)."
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
             },
             "VenueTravelTime": {
                 "type": "object",
@@ -40794,7 +40794,7 @@
         },
         {
             "name": "VenueTravelRuleSetting",
-            "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `VenueTravelRuleIntensity::values()`)."
+            "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nSINGLETON par club+saison \u2014 un seul r\u00e9glage, pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
         },
         {
             "name": "VenueTravelTime",

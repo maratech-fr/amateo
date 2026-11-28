@@ -18,8 +18,8 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -210,7 +210,7 @@ final class PlanStatesTest extends KernelTestCase
             ->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
         $rule = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Pas avant 18h')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($this->teamId)->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::HARD)->setConfig(['minStartTime' => '18:00']);
+            ->setRuleType(RuleIntensity::HARD)->setConfig(['minStartTime' => '18:00']);
         $this->em->persist($rule);
         $this->em->flush();
     }

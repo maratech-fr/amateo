@@ -31,10 +31,9 @@ use App\Enum\AuditAction;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\SubscriptionOrigin;
@@ -448,7 +447,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         $teamB = $this->team($clubId, $seasonId)->setName('U13 F2');
         $venue = $this->newVenue($clubId, $seasonId, 'Gymnase Nord');
         $constraint = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Pas le vendredi')->setScope(ConstraintScope::CLUB)
-            ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['forbiddenDays' => [5]]);
+            ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]);
         $entry = (new CalendarEntry)->setClubId($clubId)->setSeasonId($seasonId)->setKind(CalendarEntryKind::PERIOD)
             ->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Travaux')
             ->setStartDate(new DateTimeImmutable('2026-02-09'))->setEndDate(new DateTimeImmutable('2026-02-13'));
@@ -478,7 +477,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         ];
         if (0 === $em->getRepository(ImplicitRuleSetting::class)->count(['schedulePlanId' => $planId])) {
             $rows[] = (new ImplicitRuleSetting)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)
-                ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)->setIntensity(ImplicitRuleIntensity::PREFERRED);
+                ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)->setIntensity(RuleIntensity::PREFERRED);
         }
         foreach ($rows as $row) {
             $em->persist($row);

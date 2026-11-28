@@ -22,10 +22,10 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
@@ -513,7 +513,7 @@ final class SlotRemovalTest extends WebTestCase
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($teamId)
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig([])
             ->setIsActive(true)
             ->setSortOrder(0);

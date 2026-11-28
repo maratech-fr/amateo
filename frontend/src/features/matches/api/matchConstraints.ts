@@ -1,5 +1,6 @@
 import { api } from "@/shared/api/client";
 import { collectionAll } from "@/shared/api/collection";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 
 import type { MatchWeek } from "./teams";
 
@@ -9,14 +10,12 @@ import type { MatchWeek } from "./teams";
  * `daysOfWeek` = jours ISO couverts ; `kickoffMin`/`kickoffMax` bornent le coup
  * d'envoi (HH:MM), chacune facultative. `scope` CLUB en ③.
  */
-export type MatchRuleType = "HARD" | "PREFERRED";
-
 export interface MatchConstraint {
   id: string;
   version: number;
   scope: string;
   scopeTargetId: string | null;
-  ruleType: MatchRuleType;
+  ruleType: ActiveRuleIntensity;
   /** ISO 1..7, plusieurs jours par règle. */
   daysOfWeek: number[];
   /** HH:MM or null (open lower bound). */
@@ -29,7 +28,7 @@ export interface MatchConstraint {
 export interface MatchConstraintInput {
   scope?: string;
   scopeTargetId?: string | null;
-  ruleType: MatchRuleType;
+  ruleType: ActiveRuleIntensity;
   daysOfWeek: number[];
   kickoffMin: string | null;
   kickoffMax: string | null;
@@ -62,7 +61,7 @@ export interface ClubRuleCoherenceHabit {
 
 export interface ClubRuleCoherenceRuleRef {
   ruleId: string;
-  ruleType: MatchRuleType;
+  ruleType: ActiveRuleIntensity;
   daysOfWeek: number[];
   kickoffMin: string | null;
   kickoffMax: string | null;

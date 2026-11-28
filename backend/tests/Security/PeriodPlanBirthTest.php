@@ -20,10 +20,9 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -117,7 +116,7 @@ final class PeriodPlanBirthTest extends WebTestCase
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)
-            ->setIntensity(ImplicitRuleIntensity::PREFERRED)
+            ->setIntensity(RuleIntensity::PREFERRED)
             ->setParams(['minRestDays' => 3]);
         $this->em->persist($seasonSetting);
         $this->em->flush();
@@ -148,15 +147,15 @@ final class PeriodPlanBirthTest extends WebTestCase
         // s'imposait alors à chacune de ses périodes. Falsification : rendre le défaut unique
         // (HARD pour tout le monde) rougit ici.
         self::assertSame(
-            ImplicitRuleIntensity::OFF,
+            RuleIntensity::OFF,
             $byKey['maxConsecutiveDays']->getIntensity(),
             'une règle opt-in non réglée en saison ne s\'allume pas toute seule sur une période',
         );
 
         // La déviation de saison est COPIÉE ; une règle au défaut copie HARD / params null.
-        self::assertSame(ImplicitRuleIntensity::PREFERRED, $byKey['coachRestDay']->getIntensity());
+        self::assertSame(RuleIntensity::PREFERRED, $byKey['coachRestDay']->getIntensity());
         self::assertSame(['minRestDays' => 3], $byKey['coachRestDay']->getParams());
-        self::assertSame(ImplicitRuleIntensity::HARD, $byKey['ageAscending']->getIntensity());
+        self::assertSame(RuleIntensity::HARD, $byKey['ageAscending']->getIntensity());
         self::assertNull($byKey['ageAscending']->getParams());
     }
 
@@ -174,7 +173,7 @@ final class PeriodPlanBirthTest extends WebTestCase
                 ->setClubId($club->getId())
                 ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
                 ->setRuleKey($ruleKey)
-                ->setIntensity(ImplicitRuleIntensity::OFF));
+                ->setIntensity(RuleIntensity::OFF));
         }
         $this->em->flush();
 
@@ -186,9 +185,9 @@ final class PeriodPlanBirthTest extends WebTestCase
         foreach ($this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]) as $copy) {
             $byKey[$copy->getRuleKey()->value] = $copy->getIntensity();
         }
-        self::assertSame(ImplicitRuleIntensity::OFF, $byKey['ageAscending'] ?? null, 'l\'ordre des âges ignoré en saison reste ignoré sur la période');
-        self::assertSame(ImplicitRuleIntensity::OFF, $byKey['salarieDistribution'] ?? null, 'le salarié ignoré en saison reste ignoré sur la période');
-        self::assertSame(ImplicitRuleIntensity::HARD, $byKey['coachRestDay'] ?? null, 'témoin : une règle non réglée naît au défaut');
+        self::assertSame(RuleIntensity::OFF, $byKey['ageAscending'] ?? null, 'l\'ordre des âges ignoré en saison reste ignoré sur la période');
+        self::assertSame(RuleIntensity::OFF, $byKey['salarieDistribution'] ?? null, 'le salarié ignoré en saison reste ignoré sur la période');
+        self::assertSame(RuleIntensity::HARD, $byKey['coachRestDay'] ?? null, 'témoin : une règle non réglée naît au défaut');
     }
 
     public function testAdaptGestureBirthsAClosurePlan(): void
@@ -859,7 +858,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         $dated->setName('Barros fermé');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setConfig([]);
         $dated->setCalendarEntryId($entryId); // le FAIT, pas la réponse
         $this->em->persist($dated);

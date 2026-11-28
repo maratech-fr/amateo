@@ -4,20 +4,20 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use App\Enum\VenueTravelRuleIntensity;
+use App\Enum\RuleIntensity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 
 /**
  * Corps d'un upsert du levier de trajet (PUT). Trois réglages : l'intensité — OFF (Inactive),
- * PREFERRED (préférence souple) ou MANDATORY (obligatoire) — validée sur
- * {@see VenueTravelRuleIntensity::values()} (aucune liste en dur, `EnumChoicesAreDerivedTest`) ; le
+ * PREFERRED (préférence souple) ou HARD (obligatoire) — validée sur
+ * {@see RuleIntensity::values()} (aucune liste en dur, `EnumChoicesAreDerivedTest`) ; le
  * battement toléré (0-60 min) et le temps par défaut d'un couple sans temps (1-120 min).
  */
 class VenueTravelRuleSettingInput
 {
     #[Assert\NotBlank]
-    #[Assert\Choice(callback: [VenueTravelRuleIntensity::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'values'])]
     #[Groups(['write'])]
     public ?string $intensity = null;
 

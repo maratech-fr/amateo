@@ -21,9 +21,9 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLevel;
 use App\Plans\PlanComposition;
@@ -648,7 +648,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setCalendarEntryId($carrier->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);
@@ -748,7 +748,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             ConstraintFamily::DAY,
             ['targetTags' => ['U11', 'FEMININE'], 'excludeTags' => ['COMPETITION'], 'forbiddenDays' => [3]],
             null,
-            ConstraintRuleType::PREFERRED,
+            RuleIntensity::PREFERRED,
         );
         $this->em->flush();
 
@@ -885,7 +885,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             // Sortie AVEC warning (revue #340 round 1) : DATÉE CLUB+tag dont le tag ne vise
             // plus aucune équipe active, sans gymnase dédié (PREFERRED) — un geste explicite
             // du gestionnaire pour la période ne s'évapore jamais en silence (#8).
-            'datedInertTag' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ['targetTag' => 'FEMININE', 'maxStartTime' => '18:00'], $entry->getId(), ConstraintRuleType::PREFERRED)->getId(),
+            'datedInertTag' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ['targetTag' => 'FEMININE', 'maxStartTime' => '18:00'], $entry->getId(), RuleIntensity::PREFERRED)->getId(),
             // Sortie (divergence n° 1 alignée) : datée de l'équipe EN PAUSE, config invalide
             // À DESSEIN (famille TIME sans clé) — si le gate la validait encore, son erreur
             // ferait échouer le récap sur une règle que le solveur ne verra jamais.
@@ -935,7 +935,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
     /**
      * @param array<string, mixed> $config
      */
-    private function constraint(Club $club, Season $season, ConstraintScope $scope, ?string $target, ConstraintFamily $family, array $config, ?string $calendarEntryId, ConstraintRuleType $ruleType = ConstraintRuleType::HARD): Constraint
+    private function constraint(Club $club, Season $season, ConstraintScope $scope, ?string $target, ConstraintFamily $family, array $config, ?string $calendarEntryId, RuleIntensity $ruleType = RuleIntensity::HARD): Constraint
     {
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());

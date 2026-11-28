@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\VenueTravelRuleIntensity;
+use App\Enum\RuleIntensity;
 use App\Repository\VenueTravelRuleSettingRepository;
 use App\Structure\Family;
 use App\Structure\Level;
@@ -15,12 +15,11 @@ use Doctrine\ORM\Mapping as ORM;
  * Le levier d'intensité de la règle implicite « Trajet entre gymnases » (P2-53 RMM-8 PR-4).
  *
  * UN réglage par club+saison — un SINGLETON, pas une collection par clé : la règle de trajet est
- * unique. Trois réglages : le cran {@see VenueTravelRuleIntensity} (OFF = inactive / PREFERRED =
- * préférence souple / MANDATORY = obligatoire), le `toleranceMinutes` (battement toléré, retranché
+ * unique. Trois réglages : le cran {@see RuleIntensity} (OFF = inactive / PREFERRED =
+ * préférence souple / HARD = obligatoire), le `toleranceMinutes` (battement toléré, retranché
  * du barème pour l'écart exigé) et le `defaultMinutes` (barème d'un couple sans temps). Le
- * vocabulaire d'intensité est DÉDIÉ, PAS `ImplicitRuleIntensity` (HARD/PREFERRED/OFF) ni
- * `TeamLinkIntensity` (passerelles, sans OFF) : d'où un store minimal plutôt qu'une 6ᵉ clé forcée
- * dans `implicit_rule_setting`.
+ * cran est rangé dans le vocabulaire unique et part au moteur par `RuleIntensity::engineValue()`
+ * (HARD y devient MANDATORY).
  *
  * ⚠ Portée : club+saison SEULEMENT (patron de la matrice `venue_travel_time`, elle aussi
  * club+saison, jamais copiée au plan — ADR-0002). ABSENCE DE LIGNE = DÉFAUTS (PREFERRED,
@@ -59,10 +58,10 @@ class VenueTravelRuleSetting implements TenantOwnedInterface
     /**
      * OFF : la règle n'est pas émise (planning comme un club sans matrice, matrice conservée).
      * PREFERRED (défaut) : le solveur PRÉFÈRE des enchaînements de gymnases proches, sans s'imposer.
-     * MANDATORY : il DOIT les honorer (contrainte dure — peut rendre le planning infaisable).
+     * HARD : il DOIT les honorer (contrainte dure — peut rendre le planning infaisable).
      */
-    #[ORM\Column(name: 'intensity', length: 20, enumType: VenueTravelRuleIntensity::class, options: ['default' => 'PREFERRED'])]
-    private VenueTravelRuleIntensity $intensity = VenueTravelRuleIntensity::PREFERRED;
+    #[ORM\Column(name: 'intensity', length: 20, enumType: RuleIntensity::class, options: ['default' => 'PREFERRED'])]
+    private RuleIntensity $intensity = RuleIntensity::PREFERRED;
 
     /**
      * Battement toléré (minutes) : le club accepte qu'on parte un peu avant la fin ou qu'on démarre
@@ -158,12 +157,12 @@ class VenueTravelRuleSetting implements TenantOwnedInterface
         return $this;
     }
 
-    public function getIntensity(): VenueTravelRuleIntensity
+    public function getIntensity(): RuleIntensity
     {
         return $this->intensity;
     }
 
-    public function setIntensity(VenueTravelRuleIntensity $intensity): self
+    public function setIntensity(RuleIntensity $intensity): self
     {
         $this->intensity = $intensity;
 
