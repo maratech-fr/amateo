@@ -45,6 +45,11 @@ use Symfony\Component\Console\Output\BufferedOutput;
  * de production n'en a aucun en cours). Hors transaction de test (`SkipDatabaseRollback`) : la base du cas
  * est détruite à la fin de chaque cas, le modèle à la fin de la classe ; la base de test n'est pas touchée.
  *
+ * Chantier « Les plannings dans leur bulle », PR 1 (ADR-0008) : la base migrée garde les lignes de période qu'elle
+ * avait, cochées, alors que le décor neuf des références 12, 13 et 24 illustre « posé après la naissance, décoché ».
+ * Pour ces trois cas, la chaîne compare donc à leur demande d'avant la PR 1, rangée à part
+ * ({@see self::MIGRATED_REFERENCES}) ; tous les autres cas comparent au fichier de la référence.
+ *
  * Bloquant (step `Blocking suite` de `ci.yml`, `docs/testing/blocking-tests.md`) : le groupe `phase1` est requis.
  */
 #[Group('phase1')]
@@ -149,6 +154,16 @@ final class Lot4MigrationChainTest extends KernelTestCase
     private const string COMPLEMENTS_FILE = __DIR__ . '/../../Fixtures/lot-9/complements.sql';
 
     private const array DATABASE_VARIABLES = ['DATABASE_URL', 'DATABASE_ADMIN_URL'];
+
+    /**
+     * Les références dont la demande migrée diffère de celle du décor neuf : la base migrée garde ses lignes de période
+     * cochées, le décor neuf pose U17 et la contrainte 42 après la naissance, décochées. Référence => fichier comparé.
+     */
+    private const array MIGRATED_REFERENCES = [
+        'periode-12-vacances-reglages' => 'periode-12-vacances-reglages.migree',
+        'periode-13-fermeture-reglages' => 'periode-13-fermeture-reglages.migree',
+        'periode-24-vacances-regle-eteinte-cochee' => 'periode-24-vacances-regle-eteinte-cochee.migree',
+    ];
 
     private static ?string $testDatabase = null;
 
@@ -277,7 +292,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
             'validation' => $this->runMoveValidation((string) $arguments['slot'], $arguments['target']),
         };
 
-        $this->assertReference($reference, $body);
+        $this->assertReference(self::MIGRATED_REFERENCES[$reference] ?? $reference, $body);
     }
 
     /**
