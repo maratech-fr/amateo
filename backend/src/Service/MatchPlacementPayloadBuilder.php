@@ -20,12 +20,12 @@ use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\ConflictPersonRole;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
+use App\Enum\RuleIntensity;
 use App\Matches\FederalFollowUp;
 use App\Matches\HandPlaced;
 use App\Plans\InForce;
@@ -167,7 +167,7 @@ final class MatchPlacementPayloadBuilder
             // (le processeur n'écrit rien d'autre en scope TEAM).
             $teamId = $ban->getScopeTargetId();
             $venueId = $ban->getVenueId();
-            if (ConstraintRuleType::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
+            if (RuleIntensity::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
                 continue;
             }
             $forbiddenVenuesByTeam[$teamId][$venueId] = true;

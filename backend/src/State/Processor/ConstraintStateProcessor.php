@@ -10,8 +10,8 @@ use App\Entity\Constraint;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Plans\PlanComposition;
 use App\Service\ClosurePinRemover;
 use App\Service\ConstraintConfigValidator;
@@ -303,7 +303,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             return;
         }
         if (ConstraintFamily::FACILITY === $entity->getFamily()
-            && ConstraintRuleType::HARD === $entity->getRuleType()
+            && RuleIntensity::HARD === $entity->getRuleType()
         ) {
             $this->refuse('Une préférence de gymnase ne peut pas être obligatoire — choisissez « impose ».');
         }
@@ -455,8 +455,10 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         return ConstraintFamily::tryFrom($value ?? '') ?? throw $this->unknownEnumValue('family', $value, ConstraintFamily::values());
     }
 
-    private function parseRuleType(?string $value): ConstraintRuleType
+    private function parseRuleType(?string $value): RuleIntensity
     {
-        return ConstraintRuleType::tryFrom($value ?? '') ?? throw $this->unknownEnumValue('ruleType', $value, ConstraintRuleType::values());
+        $accepted = RuleIntensity::withoutOff();
+
+        return null !== $value && \in_array($value, $accepted, true) ? RuleIntensity::from($value) : throw $this->unknownEnumValue('ruleType', $value, $accepted);
     }
 }

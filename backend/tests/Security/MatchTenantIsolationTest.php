@@ -30,7 +30,6 @@ use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\CompetitionType;
 use App\Enum\ConflictResolutionStatus;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FbiCorrectionField;
 use App\Enum\FbiIngestionSource;
@@ -38,6 +37,7 @@ use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureReviewState;
 use App\Enum\FixtureStatus;
 use App\Enum\OpponentVenueLinkSource;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Enum\TeamLinkType;
@@ -735,7 +735,7 @@ final class MatchTenantIsolationTest extends WebTestCase
         self::assertSame($seasonA->getId(), $ban->getSeasonId());
         self::assertSame($teamA->getId(), $ban->getScopeTargetId());
         self::assertSame($venueA->getId(), $ban->getVenueId());
-        self::assertSame(ConstraintRuleType::HARD, $ban->getRuleType());
+        self::assertSame(RuleIntensity::HARD, $ban->getRuleType());
         self::assertSame([], $ban->getDaysOfWeek(), 'une interdiction ne porte aucun jour');
 
         // Une PRÉFÉRENCE (PREFERRED) est refusée pour une interdiction (422 nommé).
@@ -799,7 +799,7 @@ final class MatchTenantIsolationTest extends WebTestCase
         self::assertInstanceOf(MatchConstraint::class, $unavailability);
         self::assertSame($seasonA->getId(), $unavailability->getSeasonId());
         self::assertSame($coachA->getId(), $unavailability->getScopeTargetId());
-        self::assertSame(ConstraintRuleType::PREFERRED, $unavailability->getRuleType());
+        self::assertSame(RuleIntensity::PREFERRED, $unavailability->getRuleType());
         self::assertSame([6], $unavailability->getDaysOfWeek());
         self::assertSame('14:00', $unavailability->getKickoffMin()?->format('H:i'));
         self::assertNull($unavailability->getVenueId(), 'une indisponibilité ne porte aucun gymnase');

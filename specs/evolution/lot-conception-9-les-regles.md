@@ -177,6 +177,16 @@ Hors lot : le plancher de séances d'une équipe (`Team.php:76`) et les méthode
 - Écran : `shared/lib/ruleIntensity.ts` ; `matches/TeamLinksSection.tsx:125-241`, `matches/lib/teamLinkLabel.ts:15`, `wizard/steps/ImplicitRulesPanel.tsx:42-45`, `:232-235`, types d'API.
 - Tests : lignes 6 à 12. `/security-review` : non.
 
+**Livrée le 2026-11-28 (PR 2), sur `lot/conception`, non déployée.** Écarts au plan, tels que livrés :
+- (a) `Enum/RuleIntensity.php` remplace `ImplicitRuleIntensity`, `ConstraintRuleType`, `TeamLinkIntensity` et `VenueTravelRuleIntensity` ; `withoutOff()` donne la liste d'une règle active ; `engineValue()` est appelée aux trois sites (`ScheduleConstraintBuilder.php:225`, `:545`, `:1357`). `engine/CONTRACT_VERSION` est inchangé et les références 1 à 25 restent identiques à l'octet.
+- (b) `Entity/MatchConstraint.php` et `ConstraintsPage.tsx`, que le §12 déclarait interdits, sont touchés pour les types seulement : l'enum qu'ils importaient est supprimé.
+- (c) Une ligne de `Service/DevScheduleReportWriter.php` s'ajoute (le tri d'un rapport de dev connaît `OFF`).
+- (d) `INTENSITY_CRANS` et `TRAVEL_INTENSITY_CRANS` d'`ImplicitRulesPanel.tsx` sont identiques et ne sont pas fusionnées.
+- (e) Migration `Version20261207120000` : la garde (valeur hors liste) est une seconde ceinture : elle s'exécute avant toute conversion et nomme la cause, alors que les cinq CHECK, posés en dernier, refuseraient de toute façon une valeur restante. Elle est réversible (`down` rend `MANDATORY`).
+- (f) Ligne 10 : « un transfert de doléance n'écrit que dur ou souhaité » est couvert par `CoachWishTransferTest` (types adaptés), sans assertion neuve ; la garde des graines est `RuleIntensityCheckTest`.
+- (g) L'API refuse `MANDATORY` (passerelle, trajet) et `OFF` (contrainte, règle de match, passerelle) en 422 ; l'empreinte de la règle de trajet ne change pas.
+- (h) Tests neufs : `Api/RuleIntensityTest`, `Integration/RuleIntensityCheckTest`, `Integration/Migration/Lot9CopiesConversionTest`, et des cas dans `Lot4MigrationChainTest` (déjà bloquant). Les trois fichiers neufs ne sont pas dans le step `Blocking suite` de `ci.yml`.
+
 ### PR 3 · « Le trajet rejoint les réglages de règles »
 - Migration irréversible : (1) s'annule si un plan de période ne porte aucune ligne de bien-être ; (2) la ligne de la saison devient la ligne `travelTime` du plan de saison, même identifiant ; (3) chaque plan de période reçoit une ligne aux valeurs de sa saison ; (4) s'annule si le compte diffère ; (5) copies converties ; (6) table supprimée.
 - Code : `ImplicitRuleSetting`, `ImplicitRuleSettingRepository`, lecteur et écrivain du trajet, `ScheduleConstraintBuilder` (`:325`, `:522`, `:1381`), `SchedulePlanProvisioner.php:971-973`, `PlanStates`, `PlanBirth.php:141-144`, `SeasonTransitionService.php:543-567`, `FamilyCatalog::coldOf`.

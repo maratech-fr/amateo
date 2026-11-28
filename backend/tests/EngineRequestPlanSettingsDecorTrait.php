@@ -16,10 +16,9 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\VenuePeriodMode;
 use App\Plans\PlanComposition;
 use DateTimeImmutable;
@@ -99,7 +98,7 @@ trait EngineRequestPlanSettingsDecorTrait
     {
         $em = $this->erEm();
         $this->erSeasonImplicitRule(32);
-        $this->erConstraint(31, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '17:30']);
+        $this->erConstraint(31, ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '17:30']);
         $em->persist((new CalendarEntry)->setId(self::ER_HOLIDAY_MOTHER)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances d\'hiver')
             ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-03-01'))
@@ -109,7 +108,7 @@ trait EngineRequestPlanSettingsDecorTrait
             ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-02-22'))
             ->setStatus(CalendarEntryStatus::ACTIVE)->setParentEntryId(self::ER_HOLIDAY_MOTHER);
         $em->persist($week);
-        $this->erConstraint(32, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::DAY, ConstraintRuleType::PREFERRED, ['forbiddenDays' => [4]], self::ER_HOLIDAY_MOTHER);
+        $this->erConstraint(32, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['forbiddenDays' => [4]], self::ER_HOLIDAY_MOTHER);
         $planId = $this->planIdOf($week);
 
         // Plan ancien : sans copie des règles de bien-être, il lit celles de la saison.
@@ -141,7 +140,7 @@ trait EngineRequestPlanSettingsDecorTrait
             ->setStartDate(new DateTimeImmutable('2026-03-09'))->setEndDate(new DateTimeImmutable('2026-03-15'))
             ->setStatus(CalendarEntryStatus::ACTIVE);
         $em->persist($entry);
-        $this->erConstraint(41, ConstraintScope::FACILITY, self::ER_VENUE_NORD, ConstraintFamily::FACILITY, ConstraintRuleType::HARD, ['type' => 'venue_closed', 'startDate' => '2026-03-10', 'endDate' => '2026-03-11'], self::ER_CLOSURE_SETTINGS);
+        $this->erConstraint(41, ConstraintScope::FACILITY, self::ER_VENUE_NORD, ConstraintFamily::FACILITY, RuleIntensity::HARD, ['type' => 'venue_closed', 'startDate' => '2026-03-10', 'endDate' => '2026-03-11'], self::ER_CLOSURE_SETTINGS);
         $planId = $this->planIdOf($entry);
         $em->flush();
 
@@ -156,7 +155,7 @@ trait EngineRequestPlanSettingsDecorTrait
         $this->erVenueSetting(41, $planId, self::ER_VENUE_NORD, VenuePeriodMode::BLANK, null);
         $em->flush();
 
-        $this->erConstraint(42, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '19:00']);
+        $this->erConstraint(42, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '19:00']);
         $this->erTeamAfterBirth(self::ER_TEAM_U17_CLOSURE, 'U17 F');
 
         return $planId;
@@ -179,7 +178,7 @@ trait EngineRequestPlanSettingsDecorTrait
     private function erSeasonImplicitRule(int $n): void
     {
         $this->erEm()->persist((new ImplicitRuleSetting)->setId(self::erId('a1e5', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
-            ->setRuleKey(ImplicitRuleKey::MAX_CONSECUTIVE_DAYS)->setIntensity(ImplicitRuleIntensity::PREFERRED)->setParams(['maxConsecutiveDays' => 3])
+            ->setRuleKey(ImplicitRuleKey::MAX_CONSECUTIVE_DAYS)->setIntensity(RuleIntensity::PREFERRED)->setParams(['maxConsecutiveDays' => 3])
             ->setSchedulePlanId($this->erSeasonPlanId()));
     }
 

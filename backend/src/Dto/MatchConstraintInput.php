@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 
@@ -40,7 +40,7 @@ class MatchConstraintInput
     public ?string $scopeTargetId = null;
 
     #[Assert\NotBlank]
-    #[Assert\Choice(callback: [ConstraintRuleType::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'withoutOff'])]
     #[Groups(['write'])]
     public ?string $ruleType = null;
 

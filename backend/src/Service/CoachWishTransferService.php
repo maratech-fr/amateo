@@ -11,8 +11,8 @@ use App\Entity\PlanTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Exception\ScheduleGenerationInProgressException;
 use App\Plans\PlanComposition;
 use App\Structure\PersonDirectory;
@@ -239,7 +239,7 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::COACH)
             ->setScopeTargetId($coachId)
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['unavailableDays' => $days]);
         $this->entityManager->persist($constraint);
     }
@@ -253,7 +253,7 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['forbiddenDays' => $days]);
         $this->entityManager->persist($constraint);
     }
@@ -266,7 +266,7 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['preferredDays' => $wish->getWishedDays()]);
         $this->entityManager->persist($constraint);
     }
@@ -285,7 +285,7 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig([]);
         $this->entityManager->persist($constraint);
     }

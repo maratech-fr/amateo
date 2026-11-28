@@ -15,9 +15,9 @@ use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForceCoherence;
@@ -290,16 +290,16 @@ final class InForceCoherenceTest extends KernelTestCase
                     ->setCoachId(self::ER_COACH_B)->setTeamId(self::ER_TEAM_U15)->setIsActive(true));
                 break;
             case 'règle d\'équipe':
-                $this->erConstraint(11, ConstraintScope::TEAM, self::ER_TEAM_U15, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '19:00']);
+                $this->erConstraint(11, ConstraintScope::TEAM, self::ER_TEAM_U15, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '19:00']);
                 break;
             case 'règle de coach':
-                $this->erConstraint(12, ConstraintScope::COACH, self::ER_COACH_B, ConstraintFamily::COACH_AVAILABILITY, ConstraintRuleType::HARD, ['unavailableDays' => [6]]);
+                $this->erConstraint(12, ConstraintScope::COACH, self::ER_COACH_B, ConstraintFamily::COACH_AVAILABILITY, RuleIntensity::HARD, ['unavailableDays' => [6]]);
                 break;
             case 'règle de gymnase':
-                $this->erConstraint(13, ConstraintScope::FACILITY, self::ER_VENUE_SUD, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '19:00']);
+                $this->erConstraint(13, ConstraintScope::FACILITY, self::ER_VENUE_SUD, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '19:00']);
                 break;
             case 'règle de club':
-                $this->erConstraint(14, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '17:00']);
+                $this->erConstraint(14, ConstraintScope::CLUB, null, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '17:00']);
                 break;
             case 'créneau retiré':
                 $em->remove($this->found(VenueTrainingSlot::class, self::erId('a7a1', 4)));

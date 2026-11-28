@@ -351,16 +351,15 @@ contraintes uniques concurrentes).
 
 Le réglage qui décide si la règle implicite `travelTime` (§ ci-dessous) est inactive, une
 préférence souple ou une contrainte dure — store DÉDIÉ `VenueTravelRuleSetting` (singleton
-club+saison, `App\Entity\VenueTravelRuleSetting`) plutôt qu'une 6ᵉ clé d'`ImplicitRuleSetting` : la
-colonne `intensity` de ce dernier est typée `enumType: ImplicitRuleIntensity` (HARD/PREFERRED/OFF),
-incapable de porter MANDATORY sans altérer les 5 règles de bien-être. Décision consignée
-`etat-des-lieux.md` §2.
+club+saison, `App\Entity\VenueTravelRuleSetting`) plutôt qu'une 6ᵉ clé d'`ImplicitRuleSetting`.
+Décision consignée `etat-des-lieux.md` §2.
 
 **Trois réglages** (décision fondateur 2026-09-30, la règle gagne un troisième cran) :
 
-- **`intensity`** — vocabulaire DÉDIÉ `App\Enum\VenueTravelRuleIntensity` (`OFF`/`PREFERRED`/
-  `MANDATORY`) : **distinct** de `TeamLinkIntensity` (passerelles, PREFERRED/MANDATORY seulement),
-  qui n'a aucun sens pour `OFF`. `OFF` (« Inactive ») ⇒ la règle **n'est pas émise** au solveur (le
+- **`intensity`** — vocabulaire unique `App\Enum\RuleIntensity` (`OFF`/`PREFERRED`/`HARD`), le
+  même que les contraintes, les passerelles et le bien-être : `HARD` est rangé tel quel et part au
+  moteur en `MANDATORY` (`RuleIntensity::engineValue()`, `ScheduleConstraintBuilder.php:545`) ; l'empreinte d'une version garde le mot du moteur (`:225`).
+  `OFF` (« Inactive ») ⇒ la règle **n'est pas émise** au solveur (le
   payload devient byte-identique à un club sans matrice) — la matrice `place_travel_time`, elle,
   reste **STOCKÉE**, elle n'est simplement pas envoyée.
 - **`toleranceMinutes`** (« battement toléré », défaut **20**, bornes 0-60 côté écran) — retranché
@@ -380,9 +379,8 @@ Mécanique commune :
   n'a jamais été réglé — `{ruleKey, intensity, toleranceMinutes, defaultMinutes, isDefault}`.
   Lecture ouverte (pas de garde management).
 - **`PUT`** upserte les trois réglages — **management** (SEC-07, avant le 409 de saison archivée) ;
-  `intensity` hors `OFF`/`PREFERRED`/`MANDATORY` (un vocabulaire bien-être HARD, par exemple) rend
-  **422** (`VenueTravelRuleSettingInput`, `Assert\Choice` dérivé de
-  `VenueTravelRuleIntensity::values()`).
+  `intensity` hors `OFF`/`PREFERRED`/`HARD` (`MANDATORY`, par exemple) rend **422**
+  (`VenueTravelRuleSettingInput`, `Assert\Choice` dérivé de `RuleIntensity::values()`).
 - **Recopie N+1** (`SeasonTransitionService`) et **purge** (`SeasonDataPurger`) suivent le même
   patron que la matrice qu'il gouverne.
 - Absence de ligne = défauts `PREFERRED`/20/20 : un club qui n'a jamais touché le levier garde un

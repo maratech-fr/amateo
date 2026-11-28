@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use App\Enum\ImplicitRuleIntensity;
+use App\Enum\RuleIntensity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 
@@ -25,7 +25,7 @@ class ImplicitRuleSettingInput
     public ?string $schedulePlanId = null;
 
     #[Assert\NotBlank]
-    #[Assert\Choice(callback: [ImplicitRuleIntensity::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'values'])]
     #[Groups(['write'])]
     public ?string $intensity = null;
 

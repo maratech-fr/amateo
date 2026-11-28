@@ -20,9 +20,9 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Export\ExportEmptyWindow;
@@ -609,7 +609,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($carrier->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);

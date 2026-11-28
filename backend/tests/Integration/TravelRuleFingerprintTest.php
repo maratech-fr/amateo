@@ -10,8 +10,8 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTravelRuleSetting;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Enum\VenueTravelTimeSource;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
@@ -61,7 +61,7 @@ final class TravelRuleFingerprintTest extends KernelTestCase
     #[TestWith([true])]
     public function testChangingTheTravelRuleChangesTheFingerprint(bool $withMatrix): void
     {
-        $rule = (new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(VenueTravelRuleIntensity::MANDATORY);
+        $rule = (new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(RuleIntensity::HARD);
         $this->em->persist($rule);
         if ($withMatrix) {
             $this->addTravelTime(15);
@@ -72,7 +72,7 @@ final class TravelRuleFingerprintTest extends KernelTestCase
         // L'empreinte vide l'EntityManager : la règle se relit avant d'être changée.
         $rule = $this->em->find(VenueTravelRuleSetting::class, $rule->getId());
         self::assertInstanceOf(VenueTravelRuleSetting::class, $rule);
-        $rule->setIntensity(VenueTravelRuleIntensity::PREFERRED);
+        $rule->setIntensity(RuleIntensity::PREFERRED);
         $this->em->flush();
         $preferred = $this->fingerprint();
         self::assertNotSame($mandatory, $preferred, 'la règle de trajet passée d\'obligatoire à souhaitée périme le planning : elle est froide');
@@ -87,7 +87,7 @@ final class TravelRuleFingerprintTest extends KernelTestCase
     /** Saisir un temps de trajet, le premier compris (matrice vide au départ), puis le corriger, ne change pas l'empreinte. */
     public function testEnteringTheFirstTravelTimeLeavesTheFingerprint(): void
     {
-        $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(VenueTravelRuleIntensity::MANDATORY));
+        $this->em->persist((new VenueTravelRuleSetting)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setIntensity(RuleIntensity::HARD));
         $this->em->flush();
         $before = $this->fingerprint();
         self::assertSame([], $this->request()['venueTravelTimes'] ?? [], 'témoin : la matrice est vide au départ');
@@ -102,6 +102,29 @@ final class TravelRuleFingerprintTest extends KernelTestCase
         $travel->setDrivingMinutes(25);
         $this->em->flush();
         self::assertSame($before, $this->fingerprint(), 'le corriger ne périme rien non plus');
+    }
+
+    /**
+     * Lot 9, PR 2 (ligne 7 du plan) : l'empreinte d'une version au trajet obligatoire est la même avant et après le
+     * vocabulaire unique. La règle arrive rangée (`HARD`) et se traduit dans l'empreinte seulement (`MANDATORY`, comme
+     * la demande) : la valeur figée ci-dessous est celle que le code d'avant le lot calculait pour la même règle écrite
+     * `MANDATORY`. Une empreinte qui hacherait le mot rangé périmerait, à la conversion, toute version déjà générée au
+     * trajet obligatoire. Aux défauts, l'empreinte reste celle de la demande seule.
+     */
+    public function testAHardTravelRuleKeepsTheFingerprintComputedBeforeTheLot(): void
+    {
+        $payload = ['teams' => [['id' => '7ea00000-0000-4000-8000-000000000001', 'name' => 'U15 M']]];
+
+        self::assertSame(
+            '02083b0812595e7fa863aa8d4eea87bbf1bebe1797e67aa1e0fc90eb1a3e97c1',
+            ScheduleConstraintBuilder::fingerprint($payload, ['defaultMinutes' => 15, 'intensity' => 'HARD', 'toleranceMinutes' => 10]),
+            'trajet obligatoire, battement 10, défaut 15 : l\'empreinte d\'avant le lot (calculée sur MANDATORY)',
+        );
+        self::assertSame(
+            ScheduleConstraintBuilder::structureHash($payload),
+            ScheduleConstraintBuilder::fingerprint($payload, ['defaultMinutes' => 20, 'intensity' => 'PREFERRED', 'toleranceMinutes' => 20]),
+            'aux défauts, l\'empreinte est celle de la demande seule',
+        );
     }
 
     protected function setUp(): void

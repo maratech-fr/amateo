@@ -383,7 +383,7 @@ Contrat **1.12** (le MÊME que `/generate` — un seul contrat pour les trois en
 | `LOCK` | Règle « figée » | Traité **exactement comme `HARD`** : TIME/DAY → `time_windows` ; FACILITY → `forced_venues` / `venue_minimums`. La collection `fixed_slots` n'est alimentée par **aucune** branche de `parse_v2_constraints` (chemin résiduel). ⚠ Ne pas confondre avec `slotTemplates[].lockLevel`, autre mécanisme (cf. §5 Hard locks) |
 
 > `BONUS` **n'existe plus dans le produit** (ENG-12) :
-> l'enum backend `ConstraintRuleType` ne compte plus que HARD/PREFERRED/LOCK — une écriture
+> la liste backend de `ruleType` (`RuleIntensity::withoutOff()`) ne compte plus que HARD/PREFERRED — une écriture
 > `ruleType: "BONUS"` rend 422 avant même d'atteindre le moteur. `parse_v2_constraints` n'a donc
 > plus de normalisation `BONUS → PREFERRED` à faire (`rule_type` reste une chaîne libre côté
 > Pydantic — c'est le backend, pas le moteur, qui ferme la porte).

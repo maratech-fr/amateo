@@ -6,8 +6,8 @@ namespace App\Tests\Unit\Service;
 
 use App\Entity\Constraint;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Service\ConstraintConfigValidator;
 use App\Service\ConstraintValidationService;
 use PHPUnit\Framework\Attributes\Group;
@@ -24,14 +24,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::DAY);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['forbiddenDays' => [1, 2]]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-1');
         $c2->setFamily(ConstraintFamily::DAY);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['forbiddenDays' => [3, 4]]);
 
         $conflicts = $this->service->detectConflicts([$c1, $c2]);
@@ -45,14 +45,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::DAY);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['allowedDays' => [1, 2, 3]]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-1');
         $c2->setFamily(ConstraintFamily::DAY);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['forbiddenDays' => [1]]);
 
         $conflicts = $this->service->detectConflicts([$c1, $c2]);
@@ -69,14 +69,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00']);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-1');
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['minStartTime' => '19:00']);
 
         $conflicts = $this->service->detectConflicts([$c1, $c2]);
@@ -91,14 +91,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::DAY);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['allowedDays' => [1]]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-2');
         $c2->setFamily(ConstraintFamily::DAY);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['forbiddenDays' => [1]]);
 
         $conflicts = $this->service->detectConflicts([$c1, $c2]);
@@ -112,14 +112,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00']);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-1');
         $c2->setFamily(ConstraintFamily::DAY);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['forbiddenDays' => [1]]);
 
         $conflicts = $this->service->detectConflicts([$c1, $c2]);
@@ -133,14 +133,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::DAY);
-        $c1->setRuleType(ConstraintRuleType::PREFERRED);
+        $c1->setRuleType(RuleIntensity::PREFERRED);
         $c1->setConfig(['allowedDays' => [1]]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-1');
         $c2->setFamily(ConstraintFamily::DAY);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['forbiddenDays' => [1]]);
 
         $conflicts = $this->service->detectConflicts([$c1, $c2]);
@@ -155,13 +155,13 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1 = new Constraint;
         $c1->setScope(ConstraintScope::CLUB);
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00', 'targetTag' => 'EMB']);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::CLUB);
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['minStartTime' => '18:50', 'targetTag' => 'SENIOR']);
 
         self::assertCount(0, $this->service->detectConflicts([$c1, $c2]));
@@ -174,13 +174,13 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1 = new Constraint;
         $c1->setScope(ConstraintScope::CLUB);
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00']); // no targetTag → all teams
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::CLUB);
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['minStartTime' => '18:50', 'targetTag' => 'SENIOR']);
 
         self::assertCount(1, $this->service->detectConflicts([$c1, $c2]));
@@ -195,13 +195,13 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1 = new Constraint;
         $c1->setScope(ConstraintScope::CLUB);
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00', 'targetTags' => ['ADULTE', 'COMPETITION']]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::CLUB);
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['minStartTime' => '18:50', 'targetTags' => ['COMPETITION']]);
 
         self::assertCount(1, $this->service->detectConflicts([$c1, $c2]), 'COMPETITION est commun aux deux cibles → recouvrement');
@@ -216,13 +216,13 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1 = new Constraint;
         $c1->setScope(ConstraintScope::CLUB);
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00', 'targetTags' => ['ADULTE']]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::CLUB);
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['minStartTime' => '18:50', 'targetTags' => ['BABY']]);
 
         self::assertCount(0, $this->service->detectConflicts([$c1, $c2]));
@@ -242,13 +242,13 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1 = new Constraint;
         $c1->setScope(ConstraintScope::CLUB);
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['maxStartTime' => '18:00', 'targetTags' => ['ADULTE'], 'excludeTags' => ['LOISIR_ADULTE']]);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::CLUB);
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['minStartTime' => '18:50', 'targetTags' => ['BABY']]);
 
         self::assertCount(0, $this->service->detectConflicts([$c1, $c2]), 'une exclusion ne peut que RÉTRÉCIR une cible : elle ne crée jamais un recouvrement');
@@ -262,14 +262,14 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::TIME);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['minStartTime' => '19:00']);
 
         $c2 = new Constraint;
         $c2->setScope(ConstraintScope::TEAM);
         $c2->setScopeTargetId('team-1');
         $c2->setFamily(ConstraintFamily::TIME);
-        $c2->setRuleType(ConstraintRuleType::HARD);
+        $c2->setRuleType(RuleIntensity::HARD);
         $c2->setConfig(['maxStartTime' => '18:00']);
 
         self::assertCount(1, $this->service->detectConflicts([$c1, $c2]));
@@ -287,7 +287,7 @@ final class ConflictDetectionServiceTest extends TestCase
         $c1->setScope(ConstraintScope::TEAM);
         $c1->setScopeTargetId('team-1');
         $c1->setFamily(ConstraintFamily::DAY);
-        $c1->setRuleType(ConstraintRuleType::HARD);
+        $c1->setRuleType(RuleIntensity::HARD);
         $c1->setConfig(['forbiddenDays' => [1]]);
 
         $conflicts = $this->service->detectConflicts([$c1]);

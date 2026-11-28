@@ -12,8 +12,8 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\PeriodConstraintSelector;
@@ -225,7 +225,7 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
         $c->setScope($scope);
         $c->setScopeTargetId($target);
         $c->setFamily(ConstraintScope::COACH === $scope ? ConstraintFamily::COACH_AVAILABILITY : (ConstraintScope::FACILITY === $scope ? ConstraintFamily::FACILITY : ConstraintFamily::TIME));
-        $c->setRuleType(ConstraintRuleType::PREFERRED);
+        $c->setRuleType(RuleIntensity::PREFERRED);
         $c->setName('Sélection ' . $scope->value . ' ' . uniqid());
         $c->setConfig([]);
         $c->setIsActive(true);

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\TeamLinkIntensity;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
 use App\Repository\TeamLinkRepository;
 use App\Structure\Family;
@@ -78,8 +78,8 @@ class TeamLink implements TenantOwnedInterface
      * (créé avant ce champ, migration DEFAULT 'PREFERRED') devient PREFERRED. Ne
      * touche pas le rail matchs — arbitrage fondateur n°1.
      */
-    #[ORM\Column(name: 'training_intensity', length: 20, enumType: TeamLinkIntensity::class, options: ['default' => 'PREFERRED'])]
-    private TeamLinkIntensity $trainingIntensity = TeamLinkIntensity::PREFERRED;
+    #[ORM\Column(name: 'training_intensity', length: 20, enumType: RuleIntensity::class, options: ['default' => 'PREFERRED'])]
+    private RuleIntensity $trainingIntensity = RuleIntensity::PREFERRED;
 
     public function __construct()
     {
@@ -196,12 +196,12 @@ class TeamLink implements TenantOwnedInterface
         return $this;
     }
 
-    public function getTrainingIntensity(): TeamLinkIntensity
+    public function getTrainingIntensity(): RuleIntensity
     {
         return $this->trainingIntensity;
     }
 
-    public function setTrainingIntensity(TeamLinkIntensity $trainingIntensity): self
+    public function setTrainingIntensity(RuleIntensity $trainingIntensity): self
     {
         $this->trainingIntensity = $trainingIntensity;
 

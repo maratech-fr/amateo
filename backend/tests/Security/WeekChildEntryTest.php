@@ -13,8 +13,8 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -388,7 +388,7 @@ final class WeekChildEntryTest extends WebTestCase
         $dated->setName('Barros fermé');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setScopeTargetId($venueId);
         $dated->setConfig(['type' => 'venue_closed']);
         $dated->setCalendarEntryId($motherId);

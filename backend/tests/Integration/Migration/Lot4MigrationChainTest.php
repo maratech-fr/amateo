@@ -81,8 +81,15 @@ final class Lot4MigrationChainTest extends KernelTestCase
      *
      * Lot 5, PR 3 « Charger : une seule définition » : suppression de la table des photos `schedule_structure_snapshot`,
      * sans retour (testTheChainDropsThePhotoTable).
+     *
+     * Lot 9, PR 2 « un seul vocabulaire d'intensité » : `MANDATORY` devient `HARD` sur les passerelles et le trajet,
+     * copies des versions comprises ; cinq colonnes fermées par un CHECK ; s'annule sur une valeur hors liste
+     * (testTheIntensityConversionRenamesMandatoryToHard, testTheIntensityConversionIsCancelledOnAWordOutsideTheList).
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000'];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION];
+
+    /** Lot 9, PR 2 : la migration du vocabulaire unique. */
+    private const string INTENSITY_MIGRATION = 'DoctrineMigrations\Version20261207120000';
 
     /**
      * Les contraintes permanentes du décor des références 12 et 13 (`EngineRequestDecorTrait`,
@@ -119,6 +126,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
     private const string DECOR_CLUB = 'c10b0000-0000-4000-8000-000000000001';
 
     private const string DECOR_SEASON = '5ea50000-0000-4000-8000-000000000001';
+
+    /** La passerelle obligatoire U15 M → SM1 des références 23 et 24 (`tests/Fixtures/lot-9/complements.sql`). */
+    private const string ER_LINK_23 = '11c00000-0000-4000-8000-000000000023';
 
     private const string SCHEMA_FILE = __DIR__ . '/../../Fixtures/lot-4/schema-avant.sql';
 
@@ -728,6 +738,60 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame([], array_values(array_intersect(self::LOT_MIGRATIONS, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')))), 'la migration n\'est pas enregistrée');
         self::assertTrue($this->columnExists($admin, 'season', 'live_context_schedule_id'), 'le pointeur de la saison est toujours là');
         self::assertSame($nullBefore, (int) $admin->fetchOne('SELECT COUNT(*) FROM venue_training_slot WHERE schedule_plan_id IS NULL'), 'aucune ligne n\'a été convertie');
+    }
+
+    /**
+     * Lot 9, PR 2 (ligne 8 du plan) : la passerelle et le trajet obligatoires, rangés `MANDATORY` avant le lot, sont
+     * rangés `HARD` après la chaîne ; une passerelle souhaitée reste `PREFERRED` ; plus aucune des cinq colonnes
+     * d'intensité ne porte le mot du moteur. La demande, elle, ne bouge pas (cas 23 de
+     * testTheMigratedDecorGivesTheReferenceRequest). Que la base refuse ensuite ces mots :
+     * `Integration/RuleIntensityCheckTest`, sur la base de test migrée par la même chaîne.
+     */
+    #[TestWith(['socle-23-trajet-passerelle-regle-eteinte'])]
+    public function testTheIntensityConversionRenamesMandatoryToHard(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        $preferred = '11c00000-0000-4000-8000-0000000000b1';
+        $admin->executeStatement(
+            'INSERT INTO team_link SELECT * FROM json_populate_record(NULL::team_link, (SELECT (row_to_json(l)::jsonb || jsonb_build_object(\'id\', ?::text, \'team_a_id\', ?::text, \'training_intensity\', \'PREFERRED\'))::json FROM team_link l WHERE l.id = ?))',
+            [$preferred, self::DECOR_TEAMS['U13 F'], self::ER_LINK_23],
+        );
+        self::assertSame(['MANDATORY', 'MANDATORY', 'PREFERRED'], [
+            $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [self::ER_LINK_23]),
+            $admin->fetchOne('SELECT intensity FROM venue_travel_rule_setting WHERE season_id = ?', [self::DECOR_SEASON]),
+            $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [$preferred]),
+        ], 'témoin : passerelle et trajet obligatoires rangés MANDATORY, une passerelle souhaitée');
+
+        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+
+        self::assertSame('HARD', $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [self::ER_LINK_23]), 'la passerelle obligatoire est rangée HARD');
+        self::assertSame('HARD', $admin->fetchOne('SELECT intensity FROM venue_travel_rule_setting WHERE season_id = ?', [self::DECOR_SEASON]), 'le trajet obligatoire est rangé HARD');
+        self::assertSame('PREFERRED', $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [$preferred]), 'une passerelle souhaitée ne bouge pas');
+        self::assertSame(0, (int) $admin->fetchOne(
+            'SELECT (SELECT COUNT(*) FROM "constraint" WHERE rule_type = \'MANDATORY\') + (SELECT COUNT(*) FROM match_constraint WHERE rule_type = \'MANDATORY\')'
+            . ' + (SELECT COUNT(*) FROM team_link WHERE training_intensity = \'MANDATORY\') + (SELECT COUNT(*) FROM implicit_rule_setting WHERE intensity = \'MANDATORY\')'
+            . ' + (SELECT COUNT(*) FROM venue_travel_rule_setting WHERE intensity = \'MANDATORY\')',
+        ), 'plus aucune colonne d\'intensité ne range le mot du moteur');
+    }
+
+    /**
+     * Lot 9, PR 2, décor faussé (ligne 8 du plan) : une passerelle rangée « éteinte » (`OFF`, hors de la liste d'une
+     * passerelle) ne se convertit pas en silence. La conversion s'annule : la migration n'est pas enregistrée, la
+     * valeur fautive reste visible, rien d'autre n'est renommé (le trajet reste `MANDATORY`).
+     */
+    #[TestWith(['socle-23-trajet-passerelle-regle-eteinte'])]
+    public function testTheIntensityConversionIsCancelledOnAWordOutsideTheList(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        $admin->executeStatement('UPDATE team_link SET training_intensity = \'OFF\' WHERE id = ?', [self::ER_LINK_23]);
+
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, 'la conversion refuse une intensité hors liste : ' . $output);
+        $recorded = array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions'));
+        self::assertNotContains(self::INTENSITY_MIGRATION, $recorded, 'la migration n\'est pas enregistrée');
+        self::assertSame('OFF', $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [self::ER_LINK_23]), 'la valeur fautive reste, visible');
+        self::assertSame('MANDATORY', $admin->fetchOne('SELECT intensity FROM venue_travel_rule_setting WHERE season_id = ?', [self::DECOR_SEASON]), 'rien d\'autre n\'est renommé');
     }
 
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */

@@ -272,7 +272,7 @@ final class SeasonTransitionContext extends BaseContext
     public function leTrajetEntreGymnasesRegle(string $tolerance, string $default): void
     {
         $set = $this->apiPut('venue_travel_rule_settings/travelTime', [
-            'intensity' => 'MANDATORY',
+            'intensity' => 'HARD',
             'toleranceMinutes' => (int) $tolerance,
             'defaultMinutes' => (int) $default,
         ], $this->smallClubToken, ['X-Season-Id' => $this->currentSeasonId]);
@@ -286,7 +286,7 @@ final class SeasonTransitionContext extends BaseContext
     public function laSaisonSuivanteGardeLeTrajet(): void
     {
         $rule = $this->travelRuleOfSeason($this->nextSeasonId);
-        if ('MANDATORY' !== ($rule['intensity'] ?? null) || false !== ($rule['isDefault'] ?? null)) {
+        if ('HARD' !== ($rule['intensity'] ?? null) || false !== ($rule['isDefault'] ?? null)) {
             throw new RuntimeException(\sprintf('la saison suivante lit le trajet %s, « Obligatoire » réglé attendu', json_encode($rule, \JSON_UNESCAPED_UNICODE)));
         }
     }

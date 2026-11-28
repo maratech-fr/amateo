@@ -71,8 +71,8 @@ change ce qu'il fait. Une cellule souple s'y prouve par le **choix** — une gri
 coût identique où seul le terme souple les départage — jamais par un score : un score bouge aussi
 quand un bonus est accroché à la mauvaise condition.
 
-⚑ **`BONUS` et `LOCK` n'existent pas (plus) comme cran de `ruleType`** : l'enum `ConstraintRuleType`
-ne compte que HARD/PREFERRED (`LOCK` retiré, ALIGN-18, 2026-10-03 — « on ne verrouille que les
+⚑ **`BONUS` et `LOCK` n'existent pas (plus) comme cran de `ruleType`** : la liste acceptée
+(`RuleIntensity::withoutOff()`) ne compte que HARD/PREFERRED (`LOCK` retiré, ALIGN-18, 2026-10-03 — « on ne verrouille que les
 créneaux ») — la table ci-dessus n'a donc que deux crans à connaître, jamais quatre.
 
 ## Trois règles pour maintenir cette liste

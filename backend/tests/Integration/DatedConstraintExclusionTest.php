@@ -10,8 +10,8 @@ use App\Entity\Constraint;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Repository\ConstraintRepository;
 use App\Tests\TenantGucTrait;
@@ -70,7 +70,7 @@ final class DatedConstraintExclusionTest extends WebTestCase
         $c->setName($name);
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setCalendarEntryId($calendarEntryId);
         $this->em->persist($c);
 

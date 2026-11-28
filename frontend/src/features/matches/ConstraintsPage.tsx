@@ -17,11 +17,12 @@ import { TeamSelect } from "@/shared/components/ui/team-select";
 import { VenueSelect } from "@/shared/components/ui/venue-select";
 import { DAYS, dayLabelLong } from "@/shared/lib/days";
 import { readFailed } from "@/shared/lib/readState";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { useMe } from "@/shared/session/queries";
 import { ReadOnlyNotice } from "@/shared/session/ReadOnlyNotice";
 
-import type { ClubLeagueWindow, ClubLeagueWindowInput, Coach, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, MatchRuleType, PriorityTier, Team, Venue } from "./api";
+import type { ClubLeagueWindow, ClubLeagueWindowInput, Coach, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, PriorityTier, Team, Venue } from "./api";
 import { clockLabel, clubRuleLabel } from "./lib/clubRuleLabel";
 import { LeagueSuggestions } from "./LeagueSuggestions";
 import { MATCHES_TEXTS } from "./texts";
@@ -340,7 +341,7 @@ function AddLeagueWindowRow() {
 
 // ── Section Club (P4-272 ③) ──────────────────────────────────────────────────
 
-const RULE_TYPES: { value: MatchRuleType; label: string }[] = [
+const RULE_TYPES: { value: ActiveRuleIntensity; label: string }[] = [
   { value: "HARD", label: "Obligatoire" },
   { value: "PREFERRED", label: "Préférée" },
 ];
@@ -348,7 +349,7 @@ const RULE_TYPES: { value: MatchRuleType; label: string }[] = [
 const RULE_TYPE_LABEL = new Map(RULE_TYPES.map((t) => [t.value, t.label]));
 
 interface ClubRuleDraft {
-  ruleType: MatchRuleType;
+  ruleType: ActiveRuleIntensity;
   daysOfWeek: number[];
   /** "" = borne ouverte de ce côté. */
   kickoffMin: string;
@@ -436,7 +437,7 @@ function RuleFields({ draft, set, idLabel, actions }: { draft: ClubRuleDraft; se
     <div className="flex w-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <DayMultiPicker legend={`Jours (${idLabel})`} value={draft.daysOfWeek} onChange={(daysOfWeek) => set({ daysOfWeek })} />
-        <Select aria-label="Type" value={draft.ruleType} onChange={(e) => set({ ruleType: e.target.value as MatchRuleType })}>
+        <Select aria-label="Type" value={draft.ruleType} onChange={(e) => set({ ruleType: e.target.value as ActiveRuleIntensity })}>
           {RULE_TYPES.map((t) => (
             <option key={t.value} value={t.value}>
               {t.label}

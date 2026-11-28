@@ -103,7 +103,7 @@ final class ManagementRoleTest extends WebTestCase
             // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle de trajet est management-only : le
             // provider rend le résolu du défaut (jamais 404 sur la clé fixe), la requête atteint le
             // processor, qui 403 un membre non-management.
-            ['PUT', '/api/venue_travel_rule_settings/travelTime', '{"intensity":"MANDATORY"}'],
+            ['PUT', '/api/venue_travel_rule_settings/travelTime', '{"intensity":"HARD"}'],
         ];
     }
 

@@ -20,9 +20,9 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
@@ -119,7 +119,7 @@ final class OrphanPinGuardTest extends WebTestCase
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setName('Gymnase réquisitionné')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($this->venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($this->entryId);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => '2025-10-21', 'endDate' => '2025-10-21']);
         $this->em->persist($constraint);
@@ -507,7 +507,7 @@ final class OrphanPinGuardTest extends WebTestCase
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setName($name)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($this->venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($carrierEntryId);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $startDate, 'endDate' => $endDate]);
 

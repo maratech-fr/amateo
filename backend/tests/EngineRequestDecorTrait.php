@@ -38,12 +38,12 @@ use App\Enum\CalendarEntryStatus;
 use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
@@ -222,10 +222,10 @@ trait EngineRequestDecorTrait
         $em->persist((new TeamLink)->setId(self::erId('11c0', 1))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setTeamAId(self::ER_TEAM_U13)->setTeamBId(self::ER_TEAM_U15)->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
 
-        $this->erConstraint(1, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintFamily::TIME, ConstraintRuleType::PREFERRED, ['minStartTime' => '18:00']);
-        $this->erConstraint(2, ConstraintScope::TEAM, self::ER_TEAM_U15, ConstraintFamily::DAY, ConstraintRuleType::PREFERRED, ['preferredDays' => [1, 3]]);
-        $this->erConstraint(3, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::FACILITY, ConstraintRuleType::PREFERRED, ['preferredVenueId' => self::ER_VENUE_NORD]);
-        $this->erConstraint(4, ConstraintScope::COACH, self::ER_COACH_B, ConstraintFamily::COACH_AVAILABILITY, ConstraintRuleType::HARD, ['unavailableDays' => [5]]);
+        $this->erConstraint(1, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '18:00']);
+        $this->erConstraint(2, ConstraintScope::TEAM, self::ER_TEAM_U15, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['preferredDays' => [1, 3]]);
+        $this->erConstraint(3, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['preferredVenueId' => self::ER_VENUE_NORD]);
+        $this->erConstraint(4, ConstraintScope::COACH, self::ER_COACH_B, ConstraintFamily::COACH_AVAILABILITY, RuleIntensity::HARD, ['unavailableDays' => [5]]);
 
         // Réservation de SOCLE (le plan de saison) : SM1 le mardi 18:00 au gymnase Sud.
         $em->persist((new Reservation)->setId(self::erId('e5e0', 1))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
@@ -262,8 +262,8 @@ trait EngineRequestDecorTrait
         Assert::assertInstanceOf(CalendarEntry::class, $entry);
         $planId = $this->planIdOf($entry);
 
-        $this->erConstraint(5, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintFamily::SEASON_SLOTS, ConstraintRuleType::PREFERRED, [], self::ER_ENTRY);
-        $this->erConstraint(6, ConstraintScope::TEAM, self::ER_TEAM_U15, ConstraintFamily::DAY, ConstraintRuleType::PREFERRED, ['forbiddenDays' => [2]], self::ER_ENTRY);
+        $this->erConstraint(5, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintFamily::SEASON_SLOTS, RuleIntensity::PREFERRED, [], self::ER_ENTRY);
+        $this->erConstraint(6, ConstraintScope::TEAM, self::ER_TEAM_U15, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['forbiddenDays' => [2]], self::ER_ENTRY);
         $em->persist((new Reservation)->setId(self::erId('e5e0', 2))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setSchedulePlanId($planId)->setTeamId(self::ER_TEAM_U15)->setVenueId(self::ER_VENUE_NORD)->setDayOfWeek(3)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
@@ -354,13 +354,13 @@ trait EngineRequestDecorTrait
             ->setLeague('Ligue de référence')->setCategory('U13')->setLevel('Départemental')->setGender('F')
             ->setDayOfWeek(6)->setKickoffMin(new DateTimeImmutable('13:00'))->setKickoffMax(new DateTimeImmutable('18:00')));
         $em->persist((new MatchConstraint)->setId(self::erId('acc0', 1))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
-            ->setScope(ConstraintScope::CLUB)->setRuleType(ConstraintRuleType::PREFERRED)->setDaysOfWeek([6])
+            ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::PREFERRED)->setDaysOfWeek([6])
             ->setKickoffMin(new DateTimeImmutable('14:00'))->setKickoffMax(new DateTimeImmutable('19:00')));
         $em->persist((new MatchConstraint)->setId(self::erId('acc0', 2))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
-            ->setScope(ConstraintScope::TEAM)->setScopeTargetId(self::ER_TEAM_U15)->setRuleType(ConstraintRuleType::HARD)
+            ->setScope(ConstraintScope::TEAM)->setScopeTargetId(self::ER_TEAM_U15)->setRuleType(RuleIntensity::HARD)
             ->setVenueId(self::ER_VENUE_SUD));
         $em->persist((new MatchConstraint)->setId(self::erId('acc0', 3))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
-            ->setScope(ConstraintScope::COACH)->setScopeTargetId(self::ER_COACH_A)->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setScope(ConstraintScope::COACH)->setScopeTargetId(self::ER_COACH_A)->setRuleType(RuleIntensity::PREFERRED)
             ->setDaysOfWeek([7])->setKickoffMin(new DateTimeImmutable('09:00'))->setKickoffMax(new DateTimeImmutable('12:00')));
         $em->flush();
     }
@@ -398,7 +398,7 @@ trait EngineRequestDecorTrait
     /**
      * @param array<string, mixed> $config
      */
-    private function erConstraint(int $n, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, ConstraintRuleType $ruleType, array $config, ?string $entryId = null): void
+    private function erConstraint(int $n, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, RuleIntensity $ruleType, array $config, ?string $entryId = null): void
     {
         $this->erEm()->persist((new Constraint)->setId(self::erId('c057', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setCalendarEntryId($entryId)->setName('Contrainte ' . $n)->setScope($scope)->setScopeTargetId($targetId)

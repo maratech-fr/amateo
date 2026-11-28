@@ -11,8 +11,8 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Tests\ClosurePinDecorTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -87,7 +87,7 @@ final class ClosureImpactSaysTheSameEverywhereTest extends WebTestCase
         $child = $this->closureEntry($d, 'Mistral en travaux — semaine 1', $this->decorMonday(10), $this->decorDay(10, 7), $mother->getId());
         $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setName('Mistral en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($d['mistral'])
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)->setCalendarEntryId($mother->getId());
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setCalendarEntryId($mother->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $this->decorMonday(10), 'endDate' => $this->decorDay(11, 7)]);
         $this->em->persist($constraint);
         $this->em->flush();

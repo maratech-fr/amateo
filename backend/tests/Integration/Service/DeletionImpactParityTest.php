@@ -35,12 +35,12 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CompetitionSource;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
@@ -625,12 +625,12 @@ final class DeletionImpactParityTest extends KernelTestCase
         // L'indisponibilité : le coach est indisponible le samedi 14h00-16h00.
         $unavailability = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId())
-            ->setRuleType(ConstraintRuleType::PREFERRED)->setDaysOfWeek([6])
+            ->setRuleType(RuleIntensity::PREFERRED)->setDaysOfWeek([6])
             ->setKickoffMin(new DateTimeImmutable('14:00'))->setKickoffMax(new DateTimeImmutable('16:00'));
         $this->em->persist($unavailability);
         // Une règle de CLUB (③) : elle ne doit PAS partir avec un coach.
         $clubRule = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setScope(ConstraintScope::CLUB)->setRuleType(ConstraintRuleType::HARD)->setDaysOfWeek([6])
+            ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([6])
             ->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($clubRule);
         $this->em->flush();
@@ -665,11 +665,11 @@ final class DeletionImpactParityTest extends KernelTestCase
         // L'interdiction : l'équipe ne joue jamais dans ce gymnase.
         $ban = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setVenueId($venue->getId())
-            ->setRuleType(ConstraintRuleType::HARD)->setDaysOfWeek([]);
+            ->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([]);
         $this->em->persist($ban);
         // Une règle de CLUB (③) : elle ne doit PARTIR par aucune des deux étapes.
         $clubRule = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setScope(ConstraintScope::CLUB)->setRuleType(ConstraintRuleType::HARD)->setDaysOfWeek([6])
+            ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([6])
             ->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($clubRule);
         $this->em->flush();
@@ -697,10 +697,10 @@ final class DeletionImpactParityTest extends KernelTestCase
         $team = $this->team($club, $season, forcedVenueId: $venue->getId());
         $ban = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setVenueId($venue->getId())
-            ->setRuleType(ConstraintRuleType::HARD)->setDaysOfWeek([]);
+            ->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([]);
         $this->em->persist($ban);
         $clubRule = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setScope(ConstraintScope::CLUB)->setRuleType(ConstraintRuleType::HARD)->setDaysOfWeek([6])
+            ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([6])
             ->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($clubRule);
         $this->em->flush();
@@ -739,7 +739,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         // fois, sous « contrainte visant ce gymnase », jamais deux.
         $aimed = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('Coubertin · au moins une séance')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['minAtVenueId' => $venue->getId(), 'minAtVenueCount' => 1])->setIsActive(true);
         $this->em->persist($aimed);
         $this->em->flush();
@@ -825,7 +825,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $elsewhere = $this->travelTime($club, $other, $third);
         $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('Coubertin · au moins une séance')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['minAtVenueCount' => 1])->setIsActive(true));
         $this->em->flush();
 
@@ -1153,7 +1153,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName($team->getName() . ' · ' . $venue->getName())->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setConfig(['forcedVenueId' => $venue->getId()])->setIsActive(true);
         $this->em->persist($rule);
         $this->em->flush();

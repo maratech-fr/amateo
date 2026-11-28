@@ -14,9 +14,9 @@ use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
@@ -343,7 +343,7 @@ final class GridLockAuditTest extends WebTestCase
         $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
         $this->scopeGucToClub($this->club->getId());
         $rule = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('Pas le dimanche')
-            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['forbiddenDays' => [7]]);
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);
         $this->em->persist($rule);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($this->season->getId());

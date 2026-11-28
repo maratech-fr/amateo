@@ -9,7 +9,7 @@ use ApiPlatform\State\ProcessorInterface;
 use App\ApiResource\VenueTravelRuleSettingResource;
 use App\Dto\VenueTravelRuleSettingInput;
 use App\Entity\VenueTravelRuleSetting;
-use App\Enum\VenueTravelRuleIntensity;
+use App\Enum\RuleIntensity;
 use App\Repository\VenueTravelRuleSettingRepository;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
@@ -23,7 +23,7 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  *
  * Écriture = management, refusée au Membre par le contrôle central (`ClubAccessListener`) avant
  * le 409 de saison archivée.
- * L'intensité n'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) ; toute autre
+ * L'intensité n'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) ; toute autre
  * valeur rend 422. Battement toléré (0-60) et temps par défaut (1-120) bornés par le DTO.
  *
  * @implements ProcessorInterface<mixed, VenueTravelRuleSettingResource>
@@ -56,8 +56,8 @@ final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
 
         \assert($data instanceof VenueTravelRuleSettingInput);
 
-        $intensity = VenueTravelRuleIntensity::tryFrom($data->intensity ?? '')
-            ?? throw new UnprocessableEntityHttpException(\sprintf('« %s » n\'est pas une intensité connue. Valeurs acceptées : %s.', $data->intensity ?? '(absente)', implode(', ', VenueTravelRuleIntensity::values())));
+        $intensity = RuleIntensity::tryFrom($data->intensity ?? '')
+            ?? throw new UnprocessableEntityHttpException(\sprintf('« %s » n\'est pas une intensité connue. Valeurs acceptées : %s.', $data->intensity ?? '(absente)', implode(', ', RuleIntensity::values())));
 
         $entity = $this->repository->findOneByClubSeason($clubId, $seasonId)
             ?? (new VenueTravelRuleSetting)

@@ -28,7 +28,7 @@ use UnitEnum;
  *
  *  (ii) DÉTECTEUR — attrape mécaniquement une redérivation NON déclarée, mais ÉTROITEMENT :
  *       seulement la famille CONTRAINTE (un fichier branchant sur les valeurs de `ConstraintScope`
- *       / `ConstraintRuleType` / `ConstraintFamily` pour DÉCIDER). C'est la demande littérale du
+ *       / `RuleIntensity` / `ConstraintFamily` pour DÉCIDER). C'est la demande littérale du
  *       fondateur (« si demain je crée une nouvelle contrainte ») — pas « si demain je code
  *       n'importe quoi ». La largeur EST un choix : un détecteur sur TOUS les enums de
  *       `TsUnionsMatchPhpEnumsTest::MIRRORED` noyait la vraie alerte sous ~13 faux positifs
@@ -63,7 +63,7 @@ final class FrontRederivationRegistryTest extends TestCase
      *
      * @var list<string>
      */
-    private const array POLICED_ENUMS = ['ConstraintScope', 'ConstraintRuleType', 'ConstraintFamily'];
+    private const array POLICED_ENUMS = ['ConstraintScope', 'RuleIntensity', 'ConstraintFamily'];
 
     /**
      * REGISTRE — chemin front (relatif à frontend/src) => [ce qu'il décide, sa source de vérité
