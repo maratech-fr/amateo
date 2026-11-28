@@ -428,7 +428,7 @@ export const getPlannedWindows = async (params: { start: string; end: string; en
  * `endDate` la fenêtre de la ligne, `label` la phrase française PRÊTE À AFFICHER (aucune reformulation
  * front — règle d'or). Les kinds connus aujourd'hui ; un kind inconnu retombe sur une présentation neutre.
  */
-export type ClosureWindowEffectKind = "convert" | "birth_copy" | "holiday_pause" | "vanish" | "shift" | "regenerate";
+export type ClosureWindowEffectKind = "convert" | "birth_copy" | "holiday_pause" | "shift" | "regenerate";
 
 export interface ClosureWindowEffect {
   kind: ClosureWindowEffectKind;

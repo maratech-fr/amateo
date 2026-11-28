@@ -1,4 +1,4 @@
-import { CalendarCheck, CalendarPlus, Sun, Trash2 } from "lucide-react";
+import { CalendarCheck, CalendarPlus, Sun } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 
 import { StatusPill } from "@/shared/components/ui/badge";
@@ -36,7 +36,6 @@ const EFFECT_PRESENTATION: Record<ClosureWindowEffectKind, { icon: ReactNode; va
   birth_copy: { icon: <CalendarPlus className="size-3.5 text-accent" />, variant: "accent" },
   shift: { icon: <CalendarPlus className="size-3.5 text-accent" />, variant: "accent" },
   holiday_pause: { icon: <Sun className="size-3.5 text-muted-foreground" />, variant: "neutral" },
-  vanish: { icon: <Trash2 className="size-3.5 text-warning" />, variant: "warning" },
   regenerate: { icon: <CalendarCheck className="size-3.5 text-warning" />, variant: "warning" },
 };
 const NEUTRAL_PRESENTATION = { icon: <CalendarCheck className="size-3.5 text-muted-foreground" />, variant: "neutral" } as const;
@@ -97,7 +96,6 @@ export function ClosureWindowDialog({ plan, onClose, onApplied, onOpenConflict, 
   const valid = endDate >= startDate;
   const busy = preview.isPending || apply.isPending;
   const previewValid = null !== loaded;
-  const deletionAhead = previewValid && loaded.effects.some((e) => "vanish" === e.kind);
 
   const loadPreview = async () => {
     if (!changed || !valid || busy) {
@@ -179,7 +177,6 @@ export function ClosureWindowDialog({ plan, onClose, onApplied, onOpenConflict, 
             {COCKPIT_TEXTS.seeEffects}
           </Button>
           <Button
-            variant={deletionAhead ? "destructive" : "default"}
             disabled={!previewValid || busy}
             disabledReason={previewValid ? undefined : COCKPIT_TEXTS.confirmNeedsPreview}
             onClick={() => void confirm()}
