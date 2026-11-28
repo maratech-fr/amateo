@@ -144,7 +144,7 @@ final class SeasonReadonlyTest extends WebTestCase
         $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + [
             'HTTP_X-Season-Id' => $past->getId(),
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['intensity' => 'MANDATORY'], \JSON_THROW_ON_ERROR));
+        ], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(409);
     }
 

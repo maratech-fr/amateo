@@ -11,9 +11,8 @@ use App\Entity\VenueTravelRuleSetting;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\TeamLinkIntensity;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
-use App\Enum\VenueTravelRuleIntensity;
 use App\Plans\PlanComposition;
 use DateTimeImmutable;
 use PHPUnit\Framework\Assert;
@@ -53,10 +52,10 @@ trait EngineRequestRulesNetDecorTrait
     {
         $em = $this->erEm();
         $em->persist((new VenueTravelRuleSetting)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
-            ->setIntensity(VenueTravelRuleIntensity::MANDATORY)->setToleranceMinutes(10)->setDefaultMinutes(15));
+            ->setIntensity(RuleIntensity::HARD)->setToleranceMinutes(10)->setDefaultMinutes(15));
         $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setTeamAId(self::ER_TEAM_U15)->setTeamBId(self::ER_TEAM_SM1)->setLinkType(TeamLinkType::BACK_TO_BACK)
-            ->setTrainingIntensity(TeamLinkIntensity::MANDATORY));
+            ->setTrainingIntensity(RuleIntensity::HARD));
         $this->erConstraint(23, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, ConstraintRuleType::HARD, ['minStartTime' => '20:30']);
         $em->flush();
         $off = $em->find(Constraint::class, self::ER_RULE_OFF);
@@ -83,9 +82,9 @@ trait EngineRequestRulesNetDecorTrait
         $this->scopeGucToClub(self::ER_CLUB);
         $connection = $this->erEm()->getConnection();
         foreach ([
-            'SELECT COUNT(*) FROM venue_travel_rule_setting WHERE season_id = :s AND intensity = \'MANDATORY\' AND tolerance_minutes = 10 AND default_minutes = 15' => 1,
+            'SELECT COUNT(*) FROM venue_travel_rule_setting WHERE season_id = :s AND intensity = \'HARD\' AND tolerance_minutes = 10 AND default_minutes = 15' => 1,
             'SELECT COUNT(*) FROM place_travel_time WHERE club_id = (SELECT club_id FROM season WHERE id = :s)' => 1,
-            'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'MANDATORY\'' => 1,
+            'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\'' => 1,
             'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL AND NOT is_active' => 1,
         ] as $sql => $expected) {
             Assert::assertSame($expected, (int) $connection->fetchOne($sql, ['s' => self::ER_SEASON]), 'témoin 23-24 : ' . $sql);

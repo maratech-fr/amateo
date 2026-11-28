@@ -170,7 +170,7 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/venue_travel_times' => ['/api/venue_travel_times', '{"venueAId":"{venue2}","venueBId":"{venue3}","drivingMinutes":15}', 403],
         'PUT /api/venue_travel_times/{id}' => ['/api/venue_travel_times/{venue_travel_time}', '@get', 403],
         'POST /api/venue-travel-times/autofill' => ['/api/venue-travel-times/autofill', '{}', 403],
-        'PUT /api/venue_travel_rule_settings/{ruleKey}' => ['/api/venue_travel_rule_settings/travelTime', '{"intensity":"MANDATORY"}', 403],
+        'PUT /api/venue_travel_rule_settings/{ruleKey}' => ['/api/venue_travel_rule_settings/travelTime', '{"intensity":"HARD"}', 403],
 
         // ── Contraintes, règles, calendrier.
         'POST /api/constraints' => ['/api/constraints', '{"name":"Membre","scope":"CLUB","family":"DAY","ruleType":"HARD","config":{"forbiddenDays":[5]},"isActive":true,"sortOrder":2}', 403],

@@ -1,6 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { RuleIntensity } from "@/shared/lib/ruleIntensity";
 import { renderWithProviders } from "@/test/utils";
 
 import type { VenueTravelRuleSetting, VenueTravelTime } from "../api";
@@ -24,7 +25,7 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 import { TravelRuleNotice } from "./ImplicitRulesPanel";
 
 const row: VenueTravelTime = { id: "r1", venueAId: "v1", venueBId: "v2", drivingMinutes: 15, walkingMinutes: null, drivingSource: "AUTO", walkingSource: null };
-const setting = (intensity: "OFF" | "PREFERRED" | "MANDATORY", tolerance = 20, def = 20): VenueTravelRuleSetting => ({
+const setting = (intensity: RuleIntensity, tolerance = 20, def = 20): VenueTravelRuleSetting => ({
   ruleKey: "travelTime",
   intensity,
   toleranceMinutes: tolerance,
@@ -68,9 +69,9 @@ describe("TravelRuleNotice — cran + battement toléré + temps par défaut", (
     expect(active).not.toHaveClass("text-accent");
   });
 
-  it("reflète l'intensité stockée MANDATORY (cran pressé)", () => {
+  it("reflète l'intensité stockée HARD sur le cran « Obligatoire »", () => {
     matrixState.data = [row];
-    settingState.data = setting("MANDATORY");
+    settingState.data = setting("HARD");
     renderWithProviders(<TravelRuleNotice />);
     expect(screen.getByLabelText("Obligatoire — trajet entre gymnases")).toHaveAttribute("aria-pressed", "true");
   });
@@ -92,7 +93,7 @@ describe("TravelRuleNotice — cran + battement toléré + temps par défaut", (
     settingState.data = setting("PREFERRED", 20, 20);
     renderWithProviders(<TravelRuleNotice />);
     fireEvent.click(screen.getByLabelText("Obligatoire — trajet entre gymnases"));
-    expect(updateMutate).toHaveBeenCalledWith({ intensity: "MANDATORY", toleranceMinutes: 20, defaultMinutes: 20 });
+    expect(updateMutate).toHaveBeenCalledWith({ intensity: "HARD", toleranceMinutes: 20, defaultMinutes: 20 });
   });
 
   it("passer Ignorée écrit OFF", () => {
@@ -125,7 +126,7 @@ describe("TravelRuleNotice — cran + battement toléré + temps par défaut", (
 
   it("saison archivée : les crans sont désactivés", () => {
     matrixState.data = [row];
-    settingState.data = setting("MANDATORY");
+    settingState.data = setting("HARD");
     readonlyState.value = true;
     renderWithProviders(<TravelRuleNotice />);
     expect(screen.getByLabelText<HTMLButtonElement>("Souhaitée — trajet entre gymnases").disabled).toBe(true);

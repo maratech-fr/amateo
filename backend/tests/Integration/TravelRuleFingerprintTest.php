@@ -104,6 +104,29 @@ final class TravelRuleFingerprintTest extends KernelTestCase
         self::assertSame($before, $this->fingerprint(), 'le corriger ne périme rien non plus');
     }
 
+    /**
+     * Lot 9, PR 2 (ligne 7 du plan) : l'empreinte d'une version au trajet obligatoire est la même avant et après le
+     * vocabulaire unique. La règle arrive rangée (`HARD`) et se traduit dans l'empreinte seulement (`MANDATORY`, comme
+     * la demande) : la valeur figée ci-dessous est celle que le code d'avant le lot calculait pour la même règle écrite
+     * `MANDATORY`. Une empreinte qui hacherait le mot rangé périmerait, à la conversion, toute version déjà générée au
+     * trajet obligatoire. Aux défauts, l'empreinte reste celle de la demande seule.
+     */
+    public function testAHardTravelRuleKeepsTheFingerprintComputedBeforeTheLot(): void
+    {
+        $payload = ['teams' => [['id' => '7ea00000-0000-4000-8000-000000000001', 'name' => 'U15 M']]];
+
+        self::assertSame(
+            '02083b0812595e7fa863aa8d4eea87bbf1bebe1797e67aa1e0fc90eb1a3e97c1',
+            ScheduleConstraintBuilder::fingerprint($payload, ['defaultMinutes' => 15, 'intensity' => 'HARD', 'toleranceMinutes' => 10]),
+            'trajet obligatoire, battement 10, défaut 15 : l\'empreinte d\'avant le lot (calculée sur MANDATORY)',
+        );
+        self::assertSame(
+            ScheduleConstraintBuilder::structureHash($payload),
+            ScheduleConstraintBuilder::fingerprint($payload, ['defaultMinutes' => 20, 'intensity' => 'PREFERRED', 'toleranceMinutes' => 20]),
+            'aux défauts, l\'empreinte est celle de la demande seule',
+        );
+    }
+
     protected function setUp(): void
     {
         self::bootKernel();

@@ -43,7 +43,7 @@ final class PeriodOverlayContext extends BaseContext
     private const int TIMEOUT_SECONDS = 120;
 
     /** Les crans du trajet entre gymnases, libellés de l'écran → valeur de l'API. */
-    private const array TRAVEL_CRANS = ['Obligatoire' => 'MANDATORY', 'Souhaitée' => 'PREFERRED', 'Ignorée' => 'OFF'];
+    private const array TRAVEL_CRANS = ['Obligatoire' => 'HARD', 'Souhaitée' => 'PREFERRED', 'Ignorée' => 'OFF'];
 
     private string $token = '';
 
