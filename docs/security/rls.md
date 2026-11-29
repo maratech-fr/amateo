@@ -144,24 +144,23 @@ inexistant et un gymnase d'un autre club) un couple sans ligne dans le club. Gar
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant). La table remplace `venue_period_override`
 (supprimée).
 
-## `plan_constraint` — les règles appliquées par un plan de période, une clé composée vers le plan
+## `plan_constraint` — table inerte, vide après la conversion
 
-`plan_constraint` (une ligne par (plan de période, règle permanente de la saison), aucune pour le plan de saison ni
-pour une règle datée : « s'applique » ; `Version20261130120000`) suit le même motif : `ENABLE` + `FORCE`,
-`tenant_isolation FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`). Sa clé
-vers le plan est COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose
-`migration-diff`) : `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`. **Aucune clé
-vers `constraint`** : « Charger » efface puis réinsère les règles permanentes. La route
-`/api/constraint_period_overrides` refuse de la même façon la règle ou le plan d'un autre club. Gardé par
-`tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant). La table remplace
-`constraint_period_override` (supprimée).
+`plan_constraint` (`Version20261130120000`) portait, avant la PR 3b du chantier « bulle », une ligne par (plan de période,
+règle permanente) : « s'applique ». Elle suit le motif commun : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO
+amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`), clé COMPOSÉE posée à la main
+`(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`, aucune clé vers `constraint`. Plus rien
+ne l'écrit : `app:plans:convert-period-rules` en convertit les lignes en copies de règle (ADR-0008) puis les supprime ;
+l'entité `App\Entity\PlanConstraint` reste mappée jusqu'à la migration qui supprimera la table.
 
 ## `constraint` et `team_link` — chaque ligne rangée dans son plan, une clé composée vers le plan
 
 `constraint` et `team_link` (déjà sous RLS) portent `schedule_plan_id`, obligatoire (`Version20261210120000`). Sa clé vers le
 plan est COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
 `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`, car une vérification de clé étrangère
-ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Aucune API ne laisse choisir le plan. Gardé par
+ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Aucune API ne laisse choisir le plan. Un plan de
+période porte des COPIES de ces lignes (`copied_from_id`, sans clé, unique par plan) : la route
+`/api/constraint_period_overrides` (GET, PUT) répond 404, identique, pour une copie inconnue et pour celle d'un autre club. Gardé par
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant).
 
 ## `schedule_plan.structure_changed_at` — la marque « à revoir », écrite en SQL borné au club

@@ -236,6 +236,10 @@ Le solveur CP-SAT (OR-Tools) raisonne sur des variables binaires du type "l'équ
 
 Les contraintes implicites sont les fondations du système. Sans elles, le solveur pourrait placer Coach 05 sur deux terrains simultanément, ou assigner SM1 et SF3 dans la même salle à la même heure. Les contraintes utilisateur viennent affiner ce comportement de base pour refléter les réalités du BCCL : horaires des bus scolaires, disponibilités des salles municipales, préférences des entraîneurs bénévoles.
 
+
+### 5.1 Où vit une contrainte utilisateur : dans son plan
+
+Chaque ligne `Constraint` porte son plan (`schedule_plan_id`). Un planning de **période** reçoit, à sa naissance, une **copie** des règles permanentes et des passerelles en vigueur du planning de saison (`copied_from_id` nomme la source), avec leur coche, et ne suit plus ce que le planning de saison devient : une règle ajoutée, modifiée ou supprimée ensuite en saison ne change pas la période (ADR-0008). Le solveur reçoit sous l'identifiant de la règle d'origine les copies actives de la période et les contraintes datées de son entrée. « Garder ses créneaux de saison » n'est jamais saisie : elle naît d'une doléance transférée, toujours datée, et retient une photo des séances de l'équipe au jour de la demande (`backend/docs/constraint-config-keys.md`).
 ---
 
 ## 6. Référence rapide des combinaisons valides

@@ -124,19 +124,14 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   prise à la naissance du plan, jamais d'union avec la saison ; overrides sparse ; pin orphelin
   → 422 (`OrphanPinGuard`). Les verrous HARD d'une période survivent à « Régénérer » (version
   SOURCE du plan, `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan` ; « Charger » les pose).
-- **Chaque planning vit dans sa bulle** (ADR-0008, décision du fondateur du 2026-11-28, **réalisation
-  en cours**, plan `specs/evolution/lot-conception-bulle-des-plannings.md` — remplace « le socle commande
-  les plans de période » : décisions 6 et 10 de l'ADR-0007, invariant 14 de l'ADR-0002) : une période
-  copie les règles du planning de saison à sa naissance et ne les suit plus ; un changement de structure
-  (équipes, gymnases, coachs, coach principal) INFORME les plannings (« à revoir »,
-  `schedule_plan.structure_changed_at`, écrite par `App\Plans\StructureMark` seulement), il n'en supprime
-  aucun. ⚠ **Le code est en transition** : **livré (PR 1 et 2)** — valider ne supprime plus aucun plan de
-  période, sans jeton ; une ligne posée après la naissance d'un plan naît décochée ; la marque « à revoir »
-  et la liste des plannings touchés avant une suppression ; **pas encore** — une règle supprimée ou datée
-  quitte encore les périodes à la validation (`PlanComposition::settleLines`) et une règle modifiée y est
-  encore lue en direct (`PeriodConstraintSelector`) — lire le code, pas la cible.
-  Reste vrai : **aucune génération de période sans socle EN VIGUEUR** (`SocleGuard`) — « et si le socle
-  n'a pas de version ? » est un cas IMPOSSIBLE, jamais un repli à écrire.
+- **Chaque planning vit dans sa bulle** (ADR-0008, remplace « le socle commande les plans de
+  période ») : une période reçoit à sa naissance une **copie** de ses règles et de ses passerelles
+  (comme de sa grille) et ne suit plus le planning de saison ; **valider ou rouvrir le socle ne
+  supprime aucun plan de période**, un changement de structure (équipes, gymnases, coachs, coach
+  principal) INFORME (« à revoir », `StructureMark`). « Garder ses créneaux de saison » retient une
+  **photo**, jamais relue au socle. Reste vrai : **aucune génération de période sans socle EN
+  VIGUEUR** (`SocleGuard`) — « et si le socle n'a pas de version ? » est un cas IMPOSSIBLE, jamais
+  un repli à écrire.
 - **Contrat backend⇄engine** : Pydantic ⇄ payload, `engine/CONTRACT_VERSION` (**1.12**, un seul
   contrat pour `/generate` · `/place-matches` · `/validate-assignments`, **allégé** : un champ que le
   solveur ne lit pas n'est ni envoyé ni accepté), **sync manuelle, pas de codegen** — gardé par les 3 `*ContractSchemaTest`.

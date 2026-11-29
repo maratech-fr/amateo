@@ -53,7 +53,7 @@
 | « Un coach qui joue aussi n'est pas convoqué en double » | `COACH_PLAYER_NO_OVERLAP` (implicite) | ✅ | Coach 02 coach U13M2 + joueur U21M1 ; Coach 03 coach U18F3 + joueur Loisir 3 |
 | « Mutualiser des équipes : une séance de groupe » | `sharedBlocks` émis par `ScheduleConstraintBuilder` — un coach disponible du groupe suffit (`engine/docs/constraint-vocabulary.md` § Bloc de mutualisation) | ✅ | séance commune de deux équipes |
 | « Deux équipes jamais en même temps » | passerelle `teamLinks`, intensité `HARD` (dur ; le moteur la reçoit `MANDATORY`) ou `PREFERRED` (soft) — l'entraînement seulement, le rail matchs a sa pénalité propre | ✅ | deux équipes qui partagent des joueurs |
-| « Garder ses créneaux de saison » | contrainte `SEASON_SLOTS` (née de « Transférer au planning », jamais saisie) → placements de socle `keep` (`withSeasonSlotKeepReferences`) | 🟡 génération pleine d'un plan de période seulement ; en comblement, régime socle commun (ALIGN-23) | équipe qui garde son jour+heure du socle |
+| « Garder ses créneaux de saison » | contrainte `SEASON_SLOTS` (née de « Transférer au planning », jamais saisie) → placements `keep` lus dans la photo rangée dans la règle (`withSeasonSlotKeepReferences`) | 🟡 génération pleine d'un plan de période seulement ; en comblement, régime socle commun (ALIGN-23) | équipe qui garde son jour+heure du socle au jour de la demande |
 
 ## Axe PRIORITÉ / RÉPARTITION
 

@@ -4,8 +4,7 @@
   vie du plan de SAISON (valider, rouvrir, charger, ce que lisent matchs, radar et plans de période). Le modèle
   Plan → Versions → Pointeur, la grille possédée par la période, les verrous d'une période, la règle de la version
   chargée et le « Rouvrir » d'un plan de PÉRIODE restent ceux de l'ADR-0002.
-- **Décisions 6 et 10 remplacées par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation en cours : le code livré applique encore
-  ces deux décisions) — valider ne supprime plus aucun plan de période, les lignes de règle ne se propagent plus aux périodes.
+- **Décisions 6 et 10 remplacées par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) — valider ne supprime plus aucun plan de période, les lignes de règle ne se propagent plus aux périodes.
 - Produit : [`specs/courantes/planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md).
 
 ## Contexte
@@ -69,11 +68,12 @@ renommage comme un changement de séances.
 ## Conséquences
 
 - Ce que le gestionnaire voit changer : retravailler et valider un renommage ne détruit plus rien ; valider un changement de
-  coach principal supprime les plans de vacances pas commencés, annoncés avant ; régénérer sans rien changer ne supprime rien.
+  coach principal ne supprime aucun plan de période (ADR-0008 : les plannings touchés affichent « à revoir ») ; régénérer
+  sans rien changer ne supprime rien.
 - Une copie de version ne se répare pas après coup : une version née sans copie ne se charge pas, et la porte lève si elle est en vigueur. Les versions
   d'avant la migration, validées ou chargées, ont été capturées par `app:plans:capture-version-states` (`--check` bloque).
-- Limites assumées : contraintes permanentes, passerelles, règle de trajet et coach principal restent rangés à la saison
-  (déclarés froid du socle, à déplacer avec les règles) ; aucune clé étrangère vers équipe ni gymnase tant que le lot des gestes
+- Limites assumées : le coach principal reste rangé à la saison (`team_coach`, déclaré froid du socle) alors que les règles
+  permanentes et les passerelles vivent dans leur plan (ADR-0008) ; aucune clé étrangère vers équipe ni gymnase tant que le lot des gestes
   et écrans n'en pose pas ; le contrôle d'incohérences ne voit ni les préférences souples ni la qualité du planning ; l'entrée
   figée d'une version en vigueur, après « Valider ces modifications », décrit l'état adopté et non plus la demande de sa génération.
 
