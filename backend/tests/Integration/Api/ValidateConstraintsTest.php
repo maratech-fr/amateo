@@ -133,6 +133,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('min venue');
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId($teamId);
@@ -365,6 +366,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('Emerick indisponible le mardi');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
@@ -589,6 +591,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('SM1 exige 2 séances à Barros');
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId($teamId);
@@ -1007,6 +1010,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('Indisponibilité');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
@@ -1039,6 +1043,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('rule');
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setFamily(ConstraintFamily::TIME);
@@ -1081,6 +1086,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName(\sprintf('Au moins %d à Matéo', $count));
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId($teamId);
@@ -1102,6 +1108,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
@@ -1291,7 +1298,7 @@ final class ValidateConstraintsTest extends WebTestCase
     private function coachUnavailable(string $coachId, int $dayOfWeek, string $from, string $until): void
     {
         $constraint = new Constraint;
-        $constraint->setClubId($this->club->getId())->setSeasonId($this->season->getId());
+        $constraint->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('indispo')->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [$dayOfWeek], 'fromTime' => $from, 'untilTime' => $until]);
@@ -1339,6 +1346,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);

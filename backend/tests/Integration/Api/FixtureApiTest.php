@@ -36,6 +36,7 @@ use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -1249,6 +1250,7 @@ final class FixtureApiTest extends WebTestCase
         $closure = new Constraint;
         $closure->setClubId($this->club->getId());
         $closure->setSeasonId($this->season->getId());
+        $closure->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $closure->setFamily(ConstraintFamily::FACILITY);
         $closure->setScope(ConstraintScope::FACILITY);
         $closure->setScopeTargetId(self::VENUE_ID);

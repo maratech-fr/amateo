@@ -24,6 +24,7 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Entity\TeamLink;
 use App\Entity\TenantOwnedInterface;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
@@ -97,6 +98,13 @@ final class PurgeCompletenessTest extends KernelTestCase
         VenueTrainingSlot::class, VenueOccupancy::class, Reservation::class, SharedTrainingBlockTeam::class, SharedTrainingBlock::class,
         ImplicitRuleSetting::class, PlanTeam::class, PlanVenue::class, PlanConstraint::class,
     ];
+
+    /**
+     * Les règles et les passerelles, rangées dans leur plan (chantier « bulle », PR 3a) : elles partent avec leur plan.
+     * Hors de {@see self::PLAN_FAMILIES} tant qu'un plan de période n'en porte aucune (leurs copies naissent en PR 3b) :
+     * le décor de suppression d'une période n'a pas de ligne à leur donner.
+     */
+    private const array RULES_OF_THEIR_PLAN = [Constraint::class, TeamLink::class];
 
     /** Les listes que les purgeurs tenaient à la main avant la déclaration des familles. */
     private const array RETIRED_LISTS = [
@@ -336,13 +344,14 @@ final class PurgeCompletenessTest extends KernelTestCase
      * voulait dire « socle », et les trois réglages de période — et le catalogue les range parmi ce que la
      * suppression d'un plan emporte, les membres d'un groupe avant le groupe. Une famille de plan oubliée
      * survivrait à son plan, ou ne serait emportée que par la cascade en base, sans purger le cache des demandes.
+     * Chantier « bulle », PR 3a (ligne 20 du plan) : les règles et les passerelles aussi.
      */
     public function testWhatAPlanCarriesIsDeclaredAndPurgedWithThePlan(): void
     {
         $catalog = $this->catalog();
         $purged = $catalog->purgedWithPlan();
 
-        foreach (self::PLAN_FAMILIES as $class) {
+        foreach ([...self::PLAN_FAMILIES, ...self::RULES_OF_THEIR_PLAN] as $class) {
             self::assertSame(Level::PLAN, $catalog->of($class)->level, \sprintf('%s est une famille du plan', $class));
             self::assertContains($class, $purged, \sprintf('%s part avec son plan', $class));
         }
@@ -446,7 +455,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         $teamA = $this->team($clubId, $seasonId);
         $teamB = $this->team($clubId, $seasonId)->setName('U13 F2');
         $venue = $this->newVenue($clubId, $seasonId, 'Gymnase Nord');
-        $constraint = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Pas le vendredi')->setScope(ConstraintScope::CLUB)
+        $constraint = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setName('Pas le vendredi')->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]);
         $entry = (new CalendarEntry)->setClubId($clubId)->setSeasonId($seasonId)->setKind(CalendarEntryKind::PERIOD)
             ->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Travaux')

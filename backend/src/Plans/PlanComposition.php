@@ -471,6 +471,11 @@ final class PlanComposition
      */
     private function ensureRuleLines(string $seasonId, array $plans, ?string $bornPlanId): bool
     {
+        // Les règles sont rangées au planning de saison (bulle, PR 3a) : une saison sans lui (le comportement d'avant le
+        // lot 4, conservé par la naissance d'un plan de période) n'en porte aucune. Le planning de saison vient en tête.
+        if (SchedulePlanType::SEASON->value !== $plans[0]['type']) {
+            return false;
+        }
         $constraints = $this->permanentConstraintsOfSeason($seasonId);
         if ([] === $constraints) {
             return false;
@@ -550,7 +555,7 @@ final class PlanComposition
             return [];
         }
         $scopes = [];
-        foreach ($this->entityManager->getConnection()->fetchAllAssociative('SELECT id, scope FROM "constraint" WHERE id IN (:ids)', ['ids' => array_values(array_unique($constraintIds))], ['ids' => ArrayParameterType::STRING]) as $row) {
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative('SELECT c.id, c.scope FROM "constraint" c JOIN schedule_plan p ON p.id = c.schedule_plan_id AND p.type = \'SEASON\' WHERE c.id IN (:ids)', ['ids' => array_values(array_unique($constraintIds))], ['ids' => ArrayParameterType::STRING]) as $row) {
             $scopes[(string) $row['id']] = ConstraintScope::from((string) $row['scope']);
         }
 

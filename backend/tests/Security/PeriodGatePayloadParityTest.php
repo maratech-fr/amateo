@@ -644,6 +644,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName('Gym en travaux');
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
@@ -941,6 +942,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setScope($scope);
         $constraint->setScopeTargetId($target);
         $constraint->setFamily($family);

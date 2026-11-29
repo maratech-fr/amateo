@@ -191,7 +191,7 @@ final readonly class PendingChanges
             }
         }
         $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach(
-            $this->entityManager->getRepository(Constraint::class)->findBy(['clubId' => $inForce->getClubId(), 'seasonId' => $inForce->getSeasonId()]),
+            $this->entityManager->getRepository(Constraint::class)->findByClubSeason($inForce->getClubId(), $inForce->getSeasonId()),
         );
         $holders = [];
         foreach ($sessions as $row) {

@@ -319,6 +319,7 @@ final class TeamTagScopeTest extends KernelTestCase
         $rule = new Constraint;
         $rule->setClubId($this->club->getId());
         $rule->setSeasonId($next->getId());
+        $rule->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $next->getId()));
         $rule->setName('Groupe U13 · pas avant 19:30');
         $rule->setScope(ConstraintScope::CLUB);
         $rule->setFamily(ConstraintFamily::TIME);

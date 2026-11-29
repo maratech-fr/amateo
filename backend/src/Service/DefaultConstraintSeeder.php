@@ -6,6 +6,7 @@ namespace App\Service;
 
 use App\Entity\Club;
 use App\Entity\Constraint;
+use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
@@ -46,7 +47,8 @@ final class DefaultConstraintSeeder
         private readonly PlanComposition $planComposition,
     ) {}
 
-    public function seed(Club $club, Season $season): void
+    /** Les règles semées sont rangées dans le planning de saison de la saison (chantier « bulle », PR 3a). */
+    public function seed(Club $club, Season $season, SchedulePlan $seasonPlan): void
     {
         $rows = [
             // [nom (EXACTEMENT ce que le wizard génère : « <cible> · <prédicat> », cible tag =
@@ -62,6 +64,7 @@ final class DefaultConstraintSeeder
             $constraint = new Constraint;
             $constraint->setClubId($club->getId());
             $constraint->setSeasonId($season->getId());
+            $constraint->setSchedulePlanId($seasonPlan->getId());
             $constraint->setName($name);
             $constraint->setScope(ConstraintScope::CLUB);
             $constraint->setFamily($family);

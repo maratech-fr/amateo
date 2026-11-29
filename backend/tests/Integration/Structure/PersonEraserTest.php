@@ -32,6 +32,7 @@ use App\Service\ScheduleConstraintBuilder;
 use App\Structure\PersonEraser;
 use App\Tests\Integration\Command\ErasePersonCommandTest;
 use App\Tests\PersonErasureDecorTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\Security\PersonErasureLeavesNoTraceTest;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -333,7 +334,7 @@ final class PersonEraserTest extends KernelTestCase
     {
         $this->seedErasureDecor();
         $this->scopeGucToClub($this->decor['club']);
-        $rule = (new Constraint)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])
+        $rule = (new Constraint)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->decor['current']))
             ->setName('Indispo de ' . self::ERASED_FIRST_NAME . ' mardi')->setScope(ConstraintScope::COACH)->setScopeTargetId($this->decor['coach'])
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [2]]);
         $this->em->persist($rule);

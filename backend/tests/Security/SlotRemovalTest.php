@@ -507,7 +507,7 @@ final class SlotRemovalTest extends WebTestCase
         $this->scopeGucToClub($ctx['clubId']);
         $constraint = (new Constraint)
             ->setClubId($ctx['clubId'])
-            ->setSeasonId($ctx['seasonId'])
+            ->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))
             ->setCalendarEntryId($entryId)
             ->setName('Garder les créneaux de saison · Source')
             ->setScope(ConstraintScope::TEAM)

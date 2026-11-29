@@ -219,7 +219,7 @@ trait EngineRequestDecorTrait
         // L'entraîneur A joue aussi en SM1.
         $em->persist((new CoachPlayerMembership)->setId(self::erId('3e3b', 1))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setCoachId(self::ER_COACH_A)->setTeamId(self::ER_TEAM_SM1)->setIsActive(true));
-        $em->persist((new TeamLink)->setId(self::erId('11c0', 1))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+        $em->persist((new TeamLink)->setId(self::erId('11c0', 1))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
             ->setTeamAId(self::ER_TEAM_U13)->setTeamBId(self::ER_TEAM_U15)->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
 
         $this->erConstraint(1, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '18:00']);
@@ -400,7 +400,7 @@ trait EngineRequestDecorTrait
      */
     private function erConstraint(int $n, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, RuleIntensity $ruleType, array $config, ?string $entryId = null): void
     {
-        $this->erEm()->persist((new Constraint)->setId(self::erId('c057', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+        $this->erEm()->persist((new Constraint)->setId(self::erId('c057', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
             ->setCalendarEntryId($entryId)->setName('Contrainte ' . $n)->setScope($scope)->setScopeTargetId($targetId)
             ->setFamily($family)->setRuleType($ruleType)->setConfig($config));
     }

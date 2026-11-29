@@ -17,4 +17,19 @@ final class TeamLinkRepository extends ServiceEntityRepository
     {
         parent::__construct($registry, TeamLink::class);
     }
+
+    /**
+     * Les passerelles du plan nommé, par identifiant.
+     *
+     * @return list<TeamLink>
+     */
+    public function ofPlan(string $planId): array
+    {
+        return $this->createQueryBuilder('l')
+            ->andWhere('l.schedulePlanId = :planId')
+            ->setParameter('planId', $planId)
+            ->orderBy('l.id', 'ASC')
+            ->getQuery()
+            ->getResult();
+    }
 }

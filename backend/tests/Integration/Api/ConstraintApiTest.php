@@ -26,6 +26,7 @@ use App\Plans\PlanComposition;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -654,6 +655,7 @@ final class ConstraintApiTest extends WebTestCase
         $season->setTransitionData([]);
 
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->em->flush();
 
         return $season;
@@ -743,6 +745,7 @@ final class ConstraintApiTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('Gymnase D1');
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId('11111111-1111-4111-8111-111111111111');
@@ -826,6 +829,7 @@ final class ConstraintApiTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::from($scope));
         $constraint->setFamily(ConstraintFamily::DAY);

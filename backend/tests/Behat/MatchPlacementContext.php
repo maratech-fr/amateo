@@ -577,10 +577,11 @@ final class MatchPlacementContext extends BaseContext
         $this->closureConstraintId = $this->uuid();
         $this->dbalExec(
             \sprintf(
-                'INSERT INTO "constraint" (id, version, created_at, updated_at, club_id, season_id, name, scope, scope_target_id, family, rule_type, config, calendar_entry_id, is_active, sort_order)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'Gymnase en travaux\', \'FACILITY\', \'%s\', \'FACILITY\', \'HARD\', \'{"type":"venue_closed","startDate":"%s","endDate":"%s"}\', \'%s\', true, 0)',
+                'INSERT INTO "constraint" (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, name, scope, scope_target_id, family, rule_type, config, calendar_entry_id, is_active, sort_order)'
+                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', (SELECT id FROM schedule_plan WHERE season_id = \'%s\' AND type = \'SEASON\'), \'Gymnase en travaux\', \'FACILITY\', \'%s\', \'FACILITY\', \'HARD\', \'{"type":"venue_closed","startDate":"%s","endDate":"%s"}\', \'%s\', true, 0)',
                 $this->closureConstraintId,
                 $this->clubId,
+                $seasonId,
                 $seasonId,
                 $this->venueId,
                 $from,

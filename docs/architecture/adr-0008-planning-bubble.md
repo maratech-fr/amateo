@@ -40,7 +40,7 @@ gestionnaire avait déjà validé.
 
 ## État de la réalisation
 
-Livré (PR 1 et 2 du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
+Livré (PR 1, 2 et 3a du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
 quatre PR : 1, 2, 3a, 3b) : valider un planning de saison ne supprime aucun plan de période, n'exige aucun jeton et ne répond
 plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte que `changes[].cold` et
 `changes[].structure`, sans liste de plannings supprimés ; « Valider ces modifications » garde le jeton de la liste vue ; une
@@ -55,6 +55,17 @@ gymnase, un coach principal ou un coach-joueur coché dans la période. Elle s'�
 (`alert-seen {kind: structure_changed}`) ou par une version réussie née au plus tard dans la même seconde que la marque
 (génération, transcription). Décision 4, livrée : `deletion-impact` liste chaque planning touché (`plans[]`), période
 terminée comprise.
+
+Rangement des règles et des passerelles, livré (PR 3a, aucun comportement ne change) : chaque règle (`constraint`) et chaque
+passerelle (`team_link`) porte `schedule_plan_id`, obligatoire, avec une clé composée `(schedule_plan_id, club_id)` vers
+`schedule_plan (id, club_id)` en `ON DELETE CASCADE` ; l'unicité d'une passerelle gagne le plan. La migration
+`Version20261210120000` remplit la colonne du planning de saison de la saison (règles datées comprises) et s'annule si une
+saison porte une règle ou une passerelle sans planning de saison. Les lecteurs passent par la porte
+`ConstraintRepository::permanentOfPlan` / `TeamLinkRepository::ofPlan` ou par une instruction qui nomme le plan, gardés par
+`Architecture/PlanRulesDoorTest` ; `findByClubSeason` et `findPermanentByClubSeason` ne lisent que le planning de saison.
+Le filtre des lignes froides (`coldRows`) vaut aussi pour une famille de niveau plan (`PlanStates::capture`).
+`PlanBirth::copyAll` copie les règles permanentes et les passerelles d'un plan de période vers un plan sœur. Une période ne
+porte encore aucune règle propre : c'est la PR 3b.
 
 Pas encore livré, état intermédiaire jusqu'à la PR 3b : `PlanComposition::settleLines` retire encore les lignes d'une règle
 sortie de l'en vigueur (supprimée ou datée), puis ajoute les lignes manquantes (`ensureLines`) ; une règle modifiée dans le

@@ -235,7 +235,7 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
         $coach = $this->em->createQuery('SELECT c FROM App\Entity\Coach c JOIN App\Entity\Person p WITH p.id = c.personId WHERE c.seasonId = :season AND p.firstName = :first')->setParameters(['season' => $ctx['seasonId'], 'first' => $firstName])->getOneOrNullResult();
         self::assertInstanceOf(Coach::class, $coach);
         $constraint = new Constraint;
-        $constraint->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId']);
+        $constraint->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Indispo ' . $firstName)->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId());
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2], 'fromTime' => $from]);

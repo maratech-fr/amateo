@@ -785,6 +785,7 @@ final class PlacedSessionPersonConflictDetectorTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId']);
         $constraint->setSeasonId($ctx['seasonId']);
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Indisponibilité');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);

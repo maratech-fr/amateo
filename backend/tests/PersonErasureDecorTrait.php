@@ -141,7 +141,7 @@ trait PersonErasureDecorTrait
         $this->erasureLink($club, $current, $u15, $camille, '2025-09-01');
         $this->erasureLink($club, $current, $u15, $dominique, '2025-09-02');
         $this->erasureLink($club, $current, $sm1, $dominique, '2025-09-02');
-        $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($current->getId())
+        $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($current->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $current->getId()))
             ->setName($this->decor['fullName'] . ' · indispo lundi')->setScope(ConstraintScope::COACH)->setScopeTargetId($camille->getId())
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [1]]);
         $em->persist($rule);

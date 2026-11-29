@@ -375,7 +375,7 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
 
 ### Chantier « défaire » (décision du 2026-11-28, hors numérotation)
 
-- **Plan d'exécution** : [lot-conception-bulle-des-plannings.md](lot-conception-bulle-des-plannings.md). Statut : plan validé le 2026-11-28, quatre PR : 1, 2, 3a, 3b ; rien de construit.
+- **Plan d'exécution** : [lot-conception-bulle-des-plannings.md](lot-conception-bulle-des-plannings.md). Statut : plan validé le 2026-11-28, quatre PR : 1, 2, 3a, 3b ; PR 1, 2 et 3a livrées sur `lot/conception`, non déployées (valider ne supprime plus rien ; la structure informe ; les règles et les passerelles rangées dans leur plan, sans changement de comportement), reste la PR 3b.
 - **Décision** : [ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md), « chaque planning vit dans sa bulle ».
 - **Ce que le gestionnaire voit changer** : valider le planning de saison ne supprime plus aucune période ; une période ne suit plus les règles du planning de saison après sa naissance ; un changement de structure affiche « à revoir » sur les plannings touchés.
 - **Défait** : la suppression des plans de période futurs à la validation, la propagation des lignes de règle (`PlanComposition::propagateSocleChanges`), la lecture directe des règles du socle par une période (`PeriodConstraintSelector`). **Touche** les plans des lots 5 (comportements livrés) et 9 (décision 6, ligne A2, `onSocleAppliesChanged`, ligne 29), qui portent un bloc daté.
@@ -417,7 +417,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(les lots 9 et 10 : plans écrits et validés le 2026-11-27, rien de construit) ; le lot 6 n'a pas de plan écrit. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(les lots 9 et 10 : plans écrits et validés le 2026-11-27, rien de construit) ; le lot 6 n'a pas de plan écrit. Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré jusqu'à la PR 3a sur `lot/conception`, non déployé ; reste la PR 3b. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le

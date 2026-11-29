@@ -6,7 +6,10 @@ namespace App\State\Provider;
 
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\TeamLinkResource;
+use App\Entity\SchedulePlan;
 use App\Entity\TeamLink;
+use App\Enum\SchedulePlanType;
+use Doctrine\ORM\Query\Expr\Join;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -38,7 +41,10 @@ class TeamLinkStateProvider extends AbstractStateProvider
     {
         $qb = $this->entityManager->createQueryBuilder()
             ->select('e')
-            ->from(TeamLink::class, 'e');
+            ->from(TeamLink::class, 'e')
+            // Les passerelles du planning de saison (bulle, PR 3a) : la route ne sert aucun autre plan.
+            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId AND p.type = :seasonPlan')
+            ->setParameter('seasonPlan', SchedulePlanType::SEASON);
 
         if (null !== $clubId) {
             $qb->andWhere('e.clubId = :clubId')->setParameter('clubId', $clubId);

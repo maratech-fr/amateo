@@ -1034,13 +1034,14 @@ final class BcclSeeder
         // Helper idempotent (le nom fait office de clé naturelle) — défini en tête
         // pour que chaque groupe ci-dessous s'y appuie.
         $addConstraint = function (string $name, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, RuleIntensity $rule, array $config) use ($manager, $club, $season): void {
-            $existing = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $club->getId(), 'name' => $name]);
+            $existing = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $club->getId(), 'schedulePlanId' => $this->soclePlanOf($season), 'name' => $name]);
             if ($existing instanceof Constraint) {
                 return;
             }
             $c = new Constraint;
             $c->setClubId($club->getId());
             $c->setSeasonId($season->getId());
+            $c->setSchedulePlanId($this->soclePlanOf($season));
             $c->setScope($scope);
             $c->setScopeTargetId($targetId);
             $c->setFamily($family);
@@ -1137,7 +1138,7 @@ final class BcclSeeder
             $staleNames[] = $droppedTeam->getName() . ' - Jean Vilar préféré';
         }
         foreach ($staleNames as $retiredName) {
-            $stale = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $club->getId(), 'name' => $retiredName]);
+            $stale = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $club->getId(), 'schedulePlanId' => $this->soclePlanOf($season), 'name' => $retiredName]);
             if ($stale instanceof Constraint) {
                 $manager->remove($stale);
             }
@@ -1671,6 +1672,7 @@ final class BcclSeeder
             $existing = $manager->getRepository(TeamLink::class)->findOneBy([
                 'clubId' => $clubId,
                 'seasonId' => $season->getId(),
+                'schedulePlanId' => $this->soclePlanOf($season),
                 'teamAId' => $teamAId,
                 'teamBId' => $teamBId,
             ]);
@@ -1680,6 +1682,7 @@ final class BcclSeeder
             $link = new TeamLink;
             $link->setClubId($clubId);
             $link->setSeasonId($season->getId());
+            $link->setSchedulePlanId($this->soclePlanOf($season));
             $link->setTeamAId($teamAId);
             $link->setTeamBId($teamBId);
             $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
@@ -2214,7 +2217,7 @@ final class BcclSeeder
             $constraintName = \is_string($deactivated)
                 ? $deactivated
                 : $this->coachUnavailabilityName($coaches[$deactivated['coach']] ?? throw new RuntimeException(\sprintf('Reprise « %s » : coach « %s » introuvable.', $week['title'], $deactivated['coach'])), [$deactivated['day']]);
-            $constraint = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $clubId, 'name' => $constraintName]);
+            $constraint = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $clubId, 'schedulePlanId' => $this->soclePlanOf($season), 'name' => $constraintName]);
             if (!$constraint instanceof Constraint) {
                 throw new RuntimeException(\sprintf('Reprise « %s » : contrainte de saison « %s » introuvable (renommée ?) — le décochage ne vise rien.', $week['title'], $constraintName));
             }
@@ -2242,6 +2245,7 @@ final class BcclSeeder
             };
             $genesisConstraint = $manager->getRepository(Constraint::class)->findOneBy([
                 'clubId' => $clubId,
+                'schedulePlanId' => $this->soclePlanOf($season),
                 'calendarEntryId' => $child->getId(),
                 'name' => $genesis['name'],
                 'scopeTargetId' => $targetId,
@@ -2250,6 +2254,7 @@ final class BcclSeeder
                 $genesisConstraint = new Constraint;
                 $genesisConstraint->setClubId($clubId);
                 $genesisConstraint->setSeasonId($season->getId());
+                $genesisConstraint->setSchedulePlanId($this->soclePlanOf($season));
                 $genesisConstraint->setCalendarEntryId($child->getId());
                 $genesisConstraint->setScope($genesis['scope']);
                 $genesisConstraint->setScopeTargetId($targetId);
@@ -2463,12 +2468,14 @@ final class BcclSeeder
         // titre de son entrée (convention `useCreateVenueClosure`). Find-or-create par (club, entrée). ---
         $closure = $manager->getRepository(Constraint::class)->findOneBy([
             'clubId' => $clubId,
+            'schedulePlanId' => $this->soclePlanOf($season),
             'calendarEntryId' => $incident->getId(),
         ]);
         if (!$closure instanceof Constraint) {
             $closure = new Constraint;
             $closure->setClubId($clubId);
             $closure->setSeasonId($season->getId());
+            $closure->setSchedulePlanId($this->soclePlanOf($season));
             $closure->setScope(ConstraintScope::FACILITY);
             $closure->setScopeTargetId($mateo->getId());
             $closure->setFamily(ConstraintFamily::FACILITY);
@@ -2638,7 +2645,7 @@ final class BcclSeeder
         // introuvable ⇒ on LÈVE (un décochage qui ne vise rien serait muet). AUCUN autre override
         // de contrainte. ---
         $sm2AtMateo = 'SM2 · au moins 1 à ' . $mateo->getName();
-        $constraint = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $clubId, 'name' => $sm2AtMateo]);
+        $constraint = $manager->getRepository(Constraint::class)->findOneBy(['clubId' => $clubId, 'schedulePlanId' => $this->soclePlanOf($season), 'name' => $sm2AtMateo]);
         if (!$constraint instanceof Constraint) {
             throw new RuntimeException(\sprintf('Incident Matéo : contrainte de saison « %s » introuvable (renommée ?) — le décochage ne vise rien.', $sm2AtMateo));
         }

@@ -150,7 +150,7 @@ trait EngineRequestTravelDecorTrait
             $em->persist((new TeamCoach)->setId(self::erId('7c0a', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_NEXT_SEASON)
                 ->setTeamId($teamId)->setCoachId($coachId)->setRole(TeamCoachRole::MAIN));
         }
-        $em->persist((new Constraint)->setId(self::erId('c057', 21))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_NEXT_SEASON)
+        $em->persist((new Constraint)->setId(self::erId('c057', 21))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_NEXT_SEASON)->setSchedulePlanId($nextSeasonPlanId)
             ->setName('Contrainte 21')->setScope(ConstraintScope::COACH)->setScopeTargetId(self::ER_NEXT_COACH_B)
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [3]]));
 
