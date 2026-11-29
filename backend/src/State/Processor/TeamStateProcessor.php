@@ -105,8 +105,6 @@ class TeamStateProcessor extends AbstractStateProcessor
         // (afterPersist) ; ils ne vivent plus sur l'équipe.
         $this->createdSocleValues = array_filter(['sessionsPerWeek' => $input->sessionsPerWeek, 'maxSessionsPerDay' => $input->maxSessionsPerDay], static fn (?int $value): bool => null !== $value);
         $entity->setMinSessionsOverride($input->minSessionsOverride);
-        $entity->setMatchDay($input->matchDay);
-        $entity->setForcedVenueId($input->forcedVenueId);
         $entity->setIsActive($input->isActive ?? true);
 
         $isCtc = $input->isCtc ?? false;
@@ -197,12 +195,6 @@ class TeamStateProcessor extends AbstractStateProcessor
         // jamais été — aucun client ne peut les poser.
         if (null !== $input->minSessionsOverride) {
             $entity->setMinSessionsOverride($input->minSessionsOverride);
-        }
-        if (null !== $input->matchDay) {
-            $entity->setMatchDay($input->matchDay);
-        }
-        if (null !== $input->forcedVenueId) {
-            $entity->setForcedVenueId($input->forcedVenueId);
         }
         $entity->setIsActive($input->isActive ?? $entity->getIsActive());
 

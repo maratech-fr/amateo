@@ -32107,7 +32107,7 @@
             },
             "ConstraintPeriodOverride": {
                 "type": "object",
-                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6.",
+                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -32172,7 +32172,7 @@
             },
             "ConstraintPeriodOverride.ConstraintPeriodOverrideInput": {
                 "type": "object",
-                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6.",
+                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien.",
                 "properties": {
                     "isActive": {
                         "description": "false = la r\u00e8gle ne s'applique pas pendant cette p\u00e9riode.",
@@ -32183,7 +32183,7 @@
             },
             "ConstraintPeriodOverride.html": {
                 "type": "object",
-                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6.",
+                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -32316,7 +32316,7 @@
                         }
                     }
                 ],
-                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6."
+                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien."
             },
             "ConstraintViolation": {
                 "type": "object",
@@ -37219,18 +37219,6 @@
                             "null"
                         ]
                     },
-                    "matchDay": {
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "forcedVenueId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
                     "isActive": {
                         "default": false,
                         "type": "boolean"
@@ -37316,20 +37304,6 @@
                         "description": "S\u00e9ances au plus le m\u00eame jour. Absent au PUT = on garde la valeur ; absent au POST = 1.",
                         "type": [
                             "integer",
-                            "null"
-                        ]
-                    },
-                    "matchDay": {
-                        "minimum": 1,
-                        "maximum": 7,
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "forcedVenueId": {
-                        "type": [
-                            "string",
                             "null"
                         ]
                     },
@@ -37455,18 +37429,6 @@
                             "null"
                         ]
                     },
-                    "matchDay": {
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "forcedVenueId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
                     "isActive": {
                         "default": false,
                         "type": "boolean"
@@ -37571,18 +37533,6 @@
                             "minSessionsOverride": {
                                 "type": [
                                     "integer",
-                                    "null"
-                                ]
-                            },
-                            "matchDay": {
-                                "type": [
-                                    "integer",
-                                    "null"
-                                ]
-                            },
-                            "forcedVenueId": {
-                                "type": [
-                                    "string",
                                     "null"
                                 ]
                             },
@@ -40582,7 +40532,7 @@
         },
         {
             "name": "ConstraintPeriodOverride",
-            "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6."
+            "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien."
         },
         {
             "name": "Constraint",

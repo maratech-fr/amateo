@@ -456,9 +456,6 @@ final class SeasonTransitionService
             $copy->setGender($team->getGender());
             $copy->setSize($team->getSize());
             $copy->setMinSessionsOverride($team->getMinSessionsOverride());
-            $copy->setMatchDay($team->getMatchDay());
-            $forcedVenueId = $team->getForcedVenueId();
-            $copy->setForcedVenueId(null !== $forcedVenueId ? ($run['venues'][$forcedVenueId] ?? null) : null);
             $copy->setIsActive($team->getIsActive());
             $this->entityManager->persist($copy);
             $run['teams'][$team->getId()] = $copy->getId();
