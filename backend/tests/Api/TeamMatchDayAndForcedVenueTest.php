@@ -11,7 +11,6 @@ use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamMatchHabit;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\MatchWeek;
@@ -26,6 +25,7 @@ use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -40,6 +40,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * `docs/testing/blocking-tests.md`). Jumeau, cité : {@see HabitPayloadParityTest} (le jour de
  * l'habitude, posé en base, part au moteur) ; ici l'angle est l'entrée par l'API, celle qu'un script emprunte.
  */
+#[Group('phase1')]
 #[Group('integration')]
 final class TeamMatchDayAndForcedVenueTest extends WebTestCase
 {
@@ -68,10 +69,10 @@ final class TeamMatchDayAndForcedVenueTest extends WebTestCase
         self::assertIsString($teamId);
         self::assertSame(['matchDay' => null, 'forcedVenueId' => null], $this->sentToTheEngine($season, $teamId), 'sans habitude, ni jour de match ni gymnase imposé ne part au moteur');
 
-        $this->scopeGucToClub($season->getClubId());
-        $this->em->persist((new TeamMatchHabit)->setClubId($season->getClubId())->setSeasonId($season->getId())->setTeamId($teamId)
-            ->setDayOfWeek(6)->setKickoffTime(new DateTimeImmutable('20:00'))->setWeek(MatchWeek::A));
-        $this->em->flush();
+        // L'habitude se pose par l'API, comme le gestionnaire : la requête purge à sa fin la demande mise en cache
+        // par la première lecture (`CacheInvalidationListener`, sur `kernel.terminate`).
+        $this->send($user, 'POST', '/api/team_match_habits', ['teamId' => $teamId, 'dayOfWeek' => 6, 'kickoffTime' => '20:00', 'week' => MatchWeek::A->value]);
+        self::assertResponseStatusCodeSame(201, 'l\'habitude du samedi est posée');
 
         self::assertSame(['matchDay' => 6, 'forcedVenueId' => null], $this->sentToTheEngine($season, $teamId), 'le jour de match est celui de l\'habitude, le 3 envoyé ne compte pas');
     }
@@ -122,8 +123,9 @@ final class TeamMatchDayAndForcedVenueTest extends WebTestCase
     /** @param array<string, mixed> $body */
     private function send(User $user, string $method, string $route, array $body): void
     {
-        $this->client->loginUser($user);
-        $this->client->request($method, $route, [], [], ['CONTENT_TYPE' => 'application/ld+json', 'HTTP_ACCEPT' => 'application/ld+json'], json_encode($body, \JSON_THROW_ON_ERROR));
+        // Jeton Bearer à chaque requête : le client se rejoue plusieurs fois dans un même cas.
+        $token = self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
+        $this->client->request($method, $route, [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'CONTENT_TYPE' => 'application/ld+json', 'HTTP_ACCEPT' => 'application/ld+json'], json_encode($body, \JSON_THROW_ON_ERROR));
     }
 
     /** @return array<mixed> */
