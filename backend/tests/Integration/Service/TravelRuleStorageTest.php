@@ -115,6 +115,26 @@ final class TravelRuleStorageTest extends WebTestCase
     }
 
     /**
+     * Bulle, PR 3b (ligne 31, ADR-0008) : un plan de période sans ligne de bien-être lève à la lecture de ses règles, il ne
+     * suit plus le planning de saison ; le planning de saison sans ligne garde ses défauts. Témoin : avec ses lignes, les
+     * vacances lisent les leurs.
+     */
+    public function testAPeriodPlanWithoutWellbeingLinesRaisesInsteadOfFollowingTheSeason(): void
+    {
+        [, $club, $season, $seasonPlan] = $this->seed();
+        $christmas = $this->christmasPlan($club, $season);
+        $resolver = self::getContainer()->get(ImplicitRuleResolver::class);
+        self::assertNotSame([], $resolver->resolveForPlan($club->getId(), $season->getId(), $christmas), 'témoin : les vacances nées lisent leurs lignes de bien-être');
+        $connection = $this->em->getConnection();
+        $connection->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id IN (?, ?) AND rule_key <> \'travelTime\'', [$christmas, $seasonPlan]);
+        $this->em->clear();
+        self::assertNotSame([], $resolver->resolveForPlan($club->getId(), $season->getId(), $seasonPlan), 'le planning de saison sans ligne garde ses défauts');
+
+        $this->expectException(LogicException::class);
+        $resolver->resolveForPlan($club->getId(), $season->getId(), $christmas);
+    }
+
+    /**
      * Un plan né reçoit ses lignes de bien-être, toutes, et une ligne de trajet aux valeurs du planning de saison ; un
      * plan qui ne porte que sa ligne de trajet reçoit quand même ses lignes de bien-être à leur matérialisation.
      */

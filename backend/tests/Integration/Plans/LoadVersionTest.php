@@ -7,6 +7,7 @@ namespace App\Tests\Integration\Plans;
 use App\Entity\CalendarEntry;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishToken;
+use App\Entity\Constraint;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -16,9 +17,13 @@ use App\Entity\Team;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
+use App\Enum\ConstraintFamily;
+use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLevel;
+use App\Plans\PlanBirth;
 use App\Plans\PlanStates;
 use App\Tests\LoadsVersionDecorTrait;
 use DateTimeImmutable;
@@ -33,9 +38,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * des gymnases existants (rang, catégorie, niveau, « divisible ») sans créer ni supprimer d'équipe, de gymnase, de
  * coach ou de catégorie ; il refuse sans rien écrire si une équipe engagée changerait de niveau ; une référence
  * disparue depuis (équipe, gymnase, coach, catégorie) ne revient pas et ne laisse rien « en attente » ; il ne touche
- * aucun autre plan. Une règle qu'il retire emporte ses lignes de période, une règle qu'il ramène en reçoit une au
- * défaut ; un coach principal qu'il remet redevient destinataire de la collecte ouverte. Une retouche de planning met
- * la copie de la version chargée à jour pour ses seules lignes.
+ * aucun autre plan. Chantier « bulle », PR 3b (ligne 24, ADR-0008) : charger une version du planning de saison ne touche
+ * aucune règle d'une période, ni sa copie ni sa coche ; charger une version de période ramène les coches de ses copies, et
+ * une copie disparue depuis ne revient pas, sans lever. Un coach principal qu'il remet redevient destinataire de la
+ * collecte ouverte. Une retouche de planning met la copie de la version chargée à jour pour ses seules lignes.
  *
  * Décor : {@see LoadsVersionDecorTrait} — les versions portent la copie prise par le vrai `PlanStates::capture`,
  * le geste est la route `POST /api/schedules/{id}/load`. Lecture en SQL sous le contexte du club.
@@ -176,19 +182,20 @@ final class LoadVersionTest extends WebTestCase
     {
         $sm1 = $this->loadTeam('SM1', sessions: 2);
         $rule = $this->loadTeamRule($sm1, '19:00');
-        $started = $this->loadPeriodPlan('Fermeture de novembre', '2026-11-02', '2026-12-13');
+        $started = $this->bornPeriodPlan('Fermeture de novembre', '2026-11-02', '2026-12-13');
         $nord = $this->loadVenue('Gymnase Nord');
         $this->scopeGucToClub($this->clubId);
         $this->em->persist((new VenueTrainingSlot)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId($started)
             ->setVenueId($nord->getId())->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('17:00'))->setDurationMinutes(90)->setCapacity(1));
         $this->em->flush();
         $this->em->getConnection()->executeStatement('UPDATE plan_team SET sessions_per_week = 1, max_sessions_per_day = 1 WHERE schedule_plan_id = ? AND team_id = ?', [$started, $sm1->getId()]);
-        $this->em->getConnection()->executeStatement('UPDATE plan_constraint SET applies = false WHERE schedule_plan_id = ? AND constraint_id = ?', [$started, $rule->getId()]);
+        $this->tickCopy($started, $rule->getId());
         $v1 = $this->loadVersionOf($this->soclePlanId);
         $this->em->getConnection()->executeStatement('UPDATE "constraint" SET config = ? WHERE id = ?', ['{"minStartTime":"20:00"}', $rule->getId()]);
         $this->em->getConnection()->executeStatement('UPDATE plan_team SET sessions_per_week = 3 WHERE schedule_plan_id = ? AND team_id = ?', [$this->soclePlanId, $sm1->getId()]);
         $before = $this->periodLines($started);
         self::assertStringNotContainsString('aucun créneau', $before, 'témoin : la période commencée a sa grille');
+        self::assertStringNotContainsString('aucune règle', $before, 'témoin : la période commencée porte la copie de la règle');
         $v2 = $this->loadVersionOf($this->soclePlanId);
         $this->makeLoaded($v2);
 
@@ -196,18 +203,18 @@ final class LoadVersionTest extends WebTestCase
 
         $this->assertLoadAccepted('charger le socle');
         self::assertSame(2, (int) $this->loadScalar('SELECT sessions_per_week FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$this->soclePlanId, $sm1->getId()]), 'témoin : le socle a bien été chargé');
-        self::assertSame($before, $this->periodLines($started), 'les lignes d\'équipe et de règle et la grille de la période commencée ne bougent pas');
+        self::assertSame($before, $this->periodLines($started), 'les lignes d\'équipe, les copies de règle (contenu et coche) et la grille de la période commencée ne bougent pas');
     }
 
-    /** Ligne 15 : une règle désactivée dans le plan de Noël le reste après « charger la version 1, puis revenir ». */
+    /** Ligne 15 : la copie d'une règle cochée à la main dans le plan de Noël le reste après « charger la version 1, puis revenir ». */
     public function testARuleDisabledInTheChristmasPlanStaysDisabledAfterLoadingVersionOneThenComingBack(): void
     {
         $sm1 = $this->loadTeam('SM1');
         $rule = $this->loadTeamRule($sm1, '19:00');
-        $noel = $this->loadPeriodPlan('Noël', '2026-12-21', '2027-01-03');
+        $noel = $this->bornPeriodPlan('Noël', '2026-12-21', '2027-01-03');
         $v1 = $this->loadVersionOf($this->soclePlanId);
         $this->em->getConnection()->executeStatement('UPDATE "constraint" SET config = ? WHERE id = ?', ['{"minStartTime":"20:00"}', $rule->getId()]);
-        $this->em->getConnection()->executeStatement('UPDATE plan_constraint SET applies = false WHERE schedule_plan_id = ? AND constraint_id = ?', [$noel, $rule->getId()]);
+        $this->tickCopy($noel, $rule->getId());
         $v2 = $this->loadVersionOf($this->soclePlanId);
         $this->makeLoaded($v2);
 
@@ -217,7 +224,7 @@ final class LoadVersionTest extends WebTestCase
         $this->loadVersion($v2->getId());
         $this->assertLoadAccepted('revenir à la version 2');
 
-        self::assertFalse((bool) $this->loadScalar('SELECT applies FROM plan_constraint WHERE schedule_plan_id = ? AND constraint_id = ?', [$noel, $rule->getId()]), 'la règle reste désactivée dans le plan de Noël');
+        self::assertSame('true', $this->copyOf($noel, $rule->getId()), 'la copie de la règle reste cochée dans le plan de Noël, contre son défaut');
     }
 
     /**
@@ -251,50 +258,98 @@ final class LoadVersionTest extends WebTestCase
     }
 
     /**
-     * Une règle créée après la version, retirée par « Charger », perd ses lignes dans chaque plan de période, coche du
-     * gestionnaire comprise : aucune ligne ne survit à sa règle (sinon la composition de la période lève). Reprend la
-     * promesse de l'ancien `StructureRestorerTest::testARuleRemovedByLoadingLosesItsLinesInEveryPeriodPlan`.
+     * Bulle, PR 3b (ligne 24) : une règle créée après une version du planning de saison, retirée du planning de saison
+     * par « Charger » cette version, laisse sa copie dans une période née entre-temps, contenu et coche compris.
      */
-    public function testARuleCreatedSinceLeavesWithItsLinesInEveryPeriodPlan(): void
+    public function testLoadingASeasonVersionThatPredatesARuleLeavesItsCopyInAPeriodBornSince(): void
     {
         $sm1 = $this->loadTeam('SM1');
-        $noel = $this->loadPeriodPlan('Noël', '2026-12-21', '2027-01-03');
         $v1 = $this->loadVersionOf($this->soclePlanId);
         $rule = $this->loadTeamRule($sm1, '19:00');
-        $this->em->getConnection()->executeStatement('UPDATE plan_constraint SET applies = false WHERE schedule_plan_id = ? AND constraint_id = ?', [$noel, $rule->getId()]);
-        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ?', [$rule->getId()]), 'témoin : la règle a sa ligne (décochée) dans Noël');
+        $noel = $this->bornPeriodPlan('Noël', '2026-12-21', '2027-01-03');
+        $this->tickCopy($noel, $rule->getId());
+        $copy = $this->copyRow($noel, $rule->getId());
+        self::assertStringContainsString('19:00', $copy, 'témoin : Noël, né après la règle, en porte la copie');
         $v2 = $this->loadVersionOf($this->soclePlanId);
         $this->makeLoaded($v2);
 
         $this->loadVersion($v1->getId());
 
-        $this->assertLoadAccepted('charger une version antérieure à la règle');
-        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE id = ?', [$rule->getId()]), 'la règle absente de la version 1 est retirée');
-        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ?', [$rule->getId()]), 'ses lignes partent avec elle, dans chaque plan');
+        $this->assertLoadAccepted('charger une version du planning de saison antérieure à la règle');
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE id = ?', [$rule->getId()]), 'témoin : la règle absente de la version 1 quitte le planning de saison');
+        self::assertSame($copy, $this->copyRow($noel, $rule->getId()), 'sa copie dans Noël reste, contenu et coche');
     }
 
     /**
-     * Une règle de la version, supprimée depuis, ramenée par « Charger », retrouve sa ligne dans chaque plan de période,
-     * au défaut ; aucune au plan de saison (plan, §3.4 : PR 3 seulement). Reprend la promesse de l'ancien
-     * `StructureRestorerTest::testARuleBroughtBackByLoadingGetsItsLineInEveryPeriodPlan`.
+     * Bulle, PR 3b (ligne 24) : une règle de la version, supprimée depuis puis ramenée par « Charger » dans le planning
+     * de saison, n'entre pas dans une période née pendant son absence, ni comme copie ni comme ligne de règle.
      */
-    public function testARuleBroughtBackByLoadingGetsItsLineInEveryPeriodPlan(): void
+    public function testARuleBroughtBackByLoadingTheSeasonDoesNotEnterAPeriodBornWithoutIt(): void
     {
         $sm1 = $this->loadTeam('SM1');
         $rule = $this->loadTeamRule($sm1, '19:00');
-        $noel = $this->loadPeriodPlan('Noël', '2026-12-21', '2027-01-03');
         $v1 = $this->loadVersionOf($this->soclePlanId);
         $this->em->getConnection()->executeStatement('DELETE FROM plan_constraint WHERE constraint_id = ?', [$rule->getId()]);
         $this->em->getConnection()->executeStatement('DELETE FROM "constraint" WHERE id = ?', [$rule->getId()]);
+        $noel = $this->bornPeriodPlan('Noël', '2026-12-21', '2027-01-03');
         $v2 = $this->loadVersionOf($this->soclePlanId);
         $this->makeLoaded($v2);
 
         $this->loadVersion($v1->getId());
 
         $this->assertLoadAccepted('charger une version qui porte une règle supprimée depuis');
-        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE id = ?', [$rule->getId()]), 'témoin : la règle revient avec la version 1');
-        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ? AND schedule_plan_id = ?', [$rule->getId(), $noel]), 'ramenée, elle a sa ligne dans Noël');
-        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ?', [$rule->getId()]), 'une seule ligne : aucune au plan de saison');
+        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE id = ?', [$rule->getId()]), 'témoin : la règle revient au planning de saison avec la version 1');
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$noel]), 'Noël, né sans elle, n\'en reçoit aucune copie');
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM plan_constraint WHERE schedule_plan_id = ?', [$noel]), 'ni aucune ligne de règle');
+    }
+
+    /** Bulle, PR 3b (ligne 24) : charger une version de période ramène la coche que ses copies de règle portaient. */
+    public function testLoadingAPeriodVersionPutsBackTheTicksOfItsCopies(): void
+    {
+        $sm1 = $this->loadTeam('SM1');
+        $rule = $this->loadTeamRule($sm1, '19:00');
+        $noel = $this->bornPeriodPlan('Noël', '2026-12-21', '2027-01-03');
+        self::assertSame('false', $this->copyOf($noel, $rule->getId()), 'témoin : la copie naît décochée (le défaut des vacances ne garde que les règles de tout le club)');
+        $p1 = $this->loadVersionOf($noel);
+        $this->tickCopy($noel, $rule->getId());
+        $p2 = $this->loadVersionOf($noel);
+        $this->makeLoaded($p2);
+
+        $this->loadVersion($p1->getId());
+
+        $this->assertLoadAccepted('charger la version 1 des vacances');
+        self::assertSame('false', $this->copyOf($noel, $rule->getId()), 'la copie retrouve la coche de la version 1');
+        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$noel]), 'aucune copie n\'est ajoutée ni dédoublée');
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 24) : le gymnase visé par une règle de gymnase copiée dans février est supprimé, puis on charge
+     * une ancienne version de février : « Charger » passe sans lever et la copie emportée ne revient pas.
+     */
+    public function testACopyGoneWithItsVenueDoesNotComeBackWhenLoadingAnOlderPeriodVersion(): void
+    {
+        $this->loadTeam('SM1');
+        $nord = $this->loadVenue('Gymnase Nord');
+        $this->scopeGucToClub($this->clubId);
+        $rule = (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId($this->soclePlanId)->setName('Nord · pas avant 18:00')
+            ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($nord->getId())->setFamily(ConstraintFamily::TIME)
+            ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '18:00'])->setIsActive(true);
+        $this->em->persist($rule);
+        $this->em->flush();
+        $fevrier = $this->bornPeriodPlan('Vacances de février', '2027-02-13', '2027-02-28');
+        self::assertNotSame('', $this->copyOf($fevrier, $rule->getId()), 'témoin : février porte la copie de la règle du Gymnase Nord');
+        $f1 = $this->loadVersionOf($fevrier);
+
+        $this->client->request('DELETE', '/api/venues/' . $nord->getId(), [], [], $this->jsonHeaders());
+        self::assertSame(204, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE copied_from_id = ? OR id = ?', [$rule->getId(), $rule->getId()]), 'témoin : la suppression du gymnase emporte la règle et sa copie de février');
+        $f2 = $this->loadVersionOf($fevrier);
+        $this->makeLoaded($f2);
+
+        $this->loadVersion($f1->getId());
+
+        $this->assertLoadAccepted('charger l\'ancienne version de février');
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$fevrier]), 'la copie emportée ne revient pas');
     }
 
     /**
@@ -521,12 +576,12 @@ final class LoadVersionTest extends WebTestCase
         self::assertTrue($changes->isEmpty(), 'rien n\'est « en attente » après le chargement : ' . json_encode($changes->lines()));
     }
 
-    /** Les lignes d'équipe et de règle d'un plan, et sa grille, en texte trié. */
+    /** Les lignes d'équipe d'un plan, ses copies de règle et sa grille, en texte trié. */
     private function periodLines(string $planId): string
     {
         return (string) $this->loadScalar(
             'SELECT (SELECT string_agg(team_id::text || \' \' || participates || \' \' || sessions_per_week || \' \' || max_sessions_per_day, \' ; \' ORDER BY team_id) FROM plan_team WHERE schedule_plan_id = :p)'
-            . ' || \' | \' || (SELECT string_agg(constraint_id::text || \' \' || applies, \' ; \' ORDER BY constraint_id) FROM plan_constraint WHERE schedule_plan_id = :p)'
+            . ' || \' | \' || COALESCE((SELECT string_agg(copied_from_id::text || \' \' || is_active || \' \' || config::text, \' ; \' ORDER BY copied_from_id) FROM "constraint" WHERE schedule_plan_id = :p), \'aucune règle\')'
             . ' || \' | \' || COALESCE((SELECT string_agg(id::text || \' \' || venue_id || \' \' || day_of_week || \' \' || start_time, \' ; \' ORDER BY id) FROM venue_training_slot WHERE schedule_plan_id = :p), \'aucun créneau\')',
             ['p' => $planId],
         );
@@ -540,6 +595,41 @@ final class LoadVersionTest extends WebTestCase
             . ' || \' | \' || COALESCE((SELECT intensity || \' \' || (params->>\'toleranceMinutes\') || \' \' || (params->>\'defaultMinutes\') FROM implicit_rule_setting WHERE schedule_plan_id = :s AND rule_key = \'travelTime\'), \'aucune\')',
             ['r' => $ruleId, 's' => $this->soclePlanId, 't' => $teamId],
         );
+    }
+
+    /** Un plan de période daté, né par le vrai {@see PlanBirth::copy} depuis le planning de saison : il porte ses copies. */
+    private function bornPeriodPlan(string $name, string $start, string $end): string
+    {
+        $planId = $this->loadPeriodPlan($name, $start, $end);
+        $this->scopeGucToClub($this->clubId);
+        self::getContainer()->get(PlanBirth::class)->copy($this->soclePlanId, $planId);
+        $this->em->flush();
+
+        return $planId;
+    }
+
+    /** La coche de la copie d'une règle dans un plan (`'true'`, `'false'`), `''` sans copie. */
+    private function copyOf(string $planId, string $sourceId): string
+    {
+        $active = $this->loadScalar('SELECT is_active::text FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $sourceId]);
+
+        return \is_string($active) ? $active : '';
+    }
+
+    /** La copie d'une règle dans un plan, contenu et coche, en texte ; `''` sans copie. */
+    private function copyRow(string $planId, string $sourceId): string
+    {
+        return (string) $this->loadScalar('SELECT id || \' \' || name || \' \' || config::text || \' \' || is_active FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $sourceId]);
+    }
+
+    /**
+     * Le gestionnaire coche, dans la période, la copie d'une règle d'équipe que des vacances laissent décochée à leur
+     * naissance (leur défaut ne garde que les règles de tout le club) : une coche contre le défaut, qu'un recalcul effacerait.
+     */
+    private function tickCopy(string $planId, string $sourceId): void
+    {
+        $this->scopeGucToClub($this->clubId);
+        $this->em->getConnection()->executeStatement('UPDATE "constraint" SET is_active = true WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $sourceId]);
     }
 
     private function deleteTeam(string $teamId): void

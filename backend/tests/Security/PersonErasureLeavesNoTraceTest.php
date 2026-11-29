@@ -10,17 +10,24 @@ use App\Entity\Feedback;
 use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
+use App\Entity\SchedulePlan;
 use App\Entity\TeamCoach;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
+use App\Enum\SchedulePlanType;
+use App\Enum\ScheduleStatus;
+use App\Plans\PlanBirth;
+use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Service\SchedulePlanProvisioner;
 use App\Structure\PersonEraser;
 use App\Tests\Integration\Structure\PersonEraserTest;
 use App\Tests\PersonErasureDecorTrait;
 use App\Tests\PersonTraceSweep;
 use App\Tests\SeasonPlanOf;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -89,6 +96,43 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
 
         self::assertSame(0, $this->copiesCiting($herRoles), 'aucune copie ne garde l\'identifiant de l\'un de ses rôles');
         self::assertSame(1, $this->copiesCiting([$this->decor['dominique']]), 'la copie garde le coach qui reste');
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 26) : effacer une personne retire la copie de son indisponibilité de chaque plan de période, et
+     * de la copie des versions de ce plan ; la règle d'un autre coach et ses copies restent.
+     */
+    public function testTheErasureRemovesHerRulesFromThePeriodsAndFromTheirVersionCopies(): void
+    {
+        $this->seedErasureDecor();
+        $this->scopeGucToClub($this->decor['club']);
+        $seasonPlan = SeasonPlanOf::id(self::getContainer(), $this->decor['current']);
+        $kept = $this->coachRule($this->decor['club'], $this->decor['current'], $this->decor['dominique'], 'Dominique · indispo jeudi');
+        $plan = (new SchedulePlan)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])->setType(SchedulePlanType::CLOSURE)->setName('Fermeture de février')
+            ->setStartDate(new DateTimeImmutable('2026-02-09'))->setEndDate(new DateTimeImmutable('2026-02-15'));
+        $this->em->persist($plan);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($this->decor['current']);
+        self::getContainer()->get(PlanBirth::class)->copy($seasonPlan, $plan->getId());
+        $this->em->flush();
+        $version = (new Schedule)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])->setName('Février')->setStatus(ScheduleStatus::COMPLETED)->setSchedulePlanId($plan->getId());
+        $this->em->persist($version);
+        self::getContainer()->get(SchedulePlanProvisioner::class)->linkSchedule($version);
+        $this->em->flush();
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($version, $states->capture($plan->getId()));
+        $connection = $this->em->getConnection();
+        $copies = 'SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?';
+        self::assertSame(1, (int) $connection->fetchOne($copies, [$plan->getId(), $this->decor['rule']]), 'témoin : la fermeture porte la copie de son indisponibilité');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM schedule_state WHERE schedule_id = ? AND data::text LIKE ?', [$version->getId(), '%' . $this->decor['coach'] . '%']), 'témoin : la copie de la version de février la cite');
+
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        $this->em->clear();
+
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = ?', [$this->decor['coach']]), 'son indisponibilité part du planning de saison et de la fermeture');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM schedule_state WHERE schedule_id = ? AND data::text LIKE ?', [$version->getId(), '%' . $this->decor['coach'] . '%']), 'la copie de la version de février ne la cite plus');
+        self::assertSame(1, (int) $connection->fetchOne($copies, [$plan->getId(), $kept]), 'la copie de l\'indisponibilité d\'un autre coach reste');
     }
 
     /** « Charger » une version générée avant l'effacement ne ramène ni sa ligne de coach, ni ses liens, ni ses règles, ni son nom (abus). */
