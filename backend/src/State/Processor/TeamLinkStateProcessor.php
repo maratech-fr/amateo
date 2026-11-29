@@ -38,13 +38,16 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): TeamLink
     {
-        // Le count passe sous les filtres Doctrine tenant+saison : il ne voit que
-        // les passerelles de CE club et CETTE saison.
-        if ($this->entityManager->getRepository(TeamLink::class)->count([]) >= self::MAX_TEAM_LINKS) {
+        // Une passerelle écrite par l'API est rangée au planning de saison de la saison de la requête (bulle, PR 3a) :
+        // aucun champ ne laisse choisir le plan. Le count passe sous les filtres Doctrine tenant+saison : il ne voit que
+        // les passerelles de CE club et CETTE saison, dans ce plan.
+        $planId = $this->planFromApi(null);
+        if ($this->entityManager->getRepository(TeamLink::class)->count(['schedulePlanId' => $planId]) >= self::MAX_TEAM_LINKS) {
             $this->refuse('Le nombre maximal de passerelles est atteint — supprimez-en une avant d\'en créer une nouvelle.');
         }
 
         $entity = new TeamLink;
+        $entity->setSchedulePlanId($planId);
         $this->applyInput($entity, $input);
 
         return $entity;
@@ -104,6 +107,7 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
         }
         // One couple = one link (readable 422; the DB unique is the backstop).
         $existing = $this->entityManager->getRepository(TeamLink::class)->findOneBy([
+            'schedulePlanId' => $entity->getSchedulePlanId(),
             'teamAId' => $teamAId,
             'teamBId' => $teamBId,
         ]);

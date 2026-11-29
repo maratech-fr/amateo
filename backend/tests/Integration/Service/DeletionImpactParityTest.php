@@ -806,7 +806,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $elsewhere = $this->venueRule($club, $season, $team, $other);
         // Une règle qui VISE ce gymnase et le nomme aussi dans son réglage : annoncée une seule
         // fois, sous « contrainte visant ce gymnase », jamais deux.
-        $aimed = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())
+        $aimed = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Coubertin · au moins une séance')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['minAtVenueId' => $venue->getId(), 'minAtVenueCount' => 1])->setIsActive(true);
@@ -892,7 +892,7 @@ final class DeletionImpactParityTest extends KernelTestCase
 
         $ofItsPlace = $this->travelTime($club, $venue, $other);
         $elsewhere = $this->travelTime($club, $other, $third);
-        $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())
+        $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Coubertin · au moins une séance')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['minAtVenueCount' => 1])->setIsActive(true));
@@ -1301,7 +1301,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     /** Une règle « l'équipe s'entraîne à ce gymnase » et son id. */
     private function venueRule(Club $club, Season $season, Team $team, Venue $venue): string
     {
-        $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())
+        $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName($team->getName() . ' · ' . $venue->getName())->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setConfig(['forcedVenueId' => $venue->getId()])->setIsActive(true);

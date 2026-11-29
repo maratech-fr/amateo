@@ -269,6 +269,7 @@ final class VenueClosureSemanticsGateTest extends KernelTestCase
         $closure = new Constraint;
         $closure->setClubId($club->getId());
         $closure->setSeasonId($season->getId());
+        $closure->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $closure->setFamily(ConstraintFamily::FACILITY);
         $closure->setScope(ConstraintScope::FACILITY);
         $closure->setScopeTargetId($venue->getId());

@@ -11,6 +11,7 @@ use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishMutualization;
 use App\Entity\Team;
 use App\Entity\TeamLink;
+use App\Plans\SoclePlan;
 use App\Structure\PersonDirectory;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -34,6 +35,7 @@ final class CoachWishFormPresenter
         private readonly EntityManagerInterface $entityManager,
         private readonly CoachWishPerimeter $perimeter,
         private readonly PersonDirectory $personDirectory,
+        private readonly SoclePlan $soclePlan,
     ) {}
 
     /**
@@ -90,7 +92,7 @@ final class CoachWishFormPresenter
         // en tête des partenaires proposés.
         $campaignTeamSet = array_flip($campaignTeamIds);
         $teamLinks = [];
-        foreach ($this->entityManager->getRepository(TeamLink::class)->findBy(['seasonId' => $campaign->getSeasonId()]) as $link) {
+        foreach ($this->entityManager->getRepository(TeamLink::class)->ofPlan($this->soclePlan->idOf($campaign->getSeasonId())) as $link) {
             if (isset($campaignTeamSet[$link->getTeamAId()], $campaignTeamSet[$link->getTeamBId()])) {
                 $teamLinks[] = ['teamAId' => $link->getTeamAId(), 'teamBId' => $link->getTeamBId()];
             }

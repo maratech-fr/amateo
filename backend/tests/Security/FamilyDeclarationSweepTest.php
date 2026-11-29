@@ -8,6 +8,7 @@ use App\Entity\CalendarEntry;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishMutualization;
+use App\Entity\Constraint;
 use App\Entity\ConstraintConflict;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PeriodReminderLog;
@@ -18,6 +19,7 @@ use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
+use App\Entity\TeamLink;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
 use App\Service\SeasonTransitionService;
@@ -279,6 +281,10 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
      * dans le froid (séances et participation, grille, réservations, règles de bien-être, groupes et leurs membres,
      * gymnases et règles d'une période) le sont, figées nommément ; les occupations, elles, sont libres. Angle jumeau,
      * cité : `Integration/Plans/PlanStatesTest` (ce que la copie d'une version porte réellement).
+     *
+     * Chantier « bulle », PR 3a (ligne 20 du plan) : les règles et les passerelles sont rangées dans leur plan — familles
+     * froides de niveau plan, sans `ofSocle` (le drapeau ne dit rien hors du niveau saison), et la naissance d'un plan ne
+     * les copie pas encore (la liste de `testEveryPlanFamilyDeclaresWhetherItIsCopiedAtPlanBirth` ne bouge pas).
      */
     public function testEverySeasonAndPlanFamilyDeclaresWhetherItIsColdOrFree(): void
     {
@@ -305,6 +311,7 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
         }
         sort($coldPlanFamilies);
         self::assertSame([
+            Constraint::class,
             ImplicitRuleSetting::class,
             PlanConstraint::class,
             PlanTeam::class,
@@ -312,8 +319,17 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
             Reservation::class,
             SharedTrainingBlock::class,
             SharedTrainingBlockTeam::class,
+            TeamLink::class,
             VenueTrainingSlot::class,
-        ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1 ; les occupations sont libres, les versions ne se copient pas elles-mêmes');
+        ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1, plus les règles et les passerelles rangées dans leur plan ; les occupations sont libres, les versions ne se copient pas elles-mêmes');
+
+        $ofSocleOutsideTheSeason = [];
+        foreach ($this->declaredFamilies() as $class => $family) {
+            if ($family->ofSocle && Level::SEASON !== $family->level) {
+                $ofSocleOutsideTheSeason[] = $class;
+            }
+        }
+        self::assertSame([], $ofSocleOutsideTheSeason, 'ofSocle ne se déclare qu\'au niveau saison : une famille rangée dans son plan est déjà copiée avec les versions de ce plan');
     }
 
     /**

@@ -104,7 +104,7 @@ final class ClubProvisioner
 
         // ADR-0002 Lot A: the onboarded club's season starts with its empty
         // SEASON plan (flushed with the rest of the seed by the caller).
-        $this->schedulePlanProvisioner->ensureSeasonPlan($season);
+        $seasonPlan = $this->schedulePlanProvisioner->ensureSeasonPlan($season);
         // Lot 7, PR 4a — « Amicaux », la compétition d'office de la saison, naît avec elle.
         $this->friendlyCompetitions->ensureDefault($club->getId(), $season->getId());
 
@@ -142,6 +142,6 @@ final class ClubProvisioner
         // P2-16 — les contraintes de base (« la page pas vierge »), semées à la
         // création SEULEMENT : au changement de saison le planning précédent est
         // copié, le travail est déjà prémâché. Flushées avec le reste du seed.
-        $this->defaultConstraintSeeder->seed($club, $season);
+        $this->defaultConstraintSeeder->seed($club, $season, $seasonPlan);
     }
 }

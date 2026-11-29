@@ -342,7 +342,7 @@ final class GridLockAuditTest extends WebTestCase
     {
         $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
         $this->scopeGucToClub($this->club->getId());
-        $rule = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('Pas le dimanche')
+        $rule = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setName('Pas le dimanche')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);
         $this->em->persist($rule);
         $this->em->flush();

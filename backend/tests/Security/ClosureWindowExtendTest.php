@@ -31,6 +31,7 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\Integration\Api\SchedulePlanStructureHashTest;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -468,7 +469,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Lot 5, PR 6 : seul le froid supprime. Une règle de club ajoutée au socle, puis la copie de travail régénérée
         // (sa copie du froid la porte, comme après une génération).
         $this->scopeGucToClub($club->getId());
-        $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Plutôt après 17:00')
+        $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setName('Plutôt après 17:00')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '17:00']));
         $this->em->flush();
         $workVersion = $this->em->getRepository(Schedule::class)->find($work);
@@ -968,7 +969,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         $constraint = (new Constraint)
             ->setClubId($club->getId())
-            ->setSeasonId($season->getId())
+            ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Barros fermé')
             ->setScope(ConstraintScope::FACILITY)
             ->setFamily(ConstraintFamily::FACILITY)

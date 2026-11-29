@@ -6,6 +6,7 @@ namespace App\Tests\Integration\Api;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
@@ -16,16 +17,20 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
+use App\Entity\TeamLink;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
+use App\Enum\ConstraintFamily;
+use App\Enum\ConstraintScope;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Enum\TeamLinkType;
 use App\Plans\PlanComposition;
 use App\Service\OverlayManager;
 use App\Service\PeriodPlanSiblingCopier;
@@ -328,6 +333,13 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $this->em->persist((new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId(self::TEAM_ID));
         $this->em->flush();
 
+        // Bulle, PR 3a : une règle et une passerelle rangées dans le plan source (familles de niveau plan).
+        $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setName('Pas le vendredi')
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]));
+        $this->em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamAId(self::TEAM_ID)
+            ->setTeamBId('99999999-9999-4999-8999-999999999999')->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
+        $this->em->flush();
+
         // Une occupation propre au plan source, en plus de la copie de saison née avec lui.
         $this->seedOccupancy($club, $season, $venueId, 5, '10:00', 'Mairie', $planId);
 
@@ -392,7 +404,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
             }
             $table = $this->em->getClassMetadata($class)->getTableName();
             $rowsByTable[$table] = $this->em->getConnection()->fetchAllAssociative(
-                \sprintf('SELECT * FROM %s WHERE schedule_plan_id = :pid', $table),
+                \sprintf('SELECT * FROM %s WHERE schedule_plan_id = :pid', $this->em->getConnection()->quoteIdentifier($table)),
                 ['pid' => $planId],
             );
         }

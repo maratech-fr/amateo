@@ -504,6 +504,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId']);
         $constraint->setSeasonId($ctx['seasonId']);
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Maxime indisponible');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($ctx['coachId']);
@@ -529,6 +530,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId']);
         $constraint->setSeasonId($ctx['seasonId']);
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Indisponibilité');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);

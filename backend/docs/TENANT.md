@@ -143,6 +143,11 @@ services:
   `schedule_plan (id, club_id)`, no key to `constraint` (lines written only by `PlanComposition::ensureLines`). The
   exception route `/api/constraint_period_overrides` refuses another club's rule or plan without writing anything.
   Guarded by `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_constraint`.
+- **The rules and the team links live in their plan.** `constraint` and `team_link` carry a NOT NULL `schedule_plan_id`
+  with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; no API
+  lets a client choose the plan. Every read names its plan (`ConstraintRepository::permanentOfPlan`,
+  `TeamLinkRepository::ofPlan`), guarded by `PlanRulesDoorTest`. Guarded by `PlanCompositionTenantIsolationTest`; detail:
+  `docs/security/rls.md` § `constraint` et `team_link`.
 - **The « structure changed » mark lives on `schedule_plan.structure_changed_at`.** Written and cleared only by
   `App\Plans\StructureMark`, in raw SQL outside the unit of work; every write is bounded to the club of the context
   (`p.club_id::text = current_setting('app.club_id', true)`, the GUC RLS reads), so a plan id of another club is never

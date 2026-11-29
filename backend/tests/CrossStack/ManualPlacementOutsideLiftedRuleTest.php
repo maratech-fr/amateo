@@ -150,7 +150,7 @@ final class ManualPlacementOutsideLiftedRuleTest extends KernelTestCase
             $teams[$name] = $team->getId();
         }
 
-        $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Vendredi imposé')
+        $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setName('Vendredi imposé')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($teams['Seniors A'])->setFamily(ConstraintFamily::DAY)
             ->setRuleType(RuleIntensity::HARD)->setConfig(['forcedDays' => [self::FRIDAY]])->setIsActive(true));
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setTeamId($teams['Cadets'])->setVenueId($venue->getId())

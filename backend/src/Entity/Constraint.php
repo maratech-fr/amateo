@@ -15,13 +15,19 @@ use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
-#[Family(Level::SEASON, cold: ['scope', 'scopeTargetId', 'family', 'ruleType', 'config', 'isActive'], coldRows: ['calendarEntryId' => null], ofSocle: true, copiedToNextSeason: true)]
+/**
+ * Une règle est rangée dans son plan (chantier « bulle », PR 3a) : le planning de saison de sa saison, règle datée
+ * comprise. Seules les règles permanentes sont du froid ; une règle datée, jamais copiée, se lit par son entrée de
+ * calendrier. Toute lecture passe par {@see ConstraintRepository} ou nomme le plan (`PlanRulesDoorTest`).
+ */
+#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: ['scope', 'scopeTargetId', 'family', 'ruleType', 'config', 'isActive'], coldRows: ['calendarEntryId' => null], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: ConstraintRepository::class)]
 #[ORM\Table(name: '`constraint`')]
 #[ORM\Index(name: 'idx_constraint_club_season', columns: ['club_id', 'season_id'])]
 #[ORM\Index(name: 'idx_constraint_scope_family', columns: ['scope', 'family'])]
 #[ORM\Index(name: 'idx_constraint_rule_type', columns: ['rule_type'])]
 #[ORM\Index(name: 'idx_constraint_calendar_entry', columns: ['calendar_entry_id'])]
+#[ORM\Index(name: 'idx_constraint_schedule_plan', columns: ['schedule_plan_id'])]
 #[ORM\HasLifecycleCallbacks]
 class Constraint implements TenantOwnedInterface
 {
@@ -44,6 +50,10 @@ class Constraint implements TenantOwnedInterface
 
     #[ORM\Column(type: 'guid')]
     private string $seasonId;
+
+    #[ORM\Column(type: 'guid')]
+    #[RefersTo(SchedulePlan::class, OnDelete::DELETE)]
+    private string $schedulePlanId;
 
     #[ORM\Column(type: 'string', length: 180)]
     private string $name;
@@ -169,6 +179,18 @@ class Constraint implements TenantOwnedInterface
     public function setSeasonId(string $seasonId): self
     {
         $this->seasonId = $seasonId;
+
+        return $this;
+    }
+
+    public function getSchedulePlanId(): string
+    {
+        return $this->schedulePlanId;
+    }
+
+    public function setSchedulePlanId(string $schedulePlanId): self
+    {
+        $this->schedulePlanId = $schedulePlanId;
 
         return $this;
     }

@@ -865,6 +865,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Barros fermé');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setFamily(ConstraintFamily::FACILITY);

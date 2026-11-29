@@ -73,9 +73,9 @@ final class RuleIntensityCheckTest extends KernelTestCase
     private function insert(string $table, string $column, string $word, string $ruleKey): void
     {
         $columns = match ($table) {
-            '"constraint"' => ['name' => 'Règle', 'scope' => 'CLUB', 'family' => 'DAY', 'config' => '{"forbiddenDays":[6]}', 'sort_order' => 0],
+            '"constraint"' => ['name' => 'Règle', 'scope' => 'CLUB', 'family' => 'DAY', 'config' => '{"forbiddenDays":[6]}', 'sort_order' => 0, 'schedule_plan_id' => $this->uuid()],
             'match_constraint' => ['scope' => 'CLUB', 'days_of_week' => '[6]'],
-            'team_link' => ['team_a_id' => $this->uuid(), 'team_b_id' => $this->uuid(), 'link_type' => 'NOT_SIMULTANEOUS'],
+            'team_link' => ['team_a_id' => $this->uuid(), 'team_b_id' => $this->uuid(), 'link_type' => 'NOT_SIMULTANEOUS', 'schedule_plan_id' => $this->uuid()],
             'implicit_rule_setting' => ['rule_key' => $ruleKey, 'schedule_plan_id' => $this->uuid()],
             default => self::fail('table inconnue : ' . $table),
         };

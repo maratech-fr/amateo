@@ -1532,12 +1532,20 @@ jobs:
           # plans, les sept lectures du pointeur) passent par la porte `App\Plans\InForce`. Sans ce gate, un lecteur
           # resté sur le pointeur ou sur une famille froide lue en direct ne suivrait pas « la porte lit la copie ».
           FILES="$FILES tests/Architecture/InForceDoorTest.php"
+          # NR d'axes GENERATION PIPELINE + TENANT ISOLATION (chantier « bulle », PR 3a) — chaque lecture d'une règle ou
+          # d'une passerelle dit quel plan elle lit : par une méthode de ConstraintRepository ou de TeamLinkRepository qui
+          # nomme le plan, ou par une instruction qui le nomme. Sans ce gate, une lecture par club et saison prendrait, dès
+          # les copies de période, les règles de toutes les périodes avec celles du planning de saison, et la demande au
+          # moteur changerait sans erreur en passant le Lot Gate.
+          FILES="$FILES tests/Architecture/PlanRulesDoorTest.php"
           # NR d'axe TENANT ISOLATION + test d'abus (lot conception 4, PR 3a) — les équipes d'un plan ne traversent
           # jamais la frontière d'un club : la route d'exception refuse l'équipe ou le plan d'un autre club sans rien
           # écrire, les réglages d'un autre club ne se lisent pas, et en base `plan_team` est sous RLS avec une clé
           # composée (plan, club). PR 3b : même frontière pour les gymnases d'un plan de période
-          # (`/api/venue_period_overrides`). Sans ce gate, un identifiant forgé ferait entrer l'équipe ou le gymnase
-          # d'un club dans le plan d'un autre en passant le Lot Gate.
+          # (`/api/venue_period_overrides`). Chantier « bulle », PR 3a : une règle ou une passerelle ne désigne jamais le
+          # plan d'un autre club (clé composée en base) et aucune API ne laisse choisir son plan. Sans ce gate, un
+          # identifiant forgé ferait entrer l'équipe, le gymnase ou la règle d'un club dans le plan d'un autre en passant
+          # le Lot Gate.
           FILES="$FILES tests/Security/PlanCompositionTenantIsolationTest.php"
           # NR d'axes CONSTRAINT SEMANTICS et PLANNING LIFECYCLE (lot conception 4, PR 4 ; lot 5, PR 5) — supprimer,
           # élargir, restreindre ou dater une règle du planning de saison validé ne touche les lignes des plans de

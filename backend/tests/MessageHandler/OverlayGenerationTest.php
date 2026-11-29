@@ -487,6 +487,7 @@ final class OverlayGenerationTest extends KernelTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Salle fermée');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId(self::VENUE_CLOSED);

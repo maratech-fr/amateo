@@ -289,7 +289,8 @@ final readonly class AdminMonitoringService
                     (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id) AS teams_counted,
                     (SELECT COUNT(*) FROM venue v WHERE v.season_id = current_season.id AND v.is_active = TRUE) AS venues,
                     (SELECT COUNT(*) FROM coach co WHERE co.season_id = current_season.id AND co.is_active = TRUE) AS coaches,
-                    (SELECT COUNT(*) FROM "constraint" cn WHERE cn.season_id = current_season.id AND cn.is_active = TRUE) AS constraints
+                    -- Les règles du planning de saison (bulle, PR 3a), datées comprises.
+                    (SELECT COUNT(*) FROM "constraint" cn JOIN schedule_plan cp ON cp.id = cn.schedule_plan_id AND cp.type = 'SEASON' WHERE cn.season_id = current_season.id AND cn.is_active = TRUE) AS constraints
             ) volumes ON current_season.id IS NOT NULL
             LEFT JOIN LATERAL (
                 SELECT

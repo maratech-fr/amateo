@@ -14,6 +14,7 @@ use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Tests\ClosurePinDecorTrait;
+use App\Tests\SeasonPlanOf;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -85,7 +86,7 @@ final class ClosureImpactSaysTheSameEverywhereTest extends WebTestCase
         $this->scopeGucToClub($d['club']->getId());
         $mother = $this->closureEntry($d, 'Mistral en travaux', $this->decorMonday(10), $this->decorDay(11, 7), null);
         $child = $this->closureEntry($d, 'Mistral en travaux — semaine 1', $this->decorMonday(10), $this->decorDay(10, 7), $mother->getId());
-        $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setName('Mistral en travaux')
+        $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $d['season']->getId()))->setName('Mistral en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($d['mistral'])
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setCalendarEntryId($mother->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $this->decorMonday(10), 'endDate' => $this->decorDay(11, 7)]);

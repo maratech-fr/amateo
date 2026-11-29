@@ -532,7 +532,9 @@ final class LoadTestClubSeeder
         }
         $counter = $teamsTotal;
 
-        // Quelques passerelles « pas en même temps » entre équipes consécutives.
+        // Quelques passerelles « pas en même temps » entre équipes consécutives, rangées au planning de saison.
+        $soclePlanId = $this->schedulePlanProvisioner->ensureSeasonPlanId($seasonId)
+            ?? throw new LogicException('La saison du club de charge n\'a pas de plan de saison.');
         for ($i = 0; $i + 1 < $counter; $i += 2) {
             $a = $teams[$i]['entity']->getId();
             $b = $teams[$i + 1]['entity']->getId();
@@ -540,6 +542,7 @@ final class LoadTestClubSeeder
             $link = new TeamLink;
             $link->setClubId($clubId);
             $link->setSeasonId($seasonId);
+            $link->setSchedulePlanId($soclePlanId);
             $link->setTeamAId($teamAId);
             $link->setTeamBId($teamBId);
             $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);

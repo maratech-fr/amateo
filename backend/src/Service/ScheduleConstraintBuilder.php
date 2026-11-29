@@ -922,10 +922,9 @@ final class ScheduleConstraintBuilder
             // Base-plan mutualisation blocks (the season plan, P2-51). Un membre en pause
             // est filtré au roster dans serializeSharedBlocks.
             sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
-            // Passerelles (lot PASSERELLES) : STRUCTURE de club+saison (patron Team/Coach, PAS
-            // ancré au plan) — la même déclaration nourrit socle et périodes. Filtrée au roster
-            // dans serializeTeamLinks. Inerte en PR-1 (le moteur l'accepte, ne la consomme pas).
-            teamLinks: $em->getRepository(TeamLink::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId], ['id' => 'ASC']),
+            // Passerelles (lot PASSERELLES) : celles du planning de saison (bulle, PR 3a) — la même
+            // déclaration nourrit socle et périodes. Filtrée au roster dans serializeTeamLinks.
+            teamLinks: $em->getRepository(TeamLink::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
             // P2-53 RMM-8 — matrice de trajet : temps au club entre deux lieux (lot 3, PR 5), servis
             // pour la saison (les deux lieux y ont un gymnase), nommés par ses gymnases ; la même
             // nourrit socle et périodes. Triée à la sérialisation ; sa présence (≥1 ligne) active la

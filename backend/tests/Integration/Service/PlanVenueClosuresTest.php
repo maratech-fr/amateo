@@ -21,6 +21,7 @@ use App\Enum\VenuePeriodMode;
 use App\Service\PlanVenueClosures;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -309,7 +310,7 @@ final class PlanVenueClosuresTest extends KernelTestCase
     private function closure(Club $club, Season $season, CalendarEntry $carrier, string $start, string $end): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId(self::VENUE)
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
@@ -321,7 +322,7 @@ final class PlanVenueClosuresTest extends KernelTestCase
     private function closureWithoutDates(Club $club, Season $season, CalendarEntry $carrier): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Gym fermé (config nu)')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId(self::VENUE)
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)

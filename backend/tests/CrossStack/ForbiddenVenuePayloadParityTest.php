@@ -17,6 +17,7 @@ use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -215,6 +216,7 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         $season->setEndDate(new DateTimeImmutable('2026-06-30'));
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->em->flush();
 
         return [$club, $season];

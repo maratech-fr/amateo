@@ -28,6 +28,7 @@ use App\Enum\SeasonStatus;
 use App\Export\ExportEmptyWindow;
 use App\Export\ScheduleExportDataProvider;
 use App\Plans\PlanComposition;
+use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
@@ -616,7 +617,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
     private function closeVenue(Club $club, Season $season, CalendarEntry $carrier, Venue $venue, string $start, string $end): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId((string) self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($season->getId()))
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)

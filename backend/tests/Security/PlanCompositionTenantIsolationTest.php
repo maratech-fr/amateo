@@ -62,6 +62,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * `Integration/Api/SchedulePlanAlertSeenTest::testAnotherClubManagerCannotMarkTheStructureSeen` ; qui est marqué dans le
  * club, `Integration/Service/DeletionImpactParityTest::testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked`.
  *
+ * Chantier « bulle », PR 3a (ligne 19 du plan) : les règles et les passerelles, rangées dans leur plan, ne désignent
+ * jamais le plan d'un autre club (clé composée en base), et aucune API ne laisse choisir leur plan.
+ *
  * Bloquant : step `Blocking suite` de `ci.yml` et `docs/testing/blocking-tests.md`.
  */
 #[Group('phase1')]
@@ -221,6 +224,70 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertSame('23503', $this->sqlStateOf($connection, $this->a, $this->b['holiday']), 'une ligne du club A ne désigne jamais le plan du club B (clé composée avec le club)');
         $connection->executeStatement('DELETE FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$this->a['holiday'], $this->a['team']]);
         self::assertNull($this->sqlStateOf($connection, $this->a, $this->a['holiday']), 'témoin : une ligne du club A désigne son propre plan');
+    }
+
+    /**
+     * Isolation (bulle, PR 3a, ligne 19 du plan) : une règle ou une passerelle rangée dans son plan ne désigne jamais le
+     * plan d'un autre club — la clé composée (plan, club) la refuse en base, quel que soit l'écrivain. Une clé simple vers
+     * le plan ne suffirait pas : la vérification d'une clé étrangère ne voit pas la RLS. Jumeau cité, la structure à la
+     * conversion : {@see Lot4MigrationChainTest::testTheConversionGivesEveryRuleAndLinkItsSeasonPlan}.
+     */
+    public function testTheDatabaseRefusesARuleOrALinkThatNamesThePlanOfAnotherClub(): void
+    {
+        $connection = self::getContainer()->get(Connection::class);
+        $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $bSeasonPlan = $this->seasonPlanOf($this->b);
+        $secondTeam = $this->secondTeamOf($this->a);
+        $this->scopeGucToClub($this->a['club']->getId());
+
+        $rule = 'INSERT INTO "constraint" (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, name, scope, family, rule_type, config, is_active, sort_order)'
+            . ' VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, \'Pas le vendredi\', \'CLUB\', \'DAY\', \'HARD\', \'{"forbiddenDays":[5]}\', true, 0)';
+        self::assertSame('23503', $this->refusalOf($connection, $rule, [$this->a['club']->getId(), $this->a['season']->getId(), $bSeasonPlan]), 'une règle du club A ne désigne jamais le planning de saison du club B');
+        self::assertNull($this->refusalOf($connection, $rule, [$this->a['club']->getId(), $this->a['season']->getId(), $aSeasonPlan]), 'témoin : une règle du club A désigne son propre planning de saison');
+
+        $teams = [$this->a['team'], $secondTeam];
+        sort($teams);
+        $link = 'INSERT INTO team_link (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, team_a_id, team_b_id, link_type, training_intensity)'
+            . ' VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, ?, ?, \'NOT_SIMULTANEOUS\', \'PREFERRED\')';
+        self::assertSame('23503', $this->refusalOf($connection, $link, [$this->a['club']->getId(), $this->a['season']->getId(), $bSeasonPlan, ...$teams]), 'une passerelle du club A ne désigne jamais le planning de saison du club B');
+        self::assertNull($this->refusalOf($connection, $link, [$this->a['club']->getId(), $this->a['season']->getId(), $aSeasonPlan, ...$teams]), 'témoin : une passerelle du club A désigne son propre planning de saison');
+        $this->clearGuc();
+    }
+
+    /**
+     * Abus (bulle, PR 3a, ligne 19 du plan) : `/api/constraints` et `/api/team_links` n'exposent aucun champ de plan. Le
+     * gestionnaire du club A qui en glisse un (le planning de saison du club B, ou ses propres vacances) n'obtient jamais
+     * qu'une ligne rangée dans son propre planning de saison : aucune ligne ne nomme le plan forgé.
+     */
+    public function testNoRuleOrLinkApiLetsTheCallerChooseThePlan(): void
+    {
+        $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $bSeasonPlan = $this->seasonPlanOf($this->b);
+        $secondTeam = $this->secondTeamOf($this->a);
+        $bodies = [
+            'constraints' => ['name' => 'Toutes les équipes · pas le vendredi', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [5]], 'isActive' => true],
+            'team_links' => ['teamAId' => $this->a['team'], 'teamBId' => $secondTeam, 'linkType' => 'NOT_SIMULTANEOUS'],
+        ];
+
+        foreach ($bodies as $route => $body) {
+            foreach ([$bSeasonPlan, $this->a['holiday']] as $forged) {
+                $this->post($this->a, [...$body, 'schedulePlanId' => $forged], $route);
+                $status = $this->client->getResponse()->getStatusCode();
+                self::assertContains($status, [201, 400, 422], \sprintf('%s : un plan forgé est ignoré ou refusé : %s', $route, $this->client->getResponse()->getContent()));
+                if (201 === $status) {
+                    $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
+                    self::assertIsString($id);
+                    $table = 'constraints' === $route ? '"constraint"' : 'team_link';
+                    self::assertSame($aSeasonPlan, $this->planOfRow($table, $id), \sprintf('%s : la ligne écrite est rangée dans le planning de saison du club A', $route));
+                    // La passerelle suivante, même couple, se refuserait comme doublon : celle-ci part.
+                    $this->scopeGucToClub($this->a['club']->getId());
+                    self::getContainer()->get(Connection::class)->executeStatement(\sprintf('DELETE FROM %s WHERE id = ?', $table), [$id]);
+                    $this->clearGuc();
+                }
+            }
+            $table = 'constraints' === $route ? '"constraint"' : 'team_link';
+            self::assertSame(0, $this->countUnscoped(\sprintf('SELECT COUNT(*) FROM %s WHERE schedule_plan_id IN (?, ?)', $table), [$bSeasonPlan, $this->a['holiday']]), \sprintf('%s : aucune ligne ne nomme le plan forgé', $route));
+        }
     }
 
     protected function setUp(): void
@@ -403,6 +470,52 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         $this->clearGuc();
 
         return $count;
+    }
+
+    /**
+     * Une seconde équipe du club, pour une passerelle ; rend son identifiant.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function secondTeamOf(array $of): string
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        $team = (new Team)->setClubId($of['club']->getId())->setSeasonId($of['season']->getId())->setSportCategoryId('33333333-3333-3333-3333-333333333333')
+            ->setPriorityTierId(1)->setName('SM2 ' . $of['club']->getId())->setIsActive(true);
+        $this->em->persist($team);
+        $this->em->flush();
+        $this->clearGuc();
+
+        return $team->getId();
+    }
+
+    /** Le plan que porte une ligne du club A, lu sous son contexte. */
+    private function planOfRow(string $table, string $id): ?string
+    {
+        $this->scopeGucToClub($this->a['club']->getId());
+        $plan = self::getContainer()->get(Connection::class)->fetchOne(\sprintf('SELECT schedule_plan_id FROM %s WHERE id = ?', $table), [$id]);
+        $this->clearGuc();
+
+        return \is_string($plan) ? $plan : null;
+    }
+
+    /**
+     * SQLSTATE du refus de cette écriture, jouée dans un point de sauvegarde annulé, ou null si elle passe.
+     *
+     * @param list<string> $params
+     */
+    private function refusalOf(Connection $connection, string $sql, array $params): ?string
+    {
+        $connection->beginTransaction();
+        try {
+            $connection->executeStatement($sql, $params);
+
+            return null;
+        } catch (DriverException $refusal) {
+            return $refusal->getSQLState();
+        } finally {
+            $connection->rollBack();
+        }
     }
 
     /**

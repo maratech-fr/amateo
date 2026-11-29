@@ -288,7 +288,7 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
     private function preferredDay(Club $club, Season $season, string $teamId, int $day): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('préférence de test')->setScope(ConstraintScope::TEAM)->setScopeTargetId($teamId)
             ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['preferredDays' => [$day]]);
         $this->em->persist($constraint);

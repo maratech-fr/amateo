@@ -17,6 +17,7 @@ use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -383,6 +384,7 @@ final class PeriodRedateTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setFamily(ConstraintFamily::FACILITY);

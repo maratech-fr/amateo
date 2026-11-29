@@ -97,7 +97,7 @@ final class CascadeDeleteApiTest extends WebTestCase
         $reservationId = $this->persistReservation($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
         $templateId = $this->persistHardTemplate($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
         $constraintId = $this->persist((new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName('SM1 le mardi')->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig([]));
         // A period had disabled that TEAM-scoped constraint → the override must go
