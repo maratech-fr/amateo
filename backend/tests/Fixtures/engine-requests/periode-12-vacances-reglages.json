@@ -49,15 +49,6 @@
             "matchDay": null,
             "forcedVenueId": null,
             "maxSessionsPerDay": 2
-        },
-        {
-            "id": "7ea00000-0000-4000-8000-000000000031",
-            "ageMin": null,
-            "priorityTierId": 2,
-            "name": "U17 M",
-            "sessionsPerWeek": 2,
-            "matchDay": null,
-            "forcedVenueId": null
         }
     ],
     "coaches": [

@@ -517,13 +517,14 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         [$club, $season] = $this->seed();
         $active = $this->team($club, $season, 'SM1'); // reprend (Fanion, actif)
         $paused = $this->team($club, $season, 'U11'); // en pause pour la période
-        $entry = $this->holidayPeriod($club, $season);
-        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $this->permanentScoped($club, $season, ConstraintScope::CLUB, null, 'Club perm');
         $this->permanentScoped($club, $season, ConstraintScope::TEAM, $active->getId(), 'Team active perm');
         $this->permanentScoped($club, $season, ConstraintScope::TEAM, $paused->getId(), 'Team paused perm');
         $this->permanentScoped($club, $season, ConstraintScope::COACH, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Coach perm');
         $this->permanentScoped($club, $season, ConstraintScope::FACILITY, 'ffffffff-ffff-4fff-8fff-ffffffffffff', 'Facility perm');
+        // Le plan des vacances naît après les règles : leurs lignes sont au défaut de sa nature.
+        $entry = $this->holidayPeriod($club, $season);
+        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
@@ -618,9 +619,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $team = $this->team($club, $season, 'SM1');
+        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif'); // avant la naissance du plan : coché
         $entry = $this->closurePeriod($club, $season);
         $planId = $this->planIdOf($entry);
-        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
 
         // Version SOURCE : COMPLETED, un verrou HARD (MANUAL) + un créneau NONE (résultat de solve).
         $source = $this->overlaySchedule($club, $season, $entry);
@@ -652,9 +653,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $team = $this->team($club, $season, 'SM1');
+        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif'); // avant la naissance du plan : coché
         $entry = $this->closurePeriod($club, $season);
         $planId = $this->planIdOf($entry);
-        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
 
         $source = $this->overlaySchedule($club, $season, $entry);
         $source->setStatus(ScheduleStatus::COMPLETED);
@@ -685,17 +686,18 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         [$club, $season] = $this->seed();
         $active = $this->team($club, $season, 'SM1');
         $paused = $this->team($club, $season, 'U11');
-        $entry = $this->closurePeriod($club, $season);
-        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $this->permanentConstraint($club, $season);
         $this->venue($club, $season, self::VENUE_CLOSED, 'Gym désactivé');
+        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
+        // Le plan de la fermeture naît après la règle et les gymnases : leurs lignes sont au défaut de sa nature.
+        $entry = $this->closurePeriod($club, $season);
+        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $this->venueMode($club, $season, $entry, self::VENUE_CLOSED, VenuePeriodMode::DISABLED);
         $this->venueSlot($club, $season, self::VENUE_CLOSED, null, 2);
         // Un gymnase ACTIF, pour y poser le verrou de version. ⚠ Le poser sur
         // VENUE_CLOSED (désactivé juste au-dessus) le ferait filtrer par
         // `disabledVenueIds` : les deux `slotTemplates` seraient vides et la comparaison
         // serait satisfaite POUR UNE AUTRE RAISON.
-        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
         $this->venueSlot($club, $season, self::VENUE_OPEN, null, 2);
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->slot($schedule, self::VENUE_OPEN);
@@ -778,11 +780,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         [$club, $season] = $this->seed();
         $active = $this->team($club, $season, 'SM1');
         $paused = $this->team($club, $season, 'U11');
-        $entry = $this->holidayPeriod($club, $season);
-        $this->teamOverride($club, $season, $entry, $paused, false, null); // en pause
-
         // A club-wide constraint targeting a tag BOTH teams carry → expands per-team. The tag is
-        // derived from the teams (FEMININE), never written by hand.
+        // derived from the teams (FEMININE), never written by hand. Created before the plan of the
+        // holidays is born, so its line is at the nature's default (a CLUB rule applies).
         $active->setGender(Gender::F);
         $paused->setGender(Gender::F);
         $c = new Constraint;
@@ -794,6 +794,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['targetTag' => 'FEMININE']);
         $this->em->persist($c);
+        $this->em->flush();
+        $entry = $this->holidayPeriod($club, $season);
+        $this->teamOverride($club, $season, $entry, $paused, false, null); // en pause
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 

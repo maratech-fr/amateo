@@ -20,7 +20,7 @@ use Doctrine\ORM\Mapping as ORM;
  *
  * Le défaut se lit sur la nature du plan et la portée de la règle ({@see SchedulePlanType::keepsSocleConstraintByDefault}) ;
  * une ligne égale au défaut n'est pas un réglage. Les lignes ne se posent que par {@see PlanComposition::ensureLines} ;
- * changer la portée d'une règle réécrit celles restées au défaut ({@see PlanComposition::onScopeChanged}). Pas de clé
+ * changer la portée d'une règle n'en touche aucune (ADR-0008). Pas de clé
  * vers la contrainte : « Charger » efface puis réinsère les contraintes permanentes.
  */
 #[Family(Level::PLAN, copiedAtPlanBirth: false, cold: Family::ALL, copiedToNextSeason: false)]

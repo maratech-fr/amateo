@@ -1,30 +1,50 @@
 # language: fr
-Fonctionnalité: Le planning de saison commande les plannings de période
-  Le planning de saison est la base. Valider dit d'abord ce qui change, famille par
-  famille : seul un changement du froid (règles, grille, réservations, coach principal…)
-  efface les plannings de période ENTIÈREMENT à venir — jamais un planning déjà
-  commencé, qu'on ne détruit pas au milieu, ni la collecte de doléances. Une séance
-  déplacée s'annonce et ne supprime rien ; un verrou ne s'annonce pas. Le retravailler
-  ne détruit rien : le planning validé reste en vigueur tant qu'une copie de travail
-  n'est pas validée, et l'écran dit quand des modifications attendent la validation.
-  Tant qu'aucun planning de saison n'a été validé, on ne peut pas ouvrir un planning
-  de période : il n'y a pas de base sur laquelle l'adapter.
+Fonctionnalité: Chaque planning vit dans sa bulle
+  Un planning de période garde ce qu'il avait à sa naissance. Valider le planning de saison dit ce qui
+  change, famille par famille, et ne supprime aucun planning de période : une règle ajoutée ensuite au
+  planning de saison ne s'applique pas à une période déjà née, seulement à une période née après. Une
+  équipe ou un gymnase créé après la naissance d'une période y arrive décoché. Une doléance reçue avant
+  la modification du planning de saison le dit. Le retravailler ne détruit rien : le planning validé
+  reste en vigueur tant qu'une copie de travail n'est pas validée, et l'écran dit quand des
+  modifications attendent la validation. Tant qu'aucun planning de saison n'a été validé, on ne peut pas
+  générer un planning de période : il n'y a pas de base sur laquelle l'adapter.
 
-  Scénario: Valider annonce ce qui change ; ce froid supprime les plannings de période à venir, garde celui commencé et la collecte
+  Plan du scénario: Valider une règle ajoutée au planning de saison ne supprime aucun planning de période et ne vaut que pour une période née ensuite
     Étant donné un petit club dont le planning de saison est en vigueur
-    Et un planning de période à venir et un planning de période déjà commencé
+    Et le planning <période>, préparé avec une version
     Et une collecte de doléances ouverte sur des vacances à venir
-    Et une règle et deux créneaux ajoutés au planning de saison, puis une version générée
-    Quand je demande ce que change la validation
-    Alors j'apprends que 1 règle et 2 créneaux changent
-    Et l'annonce nomme les plannings de période à venir qui seront supprimés, et garde la doléance reçue
-    Quand je valide en confirmant ce que la liste annonce
-    Alors le planning de période à venir a disparu et celui déjà commencé subsiste
-    Et la collecte et ses doléances des vacances à venir subsistent
+    Et la règle « pas le vendredi » pour tout le club ajoutée au planning de saison
+    Quand <voie>
+    Alors l'annonce dit que 1 règle change et ne nomme aucun planning de période
+    Et le planning de période subsiste, avec sa version
+    Et sa génération ignore « pas le vendredi »
     Et la doléance reçue porte la mention « réponse donnée avant la modification du planning de saison »
+    Quand je crée une fermeture pour la semaine suivante
+    Alors sa génération respecte « pas le vendredi »
 
-  Plan du scénario: Ni un nom, ni un verrou, ni une séance déplacée ne suppriment les plannings de période à venir
-    Une séance déplacée figure dans la liste, pour information ; un verrou et un nom n'y figurent pas. Déplacer
+    Exemples:
+      | période                    | voie                        |
+      | de vacances à venir        | je régénère puis je valide  |
+      | de vacances à venir        | je valide ces modifications |
+      | d'une fermeture commencée  | je régénère puis je valide  |
+
+  Plan du scénario: Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché
+    Même dans la grille des vacances, un gymnase décoché ne sert pas leur génération. Une période née ensuite le reçoit coché.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et des vacances de février préparées
+    Quand je crée <objet>
+    Alors sa ligne est décochée dans les vacances de février
+    Et leur génération ne lui donne aucune séance
+    Quand je crée une fermeture pour la semaine suivante
+    Alors sa ligne y est cochée
+
+    Exemples:
+      | objet                                                  |
+      | l'équipe « Loisir 2 »                                  |
+      | le gymnase « Est », ouvert dans la grille des vacances |
+
+  Plan du scénario: Ni un nom, ni un verrou ne s'annoncent à la validation ; une séance déplacée s'annonce pour information
+    Une séance déplacée figure dans la liste, sans être du froid ; un verrou et un nom n'y figurent pas. Déplacer
     demande une case libre : la grille du club de démonstration est pleine, ces gestes se jouent sur le petit club.
     Étant donné <club>
     Et un planning de période à venir et un planning de période déjà commencé

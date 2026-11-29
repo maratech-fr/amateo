@@ -67,14 +67,14 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     public function testHolidayDropsTeamCoachAndFacilityByDefaultButKeepsClub(): void
     {
         [$club, $season] = $this->makeClubAndSeason();
-        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
-        $holidayPlanId = $this->planIdOf($holiday);
-
         $clubC = $this->permanent($club, $season, ConstraintScope::CLUB, null);
         $teamC = $this->permanent($club, $season, ConstraintScope::TEAM, self::TEAM_TARGET);
         $coachC = $this->permanent($club, $season, ConstraintScope::COACH, self::COACH_TARGET);
         $facilityC = $this->permanent($club, $season, ConstraintScope::FACILITY, self::FACILITY_TARGET);
         $this->em->flush();
+        // La période naît après les règles : ses lignes sont au défaut de sa nature.
+        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
+        $holidayPlanId = $this->planIdOf($holiday);
 
         $kept = $this->keptIdsFor($club, $season, $holidayPlanId, $holiday);
 
@@ -107,11 +107,11 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     public function testAnExplicitOverrideDropsAClubConstraintInHoliday(): void
     {
         [$club, $season] = $this->makeClubAndSeason();
-        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
-        $holidayPlanId = $this->planIdOf($holiday);
-
         $clubC = $this->permanent($club, $season, ConstraintScope::CLUB, null);
         $this->em->flush();
+        // La période naît après les règles : ses lignes sont au défaut de sa nature.
+        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
+        $holidayPlanId = $this->planIdOf($holiday);
 
         self::assertContains($clubC, $this->keptIdsFor($club, $season, $holidayPlanId, $holiday), 'pré-condition : CLUB hérité par défaut');
 
@@ -126,14 +126,14 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     public function testClosureInheritsEveryScope(): void
     {
         [$club, $season] = $this->makeClubAndSeason();
-        $closure = $this->periodEntry($club, $season, CalendarEntryPeriodType::CLOSURE);
-        $closurePlanId = $this->planIdOf($closure);
-
         $clubC = $this->permanent($club, $season, ConstraintScope::CLUB, null);
         $teamC = $this->permanent($club, $season, ConstraintScope::TEAM, self::TEAM_TARGET);
         $coachC = $this->permanent($club, $season, ConstraintScope::COACH, self::COACH_TARGET);
         $facilityC = $this->permanent($club, $season, ConstraintScope::FACILITY, self::FACILITY_TARGET);
         $this->em->flush();
+        // La période naît après les règles : ses lignes sont au défaut de sa nature.
+        $closure = $this->periodEntry($club, $season, CalendarEntryPeriodType::CLOSURE);
+        $closurePlanId = $this->planIdOf($closure);
 
         $kept = $this->keptIdsFor($club, $season, $closurePlanId, $closure);
 

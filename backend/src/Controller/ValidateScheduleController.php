@@ -39,9 +39,8 @@ use Throwable;
  * single truth. Choosing a version also DELETES its siblings of the same scope
  * (season versions share calendarEntryId=null, a period's versions share that
  * period's id): the plan holds the one version that counts, not a graveyard.
- * A season version whose cold differs from the version in force deletes the
- * period plans not yet started, on the token of the announced list (409
- * `changes_to_confirm` otherwise); the coach-wish collecte stays. A sibling still
+ * Validating never deletes a period plan and needs no token, whatever cold
+ * change it brings (ADR-0008); the request body is ignored. A sibling still
  * generating blocks the choice (409) — a running solve cannot be deleted out
  * from under the worker.
  */
@@ -172,39 +171,15 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 $siblings[] = $sibling;
             }
 
-            // Garde destructive, lot 5 : seul le FROID supprime. Valider une version dont la copie diffère de celle
-            // de la version en vigueur sur un champ froid périme les plans secondaires bâtis sur l'ancien socle ; une
-            // séance déplacée s'annonce et ne supprime rien, un verrou ne s'annonce pas. Un pointeur NULL n'exempte
-            // pas : des plans secondaires peuvent survivre (donnée migrée), et choisir cette version leur donnerait un
-            // autre socle — silencieusement. L'annonce et cette gâchette sortent de la même maison
-            // ({@see ValidationImpact}) : quand la validation supprime, elle exige le jeton de la liste vue.
+            // ADR-0008 : valider ne supprime aucun planning de période et n'exige aucun jeton, quoi que change le froid ;
+            // l'annonce ({@see ValidationImpact}) dit ce qui change, pour information.
             $currentlyChosen = $this->schedulePlanProvisioner->chosenOfSeasonPlan($schedule->getSeasonId());
-            // Lot 5 : la copie de la version qui quitte la vigueur, lue avant que la suppression des sœurs ne l'emporte —
-            // les lignes de règle des périodes suivront l'écart entre elle et la version validée.
             $socleChanges = null === $entryId && $schedule->getId() !== $currentlyChosen && $this->planStates->has($schedule->getId());
-            $replaced = $socleChanges && null !== $currentlyChosen && $this->planStates->has($currentlyChosen) ? $this->planStates->of($currentlyChosen) : null;
-            $impact = $this->validationImpact->ofVersion($schedule);
-            $overlaysToDelete = $impact['destroyed'];
-            if ([] !== $overlaysToDelete && $impact['token'] !== $this->confirmedChangesToken()) {
-                return $this->json([
-                    'code' => 'changes_to_confirm',
-                    'error' => 'Valider cette version supprime des plannings de période à venir : confirmez ce qui change.',
-                    ...ValidationImpact::served($impact),
-                ], Response::HTTP_CONFLICT);
-            }
 
-            // Suppression des plans secondaires + pointeur + suppression des versions
-            // sœurs commitent ensemble (un échec en cours de route ne doit pas laisser
-            // un plan à moitié basculé).
-            foreach ($overlaysToDelete as $entry) {
-                // Le PLAN entier, pas seulement ses versions : le socle est la base dont
-                // la grille d'une période est copiée, la déplacer périme cette copie
-                // (décision fondateur 2026-07-24). force : destruction confirmée. La
-                // collecte de doléances des vacances reste (lot 5).
-                $this->overlayManager->deletePeriodPlanForEntry($entry, force: true);
-            }
+            // Pointeur + suppression des versions sœurs commitent ensemble (un échec en cours de route ne doit pas
+            // laisser un plan à moitié basculé).
             // La date de la dernière validation qui a changé du froid : une doléance reçue avant porte la mention.
-            if (null !== $currentlyChosen && $impact['changes']->destroys()) {
+            if (null !== $currentlyChosen && $this->validationImpact->ofVersion($schedule)['changes']->changesCold()) {
                 $this->entityManager->getConnection()->executeStatement(
                     'UPDATE schedule_plan SET cold_changed_at = ? WHERE id = ?',
                     [$this->clock->now()->format(\DATE_ATOM), $planId],
@@ -241,9 +216,10 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 $this->overlayManager->deleteVersion($sibling);
             }
 
-            // Lot 5 : les lignes de règle des plans de période (commencés compris) suivent le socle qui entre en vigueur.
+            // Les lignes des plans de période se règlent sur le socle qui entre en vigueur : une règle sortie perd ses
+            // lignes, une ligne manquante naît décochée ({@see PlanComposition::settleLines}).
             if ($socleChanges) {
-                $this->planComposition->propagateSocleChanges($schedule->getSeasonId(), $replaced, $this->planStates->of($schedule->getId()));
+                $this->planComposition->settleLines($schedule->getSeasonId(), $this->planStates->of($schedule->getId()));
             }
 
             // P2-52 (RMM-10) — LA VALIDATION EST LA GÂCHETTE. Un match pointant une salle
@@ -260,18 +236,5 @@ final class ValidateScheduleController extends AbstractController implements Sea
 
             return $this->json(['id' => $schedule->getId(), 'chosen' => true], Response::HTTP_OK);
         });
-    }
-
-    /** Le jeton de la liste vue (`confirmChanges`), ou null. */
-    private function confirmedChangesToken(): ?string
-    {
-        $request = $this->requestStack->getCurrentRequest();
-        $content = $request?->getContent();
-        if (!\is_string($content) || '' === $content) {
-            return null;
-        }
-        $data = json_decode($content, true);
-
-        return \is_array($data) && \is_string($data['confirmChanges'] ?? null) ? $data['confirmChanges'] : null;
     }
 }

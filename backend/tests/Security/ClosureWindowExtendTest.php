@@ -59,11 +59,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  *      → 200 {
  *          token              : string,
  *          summary            : string,   // phrase FR courte servie (« 4 plannings, 1 pause… »)
- *          futurePlansWarning : bool,     // des plans à startDate > today seraient balayés par
- *                                         // valider/rouvrir le socle (inv. 14)
  *          effects            : list<{kind, startDate, endDate, label}>  // ORDRE CHRONOLOGIQUE
  *        }
- *      kinds : unchanged | convert | birth_copy | birth_empty | shift | vanish | holiday_pause |
+ *      kinds : unchanged | convert | birth_copy | birth_empty | shift | holiday_pause |
  *              holiday_takes_over  (NEO peut renommer : le test nomme ceux qu'il assère).
  *
  *  POST /api/schedule_plans/{id}/window            body {startDate, endDate, previewToken}  (APPLY)
@@ -161,7 +159,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // ── APERÇU : prolonger la fin jusqu'au vendredi fri(+6) (le début reste figé par le plancher).
         $preview = $this->preview($user, $srcPlanId, $this->mon(-2), $this->fri(6));
         self::assertNotSame('', $preview['summary'], 'un résumé FR est servi');
-        self::assertTrue($preview['futurePlansWarning'], 'les 3 segments futurs seraient balayés par valider/rouvrir le socle');
+        self::assertNotContains('futurePlansWarning', $preview['servedKeys'], 'aucun segment futur ne serait balayé par la validation du planning de saison : l\'aperçu ne l\'annonce plus (ADR-0008)');
 
         $byKind = $this->effectsByKind($preview['effects']);
         self::assertCount(1, $byKind['convert'] ?? [], 'le milieu est RÉ-ANCRÉ (convert), pas recopié');
@@ -340,7 +338,10 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertStringNotContainsString('votre planning de reprise reste tel quel', $pause['label'], 'sans reprise, jamais « votre planning de reprise reste tel quel »');
     }
 
-    /** ② Raccourcir : même geste, le passé ne bouge pas, verdicts annoncés == appliqués. */
+    /**
+     * ② Raccourcir une fermeture d'un bloc : l'aperçu annonce un glissement et rien d'autre (aucune disparition, ADR-0008 :
+     * le plan est conservé avec sa version), le passé ne bouge pas, verdicts annoncés == appliqués.
+     */
     public function testShrinkingKeepsThePastAndAppliesTheAnnouncedVerdicts(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
@@ -353,7 +354,8 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Rétrécir la fin de sun(+3) à sun(+1).
         $preview = $this->preview($user, $planId, $this->mon(-2), $this->sun(1));
         $kinds = array_keys($this->effectsByKind($preview['effects']));
-        self::assertTrue(\in_array('shift', $kinds, true) || \in_array('vanish', $kinds, true), 'raccourcir annonce un glissement/une disparition');
+        self::assertSame(['shift'], $kinds, 'raccourcir d\'un bloc annonce un glissement, jamais une disparition');
+        self::assertCount(1, $preview['effects'], 'un seul effet : le plan glisse, rien n\'est supprimé');
 
         $this->applyWindow($user, $planId, $this->mon(-2), $this->sun(1), $preview['token']);
 
@@ -362,6 +364,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Le passé est intact : la version du socle-de-période survit, la fenêtre du plan rétrécit,
         // son début reste figé.
         self::assertTrue($this->scheduleExists($club, $versionId), 'la version (passé) survit au raccourcissement');
+        self::assertTrue($this->planExists($club, $planId), 'le plan de la fermeture survit au raccourcissement');
         [$start, $end] = $this->planWindow($club, $planId);
         self::assertSame($this->mon(-2), $start, 'le début figé ne bouge pas');
         self::assertSame($this->sun(1), $end, 'la fin appliquée == la fin annoncée');
@@ -429,11 +432,11 @@ final class ClosureWindowExtendTest extends WebTestCase
     }
 
     /**
-     * ⑤ inv. 14 : retravailler le socle ne balaie rien ; valider une copie de travail dont le froid change (lot 5, PR 6 :
-     * seul le froid supprime) balaie les segments FUTURS nés du geste, le milieu commencé et l'entrée racine SURVIVENT
-     * (lot 5 : « Rouvrir » ne vaut plus pour le socle).
+     * ⑤ ADR-0008 (chantier « bulle », PR 1, ligne 7 du plan) : retravailler le socle ne balaie rien ; valider une copie
+     * de travail dont le froid change ne balaie rien non plus, sans jeton — les segments FUTURS nés du geste, le milieu
+     * commencé et l'entrée racine restent.
      */
-    public function testValidatingAReworkedSocleSweepsFutureSegmentsButKeepsStartedAndEntry(): void
+    public function testValidatingAReworkedSocleKeepsFutureSegmentsStartedAndEntry(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
         $socle = $this->settleSeasonPlan($season); // le socle est en vigueur (pointé).
@@ -473,16 +476,13 @@ final class ClosureWindowExtendTest extends WebTestCase
         $states = self::getContainer()->get(PlanStates::class);
         $states->store($workVersion, $states->capture($workVersion->getSchedulePlanId()));
 
-        // Valider la copie de travail — confirmée sur le jeton de la liste annoncée : les plans FUTURS sont balayés.
-        $this->client->request('GET', '/api/schedules/' . $work . '/validate-impact', [], [], $this->authHeaders($user));
-        self::assertResponseIsSuccessful();
-        $token = json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR)['changesToken'] ?? null;
+        // Valider la copie de travail, sans jeton : rien n'est balayé.
         $this->client->request('POST', '/api/schedules/' . $work . '/validate', [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['confirmChanges' => $token], \JSON_THROW_ON_ERROR));
+        ], '{}');
         self::assertResponseIsSuccessful();
 
-        self::assertFalse($this->planExists($club, $futurePlan), 'le segment FUTUR né du geste est balayé par la validation d\'un autre socle');
+        self::assertTrue($this->planExists($club, $futurePlan), 'le segment FUTUR né du geste reste après la validation d\'un autre socle');
         self::assertSame($srcPlanId, $this->planOf($club, $milieuChild), 'le milieu DÉJÀ commencé survit (le passé reste joué)');
         self::assertNotNull($this->rowWindow($club, $rootId), 'l’entrée de calendrier de l’incident SURVIT (à refaire)');
     }
@@ -795,9 +795,9 @@ final class ClosureWindowExtendTest extends WebTestCase
     }
 
     /**
-     * L'aperçu : POST /window-preview → {token, summary, futurePlansWarning, effects}.
+     * L'aperçu : POST /window-preview → {token, summary, effects} ; `servedKeys` : les clés servies.
      *
-     * @return array{token: string, summary: string, futurePlansWarning: bool, effects: list<array{kind: string, startDate: string, endDate: string, label: string}>}
+     * @return array{token: string, summary: string, servedKeys: list<string>, effects: list<array{kind: string, startDate: string, endDate: string, label: string}>}
      */
     private function preview(User $user, string $planId, string $start, string $end): array
     {
@@ -809,7 +809,6 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertIsArray($payload);
         self::assertIsString($payload['token']);
         self::assertIsString($payload['summary']);
-        self::assertIsBool($payload['futurePlansWarning']);
         self::assertIsArray($payload['effects']);
 
         $effects = [];
@@ -826,7 +825,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         return [
             'token' => $payload['token'],
             'summary' => $payload['summary'],
-            'futurePlansWarning' => $payload['futurePlansWarning'],
+            'servedKeys' => array_map(strval(...), array_keys($payload)),
             'effects' => $effects,
         ];
     }

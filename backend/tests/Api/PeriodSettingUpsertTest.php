@@ -177,13 +177,15 @@ final class PeriodSettingUpsertTest extends WebTestCase
     }
 
     /**
-     * Lot 4, PR 4 (ligne 34 du plan) : la règle de club a sa ligne dans les vacances (cochée, le défaut). Publier deux
-     * fois sa décoche la met à jour, même code de réponse, une seule ligne listée ; publier sa coche la remet au défaut
-     * de la nature, et elle quitte la liste des réglages.
+     * Lot 4, PR 4 (ligne 34 du plan) : la règle de club a sa ligne dans les vacances nées après elle (cochée, le
+     * défaut). Publier deux fois sa décoche la met à jour, même code de réponse, une seule ligne listée ; publier sa
+     * coche la remet au défaut de la nature, et elle quitte la liste des réglages. Une règle créée après la naissance
+     * des vacances y arrive décochée, donc listée : chantier « bulle », PR 1, voir `PlanCompositionTest`.
      */
     public function testPublishingTheSameRuleSettingTwiceUpdatesIt(): void
     {
         $ruleId = $this->clubRule();
+        $this->holidayBornNow();
         $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
         self::assertResponseIsSuccessful();
         self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? null, 'avant toute publication, aucune règle listée : la ligne au défaut n\'est pas un réglage');
@@ -200,7 +202,7 @@ final class PeriodSettingUpsertTest extends WebTestCase
         $this->publishTo('constraint_period_overrides', ['schedulePlanId' => $this->holiday, 'constraintId' => $ruleId, 'isActive' => true]);
         self::assertTrue($this->ruleLineRow($this->holiday, $ruleId), 'la coche publiée remet la ligne au défaut des vacances pour une règle de club');
         self::assertSame([], $this->listedRuleSettings($ruleId), 'au défaut, la règle quitte la liste des réglages');
-        self::assertSame(1, $this->ruleLineCountOf($ruleId), 'toujours une seule ligne pour la règle');
+        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ? AND schedule_plan_id = ?', [$ruleId, $this->holiday]), 'toujours une seule ligne pour la règle dans les vacances');
     }
 
     /**
@@ -299,6 +301,16 @@ final class PeriodSettingUpsertTest extends WebTestCase
         $this->em->persist($entry);
         $this->holiday = $this->planIdOf($entry);
         $this->layTeamLines($this->season->getId());
+    }
+
+    /** Des vacances nées maintenant (février), après les règles déjà créées : elles deviennent le plan visé par le test. */
+    private function holidayBornNow(): void
+    {
+        $entry = (new CalendarEntry)->setClubId($this->clubId)->setSeasonId($this->season->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Février')
+            ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-02-22'));
+        $this->em->persist($entry);
+        $this->holiday = $this->planIdOf($entry);
     }
 
     /** Une règle de saison de tout le club, créée par le geste du gestionnaire ; rend son identifiant. */

@@ -470,7 +470,10 @@ PR 3b : une ligne `plan_venue` par (plan de période, gymnase), aucune au plan d
 gymnase repris champ par champ [hors service, grille ressaisie devenue fermeture levée, masque], table
 d'exception supprimée, et annulation si le compte diffère ; PR 4 : une ligne `plan_constraint` par (plan de
 période, contrainte permanente), aucune au plan de saison ni pour une datée ni pour une coche orpheline, chaque
-coche reprise, sinon le défaut de la nature, table d'exception supprimée, et annulation si le compte diffère) ·
+coche reprise, sinon le défaut de la nature, table d'exception supprimée, et annulation si le compte diffère ;
+chantier « bulle » PR 1 : les références 12, 13 et 24 se comparent à leur fichier `.migree.json`, car la base migrée
+garde ses lignes de période cochées alors que le décor neuf pose U17 et la contrainte 42 après la naissance,
+décochées) ·
 `Integration/Migration/Lot7MigrationChainTest` (axe *generation pipeline*, lot conception 7 PR 3b — le décor des
 références 16 à 19, écrit en SQL dans le schéma figé d'avant la séparation « compétition et engagement »
 [`tests/Fixtures/lot-7/`], donne la même demande de placement une fois la migration jouée ; chaque compétition
@@ -525,12 +528,12 @@ une ligne vers le plan d'un autre club ; PR 3b : `/api/venue_period_overrides` r
 plan d'un autre club sans rien écrire ; PR 4 : `/api/constraint_period_overrides` refuse de même la règle ou le
 plan d'un autre club sans rien écrire, et les coches d'un autre club ne se lisent pas. Chute attendue si la route
 cherche l'équipe, le gymnase, la règle ou le plan hors du club, ou si la clé vers le plan perd le club) ·
-`Api/ConstraintScopeChangeTest` (axes *constraint semantics* et *planning lifecycle*, lot conception 4 PR 4, lot
-conception 5 PR 5 — supprimer, élargir, restreindre ou dater une règle du planning de saison validé ne touche les
-lignes des plans de période qu'à la validation ; alors, élargie, elle entre dans des vacances où elle restait au
-défaut ; restreinte, elle en sort ; une coche posée par le gestionnaire contre le défaut ne bouge pas ; prouvé sur
-la ligne du plan et sur la sélection qui part au moteur. Chute attendue si une modification non validée touche les
-lignes des périodes, ou si une ligne restée au défaut ne suit plus la portée à la validation) ·
+`Api/ConstraintScopeChangeTest` (axes *constraint semantics* et *planning lifecycle*, lot conception 4 PR 4,
+chantier « Les plannings dans leur bulle » PR 1 — élargir ou restreindre la portée d'une règle du planning de saison
+ne touche aucune ligne d'un plan de période déjà né, ni avant ni après la validation, première validation comprise ;
+une coche posée par le gestionnaire ne bouge jamais ; état intermédiaire jusqu'à la PR 3b : une règle supprimée ou
+datée perd encore ses lignes de période à la validation ; prouvé sur la ligne du plan et sur la sélection qui part au
+moteur. Chute attendue si un changement de portée touche une ligne de période) ·
 `Api/TeamSessionsUnderValidatedSocleTest` (axe *planning lifecycle*, lot conception 5 PR 5 — sous un planning de
 saison validé, le plafond de séances par jour et le nombre de séances d'une équipe se modifient sur la ligne de
 travail du socle, le planning reste en vigueur. Chute attendue si le refus « rouvrez le planning » revient) ·

@@ -40,18 +40,18 @@ export function useValidateReopen(
     [validateImpactQuery],
   );
 
-  // Lot 5 — ce que la validation change par rapport au planning en vigueur, lu sur la même annonce ; la
-  // confirmation porte le jeton de la liste vue (le serveur l'exige quand des plannings de période partent).
+  // Lot 5 — ce que la validation change par rapport au planning en vigueur, lu sur la même annonce, pour
+  // information : valider ne supprime aucun planning de période et n'exige aucun jeton (ADR-0008).
   const announcement = useMemo(() => {
     const data = validateImpactQuery.data;
-    return undefined === data ? null : { changes: data.changes ?? [], destroyedTitles: (data.destroyedPeriodPlans ?? []).map((plan) => plan.title), keptWishes: data.keptWishes ?? 0, coachChanges: data.coachChanges ?? [] };
+    return undefined === data ? null : { changes: data.changes ?? [], coachChanges: data.coachChanges ?? [] };
   }, [validateImpactQuery.data]);
   const validate = () => {
     if (!validScheduleId) {
       return;
     }
     validateMutation.mutate(
-      { id: validScheduleId, confirmChanges: validateImpactQuery.data?.changesToken },
+      { id: validScheduleId },
       {
         onSuccess: () => {
           setValidateOpen(false);
