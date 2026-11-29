@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Service;
 
-use App\Entity\MatchConstraint;
 use App\Entity\Team;
 use App\Entity\TeamMatchHabit;
 
@@ -25,15 +24,15 @@ use App\Entity\TeamMatchHabit;
  *    l'écran des contraintes) ;
  *  - `byHabit` : par créneau idéal, les règles qui le heurtent (écran Semaine type).
  *
- * Pur : le contrôleur charge les entités scopées et les passe ; ce service ne fait
+ * Pur : le contrôleur charge les règles et les entités scopées et les passe ; ce service ne fait
  * que croiser, donc testable sans kernel.
  */
 final class ClubRuleCoherenceChecker
 {
     /**
-     * @param list<MatchConstraint> $clubRules CLUB-scoped rules (HARD and PREFERRED both alert)
-     * @param list<TeamMatchHabit>  $habits    the teams' ideal slots
-     * @param list<Team>            $teams     to name the team an ideal slot belongs to
+     * @param list<array{id: string, ruleType: string, daysOfWeek: list<int>, kickoffMin: ?string, kickoffMax: ?string}> $clubRules CLUB-scoped rules (HARD and PREFERRED both alert)
+     * @param list<TeamMatchHabit>                                                                                       $habits    the teams' ideal slots
+     * @param list<Team>                                                                                                 $teams     to name the team an ideal slot belongs to
      *
      * @return array{
      *     byRule: list<array{ruleId: string, habits: list<array{teamId: string, teamName: string, week: string, dayOfWeek: int, kickoff: string}>}>,
@@ -51,10 +50,10 @@ final class ClubRuleCoherenceChecker
         $byHabit = [];
         foreach ($clubRules as $rule) {
             $ruleBounds = [
-                'kickoffMin' => $rule->getKickoffMin()?->format('H:i'),
-                'kickoffMax' => $rule->getKickoffMax()?->format('H:i'),
+                'kickoffMin' => $rule['kickoffMin'],
+                'kickoffMax' => $rule['kickoffMax'],
             ];
-            $ruleDays = $rule->getDaysOfWeek();
+            $ruleDays = $rule['daysOfWeek'];
             $ruleHabits = [];
             foreach ($habits as $habit) {
                 if (!\in_array($habit->getDayOfWeek(), $ruleDays, true)) {
@@ -72,15 +71,15 @@ final class ClubRuleCoherenceChecker
                     'kickoff' => $kickoff,
                 ];
                 $byHabit[$habit->getId()][] = [
-                    'ruleId' => $rule->getId(),
-                    'ruleType' => $rule->getRuleType()->value,
+                    'ruleId' => $rule['id'],
+                    'ruleType' => $rule['ruleType'],
                     'daysOfWeek' => $ruleDays,
                     'kickoffMin' => $ruleBounds['kickoffMin'],
                     'kickoffMax' => $ruleBounds['kickoffMax'],
                 ];
             }
             if ([] !== $ruleHabits) {
-                $byRule[] = ['ruleId' => $rule->getId(), 'habits' => $ruleHabits];
+                $byRule[] = ['ruleId' => $rule['id'], 'habits' => $ruleHabits];
             }
         }
 
