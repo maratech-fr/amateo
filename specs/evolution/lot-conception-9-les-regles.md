@@ -221,6 +221,15 @@ Limites, écrites :
 - Trois méthodes de dépôt ; `MatchPlacementPayloadBuilder`, `ConflictRadarLoader`, `ClubRuleCoherenceController` les appellent.
 - Tests : lignes 23 et 24. `/security-review` : oui, courte.
 
+**Livrée le 2026-11-29 (PR 4), sur `lot/conception`, non déployée.** Écarts au plan, tels que livrés :
+- (a) Trois lectures dans `Repository/MatchConstraintRepository.php` : `kickoffRules()`, `forbiddenVenuesByTeam()` (chaque liste dédoublonnée et triée) et `coachUnavailabilities()`. Écrites sur l'entité, sans argument : club et saison viennent des filtres Doctrine. `MatchPlacementPayloadBuilder`, `ConflictRadarLoader` et `ClubRuleCoherenceController` les appellent ; `ClubRuleCoherenceChecker::check` reçoit des tableaux de règles au lieu d'entités. La demande au moteur ne change pas.
+- (b) Le radar et l'alerte de cohérence lisent désormais les règles triées par identifiant (ils les lisaient dans l'ordre de la base, et les gymnases interdits d'une équipe sortent triés) ; l'ordre de la demande de placement ne change pas.
+- (c) Tests neufs : `Integration/Service/MatchRuleRadarSourceTest`, `Integration/Api/ClubRuleCoherenceApiTest`, un cas ajouté à `CrossStack/ForbiddenVenuePayloadParityTest` (gymnases dédoublonnés et triés) ; `Unit/Service/ClubRuleCoherenceCheckerTest` est adapté à la nouvelle signature. Aucun n'est ajouté à la liste bloquante, le cas de `ForbiddenVenuePayloadParityTest` y entre avec son fichier, déjà bloquant.
+
+Limites, écrites :
+- Aucun test ne pose deux saisons du même club portant des règles de match : la lecture en Doctrine par le filtre de saison est un contrat dit dans le docblock du dépôt, gardé par aucun test.
+- `MatchConstraintRepository::findClubScopedForClubSeason` n'a aucun appelant et n'est pas retirée.
+
 ### PR 5 · « Les règles, les passerelles et les coachs dans le plan de saison »
 - **Migration irréversible**, dans cet ordre :
   1. s'annule si une saison porte une contrainte, une passerelle ou un lien coach-équipe sans plan de saison ;

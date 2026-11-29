@@ -126,7 +126,7 @@ vigueur, il n'a rien à comparer.
   règle CLUB HARD ou dans un gymnase interdit à l'équipe reste PERMISE — le radar la SIGNALE
   (`CLUB_RULE_VIOLATION`/`TEAM_VENUE_FORBIDDEN`, §2), il ne la bloque pas ; **une indisponibilité
   COACH, elle, ne porte AUCUN radar** — une pénalité SOFT n'est pas un conflit à traiter (décision
-  fermée, `etat-des-lieux.md` §2). L'**alerte de cohérence** (lecture seule, rien stocké) croise
+  fermée, `etat-des-lieux.md` §2). Chaque sorte de règle de match se lit en UN endroit, `MatchConstraintRepository` (`kickoffRules`, `forbiddenVenuesByTeam`, `coachUnavailabilities`, triées par identifiant) : le placement (`MatchPlacementPayloadBuilder`), le radar (`ConflictRadarLoader`) et l'alerte de cohérence (`ClubRuleCoherenceController`) l'appellent, aucun ne relit la table. Les lectures sont écrites sur l'entité, donc club et saison viennent des filtres Doctrine, sans argument. L'**alerte de cohérence** (lecture seule, rien stocké) croise
   chaque règle CLUB avec les créneaux idéaux (`TeamMatchHabit`) qu'elle heurte
   (`ClubRuleCoherenceChecker`, `GET /api/match-constraints/coherence`, section Club seulement — les
   interdictions TEAM et les indisponibilités COACH n'y entrent pas), affichée sous la règle en
