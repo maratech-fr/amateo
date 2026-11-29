@@ -1084,8 +1084,8 @@ jobs:
           # semaine A/B/toutes) == ce que le payload émet dans `teams[].habits` — SANS le tag `week`
           # (aide visuelle qui ne voyage pas) et SANS suppléance (rotations supprimées, toutes les
           # habitudes voyagent). Falsifié dans les deux sens (habitude stockée émise sans le tag,
-          # habitude d'un autre club ne fuit pas ; matchDay dérivé = jour ISO de l'habitude, repli
-          # champ déclaré, compté de 1 à 7, émis tel quel ; null sans image).
+          # habitude d'un autre club ne fuit pas ; matchDay dérivé = jour ISO de l'habitude ; null sans
+          # habitude, lot 9 PR 6).
           FILES="$FILES tests/CrossStack/HabitPayloadParityTest.php"
           # P4-240 ③ (axes backend↔engine contract + auth & memberships) : ce qui est STOCKÉ (les
           # memberships coach↔équipe ACTIFS) == le bloc `teams[].players` émis au solveur de placement,
@@ -1485,6 +1485,11 @@ jobs:
           # Membre ne la règle pas, le plan d'une saison archivée non plus. Sans ce gate, un `schedulePlanId` d'un autre
           # club écrirait chez lui en passant le Lot Gate.
           FILES="$FILES tests/Api/VenueTravelRuleSettingApiTest.php"
+          # NR d'axes SENS DES CONTRAINTES et CONTRAT BACKEND-MOTEUR (lot conception 9, PR 6) — le jour de match n'a
+          # qu'un porteur, l'habitude ; le gymnase imposé, la règle « impose ce gymnase » : envoyés à l'API des équipes,
+          # ils sont ignorés, jamais servis, et n'atteignent pas le moteur. Sans ce gate, un script pourrait encore
+          # imposer un gymnase ou un jour de match hors de la règle en passant le Lot Gate.
+          FILES="$FILES tests/Api/TeamMatchDayAndForcedVenueTest.php"
           # NR d'axe GENERATION PIPELINE (lot conception 4, PR 1) — le décor des quinze demandes de
           # référence, écrit en SQL dans le schéma figé d'avant le lot 4, donne les mêmes demandes une
           # fois toutes les migrations jouées, sur une base dédiée par référence ; la chaîne joue

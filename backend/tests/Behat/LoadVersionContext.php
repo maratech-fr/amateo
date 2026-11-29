@@ -31,7 +31,7 @@ use RuntimeException;
  * Route : `POST /api/schedules/{id}/load`, la seule porte de « Charger » depuis la PR 3 du lot 5.
  *
  * Second scénario (PR 3, lignes 11 et 12 du plan) : tout le froid du planning de saison revient — passerelle,
- * règle, groupe mutualisé, bien-être, règle de trajet, coach principal, coach-joueur, gymnase imposé — et rien de
+ * règle, groupe mutualisé, bien-être, règle de trajet, coach principal, coach-joueur — et rien de
  * ce qui est libre ou vit hors du planning ne bouge : durée de match, catégories, noms, adjoints, libellés ; aucune
  * équipe, aucun gymnase, aucun coach, aucune catégorie ne naît ni ne part. Les séances de la version 1 — réservée,
  * libre, de groupe — retrouvent ce qui les tient. Même témoin : avant le chargement, chaque famille diffère. Les cas
@@ -116,7 +116,7 @@ final class LoadVersionContext extends BaseContext
         $this->expectStatus($loaded, [200], '« Charger » la version 1');
     }
 
-    #[Given('un planning de saison généré avec une passerelle, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal, un coach-joueur et un gymnase imposé')]
+    #[Given('un planning de saison généré avec une passerelle, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal et un coach-joueur')]
     public function unPlanningDeSaisonGenereAvecToutLeFroid(): void
     {
         $this->buildSmallClub();
@@ -133,7 +133,6 @@ final class LoadVersionContext extends BaseContext
         $this->playerId = $this->createdId($this->apiPost('coach_player_memberships', [
             'coachId' => $this->smallClubCoachIds['Dominique'], 'teamId' => $this->smallClubTeamIds['U20M1'], 'isActive' => true,
         ], $this->smallClubToken), 'Dominique joue en U20M1');
-        $this->putBack('teams', $this->smallClubTeamIds['U15M1'], ['forcedVenueId' => $this->smallClubVenueIds['Gymnase Nord']]);
         $this->versionOneId = $this->generateSmallClubSeason();
         $this->colderOfVersionOne = $this->socleColdState();
     }
@@ -150,8 +149,6 @@ final class LoadVersionContext extends BaseContext
         $this->expectStatus($this->apiDelete(\sprintf('team_coaches/%s', $sacha), $this->smallClubToken), [200, 204], 'Sacha quitte les U17M1');
         $this->assignSmallClubCoach('Alex', 'U17M1');
         $this->expectStatus($this->apiDelete(\sprintf('coach_player_memberships/%s', $this->playerId), $this->smallClubToken), [200, 204], 'Dominique ne joue plus');
-        // L'API n'efface pas un gymnase imposé (absent = gardé) : on en impose un autre.
-        $this->putBack('teams', $this->smallClubTeamIds['U15M1'], ['forcedVenueId' => $this->smallClubVenueIds['Gymnase Sud']]);
         $this->generateSmallClubSeason();
 
         $now = $this->socleColdState();
@@ -174,7 +171,7 @@ final class LoadVersionContext extends BaseContext
         $this->putBack('shared_training_blocks', $this->blockId, ['label' => 'Groupe des filles']);
     }
 
-    #[Then('les passerelles, les règles, les groupes mutualisés, le bien-être, la règle de trajet, les coachs principaux, les coachs-joueurs et les gymnases imposés sont ceux de la version 1')]
+    #[Then('les passerelles, les règles, les groupes mutualisés, le bien-être, la règle de trajet, les coachs principaux et les coachs-joueurs sont ceux de la version 1')]
     public function toutLeFroidEstCeluiDeLaVersion1(): void
     {
         $now = $this->socleColdState();
@@ -309,7 +306,6 @@ final class LoadVersionContext extends BaseContext
             'règle de trajet' => \sprintf('SELECT COALESCE(string_agg(intensity || \' \' || COALESCE(params->>\'toleranceMinutes\', \'20\') || \' \' || COALESCE(params->>\'defaultMinutes\', \'20\'), \' ; \'), \'défauts\') AS behatval FROM implicit_rule_setting WHERE schedule_plan_id = %s AND rule_key = \'travelTime\'', $plan),
             'coachs principaux' => \sprintf('SELECT COALESCE(string_agg(team_id || \' \' || coach_id, \' ; \' ORDER BY team_id, coach_id), \'aucun\') AS behatval FROM team_coach WHERE club_id = \'%s\' AND role = \'MAIN\'', $club),
             'coachs-joueurs' => \sprintf('SELECT COALESCE(string_agg(coach_id || \' \' || team_id || \' \' || is_active || \' \' || COALESCE(position, \'\'), \' ; \' ORDER BY coach_id, team_id), \'aucun\') AS behatval FROM coach_player_membership WHERE club_id = \'%s\'', $club),
-            'gymnases imposés' => \sprintf('SELECT COALESCE(string_agg(id || \' \' || forced_venue_id, \' ; \' ORDER BY id), \'aucun\') AS behatval FROM team WHERE club_id = \'%s\' AND forced_venue_id IS NOT NULL', $club),
         ];
 
         return array_map(fn (string $sql): string => $this->dbalScalar($sql, admin: true), $queries);

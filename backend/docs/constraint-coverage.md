@@ -64,13 +64,11 @@
 | « Jamais 2 équipes sur le même créneau » | `VENUE_AT_MOST_ONE` / capacité (implicite) | ✅ | — |
 | « Jour de repos après un match » | bonus soft `add_match_day_rest_bonus` ; le `matchDay` émis est DÉRIVÉ de l'image A/B côté backend (`ScheduleConstraintBuilder::deriveMatchDay`) | ✅ soft | — |
 
-> **`matchDay` DÉRIVÉ (« le repos suit l'image »)** : le backend n'émet plus le champ
-> déclaré brut. `matchDay = max(jours ISO des habitudes de l'équipe ∪ jours ISO des rotations dont
-> elle est membre)` — le DERNIER jour de match de la semaine, car le repos qui compte est celui
-> d'après lui. Sans image (ni habitude ni rotation), repli sur le champ déclaré `Team.matchDay`,
-> **enregistré de 1 (lundi) à 7 (dimanche)** (`TeamInput` refuse le reste) et émis tel quel : le
-> moteur calcule `rest_day = match_day % 7 + 1`, juste dans cette numérotation seulement. Sans rien →
-> `null`.
+> **`matchDay` DÉRIVÉ (« le repos suit l'image »)** : `matchDay = max(jours ISO des habitudes de
+> l'équipe)` — le DERNIER jour de match de la semaine, car le repos qui compte est celui d'après lui.
+> L'habitude est le SEUL porteur : l'équipe n'a pas de champ de jour de match (l'API des équipes
+> ignore un `matchDay` envoyé), et sans habitude → `null`. Le moteur calcule
+> `rest_day = match_day % 7 + 1`, juste dans la numérotation ISO 1 à 7 seulement.
 
 ## Synthèse des trous restants (❌ / 🟡)
 

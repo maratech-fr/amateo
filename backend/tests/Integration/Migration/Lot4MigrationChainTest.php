@@ -117,8 +117,19 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * dans chaque plan de période, et la photo des règles « garder ses créneaux de saison », sont la commande
      * `app:plans:convert-period-rules`, jouée par la procédure après la capture (testTheMigratedDecorGivesTheReferenceRequest ;
      * les cas de la commande : `BubbleRulesConversionTest`).
+     *
+     * Lot 9, PR 6 « jour de match et gymnase imposé : un seul porteur », irréversible : `team.match_day`,
+     * `team.forced_venue_id` et `idx_team_forced_venue` supprimés, `forcedVenueId` retiré des copies ; s'annule si une
+     * équipe porte un jour de match sans habitude de match de sa saison, ou un gymnase imposé en colonne
+     * (testTheTeamFieldsConversionDropsBothColumns, testTheTeamFieldsConversionIsCancelledOnATeamOutsideTheExpected). Les
+     * sections 7 et 8 du décor reçoivent l'habitude de SM1 par `complements.sql` (« -- @complete <section> ») : le plan
+     * exige 0 équipe avec un jour de match sans habitude (mesure 1, §6), et la migration s'annule sinon ; le décor est mis
+     * à ce niveau. Leur demande reste identique, `matchDay` 6 tiré de l'habitude.
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION];
+
+    /** Lot 9, PR 6 : le jour de match et le gymnase imposé quittent l'équipe. */
+    private const string TEAM_FIELDS_MIGRATION = 'DoctrineMigrations\Version20261212120000';
 
     /** Chantier « bulle », PR 2 : la marque « à revoir ». */
     private const string STRUCTURE_MARK_MIGRATION = 'DoctrineMigrations\Version20261209120000';
@@ -1032,15 +1043,70 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertFalse($this->columnExists($admin, 'team_link', 'schedule_plan_id'), 'les passerelles n\'ont pas gagné de colonne de plan');
     }
 
+    /**
+     * Lot 9, PR 6 (ligne 41 du plan) : le jour de match ne vit plus que dans l'habitude, le gymnase imposé dans la règle
+     * « impose ce gymnase » — les deux colonnes de l'équipe et l'index du gymnase imposé disparaissent, et l'habitude de
+     * SM1 reste (la demande 7 garde `matchDay` 6 : testTheMigratedDecorGivesTheReferenceRequest).
+     */
+    #[TestWith(['socle-7-regles-de-groupe-et-jour-de-match'])]
+    public function testTheTeamFieldsConversionDropsBothColumns(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        self::assertSame(6, (int) $admin->fetchOne('SELECT match_day FROM team WHERE id = ?', [self::DECOR_TEAMS['SM1']]), 'témoin : SM1 porte son jour de match en colonne');
+        self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM team_match_habit WHERE team_id = ? AND day_of_week = 6', [self::DECOR_TEAMS['SM1']]), 'témoin : et son habitude du samedi (complements.sql)');
+
+        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+
+        self::assertFalse($this->columnExists($admin, 'team', 'match_day'), 'le jour de match quitte l\'équipe');
+        self::assertFalse($this->columnExists($admin, 'team', 'forced_venue_id'), 'le gymnase imposé quitte l\'équipe');
+        self::assertNull($admin->fetchOne('SELECT to_regclass(\'public.idx_team_forced_venue\')'), 'l\'index du gymnase imposé part avec sa colonne');
+        self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM team_match_habit WHERE team_id = ? AND day_of_week = 6', [self::DECOR_TEAMS['SM1']]), 'l\'habitude, seul porteur du jour de match, reste');
+    }
+
+    /**
+     * Lot 9, PR 6, décors faussés (ligne 41 du plan) : une équipe porte un jour de match sans habitude de sa saison, ou un
+     * gymnase imposé en colonne (les mesures 1 et 2 en attendent zéro). La conversion s'annule : la migration n'est pas
+     * enregistrée, les deux colonnes restent, la valeur fautive reste visible.
+     */
+    #[TestWith(['socle-7-regles-de-groupe-et-jour-de-match', 'un jour de match sans habitude'])]
+    #[TestWith(['socle-7-regles-de-groupe-et-jour-de-match', 'un gymnase imposé en colonne'])]
+    public function testTheTeamFieldsConversionIsCancelledOnATeamOutsideTheExpected(string $decor, string $fault): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        if ('un jour de match sans habitude' === $fault) {
+            self::assertSame(1, $admin->executeStatement('DELETE FROM team_match_habit WHERE team_id = ?', [self::DECOR_TEAMS['SM1']]), 'témoin : l\'habitude de SM1 retirée, son jour de match reste en colonne');
+        } else {
+            self::assertSame(1, $admin->executeStatement('UPDATE team SET forced_venue_id = ? WHERE id = ?', [self::DECOR_VENUES['Gymnase Nord'], self::DECOR_TEAMS['SM1']]), 'témoin : SM1 reçoit un gymnase imposé en colonne');
+        }
+
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, \sprintf('la conversion refuse %s : %s', $fault, $output));
+        self::assertNotContains(self::TEAM_FIELDS_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
+        self::assertTrue($this->columnExists($admin, 'team', 'match_day'), 'le jour de match reste en colonne');
+        self::assertTrue($this->columnExists($admin, 'team', 'forced_venue_id'), 'le gymnase imposé reste en colonne');
+        self::assertSame(6, (int) $admin->fetchOne('SELECT match_day FROM team WHERE id = ?', [self::DECOR_TEAMS['SM1']]), 'la valeur reste, visible');
+    }
+
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */
     protected function setUp(): void
     {
         $reference = $this->providedData()[0] ?? null;
         self::assertIsString($reference);
         $sections = self::readDecorSections();
-        foreach ($this->readComplementSections() as $name => [$base, $complement]) {
-            self::assertArrayHasKey($base, $sections, \sprintf('complements.sql : la référence %s nomme la section de base %s, absente de decor-avant.sql', $name, $base));
-            $sections[$name] = $sections[$base] . "\n" . $complement;
+        $complements = $this->readComplementSections();
+        // « @complete » d'abord : une référence dérivée d'une section complétée hérite du complément.
+        foreach ($complements as $name => [$base, $complement]) {
+            if (null === $base) {
+                self::assertArrayHasKey($name, $sections, \sprintf('complements.sql : « @complete %s » complète une section absente de decor-avant.sql', $name));
+                $sections[$name] .= "\n" . $complement;
+            }
+        }
+        foreach ($complements as $name => [$base, $complement]) {
+            if (null !== $base) {
+                self::assertArrayHasKey($base, $sections, \sprintf('complements.sql : la référence %s nomme la section de base %s, absente de decor-avant.sql', $name, $base));
+                $sections[$name] = $sections[$base] . "\n" . $complement;
+            }
         }
         self::assertArrayHasKey($reference, $sections, \sprintf('decor-avant.sql n\'a pas de section pour la référence %s', $reference));
 
@@ -1079,15 +1145,23 @@ final class Lot4MigrationChainTest extends KernelTestCase
     }
 
     /**
-     * Les compléments du lot 9 : par référence, la section de base qu'elle complète et le SQL ajouté.
+     * Les compléments du lot 9 : par nom, la section de base d'une référence neuve (« @reference <nom> @base <section> »)
+     * ou null pour une section existante complétée sur place (« @complete <section> »), et le SQL ajouté.
      *
-     * @return array<string, array{0: string, 1: string}>
+     * @return array<string, array{0: ?string, 1: string}>
      */
     private function readComplementSections(): array
     {
         $sections = [];
         $current = null;
         foreach (explode("\n", (string) file_get_contents(self::COMPLEMENTS_FILE)) as $line) {
+            if (str_starts_with($line, '-- @complete ')) {
+                $current = substr($line, \strlen('-- @complete '));
+                self::assertArrayNotHasKey($current, $sections, \sprintf('complements.sql : la section %s est complétée deux fois', $current));
+                $sections[$current] = [null, ''];
+
+                continue;
+            }
             if (str_starts_with($line, '-- @reference ')) {
                 $header = explode(' @base ', substr($line, \strlen('-- @reference ')));
                 self::assertCount(2, $header, \sprintf('complements.sql : « %s » ne nomme pas sa section de base (« @base <section> »)', $line));

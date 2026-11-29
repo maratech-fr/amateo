@@ -47,14 +47,6 @@ class TeamInput
     #[Groups(['write'])]
     public ?int $maxSessionsPerDay = null;
 
-    // Jour de la semaine de 1 (lundi) à 7 (dimanche), la numérotation que le moteur lit.
-    #[Assert\Range(notInRangeMessage: 'Le jour de match doit être compris entre 1 (lundi) et 7 (dimanche).', min: 1, max: 7)]
-    #[Groups(['write'])]
-    public ?int $matchDay = null;
-
-    #[Groups(['write'])]
-    public ?string $forcedVenueId = null;
-
     #[Groups(['write'])]
     public ?bool $isActive = null;
 

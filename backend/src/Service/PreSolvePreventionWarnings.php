@@ -1559,11 +1559,9 @@ final readonly class PreSolvePreventionWarnings
     }
 
     /**
-     * ALIGN-15 — le gymnase imposé d'une équipe tel que le MOTEUR le résout, pas seulement le
-     * champ d'équipe. Le champ `forcedVenueId` de l'équipe (écrit par {@see TeamStateProcessor},
-     * jamais par une contrainte FACILITY) GAGNE s'il est non vide ({@see targeting.py}
-     * `_forced_venue_id`) ; sinon la DERNIÈRE contrainte gagnante (last-wins, {@see parsing.py}
-     * `_set_venue_rule`) parmi les FACILITY de scope TEAM ciblant cette équipe, en HARD,
+     * ALIGN-15 — le gymnase imposé d'une équipe tel que le MOTEUR le résout. Le champ d'équipe
+     * `forcedVenueId` part toujours nul (lot 9, PR 6) : seule la règle compte, la DERNIÈRE contrainte
+     * gagnante (last-wins, {@see parsing.py} `_set_venue_rule`) parmi les FACILITY de scope TEAM ciblant cette équipe, en HARD,
      * portant `forcedVenueId` OU `preferredVenueId` — les deux nourrissent `forced_venues`
      * ({@see parsing.py} `parse_v2_constraints`, branches preferredVenueId puis forcedVenueId).
      * Dans une MÊME contrainte, `preferredVenueId` l'emporte (sa branche est testée avant celle de
@@ -1578,11 +1576,6 @@ final readonly class PreSolvePreventionWarnings
      */
     private function forcedVenueOf(array $team, array $constraints): string
     {
-        $field = $this->stringOf($team, 'forcedVenueId');
-        if ('' !== $field) {
-            return $field;
-        }
-
         $teamId = $this->stringOf($team, 'id');
         $venue = '';
         foreach ($constraints as $constraint) {

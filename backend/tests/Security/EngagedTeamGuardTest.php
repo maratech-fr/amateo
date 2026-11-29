@@ -412,9 +412,7 @@ final class EngagedTeamGuardTest extends WebTestCase
         $client = $this->client;
         $team = $this->createTeam('U15 à renommer');
         $team->setLevel(TeamLevel::REGIONAL);
-        // Des champs que le wizard n'envoie JAMAIS, et qui nourrissent le solveur.
-        $team->setForcedVenueId('44444444-4444-4444-8444-444444444444');
-        $team->setMatchDay(5);
+        // Un champ que le wizard n'envoie JAMAIS, et qui nourrit le solveur.
         $team->setMinSessionsOverride(3);
         $this->em->flush();
         $this->fixture($team, FixtureStatus::PLACED);
@@ -437,12 +435,9 @@ final class EngagedTeamGuardTest extends WebTestCase
         self::assertSame('U15 Élite Filles', $fresh?->getName());
         self::assertSame($other->getId(), $fresh?->getPriorityTierId());
         // « Le reste se modifie librement » — encore faut-il que le reste SURVIVE. Le
-        // wizard n'envoie ni gymnase forcé, ni jour de match, ni plancher de séances : un
-        // PUT qui les écrirait quand même les mettrait à NULL, et ces trois champs
-        // nourrissent DIRECTEMENT le solveur. Renommer une équipe
-        // déplacerait alors ses séances dans n'importe quel gymnase, n'importe quel jour.
-        self::assertSame('44444444-4444-4444-8444-444444444444', $fresh?->getForcedVenueId(), 'le gymnase forcé survit à un renommage');
-        self::assertSame(5, $fresh?->getMatchDay(), 'le jour de match survit');
+        // wizard n'envoie pas le plancher de séances : un PUT qui l'écrirait quand même le
+        // mettrait à NULL, et ce champ nourrit DIRECTEMENT le solveur. (Lot 9, PR 6 : le
+        // gymnase imposé et le jour de match ont quitté l'équipe.)
         self::assertSame(3, $fresh?->getMinSessionsOverride(), 'le plancher de séances survit');
     }
 

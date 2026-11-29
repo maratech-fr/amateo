@@ -1585,7 +1585,9 @@ final class ScheduleConstraintBuilder
             'name' => $team->getName(),
             'sessionsPerWeek' => $line->getSessionsPerWeek(),
             'matchDay' => $this->deriveMatchDay($team, $seasonId),
-            'forcedVenueId' => $team->getForcedVenueId(),
+            // Lot 9, PR 6 : la clé reste, toujours nulle, jusqu'au prochain changement de contrat ; le gymnase
+            // imposé ne vit plus que dans la règle « impose ce gymnase » (`constraints[].config.forcedVenueId`).
+            'forcedVenueId' => null,
             ...($maxPerDay > 1 ? ['maxSessionsPerDay' => $maxPerDay] : []),
         ];
     }
@@ -1605,9 +1607,7 @@ final class ScheduleConstraintBuilder
      * `max(habitudes ∪ rotations)` sur les données migrées, chaque membre de rotation étant
      * devenu une habitude le MÊME jour).
      *
-     * Repli — équipe SANS habitude : le champ déclaré `Team.matchDay`, stocké de 1 (lundi) à 7
-     * (dimanche) comme le moteur le lit (`TeamInput` valide 1..7), émis TEL QUEL. Sans champ déclaré
-     * non plus → null.
+     * Équipe SANS habitude → null : l'habitude est le seul porteur du jour de match (lot 9, PR 6).
      */
     private function deriveMatchDay(Team $team, string $seasonId): ?int
     {
@@ -1621,12 +1621,7 @@ final class ScheduleConstraintBuilder
             }
         }
 
-        if ([] !== $days) {
-            return max($days);
-        }
-
-        // Repli : le champ déclaré, déjà de 1 à 7 ; null reste null.
-        return $team->getMatchDay();
+        return [] !== $days ? max($days) : null;
     }
 
     /** @return array<string, mixed> */

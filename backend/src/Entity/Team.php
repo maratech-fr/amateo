@@ -14,13 +14,12 @@ use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
-#[Family(Level::SEASON, cold: ['sportCategoryId', 'priorityTierId', 'level', 'gender', 'forcedVenueId'], ofSocle: true, copiedToNextSeason: true)]
+#[Family(Level::SEASON, cold: ['sportCategoryId', 'priorityTierId', 'level', 'gender'], ofSocle: true, copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: TeamRepository::class)]
 #[ORM\Table(name: 'team')]
 #[ORM\Index(name: 'idx_team_club_season', columns: ['club_id', 'season_id'])]
 #[ORM\Index(name: 'idx_team_sport_category', columns: ['sport_category_id'])]
 #[ORM\Index(name: 'idx_team_priority_tier', columns: ['priority_tier_id'])]
-#[ORM\Index(name: 'idx_team_forced_venue', columns: ['forced_venue_id'])]
 #[ORM\HasLifecycleCallbacks]
 class Team implements TenantOwnedInterface
 {
@@ -74,13 +73,6 @@ class Team implements TenantOwnedInterface
 
     #[ORM\Column(type: 'smallint', nullable: true)]
     private ?int $minSessionsOverride = null;
-
-    #[ORM\Column(type: 'smallint', nullable: true)]
-    private ?int $matchDay = null;
-
-    #[ORM\Column(type: 'guid', nullable: true)]
-    #[RefersTo(Venue::class, OnDelete::CLEAR)]
-    private ?string $forcedVenueId = null;
 
     #[ORM\Column(type: 'boolean')]
     private bool $isActive = true;
@@ -271,30 +263,6 @@ class Team implements TenantOwnedInterface
     public function setMinSessionsOverride(?int $minSessionsOverride): self
     {
         $this->minSessionsOverride = $minSessionsOverride;
-
-        return $this;
-    }
-
-    public function getMatchDay(): ?int
-    {
-        return $this->matchDay;
-    }
-
-    public function setMatchDay(?int $matchDay): self
-    {
-        $this->matchDay = $matchDay;
-
-        return $this;
-    }
-
-    public function getForcedVenueId(): ?string
-    {
-        return $this->forcedVenueId;
-    }
-
-    public function setForcedVenueId(?string $forcedVenueId): self
-    {
-        $this->forcedVenueId = $forcedVenueId;
 
         return $this;
     }

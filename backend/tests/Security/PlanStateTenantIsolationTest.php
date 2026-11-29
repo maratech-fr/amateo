@@ -58,7 +58,7 @@ final class PlanStateTenantIsolationTest extends WebTestCase
         $this->makeLoaded($this->loadVersionOf($this->soclePlanId));
         $copy = json_decode((string) $this->loadScalar('SELECT data::text FROM schedule_state WHERE schedule_id = ?', [$v1->getId()]), true, 512, \JSON_THROW_ON_ERROR);
         self::assertIsArray($copy);
-        $copy['Team'][$theirTeam->getId()] = ['forcedVenueId' => null, 'gender' => null, 'level' => TeamLevel::DEPARTEMENTAL->value, 'priorityTierId' => 4, 'sportCategoryId' => $this->categoryIds['U15']];
+        $copy['Team'][$theirTeam->getId()] = ['gender' => null, 'level' => TeamLevel::DEPARTEMENTAL->value, 'priorityTierId' => 4, 'sportCategoryId' => $this->categoryIds['U15']];
         $copy['Constraint'][$theirRule->getId()] = ['config' => ['minStartTime' => '21:00'], 'family' => 'TIME', 'isActive' => false, 'ruleType' => 'HARD', 'scope' => 'TEAM', 'scopeTargetId' => $theirTeam->getId()];
         $copy['PlanTeam'][$theirLine] = ['maxSessionsPerDay' => 1, 'participates' => false, 'sessionsPerWeek' => 5, 'teamId' => $theirTeam->getId()];
         $copy['PlanTeam']['00000000-0000-4000-8000-00000000b0b0'] = ['maxSessionsPerDay' => 1, 'participates' => true, 'sessionsPerWeek' => 4, 'teamId' => $theirTeam->getId()];
@@ -106,7 +106,7 @@ final class PlanStateTenantIsolationTest extends WebTestCase
         $this->em->getConnection()->executeStatement('UPDATE team SET priority_tier_id = 4 WHERE id = ?', [$ours->getId()]);
         $copy = json_decode((string) $this->loadScalar('SELECT data::text FROM schedule_state WHERE schedule_id = ?', [$inForce->getId()]), true, 512, \JSON_THROW_ON_ERROR);
         self::assertIsArray($copy);
-        $copy['Team'][$theirTeam->getId()] = ['forcedVenueId' => null, 'gender' => null, 'level' => TeamLevel::DEPARTEMENTAL->value, 'priorityTierId' => 2, 'sportCategoryId' => $this->categoryIds['Seniors']];
+        $copy['Team'][$theirTeam->getId()] = ['gender' => null, 'level' => TeamLevel::DEPARTEMENTAL->value, 'priorityTierId' => 2, 'sportCategoryId' => $this->categoryIds['Seniors']];
         $copy['TeamCoach'][$theirLink] = ['coachId' => $theirCoach->getId(), 'role' => TeamCoachRole::MAIN->value, 'teamId' => $theirTeam->getId()];
         $this->em->getConnection()->executeStatement('UPDATE schedule_state SET data = ? WHERE schedule_id = ?', [json_encode($copy, \JSON_THROW_ON_ERROR), $inForce->getId()]);
 

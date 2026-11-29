@@ -95,12 +95,6 @@ class TeamResource
     public ?int $minSessionsOverride = null;
 
     #[Groups(['read'])]
-    public ?int $matchDay = null;
-
-    #[Groups(['read'])]
-    public ?string $forcedVenueId = null;
-
-    #[Groups(['read'])]
     public bool $isActive = false;
 
     /** Équipe déclarée « en entente (CTC) » — repère interne, aucun effet moteur. */
@@ -128,8 +122,6 @@ class TeamResource
         $dto->sessionsPerWeek = $socleLine->getSessionsPerWeek();
         $dto->maxSessionsPerDay = $socleLine->getMaxSessionsPerDay();
         $dto->minSessionsOverride = $entity->getMinSessionsOverride();
-        $dto->matchDay = $entity->getMatchDay();
-        $dto->forcedVenueId = $entity->getForcedVenueId();
         $dto->isActive = $entity->getIsActive();
         $dto->isCtc = $entity->getIsCtc();
         $dto->ctcPartner = $entity->getCtcPartner();

@@ -99,7 +99,7 @@
             "name": "U15 M",
             "sessionsPerWeek": 3,
             "matchDay": null,
-            "forcedVenueId": "b0200000-0000-4000-8000-000000000027"
+            "forcedVenueId": null
         }
     ],
     "coaches": [
