@@ -208,6 +208,26 @@ final class PendingChangesApplyContext extends BaseContext
         }
     }
 
+    /**
+     * Bulle, PR 2 (ligne 11 du plan) : le coach principal remplacé et validé marque « à revoir » (`structureChanged`) la
+     * période à venir où l'équipe est cochée, pas le planning de saison qu'on vient de valider.
+     */
+    #[Then('le planning de période à venir, où jouent les U13M1, affiche « La structure du club a changé : ce planning est à revoir. », pas le planning de saison')]
+    public function lePlanningDePeriodeAVenirEstARevoir(): void
+    {
+        $futurePlanId = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE calendar_entry_id=\'%s\'', $this->futureEntryId), admin: true);
+        $plays = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\' AND participates', $futurePlanId, $this->smallClubTeamIds['U13M1']), admin: true);
+        if ('1' !== $plays) {
+            throw new RuntimeException('témoin : les U13M1 devraient être cochés dans le planning de période à venir');
+        }
+        foreach ([$futurePlanId => true, $this->planId => false] as $planId => $expected) {
+            $plan = $this->apiGet(\sprintf('schedule_plans/%s', $planId), $this->smallClubToken);
+            if ($expected !== ($plan['json']['structureChanged'] ?? null)) {
+                throw new RuntimeException(\sprintf('le %s devrait %s « à revoir » (HTTP %d, structureChanged = %s)', $expected ? 'planning de période à venir' : 'planning de saison', $expected ? 'être' : 'ne pas être', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+            }
+        }
+    }
+
     #[Then('rien n\'attend plus la validation')]
     public function rienNAttendPlusLaValidation(): void
     {

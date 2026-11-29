@@ -5,7 +5,30 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
   liens ; la fenêtre de suppression l'annonce avant qu'il confirme. Le reste
   du club demeure tel quel ; le temps de trajet entre deux lieux du club ne dépend pas du gymnase
   d'une saison. Et la remise à zéro de la saison efface toute la structure, mais garde
-  le club, son gestionnaire et la saison elle-même.
+  le club, son gestionnaire et la saison elle-même. Supprimer ne supprime aucun planning : avant,
+  la fenêtre liste chaque planning touché, terminés compris ; après, le planning de saison et les
+  plannings en cours ou à venir disent « La structure du club a changé : ce planning est à revoir. »,
+  jusqu'à « J'ai vu » ou une régénération réussie.
+
+  Plan du scénario: Supprimer un objet de la structure annonce chaque planning touché, puis les plannings en cours sont à revoir
+    Une période terminée est listée, jamais marquée. « J'ai vu » éteint le message ; une régénération réussie aussi.
+    Étant donné un petit club dont le planning de saison est en vigueur, avec des vacances de Noël terminées et des vacances de février en cours, chacune avec sa version
+    Et <objet>
+    Alors sa suppression annonce le planning de saison, les vacances de février et les vacances de Noël terminées, chacun avec ses séances
+    Quand je le supprime
+    Alors le planning de saison et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »
+    Et les vacances de Noël ne l'affichent pas
+    Quand je dis « J'ai vu » sur le planning de saison
+    Alors le planning de saison ne l'affiche plus
+    Quand je régénère les vacances de février
+    Alors les vacances de février ne l'affichent plus
+
+    Exemples:
+      | objet                                                                                |
+      | le « Gymnase Nord », sans match                                                      |
+      | l'équipe « U13F1 »                                                                   |
+      | le coach « Camille », qui tient des séances                                          |
+      | un coach sans séance, dont l'indisponibilité est cochée dans les vacances de février |
 
   Scénario: Supprimer une équipe, un coach, puis un gymnase ; puis remettre la saison à zéro
     Étant donné un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré

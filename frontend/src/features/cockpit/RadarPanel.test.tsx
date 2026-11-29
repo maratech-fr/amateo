@@ -87,9 +87,12 @@ let entryImpactData: Record<string, unknown> | undefined;
 // P4-503 — « J'ai vu » sur une alerte de plan de période. `mutate` et `mutateAsync` pointent sur le
 // MÊME espion : le test garde la variable `{planId, kind}`, pas le choix du verbe.
 const markPlanAlertSeen = vi.fn();
+// Bulle, PR 2 — « J'ai vu » sur « La structure du club a changé » (hook `useMarkStructureSeen`, même patron).
+const markStructureSeen = vi.fn();
 
 vi.mock("./queries", () => ({
   useMarkPlanAlertSeen: () => ({ mutate: markPlanAlertSeen, mutateAsync: markPlanAlertSeen, isPending: false }),
+  useMarkStructureSeen: () => ({ mutate: markStructureSeen, mutateAsync: markStructureSeen, isPending: false }),
   useCreateHolidayPeriod: () => ({ mutate: createHolidayMutate, mutateAsync: createHolidayMutateAsync, isPending: false }),
   useCreateWeekChildren: () => ({ mutate: createWeekChildrenMutate, isPending: false }),
   useCreatePeriodPlan: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
@@ -1476,5 +1479,30 @@ describe("RadarPanel — alerte d'un planning de période commencé (P4-503)", (
     expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.seenFor("Noël — planning") })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.seenFor("Hiver — planning") })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.resume })).not.toBeInTheDocument();
+  });
+
+  /**
+   * Bulle, PR 2 (ligne 14 du plan) — un planning marqué par le serveur (`structureChanged`, calculé : faux pour une
+   * période terminée) a sa carte à l'accueil, planning de saison validé compris, avec « J'ai vu » pour le gestionnaire ;
+   * « J'ai vu » envoie la vue de CE plan. Jumeau serveur : `backend/tests/Integration/Api/SchedulePlanAlertSeenTest.php`.
+   */
+  it("un planning marqué « à revoir » a sa carte à l'accueil, saison comprise, et « J'ai vu » le marque vu", async () => {
+    const user = userEvent.setup();
+    markStructureSeen.mockReset();
+    plansData = [
+      { id: "pl-season", type: "SEASON", name: "Planning de la saison", startDate: "2998-08-01", calendarEntryId: null, chosenScheduleId: "s-season", structureChanged: true },
+      periodPlan("h1", { name: "Hiver — planning", chosenScheduleId: "s-w1", structureChanged: true }),
+    ];
+    schedulesData = [{ schedulePlanId: "pl-h1" }, { schedulePlanId: "pl-season" }];
+    renderRadar({ entries: [startedHoliday("h1", "Vacances d'hiver")] });
+
+    expect(screen.getByRole("button", { name: COCKPIT_TEXTS.seenFor("Planning de la saison") })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: COCKPIT_TEXTS.seenFor("Hiver — planning") })).toBeInTheDocument();
+    expect(screen.getAllByText(COCKPIT_TEXTS.structureChangedNotice)).toHaveLength(2);
+    expect(screen.queryByText(COCKPIT_TEXTS.allClear)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: COCKPIT_TEXTS.seenFor("Planning de la saison") }));
+    expect(markStructureSeen).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(markStructureSeen.mock.calls[0][0])).toContain("pl-season");
   });
 });

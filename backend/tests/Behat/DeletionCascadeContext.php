@@ -18,6 +18,14 @@ use RuntimeException;
  * suppression d'un gymnase ; il part avec le lieu, à la remise à zéro. Supprimer une période emporte tout ce que
  * son planning porte (lot 4, PR 2), et la grille du planning de saison reste.
  *
+ * Chantier « bulle », PR 2 (ADR-0008 décisions 3 et 4) : supprimer un objet de la structure (gymnase, équipe, coach) ne
+ * supprime aucun planning ; la fenêtre liste chaque planning touché, période terminée comprise, avec ses séances ; après,
+ * le planning de saison et la période en cours sont « à revoir » (`structureChanged`), la période terminée ne l'est pas ;
+ * « J'ai vu » et une régénération réussie l'éteignent. Décor : `SmallClubFixtureTrait` complet, socle généré et validé,
+ * deux vacances transcrites du socle (une version chacune, sans solve) puis datées par pointage (l'API refuse une
+ * fenêtre passée), une génération des vacances de février. Les cas nombreux (comptes par planning, autres lignes,
+ * participation décochée) : `Integration/Service/DeletionImpactParityTest::testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked`.
+ *
  * Décor DÉDIÉ et léger ({@see SmallClubFixtureTrait::registerSmallClub}, puis 3 équipes, 2 gymnases
  * de 6 créneaux, 2 coachs par l'API), une génération du socle (non validé). Les vérités sont des
  * POINTAGES SQL (admin) table par table. Plus bas : `Integration/Api/CascadeDeleteApiTest`
@@ -55,6 +63,12 @@ final class DeletionCascadeContext extends BaseContext
 
     /** La compétition d'office « Amicaux » de la saison, relue après le premier amical. */
     private string $amicauxId = '';
+
+    /** @var array<string, string> planning du scénario « à revoir » (saison, février, Noël) → id de son plan */
+    private array $structurePlans = [];
+
+    /** L'objet de structure que le scénario « à revoir » supprime : `teams|<id>`, `venues|<id>` ou `coaches|<id>`. */
+    private string $doomed = '';
 
     #[Given('un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré')]
     public function unPetitClubDeTroisEquipes(): void
@@ -558,10 +572,181 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
+    #[Given('un petit club dont le planning de saison est en vigueur, avec des vacances de Noël terminées et des vacances de février en cours, chacune avec sa version')]
+    public function unPetitClubAvecNoelTermineEtFevrierEnCours(): void
+    {
+        $this->buildSmallClub();
+        $this->generateAndValidateSmallClubSocle();
+        $this->seasonId = $this->dbalScalar(\sprintf('SELECT season_id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
+        $this->structurePlans['saison'] = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
+        $today = date('Y-m-d');
+        foreach ([
+            'Noël' => ['Vacances de Noël (à revoir)', 63, '-20 days', '-14 days'],
+            'février' => ['Vacances de février (à revoir)', 77, '-1 day', '+4 days'],
+        ] as $key => [$title, $offset, $startShift, $endShift]) {
+            $start = $this->smallClubFutureMonday($offset, 5);
+            $entry = $this->apiPost('calendar_entries', [
+                'kind' => 'period', 'periodType' => 'holiday', 'title' => $title,
+                'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+            ], $this->smallClubToken);
+            $planId = $this->openSmallClubPeriodPlan($this->createdId($entry, $title));
+            $this->transcribeSmallClubSocleToPlan($planId);
+            // Pointage : l'API refuse une fenêtre passée ; les vacances, nées à venir, sont datées autour d'aujourd'hui.
+            $startsOn = date('Y-m-d', (int) strtotime($today . ' ' . $startShift));
+            $endsOn = date('Y-m-d', (int) strtotime($today . ' ' . $endShift));
+            $this->dbalExec(\sprintf('UPDATE calendar_entry SET start_date=\'%s\', end_date=\'%s\' WHERE id=(SELECT calendar_entry_id FROM schedule_plan WHERE id=\'%s\')', $startsOn, $endsOn, $planId), admin: true);
+            $this->dbalExec(\sprintf('UPDATE schedule_plan SET start_date=\'%s 00:00:00+00\', end_date=\'%s 00:00:00+00\' WHERE id=\'%s\'', $startsOn, $endsOn, $planId), admin: true);
+            $this->structurePlans[$key] = $planId;
+        }
+        foreach ($this->structurePlans as $key => $planId) {
+            if (true === ($this->apiGet(\sprintf('schedule_plans/%s', $planId), $this->smallClubToken)['json']['structureChanged'] ?? null)) {
+                throw new RuntimeException(\sprintf('témoin : le planning « %s » ne devrait pas être « à revoir » avant toute suppression', $key));
+            }
+        }
+    }
+
+    #[Given('/^(?P<objet>le « Gymnase Nord », sans match|l\'équipe « U13F1 »|le coach « Camille », qui tient des séances|un coach sans séance, dont l\'indisponibilité est cochée dans les vacances de février)$/u')]
+    public function lObjetDeStructure(string $objet): void
+    {
+        $this->doomed = match ($objet) {
+            'le « Gymnase Nord », sans match' => 'venues|' . $this->smallClubVenueIds['Gymnase Nord'],
+            'l\'équipe « U13F1 »' => 'teams|' . $this->smallClubTeamIds['U13F1'],
+            'le coach « Camille », qui tient des séances' => 'coaches|' . $this->smallClubCoachIds['Camille'],
+            default => 'coaches|' . $this->coachWithoutSessionsCheckedInFebruary(),
+        };
+        [$route, $id] = explode('|', $this->doomed);
+        $column = ['venues' => 'venue_id', 'teams' => 'team_id', 'coaches' => 'coach_id'][$route];
+        $inForce = $this->sessionsIn($this->structurePlans['saison'], $column, $id);
+        if (str_starts_with($objet, 'un coach sans séance') ? 0 !== $inForce : 0 === $inForce) {
+            throw new RuntimeException(\sprintf('décor : « %s » a %d séance(s) dans le planning de saison en vigueur', $objet, $inForce));
+        }
+    }
+
+    /**
+     * Chaque planning touché est annoncé, Noël avec « terminé », et ses séances sont celles de l'objet dans sa version en
+     * vigueur, à défaut chargée (les vacances transcrites n'ont qu'une version chargée).
+     */
+    #[Then('sa suppression annonce le planning de saison, les vacances de février et les vacances de Noël terminées, chacun avec ses séances')]
+    public function saSuppressionAnnonceLesPlannings(): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $impact = $this->apiGet(\sprintf('%s/%s/deletion-impact', $route, $id), $this->smallClubToken);
+        if (200 !== $impact['status']) {
+            throw new RuntimeException(\sprintf('l\'annonce de la suppression a répondu %d', $impact['status']));
+        }
+        $column = ['venues' => 'venue_id', 'teams' => 'team_id', 'coaches' => 'coach_id'][$route];
+        $announced = [];
+        foreach (\is_array($impact['json']['plans'] ?? null) ? $impact['json']['plans'] : [] as $plan) {
+            $announced[(string) ($plan['planId'] ?? '')] = $plan;
+        }
+        foreach ($this->structurePlans as $key => $planId) {
+            $plan = $announced[$planId] ?? null;
+            if (!\is_array($plan)) {
+                throw new RuntimeException(\sprintf('la fenêtre de suppression devrait lister le planning « %s » ; plans servis : %s', $key, json_encode($impact['json']['plans'] ?? null, \JSON_UNESCAPED_UNICODE)));
+            }
+            $sessions = $this->sessionsIn($planId, $column, $id);
+            if ($sessions !== ($plan['sessions'] ?? null) || ('Noël' === $key) !== ($plan['finished'] ?? null)) {
+                throw new RuntimeException(\sprintf('« %s » devrait s\'annoncer avec %d séance(s) et terminé=%s ; servi : %s', $key, $sessions, 'Noël' === $key ? 'oui' : 'non', json_encode($plan, \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+        if (\count($announced) !== \count($this->structurePlans)) {
+            throw new RuntimeException(\sprintf('la fenêtre ne liste que les plannings touchés ; servis : %s', json_encode($impact['json']['plans'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[When('je le supprime')]
+    public function jeLeSupprime(): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $this->assertDeleted($this->apiDelete(\sprintf('%s/%s', $route, $id), $this->smallClubToken), $this->doomed);
+    }
+
+    #[Then('le planning de saison et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »')]
+    public function laSaisonEtFevrierSontARevoir(): void
+    {
+        foreach (['saison', 'février'] as $key) {
+            $this->assertStructureChanged($key, true);
+        }
+    }
+
+    #[Then('les vacances de Noël ne l\'affichent pas')]
+    public function noelNeLAffichePas(): void
+    {
+        $this->assertStructureChanged('Noël', false);
+    }
+
+    #[When('je dis « J\'ai vu » sur le planning de saison')]
+    public function jeDisJaiVuSurLaSaison(): void
+    {
+        $seen = $this->apiPost(\sprintf('schedule_plans/%s/alert-seen', $this->structurePlans['saison']), ['kind' => 'structure_changed'], $this->smallClubToken);
+        if (200 !== $seen['status']) {
+            throw new RuntimeException(\sprintf('« J\'ai vu » sur le planning de saison a répondu %d (200 attendu) : %s', $seen['status'], json_encode($seen['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('le planning de saison ne l\'affiche plus')]
+    public function laSaisonNeLAffichePlus(): void
+    {
+        $this->assertStructureChanged('saison', false);
+        $this->assertStructureChanged('février', true);
+    }
+
+    #[When('je régénère les vacances de février')]
+    public function jeRegenereFevrier(): void
+    {
+        $version = $this->generateSmallClubPeriodVersion($this->structurePlans['février']);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la régénération des vacances de février n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+    }
+
+    #[Then('les vacances de février ne l\'affichent plus')]
+    public function fevrierNeLAffichePlus(): void
+    {
+        $this->assertStructureChanged('février', false);
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Un coach sans équipe (donc sans séance) et son indisponibilité, cochée pour les vacances de février par le geste de
+     * l'étape Règles de la période ; rend l'id du coach.
+     */
+    private function coachWithoutSessionsCheckedInFebruary(): string
+    {
+        $coachId = $this->createdId($this->apiPost('coaches', ['firstName' => 'Lou'], $this->smallClubToken), 'coach Lou');
+        $ruleId = $this->createdId($this->apiPost('constraints', [
+            'name' => 'Lou · indisponible le vendredi', 'scope' => 'COACH', 'scopeTargetId' => $coachId,
+            'family' => 'COACH_AVAILABILITY', 'ruleType' => 'HARD', 'config' => ['unavailableDays' => [5]], 'isActive' => true,
+        ], $this->smallClubToken), 'indisponibilité de Lou');
+        $this->createdId($this->apiPost('constraint_period_overrides', [
+            'schedulePlanId' => $this->structurePlans['février'], 'constraintId' => $ruleId, 'isActive' => true,
+        ], $this->smallClubToken), 'coche de l\'indisponibilité de Lou dans février');
+
+        return $coachId;
+    }
+
+    /** Les séances de l'objet dans la version en vigueur du plan, à défaut sa version chargée. */
+    private function sessionsIn(string $planId, string $column, string $id): int
+    {
+        return (int) $this->dbalScalar(\sprintf(
+            'SELECT COUNT(*) AS behatval FROM schedule_slot_template s JOIN schedule_plan p ON s.schedule_id = COALESCE(p.chosen_schedule_id, p.lock_source_schedule_id) WHERE p.id=\'%s\' AND s.%s=\'%s\'',
+            $planId,
+            $column,
+            $id,
+        ), admin: true);
+    }
+
+    private function assertStructureChanged(string $key, bool $expected): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->structurePlans[$key]), $this->smallClubToken);
+        if ($expected !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('le planning « %s » devrait %s « La structure du club a changé : ce planning est à revoir. » (HTTP %d, structureChanged = %s)', $key, $expected ? 'afficher' : 'ne pas afficher', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
     }
 
     /** @param array{status: int, json: array<mixed>} $response */
