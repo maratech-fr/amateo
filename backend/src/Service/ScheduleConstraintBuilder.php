@@ -31,6 +31,7 @@ use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
+use App\Plans\SeasonSlotPhoto;
 use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Repository\PlaceTravelTimeRepository;
@@ -101,15 +102,15 @@ final class ScheduleConstraintBuilder
     private array $currentFreeSlotCountByCase = [];
 
     /**
-     * PR 6 (lot 8) — ids des équipes qui portent une contrainte « Garder ses créneaux de saison »
-     * ACTIVE pour le plan de période en cours de construction. Positionné par
-     * `buildForPlan` (période) depuis la sélection déjà résolue (zéro requête de plus), lu par le
-     * handler JUSTE APRÈS `buildForPlan` pour greffer les placements de socle en keep. Vide
-     * hors build d'overlay (réinitialisé par les autres chemins) : chemin byte-identique.
+     * PR 6 (lot 8), bulle PR 3b — les entrées des PHOTOS des contraintes « Garder ses créneaux de saison » ACTIVES du
+     * plan de période en cours de construction ({@see SeasonSlotPhoto}), sans celles dont le gymnase n'existe plus dans
+     * la saison. Positionné par `buildForPlan` (période) depuis la sélection déjà résolue, lu par le handler JUSTE APRÈS
+     * `buildForPlan` pour greffer les keep. Vide hors build d'overlay (réinitialisé par les autres chemins) : chemin
+     * byte-identique.
      *
-     * @var list<string>
+     * @var list<array{slotId: string, teamId: string, dayOfWeek: int, startTime: string, venueId: string}>
      */
-    private array $currentSeasonSlotKeepTeamIds = [];
+    private array $currentSeasonSlotPhotos = [];
 
     /**
      * BCK-04 (assumed by design): the three enrichment deps are nullable ON
@@ -415,7 +416,7 @@ final class ScheduleConstraintBuilder
         // In-memory (DB-free) builder: no preloaded availabilities. Reset for symmetry with the
         // DB entry points so a reused instance can never leak a stale map into serializeVenue.
         $this->currentAvailabilitiesByVenue = [];
-        $this->currentSeasonSlotKeepTeamIds = [];
+        $this->currentSeasonSlotPhotos = [];
 
         return $this->buildPayload(
             clubId: $this->firstString($venues, 'getClubId')
@@ -702,51 +703,42 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * Les ids des équipes qui portent une contrainte « Garder ses créneaux de saison » ACTIVE pour
-     * le DERNIER plan de période construit (`buildForPlan`). Le handler les
-     * lit juste après le build pour greffer les keep. Vide hors build d'overlay.
+     * Les entrées des photos des contraintes « Garder ses créneaux de saison » ACTIVES du DERNIER plan de période
+     * construit (`buildForPlan`), sans celles dont le gymnase n'existe plus dans la saison. Le handler les lit juste
+     * après le build pour greffer les keep. Vide hors build d'overlay.
      *
-     * @return list<string>
+     * @return list<array{slotId: string, teamId: string, dayOfWeek: int, startTime: string, venueId: string}>
      */
-    public function lastSeasonSlotKeepTeamIds(): array
+    public function lastSeasonSlotPhotos(): array
     {
-        return $this->currentSeasonSlotKeepTeamIds;
+        return $this->currentSeasonSlotPhotos;
     }
 
     /**
-     * PR 6 (lot 8) — « Garder ses créneaux de saison » : greffe `socleReferenceAssignments` en
-     * régime KEEP (gymnase INCLUS, `keep: true`) pour les équipes de `$keepTeamIds`, sur un payload
-     * de plan de période DÉJÀ construit, en génération PLEINE. Le solveur garde alors le
-     * jour+heure+gymnase de socle de ces équipes (préférence très forte) ; changer de gymnase reste
-     * possible (barème partiel), perdre le créneau aussi quand placer une séance l'exige (Q3bis).
+     * PR 6 (lot 8), bulle PR 3b — « Garder ses créneaux de saison » : greffe `socleReferenceAssignments` en régime KEEP
+     * (gymnase INCLUS, `keep: true`) à partir des PHOTOS rangées dans les règles de la période ({@see SeasonSlotPhoto}),
+     * sur un payload de plan de période DÉJÀ construit, en génération PLEINE. Le solveur garde alors le jour+heure+gymnase
+     * de la photo (préférence très forte) ; changer de gymnase reste possible (barème partiel), perdre le créneau aussi
+     * quand placer une séance l'exige (Q3bis). Le planning de saison n'est pas relu : la photo est ce que la saison était
+     * le jour de la demande.
      *
-     * DIFFÉRENCES avec `withSocleReferenceAssignments` (régime COMBLEMENT, à ne pas confondre — les
-     * deux sont EXCLUSIFS, jamais émis ensemble : le comblement est un fill, le keep une génération
-     * pleine) : chaque entrée porte `venueId` + `keep: true`, et seules les équipes « garder ses
-     * créneaux » (∩ roster) sont référencées (le comblement référence tout le placé de la source).
+     * DIFFÉRENCES avec `withSocleReferenceAssignments` (régime COMBLEMENT, à ne pas confondre — les deux sont EXCLUSIFS,
+     * jamais émis ensemble : le comblement est un fill, le keep une génération pleine) : chaque entrée porte `venueId` +
+     * `keep: true`, et seules les équipes « garder ses créneaux » sont référencées.
      *
-     * Comme le comblement, ce bloc n'entre PAS dans le snapshot/hash : le handler l'injecte APRÈS
-     * le hash (préférence de CONVERGENCE, pas de structure — sinon `snapshotHash` divergerait de
-     * l'empreinte de structure). FILTRÉ au ROSTER (une équipe hors sélection serait un id fantôme) ;
-     * DÉDUPLIQUÉ par `(teamId, dayOfWeek, startTime)` — le socle peut porter le même horaire sur
-     * deux gymnases, on garde le PREMIER (un créneau de saison = un keep). Liste vide (aucune équipe
-     * « garder ses créneaux », ou tout hors roster) ⇒ clé absente : chemin byte-identique.
+     * Comme le comblement, ce bloc n'entre PAS dans le snapshot/hash : le handler l'injecte APRÈS le hash. FILTRÉ au
+     * ROSTER (une équipe hors sélection serait un id fantôme) ; TRIÉ sur l'identifiant de séance de la photo ;
+     * DÉDUPLIQUÉ par `(teamId, dayOfWeek, HH:MM)`. Liste vide ⇒ clé absente : chemin byte-identique.
      *
-     * @param array<string, mixed>        $payload
-     * @param array<ScheduleSlotTemplate> $socleSlots  placements de la version pointée du socle
-     * @param list<string>                $keepTeamIds équipes portant la contrainte SEASON_SLOTS
+     * @param array<string, mixed>                                                                            $payload
+     * @param list<array{slotId: string, teamId: string, dayOfWeek: int, startTime: string, venueId: string}> $photoEntries
      *
      * @return array<string, mixed>
      */
-    public function withSeasonSlotKeepReferences(array $payload, array $socleSlots, array $keepTeamIds): array
+    public function withSeasonSlotKeepReferences(array $payload, array $photoEntries): array
     {
-        if ([] === $socleSlots || [] === $keepTeamIds) {
+        if ([] === $photoEntries) {
             return $payload;
-        }
-
-        $keep = [];
-        foreach ($keepTeamIds as $teamId) {
-            $keep[(string) $teamId] = true;
         }
 
         $rosterTeams = [];
@@ -756,25 +748,24 @@ final class ScheduleConstraintBuilder
             }
         }
 
+        usort($photoEntries, static fn (array $a, array $b): int => strcmp($a['slotId'], $b['slotId']) ?: strcmp($a['teamId'], $b['teamId']));
         $seen = [];
         $entries = [];
-        foreach ($socleSlots as $slot) {
-            $teamId = $slot->getTeamId();
-            if (!isset($keep[$teamId]) || !isset($rosterTeams[$teamId])) {
-                continue; // équipe sans « garder ses créneaux », ou hors sélection de période
+        foreach ($photoEntries as $entry) {
+            $teamId = $entry['teamId'];
+            if (!isset($rosterTeams[$teamId])) {
+                continue; // équipe hors sélection de période
             }
-            $dayOfWeek = $slot->getDayOfWeek();
-            $startTime = $slot->getStartTime()->format('H:i:s');
-            $key = $teamId . '|' . $dayOfWeek . '|' . substr($startTime, 0, 5);
+            $key = $teamId . '|' . $entry['dayOfWeek'] . '|' . substr($entry['startTime'], 0, 5);
             if (isset($seen[$key])) {
-                continue; // même horaire déjà référencé (socle sur 2 gymnases) : un seul keep
+                continue; // un créneau de saison = un keep
             }
             $seen[$key] = true;
             $entries[] = [
                 'teamId' => $teamId,
-                'dayOfWeek' => $dayOfWeek,
-                'startTime' => $startTime,
-                'venueId' => $slot->getVenueId(),
+                'dayOfWeek' => $entry['dayOfWeek'],
+                'startTime' => $entry['startTime'],
+                'venueId' => $entry['venueId'],
                 'keep' => true,
             ];
         }
@@ -901,7 +892,7 @@ final class ScheduleConstraintBuilder
         }
 
         $this->currentAvailabilitiesByVenue = $availabilitiesByVenue;
-        $this->currentSeasonSlotKeepTeamIds = [];
+        $this->currentSeasonSlotPhotos = [];
 
         $payload = $this->buildPayload(
             clubId: $clubId,
@@ -1013,22 +1004,28 @@ final class ScheduleConstraintBuilder
         $deactivatedTeamIds = $selection->deactivatedTeamIds;
         $disabledVenueIds = $selection->disabledVenueIds;
         $constraints = $this->sortedById($selection->kept);
+        $seasonVenues = $inForce->rows($seasonId, Venue::class);
 
-        // PR 6 (lot 8) — les équipes qui portent une contrainte « Garder ses créneaux de saison »
-        // ACTIVE pour ce plan, extraites de la sélection déjà calculée (pas de requête de plus). Le
-        // handler les lit après `buildForPlan` pour greffer les placements de socle en keep. La
-        // famille SEASON_SLOTS est filtrée du payload moteur (serializeUnifiedConstraints) : ici on
-        // n'en garde que la CIBLE (l'équipe), jamais la contrainte elle-même.
-        $keepTeamIds = [];
+        // PR 6 (lot 8), bulle PR 3b — les photos des contraintes « Garder ses créneaux de saison » ACTIVES de ce plan,
+        // extraites de la sélection déjà calculée. Le handler les lit après `buildForPlan` pour greffer les keep. La
+        // famille SEASON_SLOTS est filtrée du payload moteur (serializeUnifiedConstraints) : ici on n'en garde que la
+        // photo. Une entrée dont le gymnase n'existe plus dans la saison n'est pas émise ; une règle sans photo (base
+        // non convertie) lève ({@see SeasonSlotPhoto::entriesOf}).
+        $liveVenueIds = [];
+        foreach ($seasonVenues as $venue) {
+            $liveVenueIds[$venue->getId()] = true;
+        }
+        $photos = [];
         foreach ($constraints as $constraint) {
-            if (ConstraintFamily::SEASON_SLOTS === $constraint->getFamily() && $constraint->getIsActive()) {
-                $targetId = $constraint->getScopeTargetId();
-                if (null !== $targetId) {
-                    $keepTeamIds[$targetId] = true;
+            if (ConstraintFamily::SEASON_SLOTS === $constraint->getFamily() && $constraint->getIsActive() && null !== $constraint->getScopeTargetId()) {
+                foreach (SeasonSlotPhoto::entriesOf($constraint) as $entry) {
+                    if (isset($liveVenueIds[$entry['venueId']])) {
+                        $photos[] = $entry;
+                    }
                 }
             }
         }
-        $this->currentSeasonSlotKeepTeamIds = array_keys($keepTeamIds);
+        $this->currentSeasonSlotPhotos = $photos;
 
         // P2-5 5b / P2-38 / indispo informative — granularité JOUR des fermetures : les jours de
         // semaine EFFECTIVEMENT fermés par gymnase (incident × masque manuel), portés par la
@@ -1073,7 +1070,7 @@ final class ScheduleConstraintBuilder
             // inoffensif pour le solveur, mais toute contrainte le nommant deviendrait un
             // id fantôme (cf. post-filtre plus bas) — on le retire à la source.
             venues: array_values(array_filter(
-                $inForce->rows($seasonId, Venue::class),
+                $seasonVenues,
                 static fn (Venue $venue): bool => !isset($disabledVenueIds[$venue->getId()]),
             )),
             teams: $teams,
@@ -1108,10 +1105,11 @@ final class ScheduleConstraintBuilder
             // Period mutualisation blocks: this plan's own (schedulePlanId = planId, P2-51). Un
             // membre désactivé pour la période est filtré au roster dans serializeSharedBlocks.
             sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
-            // Passerelles : STRUCTURE de club+saison (patron Team/Coach) — mêmes lignes que le
-            // socle, jamais des copies ancrées au plan. Le roster de période filtre : une équipe
-            // désactivée pour la période sort du payload, son lien est abandonné (serializeTeamLinks).
-            teamLinks: $inForce->rows($seasonId, TeamLink::class),
+            // Passerelles (bulle, PR 3b) : les copies de CE plan, prises à sa naissance, émises sous l'identifiant
+            // d'origine et triées dessus ; une passerelle supprimée ensuite en saison y reste (ADR-0008 décision 6). Le
+            // roster de période filtre : une équipe désactivée pour la période sort du payload, son lien est abandonné
+            // (serializeTeamLinks).
+            teamLinks: $this->linksSortedByEngineId($em->getRepository(TeamLink::class)->ofPlan($schedulePlanId)),
             // P2-53 RMM-8 — matrice de trajet : STRUCTURE de club+saison, mêmes lignes que le
             // socle (jamais une copie ancrée au plan) — le trajet entre deux gymnases ne change
             // pas parce qu'on est en période. Sa présence active `travelTime` (opt-in).
@@ -1127,10 +1125,10 @@ final class ScheduleConstraintBuilder
         );
 
         $this->currentAvailabilitiesByVenue = [];
-        // ⚠ Ne PAS réinitialiser `currentSeasonSlotKeepTeamIds` ici : il est posé plus haut (depuis la
+        // ⚠ Ne PAS réinitialiser `currentSeasonSlotPhotos` ici : il est posé plus haut (depuis la
         // sélection) et le handler le LIT APRÈS le retour de `buildForPlan` pour greffer les keep.
         // Le champ ci-dessus est transient (consommé PENDANT buildPayload) ; celui-ci est un
-        // RÉSULTAT du build, exposé par `lastSeasonSlotKeepTeamIds()`.
+        // RÉSULTAT du build, exposé par `lastSeasonSlotPhotos()`.
 
         // P2-5 5b : les gymnases fermés sont retirés de l'availability day-précisément
         // (ci-dessus) — le forbid tous-jours `expandClosedVenues` est supprimé (l'engine
@@ -1363,7 +1361,7 @@ final class ScheduleConstraintBuilder
                 continue; // une équipe hors roster : le lien n'a pas de sens dans ce payload
             }
             $result[] = [
-                'id' => $link->getId(),
+                'id' => $link->engineId(),
                 'teamAId' => $link->getTeamAId(),
                 'teamBId' => $link->getTeamBId(),
                 'intensity' => $link->getTrainingIntensity()->engineValue(),
@@ -1434,8 +1432,9 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * Contraintes triées par id : sans ORDER BY, PostgreSQL rend l'ordre physique, qui change dès
-     * qu'une ligne est réécrite — la même donnée doit donner la même demande au moteur.
+     * Contraintes triées sur l'identifiant émis ({@see Constraint::engineId} : celui de l'origine d'une copie de période,
+     * le sien sinon) : sans ORDER BY, PostgreSQL rend l'ordre physique, qui change dès qu'une ligne est réécrite — la
+     * même donnée doit donner la même demande au moteur.
      *
      * @param array<Constraint> $constraints
      *
@@ -1443,9 +1442,23 @@ final class ScheduleConstraintBuilder
      */
     private function sortedById(array $constraints): array
     {
-        usort($constraints, static fn (Constraint $a, Constraint $b): int => strcmp($a->getId(), $b->getId()));
+        usort($constraints, static fn (Constraint $a, Constraint $b): int => strcmp($a->engineId(), $b->engineId()));
 
         return $constraints;
+    }
+
+    /**
+     * Passerelles triées sur l'identifiant émis ({@see TeamLink::engineId}).
+     *
+     * @param list<TeamLink> $links
+     *
+     * @return list<TeamLink>
+     */
+    private function linksSortedByEngineId(array $links): array
+    {
+        usort($links, static fn (TeamLink $a, TeamLink $b): int => strcmp($a->engineId(), $b->engineId()));
+
+        return $links;
     }
 
     /**
@@ -1795,7 +1808,7 @@ final class ScheduleConstraintBuilder
                 if ([] === $teamIds) {
                     $this->logger->warning('Tag targeting "{label}" resolves to no team — constraint {id} skipped.', [
                         'label' => TeamTagResolver::tagTargetLabel($config),
-                        'id' => $constraint->getId(),
+                        'id' => $constraint->engineId(),
                     ]);
 
                     continue;
@@ -1809,7 +1822,7 @@ final class ScheduleConstraintBuilder
                         unset($resolvedConfig[$tagKey]);
                     }
 
-                    $result[] = $this->serializeConstraintRow($constraint, $constraint->getId() . ':' . $teamId, $teamId, $resolvedConfig);
+                    $result[] = $this->serializeConstraintRow($constraint, $constraint->engineId() . ':' . $teamId, $teamId, $resolvedConfig);
                 }
 
                 // D1 (décision fondateur, lecture 1) — « impose Y au groupe X » FORCE le
@@ -1829,7 +1842,7 @@ final class ScheduleConstraintBuilder
             $expandableFamilies = [ConstraintFamily::TIME, ConstraintFamily::DAY, ConstraintFamily::FACILITY];
             if (ConstraintScope::CLUB === $scope && \in_array($constraint->getFamily(), $expandableFamilies, true)) {
                 foreach ($teams as $team) {
-                    $result[] = $this->serializeConstraintRow($constraint, $constraint->getId() . ':' . $team->getId(), $team->getId(), $config);
+                    $result[] = $this->serializeConstraintRow($constraint, $constraint->engineId() . ':' . $team->getId(), $team->getId(), $config);
                 }
 
                 continue;
@@ -1837,7 +1850,7 @@ final class ScheduleConstraintBuilder
 
             // Pass through as-is (TEAM, COACH, or CLUB variants handled above)
             $result[] = [
-                'id' => $constraint->getId(),
+                'id' => $constraint->engineId(),
                 'scope' => $scope->value,
                 'scopeTargetId' => $constraint->getScopeTargetId(),
                 'family' => $constraint->getFamily()->value,

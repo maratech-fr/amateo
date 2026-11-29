@@ -62,6 +62,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * socle est validé (copie prise sur l'état du décor), puis un champ froid de chaque famille du socle est modifié en
  * base sans valider ; la demande reste identique à l'octet à sa référence. Jumeau, cité : {@see EngineRequestReferenceTest}
  * (les mêmes décors, sans modification).
+ *
+ * Bulle, PR 3b (ligne 30 du plan, ADR-0008) : les règles, les passerelles et les créneaux gardés d'une période viennent
+ * de la période (ses copies, la photo de sa règle « garder ses créneaux »), plus du planning de saison : le changer puis
+ * le valider laisse la demande de la période identique à sa référence (12, 13, et 3 en régime « garder »).
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -210,6 +214,14 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
     public static function inForceReaders(): iterable
     {
         foreach (['periode-12-vacances-reglages', 'periode-13-fermeture-reglages', 'placement-5-club-entier', 'placement-6-fenetre', 'placement-21-equipe-creee-apres-validation'] as $reference) {
+            yield $reference => [$reference];
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function periodReferences(): iterable
+    {
+        foreach (['periode-12-vacances-reglages', 'periode-13-fermeture-reglages'] as $reference) {
             yield $reference => [$reference];
         }
     }
@@ -410,6 +422,79 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         };
 
         $this->assertReference($reference, $run());
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 30 du plan) : les règles et les passerelles d'une période viennent de la période. Après sa
+     * naissance, le planning de saison change une règle (réglage, activité) et supprime une passerelle, puis il est
+     * VALIDÉ : la demande de la période reste identique à l'octet à sa référence.
+     */
+    #[DataProvider('periodReferences')]
+    public function testTheRulesAndLinksOfAPeriodComeFromThePeriodEvenAfterTheSocleIsValidatedAgain(string $reference): void
+    {
+        self::bootKernel();
+        $this->pinEngineRequestClock();
+        $this->seedEngineRequestBase();
+        $this->seedSocleVersion(self::ER_SOCLE_V1, ScheduleStatus::COMPLETED, [
+            [1, self::ER_TEAM_U13, self::ER_VENUE_NORD, 1, '18:00', LockLevel::HARD],
+            [2, self::ER_TEAM_U15, self::ER_VENUE_NORD, 3, '18:00', LockLevel::NONE],
+            [3, self::ER_TEAM_SM1, self::ER_VENUE_NORD, 4, '18:00', LockLevel::NONE],
+        ]);
+        $this->chooseAndLoadSocle(self::ER_SOCLE_V1);
+        if ('periode-12-vacances-reglages' === $reference) {
+            $this->seedEngineRequestHolidaySettings();
+            $this->erVersion(self::ER_HOLIDAY_V1, self::ER_HOLIDAY_WEEK, ScheduleStatus::DRAFT, []);
+            $version = self::ER_HOLIDAY_V1;
+        } else {
+            $this->seedEngineRequestClosureSettings();
+            $this->erVersion(self::ER_CLOSURE_V1, self::ER_CLOSURE_SETTINGS, ScheduleStatus::DRAFT, []);
+            $version = self::ER_CLOSURE_V1;
+        }
+
+        $em = $this->erEm();
+        $em->flush();
+        $connection = $em->getConnection();
+        $socle = $this->erSeasonPlanId();
+        foreach ([
+            // La règle de jours des U15, appliquée par les deux périodes de référence.
+            'réglage d\'une règle du planning de saison' => ['UPDATE "constraint" SET config = \'{"preferredDays": [5]}\' WHERE id = ? AND schedule_plan_id = ?', [self::erId('c057', 2), $socle]],
+            'activité d\'une règle du planning de saison' => ['UPDATE "constraint" SET is_active = false WHERE id = ? AND schedule_plan_id = ?', [self::erId('c057', 4), $socle]],
+            'passerelle du planning de saison' => ['DELETE FROM team_link WHERE id = ? AND schedule_plan_id = ?', [self::erId('11c0', 1), $socle]],
+        ] as $what => [$sql, $parameters]) {
+            self::assertSame(1, $connection->executeStatement($sql, $parameters), \sprintf('témoin : %s modifié', $what));
+        }
+        $em->clear();
+        $this->validateSocleAsItStands();
+
+        $this->assertReference($reference, $this->runGeneration($version)['body']);
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 30 du plan) : en régime « garder », `socleReferenceAssignments` vient de la photo rangée dans la
+     * règle de la période, plus des séances du planning de saison. Après la prise, la séance des U13 change de jour dans
+     * la version en vigueur du planning de saison : la demande de la période reste identique à sa référence (3).
+     */
+    public function testTheKeptSeasonSlotsOfAPeriodComeFromItsPhotoNotFromTheSocle(): void
+    {
+        self::bootKernel();
+        $this->pinEngineRequestClock();
+        $this->seedEngineRequestBase();
+        $this->seedSocleVersion(self::ER_SOCLE_V1, ScheduleStatus::COMPLETED, [
+            [1, self::ER_TEAM_U13, self::ER_VENUE_NORD, 1, '18:00', LockLevel::HARD],
+            [2, self::ER_TEAM_U15, self::ER_VENUE_NORD, 3, '18:00', LockLevel::NONE],
+            [3, self::ER_TEAM_SM1, self::ER_VENUE_NORD, 4, '18:00', LockLevel::NONE],
+        ]);
+        $this->chooseAndLoadSocle(self::ER_SOCLE_V1);
+        $this->seedEngineRequestPeriod();
+        $this->seedPeriodVersion(self::ER_PERIOD_P1, ScheduleStatus::DRAFT, [
+            [11, self::ER_TEAM_U15, self::ER_VENUE_NORD, 1, '19:30', LockLevel::HARD],
+        ]);
+        $em = $this->erEm();
+        $em->flush();
+        self::assertSame(1, $em->getConnection()->executeStatement('UPDATE schedule_slot_template SET day_of_week = 4 WHERE id = ? AND schedule_id = ?', [self::erId('5107', 1), self::ER_SOCLE_V1]), 'témoin : la séance des U13 passe au jeudi dans le planning de saison en vigueur');
+        $em->clear();
+
+        $this->assertReference('periode-3-generation-sur-place-verrou-garder-creneaux', $this->runGeneration(self::ER_PERIOD_P1)['body']);
     }
 
     protected function tearDown(): void

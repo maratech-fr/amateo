@@ -19,7 +19,6 @@ use App\Entity\CoachWish;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
-use App\Entity\PlanConstraint;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\SchedulePlan;
@@ -29,6 +28,7 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
@@ -45,7 +45,9 @@ use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Enum\TeamLinkType;
 use App\Matches\CompetitionRegistry;
+use App\Plans\PlanBirth;
 use App\Plans\PlanComposition;
 use App\Service\EntityCascadeDeleter;
 use App\Service\FixtureVenueLossMarker;
@@ -477,6 +479,98 @@ final class DeletionImpactParityTest extends KernelTestCase
         self::assertSame($unfinished, $marked, 'la suppression marque « à revoir » les plannings annoncés non terminés, et eux seuls');
     }
 
+    /**
+     * Bulle, PR 3b (ligne 26) : supprimer une équipe annonce, planning par planning, sa règle et sa passerelle là où elles
+     * vivent — dans le planning de saison et dans la copie que chaque période en porte — et la suppression les emporte
+     * toutes, sans toucher la règle de tout le club ni ses copies.
+     */
+    public function testDeletingATeamCountsAndRemovesItsRulesAndLinksInEveryPlan(): void
+    {
+        [$club, $season] = $this->seed();
+        $venue = $this->venue($club, $season, 'Matéo');
+        $doomed = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $other = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $seasonPlan = SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $teamRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setName('Pas le vendredi')
+            ->setScope(ConstraintScope::TEAM)->setScopeTargetId($doomed->getId())->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]])->setIsActive(true);
+        $clubRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setName('Pas le dimanche')
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]])->setIsActive(true);
+        $ids = [$doomed->getId(), $other->getId()];
+        sort($ids);
+        $link = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setTeamAId($ids[0])->setTeamBId($ids[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
+        foreach ([$teamRule, $clubRule, $link] as $row) {
+            $this->em->persist($row);
+        }
+        $this->em->flush();
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $plans = ['season' => $seasonPlan];
+        foreach (['holiday' => [CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28'], 'closure' => [CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08']] as $key => [$type, $start, $end]) {
+            $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())->setKind(CalendarEntryKind::PERIOD)
+                ->setPeriodType($type)->setTitle($key)->setStartDate(new DateTimeImmutable($start))->setEndDate(new DateTimeImmutable($end));
+            $this->em->persist($entry);
+            $this->em->flush();
+            $plans[$key] = (string) $provisioner->provisionPeriodPlan($entry->getId());
+        }
+        $connection = $this->em->getConnection();
+        $carried = 'SELECT (SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = :t) || \' \' || (SELECT COUNT(*) FROM team_link WHERE team_a_id = :t OR team_b_id = :t) || \' \' || (SELECT COUNT(*) FROM "constraint" WHERE id = :c OR copied_from_id = :c)';
+        self::assertSame('3 3 3', $connection->fetchOne($carried, ['t' => $doomed->getId(), 'c' => $clubRule->getId()]), 'témoin : la règle d\'équipe, la passerelle et la règle de club, au planning de saison et copiées dans les deux périodes');
+
+        $impact = self::getContainer()->get(DeletionImpactCounter::class)->forTeam($doomed);
+
+        $keyOf = array_flip($plans);
+        $settings = [];
+        foreach ($impact->plans as $plan) {
+            $settings[$keyOf[$plan['planId']] ?? $plan['planId']] = $plan['settings'];
+        }
+        // Chaque planning : la ligne de participation, la règle d'équipe (ou sa copie), la passerelle (ou sa copie).
+        self::assertSame(['season' => 3, 'holiday' => 3, 'closure' => 3], $settings, 'la règle et la passerelle sont comptées dans chaque planning où elles vivent');
+
+        self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfTeam($doomed);
+        $this->em->flush();
+        $this->em->clear();
+
+        self::assertSame('0 0 3', $connection->fetchOne($carried, ['t' => $doomed->getId(), 'c' => $clubRule->getId()]), 'la règle d\'équipe et la passerelle partent de chaque plan ; la règle de club et ses copies restent');
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 26) : un coach sans séance dont l'indisponibilité est copiée dans février — février, en cours,
+     * est listé à la suppression avec cette ligne, et la suppression l'emporte et marque février « à revoir ».
+     */
+    public function testACoachWithoutSessionsWhoseUnavailabilityIsCopiedListsAndMarksThePeriod(): void
+    {
+        [$club, $season] = $this->seed();
+        $club->setIsDemo(true)->setSimulatedToday(new DateTimeImmutable('2026-02-18'));
+        $coach = $this->newCoach($club->getId(), $season->getId(), 'Alex', 'Martin');
+        $this->em->persist($coach);
+        $seasonPlan = SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $unavailability = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setName('Alex indisponible le vendredi')
+            ->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId())->setFamily(ConstraintFamily::COACH_AVAILABILITY)
+            ->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [5]])->setIsActive(true);
+        $this->em->persist($unavailability);
+        $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())->setKind(CalendarEntryKind::PERIOD)
+            ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances de février')->setStartDate(new DateTimeImmutable('2026-02-14'))->setEndDate(new DateTimeImmutable('2026-03-01'));
+        $this->em->persist($entry);
+        $this->em->flush();
+        $february = (string) self::getContainer()->get(SchedulePlanProvisioner::class)->provisionPeriodPlan($entry->getId());
+        $connection = $this->em->getConnection();
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$february, $unavailability->getId()]), 'témoin : février, né après l\'indisponibilité, en porte la copie');
+
+        $impact = self::getContainer()->get(DeletionImpactCounter::class)->forCoach($coach);
+
+        $announced = [];
+        foreach ($impact->plans as $plan) {
+            $announced[$plan['planId']] = [$plan['sessions'], $plan['settings'], $plan['finished']];
+        }
+        self::assertSame([$seasonPlan => [0, 1, false], $february => [0, 1, false]], $announced, 'le planning de saison et février sont listés, sans séance, avec l\'indisponibilité ou sa copie');
+
+        self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfCoach($coach);
+        $this->em->flush();
+        $this->em->clear();
+
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = ?', [$coach->getId()]), 'l\'indisponibilité et sa copie partent');
+        self::assertTrue((bool) $connection->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$february]), 'février, en cours, est marqué « à revoir »');
+    }
+
     public function testDeletingATeamKillsEveryBlockItBelongsToEntirely(): void
     {
         [$club, $season] = $this->seed();
@@ -792,7 +886,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     /**
      * Lot conception 1, PR 5 (décision F1) — une règle dont un réglage NOMME le gymnase (ici « impose
      * ce gymnase » à une équipe) part avec lui, annoncée « contrainte qui nomme ce gymnase », sa
-     * bascule de période avec elle ; une règle qui nomme un AUTRE gymnase reste. Sans cette étape,
+     * copie de période avec elle (bulle, PR 3b) ; une règle qui nomme un AUTRE gymnase reste. Sans cette étape,
      * la règle orpheline sortait l'équipe du planning. Le geste vu par le gestionnaire :
      * `supprimer-emporte-ce-qui-en-depend.feature`.
      */
@@ -817,9 +911,13 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-02-28'));
         $this->em->persist($periodPlan);
         $this->em->flush();
-        $composition = self::getContainer()->get(PlanComposition::class);
-        $composition->ensureLines($season->getId());
-        $override = $composition->constraintsOf($periodPlan->getId())[$named]->setApplies(false);
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
+        self::getContainer()->get(PlanBirth::class)->copy(SeasonPlanOf::id(self::getContainer(), $season->getId()), $periodPlan->getId());
+        $this->em->flush();
+        // Bulle, PR 3b : la reprise, née après la règle, en porte la copie, que le gestionnaire décoche.
+        $copy = $this->em->getRepository(Constraint::class)->findOneBy(['schedulePlanId' => $periodPlan->getId(), 'copiedFromId' => $named]);
+        self::assertInstanceOf(Constraint::class, $copy, 'témoin : la reprise porte la copie de la règle qui nomme le gymnase');
+        $copy->setIsActive(false);
         $this->em->flush();
 
         $impact = self::getContainer()->get(DeletionImpactCounter::class)->forVenue($venue);
@@ -835,7 +933,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $this->em->clear();
 
         self::assertNull($this->em->getRepository(Constraint::class)->find($named), 'la règle qui nomme le gymnase part avec lui');
-        self::assertNull($this->em->getRepository(PlanConstraint::class)->find($override->getId()), 'sa bascule de période part avec elle');
+        self::assertNull($this->em->getRepository(Constraint::class)->find($copy->getId()), 'sa copie de période part avec elle');
         self::assertNotNull($this->em->getRepository(Constraint::class)->find($elsewhere), 'une règle qui nomme un autre gymnase reste');
         self::assertNull($this->em->getRepository(Constraint::class)->find($aimed->getId()), 'la règle qui vise le gymnase part aussi');
     }

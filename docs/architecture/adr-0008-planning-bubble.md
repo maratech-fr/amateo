@@ -1,7 +1,7 @@
 # ADR-0008 — Chaque planning vit dans sa bulle ; la structure informe, elle ne supprime pas
 
-- **Status**: accepted — Date: 2026-11-28 — **réalisation en cours** : le code livré applique encore l'ancienne règle
-  (voir « État de la réalisation »). **Remplace** les décisions 6 et 10 de l'[ADR-0007](adr-0007-cold-socle-in-force.md),
+- **Status**: accepted — Date: 2026-11-28 — réalisation livrée sur `lot/conception` (voir « État de la réalisation »).
+  **Remplace** les décisions 6 et 10 de l'[ADR-0007](adr-0007-cold-socle-in-force.md),
   l'invariant 14 de l'[ADR-0002](adr-0002-pattern-plan.md) et le point « revalider une autre version de saison détruit
   les plans de période non commencés » de l'[ADR-0004](adr-0004-period-plan-birth-as-socle-copy.md).
 - Décision du fondateur, 2026-11-28. Cible produit : [`specs/evolution/conception-cible.md`](../../specs/evolution/conception-cible.md) §14.
@@ -33,15 +33,21 @@ gestionnaire avait déjà validé.
    saison (6 séances), vacances de février (2 séances), 4 matchs »). Après, chaque planning touché affiche « à revoir ». Les
    séances, créneaux et réservations de l'objet supprimé partent des plannings : une séance ne peut pas désigner un gymnase qui
    n'existe plus. Les matchs d'un gymnase supprimé sont dépointés : un match n'est pas un planning.
-5. **Restent en vigueur** : le socle froid et sa copie par version ; la porte `InForce` ; « Retravailler » ; « Valider ces
+5. **« Garder ses créneaux de saison » retient une photo** (décision 7 du plan du chantier), prise au moment où la règle est demandée : « si après la
+   saison change, je ne dois pas être impacté ». Elle vaut les séances de l'équipe dans la version en vigueur du planning
+   de saison le jour du transfert (ou de l'écriture), une par (jour, heure) avec son gymnase ; elle est figée ensuite, et
+   transférer de nouveau la doléance la reprend. La génération de la période émet cette photo, plus jamais les séances du
+   socle relues à la génération. Exemple : demandée le 10 décembre, l'équipe est le mardi à 18 h ; la saison passe au jeudi
+   en janvier ; février garde le mardi à 18 h.
+6. **Restent en vigueur** : le socle froid et sa copie par version ; la porte `InForce` ; « Retravailler » ; « Valider ces
    modifications » (valider sans régénérer, exception E6) ; la copie à la naissance d'une période ; la saison suivante qui
    reprend le socle en vigueur ; l'annonce de « ce qui change » ; `SocleGuard` (aucune génération de période sans socle en
    vigueur) ; la mention « Réponse donnée avant la modification du planning de saison » sur une doléance.
 
 ## État de la réalisation
 
-Livré (PR 1, 2 et 3a du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
-quatre PR : 1, 2, 3a, 3b) : valider un planning de saison ne supprime aucun plan de période, n'exige aucun jeton et ne répond
+Livré (PR 1, 2, 3a et 3b du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
+quatre PR) : valider un planning de saison ne supprime aucun plan de période, n'exige aucun jeton et ne répond
 plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte que `changes[].cold` et
 `changes[].structure`, sans liste de plannings supprimés ; « Valider ces modifications » garde le jeton de la liste vue ; une
 ligne posée hors naissance d'un plan (équipe, gymnase, règle créés ensuite) naît décochée ; changer la portée d'une règle ne
@@ -64,13 +70,26 @@ saison porte une règle ou une passerelle sans planning de saison. Les lecteurs 
 `ConstraintRepository::permanentOfPlan` / `TeamLinkRepository::ofPlan` ou par une instruction qui nomme le plan, gardés par
 `Architecture/PlanRulesDoorTest` ; `findByClubSeason` et `findPermanentByClubSeason` ne lisent que le planning de saison.
 Le filtre des lignes froides (`coldRows`) vaut aussi pour une famille de niveau plan (`PlanStates::capture`).
-`PlanBirth::copyAll` copie les règles permanentes et les passerelles d'un plan de période vers un plan sœur. Une période ne
-porte encore aucune règle propre : c'est la PR 3b.
+`PlanBirth::copyAll` copie les règles permanentes et les passerelles d'un plan de période vers un plan sœur.
 
-Pas encore livré, état intermédiaire jusqu'à la PR 3b : `PlanComposition::settleLines` retire encore les lignes d'une règle
-sortie de l'en vigueur (supprimée ou datée), puis ajoute les lignes manquantes (`ensureLines`) ; une règle modifiée dans le
-planning de saison reste lue en direct par une période (`PeriodConstraintSelector`). Tant que le chantier n'est pas livré, les
-docs de `specs/courantes/` décrivent le code tel qu'il est.
+Chaque période porte ses règles, ses passerelles et sa photo, livré (PR 3b) : `constraint` et `team_link` gagnent
+`copied_from_id` (migration `Version20261211120000`, réversible, unique par plan). `PlanBirth::copy` copie les règles
+permanentes et les passerelles en vigueur à la naissance d'un plan de période (`venueId` nul seulement), chaque copie
+portant la coche de sa source ; `PeriodConstraintSelector` et la demande de la période lisent ces copies, sous
+l'identifiant de leur source (`engineId()`). `PlanComposition::settleLines` n'existe plus, `ensureLines` reste ; une règle
+ajoutée, modifiée, supprimée ou datée dans le planning de saison ne touche aucune période née. La route
+`constraint_period_overrides` sert les copies du plan (GET) et leur coche (PUT), ne crée ni ne supprime rien.
+`PlanStates::restore` ne touche aucune copie d'une période. La table `plan_constraint` reste, vide après conversion
+(`App\Entity\PlanConstraint`, inerte) : sa suppression est une livraison ultérieure.
+
+Décision 5, livrée : la photo vit dans le réglage de la règle (`config` : `takenOn`, `seasonSlots`), écrite par le serveur
+seul (`App\Plans\SeasonSlotPhoto`) à la création de la règle (`CoachWishTransferService`, `ConstraintStateProcessor`) et
+reprise quand l'équipe visée change ; un réglage reçu de l'API est ignoré. La génération n'émet que cette photo, sans
+l'entrée dont le gymnase n'existe plus.
+
+Une base d'avant la PR 3b se convertit par `app:plans:convert-period-rules` (après les migrations et
+`app:plans:capture-version-states`) ; tant qu'elle n'a pas tourné, lire les règles d'un plan qui porte encore une ligne
+`plan_constraint`, ou émettre une règle « garder ses créneaux » sans photo, lève en nommant la commande.
 
 ## Conséquences
 

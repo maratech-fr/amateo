@@ -28,6 +28,7 @@ use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
 use App\Service\ConflictRadarLoader;
 use App\Service\SeasonResolver;
+use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -46,6 +47,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class ConflictRadarPeriodHoldingTest extends WebTestCase
 {
+    use ComposesPlanConstraintsTrait;
     use CreatesCompetitionsTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
@@ -88,7 +90,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
 
         $composition = self::getContainer()->get(PlanComposition::class);
         $composition->ensureLines($this->season->getId());
-        $composition->constraintsOf($this->periodPlanId)[$unavailability]->setApplies(false);
+        $this->setRuleCopy($this->periodPlanId, $unavailability, false);
         $this->em->flush();
 
         $radar = $this->radar();

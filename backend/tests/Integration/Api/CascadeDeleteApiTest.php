@@ -13,7 +13,6 @@ use App\Entity\CoachWish;
 use App\Entity\Competition;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
-use App\Entity\PlanConstraint;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
@@ -41,6 +40,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
@@ -66,6 +66,7 @@ use Symfony\Component\Uid\Uuid;
 final class CascadeDeleteApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ComposesPlanConstraintsTrait;
     use CreatesCompetitionsTrait;
     use CreatesPeopleAndPlacesTrait;
     use StagesFixturesTrait;
@@ -105,7 +106,7 @@ final class CascadeDeleteApiTest extends WebTestCase
         $periodPlanId = $this->periodPlanId();
         $composition = self::getContainer()->get(PlanComposition::class);
         $composition->ensureLines($this->season->getId());
-        $overrideId = $composition->constraintsOf($periodPlanId)[$constraintId]->setApplies(false)->getId();
+        $overrideId = $this->setRuleCopy($periodPlanId, $constraintId, false)->getId();
         $this->em->flush();
         // PAS de Fixture ici : depuis la garde du périmètre engagé, un SEUL match — même
         // UNPLACED — rend l'équipe indélébile (409). Ce test porte sur la cascade d'une
@@ -126,7 +127,7 @@ final class CascadeDeleteApiTest extends WebTestCase
         self::assertNull($this->em->getRepository(TeamCoach::class)->find($teamCoachId));
         self::assertNull($this->em->getRepository(CoachPlayerMembership::class)->find($coachPlayerId));
         self::assertNull($this->em->getRepository(Constraint::class)->find($constraintId));
-        self::assertNull($this->em->getRepository(PlanConstraint::class)->find($overrideId), 'period override of the deleted scoped constraint orphaned');
+        self::assertNull($this->em->getRepository(Constraint::class)->find($overrideId), 'period override of the deleted scoped constraint orphaned');
         self::assertNull($this->em->getRepository(Competition::class)->find($competitionId), 'competition orphaned');
         self::assertNull($this->em->getRepository(ScheduleDiagnostic::class)->find($diagnosticId), 'diagnostic dangling');
         // The coach itself is a peer, not a child — it survives the team delete.

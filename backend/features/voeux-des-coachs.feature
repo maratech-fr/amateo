@@ -46,3 +46,17 @@ Fonctionnalité: Les entraîneurs expriment leurs vœux par un lien public, sans
     Quand le gestionnaire tente d'ouvrir une campagne sans planning de vacances
     Alors la collecte est refusée tant qu'aucun planning n'existe
     Et une fois le planning des vacances créé, la campagne s'ouvre
+
+  Plan du scénario: « Garder ses créneaux de saison » garde les créneaux du jour de la demande
+    La règle retient les créneaux du planning de saison en vigueur le jour du transfert ; un changement du planning de
+    saison ensuite ne la touche pas. Transférer de nouveau la doléance prend les créneaux du nouveau jour.
+    Étant donné les U15 le mardi à 18:00 dans le planning de saison en vigueur, et des vacances de février
+    Et la doléance de leur coach, qui demande à garder ses créneaux, transférée au planning des vacances
+    Quand le planning de saison passe les U15 au jeudi à 18:00 et que je le valide
+    Et que <geste>
+    Alors la génération des vacances de février place les U15 le <jour> à 18:00
+
+    Exemples:
+      | geste                                              | jour  |
+      | je génère les vacances                             | mardi |
+      | je transfère de nouveau la doléance puis je génère | jeudi |

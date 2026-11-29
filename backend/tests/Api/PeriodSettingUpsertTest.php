@@ -18,7 +18,6 @@ use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
-use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ComposesPlanVenuesTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
@@ -41,13 +40,12 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Lot 4, PR 3b (ligne 28 du plan) : même règle pour le réglage d'un gymnase ; le republier sans changer son mode ne
  * rejoue pas l'effet de ce mode sur la grille de la période.
  *
- * Lot 4, PR 4 (ligne 34 du plan) : même règle pour la coche d'une règle de saison ; la publier égale au défaut de la
- * nature la retire de la liste des réglages.
+ * Chantier « bulle », PR 3b (ligne 29 du plan) : la coche d'une règle se publie sur la copie que la période porte
+ * (`PUT`) ; la publier deux fois répond pareil, et la liste sert une ligne par copie, au défaut compris.
  */
 #[Group('integration')]
 final class PeriodSettingUpsertTest extends WebTestCase
 {
-    use ComposesPlanConstraintsTrait;
     use ComposesPlanTeamsTrait;
     use ComposesPlanVenuesTrait;
     use CreatesPeopleAndPlacesTrait;
@@ -177,38 +175,40 @@ final class PeriodSettingUpsertTest extends WebTestCase
     }
 
     /**
-     * Lot 4, PR 4 (ligne 34 du plan) : la règle de club a sa ligne dans les vacances nées après elle (cochée, le
-     * défaut). Publier deux fois sa décoche la met à jour, même code de réponse, une seule ligne listée ; publier sa
-     * coche la remet au défaut de la nature, et elle quitte la liste des réglages. Une règle créée après la naissance
-     * des vacances y arrive décochée, donc listée : chantier « bulle », PR 1, voir `PlanCompositionTest`.
+     * Chantier « bulle », PR 3b (ligne 29 du plan) : les vacances nées après la règle de club en portent une copie,
+     * servie par la liste à sa coche (la nature la coche), même au défaut. La coche se publie par `PUT` sur la copie :
+     * publier deux fois la même décoche répond pareil, la liste sert toujours une seule ligne pour la copie, et la
+     * règle du planning de saison ne bouge pas.
      */
     public function testPublishingTheSameRuleSettingTwiceUpdatesIt(): void
     {
         $ruleId = $this->clubRule();
         $this->holidayBornNow();
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
-        self::assertResponseIsSuccessful();
-        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? null, 'avant toute publication, aucune règle listée : la ligne au défaut n\'est pas un réglage');
+        $mine = $this->listedRuleSettings($ruleId);
+        self::assertCount(1, $mine, 'la copie de la règle est servie, même au défaut de la nature');
+        self::assertTrue($mine[0]['isActive'] ?? null, 'une règle de tout le club est cochée dans des vacances');
+        $copyId = $mine[0]['id'] ?? null;
+        self::assertIsString($copyId);
+        self::assertNotSame($ruleId, $copyId, 'la ligne servie est la copie du plan, pas la règle de saison');
 
-        $first = $this->publishTo('constraint_period_overrides', ['schedulePlanId' => $this->holiday, 'constraintId' => $ruleId, 'isActive' => false]);
-        $second = $this->publishTo('constraint_period_overrides', ['schedulePlanId' => $this->holiday, 'constraintId' => $ruleId, 'isActive' => false]);
+        $first = $this->putRuleSetting($copyId, false);
+        $second = $this->putRuleSetting($copyId, false);
 
         self::assertSame($first, $second, 'la seconde publication répond comme la première, sans erreur');
-        self::assertFalse($this->ruleLineRow($this->holiday, $ruleId), 'la ligne porte la décoche publiée');
         $mine = $this->listedRuleSettings($ruleId);
-        self::assertCount(1, $mine, 'une seule ligne pour le couple (plan, règle)');
-        self::assertFalse($mine[0]['isActive'] ?? null);
+        self::assertCount(1, $mine, 'une seule ligne pour la copie');
+        self::assertSame([$copyId, false], [$mine[0]['id'] ?? null, $mine[0]['isActive'] ?? null]);
 
-        $this->publishTo('constraint_period_overrides', ['schedulePlanId' => $this->holiday, 'constraintId' => $ruleId, 'isActive' => true]);
-        self::assertTrue($this->ruleLineRow($this->holiday, $ruleId), 'la coche publiée remet la ligne au défaut des vacances pour une règle de club');
-        self::assertSame([], $this->listedRuleSettings($ruleId), 'au défaut, la règle quitte la liste des réglages');
-        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ? AND schedule_plan_id = ?', [$ruleId, $this->holiday]), 'toujours une seule ligne pour la règle dans les vacances');
+        $this->putRuleSetting($copyId, true);
+        $mine = $this->listedRuleSettings($ruleId);
+        self::assertSame([$copyId, true], [$mine[0]['id'] ?? null, $mine[0]['isActive'] ?? null], 'recochée, la copie reste servie');
+        self::assertTrue((bool) $this->em->getConnection()->fetchOne('SELECT is_active FROM "constraint" WHERE id = ?', [$ruleId]), 'la règle du planning de saison ne bouge pas');
     }
 
     /**
-     * Abus, jumeau des cas équipe et gymnase pour la coche d'une règle (lot 4, PR 4) : publiée sous la saison de la
-     * requête, elle ne touche jamais le plan d'une AUTRE saison du club (la saison passée, en lecture seule) : refusée, et
-     * la ligne de l'autre saison garde sa saison et sa coche.
+     * Abus, jumeau des cas équipe et gymnase pour la coche d'une règle (chantier « bulle », PR 3b) : publiée sous la
+     * saison de la requête, la coche d'une copie ne touche jamais le plan d'une AUTRE saison du club (la saison passée,
+     * en lecture seule) : refusée, et la copie de l'autre saison garde sa saison et sa coche.
      */
     public function testARuleSettingNeverReachesThePlanOfAnotherSeason(): void
     {
@@ -217,7 +217,6 @@ final class PeriodSettingUpsertTest extends WebTestCase
             ->setStatus(SeasonStatus::ARCHIVED)->setTransitionData([]);
         $this->em->persist($past);
         $this->em->flush();
-        SeasonPlanOf::id(self::getContainer(), $past->getId());
         $pastRule = (new Constraint)->setClubId($this->clubId)->setSeasonId($past->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $past->getId()))->setName('Pas le dimanche')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);
         $this->em->persist($pastRule);
@@ -226,20 +225,15 @@ final class PeriodSettingUpsertTest extends WebTestCase
             ->setStartDate(new DateTimeImmutable('2024-12-23'))->setEndDate(new DateTimeImmutable('2024-12-29'));
         $this->em->persist($entry);
         $pastHoliday = $this->planIdOf($entry);
-        $this->layRuleLines($past->getId());
-        $before = $this->em->getConnection()->fetchAssociative('SELECT * FROM plan_constraint WHERE schedule_plan_id = ? AND constraint_id = ?', [$pastHoliday, $pastRule->getId()]);
-        self::assertIsArray($before, 'témoin : la règle de la saison passée a sa ligne dans ses vacances');
+        $before = $this->em->getConnection()->fetchAssociative('SELECT * FROM "constraint" WHERE schedule_plan_id = ?', [$pastHoliday]);
+        self::assertIsArray($before, 'témoin : les vacances de la saison passée portent la copie de sa règle');
         self::assertSame($past->getId(), $before['season_id']);
 
-        // La requête porte la saison en cours (`X-Season-Id`), le corps vise le plan de la saison passée.
-        $this->client->request('POST', '/api/constraint_period_overrides', [], [], $this->headers(), json_encode([
-            'schedulePlanId' => $pastHoliday,
-            'constraintId' => $pastRule->getId(),
-            'isActive' => false,
-        ], \JSON_THROW_ON_ERROR));
+        // La requête porte la saison en cours (`X-Season-Id`), l'identifiant vise la copie de la saison passée.
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $before['id'], [], [], $this->headers(), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
 
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 409, 422], 'le plan d\'une autre saison est refusé : ' . $this->client->getResponse()->getContent());
-        self::assertSame($before, $this->em->getConnection()->fetchAssociative('SELECT * FROM plan_constraint WHERE schedule_plan_id = ? AND constraint_id = ?', [$pastHoliday, $pastRule->getId()]), 'la ligne de la saison passée n\'a pas bougé, sa saison comprise');
+        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 409, 422], 'la copie d\'une autre saison est refusée : ' . $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->em->getConnection()->fetchAssociative('SELECT * FROM "constraint" WHERE id = ?', [$before['id']]), 'la copie de la saison passée n\'a pas bougé, sa saison comprise');
     }
 
     public function testPublishingTheSameTeamSettingTwiceUpdatesIt(): void
@@ -340,6 +334,16 @@ final class PeriodSettingUpsertTest extends WebTestCase
         self::assertIsArray($members);
 
         return array_values(array_filter($members, static fn (mixed $m): bool => \is_array($m) && $ruleId === ($m['constraintId'] ?? null)));
+    }
+
+    /** @return int le code de réponse de la coche publiée sur la copie */
+    private function putRuleSetting(string $copyId, bool $isActive): int
+    {
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], $this->headers(), json_encode(['isActive' => $isActive], \JSON_THROW_ON_ERROR));
+        $code = $this->client->getResponse()->getStatusCode();
+        self::assertSame(200, $code, 'la coche publiée sur la copie réussit : ' . $this->client->getResponse()->getContent());
+
+        return $code;
     }
 
     /**

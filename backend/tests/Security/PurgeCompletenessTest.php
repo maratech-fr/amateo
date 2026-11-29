@@ -39,6 +39,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\SubscriptionOrigin;
 use App\Enum\TeamCoachRole;
+use App\Enum\TeamLinkType;
 use App\EventListener\CacheInvalidationListener;
 use App\Plans\PlanComposition;
 use App\Service\ClubSubscriptionWriter;
@@ -93,18 +94,15 @@ final class PurgeCompletenessTest extends KernelTestCase
      */
     private const string PURGED_BY_SEASON_ALONE = HolidayReminderLog::class;
 
-    /** Ce qu'un plan porte (lot 4, PR 2) : les six familles du socle devenu plan, les trois réglages de période. */
+    /**
+     * Ce qu'un plan porte (lot 4, PR 2) : les six familles du socle devenu plan, les trois réglages de période ; et,
+     * depuis le chantier « bulle » (PR 3a, 3b), les règles et les passerelles, dont un plan de période porte ses copies.
+     * Les lignes de règle (`PlanConstraint`) restent une famille du plan, inerte, jusqu'à la suppression de leur table.
+     */
     private const array PLAN_FAMILIES = [
         VenueTrainingSlot::class, VenueOccupancy::class, Reservation::class, SharedTrainingBlockTeam::class, SharedTrainingBlock::class,
-        ImplicitRuleSetting::class, PlanTeam::class, PlanVenue::class, PlanConstraint::class,
+        ImplicitRuleSetting::class, PlanTeam::class, PlanVenue::class, PlanConstraint::class, Constraint::class, TeamLink::class,
     ];
-
-    /**
-     * Les règles et les passerelles, rangées dans leur plan (chantier « bulle », PR 3a) : elles partent avec leur plan.
-     * Hors de {@see self::PLAN_FAMILIES} tant qu'un plan de période n'en porte aucune (leurs copies naissent en PR 3b) :
-     * le décor de suppression d'une période n'a pas de ligne à leur donner.
-     */
-    private const array RULES_OF_THEIR_PLAN = [Constraint::class, TeamLink::class];
 
     /** Les listes que les purgeurs tenaient à la main avant la déclaration des familles. */
     private const array RETIRED_LISTS = [
@@ -351,7 +349,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         $catalog = $this->catalog();
         $purged = $catalog->purgedWithPlan();
 
-        foreach ([...self::PLAN_FAMILIES, ...self::RULES_OF_THEIR_PLAN] as $class) {
+        foreach (self::PLAN_FAMILIES as $class) {
             self::assertSame(Level::PLAN, $catalog->of($class)->level, \sprintf('%s est une famille du plan', $class));
             self::assertContains($class, $purged, \sprintf('%s part avec son plan', $class));
         }
@@ -368,10 +366,17 @@ final class PurgeCompletenessTest extends KernelTestCase
     /**
      * Lot 4, PR 2 : supprimer une période emporte, par l'ORM et avant le plan lui-même, chaque ligne que son plan
      * porte ; la cascade en base n'est plus que le filet. Après, plus aucune ligne de la base ne nomme ce plan.
+     * Bulle, PR 3b (ligne 25) : ses copies de règle et de passerelle partent avec lui ; la règle et la passerelle du
+     * planning de saison, et la règle datée de la période, restent.
      */
     public function testDeletingAPeriodRemovesEveryRowOfItsPlanByTheOrmBeforeThePlan(): void
     {
-        [$entry, $planId] = $this->closureWithARowInEveryPlanFamily();
+        [$entry, $planId, $clubId] = $this->closureWithARowInEveryPlanFamily();
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $this->scopeGucToClub($clubId);
+        $seasonRows = 'SELECT (SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id <> :p AND (calendar_entry_id IS NOT NULL OR name = \'Pas le vendredi\')) || \' \' || (SELECT COUNT(*) FROM team_link WHERE schedule_plan_id <> :p)';
+        self::assertSame('2 1', $connection->fetchOne($seasonRows, ['p' => $planId]), 'témoin : la règle de saison, la règle datée de la période et la passerelle de saison');
+        self::assertSame(2, (int) $connection->fetchOne('SELECT (SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = :p AND copied_from_id IS NOT NULL) + (SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = :p AND copied_from_id IS NOT NULL)', ['p' => $planId]), 'témoin : la fermeture porte la copie de la règle et celle de la passerelle');
 
         $executed = $this->deletedTablesDuring(fn () => self::getContainer()->get(OverlayManager::class)->deletePeriodPlanForEntry($entry, force: true));
 
@@ -392,6 +397,8 @@ final class PurgeCompletenessTest extends KernelTestCase
             }
         }
         self::assertSame([], $left, "Ces lignes nomment encore le plan supprimé :\n  - " . implode("\n  - ", $left));
+        $this->scopeGucToClub($clubId);
+        self::assertSame('2 1', $connection->fetchOne($seasonRows, ['p' => $planId]), 'la règle et la passerelle du planning de saison, et la règle datée de la période, restent');
     }
 
     /**
@@ -464,6 +471,13 @@ final class PurgeCompletenessTest extends KernelTestCase
             $em->persist($row);
         }
         $em->flush();
+        // Bulle, PR 3b : une passerelle de saison, que la fermeture copie à sa naissance ; une règle datée de la fermeture,
+        // rangée dans le planning de saison, qu'elle ne copie pas.
+        $em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
+            ->setTeamAId(min($teamA->getId(), $teamB->getId()))->setTeamBId(max($teamA->getId(), $teamB->getId()))->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
+        $em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setName('Pas le lundi pendant les travaux')
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [1]])->setCalendarEntryId($entry->getId()));
+        $em->flush();
         // Une saison naît avec son plan de saison : le plan de période y lit les équipes du socle (lot 4, PR 3a).
         SeasonPlanOf::id(self::getContainer(), $seasonId);
         $planId = self::getContainer()->get(SchedulePlanProvisioner::class)->provisionPeriodPlan($entry->getId());
@@ -482,7 +496,10 @@ final class PurgeCompletenessTest extends KernelTestCase
             (new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($teamA->getId()),
             (new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($teamB->getId()),
             self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venue->getId()]->setDayOverrides(['1' => 'CLOSED']),
-            self::getContainer()->get(PlanComposition::class)->constraintsOf($planId)[$constraint->getId()]->setApplies(false),
+            // La copie de la règle, décochée dans la fermeture ; une ligne de règle de l'ancienne forme, inerte, que le plan
+            // emporte encore tant que sa table existe.
+            $this->copyIn($planId, $constraint->getId())->setIsActive(false),
+            (new PlanConstraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setConstraintId($constraint->getId())->setApplies(false),
         ];
         if (0 === $em->getRepository(ImplicitRuleSetting::class)->count(['schedulePlanId' => $planId])) {
             $rows[] = (new ImplicitRuleSetting)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)
@@ -497,6 +514,15 @@ final class PurgeCompletenessTest extends KernelTestCase
         self::assertInstanceOf(CalendarEntry::class, $reloaded);
 
         return [$reloaded, $planId, $clubId];
+    }
+
+    /** La copie, dans un plan, de la règle de saison nommée ; le test échoue si le plan n'en porte pas. */
+    private function copyIn(string $planId, string $sourceId): Constraint
+    {
+        $copy = self::getContainer()->get(EntityManagerInterface::class)->getRepository(Constraint::class)->findOneBy(['schedulePlanId' => $planId, 'copiedFromId' => $sourceId]);
+        self::assertInstanceOf(Constraint::class, $copy, 'décor : la fermeture, née après la règle, en porte la copie');
+
+        return $copy;
     }
 
     /**

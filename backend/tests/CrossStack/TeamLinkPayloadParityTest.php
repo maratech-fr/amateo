@@ -32,10 +32,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 /**
  * NR BLOQUANT — axes backend↔engine contract + pipeline de génération (§7.1).
  *
- * Lot PASSERELLES PR-1 : ce que le club STOCKE (passerelles {teamAId, teamBId, intensity},
- * STRUCTURE de club+saison — patron Team/Coach, PAS ancré au plan) doit être EXACTEMENT le bloc
- * `teamLinks` que le payload émet au solveur, socle ET période, AVEC son intensité côté
- * entraînement. Le bloc est FILTRÉ au roster du payload : une équipe absente (désactivée pour la
+ * Lot PASSERELLES PR-1 : ce que le plan RANGE (passerelles {teamAId, teamBId, intensity}) doit être
+ * EXACTEMENT le bloc `teamLinks` que le payload émet au solveur, socle ET période, AVEC son intensité
+ * côté entraînement. Chantier « bulle », PR 3b : une période émet les copies prises à sa naissance,
+ * sous l'identifiant de la passerelle d'origine (`engineId()`). Le bloc est FILTRÉ au roster du payload : une équipe absente (désactivée pour la
  * période) fait ABANDONNER son lien — jamais un teamId fantôme.
  *
  * Falsifié dans les DEUX sens : une passerelle stockée DOIT apparaître (un builder qui émettrait
@@ -102,8 +102,8 @@ final class TeamLinkPayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Une passerelle stockée apparaît AUSSI dans le payload de période (structure club+saison,
-     * pas de copie de plan) tant que ses deux équipes sont au roster de la période.
+     * Une passerelle du planning de saison née avant la période apparaît AUSSI dans le payload de
+     * période (sa copie, sous l'identifiant d'origine) tant que ses deux équipes sont au roster.
      */
     public function testPeriodPayloadEmitsStoredLinkWhenBothTeamsInRoster(): void
     {
@@ -174,6 +174,41 @@ final class TeamLinkPayloadParityTest extends KernelTestCase
         );
         self::assertNotContains($t3->getId(), $emitted, 'une équipe hors roster ne doit pas fuir');
         self::assertNotContains($dropped->getId(), array_column($payload['teamLinks'], 'id'), 'le lien abandonné ne doit pas apparaître');
+    }
+
+    /**
+     * Chantier « bulle », PR 3b (ligne 30 du plan) : la période émet les passerelles copiées à sa naissance, sous
+     * l'identifiant de la passerelle d'origine, triées dessus ; une passerelle supprimée ensuite dans le planning de
+     * saison y reste émise (décision 6 de l'ADR-0008), une passerelle ajoutée ensuite n'y entre pas.
+     */
+    public function testPeriodPayloadEmitsTheLinksCopiedAtItsBirthUnderTheirOriginalId(): void
+    {
+        [$club, $season] = $this->seed();
+        $t1 = $this->team($club, $season);
+        $t2 = $this->team($club, $season);
+        $t3 = $this->team($club, $season);
+        $this->em->flush();
+        $first = $this->teamLink($club, $season, $t1, $t2, RuleIntensity::PREFERRED);
+        $second = $this->teamLink($club, $season, $t1, $t3, RuleIntensity::HARD);
+        $planId = $this->planIdOf($this->holidayPeriod($club, $season));
+        $this->em->flush();
+        $copies = $this->em->getConnection()->fetchFirstColumn('SELECT id FROM team_link WHERE schedule_plan_id = ? ORDER BY id', [$planId]);
+        self::assertCount(2, $copies, 'la période née porte une copie de chaque passerelle du planning de saison');
+        self::assertNotContains($first->getId(), $copies, 'une copie a son propre identifiant');
+
+        // Dans le planning de saison, après la naissance : la première passerelle part, une troisième arrive.
+        $this->em->remove($first);
+        $this->teamLink($club, $season, $t2, $t3, RuleIntensity::PREFERRED);
+        $this->em->flush();
+
+        $payload = $this->builder->buildForPlan($planId);
+
+        $expected = [
+            $first->getId() => ['id' => $first->getId(), 'teamAId' => $first->getTeamAId(), 'teamBId' => $first->getTeamBId(), 'intensity' => 'PREFERRED'],
+            $second->getId() => ['id' => $second->getId(), 'teamAId' => $second->getTeamAId(), 'teamBId' => $second->getTeamBId(), 'intensity' => 'MANDATORY'],
+        ];
+        ksort($expected, \SORT_STRING);
+        self::assertSame(array_values($expected), $payload['teamLinks'], 'la période émet ses deux copies, sous l\'identifiant d\'origine, triées dessus');
     }
 
     /**

@@ -102,6 +102,7 @@ Une migration qui ne toucherait que ces demandes ne se verrait pas dans `diff -r
 Autres limites :
 
 - **`/validate-assignments` n'est pas enregistré.**
+- **Une base non convertie ne s'enregistre pas** : tant que `app:plans:convert-period-rules` n'a pas tourné, la demande d'un plan de période qui porte encore une ligne `plan_constraint` lève (`LogicException`) et le manifeste la range dans `failed`, avec la classe de l'exception. Jouer la procédure de conversion ([`lot-conception-decoupage.md`](lot-conception-decoupage.md), chantier « défaire ») avant d'enregistrer « après ».
 - **« Jamais en production » (code 4) ne repose que sur l'environnement** : il ne protège ni d'un
   processus de développement branché par `DATABASE_URL` sur la base de production, ni d'un `APP_ENV`
   autre que `prod` sur la machine de production.

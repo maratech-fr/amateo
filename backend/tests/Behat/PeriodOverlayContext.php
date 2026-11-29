@@ -104,9 +104,6 @@ final class PeriodOverlayContext extends BaseContext
     /** Vrai si la règle « pas le vendredi » vise tout le club (lot 4, PR 4). */
     private bool $fridayRuleForTheClub = false;
 
-    /** L'identifiant de la décoche de « pas le vendredi » dans la période, rendu par sa publication. */
-    private string $fridayRuleSettingId = '';
-
     /** Jour et début où la copie de la période a été déplacée. */
     private int $movedDay = 0;
 
@@ -332,165 +329,35 @@ final class PeriodOverlayContext extends BaseContext
         $this->fridayRuleForTheClub = $forTheClub;
     }
 
-    /** Le geste de l'étape Règles de la période : décocher la règle pour ce plan. */
-    #[When('je décoche « pas le vendredi » pour la période')]
-    public function jeDecochePasLeVendredi(): void
+    /**
+     * Bulle, PR 3b (ligne 23 du plan) : la liste des règles de la période (`GET /api/constraint_period_overrides`, une
+     * ligne par copie du plan) ne porte pas la règle ajoutée au planning de saison après sa naissance. Témoin : la liste
+     * porte les copies des règles du planning de saison nées avec la période, elle n'est pas vide.
+     */
+    #[Then('« pas le vendredi » n\'est pas dans les règles de la période')]
+    public function pasLeVendrediNEstPasDansLesReglesDeLaPeriode(): void
     {
-        $published = $this->apiPost('constraint_period_overrides', [
-            'schedulePlanId' => $this->redatePlanId,
-            'constraintId' => $this->fridayRuleIdOrFail(),
-            'isActive' => false,
-        ], $this->token);
-        $this->fridayRuleSettingId = $this->idOf($published, 'décoche de « pas le vendredi »');
-    }
-
-    /** Lot 4, PR 4 : décocher la règle pour la fermeture, puis la recocher — la coche revient au défaut de la fermeture. */
-    #[When('je décoche puis je recoche « pas le vendredi » pour la fermeture')]
-    public function jeDecochePuisJeRecochePasLeVendredi(): void
-    {
-        $this->jeDecochePasLeVendredi();
-        $deleted = $this->apiDelete(\sprintf('constraint_period_overrides/%s', $this->fridayRuleSettingId), $this->token);
-        if (204 !== $deleted['status']) {
-            throw new RuntimeException(\sprintf('recocher « pas le vendredi » a été refusé (HTTP %d)', $deleted['status']));
-        }
-    }
-
-    /** Aucun geste : l'étape Règles de la période ne liste aucun réglage pour la règle, elle suit le défaut de la nature. */
-    #[When('je laisse les règles de la période à leur défaut')]
-    public function jeLaisseLesReglesAuDefaut(): void
-    {
-        $listed = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s', $this->redatePlanId), $this->token);
+        $listed = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s&itemsPerPage=1000', $this->redatePlanId), $this->token);
         if (200 !== $listed['status']) {
-            throw new RuntimeException(\sprintf('la liste des réglages de règle de la période a été refusée (HTTP %d)', $listed['status']));
+            throw new RuntimeException(\sprintf('la liste des règles de la période a été refusée (HTTP %d)', $listed['status']));
         }
-        foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $member) {
-            if (\is_array($member) && $this->fridayRuleIdOrFail() === ($member['constraintId'] ?? null)) {
-                throw new RuntimeException(\sprintf('la règle a déjà un réglage dans la période : %s', json_encode($member, \JSON_UNESCAPED_UNICODE)));
+        $members = array_values(array_filter(\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [], 'is_array'));
+        if ([] === $members) {
+            throw new RuntimeException('la liste des règles de la période est vide : elle devrait porter les copies des règles du planning de saison nées avec elle, et le verdict ne prouverait rien');
+        }
+        foreach ($members as $member) {
+            if ($this->fridayRuleIdOrFail() === ($member['constraintId'] ?? null)) {
+                throw new RuntimeException(\sprintf('la règle ajoutée au planning de saison après la naissance de la période figure dans ses règles : %s', json_encode($member, \JSON_UNESCAPED_UNICODE)));
             }
         }
     }
 
-    #[When('je génère une version de la période')]
-    public function jeGenereUneVersionDeLaPeriode(): void
+    /** Bulle, PR 3b (ligne 23 du plan) : une version de la période, générée maintenant ; la règle ne part pas avec sa demande. */
+    #[Then('sa génération l\'ignore')]
+    public function saGenerationLIgnore(): void
     {
         $this->jeGenereUneVersionDeLaFermeture();
-    }
-
-    /**
-     * Lot 4, PR 4 : la version de la période, générée maintenant. « respecte » : la règle part au moteur avec la demande
-     * (lue dans la demande enregistrée de la version) et aucune séance visée n'a lieu le vendredi, l'équipe (ou le club)
-     * en ayant au moins une. « ignore » : la règle ne part pas au moteur ; témoin : la version n'est pas vide.
-     */
-    #[Then('/^la génération de la période (?P<verdict>respecte|ignore) « pas le vendredi »$/u')]
-    public function laGenerationDeLaPeriodeRespecteOuIgnore(string $verdict): void
-    {
-        if ('COMPLETED' !== $this->overlayStatus) {
-            throw new RuntimeException(\sprintf('la génération de la période n\'a pas abouti (statut « %s »)', $this->overlayStatus));
-        }
-        $sent = '1' === $this->dbalScalar(
-            \sprintf('SELECT count(*) AS behatval FROM schedule WHERE id=\'%s\' AND snapshot_data::text LIKE \'%%%s%%\'', $this->redateVersionId, $this->fridayRuleIdOrFail()),
-            admin: true,
-        );
-        $sessions = $this->dbalScalar(
-            \sprintf(
-                'SELECT count(*) || \'|\' || count(*) FILTER (WHERE day_of_week = 5) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'%s',
-                $this->redateVersionId,
-                $this->fridayRuleForTheClub ? ' AND team_id IS NOT NULL' : \sprintf(' AND team_id=\'%s\'', $this->fridayRuleTeamId),
-            ),
-            admin: true,
-        );
-        [$total, $friday] = array_map(intval(...), explode('|', $sessions) + [1 => '0']);
-        if (0 === $total) {
-            throw new RuntimeException('les équipes visées n\'ont aucune séance dans la période : le témoin ne prouve rien');
-        }
-        if ('ignore' === $verdict) {
-            if ($sent) {
-                throw new RuntimeException('la règle « pas le vendredi » est partie au moteur avec la demande de la période');
-            }
-
-            return;
-        }
-        if (!$sent) {
-            throw new RuntimeException('la règle « pas le vendredi » n\'est pas partie au moteur avec la demande de la période');
-        }
-        if (0 !== $friday) {
-            throw new RuntimeException(\sprintf('%d séance(s) visée(s) le vendredi dans la période', $friday));
-        }
-    }
-
-    /** Une règle de SAISON (sans période) : pas le vendredi, pour une équipe qui s'y entraîne dans le socle. */
-    #[When('j\'ajoute la règle de saison « pas le vendredi »')]
-    public function jAjouteLaRegleDeSaisonPasLeVendredi(): void
-    {
-        $this->fridayRuleTeamId = $this->dbalScalar(
-            \sprintf(
-                'SELECT t.team_id AS behatval FROM schedule_slot_template t JOIN schedule_plan p ON p.chosen_schedule_id = t.schedule_id'
-                . ' WHERE p.club_id=\'%s\' AND p.type=\'SEASON\' AND t.team_id IS NOT NULL ORDER BY (t.day_of_week = 5) DESC, t.id LIMIT 1',
-                $this->clubId,
-            ),
-            admin: true,
-        );
-        if ('' === $this->fridayRuleTeamId) {
-            throw new RuntimeException('aucune séance dans le planning de saison en vigueur — la base est-elle seedée ?');
-        }
-
-        $created = $this->apiPost('constraints', [
-            'name' => 'Pas le vendredi (règle de saison posée après la fermeture)',
-            'scope' => 'TEAM',
-            'scopeTargetId' => $this->fridayRuleTeamId,
-            'family' => 'DAY',
-            'ruleType' => 'HARD',
-            'config' => ['forbiddenDays' => [5]],
-            'isActive' => true,
-        ], $this->token);
-        $this->fridayRuleId = $this->idOf($created, 'règle « pas le vendredi »');
-    }
-
-    #[When('je génère une version de la fermeture')]
-    public function jeGenereUneVersionDeLaFermeture(): void
-    {
-        $version = $this->apiPost('schedules', ['schedulePlanId' => $this->redatePlanId, 'status' => 'DRAFT'], $this->token);
-        $this->redateVersionId = $this->idOf($version, 'version de la fermeture');
-
-        $launched = $this->apiPost(\sprintf('schedules/%s/generate', $this->redateVersionId), [], $this->token);
-        if (202 !== $launched['status']) {
-            throw new RuntimeException(\sprintf('le déclenchement de la génération de la fermeture a répondu %d (202 attendu)', $launched['status']));
-        }
-        $this->overlayStatus = $this->pollUntilTerminal($this->redateVersionId);
-    }
-
-    /**
-     * La règle part au moteur avec la demande de la fermeture (lue dans la demande enregistrée de la version), et
-     * l'équipe n'a aucune séance le vendredi ; témoin : elle a au moins une séance dans la fermeture.
-     */
-    #[Then('la génération de la fermeture respecte « pas le vendredi »')]
-    public function laGenerationDeLaFermetureRespectePasLeVendredi(): void
-    {
-        if ('COMPLETED' !== $this->overlayStatus) {
-            throw new RuntimeException(\sprintf('la génération de la fermeture n\'a pas abouti (statut « %s »)', $this->overlayStatus));
-        }
-        $sent = $this->dbalScalar(
-            \sprintf('SELECT count(*) AS behatval FROM schedule WHERE id=\'%s\' AND snapshot_data::text LIKE \'%%%s%%\'', $this->redateVersionId, $this->fridayRuleId),
-            admin: true,
-        );
-        if ('1' !== $sent) {
-            throw new RuntimeException('la règle « pas le vendredi » n\'est pas partie au moteur avec la demande de la fermeture');
-        }
-        $sessions = $this->dbalScalar(
-            \sprintf(
-                'SELECT count(*) || \'|\' || count(*) FILTER (WHERE day_of_week = 5) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'',
-                $this->redateVersionId,
-                $this->fridayRuleTeamId,
-            ),
-            admin: true,
-        );
-        [$total, $friday] = array_map(intval(...), explode('|', $sessions) + [1 => '0']);
-        if (0 === $total) {
-            throw new RuntimeException('l\'équipe de la règle n\'a aucune séance dans la fermeture : le témoin ne prouve rien');
-        }
-        if (0 !== $friday) {
-            throw new RuntimeException(\sprintf('l\'équipe de la règle a %d séance(s) le vendredi dans la fermeture', $friday));
-        }
+        $this->laGenerationDeLaPeriodeRespecteOuIgnore('ignore');
     }
 
     #[Given('une nouvelle période de fermeture dont le plan recopie les blocs partagés du socle')]
@@ -940,6 +807,60 @@ final class PeriodOverlayContext extends BaseContext
                 admin: true,
             );
         }
+    }
+
+    /**
+     * Lot 4, PR 4 : la version de la période, générée maintenant. « respecte » : la règle part au moteur avec la demande
+     * (lue dans la demande enregistrée de la version) et aucune séance visée n'a lieu le vendredi, l'équipe (ou le club)
+     * en ayant au moins une. « ignore » : la règle ne part pas au moteur ; témoin : la version n'est pas vide.
+     */
+    private function laGenerationDeLaPeriodeRespecteOuIgnore(string $verdict): void
+    {
+        if ('COMPLETED' !== $this->overlayStatus) {
+            throw new RuntimeException(\sprintf('la génération de la période n\'a pas abouti (statut « %s »)', $this->overlayStatus));
+        }
+        $sent = '1' === $this->dbalScalar(
+            \sprintf('SELECT count(*) AS behatval FROM schedule WHERE id=\'%s\' AND snapshot_data::text LIKE \'%%%s%%\'', $this->redateVersionId, $this->fridayRuleIdOrFail()),
+            admin: true,
+        );
+        $sessions = $this->dbalScalar(
+            \sprintf(
+                'SELECT count(*) || \'|\' || count(*) FILTER (WHERE day_of_week = 5) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'%s',
+                $this->redateVersionId,
+                $this->fridayRuleForTheClub ? ' AND team_id IS NOT NULL' : \sprintf(' AND team_id=\'%s\'', $this->fridayRuleTeamId),
+            ),
+            admin: true,
+        );
+        [$total, $friday] = array_map(intval(...), explode('|', $sessions) + [1 => '0']);
+        if (0 === $total) {
+            throw new RuntimeException('les équipes visées n\'ont aucune séance dans la période : le témoin ne prouve rien');
+        }
+        if ('ignore' === $verdict) {
+            if ($sent) {
+                throw new RuntimeException('la règle « pas le vendredi » est partie au moteur avec la demande de la période');
+            }
+
+            return;
+        }
+        if (!$sent) {
+            throw new RuntimeException('la règle « pas le vendredi » n\'est pas partie au moteur avec la demande de la période');
+        }
+        if (0 !== $friday) {
+            throw new RuntimeException(\sprintf('%d séance(s) visée(s) le vendredi dans la période', $friday));
+        }
+    }
+
+    /** Une version de la période, générée maintenant (créer puis générer, le rail de « Régénérer »). */
+    private function jeGenereUneVersionDeLaFermeture(): void
+    {
+        $version = $this->apiPost('schedules', ['schedulePlanId' => $this->redatePlanId, 'status' => 'DRAFT'], $this->token);
+        $this->redateVersionId = $this->idOf($version, 'version de la fermeture');
+
+        $launched = $this->apiPost(\sprintf('schedules/%s/generate', $this->redateVersionId), [], $this->token);
+        if (202 !== $launched['status']) {
+            throw new RuntimeException(\sprintf('le déclenchement de la génération de la fermeture a répondu %d (202 attendu)', $launched['status']));
+        }
+        $this->overlayStatus = $this->pollUntilTerminal($this->redateVersionId);
     }
 
     private function christmasPlanId(): string

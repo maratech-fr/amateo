@@ -84,8 +84,8 @@ final readonly class PendingChanges
      * la tenue) ; son entrée figée et son empreinte, recalculées sur l'état adopté, sans greffe. Aucune séance ne change
      * de place, de jour, d'heure, de gymnase ni de verrou ; aucune version ne naît.
      *
-     * Hors de la version, comme toute validation du froid : les lignes des plans de période se règlent
-     * ({@see PlanComposition::settleLines}), aucun planning de période n'est supprimé (ADR-0008), la date du changement
+     * Hors de la version, comme toute validation du froid : les lignes manquantes des plans de période sont posées
+     * ({@see PlanComposition::ensureLines}), aucun planning de période n'est supprimé ni ne change de règles (ADR-0008), la date du changement
      * de froid est posée (quand du froid change), les matchs d'un gymnase disparu repassent « à placer ». Les gardes (plan de saison, version en vigueur, jeton,
      * génération en cours, verrou de la saison) sont celles de l'appelant.
      */
@@ -116,7 +116,7 @@ final readonly class PendingChanges
                 ->setPayloadGraft(null);
             $this->entityManager->flush();
 
-            $this->planComposition->settleLines($seasonId, $adopted);
+            $this->planComposition->ensureLines($seasonId);
             // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
             $this->structureMark->markWhereChecked($clubId, $seasonId, $changes);
             if ($changes->changesCold()) {

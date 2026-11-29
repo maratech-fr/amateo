@@ -30,6 +30,7 @@ use App\Plans\PlanComposition;
 use App\Service\PeriodConstraintSelector;
 use App\Service\PlanSelection;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -63,6 +64,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 #[Group('security')]
 final class PeriodGatePayloadParityTest extends WebTestCase
 {
+    use ComposesPlanConstraintsTrait;
     use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
@@ -86,12 +88,12 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         //    sa clé secondaire nomme le gymnase désactivé, elle sort AVEC cette raison.
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
             ->selectForPlan($planId);
-        $keptIds = array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+        $keptIds = array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
         sort($keptIds);
         $expectedKept = [$ids['teamOk'], $ids['datedOk']];
         sort($expectedKept);
         self::assertSame($expectedKept, $keptIds, 'la sélection retient le jeu attendu');
-        $droppedVenueIds = array_map(static fn (array $d): string => $d['constraint']->getId(), $selection->droppedForDisabledVenue);
+        $droppedVenueIds = array_map(static fn (array $d): string => $d['constraint']->engineId(), $selection->droppedForDisabledVenue);
         sort($droppedVenueIds);
         $expectedDroppedVenue = [$ids['prefDisabledVenue'], $ids['tagAllActive'], $ids['tagHardVenue']];
         sort($expectedDroppedVenue);
@@ -100,7 +102,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         // est vide (le mécanisme « interdit hors tag » qui la nourrissait a disparu).
         self::assertSame(
             [],
-            array_map(static fn (array $d): string => $d['constraint']->getId(), $selection->partiallyAppliedForDisabledVenue),
+            array_map(static fn (array $d): string => $d['constraint']->engineId(), $selection->partiallyAppliedForDisabledVenue),
             'plus de CLUB+tag « partielle » : l\'exclusivité implicite n\'existe plus (D1)',
         );
 
@@ -179,7 +181,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             ->selectForPlan($planId);
         self::assertSame(
             [$constraintId],
-            array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept),
+            array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept),
             'la CLUB multi-cible est retenue par le gate',
         );
 
@@ -290,7 +292,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
             ->selectForPlan($planId);
-        $keptIds = array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+        $keptIds = array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
         sort($keptIds);
         $expected = [$genesisId, $factId];
         sort($expected);
@@ -964,7 +966,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
     private function keepOverride(Club $club, Season $season, string $planId, string $constraintId): void
     {
         unset($club, $season);
-        self::getContainer()->get(PlanComposition::class)->constraintsOf($planId)[$constraintId]->setApplies(true);
+        $this->setRuleCopy($planId, $constraintId, true);
     }
 
     /**
@@ -974,7 +976,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
      */
     private function keptIds(PlanSelection $selection): array
     {
-        $ids = array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+        $ids = array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
         sort($ids);
 
         return $ids;

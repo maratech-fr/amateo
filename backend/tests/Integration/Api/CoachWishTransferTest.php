@@ -34,9 +34,11 @@ use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
+use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
+use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
@@ -290,7 +292,9 @@ final class CoachWishTransferTest extends WebTestCase
     public function testKeepSeasonSlotsWritesASeasonSlotsConstraint(): void
     {
         // PR 6 — le coach a coché « garder mes créneaux habituels » : le transfert crée une
-        // contrainte SEASON_SLOTS (TEAM, toujours PRÉFÉRÉE, sans config, ciblant l'équipe).
+        // contrainte SEASON_SLOTS (TEAM, toujours PRÉFÉRÉE, ciblant l'équipe). Chantier « bulle », PR 3b : elle porte sa
+        // photo, prise au transfert — vide ici, aucun planning de saison n'étant en vigueur (les cas de la photo :
+        // Integration/Plans/SeasonSlotPhotoTest).
         $wish = $this->createWish($this->teamS->getId(), $this->coach->getId(), slots: 2);
         $reloaded = $this->em->getRepository(CoachWish::class)->find($wish->getId());
         self::assertInstanceOf(CoachWish::class, $reloaded);
@@ -307,7 +311,10 @@ final class CoachWishTransferTest extends WebTestCase
         self::assertSame(ConstraintScope::TEAM, $seasonSlots[0]->getScope());
         self::assertSame($this->teamS->getId(), $seasonSlots[0]->getScopeTargetId());
         self::assertSame(RuleIntensity::PREFERRED, $seasonSlots[0]->getRuleType());
-        self::assertSame([], $seasonSlots[0]->getConfig());
+        $config = $seasonSlots[0]->getConfig();
+        self::assertSame(['takenOn', 'seasonSlots'], array_keys($config), 'la règle transférée porte sa photo');
+        self::assertSame(self::getContainer()->get(ClockInterface::class)->now()->setTimezone(new DateTimeZone('Europe/Paris'))->format('Y-m-d'), $config['takenOn'], 'prise le jour du transfert, au jour du club');
+        self::assertSame([], $config['seasonSlots'], 'aucun planning de saison en vigueur : rien à garder');
     }
 
     public function testKeepSeasonSlotsUncheckedWritesNoSeasonSlotsConstraint(): void

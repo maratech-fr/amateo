@@ -6,7 +6,7 @@ import type { Closure } from "@/features/cockpit/api";
 import type { TeamLink } from "@/features/matches/api";
 import { openListbox, pickListboxOption } from "@/test/pickListboxOption";
 
-import type { Constraint, SharedTrainingBlock } from "../api";
+import type { Constraint, PeriodConstraintOverride, SharedTrainingBlock } from "../api";
 
 const createOverride = vi.fn();
 const updateOverride = vi.fn();
@@ -18,9 +18,7 @@ const setMode = vi.fn();
 const clearMode = vi.fn();
 const resetGrid = vi.fn();
 const clearGrid = vi.fn();
-const createConstraintOverride = vi.fn();
 const updateConstraintOverride = vi.fn();
-const deleteConstraintOverride = vi.fn();
 const deleteConstraintImpl = vi.fn();
 const overridesState: { data: Array<{ id: string; teamId: string; isActive: boolean; sessionsPerWeek: number | null; schedulePlanId: string }> } = { data: [] };
 // Le VRAI type, pas une copie étroite : une seconde description du même objet finit
@@ -37,7 +35,18 @@ const constraint = (over: Partial<Constraint> & Pick<Constraint, "id" | "name">)
   isActive: true,
   ...over,
 });
-const constraintOverridesState: { data: Array<{ id: string; constraintId: string; isActive: boolean; schedulePlanId: string }> } = { data: [] };
+// Bulle, PR 3b : la route des règles d'une période sert ses copies, une ligne par copie, avec les champs de la règle.
+const constraintOverridesState: { data: PeriodConstraintOverride[] } = { data: [] };
+const periodCopy = (over: Partial<PeriodConstraintOverride> & Pick<PeriodConstraintOverride, "id" | "constraintId" | "name">): PeriodConstraintOverride => ({
+  schedulePlanId: "plan-1",
+  isActive: true,
+  scope: "CLUB",
+  scopeTargetId: null,
+  family: "TIME",
+  ruleType: "PREFERRED",
+  config: {},
+  ...over,
+});
 const tagsState: { data: Array<{ id: string; name: string; color: string | null; isSystem: boolean; axis: "GENRE" | "NIVEAU" | "AGE" | null }> } = { data: [] };
 const tagsLoadingState = { value: false };
 const tagAssignmentsState: { data: Array<{ id: string; teamId: string; tagId: string; seasonId: string }> } = { data: [] };
@@ -172,9 +181,7 @@ vi.mock("../queries", () => ({
   },
   useWizardTeamTags: () => ({ data: tagsState.data, isLoading: tagsLoadingState.value, isError: false }),
   useWizardTeamTagAssignments: () => ({ data: tagAssignmentsState.data, isLoading: tagsLoadingState.value, isError: false }),
-  useCreatePeriodConstraintOverride: () => ({ mutate: createConstraintOverride, isPending: false }),
   useUpdatePeriodConstraintOverride: () => ({ mutate: updateConstraintOverride, isPending: false }),
-  useDeletePeriodConstraintOverride: () => ({ mutate: deleteConstraintOverride, isPending: false }),
   // P2-51 / D13 — la modale Liens de période rend la section « Mutualisation » via
   // SharedTrainingBlockPanel ; la sous-ligne « Mutualisée avec … » lit ces blocs.
   useSharedTrainingBlocks: () => ({ data: sharedBlocksState.data }),
@@ -270,9 +277,7 @@ afterEach(() => {
   deleteOverride.mockClear();
   createSlot.mockClear();
   deleteSlot.mockClear();
-  createConstraintOverride.mockClear();
   updateConstraintOverride.mockClear();
-  deleteConstraintOverride.mockClear();
   deleteConstraintImpl.mockClear();
 });
 
@@ -1285,11 +1290,14 @@ describe("PeriodStructure — l'ancre des réglages (ADR-0002 inv. 5, lot C2)", 
 });
 
 describe("PeriodConstraints — inherited constraints toggle", () => {
+  // Chantier « bulle », PR 3b : la liste est celle des COPIES que la route de la période sert (une ligne par copie, à sa
+  // coche) ; l'écran ne relit plus les règles du planning de saison et ne recalcule aucun défaut. Une coche se publie sur
+  // la copie (PUT), jamais par une création ni une suppression.
   // ── Fondateur 2026-07-24 (#9) : la section vit DANS l'onglet de sa famille ──
   it("family filter: only shows inherited constraints of the given family tab", () => {
-    constraintsState.data = [
-      constraint({ id: "kt", name: "Pas après 20h", family: "TIME" }),
-      constraint({ id: "kd", name: "Pas le dimanche", family: "DAY" }),
+    constraintOverridesState.data = [
+      periodCopy({ id: "ckt", constraintId: "kt", name: "Pas après 20h", family: "TIME" }),
+      periodCopy({ id: "ckd", constraintId: "kd", name: "Pas le dimanche", family: "DAY" }),
     ];
     render(<PeriodConstraints calendarEntryId="e1" family="TIME" />);
     expect(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" })).toBeInTheDocument();
@@ -1297,29 +1305,30 @@ describe("PeriodConstraints — inherited constraints toggle", () => {
   });
 
   it("family filter: renders NOTHING (not an empty section) when the tab has no inherited constraint", () => {
-    constraintsState.data = [constraint({ id: "kt", name: "Pas après 20h", family: "TIME" })];
+    constraintOverridesState.data = [periodCopy({ id: "ckt", constraintId: "kt", name: "Pas après 20h", family: "TIME" })];
     const { container } = render(<PeriodConstraints calendarEntryId="e1" family="COACH_AVAILABILITY" />);
     expect(container).toBeEmptyDOMElement();
   });
 
   // Revue #284 : sur ERREUR on rend le panneau AVEC un message d'erreur explicite. Le
   // masquer, ou pire afficher « Aucune contrainte permanente », laisserait le gestionnaire
-  // conclure que rien n'est hérité et valider la période à tort (P4-1).
-  it("family filter: on a constraints-query ERROR, renders the panel and says so — never 'aucune contrainte'", () => {
-    constraintsState.data = [];
-    constraintsState.isError = true;
+  // conclure que rien n'est hérité et valider la période à tort (P4-1). Bulle, PR 3b : la
+  // source est la liste des copies de la période ; sur son erreur, aucune case n'est offerte.
+  it("family filter: on a period-rules ERROR, renders the panel and says so — never 'aucune contrainte', no toggle", () => {
+    constraintOverridesErrorState.value = true;
     render(<PeriodConstraints calendarEntryId="e1" family="TIME" />);
     expect(screen.getByText("Contraintes du planning de saison")).toBeInTheDocument();
     expect(screen.getByText(/Impossible de charger les contraintes/)).toBeInTheDocument();
     expect(screen.queryByText("Aucune contrainte permanente.")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
-  // Revue #284 round 2 : la présence de la section attend que les contraintes soient
-  // RÉSOLUES — sinon le cadre titré apparaît puis disparaît. Données NON VIDES : sans ça le
-  // test passerait aussi sans la garde (il serait vacant — c'était le défaut du round 1).
-  it("family filter: renders nothing WHILE the constraints query is loading, even with data pending", () => {
-    constraintsState.data = [constraint({ id: "kt", name: "Pas après 20h", family: "TIME" })];
-    constraintsState.isLoading = true;
+  // Revue #284 round 2 : la présence de la section attend que la liste soit RÉSOLUE — sinon
+  // le cadre titré apparaît puis disparaît. Données NON VIDES : sans ça le test passerait
+  // aussi sans la garde.
+  it("family filter: renders nothing WHILE the period rules are loading, even with data pending", () => {
+    constraintOverridesState.data = [periodCopy({ id: "ckt", constraintId: "kt", name: "Pas après 20h", family: "TIME" })];
+    constraintOverridesLoadingState.value = true;
     const { container } = render(<PeriodConstraints calendarEntryId="e1" family="TIME" />);
     expect(container).toBeEmptyDOMElement();
   });
@@ -1327,149 +1336,111 @@ describe("PeriodConstraints — inherited constraints toggle", () => {
   // Revue #284 round 2 : `hidden()` dépend de la résolution des TAGS — décider la présence
   // avant qu'ils n'arrivent ferait apparaître une contrainte taguée puis la retirer.
   it("family filter: renders nothing while the TAG queries are still resolving (hidden() depends on them)", () => {
-    constraintsState.data = [constraint({ id: "kt", name: "Pas après 20h pour les féminines", family: "TIME", config: { targetTag: "FEMININE" } })];
+    constraintOverridesState.data = [periodCopy({ id: "ckt", constraintId: "kt", name: "Pas après 20h pour les féminines", family: "TIME", config: { targetTag: "FEMININE" } })];
     tagsLoadingState.value = true;
     const { container } = render(<PeriodConstraints calendarEntryId="e1" family="TIME" />);
     expect(container).toBeEmptyDOMElement();
   });
 
-  // Revue #284 round 2 : une fois rendue, la section ne doit PLUS disparaître quand les
-  // requêtes d'override basculent en chargement (plan qui se résout) — c'est le saut de
-  // mise en page introduit par le round 1.
-  it("family filter: stays rendered while the OVERRIDE queries load (they drive state, not presence)", () => {
-    constraintsState.data = [constraint({ id: "kt", name: "Pas après 20h", family: "TIME" })];
-    constraintOverridesLoadingState.value = true;
-    render(<PeriodConstraints calendarEntryId="e1" family="TIME" />);
-    expect(screen.getByText("Contraintes du planning de saison")).toBeInTheDocument();
-  });
-
-  it("closure: lists the club's permanent constraints, all kept by default", () => {
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
+  it("closure: lists the period's copies at their served state, writes nothing", () => {
+    constraintOverridesState.data = [periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
-    const checkbox = screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" });
-    expect(checkbox).toBeChecked();
-    expect(createConstraintOverride).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" })).toBeChecked();
+    expect(updateConstraintOverride).not.toHaveBeenCalled();
   });
 
-  it("toggling a constraint off creates a disabling override", async () => {
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
+  it("toggling a copy off publishes the copy unticked", async () => {
+    constraintOverridesState.data = [periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" }));
-    expect(createConstraintOverride).toHaveBeenCalledWith({ schedulePlanId: "plan-1", constraintId: "k1", isActive: false }, expect.anything());
+    expect(updateConstraintOverride).toHaveBeenCalledWith(expect.objectContaining({ id: "ck1", body: expect.objectContaining({ isActive: false }) }), expect.anything());
   });
 
-  it("toggling a disabled constraint back on deletes its override", async () => {
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
-    constraintOverridesState.data = [{ id: "ov1", constraintId: "k1", isActive: false, schedulePlanId: "plan-1" }];
+  it("toggling an unticked copy back on publishes the copy ticked", async () => {
+    constraintOverridesState.data = [periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h", isActive: false })];
     render(<PeriodConstraints calendarEntryId="e1" />);
-    // Rendered unchecked (disabled) → clicking re-activates by removing the row.
     await userEvent.click(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" }));
-    expect(deleteConstraintOverride).toHaveBeenCalledWith("ov1", expect.anything());
+    expect(updateConstraintOverride).toHaveBeenCalledWith(expect.objectContaining({ id: "ck1", body: expect.objectContaining({ isActive: true }) }), expect.anything());
   });
 
-  it("a rapid second click does NOT fire a duplicate create (in-flight guard)", async () => {
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
+  it("a rapid second click does NOT fire a duplicate write (in-flight guard)", async () => {
+    constraintOverridesState.data = [periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
     const checkbox = screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" });
     // The mock mutate never calls onSettled, so the write stays "in flight": the
     // optimistic state disables the box and a second click is swallowed.
     await userEvent.click(checkbox);
     await userEvent.click(checkbox);
-    expect(createConstraintOverride).toHaveBeenCalledTimes(1);
+    expect(updateConstraintOverride).toHaveBeenCalledTimes(1);
   });
 
   it("blocks a second constraint's toggle while the first write is in flight (one mutation at a time)", async () => {
-    constraintsState.data = [
-      constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" }),
-      constraint({ id: "k2", name: "Jamais le lundi", ruleType: "HARD" }),
+    constraintOverridesState.data = [
+      periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h" }),
+      periodCopy({ id: "ck2", constraintId: "k2", name: "Jamais le lundi", ruleType: "HARD" }),
     ];
     render(<PeriodConstraints calendarEntryId="e1" />);
-    // Toggle k1 off → it stays in flight (mock never settles), so every checkbox
-    // is disabled and k2 cannot fire a concurrent write (which would rebind the
-    // shared mutation observer and strand k1's onSettled).
     await userEvent.click(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" }));
     expect(screen.getByRole("checkbox", { name: "Jamais le lundi appliquée cette période" })).toBeDisabled();
     await userEvent.click(screen.getByRole("checkbox", { name: "Jamais le lundi appliquée cette période" }));
-    expect(createConstraintOverride).toHaveBeenCalledTimes(1);
+    expect(updateConstraintOverride).toHaveBeenCalledTimes(1);
   });
 
-  // PR C (fondateur 2026-10-10) : en vacances, seules les contraintes de saison de portée CLUB
-  // sont héritées par défaut. ÉQUIPE / COACH / GYMNASE sont désactivées par défaut — même pour
-  // une équipe qui reprend. (Avant PR C, une TEAM d'équipe active était cochée.)
-  it("reprise (holiday): only the CLUB scope is kept by default — TEAM/COACH/FACILITY are off", () => {
+  // Bulle, PR 3b : le défaut de la nature (vacances : seules les règles de tout le club) est posé par le SERVEUR à la
+  // naissance de la copie ; l'écran montre la coche servie, quelle que soit la portée.
+  it("reprise (holiday): shows each copy at its served state — no default recomputed by scope", () => {
     entryState.data = { periodType: "holiday" };
-    constraintsState.data = [
-      constraint({ id: "kc", name: "Club rule", ruleType: "PREFERRED", scope: "CLUB", scopeTargetId: null }),
-      constraint({ id: "kf", name: "Gym rule", ruleType: "PREFERRED", scope: "FACILITY", scopeTargetId: "v1" }),
-      constraint({ id: "kt1", name: "SM1 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t1" }), // équipe active
-      constraint({ id: "kco", name: "Coach rule", ruleType: "PREFERRED", scope: "COACH", scopeTargetId: "c1" }),
+    constraintOverridesState.data = [
+      periodCopy({ id: "ckc", constraintId: "kc", name: "Club rule", scope: "CLUB", isActive: false }),
+      periodCopy({ id: "ckf", constraintId: "kf", name: "Gym rule", scope: "FACILITY", scopeTargetId: "v1", isActive: true }),
+      periodCopy({ id: "ckco", constraintId: "kco", name: "Coach rule", scope: "COACH", scopeTargetId: "c1", isActive: false }),
     ];
     render(<PeriodConstraints calendarEntryId="e1" />);
-    expect(screen.getByRole("checkbox", { name: "Club rule appliquée cette période" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Gym rule appliquée cette période" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "SM1 rule appliquée cette période" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Club rule appliquée cette période" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Gym rule appliquée cette période" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Coach rule appliquée cette période" })).not.toBeChecked();
   });
 
-  it("reprise: a warning banner counts the season constraints disabled by default", () => {
+  it("reprise: a warning banner counts the period's unticked copies", () => {
     entryState.data = { periodType: "holiday" };
-    constraintsState.data = [
-      constraint({ id: "kc", name: "Club rule", ruleType: "PREFERRED", scope: "CLUB", scopeTargetId: null }),
-      constraint({ id: "kt1", name: "SM1 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t1" }),
-      constraint({ id: "kco", name: "Coach rule", ruleType: "PREFERRED", scope: "COACH", scopeTargetId: "c1" }),
+    constraintOverridesState.data = [
+      periodCopy({ id: "ckc", constraintId: "kc", name: "Club rule", scope: "CLUB" }),
+      periodCopy({ id: "ckt1", constraintId: "kt1", name: "SM1 rule", scope: "TEAM", scopeTargetId: "t1", isActive: false }),
+      periodCopy({ id: "ckco", constraintId: "kco", name: "Coach rule", scope: "COACH", scopeTargetId: "c1", isActive: false }),
     ];
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.getByText(/2 contraintes du planning de saison sont désactivées pour cette période/)).toBeInTheDocument();
   });
 
-  it("reprise: the banner does not count a constraint the manager re-activated", () => {
+  it("reprise: the banner does not count a copy the manager re-ticked", () => {
     entryState.data = { periodType: "holiday" };
-    constraintOverridesState.data = [{ id: "ov1", constraintId: "kt1", isActive: true, schedulePlanId: "plan-1" }];
-    constraintsState.data = [
-      constraint({ id: "kt1", name: "SM1 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t1" }),
-      constraint({ id: "kco", name: "Coach rule", ruleType: "PREFERRED", scope: "COACH", scopeTargetId: "c1" }),
+    constraintOverridesState.data = [
+      periodCopy({ id: "ckt1", constraintId: "kt1", name: "SM1 rule", scope: "TEAM", scopeTargetId: "t1", isActive: true }),
+      periodCopy({ id: "ckco", constraintId: "kco", name: "Coach rule", scope: "COACH", scopeTargetId: "c1", isActive: false }),
     ];
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.getByText(/1 contrainte du planning de saison est désactivée pour cette période/)).toBeInTheDocument();
   });
 
-  it("closure: no 'disabled by default' banner — everything is kept", () => {
-    constraintsState.data = [constraint({ id: "kt1", name: "SM1 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t1" })];
+  it("closure: no 'disabled by default' banner", () => {
+    constraintOverridesState.data = [periodCopy({ id: "ckt1", constraintId: "kt1", name: "SM1 rule", scope: "TEAM", scopeTargetId: "t1" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.queryByText(/du planning de saison (?:sont désactivées|est désactivée) pour cette période/)).toBeNull();
   });
 
-  it("reprise: waits for team overrides before rendering (no wrong-default flash)", () => {
+  it("reprise: waits for team overrides before rendering (no non-applicable flash)", () => {
     entryState.data = { periodType: "holiday" };
     teamOverridesLoadingState.value = true; // team overrides still fetching
-    constraintsState.data = [constraint({ id: "kt", name: "U13 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t2" })];
+    constraintOverridesState.data = [periodCopy({ id: "ckt", constraintId: "kt", name: "U13 rule", scope: "TEAM", scopeTargetId: "t2" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
-    // The team-derived default isn't known yet → the checklist must not render (nor be clickable).
     expect(screen.queryByRole("checkbox", { name: "U13 rule appliquée cette période" })).not.toBeInTheDocument();
-  });
-
-  it("waits for the period overrides query too (no create→422 flash)", () => {
-    constraintOverridesLoadingState.value = true; // period overrides still fetching
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
-    render(<PeriodConstraints calendarEntryId="e1" />);
-    expect(screen.queryByRole("checkbox", { name: "Pas après 20h appliquée cette période" })).not.toBeInTheDocument();
-  });
-
-  it("disables toggles (read-only) when the period overrides query errors — no create→422", async () => {
-    constraintOverridesErrorState.value = true; // overrides list unavailable
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
-    render(<PeriodConstraints calendarEntryId="e1" />); // closure, renders (not hidden)
-    const checkbox = screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" });
-    expect(checkbox).toBeDisabled();
-    await userEvent.click(checkbox);
-    expect(createConstraintOverride).not.toHaveBeenCalled();
   });
 
   it("locks only TEAM constraints on a team-overrides fetch error (non-TEAM stay usable)", () => {
     teamOverridesErrorState.value = true; // can't tell which teams are paused
-    constraintsState.data = [
-      constraint({ id: "kt", name: "U13 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t2" }),
-      constraint({ id: "kc", name: "Club rule", ruleType: "PREFERRED", scope: "CLUB", scopeTargetId: null }),
+    constraintOverridesState.data = [
+      periodCopy({ id: "ckt", constraintId: "kt", name: "U13 rule", scope: "TEAM", scopeTargetId: "t2" }),
+      periodCopy({ id: "ckc", constraintId: "kc", name: "Club rule", scope: "CLUB" }),
     ];
     render(<PeriodConstraints calendarEntryId="e1" />); // closure
     expect(screen.getByRole("checkbox", { name: "U13 rule appliquée cette période" })).toBeDisabled();
@@ -1478,33 +1449,14 @@ describe("PeriodConstraints — inherited constraints toggle", () => {
 
   it("a TEAM constraint of a paused team is non-applicable (disabled, struck, never toggled)", async () => {
     overridesState.data = [{ id: "to1", teamId: "t2", isActive: false, sessionsPerWeek: null, schedulePlanId: "plan-1" }]; // t2 en pause
-    constraintsState.data = [constraint({ id: "kt2", name: "U13 rule", ruleType: "PREFERRED", scope: "TEAM", scopeTargetId: "t2" })];
+    constraintOverridesState.data = [periodCopy({ id: "ckt2", constraintId: "kt2", name: "U13 rule", scope: "TEAM", scopeTargetId: "t2" })];
     render(<PeriodConstraints calendarEntryId="e1" />); // closure by default
     const checkbox = screen.getByRole("checkbox", { name: "U13 rule appliquée cette période" });
     expect(checkbox).toBeDisabled();
     expect(checkbox).not.toBeChecked();
     expect(screen.getByText("(équipe en pause)")).toBeInTheDocument();
     await userEvent.click(checkbox);
-    expect(createConstraintOverride).not.toHaveBeenCalled();
-  });
-
-  it("reprise: keeping a facility (off by default) creates an isActive=true override", async () => {
-    entryState.data = { periodType: "holiday" };
-    constraintsState.data = [constraint({ id: "kf", name: "Gym rule", ruleType: "PREFERRED", scope: "FACILITY", scopeTargetId: "v1" })];
-    render(<PeriodConstraints calendarEntryId="e1" />);
-    await userEvent.click(screen.getByRole("checkbox", { name: "Gym rule appliquée cette période" }));
-    expect(createConstraintOverride).toHaveBeenCalledWith({ schedulePlanId: "plan-1", constraintId: "kf", isActive: true }, expect.anything());
-  });
-
-  it("re-toggling a redundant isActive=true override updates instead of duplicating (P4-12d, no 422)", async () => {
-    // closure default = kept; a stale isActive=true row → box checked. Unchecking must PUT, not POST.
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
-    constraintOverridesState.data = [{ id: "ov1", constraintId: "k1", isActive: true, schedulePlanId: "plan-1" }];
-    render(<PeriodConstraints calendarEntryId="e1" />);
-    expect(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" })).toBeChecked();
-    await userEvent.click(screen.getByRole("checkbox", { name: "Pas après 20h appliquée cette période" }));
-    expect(updateConstraintOverride).toHaveBeenCalledWith({ id: "ov1", body: { schedulePlanId: "plan-1", constraintId: "k1", isActive: false } }, expect.anything());
-    expect(createConstraintOverride).not.toHaveBeenCalled();
+    expect(updateConstraintOverride).not.toHaveBeenCalled();
   });
 
   it("hides a CLUB+targetTag constraint when every tagged team is paused", () => {
@@ -1512,7 +1464,7 @@ describe("PeriodConstraints — inherited constraints toggle", () => {
     tagsState.data = [{ id: "tag-adu", name: "ADULTE", color: null, isSystem: true, axis: "AGE" }];
     tagAssignmentsState.data = [{ id: "a1", teamId: "t2", tagId: "tag-adu", seasonId: "s1" }];
     overridesState.data = [{ id: "to1", teamId: "t2", isActive: false, sessionsPerWeek: null, schedulePlanId: "plan-1" }];
-    constraintsState.data = [constraint({ id: "cg", name: "Groupe Adulte (+ de 18) · pas après 21:00", ruleType: "PREFERRED", scope: "CLUB", scopeTargetId: null, family: "TIME", config: { targetTag: "ADULTE" }, isActive: true })];
+    constraintOverridesState.data = [periodCopy({ id: "ccg", constraintId: "cg", name: "Groupe Adulte (+ de 18) · pas après 21:00", scope: "CLUB", family: "TIME", config: { targetTag: "ADULTE" } })];
 
     render(<PeriodConstraints calendarEntryId="e1" />);
 
@@ -1527,13 +1479,12 @@ describe("PeriodConstraints — inherited constraints toggle", () => {
       { id: "tag-adu", name: "ADULTE", color: null, isSystem: true, axis: "AGE" },
       { id: "tag-comp", name: "COMPETITION", color: null, isSystem: true, axis: "NIVEAU" },
     ];
-    // t1 porte les DEUX tags → l'intersection le vise ; mais t1 est en pause → ensemble actif vide.
     tagAssignmentsState.data = [
       { id: "a1", teamId: "t1", tagId: "tag-adu", seasonId: "s1" },
       { id: "a2", teamId: "t1", tagId: "tag-comp", seasonId: "s1" },
     ];
     overridesState.data = [{ id: "to1", teamId: "t1", isActive: false, sessionsPerWeek: null, schedulePlanId: "plan-1" }];
-    constraintsState.data = [constraint({ id: "cc", name: "Groupe combiné", ruleType: "PREFERRED", scope: "CLUB", scopeTargetId: null, family: "TIME", config: { targetTags: ["ADULTE", "COMPETITION"] }, isActive: true })];
+    constraintOverridesState.data = [periodCopy({ id: "ccc", constraintId: "cc", name: "Groupe combiné", scope: "CLUB", family: "TIME", config: { targetTags: ["ADULTE", "COMPETITION"] } })];
 
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.queryByRole("checkbox", { name: "Groupe combiné appliquée cette période" })).not.toBeInTheDocument();
@@ -1550,22 +1501,22 @@ describe("PeriodConstraints — inherited constraints toggle", () => {
       { id: "a2", teamId: "t1", tagId: "tag-comp", seasonId: "s1" },
     ];
     overridesState.data = []; // t1 actif
-    constraintsState.data = [constraint({ id: "cc", name: "Groupe combiné", ruleType: "PREFERRED", scope: "CLUB", scopeTargetId: null, family: "TIME", config: { targetTags: ["ADULTE", "COMPETITION"] }, isActive: true })];
+    constraintOverridesState.data = [periodCopy({ id: "ccc", constraintId: "cc", name: "Groupe combiné", scope: "CLUB", family: "TIME", config: { targetTags: ["ADULTE", "COMPETITION"] } })];
 
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.getByRole("checkbox", { name: "Groupe combiné appliquée cette période" })).toBeInTheDocument();
   });
 
-  it("does not render on a non-overlay period type (cutoff) — no dead override rows", () => {
+  it("does not render on a non-overlay period type (cutoff)", () => {
     entryState.data = { periodType: "cutoff" };
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
+    constraintOverridesState.data = [periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.queryByRole("checkbox", { name: "Pas après 20h appliquée cette période" })).not.toBeInTheDocument();
   });
 
-  it("does not render while the calendar entry is still loading (no holiday flash / dead override)", () => {
+  it("does not render while the calendar entry is still loading (no holiday flash)", () => {
     entryState.data = undefined; // entry not resolved yet
-    constraintsState.data = [constraint({ id: "k1", name: "Pas après 20h", ruleType: "PREFERRED" })];
+    constraintOverridesState.data = [periodCopy({ id: "ck1", constraintId: "k1", name: "Pas après 20h" })];
     render(<PeriodConstraints calendarEntryId="e1" />);
     expect(screen.queryByRole("checkbox", { name: "Pas après 20h appliquée cette période" })).not.toBeInTheDocument();
   });

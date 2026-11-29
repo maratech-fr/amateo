@@ -62,7 +62,7 @@ use Symfony\Component\Uid\Uuid;
  *   copyInto(string $sourcePlanId, string $targetEntryId) : copie la version POINTÉE du plan SOURCE
  *   dans le plan de l'entrée cible, EN DUR (aucun solve), V1 COMPLETED portant un MARQUEUR de
  *   provenance (`Schedule::solverVersion`), slots identiques (verrous à ORIGINE vraie RESERVATION/MANUAL),
- *   pose le pointeur (`choose`) ET la source de verrous (`pointLockSource`), et copie les 9 familles
+ *   pose le pointeur (`choose`) ET la source de verrous (`pointLockSource`), et copie les familles
  *   ancrées-plan de {@see OverlayManager::purgePlanAnchoredSettings} ; la grille servie
  *   est celle du PLAN SOURCE (jamais celle de la saison). Source NON pointée → naissance VIDE annoncée
  *   (aucune version, le gestionnaire régénère).
@@ -81,13 +81,15 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
     use TenantGucTrait;
 
     /**
-     * Les 9 familles ancrées-plan (OverlayManager::purgePlanAnchoredSettings), dans leur ordre.
+     * Les familles ancrées-plan (OverlayManager::purgePlanAnchoredSettings), dans leur ordre. Bulle, PR 3b : `PlanConstraint`
+     * en sort, inerte jusqu'à la suppression de sa table — la coche d'une période vit sur la copie de la règle.
      *
      * @var list<class-string>
      */
     private const array ANCHORED_FAMILIES = [
         PlanTeam::class,
-        PlanConstraint::class,
+        Constraint::class,
+        TeamLink::class,
         VenueTrainingSlot::class,
         Reservation::class,
         PlanVenue::class,
@@ -99,13 +101,11 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
 
     private const string TEAM_ID = '88888888-8888-4888-8888-888888888888';
 
-    private const string CONSTRAINT_ID = '66666666-6666-4666-8666-666666666666';
-
     private KernelBrowser $client;
 
     private EntityManagerInterface $em;
 
-    /** La copie sœur reproduit la version pointée + les 9 familles + la grille DU PLAN source. */
+    /** La copie sœur reproduit la version pointée + les familles ancrées-plan + la grille DU PLAN source. */
     public function testPointedSourceIsCopiedWholesaleIntoTheSiblingPlan(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
@@ -149,7 +149,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         self::assertContains(LockOrigin::MANUAL->value, $this->distinctLockOrigins($club, $chosen), 'les verrous MANUAL de la source sont conservés');
         self::assertContains(LockOrigin::RESERVATION->value, $this->distinctLockOrigins($club, $chosen), 'les verrous RESERVATION de la source sont conservés');
 
-        // ── Les 9 familles ancrées-plan sont copiées sur le plan cible (grain par grain). ──
+        // ── Les familles ancrées-plan sont copiées sur le plan cible (grain par grain). ──
         foreach (self::ANCHORED_FAMILIES as $family) {
             self::assertSame(
                 $this->countAnchored($club, $family, $sourcePlanId),
@@ -192,6 +192,54 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
             self::assertNotSame([], $rows, \sprintf('témoin : le plan source porte des lignes de %s (sinon l\'égalité serait creuse)', $table));
         }
         self::assertSame($source, $this->settingsOf($club, $targetPlanId), 'le plan sœur porte les mêmes réglages que la source, famille par famille');
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 25) : la copie sœur garde l'identifiant de la source d'origine — une copie venue du planning de
+     * saison reste rattachée à la règle (ou passerelle) de saison, une règle propre à la période source à elle-même —,
+     * reprend le contenu et la coche de la période source, et ne double pas la copie que le plan sœur reçoit à sa naissance.
+     */
+    public function testTheSiblingCopyKeepsTheOriginalSourceOfEachCopiedRuleAndLink(): void
+    {
+        [$user, $club, $season] = $this->createClubWithSeason();
+        $venue = $this->venue($club, $season);
+        $this->seedSeasonGridSlot($club, $season, $venue->getId());
+        $this->scopeGucToClub($club->getId());
+        $seasonPlanId = SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $seasonRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlanId)->setName('Pas le dimanche')
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]])->setIsActive(true);
+        $seasonLink = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlanId)->setTeamAId(self::TEAM_ID)
+            ->setTeamBId('99999999-9999-4999-8999-999999999999')->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
+        $this->em->persist($seasonRule);
+        $this->em->persist($seasonLink);
+        $this->em->flush();
+        $sourceEntry = $this->adaptedPeriod($user, 'Barros (origine des copies)', '2026-03-02', '2026-03-15');
+        $sourcePlanId = $this->planIdOf($club, $sourceEntry);
+        $this->seedPointedVersionWithLockedSlots($club, $season, $sourcePlanId, $venue->getId());
+        $connection = $this->em->getConnection();
+        $this->scopeGucToClub($club->getId());
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$sourcePlanId, $seasonRule->getId()]), 'témoin : la période source, née après la règle de saison, en porte la copie');
+        $connection->executeStatement('UPDATE "constraint" SET is_active = false, config = ? WHERE schedule_plan_id = ? AND copied_from_id = ?', ['{"forbiddenDays":[6,7]}', $sourcePlanId, $seasonRule->getId()]);
+        $ownRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($sourcePlanId)->setName('Pas le lundi')
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [1]])->setIsActive(true);
+        $this->em->persist($ownRule);
+        $this->em->flush();
+        $targetEntry = $this->adaptedPeriod($user, 'Barros (origine des copies, après)', '2026-03-30', '2026-04-05');
+        $targetPlanId = $this->planIdOf($club, $targetEntry);
+
+        self::getContainer()->get(PeriodPlanSiblingCopier::class)->copyInto($sourcePlanId, $targetEntry);
+
+        $this->scopeGucToClub($club->getId());
+        self::assertSame(
+            [$seasonRule->getId() . ' false {"forbiddenDays": [6, 7]}', $ownRule->getId() . ' true {"forbiddenDays": [1]}'],
+            array_map('strval', $connection->fetchFirstColumn('SELECT copied_from_id || \' \' || is_active || \' \' || config::jsonb::text FROM "constraint" WHERE schedule_plan_id = ? ORDER BY name', [$targetPlanId])),
+            'le plan sœur porte une copie par règle de la source, rattachée à sa source d\'origine, au contenu et à la coche de la période source',
+        );
+        self::assertSame(
+            [$seasonLink->getId()],
+            array_map('strval', $connection->fetchFirstColumn('SELECT copied_from_id FROM team_link WHERE schedule_plan_id = ?', [$targetPlanId])),
+            'la passerelle copiée reste rattachée à la passerelle de saison',
+        );
     }
 
     /** Le plafond de séances par jour réglé pour la période source suit dans le plan sœur : la copie reprend la VALEUR. */
@@ -321,7 +369,6 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $seasonId = $season->getId();
 
         $this->em->persist((new PlanTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setParticipating(false));
-        $this->em->persist((new PlanConstraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setConstraintId(self::CONSTRAINT_ID)->setApplies(false));
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
         self::getContainer()->get(PlanComposition::class)->ensureLines($seasonId);
         self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueId]->setParticipating(false);
@@ -399,7 +446,8 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $catalog = self::getContainer()->get(FamilyCatalog::class);
         $rowsByTable = [];
         foreach ($catalog->all() as $class) {
-            if (Level::PLAN !== $catalog->of($class)->level || Schedule::class === $class) {
+            // `PlanConstraint` : inerte depuis la bulle (PR 3b), jamais copiée ni écrite.
+            if (Level::PLAN !== $catalog->of($class)->level || Schedule::class === $class || PlanConstraint::class === $class) {
                 continue;
             }
             $table = $this->em->getClassMetadata($class)->getTableName();
@@ -410,7 +458,9 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         }
         ksort($rowsByTable);
 
-        $own = static fn (array $row): array => array_diff_key($row, array_flip(['id', 'version', 'created_at', 'updated_at', 'schedule_plan_id']));
+        // `copied_from_id` change à la copie (la source d'une copie sœur est la source d'origine) : gardé à part par
+        // {@see testTheSiblingCopyKeepsTheOriginalSourceOfEachCopiedRuleAndLink}.
+        $own = static fn (array $row): array => array_diff_key($row, array_flip(['id', 'version', 'created_at', 'updated_at', 'schedule_plan_id', 'copied_from_id']));
         $byId = [];
         foreach ($rowsByTable as $table => $rows) {
             foreach ($rows as $row) {

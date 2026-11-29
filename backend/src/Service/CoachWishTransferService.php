@@ -15,6 +15,7 @@ use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Exception\ScheduleGenerationInProgressException;
 use App\Plans\PlanComposition;
+use App\Plans\SeasonSlotPhoto;
 use App\Plans\SoclePlan;
 use App\Structure\PersonDirectory;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
@@ -69,6 +70,7 @@ final class CoachWishTransferService
         private readonly PlanComposition $planComposition,
         private readonly PersonDirectory $personDirectory,
         private readonly SoclePlan $soclePlan,
+        private readonly SeasonSlotPhoto $seasonSlotPhoto,
     ) {}
 
     /**
@@ -274,9 +276,10 @@ final class CoachWishTransferService
     }
 
     /**
-     * B (PR 6) — « Garder ses créneaux de saison » : TEAM, toujours PRÉFÉRÉE, sans config (un
-     * marqueur). Le moteur ne la lit jamais comme contrainte ; en génération pleine le backend
-     * émet pour l'équipe les placements de socle en `keep` (jour+heure+gymnase). HARD interdit
+     * B (PR 6) — « Garder ses créneaux de saison » : TEAM, toujours PRÉFÉRÉE. Le moteur ne la lit
+     * jamais comme contrainte ; en génération pleine le backend émet pour l'équipe, en `keep`
+     * (jour+heure+gymnase), la PHOTO prise ici, au transfert (bulle, PR 3b : les séances de la
+     * version en vigueur du planning de saison ce jour-là). HARD interdit
      * (ConstraintValidationService) : une préférence très forte, jamais un épinglage bloquant.
      */
     private function createSeasonSlotsConstraint(CoachWish $wish, string $entryId, string $clubId, string $seasonId): void
@@ -287,8 +290,8 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
-            ->setRuleType(RuleIntensity::PREFERRED)
-            ->setConfig([]);
+            ->setRuleType(RuleIntensity::PREFERRED);
+        $this->seasonSlotPhoto->take($constraint);
         $this->entityManager->persist($constraint);
     }
 

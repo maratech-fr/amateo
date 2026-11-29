@@ -10226,101 +10226,6 @@
                 "summary": "Retrieves the collection of ConstraintPeriodOverride resources.",
                 "description": "Retrieves the collection of ConstraintPeriodOverride resources.",
                 "parameters": []
-            },
-            "post": {
-                "operationId": "api_constraint_period_overrides_post",
-                "tags": [
-                    "ConstraintPeriodOverride"
-                ],
-                "responses": {
-                    "201": {
-                        "description": "ConstraintPeriodOverride resource created",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Creates a ConstraintPeriodOverride resource.",
-                "description": "Creates a ConstraintPeriodOverride resource.",
-                "parameters": [],
-                "requestBody": {
-                    "description": "The new ConstraintPeriodOverride resource",
-                    "content": {
-                        "application/ld+json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ConstraintPeriodOverride.ConstraintPeriodOverrideInput"
-                            }
-                        },
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ConstraintPeriodOverride.ConstraintPeriodOverrideInput"
-                            }
-                        },
-                        "text/html": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ConstraintPeriodOverride.ConstraintPeriodOverrideInput"
-                            }
-                        }
-                    },
-                    "required": true
-                }
             }
         },
         "/api/constraint_period_overrides/{id}": {
@@ -10517,54 +10422,6 @@
                     },
                     "required": true
                 }
-            },
-            "delete": {
-                "operationId": "api_constraint_period_overrides_id_delete",
-                "tags": [
-                    "ConstraintPeriodOverride"
-                ],
-                "responses": {
-                    "204": {
-                        "description": "ConstraintPeriodOverride resource deleted"
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Removes the ConstraintPeriodOverride resource.",
-                "description": "Removes the ConstraintPeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "ConstraintPeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ]
             }
         },
         "/api/constraints/validate": {
@@ -32250,7 +32107,7 @@
             },
             "ConstraintPeriodOverride": {
                 "type": "object",
-                "description": "La coche d'une r\u00e8gle de saison pour une p\u00e9riode : la ligne de la r\u00e8gle dans le plan de p\u00e9riode, vue de l'\u00e9cran comme\nun r\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent du d\u00e9faut de la nature du plan (fermeture : toute\nr\u00e8gle s'applique ; vacances : seules les r\u00e8gles de tout le club). Publier la coche d'un couple (p\u00e9riode, r\u00e8gle) met\nsa ligne \u00e0 jour ; la supprimer la rend au d\u00e9faut. Le planning principal reste intact.",
+                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -32279,39 +32136,46 @@
                     "isActive": {
                         "default": true,
                         "type": "boolean"
+                    },
+                    "name": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "scope": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "scopeTargetId": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "family": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "ruleType": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
                     }
                 }
             },
             "ConstraintPeriodOverride.ConstraintPeriodOverrideInput": {
                 "type": "object",
-                "description": "La coche d'une r\u00e8gle de saison pour une p\u00e9riode : la ligne de la r\u00e8gle dans le plan de p\u00e9riode, vue de l'\u00e9cran comme\nun r\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent du d\u00e9faut de la nature du plan (fermeture : toute\nr\u00e8gle s'applique ; vacances : seules les r\u00e8gles de tout le club). Publier la coche d'un couple (p\u00e9riode, r\u00e8gle) met\nsa ligne \u00e0 jour ; la supprimer la rend au d\u00e9faut. Le planning principal reste intact.",
-                "required": [
-                    "schedulePlanId",
-                    "constraintId"
-                ],
+                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6.",
                 "properties": {
-                    "schedulePlanId": {
-                        "format": "uuid",
-                        "externalDocs": {
-                            "url": "https://schema.org/identifier"
-                        },
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "constraintId": {
-                        "format": "uuid",
-                        "externalDocs": {
-                            "url": "https://schema.org/identifier"
-                        },
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
                     "isActive": {
-                        "description": "false = the constraint is disabled for this period.",
+                        "description": "false = la r\u00e8gle ne s'applique pas pendant cette p\u00e9riode.",
                         "default": true,
                         "type": "boolean"
                     }
@@ -32319,7 +32183,7 @@
             },
             "ConstraintPeriodOverride.html": {
                 "type": "object",
-                "description": "La coche d'une r\u00e8gle de saison pour une p\u00e9riode : la ligne de la r\u00e8gle dans le plan de p\u00e9riode, vue de l'\u00e9cran comme\nun r\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent du d\u00e9faut de la nature du plan (fermeture : toute\nr\u00e8gle s'applique ; vacances : seules les r\u00e8gles de tout le club). Publier la coche d'un couple (p\u00e9riode, r\u00e8gle) met\nsa ligne \u00e0 jour ; la supprimer la rend au d\u00e9faut. Le planning principal reste intact.",
+                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -32348,6 +32212,37 @@
                     "isActive": {
                         "default": true,
                         "type": "boolean"
+                    },
+                    "name": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "scope": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "scopeTargetId": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "family": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "ruleType": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
                     }
                 }
             },
@@ -32386,11 +32281,42 @@
                             "isActive": {
                                 "default": true,
                                 "type": "boolean"
+                            },
+                            "name": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "scope": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "scopeTargetId": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "family": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "ruleType": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "config": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
                             }
                         }
                     }
                 ],
-                "description": "La coche d'une r\u00e8gle de saison pour une p\u00e9riode : la ligne de la r\u00e8gle dans le plan de p\u00e9riode, vue de l'\u00e9cran comme\nun r\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent du d\u00e9faut de la nature du plan (fermeture : toute\nr\u00e8gle s'applique ; vacances : seules les r\u00e8gles de tout le club). Publier la coche d'un couple (p\u00e9riode, r\u00e8gle) met\nsa ligne \u00e0 jour ; la supprimer la rend au d\u00e9faut. Le planning principal reste intact."
+                "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6."
             },
             "ConstraintViolation": {
                 "type": "object",
@@ -40656,7 +40582,7 @@
         },
         {
             "name": "ConstraintPeriodOverride",
-            "description": "La coche d'une r\u00e8gle de saison pour une p\u00e9riode : la ligne de la r\u00e8gle dans le plan de p\u00e9riode, vue de l'\u00e9cran comme\nun r\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent du d\u00e9faut de la nature du plan (fermeture : toute\nr\u00e8gle s'applique ; vacances : seules les r\u00e8gles de tout le club). Publier la coche d'un couple (p\u00e9riode, r\u00e8gle) met\nsa ligne \u00e0 jour ; la supprimer la rend au d\u00e9faut. Le planning principal reste intact."
+            "description": "Les r\u00e8gles d'une p\u00e9riode (chantier \u00ab bulle \u00bb, PR 3b, ADR-0008) : les copies que son plan porte, prises \u00e0 sa naissance.\nLa liste, toujours par plan (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId`\nest l'identifiant \u00e9mis au moteur (celui de la r\u00e8gle d'origine). Publier `{isActive}` sur une copie (`PUT`) la coche ou\nla d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne supprime rien. Elle garde son nom jusqu'au Wizard unique du\nlot 6."
         },
         {
             "name": "Constraint",
