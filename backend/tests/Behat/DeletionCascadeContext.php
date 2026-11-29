@@ -55,6 +55,12 @@ final class DeletionCascadeContext extends BaseContext
     /** @var array<string, string> titre de la période → id de son planning */
     private array $periodPlanIds = [];
 
+    /** @var array<string, int> titre de la période → ses copies de règles, relevées avant sa suppression (bulle, PR 3b) */
+    private array $closureRuleCopiesBefore = [];
+
+    /** Les règles du planning de saison, relevées avant la suppression de la période (bulle, PR 3b). */
+    private int $seasonRulesBefore = 0;
+
     /** @var array<string, string> nom de la compétition → id */
     private array $competitionIds = [];
 
@@ -512,6 +518,11 @@ final class DeletionCascadeContext extends BaseContext
                 throw new RuntimeException(\sprintf('décor : le planning de %s n\'a aucune ligne « %s » avant sa suppression', $title, $label));
             }
         }
+        // Bulle, PR 3b (ligne 25 du plan) : relevés avant la suppression, lus par l'étape qui la juge — la fermeture porte
+        // ses copies des règles du planning de saison, nées avec elle ; le planning de saison porte ses règles (permanentes,
+        // et datées des autres périodes : une règle datée de la fermeture part avec son entrée, par construction).
+        $this->closureRuleCopiesBefore[$title] = $this->count('constraint', \sprintf('schedule_plan_id=\'%s\'', $planId));
+        $this->seasonRulesBefore = $this->count('constraint', $this->seasonRulesOutside($this->periodEntryIds[$title]));
     }
 
     #[When('/^je supprime la fermeture « (?P<title>[^»]+) »$/u')]
@@ -533,6 +544,28 @@ final class DeletionCascadeContext extends BaseContext
             'membre de groupe' => ['shared_training_block_team', $plan],
             'règle de bien-être' => ['implicit_rule_setting', $plan],
         ], 'la fermeture ' . $title . ' supprimée');
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 25 du plan) : supprimer la période emporte les copies de règles que son planning portait, et
+     * aucune règle du planning de saison. Témoin : la fermeture portait au moins une copie avant sa suppression (le petit
+     * club a les règles semées à son inscription, en vigueur depuis la validation du décor).
+     */
+    #[Then('/^la fermeture « (?P<title>[^»]+) » a emporté ses copies de règles, et les règles du planning de saison restent$/u')]
+    public function laFermetureAEmporteSesCopies(string $title): void
+    {
+        $before = $this->closureRuleCopiesBefore[$title] ?? 0;
+        if (0 === $before) {
+            throw new RuntimeException(\sprintf('née d\'un planning de saison qui porte des règles, la fermeture « %s » n\'en portait aucune copie : la suppression ne prouverait rien', $title));
+        }
+        $left = $this->count('constraint', \sprintf('schedule_plan_id=\'%s\'', $this->periodPlanIds[$title]));
+        if (0 !== $left) {
+            throw new RuntimeException(\sprintf('la fermeture « %s » supprimée laisse %d copie(s) de règle sur %d', $title, $left, $before));
+        }
+        $season = $this->count('constraint', $this->seasonRulesOutside($this->periodEntryIds[$title]));
+        if ($season !== $this->seasonRulesBefore) {
+            throw new RuntimeException(\sprintf('supprimer la fermeture « %s » a changé les règles du planning de saison : %d avant, %d après', $title, $this->seasonRulesBefore, $season));
+        }
     }
 
     #[When('je remets la saison à zéro')]
@@ -775,6 +808,17 @@ final class DeletionCascadeContext extends BaseContext
                 throw new RuntimeException(\sprintf('%s : il reste %d ligne(s) « %s »', $subject, $count, $label));
             }
         }
+    }
+
+    /** Les règles du planning de saison, hors les datées de l'entrée nommée (elles partent avec elle). */
+    private function seasonRulesOutside(string $entryId): string
+    {
+        return \sprintf(
+            'schedule_plan_id=(SELECT id FROM schedule_plan WHERE club_id=\'%s\' AND season_id=\'%s\' AND type=\'SEASON\') AND (calendar_entry_id IS NULL OR calendar_entry_id <> \'%s\')',
+            $this->smallClubId,
+            $this->seasonId,
+            $entryId,
+        );
     }
 
     private function count(string $table, string $where): int

@@ -43,33 +43,30 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
     Quand je reprends la grille du planning de saison pour ce gymnase
     Alors la période porte de nouveau l'occupation de la saison
 
-  Scénario: Une règle de saison ajoutée après la naissance d'une fermeture entre dans sa génération
-    Le plan de la fermeture est né avant la règle : elle y entre quand même, comme dans le planning de saison.
-    Décochée puis recochée pour la fermeture, elle revient au défaut de la fermeture, qui l'applique.
-    Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
-    Et une fermeture déjà créée
-    Quand j'ajoute la règle de saison « pas le vendredi »
-    Et je décoche puis je recoche « pas le vendredi » pour la fermeture
-    Et je génère une version de la fermeture
-    Alors la génération de la fermeture respecte « pas le vendredi »
-
-  Plan du scénario: Une règle de saison ajoutée après la naissance d'une période attend la validation, ma coche l'emporte
-    Le plan de la période est né avant la règle. Tant que le planning de saison n'est pas validé de nouveau, la règle
-    n'entre pas dans la période, même posée pour tout le club ; ma décoche l'emporte sur tout défaut. À la validation,
-    des vacances prennent une règle de tout le club, pas une règle d'équipe : prouvé par
-    tests/Api/ConstraintScopeChangeTest.php, bloquant.
+  Plan du scénario: Une règle de saison ajoutée après la naissance d'une période n'apparaît pas dans la période
+    Le plan de la période est né avant la règle : ni sa liste de règles ni sa demande au moteur ne la connaissent, même
+    posée pour tout le club. Pour l'y appliquer, on la saisit dans la période.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
     Et <période>
     Quand j'ajoute la règle de saison « pas le vendredi » <portée>
-    Et <geste>
-    Et je génère une version de la période
-    Alors la génération de la période <verdict> « pas le vendredi »
+    Alors « pas le vendredi » n'est pas dans les règles de la période
+    Et sa génération l'ignore
 
     Exemples:
-      | période                  | portée                        | geste                                            | verdict  |
-      | une fermeture déjà créée | pour une équipe de la période | je décoche « pas le vendredi » pour la période   | ignore   |
-      | des vacances déjà créées | pour une équipe de la période | je laisse les règles de la période à leur défaut | ignore   |
-      | des vacances déjà créées | pour tout le club             | je laisse les règles de la période à leur défaut | ignore   |
+      | période                  | portée                        |
+      | une fermeture déjà créée | pour une équipe de la période |
+      | des vacances déjà créées | pour une équipe de la période |
+      | des vacances déjà créées | pour tout le club             |
+
+  Scénario: Une fermeture née après qu'une règle est éteinte dans la saison la porte décochée, et je peux l'y cocher pour elle seule
+    Cochée dans la fermeture, la règle s'y applique ; dans le planning de saison, elle reste éteinte.
+    Étant donné un petit club réaliste dont le planning de saison est en vigueur, et des vacances à venir
+    Et la règle « SM1 pas avant 20:30 » éteinte dans le planning de saison
+    Quand je crée une fermeture du Gymnase Nord
+    Alors cette règle y est décochée
+    Quand je la coche pour cette fermeture
+    Alors la génération de la fermeture respecte « SM1 pas avant 20:30 »
+    Et la règle reste éteinte dans le planning de saison
 
   Plan du scénario: Chaque plan a sa règle de trajet entre gymnases ; des vacances naissent avec celle du planning de saison en vigueur
     La règle de trajet se règle plan par plan : la régler dans des vacances ne touche pas le planning de saison, la

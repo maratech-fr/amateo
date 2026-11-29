@@ -59,6 +59,13 @@ final class PlanTeamsSmallClubContext extends BaseContext
 
     private string $holidayVersionTwoId = '';
 
+    /** La règle « SM1 pas avant 20:30 », éteinte dans le planning de saison (A1), la fermeture née ensuite et sa copie. */
+    private string $offRuleId = '';
+
+    private string $closurePlanId = '';
+
+    private string $offRuleCopyId = '';
+
     /** @var array<string, string> famille des réglages des vacances → son état à la génération de la version 1 */
     private array $holidayStateOfVersionOne = [];
 
@@ -385,6 +392,115 @@ final class PlanTeamsSmallClubContext extends BaseContext
         }
     }
 
+    /**
+     * Bulle, PR 3b (ligne 23 du plan, scénario A1 du lot 9) : une règle d'équipe dure « SM1 pas avant 20:30 », saisie
+     * éteinte dans le planning de saison et rendue en vigueur par « Valider ces modifications » (le jeton de la liste vue).
+     */
+    #[Given('/^la règle « SM1 pas avant 20:30 » éteinte dans le planning de saison$/u')]
+    public function laRegleSm1EteinteDansLaSaison(): void
+    {
+        $rule = $this->apiPost('constraints', [
+            'name' => 'SM1 pas avant 20:30 (éteinte en saison)', 'scope' => 'TEAM', 'scopeTargetId' => $this->teamId('SM1'),
+            'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '20:30'], 'isActive' => false,
+        ], $this->smallClubToken);
+        if (!\in_array($rule['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('la règle « SM1 pas avant 20:30 » a été refusée (HTTP %d) — %s', $rule['status'], json_encode($rule['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->offRuleId = $this->smallClubStringField($rule['json'], 'id');
+        $seasonPlanId = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' LIMIT 1', $this->smallClubId), admin: true);
+        $impact = $this->apiGet(\sprintf('schedule_plans/%s/pending-impact', $seasonPlanId), $this->smallClubToken);
+        $applied = $this->apiPost(\sprintf('schedule_plans/%s/apply-pending-changes', $seasonPlanId), ['confirmChanges' => $impact['json']['changesToken'] ?? null], $this->smallClubToken);
+        if (200 !== $applied['status']) {
+            throw new RuntimeException(\sprintf('valider ces modifications a répondu %d (200 attendu) — %s', $applied['status'], json_encode($applied['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Le geste « Adapter » d'une fermeture du Gymnase Nord : l'entrée, la règle datée qui ferme le gymnase, le plan. */
+    #[When('je crée une fermeture du Gymnase Nord')]
+    public function jeCreeUneFermetureDuGymnaseNord(): void
+    {
+        $start = $this->smallClubFutureMonday(70);
+        $end = date('Y-m-d', (int) strtotime($start . ' +4 days'));
+        $entryId = $this->createSmallClubClosureEntry($start, $end, 'Fermeture du Gymnase Nord (règle éteinte en saison)');
+        $closed = $this->apiPost('constraints', [
+            'name' => 'Gymnase Nord fermé', 'scope' => 'FACILITY', 'scopeTargetId' => $this->smallClubVenueIds['Gymnase Nord'],
+            'family' => 'FACILITY', 'ruleType' => 'HARD', 'config' => ['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end],
+            'calendarEntryId' => $entryId,
+        ], $this->smallClubToken);
+        if (!\in_array($closed['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('la fermeture du Gymnase Nord a été refusée (HTTP %d) — %s', $closed['status'], json_encode($closed['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->closurePlanId = $this->openSmallClubPeriodPlan($entryId);
+    }
+
+    /** La liste des règles de la fermeture (une ligne par copie, `constraintId` = l'identifiant de la règle de saison) porte la copie, décochée. */
+    #[Then('cette règle y est décochée')]
+    public function cetteRegleYEstDecochee(): void
+    {
+        $copy = $this->offRuleCopyInTheClosure();
+        if (false !== ($copy['isActive'] ?? null)) {
+            throw new RuntimeException(\sprintf('née après que la règle est éteinte en saison, la fermeture devrait la porter décochée ; lu : %s', json_encode($copy, \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->offRuleCopyId = (string) ($copy['id'] ?? '');
+    }
+
+    /** Le geste de l'étape Règles de la fermeture : cocher sa copie (`PUT /api/constraint_period_overrides/{id}`). */
+    #[When('je la coche pour cette fermeture')]
+    public function jeLaCochePourCetteFermeture(): void
+    {
+        $ticked = $this->apiPut(\sprintf('constraint_period_overrides/%s', $this->offRuleCopyId), ['isActive' => true], $this->smallClubToken);
+        if (200 !== $ticked['status']) {
+            throw new RuntimeException(\sprintf('cocher la règle pour la fermeture a répondu %d (200 attendu) — %s', $ticked['status'], json_encode($ticked['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /**
+     * Une version de la fermeture, générée maintenant : la règle part active avec sa demande, pour SM1, à 20:30 ; SM1 a
+     * des séances, aucune avant 20:30 (la règle est dure), aucune au Gymnase Nord fermé.
+     */
+    #[Then('/^la génération de la fermeture respecte « SM1 pas avant 20:30 »$/u')]
+    public function laGenerationDeLaFermetureRespecteSm1(): void
+    {
+        $version = $this->generateSmallClubPeriodVersion($this->closurePlanId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération de la fermeture n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        $sent = $this->dbalScalar(
+            \sprintf(
+                'SELECT COALESCE(string_agg((c->>\'scopeTargetId\') || \'=\' || COALESCE(c->\'config\'->>\'minStartTime\', \'\') || \'=\' || (c->>\'isActive\'), \',\'), \'\') AS behatval'
+                . ' FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE s.id=\'%s\' AND c->>\'id\' = \'%s\'',
+                $version['id'],
+                $this->offRuleId,
+            ),
+            admin: true,
+        );
+        if ($this->teamId('SM1') . '=20:30=true' !== $sent) {
+            throw new RuntimeException(\sprintf('cochée pour la fermeture, la règle devrait partir active avec sa demande, pour SM1, à 20:30 ; lu : « %s »', $sent));
+        }
+        $sessions = $this->dbalScalar(
+            \sprintf(
+                'SELECT COUNT(*) || \'|\' || COUNT(*) FILTER (WHERE start_time < \'20:30:00\') || \'|\' || COUNT(*) FILTER (WHERE venue_id = \'%s\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'',
+                $this->smallClubVenueIds['Gymnase Nord'],
+                $version['id'],
+                $this->teamId('SM1'),
+            ),
+            admin: true,
+        );
+        [$total, $early, $north] = explode('|', $sessions) + [1 => '', 2 => ''];
+        if ('0' === $total || '0' !== $early || '0' !== $north) {
+            throw new RuntimeException(\sprintf('SM1 dans la fermeture : %s séance(s), %s avant 20:30, %s au Gymnase Nord fermé (au moins une, zéro, zéro attendus)', $total, $early, $north));
+        }
+    }
+
+    #[Then('la règle reste éteinte dans le planning de saison')]
+    public function laRegleResteEteinteEnSaison(): void
+    {
+        $rule = $this->apiGet(\sprintf('constraints/%s', $this->offRuleId), $this->smallClubToken);
+        if (200 !== $rule['status'] || false !== ($rule['json']['isActive'] ?? null)) {
+            throw new RuntimeException(\sprintf('cocher la règle pour la fermeture ne la rallume pas dans le planning de saison (HTTP %d, isActive = %s)', $rule['status'], json_encode($rule['json']['isActive'] ?? null)));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
@@ -423,6 +539,26 @@ final class PlanTeamsSmallClubContext extends BaseContext
     private function holidayLockSource(): string
     {
         return $this->dbalScalar(\sprintf('SELECT COALESCE(lock_source_schedule_id::text, \'\') AS behatval FROM schedule_plan WHERE id = \'%s\'', $this->holidayPlanId), admin: true);
+    }
+
+    /**
+     * La copie de la règle éteinte dans la fermeture, telle que l'étape Règles la lit (`GET /api/constraint_period_overrides`).
+     *
+     * @return array<string, mixed>
+     */
+    private function offRuleCopyInTheClosure(): array
+    {
+        $listed = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s&itemsPerPage=1000', $this->closurePlanId), $this->smallClubToken);
+        if (200 !== $listed['status']) {
+            throw new RuntimeException(\sprintf('la liste des règles de la fermeture a été refusée (HTTP %d)', $listed['status']));
+        }
+        foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $member) {
+            if (\is_array($member) && $this->offRuleId === ($member['constraintId'] ?? null)) {
+                return $member;
+            }
+        }
+
+        throw new RuntimeException(\sprintf('la fermeture née après que la règle est éteinte en saison ne porte pas sa copie ; liste lue : %s', json_encode($listed['json'], \JSON_UNESCAPED_UNICODE)));
     }
 
     private function teamId(string $team): string
