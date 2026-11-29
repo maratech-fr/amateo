@@ -257,6 +257,20 @@ Limites, écrites :
 - Documents du lot (§12).
 - Tests : lignes 40 à 46. `/security-review` : non.
 
+**Livrée le 2026-11-29 (PR 6), sur `lot/conception`, non déployée.** Écarts au plan, tels que livrés :
+- (a) Migration `Version20261212120000`, irréversible (aucun `down()`), jouée par la chaîne (constante `TEAM_FIELDS_MIGRATION` de `Lot4MigrationChainTest`) : garde (équipe avec un jour de match sans habitude de même équipe et même saison, ou un gymnase imposé en colonne), suppression de `team.match_day`, `team.forced_venue_id` et `idx_team_forced_venue`, retrait de `forcedVenueId` des copies (`schedule_state.data`, ligne `Team`) ; une copie sans la clé n'est pas réécrite.
+- (b) `ScheduleConstraintBuilder` émet `teams[].forcedVenueId` à `null` en dur ; `deriveMatchDay` ne garde que l'habitude (`max` des jours ISO, `null` sans habitude, plus de repli sur le champ). `Team`, `TeamInput`, `TeamResource`, `TeamStateProcessor`, `CascadePlan`, `InForceCoherence` et `SeasonTransitionService` ne portent plus aucun des deux champs ; l'API des équipes les ignore s'ils sont envoyés.
+- (c) Décor de la chaîne complété par `@complete` : les sections 7 et 8 de `tests/Fixtures/lot-4/decor-avant.sql` (intouché) reçoivent l'habitude de SM1 par `tests/Fixtures/lot-9/complements.sql`, forme « -- @complete <section> » (le lecteur de `Lot4MigrationChainTest` la distingue de « -- @reference … @base … » : une section complétée sur place, pas une référence neuve). Sans elle, la garde de la migration rencontrerait le jour de match en colonne sans habitude. Les demandes 7 et 8 restent identiques.
+- (d) Condition de `fixTransitionIds` (`tests/EngineRequestSocleNetDecorTrait.php`) : l'équipe sans gymnase imposé garde son rang de numérotation après les gymnases (la ligne `team` est sautée quand `isset($pending['venue'])`), sinon chaque identifiant fixé après elle se décale. La référence 20 ne change que d'une valeur, `teams[].forcedVenueId` (`null`).
+- (e) La branche « champ d'équipe » de `PreSolvePreventionWarnings` (gymnase imposé d'une équipe tel que le moteur le résout) est retirée : la clé vaut toujours nul, seule la règle « impose ce gymnase » nourrit l'alerte « aucun créneau ».
+- (f) Le snapshot OpenAPI régénéré perd les deux champs de `Team` et rattrape un écart de la PR 3b : cinq descriptions de « règles d'une période » portaient encore la mention « chantier bulle, PR 3b » que le code n'a plus.
+- (g) `TeamMatchDayIsoMigrationTest` est retiré (il gardait une migration déjà jouée sur la colonne supprimée) ; `Api/TeamMatchDayAndForcedVenueTest` est neuf et bloquant (`ci.yml`, `docs/testing/blocking-tests.md`) ; `HabitPayloadParityTest`, `LoadVersionTest`, `PreSolvePreventionWarningsTest`, `TeamInputValidationTest`, `SeasonTransitionServiceTest` et `DeletionImpactParityTest` perdent leurs cas du champ supprimé (filets : ligne « Retirés par `tank` » ci-dessous). Aucun fichier de `frontend/`.
+
+Limites, écrites :
+- La mesure 1 (§6) n'est pas encore relevée en production.
+- La clé de lecture de la production, pour `link`, est à débloquer par le fondateur.
+- La migration s'annule si la mesure 1 ou la mesure 2 n'est pas à 0 : elle refuse, elle ne convertit pas ; retour au fondateur (§12).
+
 ## 5. Contrats nouveaux
 
 ```php
