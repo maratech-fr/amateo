@@ -70,6 +70,9 @@ final class DeletionCascadeContext extends BaseContext
     /** L'objet de structure que le scénario « à revoir » supprime : `teams|<id>`, `venues|<id>` ou `coaches|<id>`. */
     private string $doomed = '';
 
+    /** Faux pour le seul coach sans séance : tout autre objet du scénario tient des séances dans chaque planning. */
+    private bool $doomedHoldsSessions = true;
+
     #[Given('un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré')]
     public function unPetitClubDeTroisEquipes(): void
     {
@@ -614,6 +617,7 @@ final class DeletionCascadeContext extends BaseContext
             'le coach « Camille », qui tient des séances' => 'coaches|' . $this->smallClubCoachIds['Camille'],
             default => 'coaches|' . $this->coachWithoutSessionsCheckedInFebruary(),
         };
+        $this->doomedHoldsSessions = !str_starts_with($objet, 'un coach sans séance');
         [$route, $id] = explode('|', $this->doomed);
         $column = ['venues' => 'venue_id', 'teams' => 'team_id', 'coaches' => 'coach_id'][$route];
         $inForce = $this->sessionsIn($this->structurePlans['saison'], $column, $id);
@@ -645,6 +649,11 @@ final class DeletionCascadeContext extends BaseContext
                 throw new RuntimeException(\sprintf('la fenêtre de suppression devrait lister le planning « %s » ; plans servis : %s', $key, json_encode($impact['json']['plans'] ?? null, \JSON_UNESCAPED_UNICODE)));
             }
             $sessions = $this->sessionsIn($planId, $column, $id);
+            // Témoin : un objet qui tient des séances en a dans chaque planning (les vacances sont transcrites du socle) ;
+            // sans lui, « 0 annoncé = 0 compté » passerait d'un compte jamais fait.
+            if ($this->doomedHoldsSessions && 0 === $sessions) {
+                throw new RuntimeException(\sprintf('décor : l\'objet n\'a aucune séance dans le planning « %s » : le compte ne prouverait rien', $key));
+            }
             if ($sessions !== ($plan['sessions'] ?? null) || ('Noël' === $key) !== ($plan['finished'] ?? null)) {
                 throw new RuntimeException(\sprintf('« %s » devrait s\'annoncer avec %d séance(s) et terminé=%s ; servi : %s', $key, $sessions, 'Noël' === $key ? 'oui' : 'non', json_encode($plan, \JSON_UNESCAPED_UNICODE)));
             }
@@ -730,11 +739,11 @@ final class DeletionCascadeContext extends BaseContext
         return $coachId;
     }
 
-    /** Les séances de l'objet dans la version en vigueur du plan, à défaut sa version chargée. */
+    /** Les séances de l'objet dans la version en vigueur du plan, à défaut sa version chargée, à défaut sa version terminée la plus récente. */
     private function sessionsIn(string $planId, string $column, string $id): int
     {
         return (int) $this->dbalScalar(\sprintf(
-            'SELECT COUNT(*) AS behatval FROM schedule_slot_template s JOIN schedule_plan p ON s.schedule_id = COALESCE(p.chosen_schedule_id, p.lock_source_schedule_id) WHERE p.id=\'%s\' AND s.%s=\'%s\'',
+            'SELECT COUNT(*) AS behatval FROM schedule_slot_template s JOIN schedule_plan p ON s.schedule_id = COALESCE(p.chosen_schedule_id, p.lock_source_schedule_id, (SELECT v.id FROM schedule v WHERE v.schedule_plan_id = p.id AND v.status = \'COMPLETED\' ORDER BY v.created_at DESC, v.version_number DESC LIMIT 1)) WHERE p.id=\'%s\' AND s.%s=\'%s\'',
             $planId,
             $column,
             $id,
