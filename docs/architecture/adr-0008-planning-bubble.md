@@ -40,18 +40,26 @@ gestionnaire avait déjà validé.
 
 ## État de la réalisation
 
-Livré (PR 1 du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
+Livré (PR 1 et 2 du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
 quatre PR : 1, 2, 3a, 3b) : valider un planning de saison ne supprime aucun plan de période, n'exige aucun jeton et ne répond
-plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte plus que `changes[].cold`, sans
-liste de plannings supprimés ; « Valider ces modifications » garde le jeton de la liste vue ; une ligne de règle posée hors
-naissance d'un plan (équipe, gymnase, règle créés ensuite) naît décochée ; changer la portée d'une règle ne touche aucune
-ligne de période ; raccourcir une fermeture s'annonce `shift`, jamais `vanish`.
+plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte que `changes[].cold` et
+`changes[].structure`, sans liste de plannings supprimés ; « Valider ces modifications » garde le jeton de la liste vue ; une
+ligne posée hors naissance d'un plan (équipe, gymnase, règle créés ensuite) naît décochée ; changer la portée d'une règle ne
+touche aucune ligne de période ; raccourcir une fermeture s'annonce `shift`, jamais `vanish`.
+
+Décision 3, livrée : la marque `schedule_plan.structure_changed_at` (servie `structureChanged`, faux pour une période
+terminée au jour du club) s'écrit par `App\Plans\StructureMark` seulement, trois écrivains : la suppression d'une équipe, d'un
+gymnase ou d'un coach (`EntityCascadeDeleter`, donc aussi l'effacement d'une personne), la naissance décochée d'une équipe ou
+d'un gymnase dans une période (`PlanComposition::ensureLines`), les deux validations quand la liste porte une équipe, un
+gymnase, un coach principal ou un coach-joueur coché dans la période. Elle s'éteint par « J'ai vu »
+(`alert-seen {kind: structure_changed}`) ou par une version réussie née au plus tard dans la même seconde que la marque
+(génération, transcription). Décision 4, livrée : `deletion-impact` liste chaque planning touché (`plans[]`), période
+terminée comprise.
 
 Pas encore livré, état intermédiaire jusqu'à la PR 3b : `PlanComposition::settleLines` retire encore les lignes d'une règle
 sortie de l'en vigueur (supprimée ou datée), puis ajoute les lignes manquantes (`ensureLines`) ; une règle modifiée dans le
-planning de saison reste lue en direct par une période (`PeriodConstraintSelector`). Le message « à revoir » (décision 3) et
-la liste d'impacts d'une suppression (décision 4) arrivent avec la PR 2. Tant que le chantier n'est pas livré, les docs de
-`specs/courantes/` décrivent le code tel qu'il est.
+planning de saison reste lue en direct par une période (`PeriodConstraintSelector`). Tant que le chantier n'est pas livré, les
+docs de `specs/courantes/` décrivent le code tel qu'il est.
 
 ## Conséquences
 
