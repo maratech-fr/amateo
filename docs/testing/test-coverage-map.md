@@ -87,6 +87,7 @@ cité et VERT). Chacun énonce ce qu'il protège et le scénario qu'il autoriser
   principal libre ; équipe sans principal ou à adjoint seul inchangée). NR *constraint semantics* :
   `CrossStack/MatchPlacementSemanticsGateTest` (**bloquant**, détail `blocking-tests.md`) — le second coach tient la
   séance, le match de l'autre reste sur son idéal, contre le VRAI moteur.
+- **Règles de match stockées → radar et alerte de cohérence** : `Integration/Service/MatchRuleRadarSourceTest` (une règle CLUB stricte hors de laquelle un domicile est posé lève `CLUB_RULE_VIOLATION`, un gymnase interdit à l'équipe lève `TEAM_VENUE_FORBIDDEN`, une fois chacun) et `Integration/Api/ClubRuleCoherenceApiTest` (une règle saisie par l'API est lue par `GET /api/match-constraints/coherence` : le créneau idéal qui la viole est rendu sous elle). Les trois lectures sont dans `MatchConstraintRepository`, partagées avec le placement (`CrossStack/ForbiddenVenuePayloadParityTest`) ; hors liste bloquante.
 - **`Integration/Service/ConflictRadarLeagueWindowTest`** (écrit PR4b, falsifié 2 sens) — la copie club
   `club_league_window` corrigée par le gestionnaire est LUE par le radar (`ConflictRadarLoader` → `LeagueEnvelopeResolver`) :
   un domicile de championnat hors de cette fenêtre crie `LEAGUE_WINDOW_VIOLATION`, dedans rien, sans copie rien ; une coupe n'est jamais jugée contre elle mais sur son seul coup d'envoi (08:00–21:00 bornes comprises, férié compris : `CUP_KICKOFF_OUT_OF_HOURS`) — bloquant (axe sens des contraintes, lot 7 PR 4b). Repli FAIT de `les-conflits:130`.

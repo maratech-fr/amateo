@@ -10,7 +10,6 @@ use App\Entity\ClubLeagueWindow;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Fixture;
 use App\Entity\LeagueWindowInterface;
-use App\Entity\MatchConstraint;
 use App\Entity\Season;
 use App\Entity\SportCategory;
 use App\Entity\Team;
@@ -20,15 +19,14 @@ use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\ConflictPersonRole;
-use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
-use App\Enum\RuleIntensity;
 use App\Matches\FederalFollowUp;
 use App\Matches\HandPlaced;
 use App\Plans\InForce;
+use App\Repository\MatchConstraintRepository;
 use App\Service\Conflicts\DayHoldings;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -104,6 +102,7 @@ final class MatchPlacementPayloadBuilder
         private readonly HandPlaced $handPlaced,
         private readonly FederalFollowUp $followUp,
         private readonly InForce $inForce,
+        private readonly MatchConstraintRepository $matchConstraints,
     ) {}
 
     /**
@@ -154,45 +153,16 @@ final class MatchPlacementPayloadBuilder
         // règle PREFERRED est une pénalité. Les amicaux en sont exemptés
         // (structurel : jamais confiés au solveur). Scopé club+saison par les
         // filtres Doctrine.
-        /** @var list<MatchConstraint> $clubRules */
-        $clubRules = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::CLUB], ['id' => 'ASC']);
+        $clubRules = $this->matchConstraints->kickoffRules();
         // P4-272 ④ — les INTERDICTIONS de gymnase par équipe (scope TEAM, toujours HARD).
         // Émises par équipe dans teams[].forbiddenVenueIds : le solveur retire ces gymnases
         // du domaine de l'équipe. Scopé club+saison par les filtres Doctrine.
-        /** @var list<MatchConstraint> $teamVenueBans */
-        $teamVenueBans = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::TEAM], ['id' => 'ASC']);
-        $forbiddenVenuesByTeam = [];
-        foreach ($teamVenueBans as $ban) {
-            // Défensif : seule une règle HARD portant équipe + gymnase interdit compte
-            // (le processeur n'écrit rien d'autre en scope TEAM).
-            $teamId = $ban->getScopeTargetId();
-            $venueId = $ban->getVenueId();
-            if (RuleIntensity::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
-                continue;
-            }
-            $forbiddenVenuesByTeam[$teamId][$venueId] = true;
-        }
+        $forbiddenVenuesByTeam = $this->matchConstraints->forbiddenVenuesByTeam();
         // P4-272 ⑤ — les INDISPONIBILITÉS d'entraîneur (scope COACH, toujours SOFT). Émises
         // en bloc top-level `coachUnavailabilities` : le solveur pénalise (W_COACH_UNAVAILABLE)
         // un candidat dont le coup d'envoi tombe dans la plage d'un coach de l'équipe, sans
         // jamais bloquer. Scopé club+saison par les filtres Doctrine.
-        /** @var list<MatchConstraint> $coachUnavailabilities */
-        $coachUnavailabilities = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::COACH], ['id' => 'ASC']);
-        $coachUnavailabilityRows = [];
-        foreach ($coachUnavailabilities as $unavailability) {
-            // Défensif : un coach est requis (le processeur l'exige) ; une ligne sans cible
-            // ne porterait aucune indisponibilité exploitable.
-            $coachId = $unavailability->getScopeTargetId();
-            if (null === $coachId) {
-                continue;
-            }
-            $coachUnavailabilityRows[] = [
-                'coachId' => $coachId,
-                'daysOfWeek' => $unavailability->getDaysOfWeek(),
-                'kickoffMin' => $unavailability->getKickoffMin()?->format('H:i'),
-                'kickoffMax' => $unavailability->getKickoffMax()?->format('H:i'),
-            ];
-        }
+        $coachUnavailabilityRows = $this->matchConstraints->coachUnavailabilities();
 
         // PR2 — les dates FÉRIÉES du territoire du club dans la fenêtre de saison. Émises
         // top-level `publicHolidays` : pour une date fériée le moteur utilise la ligne « Jours
@@ -351,7 +321,7 @@ final class MatchPlacementPayloadBuilder
                 'matchMinutes' => $profile->matchMinutes,
                 // P4-272 ④ — les gymnases INTERDITS à cette équipe (scope TEAM HARD). Le
                 // solveur les retire de son domaine ; trié pour un payload déterministe.
-                'forbiddenVenueIds' => $this->sortedKeys($forbiddenVenuesByTeam[$team->getId()] ?? []),
+                'forbiddenVenueIds' => $forbiddenVenuesByTeam[$team->getId()] ?? [],
             ];
             // Copie NON vide mais équipe non mappée : diag PAR ÉQUIPE (« ta fenêtre
             // n'a pas trouvé preneuse »). Copie VIDE : on N'ÉMET PAS ce diag par
@@ -405,11 +375,11 @@ final class MatchPlacementPayloadBuilder
                 // P4-272 ③ — bloc top-level : chaque règle porte son type, ses jours
                 // ISO et sa fourchette de coup d'envoi (bornes nullables). Le solveur
                 // fait respecter les HARD et pénalise les PREFERRED violées.
-                'clubRules' => array_map(static fn (MatchConstraint $rule): array => [
-                    'ruleType' => $rule->getRuleType()->value,
-                    'daysOfWeek' => $rule->getDaysOfWeek(),
-                    'kickoffMin' => $rule->getKickoffMin()?->format('H:i'),
-                    'kickoffMax' => $rule->getKickoffMax()?->format('H:i'),
+                'clubRules' => array_map(static fn (array $rule): array => [
+                    'ruleType' => $rule['ruleType'],
+                    'daysOfWeek' => $rule['daysOfWeek'],
+                    'kickoffMin' => $rule['kickoffMin'],
+                    'kickoffMax' => $rule['kickoffMax'],
                 ], $clubRules),
                 // P4-272 ⑤ — bloc top-level : chaque indisponibilité porte son coach, ses
                 // jours ISO et sa fourchette de coup d'envoi (bornes nullables). Le solveur
@@ -616,21 +586,5 @@ final class MatchPlacementPayloadBuilder
     private function clockTime(int $minutes): string
     {
         return \sprintf('%02d:%02d', intdiv($minutes, 60) % 24, $minutes % 60);
-    }
-
-    /**
-     * Les clés d'un set (valeurs `true`), triées — pour un payload déterministe
-     * insensible à l'ordre d'insertion des uuid.
-     *
-     * @param array<string, true> $set
-     *
-     * @return list<string>
-     */
-    private function sortedKeys(array $set): array
-    {
-        $keys = array_keys($set);
-        sort($keys);
-
-        return $keys;
     }
 }

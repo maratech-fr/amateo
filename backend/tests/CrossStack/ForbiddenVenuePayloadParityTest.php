@@ -22,6 +22,7 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionProperty;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 /**
@@ -39,7 +40,9 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  *    échouerait) ;
  *  - le payload N'INVENTE RIEN : une équipe SANS interdiction porte `[]`, et une règle
  *    de scope CLUB (③, sans gymnase) NE FUIT PAS dans `forbiddenVenueIds` ;
- *  - un AUTRE club ne fuit pas (RLS : le GUC scope le club courant).
+ *  - un AUTRE club ne fuit pas (RLS : le GUC scope le club courant) ;
+ *  - plusieurs interdictions sur une équipe partent dédoublonnées et triées par gymnase,
+ *    quel que soit l'ordre des règles stockées.
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -69,6 +72,34 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
 
         self::assertSame([$forbidden->getId()], $forbiddenByTeam[$banned->getId()] ?? null, 'le gymnase interdit voyage sur l\'équipe visée');
         self::assertSame([], $forbiddenByTeam[$free->getId()] ?? null, 'une équipe sans interdiction porte []');
+    }
+
+    /**
+     * Une équipe interdite de plusieurs gymnases reçoit chaque gymnase UNE fois, triés par
+     * identifiant — jamais dans l'ordre des règles stockées : les identifiants de règle
+     * croissent quand ceux des gymnases décroissent, et une interdiction est saisie deux fois
+     * (aucune unicité en base). La demande ne dépend ni de l'ordre de saisie ni d'un doublon.
+     */
+    public function testSeveralBansOnOneTeamTravelOnceEachSortedByVenue(): void
+    {
+        [$club, $season] = $this->seed();
+        $team = $this->team($club, $season, 'U15M1');
+        $venues = [
+            $this->venue($club, $season, 'Gymnase A'),
+            $this->venue($club, $season, 'Gymnase B'),
+            $this->venue($club, $season, 'Gymnase C'),
+        ];
+        usort($venues, static fn (Venue $a, Venue $b): int => strcmp($b->getId(), $a->getId()));
+        $banIds = [$this->uuid(), $this->uuid(), $this->uuid(), $this->uuid()];
+        sort($banIds);
+        foreach ([$venues[0], $venues[0], $venues[1], $venues[2]] as $i => $venue) {
+            $this->ban($club, $season, $team, $venue, $banIds[$i]);
+        }
+        $this->em->flush();
+
+        $expected = array_map(static fn (Venue $venue): string => $venue->getId(), array_reverse($venues));
+
+        self::assertSame($expected, $this->forbiddenVenuesByTeam($club, $season->getId())[$team->getId()] ?? null, 'chaque gymnase interdit une fois, triés par identifiant');
     }
 
     /**
@@ -141,9 +172,12 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         return $out;
     }
 
-    private function ban(Club $club, Season $season, Team $team, Venue $venue): MatchConstraint
+    private function ban(Club $club, Season $season, Team $team, Venue $venue, ?string $id = null): MatchConstraint
     {
         $ban = new MatchConstraint;
+        if (null !== $id) {
+            new ReflectionProperty(MatchConstraint::class, 'id')->setValue($ban, $id);
+        }
         $ban->setClubId($club->getId());
         $ban->setSeasonId($season->getId());
         $ban->setScope(ConstraintScope::TEAM);
@@ -154,6 +188,15 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         $this->em->persist($ban);
 
         return $ban;
+    }
+
+    private function uuid(): string
+    {
+        $bytes = random_bytes(16);
+        $bytes[6] = \chr((\ord($bytes[6]) & 0x0F) | 0x40);
+        $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
+
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 
     private function team(Club $club, Season $season, string $name): Team

@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Unit\Service;
 
-use App\Entity\MatchConstraint;
 use App\Entity\Team;
 use App\Entity\TeamMatchHabit;
-use App\Enum\ConstraintScope;
 use App\Enum\MatchWeek;
 use App\Enum\RuleIntensity;
 use App\Service\ClubRuleCoherenceChecker;
@@ -81,18 +79,18 @@ final class ClubRuleCoherenceCheckerTest extends TestCase
 
     /**
      * @param list<int> $days
+     *
+     * @return array{id: string, ruleType: string, daysOfWeek: list<int>, kickoffMin: ?string, kickoffMax: ?string}
      */
-    private function rule(string $id, RuleIntensity $type, array $days, ?string $min, ?string $max): MatchConstraint
+    private function rule(string $id, RuleIntensity $type, array $days, ?string $min, ?string $max): array
     {
-        $rule = new MatchConstraint;
-        $rule->setId($id);
-        $rule->setScope(ConstraintScope::CLUB);
-        $rule->setRuleType($type);
-        $rule->setDaysOfWeek($days);
-        $rule->setKickoffMin(null === $min ? null : new DateTimeImmutable($min));
-        $rule->setKickoffMax(null === $max ? null : new DateTimeImmutable($max));
-
-        return $rule;
+        return [
+            'id' => $id,
+            'ruleType' => $type->value,
+            'daysOfWeek' => $days,
+            'kickoffMin' => $min,
+            'kickoffMax' => $max,
+        ];
     }
 
     private function team(string $id, string $name): Team
