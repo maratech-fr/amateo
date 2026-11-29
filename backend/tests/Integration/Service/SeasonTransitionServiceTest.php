@@ -179,10 +179,10 @@ final class SeasonTransitionServiceTest extends KernelTestCase
             'une seule ligne au club, entre les lieux que les gymnases copiés partagent, sans recopie',
         );
 
-        // Team: forcedVenueId remapped to the copied venue, name untouched.
+        // Team: name untouched (lot 9, PR 6 : le gymnase imposé ne vit plus sur l'équipe ; sa règle « impose ce gymnase »
+        // se recopie remappée, testConstraintsArePermanentOnlyWithRemappedTargets).
         $newTeams = $this->em->getRepository(Team::class)->findBy(['seasonId' => $target->getId()], ['name' => 'ASC']);
         self::assertSame('SM1', $newTeams[0]->getName());
-        self::assertSame($newVenues[0]->getId(), $newTeams[0]->getForcedVenueId());
         // Club-scoped referentials shared: same category/tier ids.
         self::assertSame($refs['teamA']->getSportCategoryId(), $newTeams[0]->getSportCategoryId());
 

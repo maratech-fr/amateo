@@ -140,31 +140,6 @@ final class LoadVersionTest extends WebTestCase
         self::assertSame($v2->getId(), $this->loadedOf($this->soclePlanId), 'l\'étoile ne bouge pas');
     }
 
-    /**
-     * Ligne 13 : le gymnase imposé d'une équipe, supprimé depuis la version, ne revient pas (ni le gymnase, ni le champ
-     * de l'équipe) et ne laisse rien « en attente » : l'état de travail ne diffère pas de la copie, références mortes
-     * ôtées.
-     */
-    public function testAForcedVenueDeletedSinceDoesNotComeBackAndLeavesNothingPending(): void
-    {
-        $sud = $this->loadVenue('Gymnase Sud');
-        $this->loadVenue('Gymnase Nord');
-        $u15 = $this->loadTeam('U15', 'U15');
-        $this->em->getConnection()->executeStatement('UPDATE team SET forced_venue_id = ? WHERE id = ?', [$sud->getId(), $u15->getId()]);
-        $v1 = $this->loadVersionOf($this->soclePlanId);
-        $this->em->getConnection()->executeStatement('UPDATE team SET forced_venue_id = NULL WHERE id = ?', [$u15->getId()]);
-        $this->deleteVenue($sud->getId());
-        $v2 = $this->loadVersionOf($this->soclePlanId);
-        $this->makeLoaded($v2);
-
-        $this->loadVersion($v1->getId());
-
-        $this->assertLoadAccepted('charger une version dont le gymnase imposé a disparu');
-        self::assertNull($this->loadScalar('SELECT forced_venue_id FROM team WHERE id = ?', [$u15->getId()]), 'le champ ne désigne pas un gymnase disparu');
-        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM venue WHERE id = ?', [$sud->getId()]), 'le gymnase supprimé ne revient pas');
-        $this->assertNothingPendingAgainst($v1->getId());
-    }
-
     /** Ligne 13 : la catégorie d'une équipe, supprimée depuis la version, ne revient pas et ne laisse rien « en attente ». */
     public function testACategoryDeletedSinceIsNotPutBackAndLeavesNothingPending(): void
     {
