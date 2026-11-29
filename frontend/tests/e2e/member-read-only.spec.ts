@@ -209,7 +209,9 @@ async function addPendingSeasonGridSlot(manager: Page): Promise<{ slotId: string
 /**
  * Bulle, PR 2 (ligne 14 du plan) — décor du bandeau de structure, posé par le GESTIONNAIRE et par l'API (geste réel) :
  * une équipe créée (elle reçoit sa ligne dans le planning de saison) puis supprimée — le planning de saison est touché,
- * le serveur le marque « à revoir ». Rend l'id du planning de saison ; la marque s'éteint en `finally` par « J'ai vu ».
+ * le serveur le marque « à revoir », ainsi que les plannings de période en cours ou à venir où l'équipe est arrivée
+ * décochée. Rend l'id du planning de saison ; en `finally`, chaque planning marqué par ce décor s'éteint par « J'ai vu »
+ * ({@link structureMarkedPlanIds}).
  */
 async function markSeasonPlanByDeletingATeam(manager: Page): Promise<string> {
   const me = (await (await manager.request.get("/api/me")).json()) as { seasonPlan?: { id?: string } | null };
@@ -227,6 +229,14 @@ async function markSeasonPlanByDeletingATeam(manager: Page): Promise<string> {
   return planId;
 }
 
+/** Les plannings du club « à revoir » (`structureChanged`), lus par le gestionnaire. */
+async function structureMarkedPlanIds(manager: Page): Promise<Set<string>> {
+  const res = await manager.request.get("/api/schedule_plans");
+  const body = (await res.json()) as { id: string; structureChanged?: boolean }[] | { member?: { id: string; structureChanged?: boolean }[] };
+  const plans = Array.isArray(body) ? body : (body.member ?? []);
+  return new Set(plans.filter((plan) => true === plan.structureChanged).map((plan) => plan.id));
+}
+
 test.describe("Membre — lecture seule de bout en bout", () => {
   test("club établi : chaque écran se lit, rien ne s'écrit, rien ne sort", async ({ page, browser }) => {
     test.setTimeout(240_000);
@@ -235,7 +245,7 @@ test.describe("Membre — lecture seule de bout en bout", () => {
     let locatedVenueId = "";
     let occupancyId = "";
     let pendingSlotId = "";
-    let markedPlanId = "";
+    let markedBeforeDecor: Set<string> | null = null;
     try {
       await loginSeededClub(manager);
       const meRes = await manager.request.get("/api/me");
@@ -252,7 +262,8 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       occupancyId = await createSeasonOccupancy(manager);
       const pendingDecor = await addPendingSeasonGridSlot(manager);
       pendingSlotId = pendingDecor.slotId;
-      markedPlanId = await markSeasonPlanByDeletingATeam(manager);
+      markedBeforeDecor = await structureMarkedPlanIds(manager);
+      await markSeasonPlanByDeletingATeam(manager);
 
       await becomeMember(page, manager, ara, email);
       const watch = watchMember(page);
@@ -341,9 +352,15 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       if ("" !== pendingSlotId) {
         await manager.request.delete(`/api/venue_training_slots/${pendingSlotId}`).catch(() => undefined);
       }
-      if ("" !== markedPlanId) {
-        // Le club seedé sert aux autres specs (référence visuelle) : la marque s'éteint par le geste « J'ai vu ».
-        await manager.request.post(`/api/schedule_plans/${markedPlanId}/alert-seen`, { data: { kind: "structure_changed" } }).catch(() => undefined);
+      if (null !== markedBeforeDecor) {
+        // Le club seedé sert aux autres specs (référence visuelle) : chaque planning que le décor a marqué — le planning de
+        // saison et les périodes en cours ou à venir où l'équipe éphémère est arrivée décochée — s'éteint par « J'ai vu » ;
+        // une marque posée avant le décor reste.
+        const before = markedBeforeDecor;
+        const markedByDecor = [...(await structureMarkedPlanIds(manager).catch(() => new Set<string>()))].filter((id) => !before.has(id));
+        for (const planId of markedByDecor) {
+          await manager.request.post(`/api/schedule_plans/${planId}/alert-seen`, { data: { kind: "structure_changed" } }).catch(() => undefined);
+        }
       }
       await manager.context().close();
     }

@@ -26,7 +26,7 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Exemples:
       | objet                                                                                |
       | le « Gymnase Nord », sans match                                                      |
-      | l'équipe « U13F1 »                                                                   |
+      | l'équipe « SM1 »                                                                     |
       | le coach « Camille », qui tient des séances                                          |
       | un coach sans séance, dont l'indisponibilité est cochée dans les vacances de février |
 

@@ -605,12 +605,12 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
-    #[Given('/^(?P<objet>le « Gymnase Nord », sans match|l\'équipe « U13F1 »|le coach « Camille », qui tient des séances|un coach sans séance, dont l\'indisponibilité est cochée dans les vacances de février)$/u')]
+    #[Given('/^(?P<objet>le « Gymnase Nord », sans match|l\'équipe « SM1 »|le coach « Camille », qui tient des séances|un coach sans séance, dont l\'indisponibilité est cochée dans les vacances de février)$/u')]
     public function lObjetDeStructure(string $objet): void
     {
         $this->doomed = match ($objet) {
             'le « Gymnase Nord », sans match' => 'venues|' . $this->smallClubVenueIds['Gymnase Nord'],
-            'l\'équipe « U13F1 »' => 'teams|' . $this->smallClubTeamIds['U13F1'],
+            'l\'équipe « SM1 »' => 'teams|' . $this->smallClubTeamIds['SM1'],
             'le coach « Camille », qui tient des séances' => 'coaches|' . $this->smallClubCoachIds['Camille'],
             default => 'coaches|' . $this->coachWithoutSessionsCheckedInFebruary(),
         };
