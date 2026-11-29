@@ -14,13 +14,17 @@ use App\Plans\PlanState;
 use App\Plans\PlanStates;
 use App\Plans\SeasonSlotPhoto;
 use App\Service\TenantConnectionContext;
+use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * La conversion du chantier « Les plannings dans leur bulle », PR 3b (ADR-0008) : chaque plan de période né avant elle
@@ -28,7 +32,9 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * reçoit sa photo. Jouée UNE fois par la procédure manuelle, site fermé, après les migrations et
  * `app:plans:capture-version-states` ; rien d'automatique ne la lance.
  *
- * Pour chaque plan de période qui porte encore des lignes `plan_constraint`, dans une transaction par saison :
+ * Pour chaque plan de période non converti — il porte encore des lignes `plan_constraint`, ou il est né avant la
+ * migration des copies sans en porter aucune alors que l'en vigueur lui a quelque chose à copier (une saison sans règle
+ * permanente, avec des passerelles) —, dans une transaction par saison :
  *  - une copie par règle permanente en vigueur (lue par la porte {@see InForce}), coche = celle de sa ligne ET la case
  *    de la règle ; une règle en vigueur qui n'existe plus et n'a plus de ligne (emportée avec son équipe, son gymnase
  *    ou son coach) est écartée, comme la lisait la génération ; une copie par passerelle en vigueur ;
@@ -39,8 +45,11 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  *
  * Elle s'arrête sans rien écrire (code 1) si une règle en vigueur n'a pas sa ligne, si une ligne ne correspond à aucune
  * règle en vigueur, ou si une règle « garder ses créneaux » est permanente (elle n'existe que datée) : chaque cas est
- * nommé. Rejouée, elle n'écrit rien. `--check` n'écrit rien et rend 1 tant qu'une ligne `plan_constraint` reste ou
- * qu'une règle « garder ses créneaux » n'a pas sa photo.
+ * nommé. Rejouée, elle n'écrit rien : un plan converti porte ses copies. `--check` n'écrit rien et rend 1 tant qu'un plan
+ * de période n'est pas converti ou qu'une règle « garder ses créneaux » n'a pas sa photo.
+ *
+ * Limite : un plan né avant la migration auquel l'en vigueur n'avait rien à copier le jour de la conversion reste sans
+ * copie ; rejouée après qu'une passerelle est ajoutée au planning de saison, la commande la lui copierait.
  */
 #[AsCommand(
     name: SeasonSlotPhoto::CONVERSION_COMMAND,
@@ -48,6 +57,11 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 )]
 final class ConvertPeriodRulesCommand extends Command
 {
+    /** La migration qui crée `copied_from_id` : un plan de période né avant elle n'a pas reçu ses copies à sa naissance. */
+    private const string COPIES_MIGRATION = 'DoctrineMigrations\Version20261211120000';
+
+    private ?string $copiesMigrationExecutedAt = null;
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly TenantConnectionContext $tenantConnectionContext,
@@ -55,13 +69,15 @@ final class ConvertPeriodRulesCommand extends Command
         private readonly PlanBirth $planBirth,
         private readonly PlanStates $planStates,
         private readonly SeasonSlotPhoto $seasonSlotPhoto,
+        #[Autowire(service: 'doctrine.dbal.admin_connection')]
+        private readonly Connection $adminConnection,
     ) {
         parent::__construct();
     }
 
     protected function configure(): void
     {
-        $this->addOption('check', null, InputOption::VALUE_NONE, 'Write nothing; fail while a plan_constraint line remains or a keep-season-slots rule has no photo.');
+        $this->addOption('check', null, InputOption::VALUE_NONE, 'Write nothing; fail while a period plan is not converted or a keep-season-slots rule has no photo.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -95,7 +111,7 @@ final class ConvertPeriodRulesCommand extends Command
         foreach ($clubIds as $clubId) {
             $this->inClub($clubId, function () use (&$errors): void {
                 array_push($errors, ...$this->permanentKeepRules());
-                foreach ($this->plansWithLines() as $plan) {
+                foreach ($this->plansToConvert() as $plan) {
                     array_push($errors, ...$this->analysed($plan['id'], $plan['seasonId'])['errors']);
                 }
             });
@@ -111,7 +127,7 @@ final class ConvertPeriodRulesCommand extends Command
         foreach ($clubIds as $clubId) {
             $this->inClub($clubId, function () use (&$plans, &$photos): void {
                 $bySeason = [];
-                foreach ($this->plansWithLines() as $plan) {
+                foreach ($this->plansToConvert() as $plan) {
                     $bySeason[$plan['seasonId']][] = $plan['id'];
                 }
                 foreach ($bySeason as $seasonId => $planIds) {
@@ -142,15 +158,50 @@ final class ConvertPeriodRulesCommand extends Command
         }
     }
 
-    /** @return list<array{id: string, seasonId: string}> les plans de période du club qui portent encore des lignes */
-    private function plansWithLines(): array
+    /**
+     * Les plans de période du club à convertir : ceux qui portent encore des lignes de règle, et ceux nés avant la
+     * migration des copies qui n'en portent aucune ni aucune copie, quand l'en vigueur leur a quelque chose à copier.
+     * Un plan converti porte ses copies : il n'est plus retenu.
+     *
+     * @return list<array{id: string, seasonId: string}>
+     */
+    private function plansToConvert(): array
     {
-        return array_map(
-            static fn (array $row): array => ['id' => (string) $row['id'], 'seasonId' => (string) $row['season_id']],
-            $this->entityManager->getConnection()->fetchAllAssociative(
-                'SELECT p.id, p.season_id FROM schedule_plan p WHERE p.type <> \'SEASON\' AND EXISTS (SELECT 1 FROM plan_constraint l WHERE l.schedule_plan_id = p.id) ORDER BY p.season_id, p.id',
-            ),
-        );
+        $plans = [];
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT p.id, p.season_id, EXISTS (SELECT 1 FROM plan_constraint l WHERE l.schedule_plan_id = p.id) AS has_lines FROM schedule_plan p'
+            . ' WHERE p.type <> \'SEASON\' AND (EXISTS (SELECT 1 FROM plan_constraint l WHERE l.schedule_plan_id = p.id)'
+            . ' OR (p.created_at < CAST(:bornBefore AS timestamptz)'
+            . ' AND NOT EXISTS (SELECT 1 FROM "constraint" c WHERE c.schedule_plan_id = p.id AND c.copied_from_id IS NOT NULL)'
+            . ' AND NOT EXISTS (SELECT 1 FROM team_link t WHERE t.schedule_plan_id = p.id AND t.copied_from_id IS NOT NULL)))'
+            . ' ORDER BY p.season_id, p.id',
+            ['bornBefore' => $this->copiesMigrationExecutedAt()],
+        ) as $row) {
+            $plan = ['id' => (string) $row['id'], 'seasonId' => (string) $row['season_id']];
+            if (true !== $row['has_lines']) {
+                $analysis = $this->analysed($plan['id'], $plan['seasonId']);
+                if ([] === $analysis['rules'] && [] === $analysis['links'] && [] === $analysis['errors']) {
+                    continue; // rien à copier : le plan est converti tel quel
+                }
+            }
+            $plans[] = $plan;
+        }
+
+        return $plans;
+    }
+
+    /** L'instant de la migration des copies, lu sur la connexion d'administration (le rôle applicatif ne lit pas cette table). */
+    private function copiesMigrationExecutedAt(): string
+    {
+        if (null === $this->copiesMigrationExecutedAt) {
+            $raw = $this->adminConnection->fetchOne('SELECT executed_at FROM doctrine_migration_versions WHERE version = ?', [self::COPIES_MIGRATION]);
+            if (!\is_string($raw)) {
+                throw new RuntimeException('The period copies migration has not run: nothing to convert.');
+            }
+            $this->copiesMigrationExecutedAt = new DateTimeImmutable($raw)->format(\DATE_ATOM);
+        }
+
+        return $this->copiesMigrationExecutedAt;
     }
 
     /**
@@ -294,8 +345,8 @@ final class ConvertPeriodRulesCommand extends Command
     private function unconverted(): array
     {
         $missing = array_map(
-            static fn (array $plan): string => \sprintf('Le planning de période %s porte encore des lignes de règle.', $plan['id']),
-            $this->plansWithLines(),
+            static fn (array $plan): string => \sprintf('Le planning de période %s n\'a pas ses copies de règles et de passerelles.', $plan['id']),
+            $this->plansToConvert(),
         );
         foreach ($this->keepRulesWithoutPhoto() as $row) {
             $missing[] = \sprintf('La règle « garder ses créneaux de saison » %s n\'a pas sa photo.', $row['id']);
