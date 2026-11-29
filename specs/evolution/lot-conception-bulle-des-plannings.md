@@ -68,6 +68,19 @@
 - Feature renommée : `le-socle-commande-les-plans.feature` devient `chaque-planning-vit-dans-sa-bulle.feature` (`behat.dist.php:129`).
 - Tests : lignes 1 à 8. `/security-review` : non.
 
+**Livrée le 2026-11-29 (PR 1), sur `lot/conception`, non déployée.** Écarts au plan, tels que livrés :
+- (a) Références 12, 13 et 24 regravées, pas seulement la 24 : U17 et la contrainte 42, posées après la naissance du plan dans le décor, naissent décochées et sortent des demandes ; les données existantes ne changent pas. Les trois références changent de sens (« ce qui part avec la demande d'une période née avant »), les autres restent identiques à l'octet.
+- (b) La chaîne de migration compare ces trois cas à des références `.migree.json` rangées à côté (`Lot4MigrationChainTest::MIGRATED_REFERENCES`) : la base migrée garde ses lignes de période cochées.
+- (c) Raccourcir une fermeture s'annonce `shift` ; `vanish` n'existe plus (`ClosureWindowPlanner`).
+- (d) La phrase F16 (« Vos plannings de période gardent leurs règles, leur grille et leurs séances ») ne s'affiche qu'au dialogue de validation d'un planning de saison, pas dans « Valider ces modifications », dont l'introduction le dit déjà.
+- (e) `CalendarEntryRepository::findFutureHolidayMotherIds` est retiré avec `keptWishes`, son seul lecteur.
+
+Limites, telles que livrées :
+- L'état intermédiaire du plan tient : une règle supprimée ou datée quitte encore les périodes à la validation, une règle modifiée y est encore lue.
+- `cold_changed_at` est écrit à la seconde (`DATE_ATOM`) : une doléance reçue la même seconde que la validation ne porte pas la mention.
+- Le bandeau du Wizard (texte F21) est long.
+- Au dialogue de validation, la phrase de l'écran « seule cette version sera conservée… » reste à côté de la phrase rassurante.
+
 ### PR 2 · « La structure informe »
 
 - Migration réversible : `schedule_plan.structure_changed_at`.
@@ -506,7 +519,7 @@ ScheduleConstraintBuilder::withSeasonSlotKeepReferences(array $payload, array $p
 - backend/tests/Integration/Migration/Lot4MigrationChainTest.php
 - backend/tests/CrossStack/SeasonSlotKeepSemanticsGateTest.php
 - backend/tests/Fixtures/engine-requests/periode-3-generation-sur-place-verrou-garder-creneaux.json
-- backend/features/le-socle-commande-les-plans.feature
+- backend/features/chaque-planning-vit-dans-sa-bulle.feature
 - backend/features/voeux-des-coachs.feature
 - frontend/src/features/wizard/steps/PeriodTeams.tsx
 - frontend/src/features/wizard/steps/PeriodConstraints.tsx

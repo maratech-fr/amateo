@@ -125,12 +125,15 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   → 422 (`OrphanPinGuard`). Les verrous HARD d'une période survivent à « Régénérer » (version
   SOURCE du plan, `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan` ; « Charger » les pose).
 - **Chaque planning vit dans sa bulle** (ADR-0008, décision du fondateur du 2026-11-28, **réalisation
-  en cours** — remplace « le socle commande les plans de période » : décisions 6 et 10 de l'ADR-0007,
-  invariant 14 de l'ADR-0002) : une période copie les règles du planning de saison à sa naissance et ne
-  les suit plus ; un changement de structure (équipes, gymnases, coachs, coach principal) INFORME les
-  plannings (« à revoir »), il n'en supprime aucun. ⚠ **Le code est en transition** : il applique encore
-  l'ancienne règle (valider un socle dont le froid change détruit les plans de période futurs, critère
-  `startDate > today` ; les lignes de règle sont propagées aux périodes) — lire le code, pas la cible.
+  en cours**, plan `specs/evolution/lot-conception-bulle-des-plannings.md` — remplace « le socle commande
+  les plans de période » : décisions 6 et 10 de l'ADR-0007, invariant 14 de l'ADR-0002) : une période
+  copie les règles du planning de saison à sa naissance et ne les suit plus ; un changement de structure
+  (équipes, gymnases, coachs, coach principal) INFORMERA les plannings (« à revoir »), il n'en supprime
+  aucun. ⚠ **Le code est en transition** : **livré (PR 1)** — valider ne supprime plus aucun plan de
+  période, sans jeton ; une ligne posée après la naissance d'un plan naît décochée ; **pas encore** —
+  une règle supprimée ou datée quitte encore les périodes à la validation (`PlanComposition::settleLines`)
+  et une règle modifiée y est encore lue en direct (`PeriodConstraintSelector`), le message « à revoir »
+  vient en PR 2 — lire le code, pas la cible.
   Reste vrai : **aucune génération de période sans socle EN VIGUEUR** (`SocleGuard`) — « et si le socle
   n'a pas de version ? » est un cas IMPOSSIBLE, jamais un repli à écrire.
 - **Contrat backend⇄engine** : Pydantic ⇄ payload, `engine/CONTRACT_VERSION` (**1.12**, un seul
