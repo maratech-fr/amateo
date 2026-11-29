@@ -89,6 +89,9 @@ final class TsFieldsMatchOpenApiSchemaTest extends TestCase
         // pour rafraîchir les rencontres — un renommage serveur le rendrait muet sans bruit.
         'matches/LeagueValidationOutlook' => ['ts' => 'matches/api/competitions.ts', 'interface' => 'LeagueValidationOutlook', 'response' => ['GET', '/api/fixtures/league-validation']],
         'planning/ValidateImpact' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateImpact', 'response' => ['GET', '/api/schedules/{id}/validate-impact']],
+        // Bulle, PR 2 — une ligne de ce que change la validation ; `structure` (servi) décide la phrase « à revoir » des deux dialogues.
+        'planning/ValidateChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateChange', 'response' => ['GET', '/api/schedules/{id}/validate-impact'], 'items' => 'changes'],
+        'planning/PendingChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateChange', 'response' => ['GET', '/api/schedule_plans/{id}/pending-impact'], 'items' => 'changes'],
         // Lot 5 — le coach qui tiendra les séances d'une équipe dont le coach principal change, lu par les deux dialogues.
         'planning/ValidateCoachChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateCoachChange', 'response' => ['GET', '/api/schedules/{id}/validate-impact'], 'items' => 'coachChanges'],
         'planning/PendingCoachChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateCoachChange', 'response' => ['GET', '/api/schedule_plans/{id}/pending-impact'], 'items' => 'coachChanges'],

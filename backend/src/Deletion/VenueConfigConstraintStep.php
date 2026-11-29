@@ -46,13 +46,23 @@ final readonly class VenueConfigConstraintStep implements CascadeStep
         );
     }
 
+    /**
+     * Les contraintes que l'étape emporte (lues aussi par {@see TouchedPlans}, qui range chacune dans son planning).
+     *
+     * @return list<string>
+     */
+    public function constraintIds(EntityManagerInterface $entityManager, DeletionTarget $target): array
+    {
+        return array_map(strval(...), $entityManager->getConnection()->fetchFirstColumn(
+            'SELECT id FROM "constraint" WHERE ' . $this->matching(),
+            $this->parameters($target),
+        ));
+    }
+
     public function execute(EntityManagerInterface $entityManager, DeletionTarget $target): void
     {
         $connection = $entityManager->getConnection();
-        $constraintIds = $connection->fetchFirstColumn(
-            'SELECT id FROM "constraint" WHERE ' . $this->matching(),
-            $this->parameters($target),
-        );
+        $constraintIds = $this->constraintIds($entityManager, $target);
         if ([] === $constraintIds) {
             return;
         }

@@ -97,6 +97,31 @@ final readonly class InForce
     }
 
     /**
+     * Bulle, PR 2 — parmi les règles en vigueur ({@see self::rows}), celles qui n'existent plus dans le vivant : une
+     * règle qui renaît de la copie après avoir été emportée (par la suppression d'une équipe, d'un gymnase ou d'un coach,
+     * ses lignes de période avec elle) ou supprimée en attendant la validation. Un lecteur de lignes de période les
+     * écarte quand il ne leur trouve pas de ligne, au lieu de lever.
+     *
+     * @return array<string, true> identifiants
+     */
+    public function deadRuleIds(string $seasonId): array
+    {
+        $metadata = $this->entityManager->getClassMetadata(Constraint::class);
+        $live = [];
+        foreach ($this->liveRows($seasonId, Constraint::class, $metadata) as $row) {
+            $live[$row->getId()] = true;
+        }
+        $dead = [];
+        foreach ($this->rows($seasonId, Constraint::class) as $row) {
+            if (!isset($live[$row->getId()])) {
+                $dead[$row->getId()] = true;
+            }
+        }
+
+        return $dead;
+    }
+
+    /**
      * Les lignes en vigueur d'une famille, pour une saison : des objets détachés, jamais persistés.
      *
      * @template T of object

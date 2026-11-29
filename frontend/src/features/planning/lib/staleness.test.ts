@@ -37,6 +37,17 @@ describe("stalenessMessage", () => {
   });
 });
 
+describe("stalenessMessage — plan marqué « à revoir » (bulle, PR 2)", () => {
+  // Promesse : quand le bandeau de structure s'affiche, le bandeau « périmé » ne dit plus « vos données ont changé » —
+  // un seul bandeau porte ce fait. La retouche à la main reste dite.
+  it("tait la cause « vos données ont changé » quand le plan est marqué, et garde la retouche à la main", () => {
+    expect(stalenessMessage({ ...NONE, structureChanged: true, structureMarked: true })).toBeNull();
+    const msg = stalenessMessage({ manuallyEdited: true, structureChanged: true, readOnly: false, structureMarked: true });
+    expect(msg).toContain("modifié à la main");
+    expect(msg).not.toContain("vos données ont changé");
+  });
+});
+
 describe("stalenessMessage — version non chargée", () => {
   it("se tait sur une version consultée : la bannière de consultation dit déjà tout", () => {
     expect(stalenessMessage({ manuallyEdited: true, structureChanged: true, readOnly: false, notLoaded: true })).toBeNull();

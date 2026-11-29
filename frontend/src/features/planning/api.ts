@@ -1357,6 +1357,8 @@ export interface ValidateChange {
   family: string;
   count: number;
   cold: boolean;
+  /** Bulle, PR 2 — SERVI : la ligne porte de la structure ; validée, les plannings de période concernés seront « à revoir ». */
+  structure: boolean;
 }
 
 /** Lot 5 — une équipe dont le coach principal change, et le coach qui tiendra ses séances (null : l'équipe n'a plus

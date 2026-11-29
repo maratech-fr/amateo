@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/shared/api/client";
 
-import { markPlanAlertSeen } from "./api";
+import { markPlanAlertSeen, markStructureSeen } from "./api";
 import { useMarkPlanAlertSeen } from "./queries";
 
 /**
@@ -40,6 +40,20 @@ describe("markPlanAlertSeen / useMarkPlanAlertSeen (P4-503)", () => {
     expect(mockPost).toHaveBeenCalledTimes(1);
     expect(mockPost.mock.calls[0][0]).toBe("schedule_plans/pl-1/alert-seen");
     expect(mockPost.mock.calls[0][1]).toEqual({ json: { kind: "auto_validated" } });
+  });
+
+  /**
+   * Bulle, PR 2 — « J'ai vu » sur « La structure du club a changé » poste le genre `structure_changed` sur la même route ;
+   * il n'éteint que la marque de structure (le serveur le garantit : `SchedulePlanAlertSeenTest`).
+   */
+  it("markStructureSeen poste {kind: structure_changed} sur schedule_plans/{id}/alert-seen", async () => {
+    mockPost.mockReturnValue({ json: () => Promise.resolve({ id: "pl-1" }) } as unknown as ReturnType<typeof api.post>);
+
+    await expect(markStructureSeen("pl-1")).resolves.toEqual({ id: "pl-1" });
+
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][0]).toBe("schedule_plans/pl-1/alert-seen");
+    expect(mockPost.mock.calls[0][1]).toEqual({ json: { kind: "structure_changed" } });
   });
 
   /** Après « J'ai vu », les plans du radar (clé `calendar-entries`) sont invalidés : la carte disparaît sans recharger la page. */

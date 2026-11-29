@@ -156,6 +156,17 @@ vers `constraint`** : « Charger » efface puis réinsère les règles permanent
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant). La table remplace
 `constraint_period_override` (supprimée).
 
+## `schedule_plan.structure_changed_at` — la marque « à revoir », écrite en SQL borné au club
+
+La marque « La structure du club a changé : ce planning est à revoir » est une colonne de `schedule_plan` (table déjà sous
+RLS, aucune politique neuve). `App\Plans\StructureMark` l'écrit et l'éteint en SQL brut, hors unité de travail, et borne
+chaque écriture au club du contexte par `p.club_id::text = current_setting('app.club_id', true)` (`OF_CURRENT_CLUB_SQL`) :
+un identifiant de plan d'un autre club ne s'écrit pas et rien ne lève. Cette clause est une ceinture : la RLS reste la
+garde et la clause n'est pas isolable par un test (sous la RLS, la ligne d'un autre club est déjà invisible). La lecture
+(`markedAmong`) est bornée par le `club_id` du plan. Gardé par `tests/Security/PlanCompositionTenantIsolationTest.php`
+(step bloquant) : une suppression dans un club ne marque aucun plan d'un autre, et l'écrivain, nourri des plans d'un autre
+club, ne marque que ceux du club courant.
+
 ## `engagement` — l'équipe d'une compétition, deux clés composées avec le club
 
 `engagement` (une ligne par (compétition, équipe) : libellé FBI, poule, journées attendues ; `Version20261203120000`)

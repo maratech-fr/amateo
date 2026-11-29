@@ -91,6 +91,24 @@ Limites, telles que livrées :
 - Écran : bandeau sur `/planning` (plan validé compris), carte à l'accueil ; quand le bandeau de structure s'affiche, le bandeau « périmé » ne dit plus « vos données ont changé ».
 - Tests : lignes 9 à 14. `/security-review` : **oui, courte**.
 
+**Livrée le 2026-11-29 (PR 2), sur `lot/conception`, non déployée.** Écarts au plan, tels que livrés :
+- (a) L'extinction par une version réussie compare en `<=` à la seconde : `created_at` et la marque sont rangés à la seconde, une version née dans la seconde de la marque l'éteint ; la transcription d'un planning de période l'éteint aussi.
+- (b) Les trois écrivains passent par une classe, `App\Plans\StructureMark` (entrée publique : `SchedulePlanProvisioner`), qui écrit en SQL, bornée au club du contexte, à l'horloge réelle et non à la date simulée d'une démo.
+- (c) `structureChanged` est lu en SQL (`StructureMark::markedAmong`), la marque s'écrivant hors de l'unité de travail.
+- (d) Dans « Valider ces modifications », la phrase de structure est autonome (`applyStructureNote`) ; au dialogue de validation d'un planning de saison, elle s'ajoute à celle des plannings de période.
+- (e) `changes[].structure` est servi par le serveur (`PlanChanges::STRUCTURE_FAMILIES`), l'écran ne le redérive pas.
+- (f) Le nombre de séances d'un planning dans l'annonce se compte sur la version en vigueur, à défaut la chargée, à défaut la dernière version terminée.
+- (g) Le libellé de la ligne gymnase de l'annonce est « 1 gymnase ajouté, retiré ou modifié ».
+- (h) Correctif : après la suppression d'un gymnase nommé par des règles, les lectures d'une période ne lèvent plus (`InForce::deadRuleIds`, lu par `PlanComposition` et `PeriodConstraintSelector`).
+- (i) L'exemple Behat de l'annonce utilise SM1 au lieu de U13F1.
+
+Limites, telles que livrées :
+- Les lignes de groupe mutualisé et d'occupation ne comptent pas seules comme « touché ».
+- La borne club du SQL de la marque est une ceinture non isolable par un test ; la RLS reste la garde.
+- Un coach touché sans séance affiche « aucune séance » sans dire pourquoi.
+- Le bandeau propose « Régénérer », que le serveur refuse (« La version choisie est le planning en vigueur »), un défaut antérieur à la PR.
+- En démo, la pastille Horloge chevauche la pastille Démo.
+
 ### PR 3a · « Les règles et les passerelles rangées dans leur plan » (aucun comportement ne change)
 
 - Migration réversible : s'annule si une saison porte une contrainte ou une passerelle sans plan de saison ; `schedule_plan_id` ajoutée à `constraint` et `team_link`, remplie du plan de saison (datées comprises), obligatoire, clé vers le plan avec le club, en cascade ; l'unicité d'une passerelle gagne le plan.

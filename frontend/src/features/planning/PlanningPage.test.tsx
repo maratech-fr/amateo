@@ -4,6 +4,7 @@ import { HTTPError } from "ky";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EntryConflictsResponse, SchedulePlan } from "@/features/cockpit/api";
+import { COCKPIT_TEXTS } from "@/features/cockpit/texts";
 import { frDateNumericNoYear } from "@/shared/lib/date";
 import { errorMessage } from "@/shared/lib/errorMessage";
 import { SESSION_TEXTS } from "@/shared/session/texts";
@@ -258,6 +259,13 @@ vi.mock("@/features/wizard/queries", async (orig) => ({
   },
   // P4-255 PR 2 (filet) — les blocs de mutualisation servis : le déplacement de GROUPE en dérive.
   useSharedTrainingBlocks: () => ({ data: sharedBlocksState.blocks }),
+}));
+
+// Bulle, PR 2 — « J'ai vu » sur le bandeau de structure : seul l'appel réseau est simulé (le hook reste réel).
+const { markStructureSeenSpy } = vi.hoisted(() => ({ markStructureSeenSpy: vi.fn(() => Promise.resolve({ id: "season-plan" })) }));
+vi.mock("@/features/cockpit/api", async (orig) => ({
+  ...(await orig<typeof import("@/features/cockpit/api")>()),
+  markStructureSeen: markStructureSeenSpy,
 }));
 
 // Partiel : seul `useSchedulePlans` est simulé (l'en-tête y lit le nom du plan
@@ -887,6 +895,39 @@ describe("PlanningPage (integration)", () => {
     expect(await screen.findByText("U11")).toBeInTheDocument();
     expect(screen.queryByText(/vos données ont changé/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/périmé/i)).not.toBeInTheDocument();
+  });
+
+  // Bulle, PR 2 (ligne 14 du plan) — « La structure du club a changé : ce planning est à revoir. » se lit sur un planning
+  // VALIDÉ (en vigueur), là où le bandeau « périmé » se tait : le serveur le dit (`structureChanged`), l'écran l'affiche.
+  // « J'ai vu » (gestionnaire) poste la vue de CE plan. Jumeau serveur : `backend/tests/Integration/Api/SchedulePlanAlertSeenTest.php`.
+  it("affiche le bandeau de structure sur un planning validé, et « J'ai vu » marque la vue du plan", async () => {
+    const user = userEvent.setup();
+    markStructureSeenSpy.mockClear();
+    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, snapshotHash: "OLD" }]);
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "OLD" });
+    plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: SID, structureChanged: true }];
+    renderWithProviders(<PlanningPage />);
+
+    const seen = await screen.findByRole("button", { name: COCKPIT_TEXTS.seen });
+    expect(screen.getByText(PLANNING_TEXTS.structureChangedNotice)).toBeInTheDocument();
+
+    await user.click(seen);
+    await waitFor(() => expect(markStructureSeenSpy).toHaveBeenCalledTimes(1));
+    expect(markStructureSeenSpy.mock.calls[0]).toEqual(["season-plan"]);
+  });
+
+  // Bulle, PR 2 — un plan à la fois marqué et « périmé » n'a qu'UN bandeau qui dit le changement de données : le bandeau
+  // de structure ; le bandeau « périmé » ne dit plus « vos données ont changé » (`stalenessMessage({structureMarked})`).
+  it("un plan marqué et périmé n'a qu'un bandeau qui dit le changement : celui de la structure", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "OLD" }]);
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW" });
+    plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: null, structureChanged: true }];
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByRole("button", { name: COCKPIT_TEXTS.seen })).toBeInTheDocument();
+    expect(screen.getAllByText(PLANNING_TEXTS.structureChangedNotice)).toHaveLength(1);
+    expect(screen.queryByText(stalenessMessage({ manuallyEdited: false, structureChanged: true, readOnly: false }) as string)).not.toBeInTheDocument();
+    expect(screen.queryByText(/vos données ont changé/i)).not.toBeInTheDocument();
   });
 
   // P4-266 décision 6 — « Régénérer » est grisé quand l'empreinte ÉGALE le snapshot, PÉRIODE

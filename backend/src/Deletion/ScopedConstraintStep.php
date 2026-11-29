@@ -50,7 +50,12 @@ final readonly class ScopedConstraintStep implements CascadeStep
             ->getSingleScalarResult();
     }
 
-    public function execute(EntityManagerInterface $entityManager, DeletionTarget $target): void
+    /**
+     * Les contraintes que l'étape emporte (lues aussi par {@see TouchedPlans}, qui range chacune dans son planning).
+     *
+     * @return list<string>
+     */
+    public function constraintIds(EntityManagerInterface $entityManager, DeletionTarget $target): array
     {
         /** @var list<string> $constraintIds */
         $constraintIds = $entityManager->createQueryBuilder()
@@ -66,6 +71,13 @@ final readonly class ScopedConstraintStep implements CascadeStep
             ->setParameter('target', $target->id)
             ->getQuery()
             ->getSingleColumnResult();
+
+        return $constraintIds;
+    }
+
+    public function execute(EntityManagerInterface $entityManager, DeletionTarget $target): void
+    {
+        $constraintIds = $this->constraintIds($entityManager, $target);
 
         if ([] !== $constraintIds) {
             $entityManager->createQueryBuilder()

@@ -8,11 +8,14 @@ namespace App\Deletion;
  * Ce qu'une suppression VA faire, tel qu'on l'annonce au gestionnaire AVANT qu'il confirme.
  *
  * @phpstan-type ImpactLine array{key: string, count: int, one: string, many: string}
+ *
+ * @phpstan-import-type TouchedPlan from TouchedPlans
  */
 final readonly class DeletionImpact
 {
     /**
-     * @param list<ImpactLine> $lines familles touchées, comptes à zéro déjà écartés
+     * @param list<ImpactLine>  $lines familles touchées, comptes à zéro déjà écartés
+     * @param list<TouchedPlan> $plans
      */
     public function __construct(
         /** Le serveur REFUSERA le geste (périmètre engagé) : l'écran ne doit pas l'offrir. */
@@ -20,13 +23,11 @@ final readonly class DeletionImpact
         public ?string $reason,
         public array $lines,
         /**
-         * Combien des séances touchées vivent dans une version EN VIGUEUR — le planning que
-         * le club distribue aujourd'hui. C'est une précision SUR une ligne d'impact, pas une
-         * destruction de plus : la ligne dit combien de séances partent, celle-ci dit combien
-         * font mal. Les plannings terminés du club se diront à régénérer (le geste déplace
-         * l'empreinte de structure servie par plan), ce que l'écran annonce aussi.
+         * Chantier « bulle », PR 2 — chaque planning touché ({@see TouchedPlans}), période terminée comprise : son nom,
+         * ses séances de l'objet, ses autres lignes, « terminé ». Après la suppression, ceux qui ne sont pas terminés
+         * diront « La structure du club a changé : ce planning est à revoir. ». Vide pour un créneau.
          */
-        public int $slotsInForce,
+        public array $plans,
         /**
          * P4-270 — les matchs DÉJÀ PLACÉS dans ce gymnase (statut PLACED/SUBMITTED/VALIDATED, donc
          * ceux qui portent une salle) qui, à sa disparition, REDEVIENNENT « à placer »
