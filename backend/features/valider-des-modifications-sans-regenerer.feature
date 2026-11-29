@@ -4,8 +4,7 @@ Fonctionnalité: Valider des modifications sans régénérer
   valoir sur le planning en vigueur sans régénérer : aucune séance ne bouge, aucune
   version ne naît, les séances que tenait l'ancien coach principal sont tenues par le
   nouveau. Avant de confirmer, le système dit ce que le changement casse sur le
-  planning en vigueur, sans bloquer, et quels plannings de période à venir seront
-  supprimés, puisque du froid change.
+  planning en vigueur, sans bloquer ; aucun planning de période n'est supprimé.
 
   Dans le petit club, Eden entraîne les U13F1, réservés le lundi à 18:00 au Gymnase
   Nord ; les U13M1, tenus par Camille, sont réservés à la même heure au Gymnase Centre.
@@ -15,11 +14,11 @@ Fonctionnalité: Valider des modifications sans régénérer
     Et un planning de période à venir
     Et le coach principal des U13M1 confié à Eden, sans valider
     Quand je demande ce que change « Valider ces modifications »
-    Alors l'annonce nomme le planning de période à venir, qui sera supprimé
+    Alors l'annonce ne nomme aucun planning de période
     Quand je valide ces modifications
     Alors les séances du planning en vigueur sont à la même place, et aucune version n'est née
     Et les séances des U13M1 sont tenues par Eden, que les conflits du planning en vigueur comptent
-    Et le planning de période à venir a disparu
+    Et le planning de période à venir subsiste
     Et rien n'attend plus la validation
     Quand je retravaille le planning de saison
     Alors la copie de travail est à jour

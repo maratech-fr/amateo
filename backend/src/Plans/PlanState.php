@@ -85,7 +85,7 @@ final readonly class PlanState
             }
             foreach ([$family, PlanChanges::TRAVEL_RULE] as $line) {
                 if (isset($counted[$line])) {
-                    $lines[] = ['family' => $line, 'count' => \count($counted[$line]), 'destroys' => true];
+                    $lines[] = ['family' => $line, 'count' => \count($counted[$line]), 'cold' => true];
                 }
             }
         }

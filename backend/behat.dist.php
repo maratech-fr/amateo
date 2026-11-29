@@ -125,8 +125,8 @@ return (new Config)
                     ->withContexts(CoachWishesContext::class),
             )
             ->withSuite(
-                new Suite('socle')
-                    ->withPaths('%paths.base%/features/le-socle-commande-les-plans.feature')
+                new Suite('bulle')
+                    ->withPaths('%paths.base%/features/chaque-planning-vit-dans-sa-bulle.feature')
                     ->withContexts(SoclePlansContext::class),
             )
             ->withSuite(

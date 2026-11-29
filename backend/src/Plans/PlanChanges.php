@@ -6,9 +6,9 @@ namespace App\Plans;
 
 /**
  * Ce qui diffère entre deux copies du froid d'un plan ({@see PlanState::changesTo}) : une ligne par famille qui
- * change, avec le nombre de lignes ajoutées, retirées ou modifiées. Un champ froid qui diffère supprimerait les
- * plans de période pas commencés (`destroys`) ; la ligne des séances déplacées ({@see self::MOVED_SESSIONS}), posée
- * à la validation d'une version, est pour information seulement (`destroys: false`).
+ * change, avec le nombre de lignes ajoutées, retirées ou modifiées. Une ligne d'un champ froid porte `cold: true` ; la
+ * ligne des séances déplacées ({@see self::MOVED_SESSIONS}), posée à la validation d'une version, est pour information
+ * seulement (`cold: false`). Aucune ne supprime de planning de période (ADR-0008).
  *
  * Elle garde aussi les lignes changées elles-mêmes (avant, après), que lit le contrôle d'incohérences pour savoir
  * quelles séances la modification touche ({@see InForceCoherence::touchedSlotIds}).
@@ -25,7 +25,7 @@ final readonly class PlanChanges
     public const string TRAVEL_RULE = 'VenueTravelRuleSetting';
 
     /**
-     * @param list<array{family: string, count: int, destroys: bool}>                                         $lines
+     * @param list<array{family: string, count: int, cold: bool}>                                             $lines
      * @param array<string, array<string, array{0: array<string, mixed>|null, 1: array<string, mixed>|null}>> $rows  famille => id => [avant, après]
      */
     public function __construct(private array $lines, private array $rows = []) {}
@@ -35,10 +35,11 @@ final readonly class PlanChanges
         return [] === $this->lines;
     }
 
-    public function destroys(): bool
+    /** Vrai si au moins une ligne porte sur un champ froid (une doléance reçue avant porte alors la mention). */
+    public function changesCold(): bool
     {
         foreach ($this->lines as $line) {
-            if ($line['destroys']) {
+            if ($line['cold']) {
                 return true;
             }
         }
@@ -52,7 +53,7 @@ final readonly class PlanChanges
         return hash('sha256', json_encode($this->lines, \JSON_THROW_ON_ERROR));
     }
 
-    /** @return list<array{family: string, count: int, destroys: bool}> */
+    /** @return list<array{family: string, count: int, cold: bool}> */
     public function lines(): array
     {
         return $this->lines;
@@ -64,13 +65,13 @@ final readonly class PlanChanges
         return $this->rows;
     }
 
-    /** La même liste, plus la ligne des séances déplacées quand il y en a (pour information, ne supprime rien). */
+    /** La même liste, plus la ligne des séances déplacées quand il y en a (pour information, hors du froid). */
     public function withMovedSessions(int $count): self
     {
         if ($count <= 0) {
             return $this;
         }
-        $lines = [...$this->lines, ['family' => self::MOVED_SESSIONS, 'count' => $count, 'destroys' => false]];
+        $lines = [...$this->lines, ['family' => self::MOVED_SESSIONS, 'count' => $count, 'cold' => false]];
         usort($lines, static fn (array $a, array $b): int => strcmp($a['family'], $b['family']));
 
         return new self($lines, $this->rows);

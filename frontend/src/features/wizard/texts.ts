@@ -117,7 +117,7 @@ export const WIZARD_TEXTS = {
   readyPeriod: "Tout est prêt. Générez le planning de la période.",
   readySeason: "Tout est prêt. Lancez la génération de votre planning.",
   firstPeriodPlanNotice:
-    "Premier planning de période : il s'appuie sur votre planning de saison, qui devient la référence — le modifier ensuite supprimera les plannings de période (après confirmation).",
+    "Premier planning de période : il part d'une copie de votre planning de saison. Modifier ensuite le planning de saison ne changera ni ses règles, ni sa grille, ni ses séances ; les équipes, gymnases et coachs restent communs à tous les plannings.",
   periodLoadFailedBlocked: "Impossible de charger la période — la génération est bloquée.",
   generatePeriodPlanning: "Générer le planning de période",
   launchGeneration: "Lancer la génération",

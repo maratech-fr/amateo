@@ -42,8 +42,6 @@ final class ClosureWindowPlanner
 
     public const string KIND_SHIFT = 'shift';
 
-    public const string KIND_VANISH = 'vanish';
-
     public const string KIND_HOLIDAY_PAUSE = 'holiday_pause';
 
     public function __construct(
@@ -79,7 +77,6 @@ final class ClosureWindowPlanner
         }
 
         $pointed = null !== $this->schedulePlanProvisioner->chosenScheduleIdOfPlan($plan->getId());
-        $today = $this->clock->now()->format('Y-m-d');
 
         /** @var list<array{kind: string, startDate: string, endDate: string, label: string}> $effects */
         $effects = [];
@@ -94,8 +91,8 @@ final class ClosureWindowPlanner
             if ($oldStart === $window['startDate'] && $oldEnd === $window['endDate']) {
                 $effects[] = $this->effect(self::KIND_UNCHANGED, $window['startDate'], $window['endDate'], \sprintf('%s : rien ne change.', $this->label($window['startDate'], $window['endDate'])));
             } else {
-                $kind = $window['endDate'] < $oldEnd ? self::KIND_VANISH : self::KIND_SHIFT;
-                $effects[] = $this->effect($kind, $window['startDate'], $window['endDate'], \sprintf(
+                // Rétréci ou glissé, le plan est conservé avec sa version : rien n'est supprimé.
+                $effects[] = $this->effect(self::KIND_SHIFT, $window['startDate'], $window['endDate'], \sprintf(
                     '%s remplace %s — son planning est conservé.',
                     $this->label($window['startDate'], $window['endDate']),
                     $this->label($oldStart, $oldEnd),
@@ -139,22 +136,12 @@ final class ClosureWindowPlanner
 
         usort($effects, static fn (array $a, array $b): int => $a['startDate'] <=> $b['startDate']);
 
-        $futurePlansWarning = false;
-        foreach ($copySegments as $segment) {
-            if ($segment['startDate'] > $today) {
-                $futurePlansWarning = true;
-
-                break;
-            }
-        }
-
         $summary = $this->summary($simpleRedate, \count($copySegments), [] !== $holidayWindows);
         $token = $this->token($plan->getId(), $oldStart, $oldEnd, $newStartIso, $newEndIso, $segments, $clubId, $seasonId);
 
         return new ClosureWindowPlan(
             effects: $effects,
             summary: $summary,
-            futurePlansWarning: $futurePlansWarning,
             token: $token,
             simpleRedate: $simpleRedate,
             convertSegment: $convertSegment,

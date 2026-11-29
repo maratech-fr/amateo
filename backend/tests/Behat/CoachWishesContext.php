@@ -211,7 +211,7 @@ final class CoachWishesContext extends BaseContext
     /**
      * Le froid du planning de saison change et se valide après la réponse de l'entraîneur. Le geste réel (« Valider ces
      * modifications », ou valider une version au froid changé) est joué par `valider-des-modifications-sans-regenerer`
-     * et `le-socle-commande-les-plans` : ici, sur le club de démonstration partagé, on POINTE sa trace, la date de la
+     * et `chaque-planning-vit-dans-sa-bulle` : ici, sur le club de démonstration partagé, on POINTE sa trace, la date de la
      * dernière validation qui a changé du froid, sans détruire ses plannings de période. Le nettoyage la remet.
      */
     #[When('une modification du froid du planning de saison est validée après la réponse')]

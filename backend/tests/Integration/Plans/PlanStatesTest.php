@@ -167,7 +167,7 @@ final class PlanStatesTest extends KernelTestCase
         $this->em->clear();
         $changes = $states->of($version->getId())->changesTo($states->capture($this->soclePlanId));
         self::assertFalse($changes->isEmpty(), 'une séance de plus est un changement froid');
-        self::assertTrue($changes->destroys(), 'un champ froid qui diffère supprimerait les plans de période pas commencés');
+        self::assertTrue($changes->changesCold(), 'un champ froid qui diffère est annoncé froid');
 
         $withoutCopy = $this->completedVersionIn($this->soclePlanId);
         $refused = null;

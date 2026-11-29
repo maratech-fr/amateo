@@ -30,9 +30,6 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  */
 class ConstraintStateProcessor extends AbstractStateProcessor
 {
-    /** La portée d'une règle avant le PUT en cours, quand il la change ; lue par {@see afterPersist}. */
-    private ?ConstraintScope $scopeBeforeWrite = null;
-
     /** Vrai quand l'écriture en cours crée la règle (POST) ; lu par {@see afterPersist}. */
     private bool $createdByThisWrite = false;
 
@@ -64,24 +61,14 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     // il n'y a plus de nom générique à recaler quand le gymnase devient connu.
 
     /**
-     * Lot 4, PR 4 — une règle permanente a sa ligne dans chaque plan de période de sa saison, au défaut de la nature :
-     * la porte pose celles qui manquent (rejouable, ne touche aucune ligne existante). Une règle datée n'en a aucune.
-     * Une portée élargie ou restreinte par cette écriture change ce que les périodes appliquent par défaut, comme quand
-     * le défaut se recalculait à chaque lecture ; une coche posée contre le défaut ne bouge pas. Planning de saison
-     * validé (lot 5) : les lignes des périodes suivent le socle en vigueur, la portée n'y entre qu'à la validation
-     * ({@see PlanComposition::propagateSocleChanges}).
+     * Lot 4, PR 4 — une règle permanente a sa ligne dans chaque plan de période de sa saison : la porte pose celles qui
+     * manquent, décochées dans un plan de période déjà né (rejouable, ne touche aucune ligne existante). Une règle datée
+     * n'en a aucune. Changer la portée d'une règle ne touche aucune ligne de période (ADR-0008).
      *
      * @param Constraint $entity
      */
     protected function afterPersist(object $entity): void
     {
-        if ($this->scopeBeforeWrite instanceof ConstraintScope) {
-            if (!$this->socleInForce($entity)) {
-                $this->planComposition->onScopeChanged($entity, $this->scopeBeforeWrite);
-                $this->entityManager->flush();
-            }
-            $this->scopeBeforeWrite = null;
-        }
         if ($this->createdByThisWrite && null === $entity->getCalendarEntryId()) {
             $this->planComposition->ensureLines($entity->getSeasonId());
         }
@@ -159,7 +146,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         // modifie depuis le calendrier, où le retrait s'annonce puis s'applique.
         $attachedClosure = $this->isVenueClosed($entity) && null !== $entity->getCalendarEntryId();
         $closureBefore = $attachedClosure ? $this->closureIdentity($entity) : null;
-        // Lot 4, PR 4 — la portée d'avant : les lignes de période restées à son défaut suivent la nouvelle (ci-dessous).
+        // Lot 4, PR 4 — la portée d'avant : la garde de datation lit les lignes de période avec elle (ci-dessous).
         $previousScope = $entity->getScope();
         if (null !== $input->name) {
             $entity->setName($input->name);
@@ -228,8 +215,6 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             $this->refuse('Modifiez la fermeture depuis le calendrier.');
         }
         $this->assertClosedVenueBelongsToTheClub($entity);
-        // La portée d'avant, pour réécrire après l'écriture les lignes de période restées à son défaut (afterPersist).
-        $this->scopeBeforeWrite = $previousScope !== $entity->getScope() ? $previousScope : null;
     }
 
     /**

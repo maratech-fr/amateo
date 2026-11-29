@@ -124,8 +124,8 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
     public function testOnlyTheExportedVersionsLayerIsRendered(): void
     {
         $seasonVersion = $this->seasonVersion();
+        $venue = $this->makeVenue('Alpha'); // avant la naissance du plan de période : coché
         [$periodVersion, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
-        $venue = $this->makeVenue('Alpha');
         $this->placeSession($seasonVersion, $venue, 4, '18:00');
         $this->placeSession($periodVersion, $venue, 4, '18:00');
         $this->occupancy($venue, 2, '14:00', 135, 'Saison');
@@ -171,9 +171,9 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
     /** D22 — à l'export d'ensemble d'une période, un gymnase désactivé garde sa séance placée mais pas son occupation. */
     public function testADisabledVenueKeepsItsPlacedSessionButNotItsOccupancy(): void
     {
-        [$version, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
         $disabled = $this->makeVenue('Désactivé');
-        $open = $this->makeVenue('Ouvert');
+        $open = $this->makeVenue('Ouvert'); // les deux avant la naissance du plan de période : cochés
+        [$version, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
         $this->placeSession($version, $disabled, 3, '20:00');
         $this->placeSession($version, $open, 3, '20:00');
         $this->occupancy($disabled, 2, '14:00', 135, 'École', $planId);

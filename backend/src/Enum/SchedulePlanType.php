@@ -22,7 +22,7 @@ enum SchedulePlanType: string
      * Une règle de saison s'applique-t-elle par défaut à un plan de cette nature ? Une fermeture applique tout ; des
      * vacances (reprise) n'appliquent que les règles de tout le club — la période a sa propre vie, sa grille, les coachs
      * réellement présents (décision fondateur 2026-10-10). Le plan de saison applique tout. Défaut écrit sur la ligne
-     * par `PlanComposition::ensureLines`, réécrit au changement de portée.
+     * par `PlanComposition::ensureLines` à la naissance du plan ; un changement de portée ne le réécrit pas.
      */
     public function keepsSocleConstraintByDefault(ConstraintScope $scope): bool
     {

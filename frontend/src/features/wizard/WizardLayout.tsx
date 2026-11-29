@@ -476,7 +476,7 @@ export function WizardPage() {
           role="status"
           className="mb-4"
           icon={<CalendarClock className="size-4 text-accent" />}
-          message="Le planning de saison validé reste en vigueur. Ce que vous modifiez ici ne vaut pour les matchs et les plannings de période qu'après validation."
+          message="Le planning de saison validé reste en vigueur. Ce que vous modifiez ici ne vaut qu'après validation, et ne changera ni les règles, ni la grille, ni les séances d'un planning de période déjà créé ; les équipes, gymnases et coachs restent communs à tous les plannings."
         />
       ) : null}
       {periodMode ? (

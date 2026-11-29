@@ -1152,8 +1152,8 @@ final class SchedulePlanProvisioner
         }
         // Lot 4, PR 3a — le plan naît avec une ligne par équipe, aux séances du socle du moment ; sa nature dit qui est
         // coché (des vacances : l'équipe fanion et les importantes). PR 4 : une ligne par règle permanente, au défaut de sa
-        // nature.
-        $this->planComposition->ensureLines($plan->getSeasonId());
+        // nature. Seul ce plan, qui naît, reçoit ses lignes au défaut ; une ligne manquante ailleurs naît décochée.
+        $this->planComposition->ensureLines($plan->getSeasonId(), bornPlanId: $plan->getId());
 
         return $plan->getId();
     }

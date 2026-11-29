@@ -139,9 +139,11 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   détail métier : `specs/courantes/module-matchs-perimetre-engage.md` §11 « Le périmètre engagé ».
   **Ce qui change (lot 5)** : la même annonce dit, famille par famille, ce que la validation change par
   rapport au planning en vigueur (« Rien ne change » sinon), le coach qui tiendra les séances d'une équipe
-  dont le coach principal change, les plannings de période supprimés (le bouton devient « Valider et
-  supprimer ») et les doléances conservées ; le serveur décide, l'écran affiche. Un 409
-  `changes_to_confirm` (`ChangesToConfirmError`) est un état d'UI : un toast demande de relire la liste. **« Valider ces
+  dont le coach principal change, et, au dialogue de validation d'un planning de saison seulement, la phrase « Vos plannings de période gardent leurs
+  règles, leur grille et leurs séances » (`validateKeepsPeriodPlans`) ; aucun planning de période n'est supprimé, le
+  bouton reste « Valider » ; le serveur décide, l'écran affiche. `validateSchedule` n'envoie plus de jeton ; seul
+  « Valider ces modifications » le garde : son 409 `changes_to_confirm` (`ChangesToConfirmError`) est un état
+  d'UI, un toast demande de relire la liste. **« Valider ces
   modifications »** (`ApplyPendingChangesDialog`, bandeau du planning de saison, seulement quand du froid
   attend) lit `GET /api/schedule_plans/{id}/pending-impact` et y ajoute les incohérences avec le planning
   en vigueur, qui avertissent sans bloquer.
@@ -169,11 +171,12 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   validé** — sort d'un éventuel mode période (`exitPeriodMode`) et ouvre le wizard sur l'étape
   Équipes (`jumpTo("teams")`), **sans** poser de pointeur ni le déplacer : ce n'est ni « Valider »
   ni « Retravailler », le plan de saison reste en vigueur tel quel. Sert à compléter le modèle du club
-  (coach déclaré tard, équipe, gymnase) pendant la saison ; seul un changement de **froid** validé supprime
-  ensuite les plans de période futurs (§2bis de `accueil-cockpit-temporel.md`). `WizardLayout` affiche, en mode
+  (coach déclaré tard, équipe, gymnase) pendant la saison ; aucune validation ne supprime ensuite de plan de
+  période (§2bis de `accueil-cockpit-temporel.md`). `WizardLayout` affiche, en mode
   saison avec socle en vigueur et pour un gestionnaire (`seasonInForceNotice`), un bandeau (`NoticeBanner`, ton
-  `accent`) : le planning de saison validé reste en vigueur, ce qu'on modifie ne vaut pour les matchs et les
-  plannings de période qu'après validation. Toutes les étapes restent modifiables (plus aucun verrou de
+  `accent`) : le planning de saison validé reste en vigueur, ce qu'on modifie ne vaut qu'après validation et ne
+  change ni les règles, ni la grille, ni les séances d'un planning de période déjà créé ; les équipes, gymnases et
+  coachs restent communs à tous les plannings. Toutes les étapes restent modifiables (plus aucun verrou de
   `StepRail` ni champ en lecture seule sur un socle validé).
 - **Invalidation croisée wizard→planning des liens coach** (`wizard/queries.ts`) : les mutations
   de lien équipe↔coach (`useCreateTeamCoach`/`useDeleteTeamCoach`) et coach-joueur

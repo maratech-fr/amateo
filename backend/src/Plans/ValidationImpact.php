@@ -4,29 +4,23 @@ declare(strict_types=1);
 
 namespace App\Plans;
 
-use App\Entity\CalendarEntry;
 use App\Entity\Coach;
-use App\Entity\CoachWish;
 use App\Entity\Schedule;
 use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
-use App\Repository\CalendarEntryRepository;
 use App\Service\OrphanedFixtureFinder;
-use App\Service\OverlayManager;
 use App\Service\SchedulePlanProvisioner;
 use App\Structure\PersonDirectory;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Component\Clock\ClockInterface;
 
 /**
- * Ce que change une validation du planning de saison (lot 5), maison unique de l'annonce et de la gâchette : la liste
- * famille par famille ({@see PlanChanges}), les plannings de période pas commencés qu'elle supprime, ceux qu'elle
- * garde, les doléances des vacances à venir (toujours conservées) et le jeton de la liste vue.
+ * Ce que change une validation du planning de saison (lot 5), maison unique de l'annonce : la liste famille par
+ * famille ({@see PlanChanges}), le coach qui tiendra les séances d'une équipe dont le coach principal change, et le
+ * jeton de la liste vue (exigé par « Valider ces modifications »).
  *
- * Seul le froid supprime : une version dont la copie diffère de celle de la version en vigueur sur un champ froid
- * supprime les plannings de période pas commencés ; une séance déplacée s'annonce pour information, un verrou ne
- * s'annonce pas. Sans version en vigueur, des plannings de période (donnée migrée) sont supprimés comme avant.
- * Valider la version déjà en vigueur, ou une version de période, ne change rien.
+ * Une ligne de champ froid porte `cold: true` ; une séance déplacée s'annonce pour information, un verrou ne s'annonce
+ * pas. Valider ne supprime aucun planning de période (ADR-0008). Valider la version déjà en vigueur, une version de
+ * période, ou une version sans copie à comparer, n'annonce rien.
  */
 final readonly class ValidationImpact
 {
@@ -35,9 +29,6 @@ final readonly class ValidationImpact
         private SchedulePlanProvisioner $schedulePlanProvisioner,
         private PlanStates $planStates,
         private PendingChanges $pendingChanges,
-        private OverlayManager $overlayManager,
-        private CalendarEntryRepository $calendarEntryRepository,
-        private ClockInterface $clock,
         private InForceCoherence $inForceCoherence,
         private OrphanedFixtureFinder $orphanedFixtureFinder,
         private PersonDirectory $personDirectory,
@@ -46,18 +37,15 @@ final readonly class ValidationImpact
     /**
      * La forme servie par l'annonce (et par le refus `changes_to_confirm`).
      *
-     * @param array{changes: PlanChanges, destroyed: list<CalendarEntry>, keptPeriodPlans: int, keptWishes: int, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>} $impact
+     * @param array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>} $impact
      *
-     * @return array{changes: list<array{family: string, count: int, destroys: bool}>, changesToken: string, destroyedPeriodPlans: list<array{entryId: string, title: string}>, keptPeriodPlans: int, keptWishes: int, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: list<array{family: string, count: int, cold: bool}>, changesToken: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
      */
     public static function served(array $impact): array
     {
         return [
             'changes' => $impact['changes']->lines(),
             'changesToken' => $impact['token'],
-            'destroyedPeriodPlans' => array_map(static fn (CalendarEntry $entry): array => ['entryId' => $entry->getId(), 'title' => $entry->getTitle()], $impact['destroyed']),
-            'keptPeriodPlans' => $impact['keptPeriodPlans'],
-            'keptWishes' => $impact['keptWishes'],
             'coachChanges' => $impact['coachChanges'],
         ];
     }
@@ -65,20 +53,20 @@ final readonly class ValidationImpact
     /**
      * Valider cette version.
      *
-     * @return array{changes: PlanChanges, destroyed: list<CalendarEntry>, keptPeriodPlans: int, keptWishes: int, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
      */
     public function ofVersion(Schedule $version): array
     {
         if (null !== $this->schedulePlanProvisioner->periodEntryIdOf($version)) {
-            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]), false);
+            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
         }
         $inForceId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($version->getSeasonId());
         if ($inForceId === $version->getId()) {
-            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]), false);
+            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
         }
         if (null === $inForceId || !$this->planStates->has($inForceId) || !$this->planStates->has($version->getId())) {
-            // Aucune copie à comparer : le calendrier de base bouge, comme avant le lot.
-            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]), true);
+            // Aucune copie à comparer : rien ne s'annonce.
+            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
         }
 
         $planId = $version->getSchedulePlanId();
@@ -87,20 +75,20 @@ final readonly class ValidationImpact
             ->changesTo($after)
             ->withMovedSessions($this->movedSessions($inForceId, $version->getId()));
 
-        return $this->impact($version->getClubId(), $version->getSeasonId(), $changes, $changes->destroys(), $after);
+        return $this->impact($version->getClubId(), $version->getSeasonId(), $changes, $after);
     }
 
     /**
      * Valider les modifications en attente du plan de saison, sans régénérer (rien sans version en vigueur).
      *
-     * @return array{changes: PlanChanges, destroyed: list<CalendarEntry>, keptPeriodPlans: int, keptWishes: int, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
      */
     public function ofPendingChanges(string $planId, string $clubId, string $seasonId): array
     {
         $inForceId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($seasonId);
         $changes = null === $inForceId ? new PlanChanges([]) : $this->pendingChanges->changesOf($planId, $inForceId);
 
-        return $this->impact($clubId, $seasonId, $changes, $changes->destroys(), null === $inForceId ? null : $this->planStates->capture($planId));
+        return $this->impact($clubId, $seasonId, $changes, null === $inForceId ? null : $this->planStates->capture($planId));
     }
 
     /**
@@ -121,7 +109,7 @@ final readonly class ValidationImpact
 
         return [
             ...$this->orphanedFixtureFinder->impact($clubId, $seasonId),
-            ...self::served($isSeason ? $this->ofPendingChanges($planId, $clubId, $seasonId) : $this->impact($clubId, $seasonId, new PlanChanges([]), false)),
+            ...self::served($isSeason ? $this->ofPendingChanges($planId, $clubId, $seasonId) : $this->impact($clubId, $seasonId, new PlanChanges([]))),
             'incoherences' => $check['incoherences'],
             'missingSessions' => $check['missingSessions'],
             'checkInconclusive' => $check['inconclusive'],
@@ -133,28 +121,14 @@ final readonly class ValidationImpact
      * `$after` : l'état que la validation fait entrer en vigueur (la copie de la version, ou l'état de travail), d'où se
      * lit le nouveau coach principal des équipes dont il change.
      *
-     * @return array{changes: PlanChanges, destroyed: list<CalendarEntry>, keptPeriodPlans: int, keptWishes: int, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
      */
-    private function impact(string $clubId, string $seasonId, PlanChanges $changes, bool $destroys, ?PlanState $after = null): array
+    private function impact(string $clubId, string $seasonId, PlanChanges $changes, ?PlanState $after = null): array
     {
-        $destroyed = $destroys ? $this->overlayManager->periodPlansInvalidatedBySeasonChange($clubId, $seasonId) : [];
-        $periodPlans = (int) $this->entityManager->getConnection()->fetchOne(
-            'SELECT COUNT(*) FROM schedule_plan WHERE club_id = ? AND season_id = ? AND calendar_entry_id IS NOT NULL',
-            [$clubId, $seasonId],
-        );
-        $futureHolidays = $this->calendarEntryRepository->findFutureHolidayMotherIds($clubId, $seasonId, $this->clock->now());
-        $keptWishes = [] === $futureHolidays ? 0 : (int) $this->entityManager->createQuery(
-            'SELECT COUNT(w.id) FROM ' . CoachWish::class . ' w WHERE w.calendarEntryId IN (:ids)',
-        )->setParameter('ids', $futureHolidays)->getSingleScalarResult();
-        $destroyedIds = array_map(static fn (CalendarEntry $entry): string => $entry->getId(), $destroyed);
-
         return [
             'changes' => $changes,
-            'destroyed' => $destroyed,
-            'keptPeriodPlans' => max(0, $periodPlans - \count($destroyed)),
-            'keptWishes' => $keptWishes,
-            // Le jeton de la liste vue : ce qui change ET ce qui serait supprimé.
-            'token' => hash('sha256', $changes->token() . '|' . implode(',', $destroyedIds)),
+            // Le jeton de la liste vue : ce qui change.
+            'token' => $changes->token(),
             'coachChanges' => $after instanceof PlanState ? $this->coachChanges($clubId, $seasonId, $changes, $after) : [],
         ];
     }

@@ -15,8 +15,8 @@ use RuntimeException;
  *
  * Prouve : le geste fait valoir sur le planning en vigueur un changement fait hors du planning (le coach principal),
  * sans déplacer aucune séance ni faire naître de version ; les séances que tenait l'ancien coach principal sont tenues
- * par le nouveau, que les conflits de personne du planning en vigueur comptent ; le froid changé supprime les plannings
- * de période pas commencés, annoncés avant ; rien n'attend plus ; « Retravailler » juste après donne une copie de
+ * par le nouveau, que les conflits de personne du planning en vigueur comptent ; le froid changé ne supprime aucun
+ * planning de période, et l'annonce n'en nomme aucun (ADR-0008) ; rien n'attend plus ; « Retravailler » juste après donne une copie de
  * travail à jour. Avant confirmation, le contrôle d'incohérences dit ce que le changement casse sur le planning en
  * vigueur (règle cassée, séances manquantes) et laisse valider ; l'annonce nomme le coach qui tiendra les séances d'une
  * équipe dont le coach principal change, ou dit que plus personne ne les tient.
@@ -28,7 +28,7 @@ use RuntimeException;
  * Les cas nombreux du contrôle (table des séances touchées, découpage par 50, refus et délai du moteur) :
  * `Integration/Plans/InForceCoherenceTest` ; ce que le geste écrit, colonne par colonne :
  * `Security/LoadedVersionIsTheOnlyEditableTest`. « Revenir au planning en vigueur » qui abandonne les modifications :
- * `le-socle-commande-les-plans.feature`, scénario « L'écran sait quand des modifications attendent la validation ».
+ * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « L'écran sait quand des modifications attendent la validation ».
  */
 final class PendingChangesApplyContext extends BaseContext
 {
@@ -150,12 +150,14 @@ final class PendingChangesApplyContext extends BaseContext
         $this->impact = $impact['json'];
     }
 
-    #[Then('l\'annonce nomme le planning de période à venir, qui sera supprimé')]
-    public function lAnnonceNommeLePlanningDePeriodeAVenir(): void
+    /** Le coach principal changé est du froid, et pourtant l'annonce ne porte plus aucune liste de plannings de période (ADR-0008). */
+    #[Then('l\'annonce ne nomme aucun planning de période')]
+    public function lAnnonceNeNommeAucunPlanningDePeriode(): void
     {
-        $destroyed = array_column(\is_array($this->impact['destroyedPeriodPlans'] ?? null) ? $this->impact['destroyedPeriodPlans'] : [], 'entryId');
-        if ([$this->futureEntryId] !== $destroyed) {
-            throw new RuntimeException(\sprintf('un coach principal changé est du froid : l\'annonce devrait nommer le planning de période à venir ; lu : %s', json_encode($this->impact['destroyedPeriodPlans'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        foreach (['destroyedPeriodPlans', 'keptPeriodPlans', 'keptWishes'] as $retired) {
+            if (\array_key_exists($retired, $this->impact)) {
+                throw new RuntimeException(\sprintf('l\'annonce ne nomme plus aucun planning de période : « %s » servi (%s)', $retired, json_encode($this->impact[$retired], \JSON_UNESCAPED_UNICODE)));
+            }
         }
     }
 
@@ -197,12 +199,12 @@ final class PendingChangesApplyContext extends BaseContext
         }
     }
 
-    #[Then('le planning de période à venir a disparu')]
-    public function lePlanningDePeriodeAVenirADisparu(): void
+    #[Then('le planning de période à venir subsiste')]
+    public function lePlanningDePeriodeAVenirSubsiste(): void
     {
         $count = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_plan WHERE calendar_entry_id=\'%s\'', $this->futureEntryId), admin: true);
-        if ('0' !== $count) {
-            throw new RuntimeException('du froid a changé : le planning de période à venir, annoncé, devrait être supprimé');
+        if ('1' !== $count) {
+            throw new RuntimeException(\sprintf('valider ces modifications ne supprime aucun planning de période : %s plan(s) trouvé(s) pour la période à venir, 1 attendu', $count));
         }
     }
 
