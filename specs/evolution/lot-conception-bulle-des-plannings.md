@@ -115,6 +115,16 @@ Limites, telles que livrées :
 - Code : les créateurs posent le plan ; `DefaultConstraintSeeder::seed` reçoit le plan de saison ; les lecteurs du §2 passent par les deux dépôts ; `PlanStates::capture` applique le filtre de lignes froides à une famille de niveau plan ; `PlanBirth::copyAll` reçoit les deux cas ; `findActiveByClub` supprimée. `team_coach` n'est pas touchée.
 - Tests : lignes 15 à 20. `/security-review` : **oui**.
 
+**Livrée le 2026-11-29 (PR 3a), sur `lot/conception`, non déployée.** Aucun comportement ne change. Tel que livré :
+- `constraint` et `team_link` portent `schedule_plan_id` (obligatoire, clé composée `(schedule_plan_id, club_id)` en cascade, index mené par le plan) ; `Version20261210120000` s'annule si une saison porte une règle ou une passerelle sans planning de saison.
+- Les lecteurs passent par `ConstraintRepository::permanentOfPlan` / `TeamLinkRepository::ofPlan` ou une instruction qui nomme le plan, gardés par `PlanRulesDoorTest` (step `Blocking suite` et `blocking-tests.md`) ; `findByClubSeason` et `findPermanentByClubSeason` ne lisent que le planning de saison.
+- `PlanStates::capture` applique `coldRows` à une famille de niveau plan ; `PlanBirth::copyAll` copie règles permanentes et passerelles.
+
+Limites pour la 3b, telles que livrées :
+- `PlanBirth::copyAll` écrit ces deux familles en SQL et ne vide pas le cache des plannings : à revoir quand les copies de période seront réelles. Prévoir aussi de passer par les entités, avec une exception nommée dans `testEveryPermanentRuleCreatorCallsTheDoor` (`Integration/Plans/PlanCompositionTest`).
+- `Deletion/TouchedPlans.php` compte les passerelles par saison et non par planning : exact tant que toutes les passerelles sont au planning de saison, à corriger en 3b (ligne de `DeletionImpactParityTest`).
+- Le refus explicite de la migration (saison orpheline) n'est pas isolable par un test : le `NOT NULL` fait échouer la migration de toute façon.
+
 ### PR 3b · « Chaque période porte ses règles, ses passerelles et sa photo des créneaux de saison »
 
 - **Une migration, réversible** : `copied_from_id` sur les deux tables. `plan_constraint` n'est pas supprimée. La photo ne demande aucune migration : elle vit dans le réglage de la règle.
