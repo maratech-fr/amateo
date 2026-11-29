@@ -18,6 +18,7 @@ use App\Plans\SoclePlan;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\Api\TeamMatchDayAndForcedVenueTest;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -39,8 +40,8 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * Falsifié dans les DEUX sens :
  * - une habitude stockée DOIT apparaître (mêmes jour/heure/gymnase, jamais le tag `week`) ;
  * - une habitude d'un AUTRE club NE doit PAS fuir (RLS — un builder aveugle au tenant échoue) ;
- * - le `matchDay` émis au `/generate` == le jour ISO de l'habitude, repli champ déclaré
- *   `Team.matchDay` (déjà de 1 à 7) émis tel quel, sans habitude ni champ déclaré = null inchangé.
+ * - le `matchDay` émis au `/generate` == le jour ISO de l'habitude ; sans habitude = null (lot 9, PR 6 : le champ
+ *   déclaré `Team.matchDay` et son repli ont disparu).
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -132,28 +133,8 @@ final class HabitPayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Sans image : repli sur le champ déclaré `Team.matchDay`, compté de 1 (lundi) à 7 (dimanche) comme
-     * le moteur le lit (`match_day % 7 + 1`), émis TEL QUEL. Un builder qui ajouterait encore 1 (l'ancien
-     * comptage de 0 à 6) enverrait 7 pour un samedi, donc un repos le lundi au lieu du dimanche, et 8
-     * pour un dimanche, hors de la semaine.
-     */
-    public function testDeclaredFieldFallbackIsEmittedAsStored(): void
-    {
-        [$club, $season] = $this->seedClub();
-        $saturday = $this->team($club, $season);
-        $saturday->setMatchDay(6);
-        $sunday = $this->team($club, $season);
-        $sunday->setMatchDay(7);
-        $this->em->flush();
-
-        $payload = $this->generatePayload($club, $season);
-
-        self::assertSame(6, $this->emittedMatchDay($payload, $saturday->getId()), 'samedi enregistré 6 → 6 envoyé');
-        self::assertSame(7, $this->emittedMatchDay($payload, $sunday->getId()), 'dimanche enregistré 7 → 7 envoyé');
-    }
-
-    /**
-     * Ni habitude ni champ déclaré → null : le payload reste byte-identique au monde d'avant.
+     * Sans habitude, aucun jour de match ne part : l'habitude est son seul porteur (lot 9, PR 6 ; un `matchDay` envoyé
+     * à l'API des équipes est ignoré, {@see TeamMatchDayAndForcedVenueTest}).
      */
     public function testNoImageNoDeclaredFieldEmitsNullUnchanged(): void
     {
@@ -165,7 +146,7 @@ final class HabitPayloadParityTest extends KernelTestCase
 
         self::assertNull(
             $this->emittedMatchDay($payload, $team->getId()),
-            'aucune habitude ni champ déclaré ⇒ matchDay null (identique à avant)',
+            'aucune habitude ⇒ matchDay null',
         );
     }
 

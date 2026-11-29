@@ -117,7 +117,9 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         'teams[].priorityTierId' => [self::COLD, Team::class, 'priorityTierId', 'rang de l\'équipe'],
         'teams[].sessionsPerWeek' => [self::COLD, PlanTeam::class, 'sessionsPerWeek', 'séances du plan'],
         'teams[].maxSessionsPerDay' => [self::COLD, PlanTeam::class, 'maxSessionsPerDay', 'plafond par jour du plan'],
-        'teams[].forcedVenueId' => [self::COLD, Team::class, 'forcedVenueId', 'gymnase imposé, froid du socle (E1)'],
+        // Lot 9, PR 6 : la clé reste, toujours nulle, jusqu'au prochain changement de contrat ; le gymnase imposé vit
+        // dans la règle « impose ce gymnase » (`constraints[].config`).
+        'teams[].forcedVenueId' => [self::HOT, null, null, 'toujours nulle : plus aucun champ de l\'équipe ne la porte'],
         'teams[].matchDay' => [self::HOT, null, null, 'jour de match tiré des habitudes'],
         'teams[].matchMinutes' => [self::HOT, null, null, 'durée de match de la catégorie, lue en direct'],
         'teams[].habits[].dayOfWeek' => [self::HOT, null, null, 'habitudes de match'],
@@ -525,7 +527,6 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         $witnesses = [
             'rang d\'une équipe' => ['UPDATE team SET priority_tier_id = 1 WHERE id = ?', [self::ER_TEAM_U15]],
             'niveau d\'une équipe' => ['UPDATE team SET level = \'REGIONAL\' WHERE id = ?', [self::ER_TEAM_U13]],
-            'gymnase imposé' => ['UPDATE team SET forced_venue_id = ? WHERE id = ?', [self::ER_VENUE_SUD, self::ER_TEAM_SM1]],
             '« divisible » d\'un gymnase' => ['UPDATE venue SET can_split = false WHERE id = ?', [self::ER_VENUE_NORD]],
             'coach principal' => ['UPDATE team_coach SET coach_id = ? WHERE id = ?', [self::ER_COACH_A, self::erId('7c0a', 3)]],
             'coach-joueur' => ['UPDATE coach_player_membership SET is_active = false WHERE id = ?', [self::erId('3e3b', 1)]],

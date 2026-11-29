@@ -161,7 +161,6 @@ final readonly class InForceCoherence
                             break;
                         case 'Team':
                             $teams[] = (string) $rowId;
-                            $venues[] = (string) ($row['forcedVenueId'] ?? '');
                             break;
                         case 'Venue':
                             $venues[] = (string) $rowId;

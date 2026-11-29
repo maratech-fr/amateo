@@ -31,6 +31,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
  * `travelTime` des réglages de règles du plan de sa version (`ImplicitRuleSetting`), la famille du réglage par saison
  * disparaît des copies.
  *
+ * PR 6, jour de match et gymnase imposé : un seul porteur (ligne 41 du plan) : la clé `forcedVenueId` quitte les lignes
+ * d'équipe de chaque copie, comme sa colonne quitte l'équipe.
+ *
  * Base dédiée née du schéma figé d'avant la PR 3b du lot 7 (`tests/Fixtures/lot-7/schema-avant.sql`, qui porte déjà
  * `schedule_state`), décor de la référence 16 (une version, une passerelle souhaitée), copies écrites à la main dans
  * ce schéma, puis `doctrine:migrations:migrate`. La conversion des lignes vivantes et le refus d'une valeur hors liste :
@@ -221,6 +224,33 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         self::getContainer()->get(EntityManagerInterface::class)->clear();
         $changes = $states->of(self::VERSION)->changesTo($states->capture($seasonPlan));
         self::assertSame([], $changes->lines(), 'la version égale à son plan avant la conversion n\'annonce aucun changement après : ' . json_encode($changes->rows(), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * Cas « gymnase imposé » (lot 9, PR 6, ligne 41 du plan) : la clé `forcedVenueId` quitte chaque ligne d'équipe de
+     * chaque copie, qu'elle désigne un gymnase (limite 14 : une copie d'une base de travail le perd) ou qu'elle soit
+     * nulle ; les autres champs froids de l'équipe et les autres familles restent tels quels.
+     */
+    public function testEachTeamCopyLosesItsForcedVenue(): void
+    {
+        $admin = self::frozenCaseConnection();
+        $team = ['gender' => 'F', 'level' => 'DEPARTEMENTAL', 'priorityTierId' => 1, 'sportCategoryId' => 'ca7e0000-0000-4000-8000-000000000013'];
+        $copy = [
+            'Team' => [
+                '7ea00000-0000-4000-8000-000000000001' => $team + ['forcedVenueId' => 'be0e0000-0000-4000-8000-000000000001'],
+                '7ea00000-0000-4000-8000-000000000002' => $team + ['forcedVenueId' => null],
+            ],
+            'TeamLink' => [
+                self::LINK => ['linkType' => 'NOT_SIMULTANEOUS', 'teamAId' => '7ea00000-0000-4000-8000-000000000001', 'teamBId' => '7ea00000-0000-4000-8000-000000000002', 'trainingIntensity' => 'PREFERRED'],
+            ],
+        ];
+        $this->writeCopy($admin, self::VERSION, $copy);
+
+        $this->migrateOrFail();
+
+        $expected = $copy;
+        unset($expected['Team']['7ea00000-0000-4000-8000-000000000001']['forcedVenueId'], $expected['Team']['7ea00000-0000-4000-8000-000000000002']['forcedVenueId']);
+        self::assertSame(self::canonical($expected), $this->copyOf($admin, self::VERSION), 'seule la clé du gymnase imposé quitte les équipes de la copie');
     }
 
     protected function setUp(): void

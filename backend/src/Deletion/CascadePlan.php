@@ -14,7 +14,6 @@ use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\ScheduleSlotTemplate;
-use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\TeamLink;
 use App\Entity\TeamMatchHabit;
@@ -114,7 +113,6 @@ final class CascadePlan
             // Les règles dont un réglage NOMME ce gymnase (« impose ce gymnase »…) partent avec lui,
             // leurs bascules de période avant elles : laissées, elles sortaient l'équipe du planning.
             new VenueConfigConstraintStep(new ImpactLabel('venue_config_constraint', 'contrainte qui nomme ce gymnase', 'contraintes qui nomment ce gymnase')),
-            new ClearFieldStep(Team::class, 'forcedVenueId', new ImpactLabel('venue_forced_team', 'équipe qui perdra son gymnase imposé', 'équipes qui perdront leur gymnase imposé')),
             // PR4 « fermetures à la source » (décision fondateur 2026-10-22) — un match à domicile
             // sans gymnase est rendu IMPOSSIBLE à la source : supprimer un gymnase porteur de
             // matchs est désormais REFUSÉ (`VenueStateProcessor::cascadeBeforeDelete`,

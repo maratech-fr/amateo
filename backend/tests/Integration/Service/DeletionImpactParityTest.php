@@ -224,12 +224,36 @@ final class DeletionImpactParityTest extends KernelTestCase
         }
     }
 
+    /**
+     * Lot 9, PR 6 (ligne 44 du plan) : le gymnase imposé n'a plus qu'un porteur, la règle « impose ce gymnase » —
+     * supprimer un gymnase ne vide plus aucun champ d'équipe et n'annonce plus « équipe qui perdra son gymnase
+     * imposé » ; la règle qui le nomme part, annoncée
+     * ({@see self::testDeletingAVenueAnnouncesAndDeletesTheConstraintsThatNameIt}).
+     */
+    public function testDeletingAVenueTouchesNoTeamField(): void
+    {
+        $teamColumns = [];
+        $labels = [];
+        foreach (CascadePlan::forVenue() as $step) {
+            foreach (array_keys($this->columnsHandledBy($step)) as $column) {
+                if (str_starts_with($column, 'Team.')) {
+                    $teamColumns[] = $column;
+                }
+            }
+            $labels[] = $step->label()?->key;
+        }
+
+        self::assertContains('venue_config_constraint', $labels, 'témoin : la lecture des étapes voit l\'annonce de la règle qui nomme le gymnase');
+        self::assertSame([], $teamColumns, 'aucune étape de la suppression d\'un gymnase ne touche un champ d\'équipe');
+        self::assertNotContains('venue_forced_team', $labels, 'la suppression d\'un gymnase n\'annonce plus d\'équipe qui perd son gymnase imposé');
+    }
+
     public function testTheAnnouncedImpactMatchesWhatTheDeleteActuallyDoes(): void
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
         $other = $this->venue($club, $season, 'Debarros');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         $schedule = $this->schedule($club, $season);
 
         $this->em->persist((new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
@@ -257,7 +281,6 @@ final class DeletionImpactParityTest extends KernelTestCase
         self::assertSame(1, $announced['venue_slot'] ?? 0, 'le créneau de disponibilité est annoncé');
         self::assertSame(1, $announced['venue_reservation'] ?? 0, 'la réservation est annoncée');
         self::assertSame(1, $announced['venue_slot_template'] ?? 0, 'la séance placée est annoncée');
-        self::assertSame(1, $announced['venue_forced_team'] ?? 0, 'l\'équipe qui perd son gymnase imposé est annoncée');
         self::assertFalse($impact->blocked, 'un gymnase SANS match ne se refuse pas : sa cascade passe');
 
         self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfVenue($venue);
@@ -268,7 +291,6 @@ final class DeletionImpactParityTest extends KernelTestCase
         self::assertSame(0, $this->countBy(VenueTrainingSlot::class, 'venueId', $venue->getId()));
         self::assertSame(0, $this->countBy(Reservation::class, 'venueId', $venue->getId()));
         self::assertSame(0, $this->countBy(ScheduleSlotTemplate::class, 'venueId', $venue->getId()));
-        self::assertNull($this->em->getRepository(Team::class)->find($team->getId())?->getForcedVenueId());
         // La frontière du gymnase tient : l'autre salle est intacte.
         self::assertSame(1, $this->countBy(VenueTrainingSlot::class, 'venueId', $other->getId()));
     }
@@ -277,7 +299,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         $schedule = $this->schedule($club, $season);
         $at = new DateTimeImmutable('18:00');
 
@@ -354,8 +376,8 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $doomed = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $other = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $doomed = $this->team($club, $season);
+        $other = $this->team($club, $season);
         $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
         $plans = [];
         foreach ([[CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28'], [CalendarEntryPeriodType::CLOSURE, '2025-11-03', '2025-11-09']] as [$type, $start, $end]) {
@@ -488,8 +510,8 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $doomed = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $other = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $doomed = $this->team($club, $season);
+        $other = $this->team($club, $season);
         $seasonPlan = SeasonPlanOf::id(self::getContainer(), $season->getId());
         $teamRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setName('Pas le vendredi')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($doomed->getId())->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]])->setIsActive(true);
@@ -575,10 +597,10 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $doomed = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $mate = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $third = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $stranger = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $doomed = $this->team($club, $season);
+        $mate = $this->team($club, $season);
+        $third = $this->team($club, $season);
+        $stranger = $this->team($club, $season);
 
         // Un duo et un trio où l'équipe supprimée FIGURE ; un bloc étranger où elle n'est pas.
         $duo = $this->sharedBlock($club, $season, [$doomed, $mate]);
@@ -630,10 +652,10 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $doomed = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $mate = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $third = $this->team($club, $season, forcedVenueId: $venue->getId());
-        $stranger = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $doomed = $this->team($club, $season);
+        $mate = $this->team($club, $season);
+        $third = $this->team($club, $season);
+        $stranger = $this->team($club, $season);
 
         // Un duo et un trio où l'équipe supprimée FIGURE ; un bloc étranger où elle n'est pas.
         $duo = $this->sharedBlock($club, $season, [$doomed, $mate]);
@@ -699,7 +721,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         $schedule = $this->schedule($club, $season);
 
         $coach = $this->newCoach($club->getId(), $season->getId(), 'Alex', 'Martin')->setIsActive(true);
@@ -748,7 +770,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Matéo');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         $gone = $this->newCoach($club->getId(), $season->getId(), 'Alex', 'Martin');
         $stays = $this->newCoach($club->getId(), $season->getId(), 'Emma', 'Morel');
         $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())
@@ -824,7 +846,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Coubertin');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         // L'interdiction : l'équipe ne joue jamais dans ce gymnase.
         $ban = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setVenueId($venue->getId())
@@ -857,7 +879,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Coubertin');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         $ban = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setVenueId($venue->getId())
             ->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([]);
@@ -895,7 +917,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Coubertin');
         $other = $this->venue($club, $season, 'Debarros');
-        $team = $this->team($club, $season, forcedVenueId: $other->getId());
+        $team = $this->team($club, $season);
         $named = $this->venueRule($club, $season, $team, $venue);
         $elsewhere = $this->venueRule($club, $season, $team, $other);
         // Une règle qui VISE ce gymnase et le nomme aussi dans son réglage : annoncée une seule
@@ -946,11 +968,11 @@ final class DeletionImpactParityTest extends KernelTestCase
     public function testDeletingAVenueNeverReachesARuleOfAnotherClubOrAnotherSeason(): void
     {
         [$other, $otherSeason] = $this->seed();
-        $otherTeam = $this->team($other, $otherSeason, forcedVenueId: '11111111-1111-4111-8111-111111111111');
+        $otherTeam = $this->team($other, $otherSeason);
 
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Coubertin');
-        $team = $this->team($club, $season, forcedVenueId: $venue->getId());
+        $team = $this->team($club, $season);
         $named = $this->venueRule($club, $season, $team, $venue);
         $nextSeason = (new Season)->setClubId($club->getId())->setName('2026-2027')
             ->setStartDate(new DateTimeImmutable('2026-09-01'))->setEndDate(new DateTimeImmutable('2027-06-30'))->setStatus(SeasonStatus::ACTIVE);
@@ -1024,7 +1046,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     public function testValidationImpactAnnouncesTheOrphanAndValidationUnplacesExactlyIt(): void
     {
         [$club, $season] = $this->seed();
-        $team = $this->team($club, $season, forcedVenueId: '11111111-1111-4111-8111-111111111111');
+        $team = $this->team($club, $season);
         $realVenue = $this->venue($club, $season, 'Coubertin');
         // Le pointeur pendouillant : un gymnase qui n'existe pas (aucune ligne venue ne le porte).
         $ghostVenueId = '22222222-2222-4222-8222-222222222222';
@@ -1075,7 +1097,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     public function testValidationImpactIsZeroWhenEveryVenueExistsAndValidationTouchesNothing(): void
     {
         [$club, $season] = $this->seed();
-        $team = $this->team($club, $season, forcedVenueId: '11111111-1111-4111-8111-111111111111');
+        $team = $this->team($club, $season);
         $venue = $this->venue($club, $season, 'Coubertin');
         $fixture = (new Fixture)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamId($team->getId())->setCompetitionId($this->fbiCompetitionIdOf($team, $club))
             ->setMatchDate(new DateTimeImmutable('2026-01-10'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv')
@@ -1116,7 +1138,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     public function testAVenueCarryingAMatchIsBlockedAndValidationStaysTheOnlyUnplacer(): void
     {
         [$club, $season] = $this->seed();
-        $team = $this->team($club, $season, forcedVenueId: '11111111-1111-4111-8111-111111111111');
+        $team = $this->team($club, $season);
 
         // (A) un gymnase qui porte un match : sa suppression est refusée, avec une raison lisible.
         $venue = $this->venue($club, $season, 'Matéo');
@@ -1382,14 +1404,13 @@ final class DeletionImpactParityTest extends KernelTestCase
         return $this->fbiCompetitionFor($team->getId(), 'Championnat ' . $team->getName())->getId();
     }
 
-    private function team(Club $club, Season $season, string $forcedVenueId): Team
+    private function team(Club $club, Season $season): Team
     {
         // Catégorie littérale : ces entités ne portent AUCUNE clé étrangère (chaque lien est
         // une simple colonne guid — c'est précisément pourquoi la cascade existe), donc rien
         // n'exige qu'elle existe. Même idiome qu'`OrphanPinGuardTest`.
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName('U13 F1')
-            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1)
-            ->setForcedVenueId($forcedVenueId);
+            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1);
         $this->em->persist($team);
         $this->em->flush();
 

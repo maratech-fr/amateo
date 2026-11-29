@@ -179,10 +179,10 @@ final class SeasonTransitionServiceTest extends KernelTestCase
             'une seule ligne au club, entre les lieux que les gymnases copiés partagent, sans recopie',
         );
 
-        // Team: forcedVenueId remapped to the copied venue, name untouched.
+        // Team: name untouched (lot 9, PR 6 : le gymnase imposé ne vit plus sur l'équipe ; sa règle « impose ce gymnase »
+        // se recopie remappée, testConstraintsArePermanentOnlyWithRemappedTargets).
         $newTeams = $this->em->getRepository(Team::class)->findBy(['seasonId' => $target->getId()], ['name' => 'ASC']);
         self::assertSame('SM1', $newTeams[0]->getName());
-        self::assertSame($newVenues[0]->getId(), $newTeams[0]->getForcedVenueId());
         // Club-scoped referentials shared: same category/tier ids.
         self::assertSame($refs['teamA']->getSportCategoryId(), $newTeams[0]->getSportCategoryId());
 
@@ -698,8 +698,8 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $anna = $this->coach($club, $season, 'Anna', CoachGender::FEMALE, true);
         $bob = $this->coach($club, $season, 'Bob');
 
-        $teamA = $this->team($club, $season, 'SM1', $category->getId(), (int) $tier->getId(), $venueA->getId());
-        $teamB = $this->team($club, $season, 'U13', $category->getId(), (int) $tier->getId(), null);
+        $teamA = $this->team($club, $season, 'SM1', $category->getId(), (int) $tier->getId());
+        $teamB = $this->team($club, $season, 'U13', $category->getId(), (int) $tier->getId());
 
         // P1-4 PR C — habitude (avec gymnase) + passerelle : recopiées remappées.
         $habit = new TeamMatchHabit;
@@ -930,7 +930,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         return $coach;
     }
 
-    private function team(Club $club, Season $season, string $name, string $categoryId, int $tierId, ?string $forcedVenueId): Team
+    private function team(Club $club, Season $season, string $name, string $categoryId, int $tierId): Team
     {
         $team = new Team;
         $team->setClubId($club->getId());
@@ -938,7 +938,6 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $team->setSportCategoryId($categoryId);
         $team->setPriorityTierId($tierId);
         $team->setName($name);
-        $team->setForcedVenueId($forcedVenueId);
         $team->setIsActive(true);
         $this->em->persist($team);
         $this->em->flush();
