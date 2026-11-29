@@ -166,6 +166,8 @@ export const PLANNING_TEXTS = {
   validateKeepsPeriodPlans: "Vos plannings de période gardent leurs règles, leur grille et leurs séances.",
   // Chantier « bulle », PR 2 — sous la liste, quand elle porte un changement de structure (équipe, gymnase, coach).
   validateStructureNote: "Ceux que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
+  // Même annonce, autonome, dans « Valider ces modifications ».
+  applyStructureNote: "Les plannings de période que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
   // Bandeau de /planning d'un planning marqué par le serveur (même phrase que la carte de l'accueil).
   structureChangedNotice: COCKPIT_TEXTS.structureChangedNotice,
   coachTakesOver: (team: string, coach: string): string => `Les séances de ${team} sont désormais tenues par ${coach}.`,

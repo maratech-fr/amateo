@@ -45,6 +45,7 @@ function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcem
       !("PlanConstraint" === line.family && announcement.changes.some((other) => "Constraint" === other.family)) &&
       !("SharedTrainingBlockTeam" === line.family && announcement.changes.some((other) => "SharedTrainingBlock" === other.family)),
   );
+  const touchesStructure = lines.some((line) => STRUCTURE_FAMILIES.includes(line.family));
   return (
     <div className="mt-3 text-sm text-foreground">
       {0 === lines.length ? (
@@ -78,8 +79,11 @@ function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcem
         <p className="mt-2">
           {PLANNING_TEXTS.validateKeepsPeriodPlans}
           {/* Bulle, PR 2 — la liste porte un changement de structure : les plannings qu'il concerne seront à revoir. */}
-          {lines.some((line) => STRUCTURE_FAMILIES.includes(line.family)) ? <> {PLANNING_TEXTS.validateStructureNote}</> : null}
+          {touchesStructure ? <> {PLANNING_TEXTS.validateStructureNote}</> : null}
         </p>
+      ) : touchesStructure ? (
+        // « Valider ces modifications » (où se valide un changement de coach principal) : la même annonce, autonome.
+        <p className="mt-2">{PLANNING_TEXTS.applyStructureNote}</p>
       ) : null}
     </div>
   );
