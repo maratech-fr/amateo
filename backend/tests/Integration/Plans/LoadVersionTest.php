@@ -28,6 +28,7 @@ use App\Plans\PlanStates;
 use App\Tests\LoadsVersionDecorTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -323,17 +324,24 @@ final class LoadVersionTest extends WebTestCase
     }
 
     /**
-     * Bulle, PR 3b (ligne 24) : le gymnase visé par une règle de gymnase copiée dans février est supprimé, puis on charge
-     * une ancienne version de février : « Charger » passe sans lever et la copie emportée ne revient pas.
+     * Bulle, PR 3b (ligne 24) : le gymnase visé ou nommé par une règle copiée dans février est supprimé, puis on charge
+     * une ancienne version de février : « Charger » passe sans lever et la copie emportée ne revient pas. Le second
+     * exemple, une règle d'équipe dont le seul réglage nomme le gymnase, n'est écarté par aucune référence morte de la
+     * copie de version : seule la règle « une période ne réinsère jamais une copie » le garde.
      */
-    public function testACopyGoneWithItsVenueDoesNotComeBackWhenLoadingAnOlderPeriodVersion(): void
+    #[DataProvider('rulesGoneWithTheirVenue')]
+    public function testACopyGoneWithItsVenueDoesNotComeBackWhenLoadingAnOlderPeriodVersion(bool $targetsTheVenue): void
     {
-        $this->loadTeam('SM1');
+        $sm1 = $this->loadTeam('SM1');
         $nord = $this->loadVenue('Gymnase Nord');
         $this->scopeGucToClub($this->clubId);
-        $rule = (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId($this->soclePlanId)->setName('Nord · pas avant 18:00')
-            ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($nord->getId())->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '18:00'])->setIsActive(true);
+        $rule = $targetsTheVenue
+            ? (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId($this->soclePlanId)->setName('Nord · pas avant 18:00')
+                ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($nord->getId())->setFamily(ConstraintFamily::TIME)
+                ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '18:00'])->setIsActive(true)
+            : (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId($this->soclePlanId)->setName('SM1 · préfère Nord')
+                ->setScope(ConstraintScope::TEAM)->setScopeTargetId($sm1->getId())->setFamily(ConstraintFamily::FACILITY)
+                ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['preferredVenueId' => $nord->getId()])->setIsActive(true);
         $this->em->persist($rule);
         $this->em->flush();
         $fevrier = $this->bornPeriodPlan('Vacances de février', '2027-02-13', '2027-02-28');
@@ -350,6 +358,15 @@ final class LoadVersionTest extends WebTestCase
 
         $this->assertLoadAccepted('charger l\'ancienne version de février');
         self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$fevrier]), 'la copie emportée ne revient pas');
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function rulesGoneWithTheirVenue(): array
+    {
+        return [
+            'règle qui vise le gymnase' => [true],
+            'règle d\'équipe dont le réglage nomme le gymnase' => [false],
+        ];
     }
 
     /**
