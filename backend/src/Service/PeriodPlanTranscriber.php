@@ -52,13 +52,8 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * distinct du marqueur du seed — aucune migration, aucune colonne neuve. Il DIT « cette version
  * n'est pas née d'un solve » sans détourner un champ métier.
  *
- * ── Q6 (affirmation fondateur, VÉRIFIÉE dans le code) ──────────────────────────────────────────
- * « Revalider une AUTRE version de saison détruit tous les plans futurs (périodes) » est VRAI :
- * `ValidateScheduleController::__invoke` (l. 155-180) calcule
- * `OverlayManager::periodPlansInvalidatedBySeasonChange` puis `deletePeriodPlanForEntry(force: true)`
- * — le PLAN ENTIER de chaque période non commencée (grille copiée comprise), pas seulement ses
- * versions. Aucun traitement de dérive socle↔copie n'est donc nécessaire ici : déplacer le socle
- * détruit d'abord les copies de période, elles ne peuvent pas survivre périmées.
+ * Revalider une autre version de saison ne touche aucun plan de période (ADR-0008) : la copie de
+ * période garde ce qu'elle avait à sa naissance ; la transcription ne la recale pas.
  */
 final class PeriodPlanTranscriber
 {

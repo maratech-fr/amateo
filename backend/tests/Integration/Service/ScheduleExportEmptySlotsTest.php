@@ -335,6 +335,9 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         // (sinon le filtre #1142 les escamoterait déjà, et (a) passerait pour la mauvaise raison).
         $this->placeSession($club, $season, $version, $disabled, 3, '20:00');
         $this->placeSession($club, $season, $version, $control, 3, '20:00');
+        // Créés après la naissance du plan, les deux gymnases y arrivent décochés (ADR-0008) : le gestionnaire coche
+        // le gymnase ouvert ; le désactivé reste hors service.
+        $this->tickVenue($season, $planId, $control);
         $this->disableVenue($club, $season, $planId, $disabled);
         $this->em->flush();
 
@@ -438,6 +441,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $this->layerWindow($club, $season, $venue, 3, '18:00', $planId); // fenêtre vide le mercredi
         $this->em->flush();
         $this->placeSession($club, $season, $version, $venue, 3, '20:00'); // utilisé
+        $this->tickVenue($season, $planId, $venue); // créé après la naissance du plan : le gestionnaire le coche
         // Un incident ferme le mercredi, MAIS le gestionnaire le ROUVRE à la main (masque OPEN).
         $this->closeVenue($club, $season, $entry, $venue, '2026-05-06', '2026-05-06');
         $this->reopenDay($club, $season, $planId, $venue, 3);
@@ -591,6 +595,12 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
     {
         unset($club);
         $this->venueLineOf($season, $planId, $venue)->setDayOverrides([$day => 'OPEN']);
+    }
+
+    /** Le gestionnaire coche un gymnase créé après la naissance du plan de période, où il arrive décoché. */
+    private function tickVenue(Season $season, string $planId, Venue $venue): void
+    {
+        $this->venueLineOf($season, $planId, $venue)->setParticipating(true);
     }
 
     /** La ligne du gymnase dans le plan de période (lot 4, PR 3b), posée par la porte. */

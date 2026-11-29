@@ -10,10 +10,8 @@ use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\ScheduleSlotTemplate;
 use App\Enum\ScheduleStatus;
-use App\Repository\CalendarEntryRepository;
 use App\Structure\FamilyCatalog;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
@@ -29,34 +27,8 @@ final class OverlayManager
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
-        private readonly CalendarEntryRepository $calendarEntryRepository,
-        private readonly ClockInterface $clock,
         private readonly FamilyCatalog $familyCatalog,
     ) {}
-
-    /**
-     * Les périodes de la saison dont le planning serait invalidé si le calendrier de
-     * base bougeait — la portée de la destruction, et donc de la confirmation.
-     *
-     * « Le planning de saison est notre base, donc on supprime TOUS les plannings
-     * overlay ou holidays qui sont à venir » (décision fondateur 2026-07-24) :
-     *  - toute période PORTANT UN PLAN, validée ou non. Depuis #8 le plan naît du geste
-     *    « Adapter » et possède déjà sa grille (copie du modèle de saison) : ne compter
-     *    que les périodes validées laissait derrière des grilles copiées d'un socle qui
-     *    n'existe plus, invisibles pour le gestionnaire ;
-     *  - sauf celles DÉJÀ COMMENCÉES : « rien du passé, rien de ce qui est en cours »
-     *    (décision fondateur 2026-07-16, docs/architecture/adr-0002-pattern-plan.md ;
-     *    décision fermée specs/courantes/etat-des-lieux.md §2).
-     *    Une période en cours est déjà annoncée aux coachs et à moitié jouée ; la
-     *    détruire au milieu coûterait plus que de la laisser finir sur l'ancien socle.
-     * Le pivot est donc la date de DÉBUT : seules les périodes ENTIÈREMENT à venir.
-     *
-     * @return list<CalendarEntry>
-     */
-    public function periodPlansInvalidatedBySeasonChange(string $clubId, string $seasonId): array
-    {
-        return $this->calendarEntryRepository->findWithPlanNotStarted($clubId, $seasonId, $this->clock->now());
-    }
 
     /**
      * Détruit le planning d'une période DE BOUT EN BOUT — ses versions, son plan, et

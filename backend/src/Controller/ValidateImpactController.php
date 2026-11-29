@@ -27,18 +27,18 @@ use Throwable;
  * la fédération) perdront leur salle ».
  *
  * Lot 5 : l'annonce dit aussi ce que la validation change par rapport au planning en vigueur
- * (`changes`, famille par famille, séances déplacées pour information), les plannings de période
- * qu'elle supprime (`destroyedPeriodPlans`), ceux qu'elle garde, les doléances conservées, et le
- * jeton de la liste vue (`changesToken`) que la validation exige quand elle supprime.
+ * (`changes`, famille par famille, séances déplacées pour information), le coach qui tiendra les
+ * séances d'une équipe dont le coach principal change, et le jeton de la liste vue (`changesToken`).
+ * Aucun planning de période n'est supprimé (ADR-0008).
  *
  * PARITÉ PAR CONSTRUCTION : les MÊMES maisons ({@see OrphanedFixtureFinder}, {@see ValidationImpact})
- * servent cette annonce ET la gâchette de validation ({@see ValidateScheduleController}) — la route
- * ne peut pas annoncer autre chose que ce que la validation fait.
+ * servent cette annonce ET la validation ({@see ValidateScheduleController}) — la route ne peut pas
+ * annoncer autre chose que ce que la validation fait.
  *
  * ── LECTURE, ouverte au Membre (patron {@see DeletionImpactController}/{@see SocleDeviationController})
  * PAS de garde management, aucune écriture. Défense club en profondeur : RLS + filtre Doctrine
  * scopent déjà le club (find rend null pour un autre club → 404), et on re-vérifie le club (403).
- * Seuls des comptes, des familles et les titres des périodes du club sont servis.
+ * Seuls des comptes, des familles et les noms des équipes et coachs du club sont servis.
  */
 #[AsController]
 #[ClubFunction(module: Module::PLANNING, audience: Audience::MEMBER)]

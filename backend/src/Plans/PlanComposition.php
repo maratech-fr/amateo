@@ -62,15 +62,19 @@ final class PlanComposition
      *
      * - Ligne du socle : participe, aux valeurs données par le créateur pour cette équipe, sinon aux valeurs par
      *   défaut d'une équipe ({@see PlanTeam::DEFAULT_SESSIONS_PER_WEEK}).
-     * - Ligne de période : les séances et le plafond du socle du moment ; elle participe, sauf à la naissance du plan
-     *   (aucune ligne encore) où la nature dit qui est coché ({@see SchedulePlanType::defaultTeamSelection}).
-     * - Ligne de gymnase, dans chaque plan de période seulement : participe, fermeture non levée, sans masque.
-     * - Ligne de règle, dans chaque plan de période seulement et pour chaque contrainte permanente : le défaut de la
-     *   nature du plan pour la portée de la règle ({@see SchedulePlanType::keepsSocleConstraintByDefault}).
+     * - Ligne de période : les séances et le plafond du socle du moment.
+     * - Ligne de gymnase, dans chaque plan de période seulement : fermeture non levée, sans masque.
+     * - Ligne de règle, dans chaque plan de période seulement et pour chaque contrainte permanente.
+     *
+     * Seul le plan qui naît (`$bornPlanId`) reçoit ses lignes au défaut de sa nature : la nature dit quelles équipes sont
+     * cochées ({@see SchedulePlanType::defaultTeamSelection}), tout gymnase participe, une règle suit le défaut de la
+     * nature pour sa portée ({@see SchedulePlanType::keepsSocleConstraintByDefault}). Toute autre ligne posée dans un
+     * plan de période (équipe, gymnase ou règle créés après sa naissance, ligne manquante posée à une validation) naît
+     * décochée : un plan de période garde ce qu'il avait à sa naissance (ADR-0008).
      *
      * @param array<string, array{sessionsPerWeek?: int, maxSessionsPerDay?: int}> $socleValues par équipe : ce que le créateur a saisi
      */
-    public function ensureLines(string $seasonId, array $socleValues = []): void
+    public function ensureLines(string $seasonId, array $socleValues = [], ?string $bornPlanId = null): void
     {
         $this->entityManager->flush();
         $connection = $this->entityManager->getConnection();
@@ -83,8 +87,8 @@ final class PlanComposition
         if ([] === $plans) {
             return;
         }
-        $wrote = $this->ensureVenueLines($seasonId, $plans);
-        $wrote = $this->ensureRuleLines($seasonId, $plans) || $wrote;
+        $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId);
+        $wrote = $this->ensureRuleLines($seasonId, $plans, $bornPlanId) || $wrote;
         // Les équipes de la saison, lues par la porte de l'en vigueur (triées par id).
         $teams = array_map(
             static fn (Team $team): array => ['id' => $team->getId(), 'club_id' => $team->getClubId(), 'priority_tier_id' => $team->getPriorityTierId()],
@@ -132,7 +136,8 @@ final class PlanComposition
                 // Cas impossible (CLAUDE.md §6) : une saison naît avec son plan de saison.
                 throw new LogicException(\sprintf('La saison %s n\'a pas de planning de saison : ses plannings de période n\'ont pas de socle à suivre.', $seasonId));
             }
-            $kept = [] === $planLines ? $this->keptAtBirth($type->defaultTeamSelection(), $teams) : null;
+            $born = $planId === $bornPlanId;
+            $kept = $born ? $this->keptAtBirth($type->defaultTeamSelection(), $teams) : [];
             foreach ($teams as $team) {
                 $teamId = (string) $team['id'];
                 if (isset($planLines[$teamId])) {
@@ -280,42 +285,18 @@ final class PlanComposition
     }
 
     /**
-     * La portée d'une règle permanente vient de changer : chacune de ses lignes restée égale au défaut de l'ancienne
-     * portée passe au défaut de la nouvelle ; une ligne que le gestionnaire a cochée ou décochée contre le défaut n'est
-     * pas touchée. C'est ce qui garde le comportement d'avant les lignes, où le défaut se recalculait à chaque lecture.
-     * Ne flush pas.
+     * La validation du planning de saison (les deux guichets : valider une version, « Valider ces modifications ») : une
+     * règle permanente sortie de l'état qui entre en vigueur (supprimée ou datée) perd ses lignes de période, état
+     * intermédiaire jusqu'à ce que chaque période porte sa copie des règles ; puis les lignes qui manquent sont posées,
+     * décochées ({@see ensureLines}). Aucune autre ligne ne bouge : un changement de portée ne touche aucune période.
      */
-    public function onScopeChanged(Constraint $constraint, ConstraintScope $previous): void
+    public function settleLines(string $seasonId, PlanState $inForce): void
     {
-        if (null !== $constraint->getCalendarEntryId()) {
-            return;
-        }
-        $this->followScope($constraint->getId(), $previous, $constraint->getScope());
-    }
-
-    /**
-     * La validation du planning de saison (lot 5) : les lignes de règle des plans de période suivent la version qui
-     * entre en vigueur, comparée à celle qu'elle remplace. Une règle permanente sortie de la copie (supprimée ou datée)
-     * perd ses lignes ; une règle dont la portée a changé fait suivre les lignes restées au défaut de l'ancienne portée
-     * ({@see onScopeChanged}) ; une règle entrée reçoit ses lignes au défaut ({@see ensureLines}, qui lit l'en vigueur).
-     * Sans version remplacée (première validation), les lignes ont suivi le travail au fil des gestes : seules les
-     * manquantes sont posées. Toutes les périodes de la saison sont concernées, commencées comprises.
-     */
-    public function propagateSocleChanges(string $seasonId, ?PlanState $replaced, PlanState $inForce): void
-    {
-        $before = $replaced?->toArray()['Constraint'] ?? [];
         $after = $inForce->toArray()['Constraint'] ?? [];
-        foreach ($before as $constraintId => $rule) {
-            $constraintId = (string) $constraintId;
-            if (!isset($after[$constraintId])) {
-                $this->removeRuleLines($constraintId);
-
-                continue;
-            }
-            $previous = ConstraintScope::tryFrom(\is_string($rule['scope'] ?? null) ? $rule['scope'] : '');
-            $scope = ConstraintScope::tryFrom(\is_string($after[$constraintId]['scope'] ?? null) ? $after[$constraintId]['scope'] : '');
-            if ($previous instanceof ConstraintScope && $scope instanceof ConstraintScope) {
-                $this->followScope($constraintId, $previous, $scope);
+        $withLines = $this->entityManager->getConnection()->fetchFirstColumn('SELECT DISTINCT constraint_id FROM plan_constraint WHERE season_id = :s', ['s' => $seasonId]);
+        foreach ($withLines as $constraintId) {
+            if (!isset($after[(string) $constraintId])) {
+                $this->removeRuleLines((string) $constraintId);
             }
         }
         $this->entityManager->flush();
@@ -407,30 +388,15 @@ final class PlanComposition
         return $lines;
     }
 
-    /** Les lignes d'une règle restées au défaut de l'ancienne portée passent au défaut de la nouvelle. Ne flush pas. */
-    private function followScope(string $constraintId, ConstraintScope $previous, ConstraintScope $scope): void
-    {
-        if ($previous === $scope) {
-            return;
-        }
-        $lines = $this->entityManager->getRepository(PlanConstraint::class)->findBy(['constraintId' => $constraintId]);
-        $types = $this->planTypesOf(array_map(static fn (PlanConstraint $line): string => $line->getSchedulePlanId(), $lines));
-        foreach ($lines as $line) {
-            $type = $types[$line->getSchedulePlanId()] ?? null;
-            if ($type instanceof SchedulePlanType && $line->applies() === $type->keepsSocleConstraintByDefault($previous)) {
-                $line->setApplies($type->keepsSocleConstraintByDefault($scope));
-            }
-        }
-    }
-
     /**
-     * Pose, dans chaque plan de période de la saison, la ligne au défaut de chaque gymnase qui n'en a pas. Ne flush pas.
+     * Pose, dans chaque plan de période de la saison, la ligne de chaque gymnase qui n'en a pas : participante dans le
+     * plan qui naît, décochée ailleurs. Ne flush pas.
      *
      * @param list<array{id: string, type: string, club_id: string}> $plans
      *
      * @return bool vrai si une ligne a été posée
      */
-    private function ensureVenueLines(string $seasonId, array $plans): bool
+    private function ensureVenueLines(string $seasonId, array $plans, ?string $bornPlanId): bool
     {
         $connection = $this->entityManager->getConnection();
         // Les gymnases de la saison, lus par la porte de l'en vigueur (triés par id).
@@ -456,7 +422,8 @@ final class PlanComposition
                     ->setClubId((string) $plan['club_id'])
                     ->setSeasonId($seasonId)
                     ->setSchedulePlanId((string) $plan['id'])
-                    ->setVenueId((string) $venueId));
+                    ->setVenueId((string) $venueId)
+                    ->setParticipating($plan['id'] === $bornPlanId));
                 $wrote = true;
             }
         }
@@ -465,14 +432,14 @@ final class PlanComposition
     }
 
     /**
-     * Pose, dans chaque plan de période de la saison, la ligne de chaque contrainte permanente qui n'en a pas, au défaut
-     * de la nature du plan pour la portée de la règle. Ne flush pas.
+     * Pose, dans chaque plan de période de la saison, la ligne de chaque contrainte permanente qui n'en a pas : au défaut
+     * de la nature du plan pour la portée de la règle dans le plan qui naît, décochée ailleurs. Ne flush pas.
      *
      * @param list<array{id: string, type: string, club_id: string}> $plans
      *
      * @return bool vrai si une ligne a été posée
      */
-    private function ensureRuleLines(string $seasonId, array $plans): bool
+    private function ensureRuleLines(string $seasonId, array $plans, ?string $bornPlanId): bool
     {
         $constraints = $this->permanentConstraintsOfSeason($seasonId);
         if ([] === $constraints) {
@@ -498,7 +465,7 @@ final class PlanComposition
                     ->setSeasonId($seasonId)
                     ->setSchedulePlanId((string) $plan['id'])
                     ->setConstraintId($constraintId)
-                    ->setApplies($type->keepsSocleConstraintByDefault($scope)));
+                    ->setApplies($plan['id'] === $bornPlanId && $type->keepsSocleConstraintByDefault($scope)));
                 $wrote = true;
             }
         }

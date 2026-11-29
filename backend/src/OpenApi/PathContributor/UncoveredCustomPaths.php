@@ -39,19 +39,10 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 'properties' => [
                     'family' => ['type' => 'string', 'description' => 'Short name of the changed family (e.g. TeamCoach ; ScheduleSlotTemplate = moved sessions)'],
                     'count' => ['type' => 'integer', 'description' => 'Rows added, removed or changed'],
-                    'destroys' => ['type' => 'boolean', 'description' => 'A cold change: validating deletes the period plans not yet started (always false for moved sessions)'],
+                    'cold' => ['type' => 'boolean', 'description' => 'A cold change (always false for moved sessions); no period plan is ever deleted'],
                 ],
             ]],
-            'changesToken' => ['type' => 'string', 'description' => 'Token of the announced list, to send back as confirmChanges'],
-            'destroyedPeriodPlans' => ['type' => 'array', 'items' => [
-                'type' => 'object',
-                'properties' => [
-                    'entryId' => ['type' => 'string'],
-                    'title' => ['type' => 'string'],
-                ],
-            ]],
-            'keptPeriodPlans' => ['type' => 'integer', 'description' => 'Period plans the validation keeps'],
-            'keptWishes' => ['type' => 'integer', 'description' => 'Coach wishes already received for the holidays to come, all kept'],
+            'changesToken' => ['type' => 'string', 'description' => 'Token of the announced list, to send back as confirmChanges to apply-pending-changes'],
             'coachChanges' => ['type' => 'array', 'items' => [
                 'type' => 'object',
                 'properties' => [
@@ -96,15 +87,15 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 responses: [
                     '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived'),
                     '401' => $unauthorized,
-                    '409' => new Response('The schedule is not COMPLETED, not the loaded version, a sibling is generating, or the validation deletes period plans and the body lacks the token of the announced list (code=changes_to_confirm, with the list of the day)'),
+                    '409' => new Response('The schedule is not COMPLETED, not the loaded version, or a sibling is generating'),
                 ],
-                summary: 'Point this version as the plan in force (body: confirmChanges, the token of the announced list)',
+                summary: 'Point this version as the plan in force (no body; no period plan is deleted)',
             )),
             '/api/schedules/{id}/validate-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiScheduleValidateImpact',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the period plans not yet started it deletes and those it keeps, the coach wishes kept, and the token of the list. Same houses as the validation trigger — read-only, open to any member.', [
+                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger — read-only, open to any member.', [
                         'type' => 'object',
                         'properties' => [
                             'orphanedFixtures' => ['type' => 'integer', 'description' => 'Home matches that will go back to « à placer » on validation'],
@@ -158,7 +149,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                                 'properties' => [
                                     'family' => ['type' => 'string', 'description' => 'Short name of the changed family (e.g. TeamCoach)'],
                                     'count' => ['type' => 'integer', 'description' => 'Rows added, removed or changed'],
-                                    'destroys' => ['type' => 'boolean', 'description' => 'Validating it would delete the period plans not yet started'],
+                                    'cold' => ['type' => 'boolean', 'description' => 'A cold change'],
                                 ],
                             ]],
                         ],

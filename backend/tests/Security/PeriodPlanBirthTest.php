@@ -690,6 +690,17 @@ final class PeriodPlanBirthTest extends WebTestCase
         // Fenêtres DISJOINTES depuis P2-38 PR2 : deux plans ne gouvernent jamais les mêmes
         // dates. Le sujet du test reste le cloisonnement des réglages PAR PLAN.
         $entryB = $this->postPeriodDated($user, 'closure', 'Gymnase en travaux', '2026-12-07', '2026-12-13');
+        // Une vraie équipe de la saison, créée avant la naissance des deux plans (rang 1, chacun la coche à sa
+        // naissance) : le sujet est le cloisonnement par plan, et un réglage de période est la ligne de l'équipe dans
+        // le plan (lot 4, PR 3a).
+        $seasonId = $this->em->getConnection()->fetchOne('SELECT season_id FROM calendar_entry WHERE id = ?', [$entryA]);
+        self::assertIsString($seasonId);
+        $team = (new Team)->setClubId($club->getId())->setSeasonId($seasonId)
+            ->setSportCategoryId('33333333-3333-3333-3333-333333333333')->setPriorityTierId(1)->setName('SM1')->setIsActive(true);
+        $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
+        $teamId = $team->getId();
         $this->adaptPeriod($user, $entryA);
         $this->adaptPeriod($user, $entryB);
         $planA = $this->planOf($club->getId(), $entryA);
@@ -697,14 +708,6 @@ final class PeriodPlanBirthTest extends WebTestCase
         self::assertInstanceOf(SchedulePlan::class, $planA);
         self::assertInstanceOf(SchedulePlan::class, $planB);
 
-        // Une vraie équipe de la saison : le sujet est le cloisonnement par plan, mais un réglage de période est la
-        // ligne de l'équipe dans le plan (lot 4, PR 3a), que la création de l'équipe pose dans chaque plan.
-        $team = (new Team)->setClubId($club->getId())->setSeasonId((string) $this->planOf($club->getId(), $entryA)?->getSeasonId())
-            ->setSportCategoryId('33333333-3333-3333-3333-333333333333')->setPriorityTierId(1)->setName('SM1')->setIsActive(true);
-        $this->em->persist($team);
-        $this->em->flush();
-        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
-        $teamId = $team->getId();
         $this->client->request('POST', '/api/team_period_overrides', [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
         ], json_encode([

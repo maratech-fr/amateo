@@ -22,7 +22,7 @@ final readonly class ClosureWindowPaths implements CustomPathContributor
             operationId: 'postSchedulePlanWindowPreview',
             tags: ['SchedulePlan'],
             responses: [
-                '200' => $this->schemas->jsonResponse('The effects of moving a closure plan to a new window (extend or shrink, across holidays), computed server-side — read-only, nothing written. Each `effects[]` line carries its `kind` (unchanged; convert = the already-worked middle kept, its version intact; birth_copy = a run born as a validated copy of the middle; birth_empty = a run born empty, to generate, when the middle is not validated; shift / vanish = the single resulting window moved/shrunk; holiday_pause = the holidays pause the closure) with a ready-to-display French `label` (dates in clear, no internal identifier) and its `startDate`/`endDate`. `summary` is a short French sentence; `futurePlansWarning` means future segments would be swept by reopening the season plan. The `token` fingerprints the read state; the confirming apply sends it back as `previewToken` and a mismatch is refused 409.', [
+                '200' => $this->schemas->jsonResponse('The effects of moving a closure plan to a new window (extend or shrink, across holidays), computed server-side — read-only, nothing written. Each `effects[]` line carries its `kind` (unchanged; convert = the already-worked middle kept, its version intact; birth_copy = a run born as a validated copy of the middle; birth_empty = a run born empty, to generate, when the middle is not validated; shift = the single resulting window moved or shrunk, its plan kept; holiday_pause = the holidays pause the closure) with a ready-to-display French `label` (dates in clear, no internal identifier) and its `startDate`/`endDate`. `summary` is a short French sentence. The `token` fingerprints the read state; the confirming apply sends it back as `previewToken` and a mismatch is refused 409.', [
                     'type' => 'object',
                     'properties' => [
                         'token' => ['type' => 'string', 'description' => 'Canonical fingerprint of the read state — sent back as previewToken on the apply'],
@@ -41,9 +41,8 @@ final readonly class ClosureWindowPaths implements CustomPathContributor
                             ],
                         ],
                         'summary' => ['type' => 'string', 'description' => 'Short French summary of the change'],
-                        'futurePlansWarning' => ['type' => 'boolean', 'description' => 'Future segments would be swept by reopening the season plan'],
                         'effects' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
-                            'kind' => ['type' => 'string', 'enum' => ['unchanged', 'convert', 'birth_copy', 'birth_empty', 'shift', 'vanish', 'holiday_pause']],
+                            'kind' => ['type' => 'string', 'enum' => ['unchanged', 'convert', 'birth_copy', 'birth_empty', 'shift', 'holiday_pause']],
                             'startDate' => ['type' => 'string', 'format' => 'date'],
                             'endDate' => ['type' => 'string', 'format' => 'date'],
                             'label' => ['type' => 'string', 'description' => 'Ready-to-display French sentence (dates in clear, no internal identifier)'],

@@ -12,7 +12,6 @@ use App\Enum\TeamCoachRole;
 use App\Service\CoachDoubleBookingDetector;
 use App\Service\FixtureVenueLossMarker;
 use App\Service\OrphanedFixtureFinder;
-use App\Service\OverlayManager;
 use App\Service\ScheduleConstraintBuilder;
 use App\Support\WeeklySlot;
 use Doctrine\ORM\EntityManagerInterface;
@@ -37,7 +36,6 @@ final readonly class PendingChanges
         private EntityManagerInterface $entityManager,
         private PlanStates $planStates,
         private PlanComposition $planComposition,
-        private OverlayManager $overlayManager,
         private ScheduleConstraintBuilder $constraintBuilder,
         private OrphanedFixtureFinder $orphanedFixtureFinder,
         private FixtureVenueLossMarker $fixtureVenueLossMarker,
@@ -47,7 +45,7 @@ final readonly class PendingChanges
     ) {}
 
     /**
-     * @return array{pending: bool, hasWorkVersion: bool, changes: list<array{family: string, count: int, destroys: bool}>}
+     * @return array{pending: bool, hasWorkVersion: bool, changes: list<array{family: string, count: int, cold: bool}>}
      */
     public function of(string $planId): array
     {
@@ -85,9 +83,9 @@ final readonly class PendingChanges
      * la tenue) ; son entrée figée et son empreinte, recalculées sur l'état adopté, sans greffe. Aucune séance ne change
      * de place, de jour, d'heure, de gymnase ni de verrou ; aucune version ne naît.
      *
-     * Hors de la version, comme toute validation du froid : les lignes de règle des périodes suivent, les plannings de
-     * période pas commencés sont supprimés et la date du changement de froid est posée (quand du froid change), les
-     * matchs d'un gymnase disparu repassent « à placer ». Les gardes (plan de saison, version en vigueur, jeton,
+     * Hors de la version, comme toute validation du froid : les lignes des plans de période se règlent
+     * ({@see PlanComposition::settleLines}), aucun planning de période n'est supprimé (ADR-0008), la date du changement
+     * de froid est posée (quand du froid change), les matchs d'un gymnase disparu repassent « à placer ». Les gardes (plan de saison, version en vigueur, jeton,
      * génération en cours, verrou de la saison) sont celles de l'appelant.
      */
     public function apply(string $planId): void
@@ -117,11 +115,8 @@ final readonly class PendingChanges
                 ->setPayloadGraft(null);
             $this->entityManager->flush();
 
-            $this->planComposition->propagateSocleChanges($seasonId, $replaced, $adopted);
-            if ($changes->destroys()) {
-                foreach ($this->overlayManager->periodPlansInvalidatedBySeasonChange($clubId, $seasonId) as $entry) {
-                    $this->overlayManager->deletePeriodPlanForEntry($entry, force: true);
-                }
+            $this->planComposition->settleLines($seasonId, $adopted);
+            if ($changes->changesCold()) {
                 $this->entityManager->getConnection()->executeStatement(
                     'UPDATE schedule_plan SET cold_changed_at = ? WHERE id = ?',
                     [$this->clock->now()->format(\DATE_ATOM), $planId],

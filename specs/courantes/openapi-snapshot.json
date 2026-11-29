@@ -21352,7 +21352,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "The effects of moving a closure plan to a new window (extend or shrink, across holidays), computed server-side \u2014 read-only, nothing written. Each `effects[]` line carries its `kind` (unchanged; convert = the already-worked middle kept, its version intact; birth_copy = a run born as a validated copy of the middle; birth_empty = a run born empty, to generate, when the middle is not validated; shift / vanish = the single resulting window moved/shrunk; holiday_pause = the holidays pause the closure) with a ready-to-display French `label` (dates in clear, no internal identifier) and its `startDate`/`endDate`. `summary` is a short French sentence; `futurePlansWarning` means future segments would be swept by reopening the season plan. The `token` fingerprints the read state; the confirming apply sends it back as `previewToken` and a mismatch is refused 409.",
+                        "description": "The effects of moving a closure plan to a new window (extend or shrink, across holidays), computed server-side \u2014 read-only, nothing written. Each `effects[]` line carries its `kind` (unchanged; convert = the already-worked middle kept, its version intact; birth_copy = a run born as a validated copy of the middle; birth_empty = a run born empty, to generate, when the middle is not validated; shift = the single resulting window moved or shrunk, its plan kept; holiday_pause = the holidays pause the closure) with a ready-to-display French `label` (dates in clear, no internal identifier) and its `startDate`/`endDate`. `summary` is a short French sentence. The `token` fingerprints the read state; the confirming apply sends it back as `previewToken` and a mismatch is refused 409.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -21411,10 +21411,6 @@
                                             "type": "string",
                                             "description": "Short French summary of the change"
                                         },
-                                        "futurePlansWarning": {
-                                            "type": "boolean",
-                                            "description": "Future segments would be swept by reopening the season plan"
-                                        },
                                         "effects": {
                                             "type": "array",
                                             "items": {
@@ -21428,7 +21424,6 @@
                                                             "birth_copy",
                                                             "birth_empty",
                                                             "shift",
-                                                            "vanish",
                                                             "holiday_pause"
                                                         ]
                                                     },
@@ -21708,9 +21703,9 @@
                                                         "type": "integer",
                                                         "description": "Rows added, removed or changed"
                                                     },
-                                                    "destroys": {
+                                                    "cold": {
                                                         "type": "boolean",
-                                                        "description": "Validating it would delete the period plans not yet started"
+                                                        "description": "A cold change"
                                                     }
                                                 }
                                             }
@@ -21765,38 +21760,16 @@
                                                         "type": "integer",
                                                         "description": "Rows added, removed or changed"
                                                     },
-                                                    "destroys": {
+                                                    "cold": {
                                                         "type": "boolean",
-                                                        "description": "A cold change: validating deletes the period plans not yet started (always false for moved sessions)"
+                                                        "description": "A cold change (always false for moved sessions); no period plan is ever deleted"
                                                     }
                                                 }
                                             }
                                         },
                                         "changesToken": {
                                             "type": "string",
-                                            "description": "Token of the announced list, to send back as confirmChanges"
-                                        },
-                                        "destroyedPeriodPlans": {
-                                            "type": "array",
-                                            "items": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "entryId": {
-                                                        "type": "string"
-                                                    },
-                                                    "title": {
-                                                        "type": "string"
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        "keptPeriodPlans": {
-                                            "type": "integer",
-                                            "description": "Period plans the validation keeps"
-                                        },
-                                        "keptWishes": {
-                                            "type": "integer",
-                                            "description": "Coach wishes already received for the holidays to come, all kept"
+                                            "description": "Token of the announced list, to send back as confirmChanges to apply-pending-changes"
                                         },
                                         "coachChanges": {
                                             "type": "array",
@@ -22145,10 +22118,10 @@
                         "description": "Unauthorized"
                     },
                     "409": {
-                        "description": "The schedule is not COMPLETED, not the loaded version, a sibling is generating, or the validation deletes period plans and the body lacks the token of the announced list (code=changes_to_confirm, with the list of the day)"
+                        "description": "The schedule is not COMPLETED, not the loaded version, or a sibling is generating"
                     }
                 },
-                "summary": "Point this version as the plan in force (body: confirmChanges, the token of the announced list)"
+                "summary": "Point this version as the plan in force (no body; no period plan is deleted)"
             }
         },
         "/api/schedules/{id}/validate-impact": {
@@ -22159,7 +22132,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the period plans not yet started it deletes and those it keeps, the coach wishes kept, and the token of the list. Same houses as the validation trigger \u2014 read-only, open to any member.",
+                        "description": "What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger \u2014 read-only, open to any member.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -22186,38 +22159,16 @@
                                                         "type": "integer",
                                                         "description": "Rows added, removed or changed"
                                                     },
-                                                    "destroys": {
+                                                    "cold": {
                                                         "type": "boolean",
-                                                        "description": "A cold change: validating deletes the period plans not yet started (always false for moved sessions)"
+                                                        "description": "A cold change (always false for moved sessions); no period plan is ever deleted"
                                                     }
                                                 }
                                             }
                                         },
                                         "changesToken": {
                                             "type": "string",
-                                            "description": "Token of the announced list, to send back as confirmChanges"
-                                        },
-                                        "destroyedPeriodPlans": {
-                                            "type": "array",
-                                            "items": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "entryId": {
-                                                        "type": "string"
-                                                    },
-                                                    "title": {
-                                                        "type": "string"
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        "keptPeriodPlans": {
-                                            "type": "integer",
-                                            "description": "Period plans the validation keeps"
-                                        },
-                                        "keptWishes": {
-                                            "type": "integer",
-                                            "description": "Coach wishes already received for the holidays to come, all kept"
+                                            "description": "Token of the announced list, to send back as confirmChanges to apply-pending-changes"
                                         },
                                         "coachChanges": {
                                             "type": "array",

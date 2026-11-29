@@ -319,9 +319,9 @@ final class EngineRequestReferenceTest extends KernelTestCase
         $run = $this->runGeneration(self::ER_HOLIDAY_V1);
 
         self::assertSame(
-            [self::ER_TEAM_U15, self::ER_TEAM_SM1, self::ER_TEAM_U17_HOLIDAY],
+            [self::ER_TEAM_U15, self::ER_TEAM_SM1],
             array_column(\is_array($run['body']['teams'] ?? null) ? $run['body']['teams'] : [], 'id'),
-            'U13 écartée ; U17, créée après la naissance, participe',
+            'U13 écartée ; U17, créée après la naissance, y arrive décochée et ne participe pas (ADR-0008)',
         );
         $this->assertReference('periode-12-vacances-reglages', $run['body']);
         $this->assertGenerationCoherence($run['body'], $run['schedule'], null);
@@ -338,7 +338,7 @@ final class EngineRequestReferenceTest extends KernelTestCase
         $run = $this->runGeneration(self::ER_CLOSURE_V1);
 
         self::assertSame([[self::ER_BLOCK_CLOSURE, [self::ER_TEAM_U15, self::ER_TEAM_SM1]]], $this->blockRows($run['body']), 'la fermeture porte le groupe hérité du socle');
-        self::assertContains(self::ER_TEAM_U17_CLOSURE, array_column(\is_array($run['body']['teams'] ?? null) ? $run['body']['teams'] : [], 'id'), 'U17, créée après la naissance, participe');
+        self::assertNotContains(self::ER_TEAM_U17_CLOSURE, array_column(\is_array($run['body']['teams'] ?? null) ? $run['body']['teams'] : [], 'id'), 'U17, créée après la naissance, y arrive décochée et ne participe pas (ADR-0008)');
         $this->assertReference('periode-13-fermeture-reglages', $run['body']);
         $this->assertGenerationCoherence($run['body'], $run['schedule'], null);
         $this->assertSnapshotMatchesPlanStructure($run['schedule']);

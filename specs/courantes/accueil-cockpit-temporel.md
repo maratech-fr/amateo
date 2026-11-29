@@ -43,8 +43,8 @@ travail préliminaire des calendriers secondaires.
           ▼                                 ▼
    ┌──────────────────────┐      ┌──────────────────────────────┐
    │  WIZARD mode PÉRIODE   │      │  WIZARD mode LIBRE            │
-   │  → overlay (2ndaire)   │      │  ⚠ 1er 2ndaire = fige le socle│
-   │  structure verrouillée │      │  ⚠ modifier = détruit les 2nd │
+   │  → overlay (2ndaire)   │      │  1er 2ndaire = copie du socle │
+   │  structure verrouillée │      │  modifier ne détruit rien      │
    └──────────┬───────────┘      └──────────────┬───────────────┘
               │ valider                          │ valider
               ▼                                  ▼
@@ -82,55 +82,26 @@ adapté, borné à une période**, qui **surcharge** la base uniquement sur ces 
 > (overlays) sont **construits par-dessus** : ils héritent de sa structure (équipes / salles /
 > coachs) et de ses contraintes permanentes.
 
-**Conséquence : modifier le socle invalide ce qui repose dessus.** Les overlays ont été calculés
-contre le socle ; si on le change, ils ne valent plus.
+**Conséquence : un planning de période naît d'une copie du socle, puis vit dans sa bulle**
+([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Modifier ou valider le socle
+ensuite ne supprime aucun planning de période et n'en change ni les séances ni la grille. Il n'y a
+donc ni gel du socle, ni confirmation destructive : « Rouvrir » le socle n'existe plus (le socle se
+retravaille), et la validation d'un planning de saison annonce ce qui change, sans rien supprimer.
 
-**Mais le coût est PROGRESSIF — pas un gel brutal à la validation :**
-- **Tant qu'aucun calendrier secondaire n'existe** (typiquement en **début de saison** — les
-  contraintes coach arrivent encore le 12 septembre), on **remanie le socle librement**, sans
-  friction : **rien ne dépend encore de lui**. Le figer de force serait absurde.
-- **Dès que des secondaires existent**, « Rouvrir » devient **coûteux** : ça **supprime les
-  calendriers secondaires concernés** → **confirmation proportionnée**, qui les **nomme**. Zéro
-  concerné = zéro confirmation ; sinon avertissement à la hauteur.
-
-> **Portée bornée — ce n'est PAS « tous les secondaires »** (ADR-0002 inv. 14) : seules partent
-> les périodes **entièrement à venir**. Le pivot est la date de **début** — « rien du passé, rien
-> de ce qui est en cours ». Une période déjà commencée **survit** à la réouverture du socle. Sont
-> concernées les périodes qui **portent un plan**, **validé ou non** (une période « Adaptée » mais
-> jamais générée compte). Référence normative :
-> [`planning-lifecycle-validated.md`](planning-lifecycle-validated.md) §6.
-
-> **Le gel est donc DE FACTO, pas une serrure.** On ne verrouille pas la base par un état ; on
-> **arrête d'y toucher parce que ça coûterait les overlays** — pas parce que c'est interdit.
-
-**Deux avertissements symétriques matérialisent ce coût — les seuls garde-fous nécessaires :**
-1. **À la création du PREMIER calendrier secondaire** → ⚠ « Ceci **fige** ton planning de saison :
-   à partir de maintenant, le modifier supprimera tes plannings de période. Ton socle est-il
-   prêt ? » — c'est le **moment de bascule** où la base devient **porteuse**. On le **rend visible**
-   (sinon la bascule serait silencieuse).
-2. **À la modification du socle quand des secondaires à venir existent** → ⚠ « Ceci **supprime**
-   ces calendriers secondaires (à refaire) », la liste à l'appui. Ceux déjà commencés n'y sont pas.
-
-Le premier **annonce** le gel au bon moment ; le second **protège** contre la perte. C'est tout —
-pas d'état « verrouillé » à gérer, juste ces deux confirmations.
-
-> **Ex.** 8 sept, **0 overlay** : le coach U15 se libère le jeudi → « Rouvrir » le socle, **aucune
-> friction**, on régénère. 3 mars, **4 overlays** (Toussaint, Noël, 2 fermetures) : « Rouvrir »
-> avertit « **ceci supprime 4 calendriers secondaires** » → en pratique on n'y touche plus.
-
-C'est cohérent avec la vraie vie du club : la semaine type se **stabilise** en début de saison
-(quelques itérations), puis tient toute l'année ; ce sont les **exceptions** (vacances,
-fermetures, événements) qui bougent ensuite — plus la base.
+> Au dialogue de validation du planning de saison, une phrase dit que les plannings de période
+> gardent leurs règles, leur grille et leurs séances ; à l'étape Génération d'un premier planning
+> de période, un avis dit qu'il part d'une copie du planning de saison. État intermédiaire jusqu'à
+> la PR 3b du chantier : une règle modifiée dans le planning de saison reste lue en direct par une
+> période, et une règle supprimée ou datée quitte encore les périodes à la validation.
 
 **Ça réutilise le cycle de vie existant** (`planning-lifecycle-validated.md`) : le socle en vigueur
-se **retravaille** (`rework`, version de travail ; « Rouvrir » n'existe plus pour le socle). La seule
-chose qui supprime les **plans de période non commencés** est un changement de **froid** à la
-validation : **silencieuse si rien n'est supprimé**, avec confirmation sinon (409 `changes_to_confirm`
-puis rejeu avec `confirmChanges`, le jeton de la liste vue). La destruction va **de bout en
-bout** : versions, plan, et tous les réglages ancrés au plan (grille copiée, réservations, modes
-gymnase, overrides d'équipes et de contraintes) — **l'entrée de calendrier survit** et retombe
-« à traiter » au radar. Le work-loop « générer → ajuster → régénérer » vit surtout **avant** que
-des secondaires existent.
+se **retravaille** (`rework`, version de travail ; « Rouvrir » n'existe plus pour le socle). Ce que change
+la validation est annoncé (`validate-impact`), sans jamais supprimer un **plan
+de période** : ni jeton ni confirmation, chaque planning vit dans sa bulle
+([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Rien ne se détruit : les
+versions, le plan et tous les réglages ancrés au plan (grille copiée, réservations, modes
+gymnase, overrides d'équipes et de contraintes) restent, l'entrée de calendrier aussi. Le
+work-loop « générer → ajuster → régénérer » vit surtout **avant** que des secondaires existent.
 
 ## 2ter. Le socle débloque le cockpit (le plancher d'abord)
 
@@ -247,7 +218,7 @@ secondaire.
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
 │  BANDEAU · Planning de saison — Validé   [ Ouvrir ▸ ] [ Modifier les données du club ] │
-│  (Ouvrir = grille en lecture seule, avec son propre « Rouvrir » destructeur ·        │
+│  (Ouvrir = grille en lecture seule, avec son propre « Rouvrir » ·                    │
 │   Modifier les données du club = complète équipes/gymnases/coachs SANS rouvrir)      │
 ├──────────────────────────────────────────────┬────────────────────────────┤
 │  CALENDRIER (mois entier · jour courant ⭕ · navigable) │  RADAR — à traiter │
@@ -270,10 +241,8 @@ score du solveur ne s'affiche nulle part** (décision fermée, `etat-des-lieux.m
 - **« Ouvrir »** → l'**écran de consultation** (grille lecture seule) — **le même écran** qui
   sert aussi à consulter les calendriers secondaires (§6ter). Pas de zones d'édition ; les entités
   sont visibles, non modifiables. C'est là, et seulement là, que vit **« Rouvrir »** pour changer
-  le socle (mode libre) : **libre tant qu'il n'y a pas encore de calendrier secondaire** (début de
-  saison) ; sinon **destructeur** — ça supprime les secondaires **encore à venir** (les périodes
-  déjà commencées survivent, §2bis) → **confirmation proportionnée** (cf. coût progressif §2bis).
-  En routine (saison lancée), on n'y touche plus.
+  le socle (mode libre) ; il ne supprime aucun calendrier secondaire (§2bis). En routine
+  (saison lancée), on n'y touche plus.
 - **« Modifier les données du club »** (P4-268, rendu **seulement socle validé**) → ouvre le
   wizard sur l'étape Équipes **sans rouvrir** : un geste **séparé et non destructeur**, pour
   compléter le modèle (coach déclaré tard, équipe, gymnase) pendant que le planning de saison

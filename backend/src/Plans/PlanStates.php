@@ -165,7 +165,7 @@ final class PlanStates
             return $teamCoachesChanged;
         });
 
-        // Une règle ramenée reçoit, dans chaque plan de période, sa ligne au défaut ; rien d'existant ne change.
+        // Une règle ramenée reçoit, dans chaque plan de période, sa ligne, décochée ; rien d'existant ne change.
         $this->planComposition->ensureLines($plan['season_id']);
         if ($teamCoachesChanged) {
             // La règle du destinataire des collectes ouvertes suit le coach principal, comme à toute écriture d'un lien.

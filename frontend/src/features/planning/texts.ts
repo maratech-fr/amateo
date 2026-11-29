@@ -113,7 +113,7 @@ export const PLANNING_TEXTS = {
   // Lot 5, PR 6 — « Valider ces modifications », sans régénérer, et ce que dit une validation.
   applyPendingChanges: "Valider ces modifications",
   applyPendingChangesTitle: "Valider ces modifications ?",
-  applyPendingChangesDescription: "Aucune séance ne change de place : rien n'est régénéré. Les modifications valent ensuite pour les matchs et les plannings de période.",
+  applyPendingChangesDescription: "Aucune séance ne change de place : rien n'est régénéré. Les modifications valent ensuite pour les matchs ; les plannings de période gardent leurs règles, leur grille et leurs séances.",
   noIncoherence: "Aucune incohérence avec le planning en vigueur.",
   incoherencesHeader: (n: number): string => (1 === n ? "1 incohérence avec le planning en vigueur :" : `${n} incohérences avec le planning en vigueur :`),
   incoherenceLine: (team: string, day: string, time: string, rule: string): string => `${team}, ${day} ${time} : ${rule}`,
@@ -162,15 +162,9 @@ export const PLANNING_TEXTS = {
         return one ? "1 réglage de bien-être modifié" : `${n} réglages de bien-être modifiés`;
     }
   },
-  validateNoPeriodPlanDeleted: "Aucun planning de période n'est supprimé.",
-  validateDeletesPeriodPlans: (titles: string[]): string =>
-    1 === titles.length
-      ? `1 planning de période pas encore commencé sera supprimé et devra être refait : ${titles[0]}.`
-      : `${titles.length} plannings de période pas encore commencés seront supprimés et devront être refaits : ${titles.join(", ")}.`,
+  validateKeepsPeriodPlans: "Vos plannings de période gardent leurs règles, leur grille et leurs séances.",
   coachTakesOver: (team: string, coach: string): string => `Les séances de ${team} sont désormais tenues par ${coach}.`,
   noMainCoachAnyMore: (team: string): string => `Les séances de ${team} n'ont plus de coach principal.`,
-  validateKeptWishes: (n: number): string => (1 === n ? "La doléance déjà reçue pour les vacances à venir est conservée." : `Les ${n} doléances déjà reçues pour les vacances à venir sont conservées.`),
-  validateAndDelete: "Valider et supprimer",
   changesToConfirmAgain: "Ce qui change a bougé depuis l'annonce : relisez la liste avant de confirmer.",
   backToInForce: "Revenir au planning en vigueur",
   backToInForceTitle: "Revenir au planning en vigueur ?",
