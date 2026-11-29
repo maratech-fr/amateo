@@ -224,6 +224,7 @@ final class TeamLinkPayloadParityTest extends KernelTestCase
         $link = new TeamLink;
         $link->setClubId($club->getId());
         $link->setSeasonId($season->getId());
+        $link->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $link->setTeamAId($teamAId);
         $link->setTeamBId($teamBId);
         $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);

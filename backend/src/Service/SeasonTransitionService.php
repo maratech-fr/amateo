@@ -570,6 +570,7 @@ final class SeasonTransitionService
             $copy = new TeamLink;
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
+            $copy->setSchedulePlanId($run['plan']);
             $copy->setTeamAId($teamAId);
             $copy->setTeamBId($teamBId);
             $copy->setLinkType($link->getLinkType());
@@ -693,6 +694,7 @@ final class SeasonTransitionService
             $copy = new Constraint;
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
+            $copy->setSchedulePlanId($run['plan']);
             $copy->setName($constraint->getName());
             $copy->setDescription($constraint->getDescription());
             $copy->setScope($constraint->getScope());

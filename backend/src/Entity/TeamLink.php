@@ -26,14 +26,18 @@ use Doctrine\ORM\Mapping as ORM;
  *
  * Cross-module by design (neutral name): matches consume it first, the
  * training solver later (vision). Copied on season transition.
+ *
+ * Rangée dans son plan (chantier « bulle », PR 3a) : le planning de saison de sa saison. Toute lecture passe par
+ * {@see TeamLinkRepository} ou nomme le plan (`PlanRulesDoorTest`).
  */
-#[Family(Level::SEASON, cold: Family::ALL, ofSocle: true, copiedToNextSeason: true)]
+#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: Family::ALL, copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: TeamLinkRepository::class)]
 #[ORM\Table(name: 'team_link')]
-#[ORM\UniqueConstraint(name: 'uniq_team_link_couple', columns: ['club_id', 'season_id', 'team_a_id', 'team_b_id'])]
+#[ORM\UniqueConstraint(name: 'uniq_team_link_plan_couple', columns: ['club_id', 'season_id', 'schedule_plan_id', 'team_a_id', 'team_b_id'])]
 #[ORM\Index(name: 'idx_team_link_club_season', columns: ['club_id', 'season_id'])]
 #[ORM\Index(name: 'idx_team_link_team_a', columns: ['team_a_id'])]
 #[ORM\Index(name: 'idx_team_link_team_b', columns: ['team_b_id'])]
+#[ORM\Index(name: 'idx_team_link_schedule_plan', columns: ['schedule_plan_id'])]
 #[ORM\HasLifecycleCallbacks]
 class TeamLink implements TenantOwnedInterface
 {
@@ -56,6 +60,10 @@ class TeamLink implements TenantOwnedInterface
 
     #[ORM\Column(type: 'guid')]
     private string $seasonId;
+
+    #[ORM\Column(type: 'guid')]
+    #[RefersTo(SchedulePlan::class, OnDelete::DELETE)]
+    private string $schedulePlanId;
 
     /**
      * Invariant: teamAId < teamBId (normalized by the processor).
@@ -156,6 +164,18 @@ class TeamLink implements TenantOwnedInterface
     public function setSeasonId(string $seasonId): self
     {
         $this->seasonId = $seasonId;
+
+        return $this;
+    }
+
+    public function getSchedulePlanId(): string
+    {
+        return $this->schedulePlanId;
+    }
+
+    public function setSchedulePlanId(string $schedulePlanId): self
+    {
+        $this->schedulePlanId = $schedulePlanId;
 
         return $this;
     }

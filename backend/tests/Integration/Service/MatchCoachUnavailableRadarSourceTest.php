@@ -194,7 +194,7 @@ final class MatchCoachUnavailableRadarSourceTest extends KernelTestCase
     {
         $this->scopeGucToClub($club->getId());
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('indispo wizard')->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId)
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)
             ->setConfig(['coachId' => $coachId, 'unavailableDays' => [$weekday], 'fromTime' => $from, 'untilTime' => $until]);

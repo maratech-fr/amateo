@@ -200,7 +200,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $this->occupancy($closed, 3, '14:00', 135, 'École', $planId);
         $this->occupancy($open, 3, '14:00', 135, 'Mairie', $planId);
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId((string) self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($this->season->getId()))
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($closed->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)

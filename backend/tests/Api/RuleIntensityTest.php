@@ -12,6 +12,7 @@ use App\Entity\TeamLink;
 use App\Entity\User;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -139,6 +140,7 @@ final class RuleIntensityTest extends WebTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $season->setTransitionData([]);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->em->flush();
 
         $teams = [];

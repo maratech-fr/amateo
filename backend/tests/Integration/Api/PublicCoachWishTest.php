@@ -24,6 +24,7 @@ use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
 use App\Service\CoachWishTransferService;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -351,6 +352,7 @@ final class PublicCoachWishTest extends WebTestCase
         $next = (new Season)->setClubId($this->club->getId())->setName('2026-2027')
             ->setStartDate(new DateTimeImmutable('2026-09-01'))->setEndDate(new DateTimeImmutable('2027-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($next);
+        SeasonPlanOf::id(self::getContainer(), $next->getId());
         $this->em->flush();
         self::assertSame(SeasonStatus::ACTIVE, $this->season->getStatus(), 'la saison de la campagne reste active (statut jamais roulé)');
 
@@ -756,6 +758,7 @@ final class PublicCoachWishTest extends WebTestCase
         $this->season = (new Season)->setClubId($this->club->getId())->setName('2025-2026')
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         $this->team = $this->newTeam('SM1');
         $this->coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
@@ -927,6 +930,7 @@ final class PublicCoachWishTest extends WebTestCase
         $season = (new Season)->setClubId($club->getId())->setName('2025-2026')
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSportCategoryId('22222222-2222-4222-8222-222222222222')->setPriorityTierId(1)->setName('Intrus');
         $this->em->persist($team);

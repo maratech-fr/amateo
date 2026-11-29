@@ -375,6 +375,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $facility = new Constraint;
         $facility->setClubId($club->getId());
         $facility->setSeasonId($season->getId());
+        $facility->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $facility->setName('Gym désactivé interdit');
         $facility->setScope(ConstraintScope::FACILITY);
         $facility->setFamily(ConstraintFamily::FACILITY);
@@ -788,6 +789,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName('Tag rule');
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
@@ -898,6 +900,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setCalendarEntryId($entry->getId());
         $c->setName($name);
         $c->setScope(ConstraintScope::CLUB);
@@ -1029,6 +1032,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE_CLOSED);
@@ -1063,6 +1067,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE_CLOSED);
@@ -1139,6 +1144,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName('Contrainte permanente');
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
@@ -1163,6 +1169,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName($name);
         $c->setScope($scope);
         $c->setScopeTargetId($targetId);
@@ -1190,6 +1197,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Salle fermée');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId(self::VENUE_CLOSED);

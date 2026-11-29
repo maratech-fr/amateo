@@ -473,7 +473,10 @@ période, contrainte permanente), aucune au plan de saison ni pour une datée ni
 coche reprise, sinon le défaut de la nature, table d'exception supprimée, et annulation si le compte diffère ;
 chantier « bulle » PR 1 : les références 12, 13 et 24 se comparent à leur fichier `.migree.json`, car la base migrée
 garde ses lignes de période cochées alors que le décor neuf pose U17 et la contrainte 42 après la naissance,
-décochées) ·
+décochées ; PR 3a : chaque règle et chaque passerelle reçoit le planning de saison de sa saison, datée comprise,
+colonne obligatoire, clé composée (plan, club) en cascade et indexée, unicité de la passerelle étendue au plan, la
+copie du planning de saison inchangée après la capture, et annulation sur une saison sans planning de saison qui porte
+une règle ou une passerelle) ·
 `Integration/Migration/Lot7MigrationChainTest` (axe *generation pipeline*, lot conception 7 PR 3b — le décor des
 références 16 à 19, écrit en SQL dans le schéma figé d'avant la séparation « compétition et engagement »
 [`tests/Fixtures/lot-7/`], donne la même demande de placement une fois la migration jouée ; chaque compétition
@@ -520,6 +523,13 @@ placement des matchs, conflits de personnes, demande et règles d'une période, 
 plans, les sept lectures du pointeur] ne lisent ni le pointeur du socle ni une famille froide hors d'elle ; les
 familles se lisent sur les déclarations `#[Family]`, chaque forme est éprouvée sur un extrait positif et une forme
 propre passe. Chute attendue si un lecteur nommé relit le pointeur ou une famille froide en direct) ·
+`Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
+chaque lecture d'une règle ou d'une passerelle dans `backend/src` dit quel plan elle lit : par une méthode déclarée
+de `ConstraintRepository` ou de `TeamLinkRepository`, chacune nommant le plan ou ne lisant que des règles datées, ou
+par une instruction qui nomme le plan ; exemptés nommément, chacun pour sa raison : les deux dépôts, la suppression
+en cascade et l'effacement d'une personne, qui touchent tous les plans. Chaque forme est éprouvée sur un extrait
+positif et une forme propre passe. Chute attendue si une lecture par club et saison revient, qui prendrait les
+copies de toutes les périodes) ·
 `Security/PlanCompositionTenantIsolationTest` (axe *tenant isolation* et test d'abus, lot conception 4 PR 3a —
 les équipes d'un plan ne traversent jamais la frontière d'un club : `/api/team_period_overrides` refuse l'équipe
 ou le plan d'un autre club sans rien écrire, les réglages d'un autre club ne se lisent pas ; en base, `plan_team`
@@ -530,7 +540,10 @@ plan d'un autre club sans rien écrire, et les coches d'un autre club ne se lise
 cherche l'équipe, le gymnase, la règle ou le plan hors du club, ou si la clé vers le plan perd le club ; chantier « bulle »
 PR 2 — la marque « à revoir » (`schedule_plan.structure_changed_at`) ne franchit pas la frontière : une suppression dans un
 club ne marque aucun plan d'un autre, et l'écrivain de la marque, nourri des plans d'un autre club, ne marque que ceux du
-club du contexte ; la clause club du SQL est une ceinture non isolable ici, la RLS reste la garde) ·
+club du contexte ; la clause club du SQL est une ceinture non isolable ici, la RLS reste la garde ; chantier « bulle »
+PR 3a — une règle ou une passerelle rangée dans son plan ne désigne jamais le plan d'un autre club [clé composée (plan,
+club) en base], et `/api/constraints` comme `/api/team_links` ignorent ou refusent un plan glissé dans le corps : la ligne
+écrite est rangée dans le planning de saison du club appelant) ·
 `Api/ConstraintScopeChangeTest` (axes *constraint semantics* et *planning lifecycle*, lot conception 4 PR 4,
 chantier « Les plannings dans leur bulle » PR 1 — élargir ou restreindre la portée d'une règle du planning de saison
 ne touche aucune ligne d'un plan de période déjà né, ni avant ni après la validation, première validation comprise ;

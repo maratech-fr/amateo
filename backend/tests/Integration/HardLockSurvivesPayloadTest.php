@@ -26,6 +26,7 @@ use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -200,6 +201,7 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName('Jour interdit qui contredit le verrou');
         $c->setScope(ConstraintScope::TEAM);
         $c->setScopeTargetId($team->getId());

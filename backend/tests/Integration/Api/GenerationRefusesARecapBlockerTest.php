@@ -221,7 +221,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
         self::assertNull($guard->firstBlockerMessage($schedule), 'témoin : sans fermeture, la réservation retombe sur la grille');
 
         $closure = new Constraint;
-        $closure->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId']);
+        $closure->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $closure->setName('Gymnase Un en travaux')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($ctx['venueId']);
         $closure->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD);
         $closure->setCalendarEntryId((string) $this->em->getConnection()->fetchOne('SELECT calendar_entry_id FROM schedule_plan WHERE id = :pid', ['pid' => $ctx['planId']]));
@@ -639,7 +639,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
             $this->em->persist((new TeamCoach)->setClubId($clubId)->setSeasonId($seasonId)->setTeamId($team->getId())->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
             if (!$coachesAvailable) {
                 $off = new Constraint;
-                $off->setClubId($clubId)->setSeasonId($seasonId);
+                $off->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId));
                 $off->setName('Indispo ' . $coachName)->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId());
                 $off->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
                 $off->setConfig(['unavailableDays' => [1, 2, 3, 4, 5, 6, 7]]);

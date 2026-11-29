@@ -52,6 +52,7 @@ use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\Integration\Api\ConflictCoachMailApiTest;
+use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -891,6 +892,7 @@ final class MatchTenantIsolationTest extends WebTestCase
                 $link = new TeamLink;
                 $link->setClubId($clubA->getId());
                 $link->setSeasonId($seasonA->getId());
+                $link->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonA->getId()));
                 $link->setTeamAId($low->getId());
                 $link->setTeamBId($high->getId());
                 $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);

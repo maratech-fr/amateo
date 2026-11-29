@@ -156,6 +156,14 @@ vers `constraint`** : « Charger » efface puis réinsère les règles permanent
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant). La table remplace
 `constraint_period_override` (supprimée).
 
+## `constraint` et `team_link` — chaque ligne rangée dans son plan, une clé composée vers le plan
+
+`constraint` et `team_link` (déjà sous RLS) portent `schedule_plan_id`, obligatoire (`Version20261210120000`). Sa clé vers le
+plan est COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
+`(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`, car une vérification de clé étrangère
+ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Aucune API ne laisse choisir le plan. Gardé par
+`tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant).
+
 ## `schedule_plan.structure_changed_at` — la marque « à revoir », écrite en SQL borné au club
 
 La marque « La structure du club a changé : ce planning est à revoir » est une colonne de `schedule_plan` (table déjà sous

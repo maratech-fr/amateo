@@ -33,6 +33,7 @@ use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use Closure;
 use DateTimeImmutable;
@@ -878,7 +879,7 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         $this->em->persist((new TeamCoach)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setTeamId($team->getId())->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
         foreach (['Pas le dimanche' => [7], 'Pas le samedi' => [6]] as $name => $days) {
-            $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
+            $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setName($name)
                 ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
                 ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['forbiddenDays' => $days]));
         }

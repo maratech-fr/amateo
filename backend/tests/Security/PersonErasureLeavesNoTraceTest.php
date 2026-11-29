@@ -20,6 +20,7 @@ use App\Structure\PersonEraser;
 use App\Tests\Integration\Structure\PersonEraserTest;
 use App\Tests\PersonErasureDecorTrait;
 use App\Tests\PersonTraceSweep;
+use App\Tests\SeasonPlanOf;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -136,7 +137,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         $herRule = $this->coachRule($this->decor['club'], $this->decor['current'], $this->decor['coach'], $firstNameOnly);
         $herPastRule = $this->coachRule($this->decor['club'], $this->decor['previous'], $this->decor['coachPast'], $initial);
         $twinRule = $this->coachRule($this->decor['club'], $this->decor['current'], $twin->getId(), $twinRuleName);
-        $teamRule = (new Constraint)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])
+        $teamRule = (new Constraint)->setClubId($this->decor['club'])->setSeasonId($this->decor['current'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->decor['current']))
             ->setName($teamRuleName)->setScope(ConstraintScope::TEAM)->setScopeTargetId($this->decor['u13'])
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['unavailableDays' => [3]]);
         $this->em->persist($teamRule);
@@ -270,7 +271,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
     /** Une indisponibilité de portée coach, visant ce rôle ; rend son identifiant. */
     private function coachRule(string $clubId, string $seasonId, string $coachId, string $name): string
     {
-        $rule = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)
+        $rule = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
             ->setName($name)->setScope(ConstraintScope::COACH)->setScopeTargetId($coachId)
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [2]]);
         $this->em->persist($rule);

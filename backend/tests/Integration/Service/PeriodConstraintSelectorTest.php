@@ -18,6 +18,7 @@ use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\PeriodConstraintSelector;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -222,6 +223,7 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setScope($scope);
         $c->setScopeTargetId($target);
         $c->setFamily(ConstraintScope::COACH === $scope ? ConstraintFamily::COACH_AVAILABILITY : (ConstraintScope::FACILITY === $scope ? ConstraintFamily::FACILITY : ConstraintFamily::TIME));

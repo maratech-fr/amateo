@@ -94,7 +94,7 @@ final class GenerationComplexityGuard
             // ⚠️ Ancre DIFFÉRENTE de la ligne au-dessus, et c'est voulu : les contraintes
             // DATÉES restent sur la CalendarEntry (le FAIT), le radar de conflits les lit
             // par l'entrée — cf. ADR-0002 inv. 5, correction du 2026-07-17.
-            $this->constraintRepository->count($scope + ['calendarEntryId' => null]),
+            $this->constraintRepository->count($scope + ['schedulePlanId' => $this->soclePlan->idOf($seasonId), 'calendarEntryId' => null]),
         );
     }
 }

@@ -251,6 +251,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $ghost = new Constraint;
         $ghost->setClubId($club->getId());
         $ghost->setSeasonId($season->getId());
+        $ghost->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $ghost->setName('Cible fantôme');
         $ghost->setScope(ConstraintScope::TEAM);
         $ghost->setScopeTargetId('deadbeef-0000-4000-8000-000000000000');
@@ -262,6 +263,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $ghostConfig = new Constraint;
         $ghostConfig->setClubId($club->getId());
         $ghostConfig->setSeasonId($season->getId());
+        $ghostConfig->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $ghostConfig->setName('Config fantôme');
         $ghostConfig->setScope(ConstraintScope::CLUB);
         $ghostConfig->setFamily(ConstraintFamily::FACILITY);
@@ -724,6 +726,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $teamLink = new TeamLink;
         $teamLink->setClubId($club->getId());
         $teamLink->setSeasonId($season->getId());
+        $teamLink->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $ids = [$teamA->getId(), $teamB->getId()];
         sort($ids);
         $teamLink->setTeamAId($ids[0]);
@@ -755,6 +758,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $coachConstraint = new Constraint;
         $coachConstraint->setClubId($club->getId());
         $coachConstraint->setSeasonId($season->getId());
+        $coachConstraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $coachConstraint->setName('Coach indispo');
         $coachConstraint->setScope(ConstraintScope::COACH);
         $coachConstraint->setScopeTargetId($anna->getId());
@@ -769,6 +773,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $venueConstraint = new Constraint;
         $venueConstraint->setClubId($club->getId());
         $venueConstraint->setSeasonId($season->getId());
+        $venueConstraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $venueConstraint->setName('Salle interdite');
         $venueConstraint->setScope(ConstraintScope::TEAM);
         $venueConstraint->setScopeTargetId($teamA->getId());
@@ -781,6 +786,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $forcedConstraint = new Constraint;
         $forcedConstraint->setClubId($club->getId());
         $forcedConstraint->setSeasonId($season->getId());
+        $forcedConstraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $forcedConstraint->setName('Salle imposée');
         $forcedConstraint->setScope(ConstraintScope::TEAM);
         $forcedConstraint->setScopeTargetId($teamA->getId());
@@ -792,6 +798,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Fermeture datée');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId($venueA->getId());

@@ -101,8 +101,20 @@ final class Lot4MigrationChainTest extends KernelTestCase
      *
      * Chantier « bulle », PR 2 « la structure informe » : `schedule_plan.structure_changed_at`, nulle (aucun planning
      * n'est « à revoir » après la migration).
+     *
+     * Chantier « bulle », PR 3a « les règles et les passerelles rangées dans leur plan », réversible : `schedule_plan_id`
+     * sur `constraint` et `team_link`, remplie du planning de saison de la saison (datées comprises), obligatoire, clé
+     * composée (plan, club) en cascade vers le plan, indexée ; l'unicité d'une passerelle gagne le plan ; s'annule si une
+     * saison porte une règle ou une passerelle sans planning de saison
+     * (testTheConversionGivesEveryRuleAndLinkItsSeasonPlan, testTheRuleAndLinkConversionIsCancelledOnASeasonWithoutSeasonPlan).
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, 'DoctrineMigrations\Version20261209120000'];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION];
+
+    /** Chantier « bulle », PR 2 : la marque « à revoir ». */
+    private const string STRUCTURE_MARK_MIGRATION = 'DoctrineMigrations\Version20261209120000';
+
+    /** Chantier « bulle », PR 3a : les règles et les passerelles rangées dans leur plan. */
+    private const string RULES_IN_THEIR_PLAN_MIGRATION = 'DoctrineMigrations\Version20261210120000';
 
     /** Lot 9, PR 2 : la migration du vocabulaire unique. */
     private const string INTENSITY_MIGRATION = 'DoctrineMigrations\Version20261207120000';
@@ -891,6 +903,113 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertNotContains(self::INTENSITY_MIGRATION, $recorded, 'la migration n\'est pas enregistrée');
         self::assertSame('OFF', $admin->fetchOne('SELECT training_intensity FROM team_link WHERE id = ?', [self::ER_LINK_23]), 'la valeur fautive reste, visible');
         self::assertSame('MANDATORY', $admin->fetchOne('SELECT intensity FROM venue_travel_rule_setting WHERE season_id = ?', [self::DECOR_SEASON]), 'rien d\'autre n\'est renommé');
+    }
+
+    /**
+     * Chantier « bulle », PR 3a (lignes 15 et 16 du plan) : chaque règle et chaque passerelle reçoit le planning de saison
+     * de sa saison, règle datée comprise ; aucune ne se perd ni n'apparaît ; la colonne devient obligatoire, avec une clé
+     * composée (plan, club) en cascade et un index ; l'unicité d'une passerelle gagne le plan. Après la capture de la
+     * procédure, la copie du planning de saison porte les mêmes règles qu'avant (les permanentes, jamais les datées) et
+     * les mêmes passerelles : aucune modification ne s'annonce. Deux décors : des vacances (règle datée, passerelle) et
+     * deux saisons (chacune son planning de saison).
+     */
+    #[TestWith(['periode-24-vacances-regle-eteinte-cochee'])]
+    #[TestWith(['socle-9-trajets-saison-suivante'])]
+    public function testTheConversionGivesEveryRuleAndLinkItsSeasonPlan(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        $tables = ['"constraint"' => 'constraint', 'team_link' => 'team_link'];
+        $seasonsBefore = [];
+        foreach (array_keys($tables) as $table) {
+            foreach ($admin->fetchAllAssociative(\sprintf('SELECT id, season_id FROM %s ORDER BY id', $table)) as $row) {
+                $seasonsBefore[$table][(string) $row['id']] = (string) $row['season_id'];
+            }
+            self::assertNotSame([], $seasonsBefore[$table] ?? [], \sprintf('témoin : le décor a des lignes %s', $table));
+        }
+        $permanent = array_map(strval(...), $admin->fetchFirstColumn('SELECT id FROM "constraint" WHERE season_id = ? AND calendar_entry_id IS NULL ORDER BY id', [self::DECOR_SEASON]));
+        $links = array_map(strval(...), $admin->fetchFirstColumn('SELECT id FROM team_link WHERE season_id = ? ORDER BY id', [self::DECOR_SEASON]));
+        if ('periode-24-vacances-regle-eteinte-cochee' === $decor) {
+            self::assertGreaterThan(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE calendar_entry_id IS NOT NULL'), 'témoin : le décor a une règle datée, rangée elle aussi');
+        } else {
+            self::assertGreaterThan(1, \count(array_unique($seasonsBefore['"constraint"'])), 'témoin : le décor range des règles dans deux saisons');
+        }
+
+        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+
+        foreach ($tables as $table => $name) {
+            $after = [];
+            foreach ($admin->fetchAllAssociative(\sprintf('SELECT r.id, r.season_id, r.schedule_plan_id, p.id AS season_plan FROM %s r LEFT JOIN schedule_plan p ON p.season_id = r.season_id AND p.type = \'SEASON\' ORDER BY r.id', $table)) as $row) {
+                self::assertNotNull($row['season_plan'], \sprintf('%s : la saison de %s a son planning de saison', $name, $row['id']));
+                self::assertSame($row['season_plan'], $row['schedule_plan_id'], \sprintf('%s : %s porte le planning de saison de sa saison', $name, $row['id']));
+                $after[(string) $row['id']] = (string) $row['season_id'];
+            }
+            self::assertSame($seasonsBefore[$table], $after, \sprintf('%s : aucune ligne ne se perd, aucune n\'apparaît, chacune garde sa saison', $name));
+            self::assertSame('NO', $admin->fetchOne('SELECT is_nullable FROM information_schema.columns WHERE table_schema = \'public\' AND table_name = ? AND column_name = \'schedule_plan_id\'', [$name]), \sprintf('%s.schedule_plan_id est obligatoire', $name));
+            self::assertSame(1, (int) $admin->fetchOne(
+                'SELECT COUNT(*) FROM pg_constraint c WHERE c.contype = \'f\' AND c.conrelid = (\'public.\' || quote_ident(?))::regclass'
+                . ' AND c.confrelid = \'public.schedule_plan\'::regclass AND c.confdeltype = \'c\''
+                . ' AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)) = ARRAY[\'club_id\', \'schedule_plan_id\']',
+                [$name],
+            ), \sprintf('%s : une clé composée (plan, club) vers le plan, en cascade : une ligne ne désigne jamais le plan d\'un autre club', $name));
+            self::assertGreaterThan(0, (int) $admin->fetchOne(
+                'SELECT COUNT(*) FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]'
+                . ' WHERE i.indrelid = (\'public.\' || quote_ident(?))::regclass AND a.attname = \'schedule_plan_id\'',
+                [$name],
+            ), \sprintf('%s : un index mené par le plan, que la cascade et les lectures par plan empruntent', $name));
+        }
+        $uniqueOfLink = array_map(strval(...), $admin->fetchFirstColumn(
+            'SELECT (SELECT string_agg(a.attname::text, \',\' ORDER BY k.n) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, n) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum)'
+            . ' FROM pg_index i WHERE i.indrelid = \'public.team_link\'::regclass AND i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL',
+        ));
+        self::assertSame(['club_id,season_id,schedule_plan_id,team_a_id,team_b_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, plan, couple) : l\'unicité sans le plan est retirée');
+
+        // La procédure capture les copies des versions gardées après les migrations : celle du planning de saison porte
+        // les règles permanentes et les passerelles d'avant, jamais une règle datée.
+        self::assertSame(0, $this->console(['command' => 'app:plans:capture-version-states']), 'la capture réussit');
+        $this->scopeGucToClub(self::DECOR_CLUB);
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = ?', [self::DECOR_SEASON, 'SEASON']);
+        $state = self::getContainer()->get(PlanStates::class)->capture($seasonPlan)->toArray();
+        self::assertSame($permanent, array_map(strval(...), array_keys($state['Constraint'] ?? [])), 'la copie du planning de saison porte ses règles permanentes, pas une règle datée');
+        self::assertSame($links, array_map(strval(...), array_keys($state['TeamLink'] ?? [])), 'la copie du planning de saison porte ses passerelles');
+    }
+
+    /**
+     * Chantier « bulle », PR 3a, décor faussé (ligne 16 du plan), joué après la migration de la PR 2 : une saison sans
+     * planning de saison (la mesure 1 en attend zéro) porte une règle, ou une passerelle. La conversion s'annule : la
+     * migration n'est pas enregistrée, aucune des deux tables ne gagne la colonne de plan.
+     */
+    #[TestWith(['periode-24-vacances-regle-eteinte-cochee', 'une règle'])]
+    #[TestWith(['periode-24-vacances-regle-eteinte-cochee', 'une passerelle'])]
+    public function testTheRuleAndLinkConversionIsCancelledOnASeasonWithoutSeasonPlan(string $decor, string $fault): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::STRUCTURE_MARK_MIGRATION);
+        self::assertSame(0, $code, 'la chaîne se joue jusqu\'à la PR 2 du chantier : ' . $output);
+        $orphanSeason = 'e1a50000-0000-4000-8000-0000000000b3';
+        $admin->executeStatement(
+            'INSERT INTO season SELECT * FROM json_populate_record(NULL::season, (SELECT (row_to_json(s)::jsonb || jsonb_build_object(\'id\', ?::text, \'name\', \'2027-2028\', \'start_date\', \'2027-08-01\', \'end_date\', \'2028-07-15\'))::json FROM season s WHERE s.id = ?))',
+            [$orphanSeason, self::DECOR_SEASON],
+        );
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM schedule_plan WHERE season_id = ?', [$orphanSeason]), 'témoin : la saison ajoutée n\'a pas de planning de saison');
+        if ('une règle' === $fault) {
+            $admin->executeStatement(
+                'INSERT INTO "constraint" SELECT * FROM json_populate_record(NULL::"constraint", (SELECT (row_to_json(c)::jsonb || jsonb_build_object(\'id\', ?::text, \'season_id\', ?::text, \'calendar_entry_id\', NULL))::json FROM "constraint" c WHERE c.season_id = ? ORDER BY c.id LIMIT 1))',
+                ['c0570000-0000-4000-8000-0000000000b3', $orphanSeason, self::DECOR_SEASON],
+            );
+        } else {
+            $admin->executeStatement(
+                'INSERT INTO team_link SELECT * FROM json_populate_record(NULL::team_link, (SELECT (row_to_json(l)::jsonb || jsonb_build_object(\'id\', ?::text, \'season_id\', ?::text))::json FROM team_link l WHERE l.id = ?))',
+                ['11c00000-0000-4000-8000-0000000000b3', $orphanSeason, self::ER_LINK_23],
+            );
+        }
+        self::assertSame(1, (int) $admin->fetchOne('SELECT (SELECT COUNT(*) FROM "constraint" WHERE season_id = ?) + (SELECT COUNT(*) FROM team_link WHERE season_id = ?)', [$orphanSeason, $orphanSeason]), \sprintf('témoin : la saison sans planning porte %s', $fault));
+
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, \sprintf('la conversion refuse une saison sans planning de saison qui porte %s : %s', $fault, $output));
+        self::assertNotContains(self::RULES_IN_THEIR_PLAN_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
+        self::assertFalse($this->columnExists($admin, 'constraint', 'schedule_plan_id'), 'les règles n\'ont pas gagné de colonne de plan');
+        self::assertFalse($this->columnExists($admin, 'team_link', 'schedule_plan_id'), 'les passerelles n\'ont pas gagné de colonne de plan');
     }
 
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */

@@ -1038,7 +1038,7 @@ final class MoveSlotService
                 $playersByTeam[$membership->getTeamId()][] = $membership->getCoachId();
             }
         }
-        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach($this->entityManager->getRepository(Constraint::class)->findBy($scope));
+        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach($this->entityManager->getRepository(Constraint::class)->findByClubSeason($schedule->getClubId(), $schedule->getSeasonId()));
         /** @var list<ScheduleSlotTemplate> $slots */
         $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $schedule->getId()]);
 

@@ -181,6 +181,11 @@ final class Lot9CopiesConversionTest extends KernelTestCase
      * version du planning de saison, égale à l'état de son plan juste avant la conversion du trajet (prise par la
      * capture, la règle de trajet de la saison ajoutée comme le code d'avant la rangeait), n'annonce aucun changement
      * une fois la conversion jouée : ni la règle de trajet, ni une famille dont la conversion aurait réordonné les clés.
+     *
+     * La capture d'aujourd'hui lit les règles et les passerelles par leur plan (chantier « bulle », PR 3a), colonne que le
+     * schéma d'avant la conversion n'a pas : le test la pose à la main pour la seule capture, remplie du planning de saison
+     * comme la PR 3a la remplira, puis la retire avant de jouer la suite de la chaîne. La colonne n'est jamais du froid
+     * (`PlanStates::NEVER_COLD`) : la copie écrite n'en porte rien.
      */
     public function testAVersionEqualToItsPlanBeforeTheConversionAnnouncesNothingAfter(): void
     {
@@ -195,10 +200,18 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         self::assertSame(0, $console->run(new ArrayInput(['command' => 'doctrine:migrations:migrate', 'version' => 'DoctrineMigrations\Version20261207120000', '--no-interaction' => true]), $output), 'la chaîne se joue jusqu\'à la PR 2 : ' . $output->fetch());
 
         $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = \'SEASON\'', [self::SEASON]);
+        foreach (['"constraint"', 'team_link'] as $table) {
+            $admin->executeStatement(\sprintf('ALTER TABLE %s ADD COLUMN schedule_plan_id uuid', $table));
+            $admin->executeStatement(\sprintf('UPDATE %s r SET schedule_plan_id = p.id FROM schedule_plan p WHERE p.season_id = r.season_id AND p.type = \'SEASON\'', $table));
+        }
         self::getContainer()->get(TenantConnectionContext::class)->setClubId(self::CLUB);
         $states = self::getContainer()->get(PlanStates::class);
         $before = $states->capture($seasonPlan)->toArray();
+        foreach (['"constraint"', 'team_link'] as $table) {
+            $admin->executeStatement(\sprintf('ALTER TABLE %s DROP COLUMN schedule_plan_id', $table));
+        }
         self::assertNotSame([], array_filter($before), 'témoin : la copie porte des lignes froides');
+        self::assertNotSame([], $before['TeamLink'] ?? [], 'témoin : la copie porte la passerelle du décor, lue par son plan');
         $before['VenueTravelRuleSetting'] = [self::TRAVEL_RULE => ['defaultMinutes' => 15, 'intensity' => 'HARD', 'toleranceMinutes' => 10]];
         ksort($before);
         $this->writeCopy($admin, self::VERSION, $before);
