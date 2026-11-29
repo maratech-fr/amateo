@@ -108,11 +108,15 @@ final readonly class StructureMark
         )));
     }
 
-    /** Une version réussie du plan, née à `$versionBornAt`, éteint la marque si elle lui est strictement antérieure. */
+    /**
+     * Une version réussie du plan, née à `$versionBornAt`, éteint la marque posée avant elle. La marque et la naissance
+     * d'une version (`schedule.created_at`) sont rangées à la seconde : une version née dans la seconde de la marque
+     * compte comme née après (régénérer juste après une suppression éteint la marque).
+     */
     public function clear(string $planId, DateTimeImmutable $versionBornAt): void
     {
         $this->entityManager->getConnection()->executeStatement(
-            'UPDATE schedule_plan p SET structure_changed_at = NULL WHERE p.id = :id AND ' . self::OF_CURRENT_CLUB_SQL . ' AND p.structure_changed_at < CAST(:born AS timestamptz)',
+            'UPDATE schedule_plan p SET structure_changed_at = NULL WHERE p.id = :id AND ' . self::OF_CURRENT_CLUB_SQL . ' AND p.structure_changed_at <= CAST(:born AS timestamptz)',
             ['id' => $planId, 'born' => $versionBornAt->format(\DATE_ATOM)],
         );
     }

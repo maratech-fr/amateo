@@ -619,7 +619,7 @@ final class SchedulePlanProvisioner
         $this->structureMark->mark($planIds, $at);
     }
 
-    /** Une version RÉUSSIE du plan, née à `$versionBornAt`, éteint la marque si elle lui est strictement antérieure. */
+    /** Une version RÉUSSIE du plan, née à `$versionBornAt`, éteint la marque posée avant elle (à la seconde, {@see StructureMark::clear}). */
     public function clearStructureChange(string $planId, DateTimeImmutable $versionBornAt): void
     {
         $this->structureMark->clear($planId, $versionBornAt);
