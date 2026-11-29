@@ -7,17 +7,23 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\Pagination\Pagination;
 use App\ApiResource\ConstraintPeriodOverrideResource;
-use App\Entity\PlanConstraint;
+use App\Entity\Constraint;
+use App\Entity\SchedulePlan;
+use App\Enum\SchedulePlanType;
 use App\Plans\PlanComposition;
+use App\Repository\ConstraintRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 /**
- * Les coches de règle d'une période : les lignes d'un plan de période qui diffèrent du défaut de sa nature (lot 4,
- * PR 4). Une ligne au défaut n'est pas un réglage, la liste ne la rend pas.
+ * Les règles d'une période (chantier « bulle », PR 3b) : les copies que son plan porte, une ligne par copie, à sa coche.
+ * Elles ne se lisent que par plan : la liste sans `schedulePlanId` répond 400. Une copie se lit sous les filtres du club
+ * et de la saison : celle d'un autre club, ou d'une autre saison, est introuvable comme une copie qui n'existe pas. Un
+ * plan non converti lève ({@see PlanComposition::assertRulesCopied}).
  *
- * @extends AbstractStateProvider<PlanConstraint, ConstraintPeriodOverrideResource>
+ * @extends AbstractStateProvider<Constraint, ConstraintPeriodOverrideResource>
  */
 class ConstraintPeriodOverrideStateProvider extends AbstractStateProvider
 {
@@ -27,6 +33,7 @@ class ConstraintPeriodOverrideStateProvider extends AbstractStateProvider
         EntityManagerInterface $entityManager,
         RequestStack $requestStack,
         Pagination $pagination,
+        private readonly ConstraintRepository $constraintRepository,
         private readonly PlanComposition $planComposition,
     ) {
         parent::__construct($entityManager, $requestStack, $pagination);
@@ -34,11 +41,11 @@ class ConstraintPeriodOverrideStateProvider extends AbstractStateProvider
 
     protected function getEntityClass(): string
     {
-        return PlanConstraint::class;
+        return Constraint::class;
     }
 
     /**
-     * @param PlanConstraint $entity
+     * @param Constraint $entity
      */
     protected function mapEntityToOutput(object $entity): ConstraintPeriodOverrideResource
     {
@@ -52,33 +59,43 @@ class ConstraintPeriodOverrideStateProvider extends AbstractStateProvider
      */
     protected function provideCollection(Operation $operation, array $context, ?string $clubId): array
     {
-        $qb = $this->entityManager->createQueryBuilder()
-            ->select('e')
-            ->from(PlanConstraint::class, 'e');
-
-        if (null !== $clubId) {
-            $qb->andWhere('e.clubId = :clubId')->setParameter('clubId', $clubId);
-        }
-
         $request = $this->requestStack->getCurrentRequest();
-        if ($request instanceof Request) {
-            // Les coches sont toujours consultées par période ; un constraintId affine encore.
-            $schedulePlanId = $this->uuidQueryParam($request, 'schedulePlanId');
-            if (null !== $schedulePlanId) {
-                $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $schedulePlanId);
-            }
+        $schedulePlanId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
+        if (null === $schedulePlanId) {
+            throw new BadRequestHttpException('Les règles d\'une période se lisent par plan : le paramètre "schedulePlanId" est requis.');
+        }
+        if (!$this->isPeriodPlan($schedulePlanId)) {
+            return [];
+        }
+        $this->planComposition->assertRulesCopied($schedulePlanId);
 
-            $constraintId = $this->uuidQueryParam($request, 'constraintId');
-            if (null !== $constraintId) {
-                $qb->andWhere('e.constraintId = :constraintId')->setParameter('constraintId', $constraintId);
-            }
+        return array_map($this->mapEntityToOutput(...), $this->constraintRepository->permanentOfPlan($schedulePlanId));
+    }
+
+    /**
+     * Une copie de règle d'un plan de période ; une règle du planning de saison n'en est pas une.
+     *
+     * @param array<string, mixed> $uriVariables
+     */
+    protected function provideItem(array $uriVariables, ?string $clubId): ?ConstraintPeriodOverrideResource
+    {
+        $id = $uriVariables['id'] ?? null;
+        if (!\is_string($id) || '' === $id) {
+            return null;
+        }
+        $copy = $this->constraintRepository->copyOfPeriod($id);
+        if (!$copy instanceof Constraint || (null !== $clubId && $copy->getClubId() !== $clubId)) {
+            return null;
         }
 
-        $qb->orderBy('e.id', 'ASC');
+        return $this->mapEntityToOutput($copy);
+    }
 
-        /** @var list<PlanConstraint> $lines */
-        $lines = $qb->getQuery()->getResult();
+    /** Le plan existe-t-il dans le club (RLS), et est-ce un plan de période ? */
+    private function isPeriodPlan(string $planId): bool
+    {
+        $plan = $this->entityManager->find(SchedulePlan::class, $planId);
 
-        return array_map([$this, 'mapEntityToOutput'], $this->planComposition->ruleLinesDifferingFromDefault($lines));
+        return $plan instanceof SchedulePlan && SchedulePlanType::SEASON !== $plan->getType();
     }
 }

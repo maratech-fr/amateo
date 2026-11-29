@@ -979,7 +979,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
             'SELECT (SELECT string_agg(a.attname::text, \',\' ORDER BY k.n) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, n) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum)'
             . ' FROM pg_index i WHERE i.indrelid = \'public.team_link\'::regclass AND i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL',
         ));
-        self::assertSame(['club_id,season_id,schedule_plan_id,team_a_id,team_b_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, plan, couple) : l\'unicité sans le plan est retirée');
+        sort($uniqueOfLink);
+        // Bulle, PR 3b : une copie de période par (plan, origine).
+        self::assertSame(['club_id,season_id,schedule_plan_id,team_a_id,team_b_id', 'schedule_plan_id,copied_from_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, plan, couple) : l\'unicité sans le plan est retirée');
 
         // La procédure capture les copies des versions gardées après les migrations : celle du planning de saison porte
         // les règles permanentes et les passerelles d'avant, jamais une règle datée.

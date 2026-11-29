@@ -97,21 +97,17 @@ final readonly class EngineRequestComposer
                 $this->resolvePreviousAssignmentSlots($schedule, $sourceScheduleId),
             );
 
-            // PR 6 (lot 8) — « Garder ses créneaux de saison » : en génération PLEINE d'un plan de
-            // PÉRIODE, les équipes qui portent la contrainte SEASON_SLOTS reçoivent, en keep, les
-            // placements de la version pointée du socle (jour+heure+gymnase) — le moteur garde alors
-            // leur créneau de saison (préférence très forte). Comme `previousAssignments` : APRÈS le
-            // hash (convergence, pas structure). Les équipes « garder » sont lues de la sélection déjà
-            // résolue par `buildForPlan` (zéro requête de plus). Aucune SEASON_SLOTS, ou plan SEASON
-            // (socle lui-même, jamais de keep) ⇒ clé absente, chemin byte-identique.
+            // PR 6 (lot 8), bulle PR 3b — « Garder ses créneaux de saison » : en génération PLEINE d'un
+            // plan de PÉRIODE, les équipes qui portent la contrainte SEASON_SLOTS reçoivent, en keep, les
+            // créneaux de la PHOTO rangée dans la règle à sa création (jour+heure+gymnase) — jamais la
+            // version du socle relue à la génération. Comme `previousAssignments` : APRÈS le hash
+            // (convergence, pas structure). Les photos sont lues de la sélection déjà résolue par
+            // `buildForPlan`. Aucune SEASON_SLOTS, ou plan SEASON (socle lui-même, jamais de keep) ⇒
+            // clé absente, chemin byte-identique.
             if ($overlayEntry instanceof CalendarEntry) {
-                $keepTeamIds = $this->constraintBuilder->lastSeasonSlotKeepTeamIds();
-                if ([] !== $keepTeamIds) {
-                    $scheduleInput = $this->constraintBuilder->withSeasonSlotKeepReferences(
-                        $scheduleInput,
-                        $this->socleReferenceSlots($schedule),
-                        $keepTeamIds,
-                    );
+                $photos = $this->constraintBuilder->lastSeasonSlotPhotos();
+                if ([] !== $photos) {
+                    $scheduleInput = $this->constraintBuilder->withSeasonSlotKeepReferences($scheduleInput, $photos);
                 }
             }
         } else {

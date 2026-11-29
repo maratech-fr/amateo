@@ -274,9 +274,10 @@ final class ConstraintScopeChangeTest extends WebTestCase
     /** Le geste de l'étape Règles d'une période : cocher ou décocher la règle pour ce plan. */
     private function publishRuleSetting(string $planId, string $ruleId, bool $applies): void
     {
-        $this->client->request('POST', '/api/constraint_period_overrides', [], [], $this->headers(), json_encode([
-            'schedulePlanId' => $planId,
-            'constraintId' => $ruleId,
+        // Bulle, PR 3b : la coche se publie sur la copie que la période porte (`PUT`).
+        $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($copyId, 'la période porte la copie de la règle');
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], $this->headers(), json_encode([
             'isActive' => $applies,
         ], \JSON_THROW_ON_ERROR));
         self::assertContains($this->client->getResponse()->getStatusCode(), [200, 201], 'la coche se publie : ' . $this->client->getResponse()->getContent());
@@ -322,7 +323,7 @@ final class ConstraintScopeChangeTest extends WebTestCase
         self::assertInstanceOf(CalendarEntry::class, $entry);
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)->selectForPlan($planId);
         foreach ($selection->kept as $constraint) {
-            if ($ruleId === $constraint->getId()) {
+            if ($ruleId === $constraint->engineId()) {
                 return true;
             }
         }

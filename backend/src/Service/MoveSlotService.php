@@ -14,6 +14,7 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
 use App\Enum\LockLevel;
 use App\Enum\TeamCoachRole;
@@ -1038,7 +1039,11 @@ final class MoveSlotService
                 $playersByTeam[$membership->getTeamId()][] = $membership->getCoachId();
             }
         }
-        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach($this->entityManager->getRepository(Constraint::class)->findByClubSeason($schedule->getClubId(), $schedule->getSeasonId()));
+        // Bulle, PR 3b — la même source que la lecture des conflits de personnes (`PlanHoldingInputs`) : une période juge
+        // sur ses règles (ses copies actives et les datées de son entrée), le planning de saison sur les siennes.
+        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach($this->isPeriodVersion($schedule)
+            ? $this->periodConstraintSelector->selectForPlan($schedule->getSchedulePlanId())->kept
+            : $this->entityManager->getRepository(Constraint::class)->findByClubSeason($schedule->getClubId(), $schedule->getSeasonId()));
         /** @var list<ScheduleSlotTemplate> $slots */
         $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $schedule->getId()]);
 
@@ -1147,6 +1152,18 @@ final class MoveSlotService
 
             throw SourceReservedException::forTeam($team instanceof Team ? $team->getName() : 'Cette équipe', $period);
         }
+    }
+
+    /** Une version d'un plan de fermeture ou de vacances (ses règles sont celles de la période) ? */
+    private function isPeriodVersion(Schedule $schedule): bool
+    {
+        if ($this->schedulePlanProvisioner->isSeasonSchedule($schedule)) {
+            return false;
+        }
+        $entryId = $this->schedulePlanProvisioner->periodEntryIdOf($schedule);
+        $entry = null === $entryId ? null : $this->entityManager->getRepository(CalendarEntry::class)->find($entryId);
+
+        return $entry instanceof CalendarEntry && \in_array($entry->getPeriodType(), [CalendarEntryPeriodType::CLOSURE, CalendarEntryPeriodType::HOLIDAY], true);
     }
 
     /**

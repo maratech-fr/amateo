@@ -28,9 +28,10 @@ use Doctrine\ORM\Mapping as ORM;
  * training solver later (vision). Copied on season transition.
  *
  * Rangée dans son plan (chantier « bulle », PR 3a) : le planning de saison de sa saison. Toute lecture passe par
- * {@see TeamLinkRepository} ou nomme le plan (`PlanRulesDoorTest`).
+ * {@see TeamLinkRepository} ou nomme le plan (`PlanRulesDoorTest`). PR 3b : un plan de période porte sa copie de chaque
+ * passerelle en vigueur à sa naissance ; `copiedFromId` nomme l'origine, la demande au moteur émet {@see self::engineId}.
  */
-#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: Family::ALL, copiedToNextSeason: true)]
+#[Family(Level::PLAN, copiedAtPlanBirth: true, cold: Family::ALL, copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: TeamLinkRepository::class)]
 #[ORM\Table(name: 'team_link')]
 #[ORM\UniqueConstraint(name: 'uniq_team_link_plan_couple', columns: ['club_id', 'season_id', 'schedule_plan_id', 'team_a_id', 'team_b_id'])]
@@ -38,6 +39,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'idx_team_link_team_a', columns: ['team_a_id'])]
 #[ORM\Index(name: 'idx_team_link_team_b', columns: ['team_b_id'])]
 #[ORM\Index(name: 'idx_team_link_schedule_plan', columns: ['schedule_plan_id'])]
+#[ORM\UniqueConstraint(name: 'uniq_team_link_plan_copied_from', columns: ['schedule_plan_id', 'copied_from_id'])]
 #[ORM\HasLifecycleCallbacks]
 class TeamLink implements TenantOwnedInterface
 {
@@ -64,6 +66,11 @@ class TeamLink implements TenantOwnedInterface
     #[ORM\Column(type: 'guid')]
     #[RefersTo(SchedulePlan::class, OnDelete::DELETE)]
     private string $schedulePlanId;
+
+    /** L'origine d'une copie de période (la passerelle du planning de saison) ; null pour une origine. */
+    #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(self::class, OnDelete::KEEP, 'une copie de période survit à son origine supprimée dans le planning de saison (ADR-0008 décision 6)')]
+    private ?string $copiedFromId = null;
 
     /**
      * Invariant: teamAId < teamBId (normalized by the processor).
@@ -95,6 +102,14 @@ class TeamLink implements TenantOwnedInterface
         $now = new DateTimeImmutable;
         $this->createdAt = $now;
         $this->updatedAt = $now;
+    }
+
+    /** L'identifiant de la copie d'une origine dans un plan : stable, une seule copie par (plan, origine). */
+    public static function copyId(string $planId, string $sourceId): string
+    {
+        $hash = md5('team_link|' . $planId . '|' . $sourceId);
+
+        return \sprintf('%s-%s-%s-%s-%s', substr($hash, 0, 8), substr($hash, 8, 4), substr($hash, 12, 4), substr($hash, 16, 4), substr($hash, 20, 12));
     }
 
     public function getId(): string
@@ -178,6 +193,24 @@ class TeamLink implements TenantOwnedInterface
         $this->schedulePlanId = $schedulePlanId;
 
         return $this;
+    }
+
+    public function getCopiedFromId(): ?string
+    {
+        return $this->copiedFromId;
+    }
+
+    public function setCopiedFromId(?string $copiedFromId): self
+    {
+        $this->copiedFromId = $copiedFromId;
+
+        return $this;
+    }
+
+    /** L'identifiant que la demande au moteur émet : celui de l'origine pour une copie, le sien sinon. */
+    public function engineId(): string
+    {
+        return $this->copiedFromId ?? $this->id;
     }
 
     public function getTeamAId(): string

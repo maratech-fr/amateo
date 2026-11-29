@@ -4,38 +4,32 @@ declare(strict_types=1);
 
 namespace App\ApiResource;
 
-use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
-use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
-use ApiPlatform\Metadata\Delete;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
-use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
 use App\Access\Audience;
 use App\Access\ClubResource;
 use App\Access\Module;
 use App\Dto\ConstraintPeriodOverrideInput;
-use App\Entity\PlanConstraint;
+use App\Entity\Constraint;
 use App\State\Processor\ConstraintPeriodOverrideStateProcessor;
 use App\State\Provider\ConstraintPeriodOverrideStateProvider;
 use DateTimeImmutable;
 use Symfony\Component\Serializer\Attribute\Groups;
 
+// Chantier « bulle », PR 3b (ADR-0008) ; la route garde son nom jusqu'au Wizard unique du lot 6.
 /**
- * La coche d'une règle de saison pour une période : la ligne de la règle dans le plan de période, vue de l'écran comme
- * un réglage épars. La liste ne rend que les lignes qui diffèrent du défaut de la nature du plan (fermeture : toute
- * règle s'applique ; vacances : seules les règles de tout le club). Publier la coche d'un couple (période, règle) met
- * sa ligne à jour ; la supprimer la rend au défaut. Le planning principal reste intact.
+ * Les règles d'une période : les copies que son plan porte, prises à sa naissance. La liste, toujours par plan
+ * (`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, à sa coche ; `constraintId` est l'identifiant de la règle
+ * d'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la décoche pour ce plan seul. La route ne crée ni ne
+ * supprime rien.
  */
 #[ApiResource(shortName: 'ConstraintPeriodOverride', operations: [
     new GetCollection,
     new Get,
-    new Post,
     new Put,
-    new Delete,
 ], input: ConstraintPeriodOverrideInput::class, paginationEnabled: false, provider: ConstraintPeriodOverrideStateProvider::class, processor: ConstraintPeriodOverrideStateProcessor::class)]
-#[ApiFilter(SearchFilter::class, properties: ['schedulePlanId' => 'exact', 'constraintId' => 'exact'])]
 #[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class ConstraintPeriodOverrideResource
 {
@@ -60,16 +54,41 @@ class ConstraintPeriodOverrideResource
     #[Groups(['read'])]
     public bool $isActive = true;
 
-    public static function fromEntity(PlanConstraint $entity): self
+    #[Groups(['read'])]
+    public string $name = '';
+
+    #[Groups(['read'])]
+    public string $scope = '';
+
+    #[Groups(['read'])]
+    public ?string $scopeTargetId = null;
+
+    #[Groups(['read'])]
+    public string $family = '';
+
+    #[Groups(['read'])]
+    public string $ruleType = '';
+
+    /** @var array<string, mixed> */
+    #[Groups(['read'])]
+    public array $config = [];
+
+    public static function fromEntity(Constraint $copy): self
     {
         $dto = new self;
-        $dto->id = $entity->getId();
-        $dto->version = $entity->getVersion();
-        $dto->createdAt = $entity->getCreatedAt();
-        $dto->updatedAt = $entity->getUpdatedAt();
-        $dto->schedulePlanId = $entity->getSchedulePlanId();
-        $dto->constraintId = $entity->getConstraintId();
-        $dto->isActive = $entity->applies();
+        $dto->id = $copy->getId();
+        $dto->version = $copy->getVersion();
+        $dto->createdAt = $copy->getCreatedAt();
+        $dto->updatedAt = $copy->getUpdatedAt();
+        $dto->schedulePlanId = $copy->getSchedulePlanId();
+        $dto->constraintId = $copy->engineId();
+        $dto->isActive = $copy->getIsActive();
+        $dto->name = $copy->getName();
+        $dto->scope = $copy->getScope()->value;
+        $dto->scopeTargetId = $copy->getScopeTargetId();
+        $dto->family = $copy->getFamily()->value;
+        $dto->ruleType = $copy->getRuleType()->value;
+        $dto->config = $copy->getConfig();
 
         return $dto;
     }

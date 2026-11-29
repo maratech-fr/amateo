@@ -22,7 +22,8 @@ use Doctrine\ORM\EntityManagerInterface;
  *   - `sessions` : les séances de l'objet dans sa version en vigueur, à défaut sa version chargée, à défaut sa version
  *     terminée la plus récente ;
  *   - `settings` : ses autres lignes (participation cochée, règle ou coche de règle, passerelle, créneau de grille,
- *     réservation) ; une règle et une passerelle vivent au planning de saison ;
+ *     réservation), comptées par planning : une règle et une passerelle vivent au planning de saison et, copiées, dans
+ *     chaque période née après elles (bulle, PR 3b) ;
  *   - `finished` : un planning de période dont la fin est passée au jour du club ({@see StructureMark::FINISHED_SQL}).
  * Ordre : le planning de saison, puis par date de début ; les périodes terminées comprises.
  *
@@ -58,13 +59,6 @@ final readonly class TouchedPlans
             . ' WHERE p.club_id = :club AND p.season_id = :season ORDER BY (p.type = \'SEASON\') DESC, p.start_date, p.id',
             ['club' => $target->clubId, 'season' => $target->seasonId, 'today' => $this->clubDay->todayYmdFor($club)],
         );
-        $seasonPlanId = null;
-        foreach ($plans as $plan) {
-            if ('SEASON' === $plan['type']) {
-                $seasonPlanId = (string) $plan['id'];
-            }
-        }
-
         /** @var array<string, int> $sessions */
         $sessions = [];
         foreach ($connection->fetchAllAssociative(
@@ -103,21 +97,25 @@ final readonly class TouchedPlans
             $add($connection->fetchAllAssociative($perPlan('reservation', 'venue_id = :id'), $scope));
             $add($connection->fetchAllAssociative($perPlan('venue_training_slot', 'venue_id = :id'), $scope));
         }
-        $seasonLines = 'team' === $kind ? (int) $connection->fetchOne(
-            'SELECT COUNT(*) FROM team_link WHERE club_id = :club AND season_id = :season AND (team_a_id = :id OR team_b_id = :id)',
-            $scope,
-        ) : 0;
+        // Une passerelle et une règle vivent dans chaque plan qui les porte (bulle, PR 3b) : le planning de saison, et la
+        // copie de chaque période ; une règle datée est rangée au planning de saison.
+        if ('team' === $kind) {
+            $add($connection->fetchAllAssociative($perPlan('team_link', '(team_a_id = :id OR team_b_id = :id)'), $scope));
+        }
         $ruleIds = $this->rulesCarriedAway($steps, $target);
         if ([] !== $ruleIds) {
-            $seasonLines += \count($ruleIds);
+            $rules = ['club' => $target->clubId, 'season' => $target->seasonId, 'rules' => $ruleIds];
             $add($connection->fetchAllAssociative(
-                'SELECT schedule_plan_id AS plan, COUNT(*) AS n FROM plan_constraint WHERE club_id = :club AND season_id = :season AND constraint_id IN (:rules) GROUP BY schedule_plan_id',
-                ['club' => $target->clubId, 'season' => $target->seasonId, 'rules' => $ruleIds],
+                'SELECT schedule_plan_id AS plan, COUNT(*) AS n FROM "constraint" WHERE club_id = :club AND season_id = :season AND id IN (:rules) GROUP BY schedule_plan_id',
+                $rules,
                 ['rules' => ArrayParameterType::STRING],
             ));
-        }
-        if (null !== $seasonPlanId && $seasonLines > 0) {
-            $settings[$seasonPlanId] = ($settings[$seasonPlanId] ?? 0) + $seasonLines;
+            // Les lignes de règle de l'ancienne forme, d'une base non convertie.
+            $add($connection->fetchAllAssociative(
+                'SELECT schedule_plan_id AS plan, COUNT(*) AS n FROM plan_constraint WHERE club_id = :club AND season_id = :season AND constraint_id IN (:rules) GROUP BY schedule_plan_id',
+                $rules,
+                ['rules' => ArrayParameterType::STRING],
+            ));
         }
 
         $touched = [];

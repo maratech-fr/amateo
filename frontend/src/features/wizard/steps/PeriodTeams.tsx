@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useCalendarEntry, usePeriodAnchor } from "@/features/cockpit/queries";
 import { useTeamLinks } from "@/features/matches/queries";
 import { INTENSITY_LABEL } from "@/features/matches/lib/teamLinkLabel";
+import { seasonSlotsPhrase } from "@/features/planning/lib/describeConstraint";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { readFailed, readLoading } from "@/shared/lib/readState";
 import { AccordionSection } from "@/shared/components/ui/accordion";
@@ -35,6 +36,7 @@ import {
   useUpdateTeamPeriodOverride,
   useWizardConstraints,
   useWizardTeams,
+  useWizardVenues,
 } from "../queries";
 import { SectionCountTitle } from "./StructureSummary";
 import { PeriodAnchorGate } from "./PeriodAnchorGate";
@@ -96,6 +98,12 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
       .filter((c) => "SEASON_SLOTS" === c.family && c.isActive && null !== c.scopeTargetId)
       .map((c) => [c.scopeTargetId as string, c.id]),
   );
+  // Bulle, PR 3b — le repère dit la photo que la règle porte (jour de la demande, créneaux gardés), lue telle que servie.
+  const { data: venues = [] } = useWizardVenues();
+  const seasonSlotsLabelOf = (teamId: string): string => {
+    const rule = datedConstraints.find((c) => c.id === seasonSlotConstraintOf.get(teamId));
+    return seasonSlotsPhrase(rule?.config ?? {}, (venueId) => venues.find((v) => v.id === venueId)?.name);
+  };
   const nameOf = (id: string): string => teams.find((t) => t.id === id)?.name ?? "?";
   // P2-45 — le repère « passerelle », intensité comprise (lue telle quelle du lien, jamais recalculée).
   const bridgeLabelOf = (teamId: string): string | null => {
@@ -263,7 +271,7 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
                         pas de bouton d'ajout ici — la contrainte naît du transfert seul. */}
                     {seasonSlotConstraintOf.has(t.id) ? (
                       <span className="inline-flex items-center gap-1">
-                        <StatusPill variant="neutral">garde ses créneaux de saison</StatusPill>
+                        <StatusPill variant="neutral">{seasonSlotsLabelOf(t.id)}</StatusPill>
                         <ManagerOnly>
                         <Button
                           size="icon-sm"

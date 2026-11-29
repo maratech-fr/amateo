@@ -6,12 +6,12 @@ namespace App\Plans;
 
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
 use App\Entity\PlanVenue;
 use App\Entity\Schedule;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Enum\SchedulePlanType;
 use App\Service\CoachWishCampaignTokenSync;
@@ -45,17 +45,27 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  */
 final class PlanStates
 {
-    /** Identité, club, saison, plan et horodatage : jamais du froid, même pour une famille toute froide. */
-    private const array NEVER_COLD = ['id', 'version', 'createdAt', 'updatedAt', 'clubId', 'seasonId', 'schedulePlanId'];
+    /**
+     * Identité, club, saison, plan, origine d'une copie de période et horodatage : jamais du froid, même pour une famille
+     * toute froide.
+     */
+    private const array NEVER_COLD = ['id', 'version', 'createdAt', 'updatedAt', 'clubId', 'seasonId', 'schedulePlanId', 'copiedFromId'];
 
     /** Les identités du club : « Charger » remet leurs champs froids, sans jamais en créer ni en supprimer une. */
     private const array UPDATED_ONLY = [Team::class, Venue::class];
 
     /**
-     * Une ligne par équipe, gymnase ou règle dans chaque plan : absente de la copie, elle appartient à ce qui est né
-     * depuis la version, et « Charger » la garde.
+     * Les copies de règle et de passerelle d'un plan de période (bulle, PR 3b) : « Charger » une version de période remet
+     * leurs champs froids (la coche), sans jamais en réinsérer ni en supprimer une ; une copie disparue depuis (emportée
+     * avec son équipe, son gymnase ou son coach) est écartée sans bruit.
      */
-    private const array NEVER_REMOVED = [PlanTeam::class, PlanVenue::class, PlanConstraint::class];
+    private const array UPDATED_ONLY_IN_A_PERIOD = [Constraint::class, TeamLink::class];
+
+    /**
+     * Une ligne par équipe ou gymnase dans chaque plan : absente de la copie, elle appartient à ce qui est né depuis la
+     * version, et « Charger » la garde.
+     */
+    private const array NEVER_REMOVED = [PlanTeam::class, PlanVenue::class];
 
     /**
      * Le nom d'une règle que « Charger » fait renaître : la copie ne porte pas le nom (libre), la règle reçoit celui de
@@ -135,10 +145,11 @@ final class PlanStates
      * « divisible »…), sans créer ni supprimer d'équipe ou de gymnase, sans toucher aucun nom.
      *
      * Les références disparues depuis sont ôtées d'abord ({@see self::withoutDeadReferences}). Une ligne retirée
-     * emporte ce qui meurt avec elle (les lignes de règle d'une règle retirée) ; une séance d'une version, elle, ne
-     * meurt jamais d'un chargement : la séance d'un groupe retiré reste à sa place, sans son lien de groupe. Une règle
-     * qui renaît sans ligne de période en reçoit une au défaut. Tout écrit en SQL, borné au club du plan, dans une
-     * transaction ; le payload solveur du club est purgé.
+     * emporte ce qui meurt avec elle ; une séance d'une version, elle, ne meurt jamais d'un chargement : la séance d'un
+     * groupe retiré reste à sa place, sans son lien de groupe. Bulle, PR 3b : une copie du socle ne touche aucune règle ni
+     * passerelle d'une période ; une copie de période remet la coche de ses copies, sans en réinsérer ni en supprimer
+     * aucune ({@see self::UPDATED_ONLY_IN_A_PERIOD}). Tout écrit en SQL, borné au club du plan, dans une transaction ; le
+     * payload solveur du club est purgé.
      */
     public function restore(string $planId, PlanState $state): void
     {
@@ -159,14 +170,14 @@ final class PlanStates
                 if (!\array_key_exists($key, $families)) {
                     continue;
                 }
-                $changed = $this->restoreFamily($class, $family, $plan, $planId, $families[$key], $live[$key] ?? []);
+                $changed = $this->restoreFamily($class, $family, $plan, $planId, $families[$key], $live[$key] ?? [], SchedulePlanType::SEASON !== $type && \in_array($class, self::UPDATED_ONLY_IN_A_PERIOD, true));
                 $teamCoachesChanged = $teamCoachesChanged || ($changed && TeamCoach::class === $class);
             }
 
             return $teamCoachesChanged;
         });
 
-        // Une règle ramenée reçoit, dans chaque plan de période, sa ligne, décochée ; rien d'existant ne change.
+        // Une ligne d'équipe ou de gymnase qui manquerait est posée, décochée ; rien d'existant ne change.
         $this->planComposition->ensureLines($plan['season_id']);
         if ($teamCoachesChanged) {
             // La règle du destinataire des collectes ouvertes suit le coach principal, comme à toute écriture d'un lien.
@@ -475,11 +486,12 @@ final class PlanStates
      * @param array{club_id: string, season_id: string, type: string} $plan
      * @param array<string, array<string, mixed>>                     $copy
      * @param array<string, array<string, mixed>>                     $current
+     * @param bool                                                    $updatedOnly vrai : ni retrait ni insertion ({@see self::UPDATED_ONLY_IN_A_PERIOD})
      */
-    private function restoreFamily(string $class, Family $family, array $plan, string $planId, array $copy, array $current): bool
+    private function restoreFamily(string $class, Family $family, array $plan, string $planId, array $copy, array $current, bool $updatedOnly = false): bool
     {
         $changed = false;
-        $updatedOnly = \in_array($class, self::UPDATED_ONLY, true);
+        $updatedOnly = $updatedOnly || \in_array($class, self::UPDATED_ONLY, true);
         if (!$updatedOnly && !\in_array($class, self::NEVER_REMOVED, true)) {
             $gone = array_map(strval(...), array_keys(array_diff_key($current, $copy)));
             if ([] !== $gone) {

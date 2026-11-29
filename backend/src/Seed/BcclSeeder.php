@@ -17,7 +17,6 @@ use App\Entity\OpponentVenueLink;
 use App\Entity\OpponentVenueSuggestion;
 use App\Entity\Person;
 use App\Entity\Place;
-use App\Entity\PlanConstraint;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -2208,7 +2207,7 @@ final class BcclSeeder
         $manager->flush();
 
         // --- Contraintes de saison contredites par le réel de la semaine : décochées PAR PLAN
-        // (ligne de règle du plan, applies=false ; la saison reste intacte). Le nom fait la
+        // (la copie de la règle dans le plan, décochée ; la saison reste intacte). Le nom fait la
         // clé — une contrainte introuvable LÈVE (un décochage qui ne vise rien serait muet). Une
         // indisponibilité COACH se désigne par sa clé + son jour, jamais par un libellé littéral :
         // son nom se dérive de l'entité (libellé neutre ou identité injectée). ---
@@ -2221,7 +2220,7 @@ final class BcclSeeder
             if (!$constraint instanceof Constraint) {
                 throw new RuntimeException(\sprintf('Reprise « %s » : contrainte de saison « %s » introuvable (renommée ?) — le décochage ne vise rien.', $week['title'], $constraintName));
             }
-            $this->ruleLineOf($manager, $planId, $constraint)->setApplies(false);
+            $this->ruleCopyOf($manager, $planId, $constraint)->setIsActive(false);
         }
         $manager->flush();
 
@@ -2650,7 +2649,7 @@ final class BcclSeeder
             throw new RuntimeException(\sprintf('Incident Matéo : contrainte de saison « %s » introuvable (renommée ?) — le décochage ne vise rien.', $sm2AtMateo));
         }
         $this->planComposition->ensureLines($season->getId());
-        $this->ruleLineOf($manager, $planId, $constraint)->setApplies(false);
+        $this->ruleCopyOf($manager, $planId, $constraint)->setIsActive(false);
         $manager->flush();
 
         // --- ZÉRO réservation : purge de toute réservation résiduelle du plan, aucune insertion.
@@ -3082,12 +3081,12 @@ final class BcclSeeder
         ];
     }
 
-    /** La ligne d'une règle permanente dans un plan de période, posée par la porte ; lève si elle manque. */
-    private function ruleLineOf(EntityManagerInterface $manager, string $planId, Constraint $constraint): PlanConstraint
+    /** La copie d'une règle permanente dans un plan de période, prise à sa naissance (bulle, PR 3b) ; lève si elle manque. */
+    private function ruleCopyOf(EntityManagerInterface $manager, string $planId, Constraint $constraint): Constraint
     {
-        $line = $manager->getRepository(PlanConstraint::class)->findOneBy(['schedulePlanId' => $planId, 'constraintId' => $constraint->getId()]);
+        $copy = $manager->getRepository(Constraint::class)->findOneBy(['schedulePlanId' => $planId, 'copiedFromId' => $constraint->getId()]);
 
-        return $line instanceof PlanConstraint ? $line : throw new RuntimeException(\sprintf('La règle « %s » n\'a pas de ligne dans le plan %s — le décochage ne vise rien.', $constraint->getName(), $planId));
+        return $copy instanceof Constraint ? $copy : throw new RuntimeException(\sprintf('La règle « %s » n\'a pas de copie dans le plan %s — le décochage ne vise rien.', $constraint->getName(), $planId));
     }
 
     /** Jour ISO en toutes lettres, comme `dayLabelLong` du front. */

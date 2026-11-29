@@ -10,6 +10,7 @@ use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
+use App\Tests\ComposesPlanConstraintsTrait;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
@@ -22,6 +23,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class TrainingOccupancyHoldingParityTest extends KernelTestCase
 {
+    use ComposesPlanConstraintsTrait;
     use PlacementHoldingDecorTrait;
 
     private const string KARIM = 'bbbbbbbb-0000-4000-8000-000000000001';
@@ -295,7 +297,7 @@ final class TrainingOccupancyHoldingParityTest extends KernelTestCase
         $composition = self::getContainer()->get(PlanComposition::class);
         $unavailable = $this->wizardUnavailable(self::EMMA);
         $composition->ensureLines($this->season->getId());
-        $composition->constraintsOf($planId)[$unavailable]->setApplies(false);
+        $this->setRuleCopy($planId, $unavailable, false);
         $this->em->flush();
 
         $payload = $this->payload();

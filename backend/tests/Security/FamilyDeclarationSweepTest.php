@@ -12,7 +12,6 @@ use App\Entity\Constraint;
 use App\Entity\ConstraintConflict;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PeriodReminderLog;
-use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
@@ -266,12 +265,14 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
         $copied = $this->catalog()->copiedAtPlanBirth();
         sort($copied);
         self::assertSame([
+            Constraint::class,
             ImplicitRuleSetting::class,
             SharedTrainingBlock::class,
             SharedTrainingBlockTeam::class,
+            TeamLink::class,
             VenueOccupancy::class,
             VenueTrainingSlot::class,
-        ], $copied, 'FamilyCatalog::copiedAtPlanBirth() rend les cinq familles que la naissance d\'un plan copie.');
+        ], $copied, 'FamilyCatalog::copiedAtPlanBirth() rend les sept familles que la naissance d\'un plan copie (bulle, PR 3b : les règles et les passerelles).');
     }
 
     /**
@@ -313,7 +314,6 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
         self::assertSame([
             Constraint::class,
             ImplicitRuleSetting::class,
-            PlanConstraint::class,
             PlanTeam::class,
             PlanVenue::class,
             Reservation::class,
@@ -321,7 +321,7 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
             SharedTrainingBlockTeam::class,
             TeamLink::class,
             VenueTrainingSlot::class,
-        ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1, plus les règles et les passerelles rangées dans leur plan ; les occupations sont libres, les versions ne se copient pas elles-mêmes');
+        ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1, plus les règles et les passerelles rangées dans leur plan ; les occupations et les lignes de règle de l\'ancienne forme (bulle, PR 3b) sont libres, les versions ne se copient pas elles-mêmes');
 
         $ofSocleOutsideTheSeason = [];
         foreach ($this->declaredFamilies() as $class => $family) {

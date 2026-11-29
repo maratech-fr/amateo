@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Deletion;
 
+use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Service\ConstraintConfigValidator;
 use Doctrine\DBAL\ArrayParameterType;
@@ -40,8 +41,9 @@ final readonly class VenueConfigConstraintStep implements CascadeStep
 
     public function count(EntityManagerInterface $entityManager, DeletionTarget $target): int
     {
+        // Une règle et ses copies de période (bulle, PR 3b) sont une seule règle pour le gestionnaire : comptée une fois.
         return (int) $entityManager->getConnection()->fetchOne(
-            'SELECT COUNT(*) FROM "constraint" WHERE ' . $this->matching(),
+            'SELECT COUNT(DISTINCT COALESCE(copied_from_id, id)) FROM "constraint" WHERE ' . $this->matching(),
             $this->parameters($target),
         );
     }
@@ -86,7 +88,10 @@ final readonly class VenueConfigConstraintStep implements CascadeStep
             $named[] = \sprintf('config->>CAST(:key%d AS text) = CAST(:venueId AS text)', $index);
         }
 
+        // La photo d'une règle « garder ses créneaux de saison » nomme ses gymnases sans les imposer : elle survit à la
+        // suppression de l'un d'eux, dont l'entrée n'est plus émise (bulle, PR 3b, ADR-0008 décision 11).
         return 'club_id = :clubId AND season_id = :seasonId'
+            . ' AND family <> :seasonSlots'
             . ' AND (scope <> :facility OR scope_target_id IS DISTINCT FROM :venueId)'
             . ' AND (' . implode(' OR ', $named) . ')';
     }
@@ -99,6 +104,7 @@ final readonly class VenueConfigConstraintStep implements CascadeStep
             'seasonId' => $target->seasonId,
             'venueId' => $target->id,
             'facility' => ConstraintScope::FACILITY->value,
+            'seasonSlots' => ConstraintFamily::SEASON_SLOTS->value,
         ];
         foreach ($this->venueKeys() as $index => $key) {
             $parameters['key' . $index] = $key;

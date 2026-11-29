@@ -93,9 +93,9 @@ final class PeriodConstraintSelector
         /** @var list<Constraint> $dated */
         $dated = $this->constraintRepository->findBy(['calendarEntryId' => $entry->datedConstraintSourceIds(), 'clubId' => $clubId]);
 
-        // Lot 4, PR 4 — les règles de saison appliquées par le plan, lues sur ses lignes (une par contrainte permanente,
-        // au défaut de la nature tant que le gestionnaire ne l'a pas cochée ou décochée) ; une ligne manquante lève.
-        $ruleLines = $this->planComposition->constraintsOf($schedulePlanId);
+        // Bulle, PR 3b — les règles d'une période sont ses copies : un plan qui porte encore des lignes de l'ancienne
+        // forme n'est pas converti, et lève au lieu de se générer sans règles.
+        $this->planComposition->assertRulesCopied($schedulePlanId);
 
         // Lot 4, PR 3a — les équipes du plan, lues sur ses lignes : écartée = la ligne ne participe pas ; séances et
         // plafond « propres à la période » = ceux d'une ligne qui diffèrent de la ligne du socle.
@@ -133,27 +133,15 @@ final class PeriodConstraintSelector
             }
         }
 
-        // Une règle de saison part si la ligne du plan dit qu'elle s'applique. Le défaut d'une ligne vient de la nature
-        // du plan (`SchedulePlanType::keepsSocleConstraintByDefault`) : fermeture, tout ; vacances (reprise), seules les
-        // règles de tout le club (décision fondateur 2026-10-10) ; la coche du gestionnaire dévie du défaut dans les deux
-        // sens. Les STRUCTURES — blocs de mutualisation, liens coach↔équipe, coach↔joueur, passerelles — passent hors de
-        // ce sélecteur (elles ne sont pas des `Constraint`) et ne changent donc pas.
-        $permanent = [];
-        $deadRules = null;
-        foreach ($this->inForce->rows($seasonId, Constraint::class) as $constraint) {
-            if (null !== $constraint->getCalendarEntryId()) {
-                continue; // une datée n'est pas une règle de saison
-            }
-            // Bulle, PR 2 — une règle que l'en vigueur porte encore mais que la suppression d'une équipe, d'un gymnase ou
-            // d'un coach a emportée (ses lignes avec elle) n'a plus de ligne : elle est écartée, jamais une levée.
-            if (!isset($ruleLines[$constraint->getId()]) && isset(($deadRules ??= $this->inForce->deadRuleIds($seasonId))[$constraint->getId()])) {
-                continue;
-            }
-            $line = $ruleLines[$constraint->getId()] ?? throw new LogicException(\sprintf('La contrainte %s n\'a pas de ligne dans le plan %s.', $constraint->getId(), $schedulePlanId));
-            if ($line->applies()) {
-                $permanent[] = $constraint;
-            }
-        }
+        // Bulle, PR 3b — une règle permanente part si sa copie dans le plan est cochée. La coche naît au défaut de la
+        // nature du plan (`SchedulePlanType::keepsSocleConstraintByDefault`) ET de la case de la règle, à la naissance du
+        // plan ; le gestionnaire la change ensuite pour ce plan seul. Le planning de saison n'est plus relu : une règle
+        // ajoutée, modifiée ou supprimée en saison après la naissance ne touche pas la période (ADR-0008). Les STRUCTURES
+        // — blocs de mutualisation, liens coach↔équipe, coach↔joueur, passerelles — passent hors de ce sélecteur.
+        $permanent = array_values(array_filter(
+            $this->constraintRepository->permanentOfPlan($schedulePlanId),
+            static fn (Constraint $copy): bool => $copy->getIsActive(),
+        ));
 
         $kept = [];
         $droppedForDisabledVenue = [];
