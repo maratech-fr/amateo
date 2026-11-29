@@ -14,6 +14,7 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ClubRole;
 use App\Enum\SeasonStatus;
+use App\Service\SeasonResolver;
 use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -58,11 +59,11 @@ final class PeriodRulesApiTest extends WebTestCase
 
         $this->put($this->mine['manager'], $this->mine['season'], '00000000-0000-4000-8000-00000000c0de', false);
         self::assertResponseStatusCodeSame(404);
-        $unknown = (string) $this->client->getResponse()->getContent();
+        $unknown = $this->bodyWithoutTrace();
 
         $this->put($this->mine['manager'], $this->mine['season'], $theirs['copyId'], false);
         self::assertResponseStatusCodeSame(404);
-        self::assertSame($unknown, (string) $this->client->getResponse()->getContent(), 'la copie d\'un autre club et une copie inconnue répondent à l\'identique');
+        self::assertSame($unknown, $this->bodyWithoutTrace(), 'la copie d\'un autre club et une copie inconnue répondent à l\'identique');
 
         $this->scopeGucToClub($theirs['clubId']);
         self::assertTrue($this->copyIsActive($theirs['copyId']), 'la copie de l\'autre club garde sa coche');
@@ -76,10 +77,19 @@ final class PeriodRulesApiTest extends WebTestCase
         self::assertTrue($this->copyIsActive($this->mine['copyId']), 'la copie garde sa coche');
     }
 
-    /** Une copie d'une saison archivée ne se décoche pas : 409, rien n'est écrit. */
+    /**
+     * Une copie d'une saison passée ne se décoche pas : 409, rien n'est écrit. La lecture seule se lit sur les dates : la
+     * saison du décor devient passée dès que le club porte la saison qui contient aujourd'hui.
+     */
     public function testACopyOfAnArchivedSeasonCannotBeTicked(): void
     {
-        $this->em->getConnection()->executeStatement('UPDATE season SET status = ? WHERE id = ?', [SeasonStatus::ARCHIVED->value, $this->mine['season']->getId()]);
+        $this->releaseRequestFilters();
+        $this->scopeGucToClub($this->mine['clubId']);
+        $year = SeasonResolver::seasonYear(new DateTimeImmutable('today'));
+        $this->em->persist((new Season)->setClubId($this->mine['clubId'])->setName($year . '-' . ($year + 1))
+            ->setStartDate(new DateTimeImmutable($year . '-08-01'))->setEndDate(new DateTimeImmutable(($year + 1) . '-07-15'))
+            ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]));
+        $this->em->flush();
 
         $this->put($this->mine['manager'], $this->mine['season'], $this->mine['copyId'], false);
         self::assertResponseStatusCodeSame(409);
@@ -125,6 +135,7 @@ final class PeriodRulesApiTest extends WebTestCase
      */
     private function clubWithAHolidayCopy(string $label): array
     {
+        $this->releaseRequestFilters();
         $uid = uniqid('', true);
         $hasher = self::getContainer()->get('security.user_password_hasher');
         $club = (new Club)->setName('Règles de période ' . $label . ' ' . $uid)->setSlug('regles-periode-' . mb_strtolower($label) . '-' . str_replace('.', '', $uid))->setTimezone('Europe/Paris')->setLocale('fr')->setOnboardingCompleted(true);
@@ -159,6 +170,8 @@ final class PeriodRulesApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
         $ruleId = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
         self::assertIsString($ruleId);
+        $this->releaseRequestFilters();
+        $this->scopeGucToClub($club->getId());
 
         $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Février')
@@ -178,6 +191,35 @@ final class PeriodRulesApiTest extends WebTestCase
         self::assertTrue($copies[0]['isActive'] ?? null, 'décor : une règle de tout le club est cochée dans des vacances');
 
         return ['clubId' => $club->getId(), 'manager' => $manager, 'member' => $member, 'season' => $season, 'holiday' => $holiday, 'ruleId' => $ruleId, 'copyId' => $copyId];
+    }
+
+    /**
+     * Une requête précédente laisse le filtre de locataire et le filtre de saison actifs sur le gestionnaire d'entités
+     * du conteneur courant : on le reprend et on les coupe pour écrire le décor d'un autre club ou d'une autre saison (la RLS reste la garde).
+     */
+    private function releaseRequestFilters(): void
+    {
+        $this->em = self::getContainer()->get(EntityManagerInterface::class);
+        foreach (['tenant_filter', 'season_filter'] as $filter) {
+            if ($this->em->getFilters()->isEnabled($filter)) {
+                $this->em->getFilters()->disable($filter);
+            }
+        }
+    }
+
+    /**
+     * Le corps de la dernière réponse, sans la pile d'appel qu'ajoute l'environnement de test (elle porte la ligne du
+     * test appelant, jamais servie en production).
+     *
+     * @return array<mixed>
+     */
+    private function bodyWithoutTrace(): array
+    {
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($body);
+        unset($body['trace']);
+
+        return $body;
     }
 
     private function put(User $user, Season $season, string $copyId, bool $isActive): void

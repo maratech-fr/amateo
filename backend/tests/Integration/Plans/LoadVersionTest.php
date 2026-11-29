@@ -61,6 +61,15 @@ final class LoadVersionTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /** @return array<string, array{bool}> */
+    public static function rulesGoneWithTheirVenue(): array
+    {
+        return [
+            'règle qui vise le gymnase' => [true],
+            'règle d\'équipe dont le réglage nomme le gymnase' => [false],
+        ];
+    }
+
     /**
      * Ligne 13 : rang, catégorie et niveau d'une équipe existante, « divisible » d'un gymnase reviennent à la version ;
      * le nom ne bouge pas, aucune équipe ni aucun gymnase ne naît, l'étoile passe sur la version chargée, aucune
@@ -358,15 +367,6 @@ final class LoadVersionTest extends WebTestCase
 
         $this->assertLoadAccepted('charger l\'ancienne version de février');
         self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$fevrier]), 'la copie emportée ne revient pas');
-    }
-
-    /** @return array<string, array{bool}> */
-    public static function rulesGoneWithTheirVenue(): array
-    {
-        return [
-            'règle qui vise le gymnase' => [true],
-            'règle d\'équipe dont le réglage nomme le gymnase' => [false],
-        ];
     }
 
     /**

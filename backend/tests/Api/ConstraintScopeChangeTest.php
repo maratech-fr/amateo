@@ -26,6 +26,7 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -34,8 +35,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * NR d'axes *constraint semantics* et *planning lifecycle* (chantier « Les plannings dans leur bulle », PR 1, ligne 3
  * du plan ; ADR-0008) : élargir ou restreindre la portée d'une règle du planning de saison ne touche aucune ligne d'un
  * plan de période déjà né, ni avant ni après la validation du planning de saison, première validation comprise ; une
- * coche posée par le gestionnaire ne bouge jamais. État intermédiaire, jusqu'à la PR 3b : supprimée ou datée, une
- * règle perd encore ses lignes de période à la validation.
+ * coche posée par le gestionnaire ne bouge jamais. PR 3b : supprimée ou datée en saison puis validée, une règle garde
+ * ses copies dans les périodes nées avant.
  *
  * Les règles naissent AVANT les deux plans de période : leurs lignes y sont au défaut de la nature (fermeture : tout ;
  * vacances : les règles de tout le club), ce qu'un changement de portée suivait autrefois.
@@ -44,7 +45,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * après la modification avec sa copie, chargée — l'état que lui aurait laissé « Régénérer ». Les deux plans de période
  * sont commencés (fermeture de février, vacances d'avril 2026).
  *
- * Deux preuves par cas : la ligne du plan (`plan_constraint.applies`, le contrat) et la sélection qui part au moteur
+ * Deux preuves par cas : la coche de la copie de la période (`constraint.is_active`, le contrat) et la sélection qui part au moteur
  * ({@see PeriodConstraintSelector}). Jumeau Behat : `chaque-planning-vit-dans-sa-bulle.feature`, premier scénario
  * (une règle ajoutée au planning de saison n'entre pas dans une période née).
  *
@@ -77,6 +78,13 @@ final class ConstraintScopeChangeTest extends WebTestCase
 
     /** @var array<string, string> plan => entrée de calendrier */
     private array $entryOf = [];
+
+    /** @return iterable<string, array{string}> */
+    public static function seasonGestures(): iterable
+    {
+        yield 'supprimée' => ['delete'];
+        yield 'datée' => ['date'];
+    }
 
     /**
      * Élargir une règle d'équipe à tout le club, planning de saison validé : les vacances, où elle est décochée, la
@@ -140,48 +148,38 @@ final class ConstraintScopeChangeTest extends WebTestCase
         self::assertFalse($this->sentToTheEngine($this->closure, $ruleId), 'décochée pour la fermeture, elle n\'en part toujours pas');
     }
 
-    /** État intermédiaire (jusqu'à la PR 3b) : une règle supprimée du planning de saison validé garde ses lignes de période jusqu'à la validation, puis les perd. */
-    public function testDeletingARuleRemovesItsPeriodLinesAtValidation(): void
+    /**
+     * Chantier « bulle », PR 3b (ligne 22 du plan) : une règle supprimée ou datée dans le planning de saison, puis validée,
+     * reste copiée dans les périodes nées avant, et les vacances l'envoient toujours au moteur.
+     */
+    #[DataProvider('seasonGestures')]
+    public function testARuleDeletedOrDatedInTheSeasonKeepsItsCopiesInThePeriodsBornBefore(string $gesture): void
     {
         $ruleId = $this->postRule('CLUB');
         $this->periodPlansBornNow();
         $this->validateTheSocle();
+        self::assertSame(2, $this->copyCount($ruleId), 'témoin : les deux périodes nées après la règle en portent une copie');
 
-        $this->client->request('DELETE', '/api/constraints/' . $ruleId, [], [], $this->headers());
-        self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
+        if ('delete' === $gesture) {
+            $this->client->request('DELETE', '/api/constraints/' . $ruleId, [], [], $this->headers());
+            self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
+        } else {
+            $this->client->request('PUT', '/api/constraints/' . $ruleId, [], [], $this->headers(), json_encode([
+                'name' => 'Pas le vendredi',
+                'scope' => 'CLUB',
+                'scopeTargetId' => null,
+                'family' => 'DAY',
+                'ruleType' => 'HARD',
+                'config' => ['forbiddenDays' => [5]],
+                'calendarEntryId' => $this->entryOf[$this->closure],
+            ], \JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
+        }
         $this->em->clear();
-
-        self::assertSame(2, $this->ruleLineCount($ruleId), 'supprimée sans valider : ses lignes de période restent');
-
         $this->validateTheSocle();
 
-        self::assertSame(0, $this->ruleLineCount($ruleId), 'validée, la suppression emporte ses lignes de période');
-    }
-
-    /** État intermédiaire (jusqu'à la PR 3b) : une règle datée (attachée à une période) garde ses lignes de période jusqu'à la validation, puis les perd. */
-    public function testDatingARuleRemovesItsPeriodLinesAtValidation(): void
-    {
-        $ruleId = $this->postRule('CLUB');
-        $this->periodPlansBornNow();
-        $this->validateTheSocle();
-
-        $this->client->request('PUT', '/api/constraints/' . $ruleId, [], [], $this->headers(), json_encode([
-            'name' => 'Pas le vendredi',
-            'scope' => 'CLUB',
-            'scopeTargetId' => null,
-            'family' => 'DAY',
-            'ruleType' => 'HARD',
-            'config' => ['forbiddenDays' => [5]],
-            'calendarEntryId' => $this->entryOf[$this->closure],
-        ], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
-        $this->em->clear();
-
-        self::assertSame(2, $this->ruleLineCount($ruleId), 'datée sans valider : ses lignes de période restent');
-
-        $this->validateTheSocle();
-
-        self::assertSame(0, $this->ruleLineCount($ruleId), 'validée, la règle datée n\'a plus de ligne de période');
+        self::assertSame(2, $this->copyCount($ruleId), 'validée, la règle de saison ne touche aucune copie de période');
+        self::assertTrue($this->sentToTheEngine($this->holiday, $ruleId), 'les vacances envoient toujours leur copie au moteur');
     }
 
     protected function setUp(): void
@@ -284,11 +282,11 @@ final class ConstraintScopeChangeTest extends WebTestCase
         $this->em->clear();
     }
 
-    /** Le nombre de lignes de la règle dans les deux plans de période (le plan de saison n'est pas compté). */
-    private function ruleLineCount(string $ruleId): int
+    /** Le nombre de copies de la règle dans les deux plans de période (le plan de saison n'est pas compté). */
+    private function copyCount(string $ruleId): int
     {
         return (int) $this->em->getConnection()->fetchOne(
-            'SELECT COUNT(*) FROM plan_constraint WHERE constraint_id = ? AND schedule_plan_id IN (?, ?)',
+            'SELECT COUNT(*) FROM "constraint" WHERE copied_from_id = ? AND schedule_plan_id IN (?, ?)',
             [$ruleId, $this->closure, $this->holiday],
         );
     }

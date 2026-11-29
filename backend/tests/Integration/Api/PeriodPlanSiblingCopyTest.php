@@ -62,7 +62,7 @@ use Symfony\Component\Uid\Uuid;
  *   copyInto(string $sourcePlanId, string $targetEntryId) : copie la version POINTÉE du plan SOURCE
  *   dans le plan de l'entrée cible, EN DUR (aucun solve), V1 COMPLETED portant un MARQUEUR de
  *   provenance (`Schedule::solverVersion`), slots identiques (verrous à ORIGINE vraie RESERVATION/MANUAL),
- *   pose le pointeur (`choose`) ET la source de verrous (`pointLockSource`), et copie les 9 familles
+ *   pose le pointeur (`choose`) ET la source de verrous (`pointLockSource`), et copie les familles
  *   ancrées-plan de {@see OverlayManager::purgePlanAnchoredSettings} ; la grille servie
  *   est celle du PLAN SOURCE (jamais celle de la saison). Source NON pointée → naissance VIDE annoncée
  *   (aucune version, le gestionnaire régénère).
@@ -81,13 +81,15 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
     use TenantGucTrait;
 
     /**
-     * Les 9 familles ancrées-plan (OverlayManager::purgePlanAnchoredSettings), dans leur ordre.
+     * Les familles ancrées-plan (OverlayManager::purgePlanAnchoredSettings), dans leur ordre. Bulle, PR 3b : `PlanConstraint`
+     * en sort, inerte jusqu'à la suppression de sa table — la coche d'une période vit sur la copie de la règle.
      *
      * @var list<class-string>
      */
     private const array ANCHORED_FAMILIES = [
         PlanTeam::class,
-        PlanConstraint::class,
+        Constraint::class,
+        TeamLink::class,
         VenueTrainingSlot::class,
         Reservation::class,
         PlanVenue::class,
@@ -99,13 +101,11 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
 
     private const string TEAM_ID = '88888888-8888-4888-8888-888888888888';
 
-    private const string CONSTRAINT_ID = '66666666-6666-4666-8666-666666666666';
-
     private KernelBrowser $client;
 
     private EntityManagerInterface $em;
 
-    /** La copie sœur reproduit la version pointée + les 9 familles + la grille DU PLAN source. */
+    /** La copie sœur reproduit la version pointée + les familles ancrées-plan + la grille DU PLAN source. */
     public function testPointedSourceIsCopiedWholesaleIntoTheSiblingPlan(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
@@ -149,7 +149,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         self::assertContains(LockOrigin::MANUAL->value, $this->distinctLockOrigins($club, $chosen), 'les verrous MANUAL de la source sont conservés');
         self::assertContains(LockOrigin::RESERVATION->value, $this->distinctLockOrigins($club, $chosen), 'les verrous RESERVATION de la source sont conservés');
 
-        // ── Les 9 familles ancrées-plan sont copiées sur le plan cible (grain par grain). ──
+        // ── Les familles ancrées-plan sont copiées sur le plan cible (grain par grain). ──
         foreach (self::ANCHORED_FAMILIES as $family) {
             self::assertSame(
                 $this->countAnchored($club, $family, $sourcePlanId),
@@ -369,7 +369,6 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $seasonId = $season->getId();
 
         $this->em->persist((new PlanTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setParticipating(false));
-        $this->em->persist((new PlanConstraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setConstraintId(self::CONSTRAINT_ID)->setApplies(false));
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
         self::getContainer()->get(PlanComposition::class)->ensureLines($seasonId);
         self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueId]->setParticipating(false);
@@ -447,7 +446,8 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $catalog = self::getContainer()->get(FamilyCatalog::class);
         $rowsByTable = [];
         foreach ($catalog->all() as $class) {
-            if (Level::PLAN !== $catalog->of($class)->level || Schedule::class === $class) {
+            // `PlanConstraint` : inerte depuis la bulle (PR 3b), jamais copiée ni écrite.
+            if (Level::PLAN !== $catalog->of($class)->level || Schedule::class === $class || PlanConstraint::class === $class) {
                 continue;
             }
             $table = $this->em->getClassMetadata($class)->getTableName();

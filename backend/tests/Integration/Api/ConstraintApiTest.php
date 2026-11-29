@@ -529,46 +529,23 @@ final class ConstraintApiTest extends WebTestCase
     }
 
     /**
-     * Dater une contrainte (lot 4, PR 4, ligne 31 du plan ; P2-59, revue sécurité #814) : refusé, même texte, tant
-     * qu'une période l'applique autrement que le défaut de sa nature — la coche d'une période deviendrait orpheline sur
-     * une datée, état que le modèle FAIT/GENÈSE proscrit. Ici le gestionnaire l'a décochée pour une fermeture ; la règle
-     * reste permanente et sa coche reste.
+     * Chantier « bulle », PR 3b (la garde de datation disparaît, plan §9) : dater une règle du planning de saison est
+     * permis même quand une période l'a décochée ; la copie de chaque période reste, coche comprise.
      */
-    public function testDatingIsRefusedWhileAPeriodSetsTheRuleAgainstItsDefault(): void
-    {
-        $ruleId = $this->postClubRule('Permanente décochée');
-        $closure = $this->periodPlanOf(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
-        $this->publishRuleSetting($closure, $ruleId, false);
-        self::assertFalse($this->ruleLineRow($closure, $ruleId), 'témoin : la fermeture décoche la règle, contre le défaut');
-
-        $this->dateRule($ruleId, 'Permanente décochée');
-
-        self::assertSame(422, $this->client->getResponse()->getStatusCode(), 'dater une règle qu\'une période applique autrement que le défaut est refusé');
-        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertSame('Cette contrainte a des décochages par plan : retirez-les avant de la dater.', \is_array($body) ? ($body['violations'][0]['message'] ?? null) : null, 'même texte qu\'avant le lot');
-        self::assertFalse($this->ruleLineRow($closure, $ruleId), 'la coche de la fermeture reste');
-        self::assertNull($this->em->getConnection()->fetchOne('SELECT calendar_entry_id FROM "constraint" WHERE id = ?', [$ruleId]), 'la règle reste permanente');
-    }
-
-    /**
-     * Dater une contrainte (lot 4, PR 4, ligne 31 du plan) : permis quand aucune période ne l'applique autrement que le
-     * défaut de sa nature — une coche publiée égale au défaut n'est pas un écart ; ses lignes disparaissent de chaque
-     * plan de période, une datée n'en porte aucune.
-     */
-    public function testDatingIsAcceptedWhenNoPeriodDeviatesAndItsLinesLeave(): void
+    public function testDatingASeasonRuleIsAcceptedAndThePeriodCopiesStay(): void
     {
         $ruleId = $this->postClubRule('Permanente à dater');
         $closure = $this->periodPlanOf(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
         $holiday = $this->periodPlanOf(CalendarEntryPeriodType::HOLIDAY, '2026-04-06', '2026-04-12');
-        $this->publishRuleSetting($holiday, $ruleId, true);
-        self::assertSame([true, true], [$this->ruleLineRow($closure, $ruleId), $this->ruleLineRow($holiday, $ruleId)], 'témoin : les deux périodes appliquent la règle de club, leur défaut');
+        $this->publishRuleSetting($closure, $ruleId, false);
+        self::assertSame([false, true], [$this->copyIsActive($closure, $ruleId), $this->copyIsActive($holiday, $ruleId)], 'témoin : la fermeture décoche sa copie, les vacances gardent la leur cochée');
 
         $this->dateRule($ruleId, 'Permanente à dater');
 
         self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
         $data = json_decode((string) $this->client->getResponse()->getContent(), true);
         self::assertSame('22222222-2222-4222-8222-222222222222', $data['calendarEntryId'] ?? null);
-        self::assertSame(0, $this->ruleLineCountOf($ruleId), 'datée, la règle n\'a plus aucune ligne de période');
+        self::assertSame([false, true], [$this->copyIsActive($closure, $ruleId), $this->copyIsActive($holiday, $ruleId)], 'datée en saison, la règle laisse chaque copie de période telle qu\'elle était');
     }
 
     /**
@@ -855,15 +832,25 @@ final class ConstraintApiTest extends WebTestCase
         return $this->planIdOf($entry);
     }
 
-    /** Le geste de l'étape Règles d'une période : cocher ou décocher la règle pour ce plan. */
+    /** Le geste de l'étape Règles d'une période : cocher ou décocher la copie de la règle que ce plan porte. */
     private function publishRuleSetting(string $planId, string $ruleId, bool $applies): void
     {
-        $this->client->request('POST', '/api/constraint_period_overrides', [], [], $this->bearer(), json_encode([
-            'schedulePlanId' => $planId,
-            'constraintId' => $ruleId,
+        $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($copyId, 'la période porte la copie de la règle');
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], $this->bearer(), json_encode([
             'isActive' => $applies,
         ], \JSON_THROW_ON_ERROR));
-        self::assertContains($this->client->getResponse()->getStatusCode(), [200, 201], 'la coche se publie : ' . $this->client->getResponse()->getContent());
+        self::assertResponseIsSuccessful('la coche se publie : ' . $this->client->getResponse()->getContent());
+    }
+
+    /** La coche de la copie de la règle dans ce plan, relue en base. */
+    private function copyIsActive(string $planId, string $ruleId): bool
+    {
+        // `::text` : un booléen faux lu par `fetchOne` ne se distingue pas d'une ligne absente.
+        $value = $this->em->getConnection()->fetchOne('SELECT is_active::text FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($value, 'la copie de la période existe toujours');
+
+        return 'true' === $value;
     }
 
     /** Le geste « dater » : rattacher la règle à une entrée de calendrier. */
