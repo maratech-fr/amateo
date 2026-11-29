@@ -64,6 +64,7 @@ use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -114,6 +115,23 @@ final class DeletionImpactParityTest extends KernelTestCase
     private const SILENT_STEPS = ['ScheduleDiagnostic.teamId', 'ScheduleDiagnostic.venueId', 'ScheduleDiagnostic.coachId', 'CoachWishStaffLineStep.?', 'CoachWishCampaignTeamStep.?', 'TeamFixtureCorrectionStep.?'];
 
     private EntityManagerInterface $em;
+
+    /**
+     * Les plannings annoncés, pour chaque objet de structure : clé du plan → [séances, autres lignes, terminé] ; et la
+     * version de février d'où se comptent ses séances (chargée, ou, sans pointeur ni version chargée, la plus récente
+     * des versions terminées).
+     *
+     * @return iterable<string, array{string, array<string, array{int, int, bool}>, string}>
+     */
+    public static function structureObjects(): iterable
+    {
+        // Février porte en plus une réservation de l'équipe au gymnase : une ligne de plus pour l'une et l'autre.
+        yield 'équipe' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
+        yield 'gymnase' => ['venue', ['season' => [2, 0, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
+        yield 'coach' => ['coach', ['season' => [2, 0, false], 'christmas' => [1, 0, true], 'february' => [1, 0, false]], 'loaded'];
+        // Février sans version pointée ni chargée : une version terminée ancienne (2 séances), une plus récente (1) — la récente compte.
+        yield 'équipe, février sans version chargée' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'latest'];
+    }
 
     public function testEveryDestructionIsAnnounced(): void
     {
@@ -406,6 +424,57 @@ final class DeletionImpactParityTest extends KernelTestCase
 
         self::assertSame(0, $this->venueLineCountOf($doomed->getId()), 'toutes ses lignes partent, celle laissée au défaut comprise');
         self::assertSame(4, $this->venueLineCountOf($other->getId()), 'les lignes d\'un autre gymnase restent');
+    }
+
+    /**
+     * Chantier « bulle », PR 2 (ligne 12 du plan, ADR-0008 décision 4) — l'alerte de suppression (`DeletionImpact::$plans`)
+     * liste chaque planning où la cascade retire ou vide une ligne de l'objet, terminés compris, et pas celui où il n'a
+     * qu'une participation décochée ; dans l'ordre (planning de saison, puis par date de début), avec ses séances (version
+     * en vigueur, à défaut chargée, à défaut la plus récente des terminées) et ses autres lignes. La suppression marque
+     * « à revoir » exactement les plannings annoncés qui ne sont pas terminés.
+     *
+     * Décor : jour du club le 18/02/2026 ; l'équipe, le gymnase et le coach principal de l'équipe sur les mêmes séances :
+     * deux dans la version en vigueur du planning de saison, une dans celle de Noël (terminé), une dans la version chargée,
+     * non validée, de février (en cours) ; Pâques (à venir) ne porte que la participation décochée de l'équipe et du gymnase.
+     *
+     * @param array<string, array{int, int, bool}> $expected
+     */
+    #[DataProvider('structureObjects')]
+    public function testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked(string $object, array $expected, string $february): void
+    {
+        $decor = $this->seedThreePeriodsOnTheClubDay('2026-02-18', $february);
+        $counter = self::getContainer()->get(DeletionImpactCounter::class);
+        $impact = match ($object) {
+            'team' => $counter->forTeam($decor['team']),
+            'venue' => $counter->forVenue($decor['venue']),
+            default => $counter->forCoach($decor['coach']),
+        };
+
+        $keyOf = array_flip($decor['plans']);
+        $announced = [];
+        foreach ($impact->plans as $plan) {
+            self::assertArrayHasKey($plan['planId'], $keyOf, 'un plan annoncé appartient au club et à la saison');
+            $announced[$keyOf[$plan['planId']]] = [$plan['sessions'], $plan['settings'], $plan['finished']];
+            self::assertNotSame('', $plan['name'], 'chaque planning annoncé porte son nom');
+        }
+        self::assertSame($expected, $announced, 'les plannings touchés, dans l\'ordre, avec leurs séances, leurs autres lignes et « terminé » ; Pâques, où l\'objet n\'est que décoché, n\'y est pas');
+
+        match ($object) {
+            'team' => self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfTeam($decor['team']),
+            'venue' => self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfVenue($decor['venue']),
+            default => self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfCoach($decor['coach']),
+        };
+        $this->em->flush();
+        $this->em->clear();
+
+        $marked = [];
+        foreach ($decor['plans'] as $key => $planId) {
+            if ((bool) $this->em->getConnection()->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$planId])) {
+                $marked[] = $key;
+            }
+        }
+        $unfinished = array_keys(array_filter($expected, static fn (array $line): bool => !$line[2]));
+        self::assertSame($unfinished, $marked, 'la suppression marque « à revoir » les plannings annoncés non terminés, et eux seuls');
     }
 
     public function testDeletingATeamKillsEveryBlockItBelongsToEntirely(): void
@@ -1094,6 +1163,87 @@ final class DeletionImpactParityTest extends KernelTestCase
         $this->provisionSeasonPlan($season);
 
         return [$club, $season];
+    }
+
+    /**
+     * Un club de démonstration au jour `$today` (lu par `ClubDay`), sa saison 2025-2026, une équipe, un gymnase, le coach
+     * principal de l'équipe ; trois périodes nées du geste (Noël terminé, février en cours, Pâques à venir, l'équipe et le
+     * gymnase décochés dans Pâques) ; des séances qui portent les trois objets : deux dans la version en vigueur du
+     * planning de saison, une dans la version en vigueur de Noël, une dans la version chargée de février ; une réservation
+     * de l'équipe au gymnase dans février. `$february` = `latest` : février n'a ni version pointée ni version chargée, mais
+     * deux versions terminées, une ancienne de deux séances et la plus récente d'une séance.
+     *
+     * @return array{team: Team, venue: Venue, coach: Coach, plans: array{season: string, christmas: string, february: string, easter: string}}
+     */
+    private function seedThreePeriodsOnTheClubDay(string $today, string $february = 'loaded'): array
+    {
+        [$club, $season] = $this->seed();
+        $club->setIsDemo(true)->setSimulatedToday(new DateTimeImmutable($today));
+        $venue = $this->venue($club, $season, 'Nord');
+        $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName('U13 F1')
+            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1);
+        $this->em->persist($team);
+        $coach = $this->newCoach($club->getId(), $season->getId(), 'Eden', 'Coach');
+        $this->em->persist($coach);
+        $this->em->flush();
+        $this->em->persist((new TeamCoach)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamId($team->getId())->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
+        $this->em->flush();
+        $this->setSocleTeam($season->getId(), $team->getId(), 2);
+        $seasonPlan = SeasonPlanOf::id(self::getContainer(), $season->getId());
+
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $plans = ['season' => $seasonPlan];
+        foreach (['christmas' => ['Vacances de Noël', '2025-12-20', '2026-01-04'], 'february' => ['Vacances de février', '2026-02-14', '2026-03-01'], 'easter' => ['Vacances de Pâques', '2026-04-11', '2026-04-26']] as $key => [$title, $start, $end]) {
+            $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())->setKind(CalendarEntryKind::PERIOD)
+                ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle($title)->setStartDate(new DateTimeImmutable($start))->setEndDate(new DateTimeImmutable($end));
+            $this->em->persist($entry);
+            $this->em->flush();
+            $plans[$key] = (string) $provisioner->provisionPeriodPlan($entry->getId());
+        }
+        $this->teamLine($plans['easter'], $team->getId())->setParticipating(false);
+        $this->venueLine($plans['easter'], $venue->getId())->setParticipating(false);
+        $this->em->persist((new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($plans['february'])
+            ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        $this->em->flush();
+
+        $versions = ['season' => [2, 'chosen', null], 'christmas' => [1, 'chosen', null], 'february' => [1, 'loaded', null]];
+        if ('latest' === $february) {
+            $versions = ['season' => [2, 'chosen', null], 'christmas' => [1, 'chosen', null], 'february-old' => [2, 'none', '-2 days'], 'february' => [1, 'none', null]];
+        }
+        foreach ($versions as $key => [$sessions, $state, $bornAgo]) {
+            $version = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())->setName('V ' . $key)
+                ->setSchedulePlanId($plans[explode('-', $key)[0]])->setStatus(ScheduleStatus::COMPLETED);
+            if (null !== $bornAgo) {
+                $version->setCreatedAt(new DateTimeImmutable($bornAgo));
+            }
+            $this->em->persist($version);
+            $provisioner->linkSchedule($version);
+            $this->em->flush();
+            for ($day = 1; $day <= $sessions; ++$day) {
+                $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($season->getId())->setScheduleId($version->getId())
+                    ->setTeamId($team->getId())->setVenueId($venue->getId())->setCoachId($coach->getId())
+                    ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+            }
+            $this->em->flush();
+            if ('chosen' === $state) {
+                $this->choosePlanVersion($version);
+            } elseif ('loaded' === $state) {
+                $provisioner->pointLockSource($plans[$key], $version->getId());
+            }
+        }
+        $this->em->flush();
+        if ('latest' === $february) {
+            self::assertSame(
+                ['chosen_schedule_id' => null, 'lock_source_schedule_id' => null],
+                $this->em->getConnection()->fetchAssociative('SELECT chosen_schedule_id, lock_source_schedule_id FROM schedule_plan WHERE id = ?', [$plans['february']]),
+                'témoin : février n\'a ni version pointée ni version chargée',
+            );
+        }
+        self::assertFalse($this->teamLine($plans['easter'], $team->getId())->isParticipating(), 'témoin : l\'équipe est décochée dans Pâques');
+        self::assertTrue($this->teamLine($plans['february'], $team->getId())->isParticipating(), 'témoin : l\'équipe est cochée dans février');
+        self::assertTrue($this->venueLine($plans['christmas'], $venue->getId())->isParticipating(), 'témoin : le gymnase est coché dans Noël');
+
+        return ['team' => $team, 'venue' => $venue, 'coach' => $coach, 'plans' => $plans];
     }
 
     private function venue(Club $club, Season $season, string $name): Venue

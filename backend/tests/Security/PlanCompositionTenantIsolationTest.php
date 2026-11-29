@@ -13,6 +13,7 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Service\SchedulePlanProvisioner;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ComposesPlanVenuesTrait;
@@ -22,6 +23,7 @@ use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -52,6 +54,13 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * {@see Lot4MigrationChainTest::testTheConversionGivesEveryVenueALineInEveryPeriodPlan},
  * {@see Lot4MigrationChainTest::testTheConversionGivesEveryPermanentRuleALineInEveryPeriodPlan} ; la RLS de toute table à `club_id`,
  * {@see RlsIsolationTest::testEveryClubIdTableIsUnderForcedRls}.
+ *
+ * Chantier « bulle », PR 2 (ligne 13 du plan) : la marque « La structure du club a changé : ce planning est à revoir »
+ * (`schedule_plan.structure_changed_at`) ne franchit pas non plus la frontière — une suppression dans un club ne marque
+ * aucun plan d'un autre, et l'écrivain de la marque, qui reçoit des identifiants de plans, n'écrit que ceux du club
+ * courant. Jumeaux cités : « J'ai vu » d'un autre club refusé,
+ * `Integration/Api/SchedulePlanAlertSeenTest::testAnotherClubManagerCannotMarkTheStructureSeen` ; qui est marqué dans le
+ * club, `Integration/Service/DeletionImpactParityTest::testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked`.
  *
  * Bloquant : step `Blocking suite` de `ci.yml` et `docs/testing/blocking-tests.md`.
  */
@@ -166,6 +175,36 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
         $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
         self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'aucune coche du club B ne sort vers le club A');
+    }
+
+    /**
+     * Isolation (bulle, ligne 13) : le gestionnaire du club A supprime son équipe ; son planning de saison, qui portait sa
+     * ligne, est « à revoir » (témoin), aucun plan du club B ne l'est.
+     */
+    public function testADeletionInOneClubNeverMarksAPlanOfAnother(): void
+    {
+        $this->client->request('DELETE', '/api/teams/' . $this->a['team'], [], [], $this->headers($this->a));
+        self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
+
+        self::assertSame(1, $this->markedPlansOf($this->a, [$this->seasonPlanOf($this->a)]), 'témoin : le planning de saison du club A est « à revoir »');
+        self::assertSame(0, $this->markedPlansOf($this->b), 'aucun plan du club B n\'est marqué');
+    }
+
+    /**
+     * Abus (bulle, ligne 13) : l'écrivain de la marque reçoit, sous le contexte du club A, les plans du club B avec le sien ;
+     * il ne marque que celui du club A (contrat : « borné au club »).
+     */
+    public function testTheMarkWriterNeverReachesThePlanOfAnotherClub(): void
+    {
+        $bPlans = [$this->seasonPlanOf($this->b), $this->b['holiday']];
+        $aSeasonPlan = $this->seasonPlanOf($this->a);
+
+        $this->scopeGucToClub($this->a['club']->getId());
+        self::getContainer()->get(SchedulePlanProvisioner::class)->markStructureChanged([...$bPlans, $aSeasonPlan], new DateTimeImmutable);
+        $this->clearGuc();
+
+        self::assertSame(1, $this->markedPlansOf($this->a, [$aSeasonPlan]), 'témoin : le plan du club A est marqué');
+        self::assertSame(0, $this->markedPlansOf($this->b), 'aucun plan du club B n\'est marqué');
     }
 
     /** En base, sous la RLS : une ligne d'un autre club est invisible et intouchable ; la clé composée refuse un plan étranger. */
@@ -314,6 +353,38 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertNotSame([], $rows, 'témoin : le club a ses lignes');
 
         return $rows;
+    }
+
+    /**
+     * Le planning de saison d'un club, lu sous son propre contexte.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function seasonPlanOf(array $of): string
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        $planId = SeasonPlanOf::id(self::getContainer(), $of['season']->getId());
+        $this->clearGuc();
+
+        return $planId;
+    }
+
+    /**
+     * Les plans « à revoir » d'un club (tous, ou parmi `$planIds`), lus en base sous son propre contexte.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     * @param list<string>|null                                                                           $planIds
+     */
+    private function markedPlansOf(array $of, ?array $planIds = null): int
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        $connection = self::getContainer()->get(Connection::class);
+        $count = null === $planIds
+            ? (int) $connection->fetchOne('SELECT COUNT(*) FROM schedule_plan WHERE club_id = ? AND structure_changed_at IS NOT NULL', [$of['club']->getId()])
+            : (int) $connection->fetchOne('SELECT COUNT(*) FROM schedule_plan WHERE id IN (?) AND structure_changed_at IS NOT NULL', [$planIds], [ArrayParameterType::STRING]);
+        $this->clearGuc();
+
+        return $count;
     }
 
     /**

@@ -54,6 +54,8 @@ final class PlanComposition
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly InForce $inForce,
+        // Absent d'un lecteur construit à la main (`TeamCaseOccupancyGuard`), qui ne pose aucune ligne.
+        private readonly ?StructureMark $structureMark = null,
     ) {}
 
     /**
@@ -70,7 +72,8 @@ final class PlanComposition
      * cochées ({@see SchedulePlanType::defaultTeamSelection}), tout gymnase participe, une règle suit le défaut de la
      * nature pour sa portée ({@see SchedulePlanType::keepsSocleConstraintByDefault}). Toute autre ligne posée dans un
      * plan de période (équipe, gymnase ou règle créés après sa naissance, ligne manquante posée à une validation) naît
-     * décochée : un plan de période garde ce qu'il avait à sa naissance (ADR-0008).
+     * décochée : un plan de période garde ce qu'il avait à sa naissance (ADR-0008). Un plan de période non terminé où une
+     * équipe ou un gymnase naît ainsi décoché est marqué « à revoir » ({@see StructureMark}).
      *
      * @param array<string, array{sessionsPerWeek?: int, maxSessionsPerDay?: int}> $socleValues par équipe : ce que le créateur a saisi
      */
@@ -87,7 +90,9 @@ final class PlanComposition
         if ([] === $plans) {
             return;
         }
-        $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId);
+        /** @var array<string, true> $unchecked plans de période où une équipe ou un gymnase créé depuis arrive décoché */
+        $unchecked = [];
+        $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId, $unchecked);
         $wrote = $this->ensureRuleLines($seasonId, $plans, $bornPlanId) || $wrote;
         // Les équipes de la saison, lues par la porte de l'en vigueur (triées par id).
         $teams = array_map(
@@ -98,6 +103,7 @@ final class PlanComposition
             if ($wrote) {
                 $this->entityManager->flush();
             }
+            $this->markUnchecked($unchecked);
 
             return;
         }
@@ -145,6 +151,9 @@ final class PlanComposition
                 }
                 $socleLine = $lines[$socle][$teamId];
                 $this->persistLine((string) $team['club_id'], $seasonId, $planId, $teamId, null === $kept || isset($kept[$teamId]), $socleLine['sessions'], $socleLine['max']);
+                if (!$born) {
+                    $unchecked[$planId] = true;
+                }
                 $wrote = true;
             }
         }
@@ -152,6 +161,7 @@ final class PlanComposition
         if ($wrote) {
             $this->entityManager->flush();
         }
+        $this->markUnchecked($unchecked);
     }
 
     /**
@@ -210,7 +220,9 @@ final class PlanComposition
 
     /**
      * Les lignes de règle d'un plan de période, par contrainte ; lève si une contrainte permanente de la saison du plan
-     * n'a pas la sienne. Vide pour le plan de saison, qui n'en porte pas.
+     * n'a pas la sienne. Vide pour le plan de saison, qui n'en porte pas. Une règle que l'en vigueur porte encore mais
+     * qui n'existe plus ({@see InForce::deadRuleIds} : emportée par la suppression d'une équipe, d'un gymnase ou d'un
+     * coach, ses lignes avec elle) n'exige pas de ligne : elle est écartée, jamais une levée.
      *
      * @return array<string, PlanConstraint>
      */
@@ -228,8 +240,9 @@ final class PlanComposition
         foreach ($this->entityManager->getRepository(PlanConstraint::class)->findBy(['schedulePlanId' => $planId]) as $line) {
             $lines[$line->getConstraintId()] = $line;
         }
+        $dead = null;
         foreach (array_keys($this->permanentConstraintsOfSeason((string) $plan['season_id'])) as $constraintId) {
-            if (!isset($lines[$constraintId])) {
+            if (!isset($lines[$constraintId]) && !isset(($dead ??= $this->inForce->deadRuleIds((string) $plan['season_id']))[$constraintId])) {
                 throw new LogicException(\sprintf('La contrainte %s n\'a pas de ligne dans le plan %s.', $constraintId, $planId));
             }
         }
@@ -389,14 +402,28 @@ final class PlanComposition
     }
 
     /**
+     * Un plan de période où une équipe ou un gymnase créé depuis sa naissance arrive décoché est « à revoir » (ADR-0008) ;
+     * terminé, il ne l'est pas ({@see StructureMark}). Une ligne de règle posée décochée ne marque rien.
+     *
+     * @param array<string, true> $unchecked
+     */
+    private function markUnchecked(array $unchecked): void
+    {
+        if ([] !== $unchecked) {
+            $this->structureMark?->markNow(array_map(strval(...), array_keys($unchecked)));
+        }
+    }
+
+    /**
      * Pose, dans chaque plan de période de la saison, la ligne de chaque gymnase qui n'en a pas : participante dans le
      * plan qui naît, décochée ailleurs. Ne flush pas.
      *
      * @param list<array{id: string, type: string, club_id: string}> $plans
+     * @param array<string, true>                                    $unchecked reçoit les plans où une ligne naît décochée
      *
      * @return bool vrai si une ligne a été posée
      */
-    private function ensureVenueLines(string $seasonId, array $plans, ?string $bornPlanId): bool
+    private function ensureVenueLines(string $seasonId, array $plans, ?string $bornPlanId, array &$unchecked): bool
     {
         $connection = $this->entityManager->getConnection();
         // Les gymnases de la saison, lus par la porte de l'en vigueur (triés par id).
@@ -424,6 +451,9 @@ final class PlanComposition
                     ->setSchedulePlanId((string) $plan['id'])
                     ->setVenueId((string) $venueId)
                     ->setParticipating($plan['id'] === $bornPlanId));
+                if ($plan['id'] !== $bornPlanId) {
+                    $unchecked[(string) $plan['id']] = true;
+                }
                 $wrote = true;
             }
         }

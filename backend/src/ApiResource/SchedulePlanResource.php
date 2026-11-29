@@ -133,6 +133,13 @@ class SchedulePlanResource
     #[Groups(['read'])]
     public bool $radarDismissed = false;
 
+    /**
+     * La structure du club (équipe, gymnase, coach) a changé pour ce planning : il est à revoir, jusqu'à « J'ai vu » ou
+     * une version réussie née après. Toujours faux pour un planning de période terminé.
+     */
+    #[Groups(['read'])]
+    public bool $structureChanged = false;
+
     public static function fromEntity(SchedulePlan $entity): self
     {
         $dto = new self;

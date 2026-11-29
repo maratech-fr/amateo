@@ -63,6 +63,7 @@ import { MutualizeAtCaseDialog } from "./MutualizeAtCaseDialog";
 import { GenerationInProgressError, MutualizationRefusedError } from "./api";
 
 import { stalenessMessage } from "./lib/staleness";
+import { StructureChangedBanner } from "./StructureChangedBanner";
 import { ClosureStalePlanBanners } from "./StalePlanBanner";
 import type { ToReplaceEntry } from "./lib/toReplaceReason";
 import { isSeasonPlanType, laterCompletedVersionId, loadedVersionOf, overlayVersionLabels, seasonRepresentative, versionLabelOf, visibleSeasonPlans } from "./lib/versions";
@@ -362,6 +363,10 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
     const full = (allSchedulePlans ?? []).find((p) => p.id === displayedPlan.id);
     return undefined !== full && "CLOSURE" === full.type ? full : null;
   }, [displayedPlan, allSchedulePlans]);
+  // Bulle, PR 2 — le plan de la version affichée, marqué « à revoir » par le serveur (`structureChanged`) : son bandeau,
+  // et le bandeau « périmé » ne redit plus « vos données ont changé ».
+  const structurePlanId = selectedSchedule?.schedulePlanId ?? displayedPlan?.id ?? null;
+  const structureMarked = null !== structurePlanId && true === (allSchedulePlans ?? []).find((p) => p.id === structurePlanId)?.structureChanged;
   const [datesPlan, setDatesPlan] = useState<SchedulePlan | null>(null);
   const isGenerating = null !== selectedSchedule && IN_FLIGHT.includes(selectedSchedule.status);
   // Lot C (défaut terrain fondateur 2026-08-21) — l'écran de génération s'affiche dès qu'une
@@ -951,9 +956,13 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
             structureChanged,
             readOnly: isReadOnly,
             notLoaded,
+            structureMarked,
           });
         return null === stale ? null : <NoticeBanner tone="warning" className="mb-4" message={stale} />;
       })()}
+
+      {/* Bulle, PR 2 — « La structure du club a changé : ce planning est à revoir. », planning validé compris. */}
+      {!showGenerationWaiting && structureMarked && null !== structurePlanId ? <StructureChangedBanner planId={structurePlanId} canManage={canManage} /> : null}
 
       {/* Lot 5 — des modifications attendent la validation du planning de saison (réglages froids changés depuis
           la version en vigueur, ou une version de travail chargée) : annoncé sur l'écran de la version en vigueur. */}

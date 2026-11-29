@@ -19,13 +19,25 @@ export interface DeletionImpactLine {
   many: string;
 }
 
+/** Un planning qu'une suppression touche (chantier « bulle », PR 2) — compté par le serveur. */
+export interface DeletionImpactPlan {
+  planId: string;
+  name: string;
+  finished: boolean;
+  sessions: number;
+  settings: number;
+}
+
 export interface DeletionImpact {
   /** Le serveur REFUSERA le geste (équipe engagée) : ne pas l'offrir. */
   blocked: boolean;
   reason: string | null;
   lines: DeletionImpactLine[];
-  /** Séances touchées vivant dans une version EN VIGUEUR. */
-  slotsInForce: number;
+  /**
+   * Chaque planning touché, période terminée comprise, dans l'ordre servi (planning de saison, puis par date de début) :
+   * séances de l'objet dans sa version en vigueur (à défaut chargée), autres lignes, « terminé ». Vide pour un créneau.
+   */
+  plans: DeletionImpactPlan[];
   /**
    * P4-270 : matchs déjà PLACÉS dans ce gymnase (PLACED/SUBMITTED/VALIDATED) qui redeviendront
    * « à placer » à sa disparition. `declaredFixtures` en est le sous-ensemble.

@@ -8,6 +8,7 @@ use App\Deletion\CascadePlan;
 use App\Deletion\CascadeStep;
 use App\Deletion\DeletionTarget;
 use App\Deletion\SlotDeletionTarget;
+use App\Deletion\TouchedPlans;
 use App\Entity\Coach;
 use App\Entity\Constraint;
 use App\Entity\Reservation;
@@ -17,6 +18,7 @@ use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
+use App\Plans\StructureMark;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -42,21 +44,27 @@ final class EntityCascadeDeleter
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
+        private readonly TouchedPlans $touchedPlans,
+        private readonly StructureMark $structureMark,
     ) {}
 
+    /**
+     * Les trois suppressions de structure : les plannings touchés (ceux que la fenêtre annonce, {@see TouchedPlans}) sont
+     * relevés avant la cascade, puis marqués « à revoir » ; un planning de période terminé ne l'est pas (ADR-0008).
+     */
     public function purgeChildrenOfTeam(Team $team): void
     {
-        $this->run(CascadePlan::forTeam(), new DeletionTarget($team->getId(), $team->getClubId(), $team->getSeasonId()));
+        $this->runAndMark(CascadePlan::forTeam(), new DeletionTarget($team->getId(), $team->getClubId(), $team->getSeasonId()), 'team');
     }
 
     public function purgeChildrenOfVenue(Venue $venue): void
     {
-        $this->run(CascadePlan::forVenue(), new DeletionTarget($venue->getId(), $venue->getClubId(), $venue->getSeasonId()));
+        $this->runAndMark(CascadePlan::forVenue(), new DeletionTarget($venue->getId(), $venue->getClubId(), $venue->getSeasonId()), 'venue');
     }
 
     public function purgeChildrenOfCoach(Coach $coach): void
     {
-        $this->run(CascadePlan::forCoach(), new DeletionTarget($coach->getId(), $coach->getClubId(), $coach->getSeasonId()));
+        $this->runAndMark(CascadePlan::forCoach(), new DeletionTarget($coach->getId(), $coach->getClubId(), $coach->getSeasonId()), 'coach');
     }
 
     /**
@@ -147,6 +155,18 @@ final class EntityCascadeDeleter
             $this->moveBySlotKey(Reservation::class, $before, $after, $clubId, $seasonId, hardOnly: false);
             $this->moveBySlotKey(ScheduleSlotTemplate::class, $before, $after, $clubId, $seasonId, hardOnly: true);
         });
+    }
+
+    /**
+     * @param list<CascadeStep>      $steps
+     * @param 'team'|'venue'|'coach' $kind
+     */
+    private function runAndMark(array $steps, DeletionTarget $target, string $kind): void
+    {
+        $this->disableTenantFilters($this->entityManager);
+        $touched = array_map(static fn (array $plan): string => $plan['planId'], $this->touchedPlans->of($steps, $target, $kind));
+        $this->run($steps, $target);
+        $this->structureMark->markNow($touched);
     }
 
     /**

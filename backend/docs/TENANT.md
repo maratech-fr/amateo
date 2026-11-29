@@ -143,6 +143,11 @@ services:
   `schedule_plan (id, club_id)`, no key to `constraint` (lines written only by `PlanComposition::ensureLines`). The
   exception route `/api/constraint_period_overrides` refuses another club's rule or plan without writing anything.
   Guarded by `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_constraint`.
+- **The « structure changed » mark lives on `schedule_plan.structure_changed_at`.** Written and cleared only by
+  `App\Plans\StructureMark`, in raw SQL outside the unit of work; every write is bounded to the club of the context
+  (`p.club_id::text = current_setting('app.club_id', true)`, the GUC RLS reads), so a plan id of another club is never
+  written and nothing throws; RLS stays the guard (the club clause is a belt). Guarded by
+  `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `schedule_plan.structure_changed_at`.
 - **The cold copy of a version lives on `schedule_state`.** A plain tenant table (`Entity/ScheduleState.php`, filter +
   RLS), one row per finished version, simple foreign key to `schedule (id)` `ON DELETE CASCADE`; written only by
   `PlanStates::store` (generation result, period transcription, sibling copy, seeds). No route, no free-text name.

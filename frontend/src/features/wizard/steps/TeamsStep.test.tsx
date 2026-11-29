@@ -56,7 +56,7 @@ const deletionImpact = {
     blocked: false,
     reason: null as string | null,
     lines: [{ key: "team_reservation", count: 1, one: "créneau réservé", many: "créneaux réservés" }],
-    slotsInForce: 0,
+    plans: [],
     placedFixtures: 0,
     declaredFixtures: 0,
   },
