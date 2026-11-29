@@ -9,7 +9,7 @@ use Doctrine\ORM\QueryBuilder;
 
 /**
  * Étape de **dépointage** : la ligne SURVIT, elle perd seulement sa référence à l'entité
- * supprimée (`Fixture.venueId`, `Team.forcedVenueId`, `ScheduleSlotTemplate.coachId`…).
+ * supprimée (`ScheduleSlotTemplate.coachId`, `CoachWish.coachId`…).
  *
  * ⚠ Son libellé ne doit jamais dire « sera supprimé » : ce n'est pas ce qui se passe, et la
  * nuance décide du geste. Un match qui perd sa salle reste un match — il redevient « à

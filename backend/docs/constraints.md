@@ -60,7 +60,9 @@ Définit les jours autorisés, à éviter ou imposés pour l'entraînement (`all
 
 Oriente ou bloque l'utilisation d'une salle spécifique (`forcedVenueId`/`forbiddenVenueId`/`preferredVenueId`/`minAtVenueId`
 — au moins une des quatre). `minAtVenueId` (au moins N séances dans cette salle, N = `minAtVenueCount`,
-défaut 1) exige une règle `HARD` et un scope `TEAM`.
+défaut 1) exige une règle `HARD` et un scope `TEAM`. `forcedVenueId` (« impose ce gymnase ») est le seul porteur du
+gymnase imposé d'une équipe : l'équipe n'a pas de champ pour cela, et `teams[].forcedVenueId` de la demande au moteur part
+toujours nul (la clé reste dans le contrat).
 
 > Exemple : `{forbiddenVenueId: "uuid-jean-vilar"}` empêche toute équipe concernée d'aller au gymnase Jean Vilar.
 

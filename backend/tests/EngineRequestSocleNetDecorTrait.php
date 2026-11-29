@@ -84,15 +84,12 @@ trait EngineRequestSocleNetDecorTrait
         $em->persist((new ImplicitRuleSetting)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
             ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(20, 20)));
         $u13 = $em->find(Team::class, self::ER_TEAM_U13);
-        $u15 = $em->find(Team::class, self::ER_TEAM_U15);
         $sm1 = $em->find(Team::class, self::ER_TEAM_SM1);
         $coachB = $em->find(Coach::class, self::ER_COACH_B);
         Assert::assertInstanceOf(Team::class, $u13);
-        Assert::assertInstanceOf(Team::class, $u15);
         Assert::assertInstanceOf(Team::class, $sm1);
         Assert::assertInstanceOf(Coach::class, $coachB);
         $u13->setLevel(TeamLevel::DEPARTEMENTAL)->setGender(Gender::F);
-        $u15->setForcedVenueId(self::ER_VENUE_SUD);
         $sm1->setCtcPartner('Club voisin');
         $coachB->setMaxDaysOverride(2);
         $em->flush();
@@ -206,7 +203,6 @@ trait EngineRequestSocleNetDecorTrait
             'SELECT COUNT(*) FROM implicit_rule_setting WHERE season_id = :s AND rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
             'SELECT COUNT(*) FROM team_link WHERE season_id = :s' => 1,
             'SELECT COUNT(*) FROM coach_player_membership WHERE season_id = :s' => 1,
-            'SELECT COUNT(*) FROM team WHERE season_id = :s AND forced_venue_id IS NOT NULL' => 1,
             'SELECT COUNT(*) FROM team WHERE season_id = :s AND ctc_partner IS NOT NULL' => 1,
             'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL' => 4,
             'SELECT COUNT(*) FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\' AND chosen_schedule_id IS NOT NULL' => 1,
@@ -263,6 +259,11 @@ trait EngineRequestSocleNetDecorTrait
         while ([] !== $pending) {
             $progress = false;
             foreach ($pending as $table => $rows) {
+                // Lot 9, PR 6 : l'équipe ne nomme plus de gymnase imposé ; elle garde son rang de numérotation après les
+                // gymnases, sinon tous les identifiants fixés après elle se décalent.
+                if ('team' === $table && isset($pending['venue'])) {
+                    continue;
+                }
                 $keys = [];
                 foreach ($rows as $id => $content) {
                     preg_match_all('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/', $content, $found);

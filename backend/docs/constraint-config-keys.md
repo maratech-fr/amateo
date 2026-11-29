@@ -55,7 +55,7 @@ posée au mauvais cran tombe donc entre les deux : **elle s'affiche comme active
 | `maxEndTime` | hors HARD | le chemin souple ne lit que `minStartTime`/`maxStartTime` |
 | `forcedDays` | hors HARD | les règles DAY dures ne sont collectées que pour HARD ; le souple ne lit que `preferredDays` |
 | `allowedDays` | hors HARD | rangée en fenêtre de temps côté dur (sautée par le filtre de cran), jamais lue côté souple |
-| `forcedVenueId` | hors HARD | la carte des gymnases imposés n'est nourrie qu'en HARD |
+| `forcedVenueId` | hors HARD | la carte des gymnases imposés n'est nourrie qu'en HARD ; la règle est son seul porteur (l'équipe n'a plus de champ de gymnase imposé) |
 | `preferredDays` | **en HARD** | symétrique : le chemin dur ne lit pas cette clé, et le souple exige PREFERRED. Une préférence ne peut pas être obligatoire par nature (décision fondateur) |
 | `preferredVenueId` | **en HARD** | refusé plus tôt, **à l'écriture** (422) — seule cellule gardée par le write-path |
 

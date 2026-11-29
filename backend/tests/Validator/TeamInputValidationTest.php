@@ -10,9 +10,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /**
- * BCK-05: TeamInput validation was sparse — negative/zero sessionsPerWeek, an
- * out-of-range matchDay (e.g. 99), and a missing (required) sportCategoryId all
- * passed straight through to the solver / a DB 500. These guard the constraints.
+ * BCK-05: TeamInput validation was sparse — negative/zero sessionsPerWeek and a missing
+ * (required) sportCategoryId passed straight through to the solver / a DB 500. These guard
+ * the constraints. Le jour de match ne se valide plus : l'API l'ignore (lot 9, PR 6,
+ * `Api/TeamMatchDayAndForcedVenueTest`).
  */
 #[Group('phase1')]
 final class TeamInputValidationTest extends KernelTestCase
@@ -23,7 +24,6 @@ final class TeamInputValidationTest extends KernelTestCase
         $input->name = 'U13M1';
         $input->sportCategoryId = 'cat-1';
         $input->sessionsPerWeek = 2;
-        $input->matchDay = 6;
 
         self::assertSame([], $this->violations($input, 'create'));
     }
@@ -37,41 +37,6 @@ final class TeamInputValidationTest extends KernelTestCase
 
         $input->sessionsPerWeek = -1;
         self::assertContains('sessionsPerWeek', $this->violations($input));
-    }
-
-    public function testMatchDayOutOfRangeIsRejected(): void
-    {
-        $input = new TeamInput;
-        $input->name = 'x';
-        $input->matchDay = 99;
-        self::assertContains('matchDay', $this->violations($input));
-
-        $input->matchDay = -1;
-        self::assertContains('matchDay', $this->violations($input));
-    }
-
-    /**
-     * Le jour de match se compte de 1 (lundi) à 7 (dimanche), comme partout ailleurs et comme le moteur
-     * le lit : 1 et 7 passent ; 0 (l'ancien lundi) et 8 sont refusés avec un texte que l'API rend tel quel.
-     */
-    public function testMatchDayRunsFromOneMondayToSevenSunday(): void
-    {
-        $input = new TeamInput;
-        $input->name = 'x';
-
-        foreach ([1, 7] as $day) {
-            $input->matchDay = $day;
-            self::assertNotContains('matchDay', $this->violations($input), \sprintf('%d est un jour de la semaine', $day));
-        }
-
-        foreach ([0, 8] as $day) {
-            $input->matchDay = $day;
-            self::assertSame(
-                ['Le jour de match doit être compris entre 1 (lundi) et 7 (dimanche).'],
-                $this->messagesOf($input, 'matchDay'),
-                \sprintf('%d est refusé, avec le texte de l\'API', $day),
-            );
-        }
     }
 
     public function testMissingSportCategoryRejectedOnCreateOnly(): void
@@ -100,18 +65,5 @@ final class TeamInputValidationTest extends KernelTestCase
         }
 
         return $paths;
-    }
-
-    /** @return list<string> messages of the violations on one property */
-    private function messagesOf(TeamInput $input, string $property): array
-    {
-        $messages = [];
-        foreach ($this->validator()->validate($input) as $violation) {
-            if ($property === $violation->getPropertyPath()) {
-                $messages[] = (string) $violation->getMessage();
-            }
-        }
-
-        return $messages;
     }
 }
