@@ -205,6 +205,49 @@ final class PlanStatesTest extends KernelTestCase
         self::assertSame(['ImplicitRuleSetting' => 1, PlanChanges::TRAVEL_RULE => 1], $families, 'une règle de bien-être changée s\'annonce sur la sienne, le trajet reste sur sa ligne');
     }
 
+    /**
+     * Chantier « bulle », PR 3a (ligne 20 du plan) : une règle datée est rangée au planning de saison, sans y être du
+     * froid. La copie d'une version du planning de saison ne la porte pas, et sa naissance n'annonce aucune modification :
+     * la copie d'avant le rangement reste l'état du plan.
+     */
+    public function testADatedRuleOfTheSeasonPlanNeverEntersItsCopy(): void
+    {
+        $states = self::getContainer()->get(PlanStates::class);
+        $version = $this->completedVersionIn($this->soclePlanId);
+        $states->store($version, $states->capture($this->soclePlanId));
+
+        $dated = $this->datedRuleInTheSeasonPlan();
+        $this->em->clear();
+
+        $captured = $states->capture($this->soclePlanId)->toArray();
+        self::assertArrayHasKey('Constraint', $captured, 'témoin : la copie du planning de saison porte ses règles');
+        self::assertNotSame([], $captured['Constraint'], 'témoin : la règle permanente y est');
+        self::assertArrayNotHasKey($dated, $captured['Constraint'], 'une règle datée n\'entre pas dans la copie du planning de saison');
+        self::assertTrue($states->of($version->getId())->changesTo($states->capture($this->soclePlanId))->isEmpty(), 'aucune modification ne s\'annonce sur le planning de saison');
+    }
+
+    /**
+     * Chantier « bulle », PR 3a (ligne 20 du plan) : « Charger » une version du planning de saison ne supprime pas une règle
+     * datée, rangée dans ce plan hors de la copie, et la règle permanente qu'il fait renaître est rangée dans ce plan.
+     */
+    public function testLoadingASeasonVersionKeepsItsDatedRulesAndRebornRulesJoinItsPlan(): void
+    {
+        $states = self::getContainer()->get(PlanStates::class);
+        $version = $this->completedVersionIn($this->soclePlanId);
+        $states->store($version, $states->capture($this->soclePlanId));
+        $permanent = array_map(strval(...), $this->em->getConnection()->fetchFirstColumn('SELECT id FROM "constraint" WHERE season_id = ? AND calendar_entry_id IS NULL', [$this->season->getId()]));
+        self::assertCount(1, $permanent, 'témoin : une règle permanente dans la copie');
+        $this->em->getConnection()->executeStatement('DELETE FROM "constraint" WHERE id = ?', [$permanent[0]]);
+        $dated = $this->datedRuleInTheSeasonPlan();
+        $this->em->clear();
+
+        $states->restore($this->soclePlanId, $states->of($version->getId()));
+
+        $this->scopeGucToClub($this->club->getId());
+        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE id = ?', [$dated]), '« Charger » ne supprime pas la règle datée');
+        self::assertSame($this->soclePlanId, $this->em->getConnection()->fetchOne('SELECT schedule_plan_id FROM "constraint" WHERE id = ?', [$permanent[0]]), 'la règle permanente renaît, rangée dans le planning de saison');
+    }
+
     protected function setUp(): void
     {
         self::bootKernel();
@@ -260,6 +303,19 @@ final class PlanStatesTest extends KernelTestCase
             ->setTeamId($this->teamId)->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)->setLabel('Créneau du mardi'));
         $this->em->flush();
+    }
+
+    /** Une fermeture et sa règle datée, rangée au planning de saison ; rend l'identifiant de la règle. */
+    private function datedRuleInTheSeasonPlan(): string
+    {
+        $entry = $this->periodEntry('Travaux du Nord', '2026-02-09', '2026-02-13', CalendarEntryPeriodType::CLOSURE);
+        $rule = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId($this->soclePlanId)
+            ->setName('Gymnase fermé')->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)
+            ->setConfig(['forbiddenDays' => [3]])->setCalendarEntryId($entry->getId());
+        $this->em->persist($rule);
+        $this->em->flush();
+
+        return $rule->getId();
     }
 
     private function periodEntry(string $title, string $start, string $end, CalendarEntryPeriodType $type = CalendarEntryPeriodType::HOLIDAY): CalendarEntry

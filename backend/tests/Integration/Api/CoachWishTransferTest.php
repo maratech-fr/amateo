@@ -31,6 +31,7 @@ use App\Service\CoachWishTransferService;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CrossStack\CoachWishUnavailabilityGateTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -108,6 +109,10 @@ final class CoachWishTransferTest extends WebTestCase
         self::assertSame($this->mother->getId(), $constraint->getCalendarEntryId(), 'datée sur la mère (plan bloc)');
         self::assertSame(CoachWishTransferService::SOURCE, $constraint->getSource());
         self::assertSame($wish->getId(), $constraint->getSourceOccurrenceId());
+        // Bulle, PR 3a (ligne 17) : une règle datée est rangée au planning de saison, pas dans le plan des vacances.
+        $seasonPlanId = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        self::assertNotSame($this->planId, $seasonPlanId, 'témoin : le plan des vacances n\'est pas le planning de saison');
+        self::assertSame($seasonPlanId, $constraint->getSchedulePlanId(), 'la règle transférée est rangée au planning de saison');
 
         self::assertTrue($this->reload($wish)->isDone(), 'Q7 — une doléance transférée est traitée');
     }
