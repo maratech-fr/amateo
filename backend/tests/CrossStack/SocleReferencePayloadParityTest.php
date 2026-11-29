@@ -23,6 +23,7 @@ use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\SeasonSlotPhoto;
 use App\Service\ClubGenerationLock;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
@@ -63,6 +64,12 @@ use Symfony\Component\Mercure\HubInterface;
  *   (c) N'ENTRE PAS dans le hash de snapshot (injecté APRÈS, comme `previousAssignments` — décision
  *       B : préférence de convergence, jamais donnée de structure ; sinon `snapshotHash` divergerait
  *       de `currentStructureHash`).
+ *
+ * Régime « garder » (« Garder ses créneaux de saison », chantier « bulle » PR 3b, ADR-0008 décision 7) : en génération
+ * PLEINE d'un plan de période, la référence émise AVEC `venueId` + `keep: true` est la PHOTO rangée dans la règle à sa
+ * création, plus jamais les placements du socle relus à la génération : une version du socle validée APRÈS la photo ne
+ * change rien à la demande de la période (promesse du fondateur : « si après la saison change, je ne dois pas être
+ * impacté »). Les cas de la photo : `Integration/Plans/SeasonSlotPhotoTest`.
  *
  * Chaque assertion est falsifiable dans les deux sens (muter un placement du socle rend (a) rouge ;
  * émettre le bloc hors fill rend (b) rouge ; le faire entrer dans le snapshot rend (c) rouge).
@@ -230,6 +237,45 @@ final class SocleReferencePayloadParityTest extends KernelTestCase
     }
 
     /**
+     * Chantier « bulle », PR 3b (promesse du fondateur, ADR-0008 décision 7) : la photo est prise sur la version V1 du
+     * planning de saison en vigueur (U15 mardi 18:00) ; la saison passe ensuite les U15 au jeudi 18:00 dans une V2
+     * validée ; la demande de la période émet toujours le mardi 18:00, avec son gymnase et `keep`. Falsifiable : relire
+     * la version en vigueur du socle à la génération émet le jeudi et rend ce test rouge.
+     */
+    public function testKeepEmitsThePhotoTakenOnTheVersionInForceNotALaterValidatedOne(): void
+    {
+        [$club, $season, $venueA, $venueB, $teamIds] = $this->seed('sr-keep-photo');
+
+        $seasonPlanId = $this->seasonPlanIdOf($season);
+        $v1 = $this->schedule($club, $season, $seasonPlanId, ScheduleStatus::COMPLETED, 1);
+        $this->slot($v1, $teamIds[0], $venueA, 2, '18:00:00');
+        $this->em->flush();
+        $this->pointSeasonPlanAt($seasonPlanId, $v1->getId());
+
+        $entry = $this->closurePeriod($club, $season);
+        $overlayPlanId = $this->planIdOf($entry);
+        $this->seasonSlotsConstraint($club, $season, $entry, $teamIds[0]); // photo prise sur V1
+        $this->em->flush();
+
+        $v2 = $this->schedule($club, $season, $seasonPlanId, ScheduleStatus::COMPLETED, 2);
+        $this->slot($v2, $teamIds[0], $venueB, 4, '18:00:00');
+        $this->em->flush();
+        $this->pointSeasonPlanAt($seasonPlanId, $v2->getId()); // V2 validée : la saison passe au jeudi
+        SeasonPlanOf::keepTheSeasonInForce(self::getContainer(), $season->getId());
+
+        $target = $this->schedule($club, $season, $overlayPlanId, ScheduleStatus::PENDING, 1);
+        $run = $this->runCapture($club->getId(), $target->getId(), null);
+        $payload = $run['payload'];
+        self::assertIsArray($payload);
+        self::assertSame(
+            [['teamId' => $teamIds[0], 'dayOfWeek' => 2, 'startTime' => '18:00:00', 'venueId' => $venueA, 'keep' => true]],
+            $payload['socleReferenceAssignments'] ?? null,
+            'la période garde le mardi 18:00 de la photo, pas le jeudi validé ensuite',
+        );
+        self::assertArrayNotHasKey('socleReferenceAssignments', $run['schedule']->getSnapshotData(), 'hors snapshot, comme avant');
+    }
+
+    /**
      * PR 1a (D1) — le COMBLEMENT n'émet aucune référence `keep`, y compris pour une équipe qui porte « garder ses créneaux de
      * saison » : sa référence est celle du comblement (sans `keep`, sans gymnase). Le moteur n'exempte donc de l'écart de 2 h
      * aucune séance comblée. Falsifiable : émettre `keep` au comblement rend ce test rouge.
@@ -373,9 +419,13 @@ final class SocleReferencePayloadParityTest extends KernelTestCase
         $this->em->persist($slot);
     }
 
-    /** Une contrainte « Garder ses créneaux de saison » ACTIVE, datée sur l'entrée de période. */
+    /**
+     * Une contrainte « Garder ses créneaux de saison » ACTIVE, datée sur l'entrée de période, avec sa photo prise comme à
+     * sa création (chantier « bulle », PR 3b) : les séances de l'équipe dans la version en vigueur du planning de saison.
+     */
     private function seasonSlotsConstraint(Club $club, Season $season, CalendarEntry $entry, string $teamId): void
     {
+        $this->em->flush();
         $constraint = (new Constraint)
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
@@ -386,6 +436,7 @@ final class SocleReferencePayloadParityTest extends KernelTestCase
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
             ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig([]);
+        self::getContainer()->get(SeasonSlotPhoto::class)->take($constraint);
         $this->em->persist($constraint);
     }
 

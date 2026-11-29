@@ -65,6 +65,14 @@ final class ConstraintApiTest extends WebTestCase
         yield 'ruleType' => ['ruleType', 'HARDER'];
     }
 
+    /** @return iterable<string, array{string, string, bool}> */
+    public static function familySwitchesAroundSeasonSlots(): iterable
+    {
+        yield 'une règle permanente vers « garder ses créneaux »' => ['DAY', 'SEASON_SLOTS', false];
+        yield 'une règle datée vers « garder ses créneaux »' => ['DAY', 'SEASON_SLOTS', true];
+        yield '« garder ses créneaux » vers une autre famille' => ['SEASON_SLOTS', 'DAY', true];
+    }
+
     public function testCreateConstraint(): void
     {
         $client = $this->client;
@@ -563,6 +571,53 @@ final class ConstraintApiTest extends WebTestCase
         self::assertSame(0, $this->ruleLineCountOf($ruleId), 'datée, la règle n\'a plus aucune ligne de période');
     }
 
+    /**
+     * Chantier « bulle », PR 3b (ADR-0008 décision 7) : une règle « garder ses créneaux de saison » est toujours datée —
+     * sa photo ne vaut que pour la période qui l'a demandée ; sans entrée de calendrier, l'API la refuse, rien n'est écrit.
+     */
+    public function testASeasonSlotsRuleWithoutCalendarEntryIsRefused(): void
+    {
+        $team = $this->createTeamWithGender('U15', Gender::M);
+        $before = $this->seasonSlotsRuleCount();
+
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode([
+            'name' => 'Garder les créneaux de saison',
+            'scope' => 'TEAM',
+            'scopeTargetId' => $team->getId(),
+            'family' => 'SEASON_SLOTS',
+            'ruleType' => 'PREFERRED',
+        ], \JSON_THROW_ON_ERROR));
+
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->seasonSlotsRuleCount(), 'aucune règle « garder ses créneaux » permanente n\'est écrite');
+    }
+
+    /**
+     * Chantier « bulle », PR 3b : un PUT ne fait passer aucune règle vers « garder ses créneaux de saison », ni l'en
+     * faire sortir — la photo ne naît qu'à la création d'une règle datée ; la règle reste telle qu'elle était.
+     */
+    #[DataProvider('familySwitchesAroundSeasonSlots')]
+    public function testAPutCannotSwitchARuleToOrFromSeasonSlots(string $from, string $to, bool $dated): void
+    {
+        $team = $this->createTeamWithGender('U15', Gender::M);
+        $entryId = $this->calendarEntryId();
+        $bodies = [
+            'SEASON_SLOTS' => ['family' => 'SEASON_SLOTS', 'ruleType' => 'PREFERRED'],
+            'DAY' => ['family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [6]]],
+        ];
+        $common = ['name' => 'Règle U15', 'scope' => 'TEAM', 'scopeTargetId' => $team->getId()] + ($dated ? ['calendarEntryId' => $entryId] : []);
+
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode($common + $bodies[$from], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
+        $ruleId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? null;
+        self::assertIsString($ruleId);
+
+        $this->client->request('PUT', '/api/constraints/' . $ruleId, [], [], $this->bearer(), json_encode($common + $bodies[$to], \JSON_THROW_ON_ERROR));
+
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($from, $this->em->getConnection()->fetchOne('SELECT family FROM "constraint" WHERE id = ?', [$ruleId]), 'la règle garde sa famille');
+    }
+
     public function testDeleteConstraint(): void
     {
         $client = $this->client;
@@ -822,6 +877,23 @@ final class ConstraintApiTest extends WebTestCase
             'config' => ['forbiddenDays' => [6]],
             'calendarEntryId' => '22222222-2222-4222-8222-222222222222',
         ], \JSON_THROW_ON_ERROR));
+    }
+
+    private function seasonSlotsRuleCount(): int
+    {
+        return (int) $this->em->getConnection()->fetchOne('SELECT count(*) FROM "constraint" WHERE club_id = ? AND family = ?', [$this->club->getId(), 'SEASON_SLOTS']);
+    }
+
+    /** Une fermeture de la saison, à laquelle dater une règle ; rend son identifiant. */
+    private function calendarEntryId(): string
+    {
+        $entry = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Fermeture de mai')
+            ->setStartDate(new DateTimeImmutable('2026-05-04'))->setEndDate(new DateTimeImmutable('2026-05-10'));
+        $this->em->persist($entry);
+        $this->em->flush();
+
+        return $entry->getId();
     }
 
     private function createConstraint(string $name, string $scope): Constraint
