@@ -181,18 +181,14 @@ class TeamStateProcessor extends AbstractStateProcessor
             $socleLine->setMaxSessionsPerDay($input->maxSessionsPerDay);
         }
 
-        // PUT PARTIEL : un champ ABSENT du payload garde sa valeur. Aucun client
-        // n'envoie ces quatre-là — `TeamPayload` ne les déclare même pas — donc les
-        // écrire inconditionnellement les mettait à NULL à CHAQUE édition. Renommer une
-        // équipe effaçait ainsi son gymnase forcé, son jour de match, son plancher de
-        // séances et sa filiation de saison (posée par la transition N→N+1). Les quatre
-        // partent DIRECTEMENT au payload du solveur (`ScheduleConstraintBuilder`) : la
-        // génération suivante replaçait l'équipe n'importe où, n'importe quand, sans une
-        // erreur ni un moyen de s'en apercevoir.
+        // PUT PARTIEL : un champ ABSENT du payload garde sa valeur. Un seul champ est
+        // concerné, le plancher de séances : aucun client ne l'envoie — `TeamPayload` ne le
+        // déclare même pas — donc l'écrire inconditionnellement le mettait à NULL à CHAQUE
+        // édition, et renommer une équipe effaçait son plancher.
         //
         // Même idiome que `SeasonStateProcessor` (« absent dates keep the current
-        // values »). Ils ne deviennent pas non plus effaçables par l'API : ils ne l'ont
-        // jamais été — aucun client ne peut les poser.
+        // values »). Il ne devient pas non plus effaçable par l'API : il ne l'a jamais
+        // été — aucun client ne peut le poser.
         if (null !== $input->minSessionsOverride) {
             $entity->setMinSessionsOverride($input->minSessionsOverride);
         }
