@@ -42,7 +42,9 @@ use SplFileInfo;
  *    coach-joueur, contrainte permanente), plus les règles et les passerelles rangées au plan de saison
  *    ({@see self::RULES_OF_THE_SEASON_PLAN}) ;
  *  - `froid copié à la naissance` : niveau plan, `copiedAtPlanBirth`, `cold` non vide (grille, groupes et leurs
- *    membres, bien-être ; les occupations, libres, n'y sont pas).
+ *    membres, bien-être, et depuis la bulle PR 3b les règles et les passerelles ; les occupations, libres, n'y sont pas) ;
+ *  - `froid du socle sans ses règles ni ses passerelles` : celui de la demande d'une période, qui lit ses règles et ses
+ *    passerelles dans son plan (bulle, PR 3b).
  *
  * Formes refusées dans la portée (commentaires retirés) :
  *  - `F::class` d'une famille de l'ensemble, sauf en argument de `rows(` (la porte) ou derrière `case` ;
@@ -80,14 +82,17 @@ final class InForceDoorTest extends TestCase
 
     private const string BORN = 'froid copié à la naissance';
 
+    private const string PERIOD = 'froid du socle sans ses règles ni ses passerelles';
+
     private const string POINTER = 'pointeur du socle lu en direct';
 
     private const string COLD = 'famille froide lue hors de la porte';
 
     /**
      * Chantier « bulle », PR 3a : les règles et les passerelles quittent le niveau saison pour leur plan, sans `ofSocle`
-     * (la déclaration ne les range plus dans le froid du socle) ; la demande d'une période les lit encore au plan de
-     * saison, par la porte, jusqu'à leurs copies (PR 3b). Nommées ici pour que l'ensemble ne les perde pas en silence.
+     * (la déclaration ne les range plus dans le froid du socle) ; un lecteur du planning de saison les lit par la porte.
+     * Nommées ici pour que l'ensemble ne les perde pas en silence. PR 3b : une période lit ses copies, rangées dans son
+     * plan, sans la porte (ensemble {@see self::PERIOD}) ; la naissance les lit par la porte (ensemble {@see self::BORN}).
      */
     private const array RULES_OF_THE_SEASON_PLAN = [Constraint::class, TeamLink::class];
 
@@ -100,8 +105,8 @@ final class InForceDoorTest extends TestCase
         'Service/ConflictRadarLoader.php' => [['conflicts'], self::SOCLE],
         'Service/MatchPlacementPayloadBuilder.php' => [['build'], self::SOCLE],
         'Service/PlacedSessionPersonConflictDetector.php' => [null, self::SOCLE_AND_ITS_GROUPS],
-        'Service/ScheduleConstraintBuilder.php' => [['buildForPeriod'], self::SOCLE],
-        'Service/PeriodConstraintSelector.php' => [null, self::SOCLE],
+        'Service/ScheduleConstraintBuilder.php' => [['buildForPeriod'], self::PERIOD],
+        'Service/PeriodConstraintSelector.php' => [null, self::PERIOD],
         'Plans/PlanBirth.php' => [['copy'], self::BORN],
         'Plans/PlanComposition.php' => [['ensureLines'], self::SOCLE],
     ];
@@ -196,6 +201,14 @@ final class InForceDoorTest extends TestCase
 
         $born = $this->familiesOf(self::BORN);
         self::assertContains(VenueTrainingSlot::class, $born, 'témoin : la grille est copiée à la naissance');
+        // Bulle, PR 3b : les règles et les passerelles sont copiées à la naissance d'une période, par la porte.
+        self::assertContains(Constraint::class, $born, 'les règles sont copiées à la naissance d\'une période');
+        self::assertContains(TeamLink::class, $born, 'les passerelles sont copiées à la naissance d\'une période');
+
+        $period = $this->familiesOf(self::PERIOD);
+        self::assertContains(Team::class, $period, 'témoin : une période lit la structure par la porte');
+        self::assertNotContains(Constraint::class, $period, 'une période lit ses règles dans son plan, pas celles du socle');
+        self::assertNotContains(TeamLink::class, $period, 'une période lit ses passerelles dans son plan, pas celles du socle');
         self::assertNotContains(VenueOccupancy::class, $born, 'témoin : les occupations, libres, n\'y sont pas');
 
         self::assertContains(SharedTrainingBlockTeam::class, $this->familiesOf(self::SOCLE_AND_ITS_GROUPS));
@@ -739,6 +752,7 @@ final class InForceDoorTest extends TestCase
                 self::SOCLE => ($hasCold && Level::SEASON === $family['level'] && $family['ofSocle']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true),
                 self::SOCLE_AND_ITS_GROUPS => ($hasCold && Level::SEASON === $family['level'] && $family['ofSocle']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true) || SharedTrainingBlockTeam::class === $class,
                 self::BORN => $hasCold && Level::PLAN === $family['level'] && true === $family['copiedAtPlanBirth'],
+                self::PERIOD => $hasCold && Level::SEASON === $family['level'] && $family['ofSocle'],
                 default => false,
             };
             if ($inSet) {
