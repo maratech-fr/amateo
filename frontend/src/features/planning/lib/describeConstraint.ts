@@ -97,11 +97,41 @@ export function constraintPredicateParts(constraint: Constraint, venueName: Venu
     case "COACH_AVAILABILITY":
       return coachParts(cfg);
     case "SEASON_SLOTS":
-      // PR 6 (lot 8) — « Garder ses créneaux de saison » : pas de config, une phrase fixe.
-      return [{ verb: "garde", value: "ses créneaux de saison", verbFirst: true }];
+      return [seasonSlotsPart(cfg, venueName)];
     default:
       return [];
   }
+}
+
+/**
+ * « Garder ses créneaux de saison » (chantier « bulle », PR 3b, ADR-0008 décision 7) : la règle porte la PHOTO des
+ * séances de l'équipe prise par le serveur le jour de la demande (`{takenOn, seasonSlots}`). On dit le jour de la
+ * photo et chaque créneau gardé ; un gymnase disparu depuis est dit « gymnase supprimé » (le créneau n'est plus
+ * gardé). Sans photo (base non convertie), la phrase d'avant.
+ */
+function seasonSlotsPart(cfg: Record<string, unknown>, venueName: VenueNameFn): ConstraintPredicatePart {
+  const takenOn = "string" === typeof cfg.takenOn ? cfg.takenOn : null;
+  if (null === takenOn || !Array.isArray(cfg.seasonSlots)) {
+    return { verb: "garde", value: "ses créneaux de saison", verbFirst: true };
+  }
+  const [, month = "", day = ""] = takenOn.split("-");
+  const date = `${day}/${month}`;
+  const slots = cfg.seasonSlots.filter((slot): slot is Record<string, unknown> => "object" === typeof slot && null !== slot);
+  if (0 === slots.length) {
+    return { verb: `n'avait aucun créneau de saison le ${date} :`, value: "rien à garder", verbFirst: true };
+  }
+  const entries = slots.map((slot) => {
+    const time = "string" === typeof slot.startTime ? slot.startTime.slice(0, 5) : "";
+    const venue = "string" === typeof slot.venueId ? venueName(slot.venueId) : undefined;
+    return `${dayLabelLong(Number(slot.dayOfWeek))} ${time}, ${venue ?? "gymnase supprimé : plus gardé"}`;
+  });
+
+  return { verb: 1 === entries.length ? `garde son créneau de saison du ${date} :` : `garde ses créneaux de saison du ${date} :`, value: entries.join(" ; "), verbFirst: true };
+}
+
+/** La phrase « garder ses créneaux de saison » d'un réglage (repère de l'étape Équipes d'une période). */
+export function seasonSlotsPhrase(config: Record<string, unknown>, venueName: VenueNameFn): string {
+  return phrase(seasonSlotsPart(config, venueName));
 }
 
 /** Le « qui » d'une contrainte — exposé pour la colonne « Cible » du tableau du wizard. */

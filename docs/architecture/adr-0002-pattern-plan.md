@@ -7,8 +7,7 @@
   Restent en vigueur ici : le modèle Plan → Versions → Pointeur, « valider = pointer », le « Rouvrir » d'un plan de
   PÉRIODE, la règle de la version chargée (amendement 2026-11-03, avec l'exception nommée de l'ADR-0007), la grille
   et les règles de bien-être possédées par la période, les verrous d'une période, les amendements de fermeture.
-- **Invariant 14 remplacé par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation en cours : le code livré
-  l'applique encore) : toucher au socle ne supprime plus aucun plan de période, la structure informe les plannings.
+- **Invariant 14 remplacé par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) : toucher au socle ne supprime plus aucun plan de période, la structure informe les plannings.
 - **Décidé avec le fondateur** point par point (session 2026-07-12) ; référence produit :
   [`specs/courantes/types-de-planning.md`](../../specs/courantes/types-de-planning.md).
 
@@ -289,8 +288,8 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
 
 13. **Créer un plan CLOSURE/HOLIDAY exige que le plan SEASON soit pointé** (version
     choisie non-null) — reprend la règle actuelle « les plans secondaires attendent la
-    validation du socle ». (La suite de la règle, « les plans secondaires attendent », reste ; ce que la validation du socle supprime ensuite est remplacé par l'[ADR-0008](adr-0008-planning-bubble.md), réalisation en cours.)
-14. **Toucher au socle quand des plans secondaires existent = destruction confirmée** (remplacé par l'[ADR-0008](adr-0008-planning-bubble.md), réalisation en cours : le code applique encore ce qui suit) :
+    validation du socle ». (La suite de la règle, « les plans secondaires attendent », reste ; ce que la validation du socle supprime ensuite est remplacé par l'[ADR-0008](adr-0008-planning-bubble.md).)
+14. **Toucher au socle quand des plans secondaires existent = destruction confirmée** (remplacé par l'[ADR-0008](adr-0008-planning-bubble.md), ce qui suit n'est plus appliqué) :
     remettre le pointeur SEASON à null (re-travailler) ou le changer, alors qu'une période
     **pas encore commencée** (`startDate > aujourd'hui`) **PORTE un plan, validé ou non**
     (`CalendarEntryRepository::findWithPlanNotStarted`) → avertissement proportionné

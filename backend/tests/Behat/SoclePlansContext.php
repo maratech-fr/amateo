@@ -117,6 +117,9 @@ final class SoclePlansContext extends BaseContext
     /** La règle « pas le vendredi » ajoutée au planning de saison. */
     private string $fridayRuleId = '';
 
+    /** La règle « SM1 pas avant 20:30 » du planning de saison (bulle, PR 3b, ligne 22 du plan). */
+    private string $sm1RuleId = '';
+
     /** Les vacances de février du scénario des objets créés après coup, et l'objet créé : `team|<id>` ou `venue|<id>`. */
     private string $februaryPlanId = '';
 
@@ -415,6 +418,105 @@ final class SoclePlansContext extends BaseContext
         }
         if ('respecte' === $verdict && !$sent) {
             throw new RuntimeException('la règle « pas le vendredi » n\'est pas partie au moteur avec la demande de la période née après elle');
+        }
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 22 du plan) : une règle d'équipe « SM1 pas avant 20:30 », souhaitée, rendue en vigueur par
+     * « Valider ces modifications », puis une fermeture de février née d'elle (le geste « Adapter »). Souhaitée : élargie
+     * à tout le club, une règle dure ne laisserait que les créneaux de 21:00, trop peu pour les séances du club.
+     */
+    #[Given('/^« SM1 pas avant 20:30 » dans le planning de saison en vigueur et une fermeture de février créée$/u')]
+    public function sm1PasAvant2030EnVigueurEtUneFermetureDeFevrier(): void
+    {
+        $rule = $this->apiPost('constraints', [
+            'name' => 'SM1 pas avant 20:30 (bulle)', 'scope' => 'TEAM', 'scopeTargetId' => $this->smallClubTeamIds['SM1'],
+            'family' => 'TIME', 'ruleType' => 'PREFERRED', 'config' => ['minStartTime' => '20:30'], 'isActive' => true,
+        ], $this->token);
+        $this->sm1RuleId = $this->idOf($rule, 'règle « SM1 pas avant 20:30 »');
+        $this->jeValideLePlanningDeSaison('je valide ces modifications');
+        $start = $this->smallClubFutureMonday(35);
+        $entryId = $this->createSmallClubClosureEntry($start, date('Y-m-d', (int) strtotime($start . ' +4 days')), 'Fermeture de février (bulle)');
+        $this->februaryPlanId = $this->openSmallClubPeriodPlan($entryId);
+        $this->currentPeriodPlanId = $this->februaryPlanId;
+    }
+
+    /** Le geste sur la règle du planning de saison, puis une version régénérée et validée (sans jeton). */
+    #[When('/^(?P<geste>je passe la règle à 21:00|je supprime la règle|je l\'élargis à tout le club) dans le planning de saison, puis je régénère et je valide$/u')]
+    public function jeTouchePuisJeRegenereEtJeValide(string $geste): void
+    {
+        $path = \sprintf('constraints/%s', $this->sm1RuleId);
+        if ('je supprime la règle' === $geste) {
+            $deleted = $this->apiDelete($path, $this->token);
+            if (204 !== $deleted['status']) {
+                throw new RuntimeException(\sprintf('supprimer la règle a répondu %d (204 attendu)', $deleted['status']));
+            }
+        } else {
+            $current = $this->apiGet($path, $this->token)['json'];
+            $changes = 'je passe la règle à 21:00' === $geste
+                ? ['config' => ['minStartTime' => '21:00']]
+                : ['scope' => 'CLUB', 'scopeTargetId' => null];
+            $updated = $this->apiPut($path, [...$current, ...$changes], $this->token);
+            if (200 !== $updated['status']) {
+                throw new RuntimeException(\sprintf('« %s » a répondu %d (200 attendu) — corps : %s', $geste, $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+        $this->jeValideLePlanningDeSaison('je régénère puis je valide');
+    }
+
+    #[When('je crée une fermeture en avril')]
+    public function jeCreeUneFermetureEnAvril(): void
+    {
+        $start = $this->smallClubFutureMonday(70);
+        $entryId = $this->createSmallClubClosureEntry($start, date('Y-m-d', (int) strtotime($start . ' +4 days')), 'Fermeture d\'avril (bulle)');
+        $this->currentPeriodPlanId = $this->openSmallClubPeriodPlan($entryId);
+    }
+
+    /**
+     * Une version du plan de période nommé, générée maintenant ; le verdict se lit dans la demande enregistrée de la
+     * version : les lignes émises pour la règle (son identifiant, ou ses suffixes par équipe pour une règle de tout le
+     * club), leur équipe et leur heure. La règle étant souhaitée, la preuve qu'une heure saisie est honorée par le
+     * moteur vit ailleurs (`une-contrainte-saisie-est-honoree.feature`) ; ici, ce qui part avec la demande de la période.
+     */
+    #[Then('/^(?P<plan>la génération de la fermeture de février|sa génération) (?P<verdict>respecte « SM1 pas avant (?P<heure>\d\d:\d\d) »|ne connaît pas « SM1 pas avant 20:30 »|applique « pas avant 20:30 » à toutes les équipes)$/u')]
+    public function laGenerationPorteLaRegleSm1(string $plan, string $verdict, string $heure = ''): void
+    {
+        $planId = 'sa génération' === $plan ? $this->currentPeriodPlanId : $this->februaryPlanId;
+        $version = $this->generateSmallClubPeriodVersion($planId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération du planning de période n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        $rows = $this->dbalScalar(
+            \sprintf(
+                'SELECT COALESCE(string_agg((c->>\'scopeTargetId\') || \'=\' || COALESCE(c->\'config\'->>\'minStartTime\', \'\'), \',\' ORDER BY c->>\'scopeTargetId\'), \'\') AS behatval'
+                . ' FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE s.id=\'%s\' AND (c->>\'id\' = \'%s\' OR c->>\'id\' LIKE \'%s:%%\')',
+                $version['id'],
+                $this->sm1RuleId,
+                $this->sm1RuleId,
+            ),
+            admin: true,
+        );
+        if (str_starts_with($verdict, 'respecte')) {
+            $expected = $this->smallClubTeamIds['SM1'] . '=' . $heure;
+            if ($expected !== $rows) {
+                throw new RuntimeException(\sprintf('la demande de la période devrait porter « SM1 pas avant %s » pour SM1 seule ; lignes émises pour la règle : « %s »', $heure, $rows));
+            }
+
+            return;
+        }
+        if (str_starts_with($verdict, 'ne connaît pas')) {
+            if ('' !== $rows) {
+                throw new RuntimeException(\sprintf('la règle supprimée avant la naissance de la période part avec sa demande : « %s »', $rows));
+            }
+
+            return;
+        }
+        $teams = $this->dbalScalar(
+            \sprintf('SELECT string_agg((t->>\'id\') || \'=20:30\', \',\' ORDER BY t->>\'id\') AS behatval FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'teams\') t WHERE s.id=\'%s\'', $version['id']),
+            admin: true,
+        );
+        if ('' === $teams || $teams !== $rows) {
+            throw new RuntimeException(\sprintf('la règle élargie avant la naissance de la période devrait s\'y appliquer à toutes ses équipes, à 20:30 ; équipes : « %s », lignes émises : « %s »', $teams, $rows));
         }
     }
 

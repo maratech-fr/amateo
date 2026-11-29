@@ -176,7 +176,13 @@ trait MemberReadOnlyDecorTrait
         $this->ids['period_plan'] = $this->create($token, '/api/schedule_plans', ['calendarEntryId' => $this->ids['period']]);
         $this->ids['team_period_override'] = $this->create($token, '/api/team_period_overrides', ['schedulePlanId' => $this->ids['period_plan'], 'teamId' => $this->ids['team']]);
         $this->ids['venue_period_override'] = $this->create($token, '/api/venue_period_overrides', ['schedulePlanId' => $this->ids['period_plan'], 'venueId' => $this->ids['venue'], 'mode' => 'BLANK']);
-        $this->ids['constraint_period_override'] = $this->create($token, '/api/constraint_period_overrides', ['schedulePlanId' => $this->ids['period_plan'], 'constraintId' => $this->ids['constraint'], 'isActive' => false]);
+        // La fermeture, née après la règle, en porte une copie (chantier « bulle », PR 3b) : la route des coches ne crée rien,
+        // le décor lit la copie qu'elle sert.
+        $periodRules = $this->api($token, 'GET', '/api/constraint_period_overrides?schedulePlanId=' . $this->ids['period_plan'])['member'] ?? [];
+        \assert(\is_array($periodRules));
+        $copies = array_values(array_filter($periodRules, fn (mixed $row): bool => \is_array($row) && $this->ids['constraint'] === ($row['constraintId'] ?? null)));
+        self::assertCount(1, $copies, 'décor : la fermeture porte la copie de la règle');
+        $this->ids['constraint_period_override'] = (string) $copies[0]['id'];
         // Les doléances ne concernent que les vacances : une seconde période, de type vacances.
         $this->ids['holiday'] = $this->create($token, '/api/calendar_entries', ['kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances SW', 'startDate' => $monday->modify('+14 days')->format('Y-m-d'), 'endDate' => $monday->modify('+20 days')->format('Y-m-d')]);
         $holidayMonday = $monday->modify('+14 days')->format('Y-m-d');

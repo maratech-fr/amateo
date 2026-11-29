@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useCalendarEntry, usePeriodAnchor } from "@/features/cockpit/queries";
 import { useTeamLinks } from "@/features/matches/queries";
 import { INTENSITY_LABEL } from "@/features/matches/lib/teamLinkLabel";
+import { seasonSlotsPhrase } from "@/features/planning/lib/describeConstraint";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { readFailed, readLoading } from "@/shared/lib/readState";
 import { AccordionSection } from "@/shared/components/ui/accordion";
@@ -35,6 +36,7 @@ import {
   useUpdateTeamPeriodOverride,
   useWizardConstraints,
   useWizardTeams,
+  useWizardVenues,
 } from "../queries";
 import { SectionCountTitle } from "./StructureSummary";
 import { PeriodAnchorGate } from "./PeriodAnchorGate";
@@ -96,6 +98,12 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
       .filter((c) => "SEASON_SLOTS" === c.family && c.isActive && null !== c.scopeTargetId)
       .map((c) => [c.scopeTargetId as string, c.id]),
   );
+  // Bulle, PR 3b — le repère dit la photo que la règle porte (jour de la demande, créneaux gardés), lue telle que servie.
+  const { data: venues = [] } = useWizardVenues();
+  const seasonSlotsLabelOf = (teamId: string): string => {
+    const rule = datedConstraints.find((c) => c.id === seasonSlotConstraintOf.get(teamId));
+    return seasonSlotsPhrase(rule?.config ?? {}, (venueId) => venues.find((v) => v.id === venueId)?.name);
+  };
   const nameOf = (id: string): string => teams.find((t) => t.id === id)?.name ?? "?";
   // P2-45 — le repère « passerelle », intensité comprise (lue telle quelle du lien, jamais recalculée).
   const bridgeLabelOf = (teamId: string): string | null => {
@@ -245,25 +253,27 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
               const active = isActive(t);
               return (
                 <div key={t.id} className="flex items-center justify-between gap-3 border-b border-border/60 py-1.5 text-sm last:border-0">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={active} disabled={busy || !canManage} onChange={(e) => toggle(t, e.target.checked)} aria-label={`${t.name} active cette période`} />
-                      <span className={cn("flex items-center", !active && "text-muted-foreground line-through")}>
-                        {true === t.isCtc ? <CtcMark partner={t.ctcPartner} /> : null}
-                        {t.name}
-                      </span>
-                    </label>
-                    <DailyCapMarker max={effectiveMaxPerDay(t, overrideOf.get(t.id))} />
-                    {linksLabelOf(t) ? <span className="text-xs italic text-muted-foreground">· {linksLabelOf(t)}</span> : null}
-                    {/* P2-63 PR 5 (F) — provenance « via doléances », SEULEMENT pour la valeur
-                        'coach_wish' (une équipe activée par la mutualisation porte 'mutualisation'). */}
-                    {"coach_wish" === overrideOf.get(t.id)?.source ? <StatusPill variant="accent">via doléances</StatusPill> : null}
-                    {/* PR 6 (lot 8) — « garde ses créneaux de saison » : pastille + retrait. Variante
-                        neutre (distincte de l'accent « via doléances », qui peut coexister sur la ligne) ;
-                        pas de bouton d'ajout ici — la contrainte naît du transfert seul. */}
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" checked={active} disabled={busy || !canManage} onChange={(e) => toggle(t, e.target.checked)} aria-label={`${t.name} active cette période`} />
+                        <span className={cn("flex items-center", !active && "text-muted-foreground line-through")}>
+                          {true === t.isCtc ? <CtcMark partner={t.ctcPartner} /> : null}
+                          {t.name}
+                        </span>
+                      </label>
+                      <DailyCapMarker max={effectiveMaxPerDay(t, overrideOf.get(t.id))} />
+                      {linksLabelOf(t) ? <span className="text-xs italic text-muted-foreground">· {linksLabelOf(t)}</span> : null}
+                      {/* P2-63 PR 5 (F) — provenance « via doléances », SEULEMENT pour la valeur
+                          'coach_wish' (une équipe activée par la mutualisation porte 'mutualisation'). */}
+                      {"coach_wish" === overrideOf.get(t.id)?.source ? <StatusPill variant="accent">via doléances</StatusPill> : null}
+                    </div>
+                    {/* PR 6 (lot 8), bulle PR 3b — « garde ses créneaux de saison » : une ligne de texte
+                        sous le nom de l'équipe (la phrase de la photo est longue), avec son retrait ; pas
+                        de bouton d'ajout ici — la contrainte naît du transfert seul. */}
                     {seasonSlotConstraintOf.has(t.id) ? (
-                      <span className="inline-flex items-center gap-1">
-                        <StatusPill variant="neutral">garde ses créneaux de saison</StatusPill>
+                      <p className="flex items-center gap-1 pl-6 text-xs text-muted-foreground">
+                        <span>{seasonSlotsLabelOf(t.id)}</span>
                         <ManagerOnly>
                         <Button
                           size="icon-sm"
@@ -275,7 +285,7 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
                           <X className="size-3.5" />
                         </Button>
                         </ManagerOnly>
-                      </span>
+                      </p>
                     ) : null}
                   </div>
                   <div className="flex items-center gap-2">

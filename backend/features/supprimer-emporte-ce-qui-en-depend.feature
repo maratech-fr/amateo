@@ -72,6 +72,8 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Quand j'adapte la fermeture « Travaux », avec une réservation et un groupe mutualisé à elle
     Et je supprime la fermeture « Travaux »
     Alors la fermeture « Travaux » n'a plus ni planning, ni créneau, ni réservation, ni groupe, ni règle de bien-être
+    # Chaque période porte ses copies des règles du planning de saison : elles partent avec elle, les règles du planning de saison restent.
+    Et la fermeture « Travaux » a emporté ses copies de règles, et les règles du planning de saison restent
     Et le « Gymnase Sud » garde ses créneaux et ses séances
     Quand je remets la saison à zéro
     Alors la saison n'a plus ni équipe, ni coach, ni gymnase, ni créneau, ni règle, ni réservation, ni séance

@@ -58,6 +58,7 @@ vi.mock("../queries", async () => {
     useDeleteTeamPeriodOverride: () => ({ mutate: h.del, mutateAsync: h.del, isPending: false }),
     useSharedTrainingBlocks: () => ({ data: [] }),
     useWizardConstraints: () => ({ data: [] }),
+    useWizardVenues: () => ({ data: [] }),
     useDeleteConstraint: () => ({ mutate: vi.fn(), isPending: false }),
   };
 });

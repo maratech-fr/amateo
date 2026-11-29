@@ -52,6 +52,7 @@ use App\Matches\CompetitionRegistry;
 use App\Matches\FederalFollowUp;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\SeasonSlotPhoto;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use DateTimeImmutable;
@@ -400,9 +401,15 @@ trait EngineRequestDecorTrait
      */
     private function erConstraint(int $n, ConstraintScope $scope, ?string $targetId, ConstraintFamily $family, RuleIntensity $ruleType, array $config, ?string $entryId = null): void
     {
-        $this->erEm()->persist((new Constraint)->setId(self::erId('c057', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
+        $rule = (new Constraint)->setId(self::erId('c057', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
             ->setCalendarEntryId($entryId)->setName('Contrainte ' . $n)->setScope($scope)->setScopeTargetId($targetId)
-            ->setFamily($family)->setRuleType($ruleType)->setConfig($config));
+            ->setFamily($family)->setRuleType($ruleType)->setConfig($config);
+        if (ConstraintFamily::SEASON_SLOTS === $family) {
+            // Chantier « bulle », PR 3b : « garder ses créneaux de saison » retient la photo prise à sa création.
+            $this->erEm()->flush();
+            static::getContainer()->get(SeasonSlotPhoto::class)->take($rule);
+        }
+        $this->erEm()->persist($rule);
     }
 
     /**

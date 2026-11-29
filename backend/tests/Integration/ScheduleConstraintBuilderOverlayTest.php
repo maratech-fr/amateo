@@ -38,6 +38,7 @@ use App\Plans\SoclePlan;
 use App\Service\CoachWishTransferService;
 use App\Service\PeriodConstraintSelector;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CrossStack\CoachWishUnavailabilityGateTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
@@ -60,6 +61,7 @@ use Symfony\Contracts\Cache\CacheInterface;
 #[Group('integration')]
 final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
 {
+    use ComposesPlanConstraintsTrait;
     use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
 
@@ -1161,7 +1163,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $planId = $this->planIdOf($entry);
         $composition = self::getContainer()->get(PlanComposition::class);
         $composition->ensureLines($season->getId());
-        $composition->constraintsOf($planId)[$constraint->getId()]->setApplies($isActive);
+        $this->setRuleCopy($planId, $constraint->getId(), $isActive);
     }
 
     private function permanentScoped(Club $club, Season $season, ConstraintScope $scope, ?string $targetId, string $name): Constraint

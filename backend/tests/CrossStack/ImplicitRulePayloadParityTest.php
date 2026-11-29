@@ -23,6 +23,7 @@ use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
@@ -139,9 +140,11 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Un plan LEGACY (zéro ligne, né avant la fonctionnalité) émet le bloc SAISON — repli vivant.
+     * Chantier « bulle », PR 3b (ligne 31 du plan) : la demande d'un plan de période sans ligne de bien-être lève, elle ne
+     * retombe plus sur le planning de saison. Second angle voulu (chaîne de génération), jumeau au niveau du résolveur :
+     * `Integration/Service/TravelRuleStorageTest::testAPeriodPlanWithoutWellbeingLinesRaisesInsteadOfFollowingTheSeason`.
      */
-    public function testALegacyPlanWithoutCopyEmitsTheSeasonBlock(): void
+    public function testAPeriodPlanWithoutWellbeingLinesFailsTheRequestInsteadOfFollowingTheSeason(): void
     {
         [$club, $season] = $this->seed();
 
@@ -151,24 +154,20 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
         $entry = $this->holidayPeriod($club, $season);
         $planId = $this->planIdOf($entry);
 
-        // On simule un plan d'AVANT la fonctionnalité : ses 4 lignes copiées sont supprimées.
-        // Sa règle de trajet, posée à sa naissance, reste la sienne (lot 9).
+        // Ses lignes de bien-être copiées à la naissance sont retirées ; sa règle de trajet reste la sienne (lot 9).
+        $removed = 0;
         foreach ($this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]) as $copied) {
             if (!$copied->isTravelRule()) {
                 $this->em->remove($copied);
+                ++$removed;
             }
         }
         $this->em->flush();
         $this->em->clear();
+        self::assertGreaterThan(0, $removed, 'témoin : le plan portait ses lignes de bien-être copiées');
 
-        $payload = $this->builder->buildForPlan($planId);
-
-        self::assertSame(
-            $this->resolver->resolve($club->getId(), $season->getId()),
-            $payload['implicitRules'],
-            'un plan legacy (zéro ligne) retombe sur la portée saison — repli vivant, byte-identique à l\'avant-fonctionnalité',
-        );
-        self::assertSame(['intensity' => 'PREFERRED', 'minRestDays' => 3], $payload['implicitRules']['coachRestDay']);
+        $this->expectException(LogicException::class);
+        $this->builder->buildForPlan($planId);
     }
 
     /**

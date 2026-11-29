@@ -2,8 +2,7 @@
 
 - **Status**: accepted — Date: 2026-08-19 (besoin fondateur, plan validé en session)
 - Programme **P2-44**.
-- **Remplacé en un point par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation en cours : le code livré
-  applique encore l'ancienne règle) : revalider le socle ne détruit plus les plans de période non commencés ; la copie à
+- **Remplacé en un point par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) : revalider le socle ne détruit plus les plans de période non commencés ; la copie à
   la naissance reste.
 
 ## Contexte
@@ -70,11 +69,11 @@ Invariants qui tiennent le mécanisme :
    réutilisé pour dire « cette version n'est pas née d'un solve ».
 5. **Zéro appel moteur, contrat inchangé** — le service n'émet aucun payload engine.
 
-**Revalider une AUTRE version de saison détruit les plans de période non commencés** (règle remplacée par l'ADR-0008, code non encore défait) —
-`ValidateScheduleController::__invoke` calcule `OverlayManager::periodPlansInvalidatedBySeasonChange`
-puis appelle `deletePeriodPlanForEntry(force: true)` sur le **plan entier** de chaque période non
-commencée (grille copiée comprise), pas seulement ses versions : une copie transcrite ne survit
-donc jamais à un socle qui a changé sous elle, sans mécanisme de détection de dérive dédié.
+**Revalider une AUTRE version de saison ne détruit aucun plan de période** (ADR-0008) : une copie transcrite garde ce
+qu'elle était, et la période ne suit pas le socle après sa naissance. Ce qu'elle reprend à sa naissance comprend les règles
+permanentes et les passerelles en vigueur, copiées dans son plan. En comblement, la référence émise au moteur est encore
+lue sur la version pointée du socle, au moment du geste (`EngineRequestComposer::socleReferenceSlots`) ; la photo de
+« garder ses créneaux de saison » ne la relit pas.
 
 ### Comblement partiel (`POST /api/schedules/{id}/fill`)
 
@@ -172,7 +171,7 @@ plan de fermeture ouvert depuis le radar ou le calendrier), Membre compris.
 8. **FERMETURES seulement** — une vacance réécrit sa grille de reprise, comparer dirait « tout a
    bougé ». Refus **422** nommé sur tout autre type de période et sur un plan SEASON ; **409** sur
    une version non `COMPLETED` ou un socle non pointé (route atteignable même là : une période déjà
-   commencée peut se retrouver face à un socle rouvert, qui ne détruit que les plans futurs).
+   commencée peut se retrouver face à un socle rouvert).
 9. **Lecture ouverte au Membre** — pas de gate management, aucune écriture.
 
 Le panneau front (`SocleDeviationPanel`, titré « Bilan par rang ») **s'ajoute** au panneau « à
