@@ -3,6 +3,7 @@
 // DiagnosticsPanel). Convention : clé camelCase par intention ; interpolation par fonctions typées.
 // Pas de lib i18n. JAMAIS en valeur : jour (→ shared/lib/days), heure/durée (→ time/duration),
 // marque (→ product), identifiant interne.
+import { COCKPIT_TEXTS } from "@/features/cockpit/texts";
 import { dayLabelLong } from "@/shared/lib/days";
 
 import type { PlacedAbsence, SocleDeviationRank, SocleDeviationTeam } from "./api";
@@ -163,6 +164,10 @@ export const PLANNING_TEXTS = {
     }
   },
   validateKeepsPeriodPlans: "Vos plannings de période gardent leurs règles, leur grille et leurs séances.",
+  // Chantier « bulle », PR 2 — sous la liste, quand elle porte un changement de structure (équipe, gymnase, coach).
+  validateStructureNote: "Ceux que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
+  // Bandeau de /planning d'un planning marqué par le serveur (même phrase que la carte de l'accueil).
+  structureChangedNotice: COCKPIT_TEXTS.structureChangedNotice,
   coachTakesOver: (team: string, coach: string): string => `Les séances de ${team} sont désormais tenues par ${coach}.`,
   noMainCoachAnyMore: (team: string): string => `Les séances de ${team} n'ont plus de coach principal.`,
   changesToConfirmAgain: "Ce qui change a bougé depuis l'annonce : relisez la liste avant de confirmer.",

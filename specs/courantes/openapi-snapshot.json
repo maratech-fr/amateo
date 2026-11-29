@@ -10592,7 +10592,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What deleting this entity would destroy \u2014 announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `slotsInForce` = touched sessions living in a version the plan POINTS AT. `declaredFixtures` = matches already SUBMITTED/VALIDATED to the federation that will lose their venue \u2014 announced, never blocking. Read-only."
+                        "description": "What deleting this entity would destroy \u2014 announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `plans` = every plan the deletion touches (a line of the entity other than an unchecked participation), finished period plans included, season plan first then by start date, each with its sessions of the entity in its validated (else loaded) version, its other lines (`settings`) and `finished`; after the deletion the unfinished ones read \"the club structure changed: this plan needs a review\". `declaredFixtures` = matches already SUBMITTED/VALIDATED to the federation that will lose their venue \u2014 announced, never blocking. Read-only."
                     },
                     "401": {
                         "description": "Unauthorized"
@@ -10615,7 +10615,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What deleting this entity would destroy \u2014 announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `slotsInForce` = touched sessions living in a version the plan POINTS AT. `declaredFixtures` = matches already SUBMITTED/VALIDATED to the federation that will lose their venue \u2014 announced, never blocking. Read-only."
+                        "description": "What deleting this entity would destroy \u2014 announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `plans` = every plan the deletion touches (a line of the entity other than an unchecked participation), finished period plans included, season plan first then by start date, each with its sessions of the entity in its validated (else loaded) version, its other lines (`settings`) and `finished`; after the deletion the unfinished ones read \"the club structure changed: this plan needs a review\". `declaredFixtures` = matches already SUBMITTED/VALIDATED to the federation that will lose their venue \u2014 announced, never blocking. Read-only."
                     },
                     "401": {
                         "description": "Unauthorized"
@@ -10661,7 +10661,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What deleting this entity would destroy \u2014 announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `slotsInForce` = touched sessions living in a version the plan POINTS AT. `placedFixtures` = matches currently placed in this venue (PLACED/SUBMITTED/VALIDATED) that will revert to \"to be placed\" when it is removed; `declaredFixtures` is the subset already SUBMITTED/VALIDATED to the federation that must be re-submitted \u2014 announced, never blocking. Read-only."
+                        "description": "What deleting this entity would destroy \u2014 announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `plans` = every plan the deletion touches (a line of the entity other than an unchecked participation), finished period plans included, season plan first then by start date, each with its sessions of the entity in its validated (else loaded) version, its other lines (`settings`) and `finished`; after the deletion the unfinished ones read \"the club structure changed: this plan needs a review\". `placedFixtures` = matches currently placed in this venue (PLACED/SUBMITTED/VALIDATED) that will revert to \"to be placed\" when it is removed; `declaredFixtures` is the subset already SUBMITTED/VALIDATED to the federation that must be re-submitted \u2014 announced, never blocking. Read-only."
                     },
                     "401": {
                         "description": "Unauthorized"
@@ -21198,7 +21198,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "The club has seen this alert of the period plan (for every manager of the club), dated the club day.",
+                        "description": "The club has seen this alert of the plan (for every manager of the club). A period alert is dated the club day (`alertSeenDate`); `structure_changed` clears the \"the club structure changed: this plan needs a review\" mark of any plan, season plan included, and answers `{id}` only.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -21247,7 +21247,8 @@
                                         "type": "string",
                                         "enum": [
                                             "auto_validated",
-                                            "started_without_plan"
+                                            "started_without_plan",
+                                            "structure_changed"
                                         ],
                                         "description": "The alert seen"
                                     }
@@ -35555,6 +35556,11 @@
                         "description": "Le club a vu que la p\u00e9riode a commenc\u00e9 sans planning : elle sort du radar jusqu'\u00e0 sa fin.",
                         "default": false,
                         "type": "boolean"
+                    },
+                    "structureChanged": {
+                        "description": "La structure du club (\u00e9quipe, gymnase, coach) a chang\u00e9 pour ce planning : il est \u00e0 revoir, jusqu'\u00e0 \u00ab J'ai vu \u00bb ou\nune version r\u00e9ussie n\u00e9e apr\u00e8s. Toujours faux pour un planning de p\u00e9riode termin\u00e9.",
+                        "default": false,
+                        "type": "boolean"
                     }
                 }
             },
@@ -35702,6 +35708,11 @@
                         "description": "Le club a vu que la p\u00e9riode a commenc\u00e9 sans planning : elle sort du radar jusqu'\u00e0 sa fin.",
                         "default": false,
                         "type": "boolean"
+                    },
+                    "structureChanged": {
+                        "description": "La structure du club (\u00e9quipe, gymnase, coach) a chang\u00e9 pour ce planning : il est \u00e0 revoir, jusqu'\u00e0 \u00ab J'ai vu \u00bb ou\nune version r\u00e9ussie n\u00e9e apr\u00e8s. Toujours faux pour un planning de p\u00e9riode termin\u00e9.",
+                        "default": false,
+                        "type": "boolean"
                     }
                 }
             },
@@ -35820,6 +35831,11 @@
                             },
                             "radarDismissed": {
                                 "description": "Le club a vu que la p\u00e9riode a commenc\u00e9 sans planning : elle sort du radar jusqu'\u00e0 sa fin.",
+                                "default": false,
+                                "type": "boolean"
+                            },
+                            "structureChanged": {
+                                "description": "La structure du club (\u00e9quipe, gymnase, coach) a chang\u00e9 pour ce planning : il est \u00e0 revoir, jusqu'\u00e0 \u00ab J'ai vu \u00bb ou\nune version r\u00e9ussie n\u00e9e apr\u00e8s. Toujours faux pour un planning de p\u00e9riode termin\u00e9.",
                                 "default": false,
                                 "type": "boolean"
                             }

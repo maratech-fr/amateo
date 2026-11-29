@@ -9,6 +9,7 @@ use App\ApiResource\SchedulePlanResource;
 use App\Entity\Club;
 use App\Entity\SchedulePlan;
 use App\Enum\SchedulePlanType;
+use App\Plans\StructureMark;
 use App\Service\ClosureWindowPlanner;
 use App\Service\ClubDay;
 use App\Service\PeriodPlanAlertResolver;
@@ -34,6 +35,7 @@ class SchedulePlanStateProvider extends AbstractStateProvider
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly PeriodPlanAlertResolver $alertResolver,
         private readonly ClubDay $clubDay,
+        private readonly StructureMark $structureMark,
     ) {
         parent::__construct($entityManager, $requestStack, $pagination);
     }
@@ -75,24 +77,28 @@ class SchedulePlanStateProvider extends AbstractStateProvider
      * Validation automatique d'un planning de période — `autoValidated`, `alert`, `radarDismissed`
      * calculés EN LOT : les faits de tous les plans de période en une requête, puis le résolveur
      * pur, au jour du club (fuseau, horloge simulée d'une démo). L'item passe par ce même chemin.
+     * `structureChanged` aussi, pour tout plan, saison comprise : la marque lue en base, éteinte pour
+     * une période terminée au jour du club.
      *
      * @param array<int, SchedulePlanResource> $outputs
      */
     protected function decorateCollection(array $outputs): void
     {
+        $clubId = $this->requestStack->getCurrentRequest()?->attributes->get('_club_id');
+        $club = \is_string($clubId) && '' !== $clubId ? $this->entityManager->find(Club::class, $clubId) : null;
+        if (!$club instanceof Club) {
+            return;
+        }
+
+        $marked = $this->structureMark->markedAmong(array_values(array_map(static fn (SchedulePlanResource $dto): string => $dto->id, $outputs)), $this->clubDay->todayYmdFor($club));
         $periodPlanIds = [];
         foreach ($outputs as $dto) {
+            $dto->structureChanged = isset($marked[$dto->id]);
             if (SchedulePlanType::SEASON !== $dto->type) {
                 $periodPlanIds[] = $dto->id;
             }
         }
         if ([] === $periodPlanIds) {
-            return;
-        }
-
-        $clubId = $this->requestStack->getCurrentRequest()?->attributes->get('_club_id');
-        $club = \is_string($clubId) && '' !== $clubId ? $this->entityManager->find(Club::class, $clubId) : null;
-        if (!$club instanceof Club) {
             return;
         }
 

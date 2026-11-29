@@ -1,5 +1,13 @@
-import type { DeletionImpact } from "@/shared/api/deletionImpact";
+import type { DeletionImpact, DeletionImpactPlan } from "@/shared/api/deletionImpact";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
+
+/** « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». */
+function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean): string {
+  const coachless = sessionsLoseCoach ? " sans coach" : "";
+  const sessions = 0 === plan.sessions ? "aucune séance" : `${plan.sessions} ${plan.sessions > 1 ? "séances" : "séance"}${coachless}`;
+  const settings = 0 === plan.settings ? "" : `, ${plan.settings} ${plan.settings > 1 ? "réglages" : "réglage"}`;
+  return `${sessions}${settings}${plan.finished ? " (terminé)" : ""}`;
+}
 
 interface DeleteConfirmProps {
   open: boolean;
@@ -20,6 +28,8 @@ interface DeleteConfirmProps {
    * names them explicitly. Set for team / venue / slot (not coach).
    */
   affectsPeriodPlans?: boolean;
+  /** Un coach supprimé : ses séances restent, sans coach (« 2 séances sans coach » par planning touché). */
+  sessionsLoseCoach?: boolean;
   /** Une conséquence que seul l'appelant connaît, dite en clair avant le geste. */
   note?: string;
   confirmLabel?: string;
@@ -39,8 +49,9 @@ interface DeleteConfirmProps {
  * disparaître en silence faute de traduction ici.
  *
  * Trois précisions que le serveur ajoute et qui décident du geste : le geste est-il REFUSÉ
- * (périmètre engagé), combien de séances touchées vivent dans le planning **en vigueur**, et
- * combien de matchs **déjà déclarés à la fédération** perdront leur salle (DOC-2).
+ * (périmètre engagé), quels **plannings** sont touchés (chacun avec ses séances et ses réglages,
+ * période terminée comprise), et combien de matchs **déjà déclarés à la fédération** perdront
+ * leur salle (DOC-2).
  *
  * Tant que l'impact n'a pas répondu, la confirmation reste DÉSACTIVÉE — confirmer à l'aveugle
  * est exactement le défaut corrigé ici.
@@ -52,6 +63,7 @@ export function DeleteConfirm({
   impactLoading = false,
   impactFailed = false,
   affectsPeriodPlans = false,
+  sessionsLoseCoach = false,
   note,
   confirmLabel = "Supprimer",
   onConfirm,
@@ -70,6 +82,7 @@ export function DeleteConfirm({
   // phrase est rendue, pour ne pas dire deux fois la même chose. Filtre par CLÉ (jamais le libellé,
   // porté par le serveur). placedFixtures = 0 → la puce n'existe de toute façon pas.
   const lines = (impact?.lines ?? []).filter((line) => !(placedFixtures > 0 && "venue_fixture" === line.key));
+  const plans = impact?.plans ?? [];
   const description = (
     <>
       {undefined !== note ? <p className="mb-3 text-foreground">{note}</p> : null}
@@ -94,10 +107,22 @@ export function DeleteConfirm({
               </ul>
             </>
           ) : null}
-          {undefined !== impact && null !== impact && impact.slotsInForce > 0 ? (
-            <p className="mt-3 text-foreground">
-              Dont <strong>{impact.slotsInForce}</strong> {impact.slotsInForce > 1 ? "séances" : "séance"} du planning <strong>en vigueur</strong>. Vos plannings terminés passeront en «&nbsp;périmé&nbsp;» — régénérez pour retrouver un état sûr.
-            </p>
+          {/* Bulle, PR 2 — chaque planning touché, servi par le serveur, période terminée comprise ; après la
+              suppression, ceux qui ne sont pas terminés se diront « à revoir ». */}
+          {plans.length > 0 ? (
+            <div className="mt-3 text-foreground">
+              <p>Plannings touchés&nbsp;:</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                {plans.map((plan) => (
+                  <li key={plan.planId}>
+                    <strong>{plan.name}</strong>&nbsp;: {touchedPlanDetail(plan, sessionsLoseCoach)}
+                  </li>
+                ))}
+              </ul>
+              {plans.some((plan) => !plan.finished) ? (
+                <p className="mt-2">Les plannings en cours ou à venir afficheront «&nbsp;La structure du club a changé&nbsp;: ce planning est à revoir.&nbsp;»</p>
+              ) : null}
+            </div>
           ) : null}
           {/* P4-270 — on ne refuse pas le geste (un gymnase qui ferme, ça arrive), on dit la
               VÉRITÉ du comportement : les matchs placés ici redeviennent « à placer », et le

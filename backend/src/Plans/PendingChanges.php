@@ -42,6 +42,7 @@ final readonly class PendingChanges
         private ClockInterface $clock,
         #[Autowire(service: 'cache.schedule')]
         private TagAwareCacheInterface $scheduleCache,
+        private StructureMark $structureMark,
     ) {}
 
     /**
@@ -116,6 +117,8 @@ final readonly class PendingChanges
             $this->entityManager->flush();
 
             $this->planComposition->settleLines($seasonId, $adopted);
+            // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
+            $this->structureMark->markWhereChecked($seasonId, $changes);
             if ($changes->changesCold()) {
                 $this->entityManager->getConnection()->executeStatement(
                     'UPDATE schedule_plan SET cold_changed_at = ? WHERE id = ?',

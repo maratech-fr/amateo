@@ -8,8 +8,6 @@ use App\Entity\Coach;
 use App\Entity\Competition;
 use App\Entity\FederalTracking;
 use App\Entity\Fixture;
-use App\Entity\SchedulePlan;
-use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
@@ -46,6 +44,7 @@ final readonly class DeletionImpactCounter
     public function __construct(
         private EntityManagerInterface $entityManager,
         private TeamEngagementGuard $teamEngagementGuard,
+        private TouchedPlans $touchedPlans,
     ) {}
 
     public function forTeam(Team $team): DeletionImpact
@@ -61,7 +60,7 @@ final readonly class DeletionImpactCounter
             $target,
             blocked: $engaged,
             reason: $engaged ? 'Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération. Elle ne peut plus être supprimée.' : null,
-            slotField: 'teamId',
+            kind: 'team',
             placedFixtures: 0,
             declaredFixtures: 0,
         );
@@ -82,7 +81,7 @@ final readonly class DeletionImpactCounter
             $target,
             blocked: $blocked,
             reason: $blocked ? 'Ce gymnase accueille des matchs : le supprimer les laisserait sans salle. Retirez-les d\'abord, puis supprimez le gymnase.' : null,
-            slotField: 'venueId',
+            kind: 'venue',
             placedFixtures: $placedFixtures,
             declaredFixtures: $this->declaredFixturesOnVenue($target),
         );
@@ -97,10 +96,9 @@ final readonly class DeletionImpactCounter
             $target,
             blocked: false,
             reason: null,
-            // Une séance ne meurt pas avec son coach, elle le perd (`ClearFieldStep`) — mais
-            // c'est bien la même colonne qu'on compte pour savoir si le planning en vigueur
-            // est touché.
-            slotField: 'coachId',
+            // Une séance ne meurt pas avec son coach, elle le perd (`ClearFieldStep`) : ses
+            // plannings sont touchés quand même.
+            kind: 'coach',
             placedFixtures: 0,
             declaredFixtures: 0,
         );
@@ -131,13 +129,14 @@ final readonly class DeletionImpactCounter
             $lines[] = ['key' => $label->key, 'count' => $count, 'one' => $label->one, 'many' => $label->many];
         }
 
-        return new DeletionImpact(blocked: false, reason: null, lines: $lines, slotsInForce: 0, placedFixtures: 0, declaredFixtures: 0);
+        return new DeletionImpact(blocked: false, reason: null, lines: $lines, plans: [], placedFixtures: 0, declaredFixtures: 0);
     }
 
     /**
-     * @param list<CascadeStep> $steps
+     * @param list<CascadeStep>      $steps
+     * @param 'team'|'venue'|'coach' $kind
      */
-    private function build(array $steps, DeletionTarget $target, bool $blocked, ?string $reason, string $slotField, int $placedFixtures, int $declaredFixtures): DeletionImpact
+    private function build(array $steps, DeletionTarget $target, bool $blocked, ?string $reason, string $kind, int $placedFixtures, int $declaredFixtures): DeletionImpact
     {
         $this->disableTenantFilters($this->entityManager);
 
@@ -155,46 +154,7 @@ final readonly class DeletionImpactCounter
             $lines[] = ['key' => $label->key, 'count' => $count, 'one' => $label->one, 'many' => $label->many];
         }
 
-        return new DeletionImpact($blocked, $reason, $lines, $this->slotsInForce($target, $slotField), $placedFixtures, $declaredFixtures);
-    }
-
-    /**
-     * Les séances touchées qui vivent dans une version EN VIGUEUR — celle que le plan POINTE
-     * (ADR-0002), saison comme période. Aucun pointeur → aucune séance en vigueur.
-     */
-    private function slotsInForce(DeletionTarget $target, string $slotField): int
-    {
-        /** @var list<string> $chosen */
-        $chosen = array_values(array_filter(array_map(
-            static fn (SchedulePlan $plan): ?string => $plan->getChosenScheduleId(),
-            // AUD-BCK-17 — clubId EXPLICITE, comme partout ailleurs dans ce compteur. Les filtres
-            // Doctrine sont désactivés ici (cf. docblock de classe) : la borne club+saison portée
-            // par chaque étape EST la frontière, ce n'est pas une ceinture de plus. Sans effet
-            // pratique aujourd'hui (une saison appartient à un club, et le COUNT final re-borne
-            // club+saison), mais c'était le SEUL endroit du lot où la convention cassait — et une
-            // convention qui souffre une exception cesse d'en être une.
-            $this->entityManager->getRepository(SchedulePlan::class)->findBy([
-                'clubId' => $target->clubId,
-                'seasonId' => $target->seasonId,
-            ]),
-        )));
-        if ([] === $chosen) {
-            return 0;
-        }
-
-        return (int) $this->entityManager->createQueryBuilder()
-            ->select('COUNT(e.id)')
-            ->from(ScheduleSlotTemplate::class, 'e')
-            ->where(\sprintf('e.%s = :value', $slotField))
-            ->andWhere('e.clubId = :clubId')
-            ->andWhere('e.seasonId = :seasonId')
-            ->andWhere('e.scheduleId IN (:chosen)')
-            ->setParameter('value', $target->id)
-            ->setParameter('clubId', $target->clubId)
-            ->setParameter('seasonId', $target->seasonId)
-            ->setParameter('chosen', $chosen)
-            ->getQuery()
-            ->getSingleScalarResult();
+        return new DeletionImpact($blocked, $reason, $lines, $this->touchedPlans->of($steps, $target, $kind), $placedFixtures, $declaredFixtures);
     }
 
     /**

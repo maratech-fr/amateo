@@ -65,6 +65,33 @@ final readonly class PlanChanges
         return $this->rows;
     }
 
+    /**
+     * Les équipes et les gymnases que touche un changement de STRUCTURE de la liste (chantier « bulle », PR 2) : une
+     * équipe ou un gymnase modifié, ajouté ou retiré, l'équipe d'un lien de coach ou d'un coach-joueur qui change. Les
+     * plans de période où l'un d'eux est coché seront « à revoir » ({@see StructureMark::markWhereChecked}).
+     *
+     * @return array{teams: list<string>, venues: list<string>}
+     */
+    public function structureObjects(): array
+    {
+        $teams = [];
+        foreach (array_keys($this->rows['Team'] ?? []) as $teamId) {
+            $teams[(string) $teamId] = true;
+        }
+        foreach (['TeamCoach', 'CoachPlayerMembership'] as $family) {
+            foreach ($this->rows[$family] ?? [] as [$before, $after]) {
+                foreach ([$before, $after] as $row) {
+                    if (\is_array($row) && \is_string($row['teamId'] ?? null)) {
+                        $teams[$row['teamId']] = true;
+                    }
+                }
+            }
+        }
+        $venues = array_map(strval(...), array_keys($this->rows['Venue'] ?? []));
+
+        return ['teams' => array_map(strval(...), array_keys($teams)), 'venues' => $venues];
+    }
+
     /** La même liste, plus la ligne des séances déplacées quand il y en a (pour information, hors du froid). */
     public function withMovedSessions(int $count): self
     {

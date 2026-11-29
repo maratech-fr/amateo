@@ -10,8 +10,10 @@ use App\Access\Module;
 use App\Entity\Fixture;
 use App\Entity\Schedule;
 use App\Enum\ScheduleStatus;
+use App\Plans\PlanChanges;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\StructureMark;
 use App\Plans\ValidationImpact;
 use App\Service\FixtureVenueLossMarker;
 use App\Service\OrphanedFixtureFinder;
@@ -63,6 +65,7 @@ final class ValidateScheduleController extends AbstractController implements Sea
         private readonly PlanComposition $planComposition,
         private readonly ValidationImpact $validationImpact,
         private readonly ClockInterface $clock,
+        private readonly StructureMark $structureMark,
     ) {}
 
     // SEC-13 — la cible est le Schedule nommé dans l'URL (id de version).
@@ -178,8 +181,10 @@ final class ValidateScheduleController extends AbstractController implements Sea
 
             // Pointeur + suppression des versions sœurs commitent ensemble (un échec en cours de route ne doit pas
             // laisser un plan à moitié basculé).
+            // Ce que la validation change, lu avant de pointer (après, la version en vigueur est celle-ci et rien ne change).
+            $changes = null === $currentlyChosen ? new PlanChanges([]) : $this->validationImpact->ofVersion($schedule)['changes'];
             // La date de la dernière validation qui a changé du froid : une doléance reçue avant porte la mention.
-            if (null !== $currentlyChosen && $this->validationImpact->ofVersion($schedule)['changes']->changesCold()) {
+            if ($changes->changesCold()) {
                 $this->entityManager->getConnection()->executeStatement(
                     'UPDATE schedule_plan SET cold_changed_at = ? WHERE id = ?',
                     [$this->clock->now()->format(\DATE_ATOM), $planId],
@@ -221,6 +226,8 @@ final class ValidateScheduleController extends AbstractController implements Sea
             if ($socleChanges) {
                 $this->planComposition->settleLines($schedule->getSeasonId(), $this->planStates->of($schedule->getId()));
             }
+            // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
+            $this->structureMark->markWhereChecked($schedule->getSeasonId(), $changes);
 
             // P2-52 (RMM-10) — LA VALIDATION EST LA GÂCHETTE. Un match pointant une salle
             // disparue (gymnase supprimé, ou pointeur laissé pendouillant par une exploration

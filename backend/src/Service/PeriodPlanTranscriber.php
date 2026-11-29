@@ -242,6 +242,9 @@ final class PeriodPlanTranscriber
         $schedule->setManuallyEditedSinceGeneration(false);
         $this->entityManager->flush();
         $this->planStates->store($schedule, $state);
+        // Chantier « bulle », PR 2 : la version transcrite est une version réussie, née maintenant ; elle éteint « la
+        // structure du club a changé » posée avant elle.
+        $this->schedulePlanProvisioner->clearStructureChange($schedulePlanId, $schedule->getCreatedAt());
 
         return new PeriodTranscriptionResult($schedule->getId(), $schedule->getVersionNumber(), $copied, $toReplace);
     }

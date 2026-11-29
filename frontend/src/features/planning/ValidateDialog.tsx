@@ -35,6 +35,9 @@ export interface ChangesAnnouncement {
  * et leurs séances (ADR-0008) — « Valider ces modifications » le dit déjà dans son introduction. Le serveur décide ;
  * l'écran affiche.
  */
+/** Les familles de STRUCTURE de la liste (équipe, gymnase, coach principal, coach-joueur) : les plannings qu'elles concernent seront « à revoir ». */
+const STRUCTURE_FAMILIES: readonly string[] = ["Team", "Venue", "TeamCoach", "CoachPlayerMembership"];
+
 function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcement: ChangesAnnouncement; keepsPeriodPlansNote?: boolean }) {
   // Une règle (un groupe) porte sa ligne de plan (ses membres) à côté : la règle seule se dit, la ligne ne la double pas.
   const lines = announcement.changes.filter(
@@ -71,7 +74,13 @@ function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcem
           </ul>
         </>
       )}
-      {keepsPeriodPlansNote ? <p className="mt-2">{PLANNING_TEXTS.validateKeepsPeriodPlans}</p> : null}
+      {keepsPeriodPlansNote ? (
+        <p className="mt-2">
+          {PLANNING_TEXTS.validateKeepsPeriodPlans}
+          {/* Bulle, PR 2 — la liste porte un changement de structure : les plannings qu'il concerne seront à revoir. */}
+          {lines.some((line) => STRUCTURE_FAMILIES.includes(line.family)) ? <> {PLANNING_TEXTS.validateStructureNote}</> : null}
+        </p>
+      ) : null}
     </div>
   );
 }

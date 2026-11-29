@@ -26,7 +26,7 @@ final readonly class SchedulePlanAlertPaths implements CustomPathContributor
             operationId: 'postSchedulePlanAlertSeen',
             tags: ['SchedulePlan'],
             responses: [
-                '200' => $this->schemas->jsonResponse('The club has seen this alert of the period plan (for every manager of the club), dated the club day.', [
+                '200' => $this->schemas->jsonResponse('The club has seen this alert of the plan (for every manager of the club). A period alert is dated the club day (`alertSeenDate`); `structure_changed` clears the "the club structure changed: this plan needs a review" mark of any plan, season plan included, and answers `{id}` only.', [
                     'type' => 'object',
                     'properties' => [
                         'id' => ['type' => 'string', 'format' => 'uuid'],
@@ -44,7 +44,7 @@ final readonly class SchedulePlanAlertPaths implements CustomPathContributor
                 'type' => 'object',
                 'required' => ['kind'],
                 'properties' => [
-                    'kind' => ['type' => 'string', 'enum' => ['auto_validated', 'started_without_plan'], 'description' => 'The alert seen'],
+                    'kind' => ['type' => 'string', 'enum' => ['auto_validated', 'started_without_plan', 'structure_changed'], 'description' => 'The alert seen'],
                 ],
             ]),
         )));
