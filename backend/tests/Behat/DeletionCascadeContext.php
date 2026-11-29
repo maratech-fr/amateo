@@ -79,6 +79,11 @@ final class DeletionCascadeContext extends BaseContext
     /** Faux pour le seul coach sans séance : tout autre objet du scénario tient des séances dans chaque planning. */
     private bool $doomedHoldsSessions = true;
 
+    /** Le coach sans séance « Lou » et son indisponibilité, posés avant la validation du socle : chaque période en a la copie. */
+    private string $louCoachId = '';
+
+    private string $louRuleId = '';
+
     #[Given('un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré')]
     public function unPetitClubDeTroisEquipes(): void
     {
@@ -612,6 +617,13 @@ final class DeletionCascadeContext extends BaseContext
     public function unPetitClubAvecNoelTermineEtFevrierEnCours(): void
     {
         $this->buildSmallClub();
+        // Un coach sans séance et son indisponibilité, en vigueur avant la naissance des vacances : chacune en reçoit la
+        // copie (décochée, nature des vacances). Il ne touche aucun autre objet du scénario.
+        $this->louCoachId = $this->createdId($this->apiPost('coaches', ['firstName' => 'Lou'], $this->smallClubToken), 'coach Lou');
+        $this->louRuleId = $this->createdId($this->apiPost('constraints', [
+            'name' => 'Lou · indisponible le vendredi', 'scope' => 'COACH', 'scopeTargetId' => $this->louCoachId,
+            'family' => 'COACH_AVAILABILITY', 'ruleType' => 'HARD', 'config' => ['unavailableDays' => [5]], 'isActive' => true,
+        ], $this->smallClubToken), 'indisponibilité de Lou');
         $this->generateAndValidateSmallClubSocle();
         $this->seasonId = $this->dbalScalar(\sprintf('SELECT season_id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
         $this->structurePlans['saison'] = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
@@ -755,21 +767,27 @@ final class DeletionCascadeContext extends BaseContext
     }
 
     /**
-     * Un coach sans équipe (donc sans séance) et son indisponibilité, cochée pour les vacances de février par le geste de
-     * l'étape Règles de la période ; rend l'id du coach.
+     * Le coach sans séance « Lou » : son indisponibilité, copiée dans février à sa naissance, y est cochée par le geste réel
+     * (`PUT` sur la copie servie par la liste de février).
      */
     private function coachWithoutSessionsCheckedInFebruary(): string
     {
-        $coachId = $this->createdId($this->apiPost('coaches', ['firstName' => 'Lou'], $this->smallClubToken), 'coach Lou');
-        $ruleId = $this->createdId($this->apiPost('constraints', [
-            'name' => 'Lou · indisponible le vendredi', 'scope' => 'COACH', 'scopeTargetId' => $coachId,
-            'family' => 'COACH_AVAILABILITY', 'ruleType' => 'HARD', 'config' => ['unavailableDays' => [5]], 'isActive' => true,
-        ], $this->smallClubToken), 'indisponibilité de Lou');
-        $this->createdId($this->apiPost('constraint_period_overrides', [
-            'schedulePlanId' => $this->structurePlans['février'], 'constraintId' => $ruleId, 'isActive' => true,
-        ], $this->smallClubToken), 'coche de l\'indisponibilité de Lou dans février');
+        $list = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s&itemsPerPage=1000', $this->structurePlans['février']), $this->smallClubToken);
+        $copyId = null;
+        foreach (\is_array($list['json']['member'] ?? null) ? $list['json']['member'] : [] as $row) {
+            if (\is_array($row) && $this->louRuleId === ($row['constraintId'] ?? null)) {
+                $copyId = (string) ($row['id'] ?? '');
+            }
+        }
+        if (null === $copyId || '' === $copyId) {
+            throw new RuntimeException(\sprintf('décor : février devrait porter la copie de l\'indisponibilité de Lou (HTTP %d) : %s', $list['status'], json_encode($list['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $ticked = $this->apiPut(\sprintf('constraint_period_overrides/%s', $copyId), ['isActive' => true], $this->smallClubToken);
+        if (200 !== $ticked['status']) {
+            throw new RuntimeException(\sprintf('cocher l\'indisponibilité de Lou dans février a répondu %d', $ticked['status']));
+        }
 
-        return $coachId;
+        return $this->louCoachId;
     }
 
     /** Les séances de l'objet dans la version en vigueur du plan, à défaut sa version chargée, à défaut sa version terminée la plus récente. */

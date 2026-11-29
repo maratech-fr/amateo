@@ -435,6 +435,42 @@ final class BubbleRulesConversionTest extends KernelTestCase
         self::assertSame($before, $this->footprint($admin), 'rien n\'est écrit');
     }
 
+    /**
+     * Ligne 21, cas d'une période sans aucune ligne de règle : une saison sans règle permanente mais avec une passerelle,
+     * une fermeture née avant la PR 3b. Après la conversion, la fermeture porte la copie de la passerelle et sa demande
+     * l'émet toujours, sous l'identifiant de la source ; `--check` rend 0.
+     */
+    public function testAPeriodWithoutAnyRuleLineStillReceivesTheCopiesOfItsLinks(): void
+    {
+        $admin = $this->openMigrated(self::CLOSURE_DECOR);
+        $admin->executeStatement('DELETE FROM plan_constraint');
+        $admin->executeStatement('DELETE FROM "constraint" WHERE season_id = ? AND calendar_entry_id IS NULL', [self::ER_SEASON]);
+        $this->captureOrFail();
+        $plan = $this->closurePlan($admin);
+        $seasonPlan = $this->seasonPlan($admin);
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_constraint WHERE schedule_plan_id = ?', [$plan]), 'témoin : la fermeture ne porte aucune ligne de règle');
+        $links = $admin->fetchAllAssociative('SELECT id, team_a_id, team_b_id, training_intensity FROM team_link WHERE schedule_plan_id = ? ORDER BY id', [$seasonPlan]);
+        self::assertNotSame([], $links, 'témoin : le planning de saison porte une passerelle');
+
+        [$code, $output] = $this->convert();
+        self::assertSame(0, $code, 'la conversion réussit : ' . $output);
+
+        $linkCopies = [];
+        foreach ($admin->fetchAllAssociative('SELECT id, copied_from_id FROM team_link WHERE schedule_plan_id = ? ORDER BY copied_from_id', [$plan]) as $row) {
+            $linkCopies[(string) $row['copied_from_id']] = (string) $row['id'];
+        }
+        self::assertSame(array_map(static fn (array $link): string => (string) $link['id'], $links), array_keys($linkCopies), 'la fermeture reçoit une copie par passerelle en vigueur, même sans aucune ligne de règle');
+        self::assertSame(0, $this->convert(check: true)[0], '`--check` rend 0 : rien ne reste à convertir');
+
+        $this->scopeGucToClub(self::ER_CLUB);
+        $body = $this->runGeneration(self::ER_PERIOD_P1)['body'];
+        self::assertSame(
+            array_map(static fn (array $link): array => ['id' => (string) $link['id'], 'teamAId' => (string) $link['team_a_id'], 'teamBId' => (string) $link['team_b_id'], 'intensity' => (string) $link['training_intensity']], $links),
+            $body['teamLinks'] ?? null,
+            'la demande de la fermeture émet toujours la passerelle, sous l\'identifiant de sa source',
+        );
+    }
+
     protected function tearDown(): void
     {
         if ($this->opened) {
