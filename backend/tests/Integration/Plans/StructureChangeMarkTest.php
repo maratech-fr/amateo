@@ -119,6 +119,37 @@ final class StructureChangeMarkTest extends WebTestCase
     }
 
     /**
+     * L'autre guichet de la validation, « régénérer puis valider » (`POST /api/schedules/{id}/validate`) : le coach
+     * principal remplacé marque février aussi, et seulement février.
+     */
+    public function testValidatingARegeneratedVersionMarksTheSamePeriods(): void
+    {
+        $this->replaceTheMainCoach();
+        $regenerated = $this->loadVersionOf($this->soclePlanId);
+        $this->makeLoaded($regenerated);
+        $this->em->flush();
+
+        $this->call('POST', '/api/schedules/' . $regenerated->getId() . '/validate');
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => true, 'easter' => false], $this->marks(), 'valider la version régénérée marque février seule');
+    }
+
+    /**
+     * Le deuxième écrivain (ligne 10 du plan) : une équipe créée après la naissance des périodes y arrive décochée et marque
+     * les périodes non terminées (février, Pâques), pas Noël (terminée), pas le planning de saison où elle naît cochée.
+     * Angle second, sur un axe §7.1 (cycle des plans), qui seul couvre la période terminée ; jumeau Behat :
+     * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « Une équipe ou un gymnase créé après la naissance d'une
+     * période y arrive décoché ».
+     */
+    public function testATeamCreatedAfterTheBirthMarksTheUnfinishedPeriodsItArrivesUncheckedIn(): void
+    {
+        $this->loadTeam('U15 créée en cours de saison');
+
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => true, 'easter' => true], $this->marks(), 'les périodes non terminées où elle arrive décochée sont « à revoir »');
+    }
+
+    /**
      * Une version de février née AVANT la marque, générée et finie après, n'éteint rien ; une version née après, réussie,
      * l'éteint (témoin positif : sans lui, « n'éteint rien » serait vrai d'une extinction jamais écrite). La version d'avant
      * est un brouillon pendant la validation : « Valider ces modifications » est refusé tant qu'une génération court.
