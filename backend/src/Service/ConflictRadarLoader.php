@@ -9,18 +9,16 @@ use App\Entity\ClubLeagueWindow;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Competition;
 use App\Entity\Fixture;
-use App\Entity\MatchConstraint;
 use App\Entity\Season;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\TeamMatchHabit;
 use App\Entity\VenueMatchWindow;
-use App\Enum\ConstraintScope;
-use App\Enum\RuleIntensity;
 use App\Matches\CompetitionRegistry;
 use App\Plans\InForce;
 use App\Repository\ClubRepository;
+use App\Repository\MatchConstraintRepository;
 use App\Repository\SharedCompetitionDeadlineRepository;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -61,6 +59,7 @@ final class ConflictRadarLoader
         private readonly PlanHoldingInputs $planHoldingInputs,
         private readonly CompetitionRegistry $competitionRegistry,
         private readonly InForce $inForce,
+        private readonly MatchConstraintRepository $matchConstraints,
     ) {}
 
     /**
@@ -126,29 +125,16 @@ final class ConflictRadarLoader
         // P4-272 ③ — les règles de match du club (scope CLUB), sous les mêmes filtres
         // tenant+saison. Le détecteur ne SIGNALE (CLUB_RULE_VIOLATION) que les règles
         // HARD violées par un domicile posé ; il fait le tri lui-même.
-        /** @var list<MatchConstraint> $clubRuleRows */
-        $clubRuleRows = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::CLUB]);
-        $clubRules = array_map(static fn (MatchConstraint $rule): array => [
-            'ruleType' => $rule->getRuleType()->value,
-            'daysOfWeek' => $rule->getDaysOfWeek(),
-            'kickoffMin' => $rule->getKickoffMin()?->format('H:i'),
-            'kickoffMax' => $rule->getKickoffMax()?->format('H:i'),
-        ], $clubRuleRows);
+        $clubRules = array_map(static fn (array $rule): array => [
+            'ruleType' => $rule['ruleType'],
+            'daysOfWeek' => $rule['daysOfWeek'],
+            'kickoffMin' => $rule['kickoffMin'],
+            'kickoffMax' => $rule['kickoffMax'],
+        ], $this->matchConstraints->kickoffRules());
         // P4-272 ④ — les INTERDICTIONS de gymnase par équipe (scope TEAM, HARD). Le
         // détecteur SIGNALE (TEAM_VENUE_FORBIDDEN) un domicile posé dans un gymnase
         // interdit. teamId → liste des gymnases interdits ; sous les mêmes filtres tenant.
-        /** @var list<MatchConstraint> $teamVenueBanRows */
-        $teamVenueBanRows = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::TEAM]);
-        $forbiddenVenuesByTeam = [];
-        foreach ($teamVenueBanRows as $ban) {
-            $teamId = $ban->getScopeTargetId();
-            $venueId = $ban->getVenueId();
-            if (RuleIntensity::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
-                continue;
-            }
-            $forbiddenVenuesByTeam[$teamId][$venueId] = true;
-        }
-        $forbiddenVenuesByTeam = array_map(static fn (array $set): array => array_keys($set), $forbiddenVenuesByTeam);
+        $forbiddenVenuesByTeam = $this->matchConstraints->forbiddenVenuesByTeam();
         // D1 rule 3 — the club's civil today drops already-played matches from the
         // radar (foyer ClubDay, never rebuilt inline).
         $clubToday = $club instanceof Club ? $this->clubDay->todayFor($club) : null;
@@ -222,18 +208,12 @@ final class ConflictRadarLoader
         // JAMAIS cette alerte de match — elles ne sont donc plus unies ici
         // ({@see MatchCoachUnavailableRadarSourceTest}).
         $coachUnavailabilities = [];
-        /** @var list<MatchConstraint> $coachUnavailabilityRows */
-        $coachUnavailabilityRows = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::COACH]);
-        foreach ($coachUnavailabilityRows as $unavailability) {
-            $coachId = $unavailability->getScopeTargetId();
-            if (null === $coachId) {
-                continue;
-            }
-            $kickoffMin = $unavailability->getKickoffMin()?->format('H:i');
-            $kickoffMax = $unavailability->getKickoffMax()?->format('H:i');
-            foreach ($unavailability->getDaysOfWeek() as $dayOfWeek) {
+        foreach ($this->matchConstraints->coachUnavailabilities() as $unavailability) {
+            $kickoffMin = $unavailability['kickoffMin'];
+            $kickoffMax = $unavailability['kickoffMax'];
+            foreach ($unavailability['daysOfWeek'] as $dayOfWeek) {
                 $coachUnavailabilities[] = [
-                    'coachId' => $coachId,
+                    'coachId' => $unavailability['coachId'],
                     'dayOfWeek' => $dayOfWeek,
                     'kickoffMin' => $kickoffMin,
                     'kickoffMax' => $kickoffMax,
