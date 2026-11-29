@@ -530,8 +530,9 @@ final class EngineRequestReferenceTest extends KernelTestCase
     }
 
     /**
-     * Le même club, dans le plan de vacances réglé de la référence 12, où la règle éteinte dans la saison est cochée :
-     * elle part au moteur, `isActive` faux, comme au socle.
+     * Le même club, dans le plan de vacances réglé de la référence 12, né avec la règle éteinte dans la saison : sa copie
+     * naît décochée, et la demande de la période ne l'émet pas (chantier « bulle », PR 3b : une période n'émet que ses
+     * copies actives ; le moteur ignorait cette ligne).
      */
     public function testHolidayPlanWhereTheRuleSwitchedOffIsChecked(): void
     {
@@ -544,7 +545,7 @@ final class EngineRequestReferenceTest extends KernelTestCase
 
         $run = $this->runGeneration(self::ER_HOLIDAY_V1);
 
-        $this->assertRulesNetRequest($run['body']);
+        $this->assertRulesNetRequest($run['body'], offRuleEmitted: false);
         $this->assertReference('periode-24-vacances-regle-eteinte-cochee', $run['body']);
         $this->assertGenerationCoherence($run['body'], $run['schedule'], null);
         $this->assertSnapshotMatchesPlanStructure($run['schedule']);
@@ -661,11 +662,12 @@ final class EngineRequestReferenceTest extends KernelTestCase
     }
 
     /**
-     * Témoins des références 23 et 24 dans la demande : le trajet réglé, la passerelle obligatoire, la règle éteinte.
+     * Témoins des références 23 et 24 dans la demande : le trajet réglé, la passerelle obligatoire, la règle éteinte (émise
+     * `isActive` faux au planning de saison, absente de la demande d'une période).
      *
      * @param array<string, mixed> $body
      */
-    private function assertRulesNetRequest(array $body): void
+    private function assertRulesNetRequest(array $body, bool $offRuleEmitted = true): void
     {
         $rules = \is_array($body['implicitRules'] ?? null) ? $body['implicitRules'] : [];
         self::assertSame(['intensity' => 'MANDATORY', 'defaultMinutes' => 15, 'toleranceMinutes' => 10], $rules['travelTime'] ?? null, 'le trajet part obligatoire, temps par défaut 15, battement 10');
@@ -675,6 +677,11 @@ final class EngineRequestReferenceTest extends KernelTestCase
             \is_array($body['constraints'] ?? null) ? $body['constraints'] : [],
             static fn (mixed $row): bool => \is_array($row) && self::ER_RULE_OFF === ($row['id'] ?? null),
         ));
+        if (!$offRuleEmitted) {
+            self::assertSame([], $off, 'la demande d\'une période n\'émet pas la copie décochée de la règle éteinte');
+
+            return;
+        }
         self::assertCount(1, $off, 'la règle éteinte part au moteur');
         self::assertFalse($off[0]['isActive'] ?? null, 'la règle éteinte part avec isActive faux');
     }
