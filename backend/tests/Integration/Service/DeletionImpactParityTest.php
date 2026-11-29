@@ -117,16 +117,20 @@ final class DeletionImpactParityTest extends KernelTestCase
     private EntityManagerInterface $em;
 
     /**
-     * Les plannings annoncés, pour chaque objet de structure : clé du plan → [séances, autres lignes, terminé].
+     * Les plannings annoncés, pour chaque objet de structure : clé du plan → [séances, autres lignes, terminé] ; et la
+     * version de février d'où se comptent ses séances (chargée, ou, sans pointeur ni version chargée, la plus récente
+     * des versions terminées).
      *
-     * @return iterable<string, array{string, array<string, array{int, int, bool}>}>
+     * @return iterable<string, array{string, array<string, array{int, int, bool}>, string}>
      */
     public static function structureObjects(): iterable
     {
         // Février porte en plus une réservation de l'équipe au gymnase : une ligne de plus pour l'une et l'autre.
-        yield 'équipe' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]]];
-        yield 'gymnase' => ['venue', ['season' => [2, 0, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]]];
-        yield 'coach' => ['coach', ['season' => [2, 0, false], 'christmas' => [1, 0, true], 'february' => [1, 0, false]]];
+        yield 'équipe' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
+        yield 'gymnase' => ['venue', ['season' => [2, 0, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
+        yield 'coach' => ['coach', ['season' => [2, 0, false], 'christmas' => [1, 0, true], 'february' => [1, 0, false]], 'loaded'];
+        // Février sans version pointée ni chargée : une version terminée ancienne (2 séances), une plus récente (1) — la récente compte.
+        yield 'équipe, février sans version chargée' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'latest'];
     }
 
     public function testEveryDestructionIsAnnounced(): void
@@ -426,8 +430,8 @@ final class DeletionImpactParityTest extends KernelTestCase
      * Chantier « bulle », PR 2 (ligne 12 du plan, ADR-0008 décision 4) — l'alerte de suppression (`DeletionImpact::$plans`)
      * liste chaque planning où la cascade retire ou vide une ligne de l'objet, terminés compris, et pas celui où il n'a
      * qu'une participation décochée ; dans l'ordre (planning de saison, puis par date de début), avec ses séances (version
-     * en vigueur, à défaut chargée) et ses autres lignes. La suppression marque « à revoir » exactement les plannings
-     * annoncés qui ne sont pas terminés.
+     * en vigueur, à défaut chargée, à défaut la plus récente des terminées) et ses autres lignes. La suppression marque
+     * « à revoir » exactement les plannings annoncés qui ne sont pas terminés.
      *
      * Décor : jour du club le 18/02/2026 ; l'équipe, le gymnase et le coach principal de l'équipe sur les mêmes séances :
      * deux dans la version en vigueur du planning de saison, une dans celle de Noël (terminé), une dans la version chargée,
@@ -436,9 +440,9 @@ final class DeletionImpactParityTest extends KernelTestCase
      * @param array<string, array{int, int, bool}> $expected
      */
     #[DataProvider('structureObjects')]
-    public function testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked(string $object, array $expected): void
+    public function testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked(string $object, array $expected, string $february): void
     {
-        $decor = $this->seedThreePeriodsOnTheClubDay('2026-02-18');
+        $decor = $this->seedThreePeriodsOnTheClubDay('2026-02-18', $february);
         $counter = self::getContainer()->get(DeletionImpactCounter::class);
         $impact = match ($object) {
             'team' => $counter->forTeam($decor['team']),
@@ -1166,11 +1170,12 @@ final class DeletionImpactParityTest extends KernelTestCase
      * principal de l'équipe ; trois périodes nées du geste (Noël terminé, février en cours, Pâques à venir, l'équipe et le
      * gymnase décochés dans Pâques) ; des séances qui portent les trois objets : deux dans la version en vigueur du
      * planning de saison, une dans la version en vigueur de Noël, une dans la version chargée de février ; une réservation
-     * de l'équipe au gymnase dans février.
+     * de l'équipe au gymnase dans février. `$february` = `latest` : février n'a ni version pointée ni version chargée, mais
+     * deux versions terminées, une ancienne de deux séances et la plus récente d'une séance.
      *
      * @return array{team: Team, venue: Venue, coach: Coach, plans: array{season: string, christmas: string, february: string, easter: string}}
      */
-    private function seedThreePeriodsOnTheClubDay(string $today): array
+    private function seedThreePeriodsOnTheClubDay(string $today, string $february = 'loaded'): array
     {
         [$club, $season] = $this->seed();
         $club->setIsDemo(true)->setSimulatedToday(new DateTimeImmutable($today));
@@ -1201,9 +1206,16 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
         $this->em->flush();
 
-        foreach (['season' => [2, 'chosen'], 'christmas' => [1, 'chosen'], 'february' => [1, 'loaded']] as $key => [$sessions, $state]) {
+        $versions = ['season' => [2, 'chosen', null], 'christmas' => [1, 'chosen', null], 'february' => [1, 'loaded', null]];
+        if ('latest' === $february) {
+            $versions = ['season' => [2, 'chosen', null], 'christmas' => [1, 'chosen', null], 'february-old' => [2, 'none', '-2 days'], 'february' => [1, 'none', null]];
+        }
+        foreach ($versions as $key => [$sessions, $state, $bornAgo]) {
             $version = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())->setName('V ' . $key)
-                ->setSchedulePlanId($plans[$key])->setStatus(ScheduleStatus::COMPLETED);
+                ->setSchedulePlanId($plans[explode('-', $key)[0]])->setStatus(ScheduleStatus::COMPLETED);
+            if (null !== $bornAgo) {
+                $version->setCreatedAt(new DateTimeImmutable($bornAgo));
+            }
             $this->em->persist($version);
             $provisioner->linkSchedule($version);
             $this->em->flush();
@@ -1215,11 +1227,18 @@ final class DeletionImpactParityTest extends KernelTestCase
             $this->em->flush();
             if ('chosen' === $state) {
                 $this->choosePlanVersion($version);
-            } else {
+            } elseif ('loaded' === $state) {
                 $provisioner->pointLockSource($plans[$key], $version->getId());
             }
         }
         $this->em->flush();
+        if ('latest' === $february) {
+            self::assertSame(
+                ['chosen_schedule_id' => null, 'lock_source_schedule_id' => null],
+                $this->em->getConnection()->fetchAssociative('SELECT chosen_schedule_id, lock_source_schedule_id FROM schedule_plan WHERE id = ?', [$plans['february']]),
+                'témoin : février n\'a ni version pointée ni version chargée',
+            );
+        }
         self::assertFalse($this->teamLine($plans['easter'], $team->getId())->isParticipating(), 'témoin : l\'équipe est décochée dans Pâques');
         self::assertTrue($this->teamLine($plans['february'], $team->getId())->isParticipating(), 'témoin : l\'équipe est cochée dans février');
         self::assertTrue($this->venueLine($plans['christmas'], $venue->getId())->isParticipating(), 'témoin : le gymnase est coché dans Noël');
