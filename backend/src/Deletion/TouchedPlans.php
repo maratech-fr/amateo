@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Deletion;
 
 use App\Entity\Club;
+use App\Enum\ScheduleStatus;
 use App\Plans\StructureMark;
 use App\Service\ClubDay;
 use Doctrine\DBAL\ArrayParameterType;
@@ -18,7 +19,8 @@ use Doctrine\ORM\EntityManagerInterface;
  * Un planning est touché s'il porte au moins une ligne de l'objet, sauf une ligne de participation décochée : une
  * séance (dans n'importe laquelle de ses versions), une participation cochée, une règle ou une coche de règle que la
  * cascade emporte, une passerelle, un créneau de grille, une réservation. Pour chacun :
- *   - `sessions` : les séances de l'objet dans sa version en vigueur, à défaut sa version chargée ;
+ *   - `sessions` : les séances de l'objet dans sa version en vigueur, à défaut sa version chargée, à défaut sa version
+ *     terminée la plus récente ;
  *   - `settings` : ses autres lignes (participation cochée, règle ou coche de règle, passerelle, créneau de grille,
  *     réservation) ; une règle et une passerelle vivent au planning de saison ;
  *   - `finished` : un planning de période dont la fin est passée au jour du club ({@see StructureMark::FINISHED_SQL}).
@@ -66,9 +68,10 @@ final readonly class TouchedPlans
         /** @var array<string, int> $sessions */
         $sessions = [];
         foreach ($connection->fetchAllAssociative(
-            'SELECT p.id, COUNT(s.id) AS n FROM schedule_plan p JOIN schedule_slot_template s ON s.schedule_id = COALESCE(p.chosen_schedule_id, p.lock_source_schedule_id)'
+            'SELECT p.id, COUNT(s.id) AS n FROM schedule_plan p JOIN schedule_slot_template s ON s.schedule_id = COALESCE(p.chosen_schedule_id, p.lock_source_schedule_id,'
+            . ' (SELECT v.id FROM schedule v WHERE v.schedule_plan_id = p.id AND v.status = :completed ORDER BY v.created_at DESC, v.version_number DESC LIMIT 1))'
             . ' WHERE p.club_id = :club AND p.season_id = :season AND s.' . $column . ' = :id GROUP BY p.id',
-            $scope,
+            [...$scope, 'completed' => ScheduleStatus::COMPLETED->value],
         ) as $row) {
             $sessions[(string) $row['id']] = (int) $row['n'];
         }

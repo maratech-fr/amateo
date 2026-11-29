@@ -220,7 +220,9 @@ final class PlanComposition
 
     /**
      * Les lignes de règle d'un plan de période, par contrainte ; lève si une contrainte permanente de la saison du plan
-     * n'a pas la sienne. Vide pour le plan de saison, qui n'en porte pas.
+     * n'a pas la sienne. Vide pour le plan de saison, qui n'en porte pas. Une règle que l'en vigueur porte encore mais
+     * qui n'existe plus ({@see InForce::deadRuleIds} : emportée par la suppression d'une équipe, d'un gymnase ou d'un
+     * coach, ses lignes avec elle) n'exige pas de ligne : elle est écartée, jamais une levée.
      *
      * @return array<string, PlanConstraint>
      */
@@ -238,8 +240,9 @@ final class PlanComposition
         foreach ($this->entityManager->getRepository(PlanConstraint::class)->findBy(['schedulePlanId' => $planId]) as $line) {
             $lines[$line->getConstraintId()] = $line;
         }
+        $dead = null;
         foreach (array_keys($this->permanentConstraintsOfSeason((string) $plan['season_id'])) as $constraintId) {
-            if (!isset($lines[$constraintId])) {
+            if (!isset($lines[$constraintId]) && !isset(($dead ??= $this->inForce->deadRuleIds((string) $plan['season_id']))[$constraintId])) {
                 throw new LogicException(\sprintf('La contrainte %s n\'a pas de ligne dans le plan %s.', $constraintId, $planId));
             }
         }

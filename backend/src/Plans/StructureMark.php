@@ -81,11 +81,11 @@ final readonly class StructureMark
      * équipe ou un gymnase que la liste touche est coché — jamais le planning de saison qu'on valide, jamais une période
      * où l'objet est écarté.
      */
-    public function markWhereChecked(string $seasonId, PlanChanges $changes): void
+    public function markWhereChecked(string $clubId, string $seasonId, PlanChanges $changes): void
     {
         ['teams' => $teams, 'venues' => $venues] = $changes->structureObjects();
         $checked = [];
-        $parameters = ['season' => $seasonId];
+        $parameters = ['club' => $clubId, 'season' => $seasonId];
         $types = [];
         if ([] !== $teams) {
             $checked[] = 'EXISTS (SELECT 1 FROM plan_team t WHERE t.schedule_plan_id = p.id AND t.participates AND t.team_id IN (:teams))';
@@ -102,7 +102,7 @@ final readonly class StructureMark
         }
 
         $this->markNow(array_map(strval(...), $this->entityManager->getConnection()->fetchFirstColumn(
-            'SELECT p.id FROM schedule_plan p WHERE p.season_id = :season AND p.type <> \'SEASON\' AND (' . implode(' OR ', $checked) . ')',
+            'SELECT p.id FROM schedule_plan p WHERE p.club_id = :club AND p.season_id = :season AND p.type <> \'SEASON\' AND (' . implode(' OR ', $checked) . ')',
             $parameters,
             $types,
         )));
@@ -142,15 +142,15 @@ final readonly class StructureMark
      *
      * @return array<string, true>
      */
-    public function markedAmong(array $planIds, string $today): array
+    public function markedAmong(string $clubId, array $planIds, string $today): array
     {
         if ([] === $planIds) {
             return [];
         }
         $marked = [];
         foreach ($this->entityManager->getConnection()->fetchFirstColumn(
-            'SELECT p.id FROM schedule_plan p WHERE p.id IN (:ids) AND p.structure_changed_at IS NOT NULL AND NOT ' . self::FINISHED_SQL,
-            ['ids' => $planIds, 'today' => $today],
+            'SELECT p.id FROM schedule_plan p WHERE p.club_id = :club AND p.id IN (:ids) AND p.structure_changed_at IS NOT NULL AND NOT ' . self::FINISHED_SQL,
+            ['club' => $clubId, 'ids' => $planIds, 'today' => $today],
             ['ids' => ArrayParameterType::STRING],
         ) as $planId) {
             $marked[(string) $planId] = true;

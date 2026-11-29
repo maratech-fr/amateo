@@ -90,7 +90,7 @@ class SchedulePlanStateProvider extends AbstractStateProvider
             return;
         }
 
-        $marked = $this->structureMark->markedAmong(array_values(array_map(static fn (SchedulePlanResource $dto): string => $dto->id, $outputs)), $this->clubDay->todayYmdFor($club));
+        $marked = $this->structureMark->markedAmong($club->getId(), array_values(array_map(static fn (SchedulePlanResource $dto): string => $dto->id, $outputs)), $this->clubDay->todayYmdFor($club));
         $periodPlanIds = [];
         foreach ($outputs as $dto) {
             $dto->structureChanged = isset($marked[$dto->id]);

@@ -227,7 +227,7 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 $this->planComposition->settleLines($schedule->getSeasonId(), $this->planStates->of($schedule->getId()));
             }
             // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
-            $this->structureMark->markWhereChecked($schedule->getSeasonId(), $changes);
+            $this->structureMark->markWhereChecked($schedule->getClubId(), $schedule->getSeasonId(), $changes);
 
             // P2-52 (RMM-10) — LA VALIDATION EST LA GÂCHETTE. Un match pointant une salle
             // disparue (gymnase supprimé, ou pointeur laissé pendouillant par une exploration

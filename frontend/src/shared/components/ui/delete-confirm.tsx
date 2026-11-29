@@ -6,7 +6,8 @@ function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean)
   const coachless = sessionsLoseCoach ? " sans coach" : "";
   const sessions = 0 === plan.sessions ? "aucune séance" : `${plan.sessions} ${plan.sessions > 1 ? "séances" : "séance"}${coachless}`;
   const settings = 0 === plan.settings ? "" : `, ${plan.settings} ${plan.settings > 1 ? "réglages" : "réglage"}`;
-  return `${sessions}${settings}${plan.finished ? " (terminé)" : ""}`;
+  // Espace insécable : « (terminé) » ne part jamais seul à la ligne.
+  return `${sessions}${settings}${plan.finished ? " (terminé)" : ""}`;
 }
 
 interface DeleteConfirmProps {

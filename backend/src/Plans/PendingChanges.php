@@ -118,7 +118,7 @@ final readonly class PendingChanges
 
             $this->planComposition->settleLines($seasonId, $adopted);
             // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
-            $this->structureMark->markWhereChecked($seasonId, $changes);
+            $this->structureMark->markWhereChecked($clubId, $seasonId, $changes);
             if ($changes->changesCold()) {
                 $this->entityManager->getConnection()->executeStatement(
                     'UPDATE schedule_plan SET cold_changed_at = ? WHERE id = ?',

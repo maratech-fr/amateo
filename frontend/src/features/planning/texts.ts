@@ -156,7 +156,7 @@ export const PLANNING_TEXTS = {
       case "ScheduleSlotTemplate":
         return one ? "1 séance déplacée" : `${n} séances déplacées`;
       case "Venue":
-        return one ? "1 gymnase devient divisible ou non, actif ou non" : `${n} gymnases deviennent divisibles ou non, actifs ou non`;
+        return one ? "1 gymnase ajouté, retiré ou modifié" : `${n} gymnases ajoutés, retirés ou modifiés`;
       case "PlanVenue":
         return one ? "1 gymnase dont la participation change" : `${n} gymnases dont la participation change`;
       default:
