@@ -329,7 +329,7 @@ final class CoachWishTransferTest extends WebTestCase
         // Une contrainte MANUELLE du gestionnaire (source null, MÊME équipe, MÊME entrée) : elle
         // ne doit JAMAIS être emportée par le « efface puis recrée » du transfert (qui ne vise que
         // source=coach_wish). On la pose avant, on vérifie qu'elle survit au re-transfert.
-        $manual = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+        $manual = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setCalendarEntryId($this->mother->getId())->setName('Jours interdits (manuel)')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($this->teamS->getId())
             ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);

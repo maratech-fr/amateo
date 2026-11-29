@@ -92,8 +92,9 @@ final class PlanStates
         $families = [];
         foreach ($this->catalog->coldOf(SchedulePlanType::from((string) $plan['type'])) as $class) {
             $family = $this->catalog->of($class);
+            // Le filtre des lignes froides vaut à tout niveau : une règle datée, rangée au plan de saison, n'est pas du froid.
             $where = Level::PLAN === $family->level
-                ? ['schedulePlanId' => $planId]
+                ? ['schedulePlanId' => $planId] + $family->coldRows
                 : ['clubId' => (string) $plan['club_id'], 'seasonId' => (string) $plan['season_id']] + $family->coldRows;
             $families[$this->familyKey($class)] = $this->rows($class, $family, $where);
         }
@@ -254,7 +255,7 @@ final class PlanStates
         }
         $family = $this->catalog->of($familyClass);
         $where = Level::PLAN === $family->level
-            ? ['schedulePlanId' => $loaded->getSchedulePlanId()]
+            ? ['schedulePlanId' => $loaded->getSchedulePlanId()] + $family->coldRows
             : ['clubId' => $loaded->getClubId(), 'seasonId' => $loaded->getSeasonId()] + $family->coldRows;
         $current = $this->rows($familyClass, $family, $where, $rowIds);
         foreach ($rowIds as $rowId) {

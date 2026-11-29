@@ -280,7 +280,7 @@ final class VenueClosureImpact
             return null;
         }
         $rows = $this->entityManager->getConnection()->fetchAllAssociative(
-            'SELECT c.id FROM "constraint" c JOIN calendar_entry e ON e.id = c.calendar_entry_id '
+            'SELECT c.id, c.calendar_entry_id FROM "constraint" c JOIN calendar_entry e ON e.id = c.calendar_entry_id '
             . 'WHERE COALESCE(e.parent_entry_id, e.id) = :root ORDER BY c.created_at, c.id',
             ['root' => $root],
         );
@@ -288,7 +288,7 @@ final class VenueClosureImpact
         $createdAt = null;
         $title = '';
         foreach ($rows as $row) {
-            $constraint = $this->entityManager->getRepository(Constraint::class)->find((string) $row['id']);
+            $constraint = $this->entityManager->getRepository(Constraint::class)->findOneBy(['id' => (string) $row['id'], 'calendarEntryId' => (string) $row['calendar_entry_id']]);
             if (!$constraint instanceof Constraint || 'venue_closed' !== ($constraint->getConfig()['type'] ?? null)) {
                 continue;
             }

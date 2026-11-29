@@ -247,10 +247,7 @@ final class ScheduleDiagnosticsRecorder
     private function buildConstraintOrigins(Schedule $schedule): array
     {
         $origins = [];
-        $constraints = $this->entityManager->getRepository(Constraint::class)->findBy([
-            'clubId' => $schedule->getClubId(),
-            'seasonId' => $schedule->getSeasonId(),
-        ]);
+        $constraints = $this->entityManager->getRepository(Constraint::class)->findByClubSeason($schedule->getClubId(), $schedule->getSeasonId());
         foreach ($constraints as $constraint) {
             $origins[$constraint->getId()] = null === $constraint->getCalendarEntryId();
         }

@@ -231,7 +231,7 @@ final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
     private function constraint(Club $club, Season $season, string $teamId, ConstraintFamily $family, RuleIntensity $ruleType, array $config): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('règle de test')->setScope(ConstraintScope::TEAM)->setScopeTargetId($teamId)
             ->setFamily($family)->setRuleType($ruleType)->setConfig($config);
         $this->em->persist($constraint);

@@ -24,6 +24,7 @@ use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -383,6 +384,7 @@ final class CalendarEntryConflictsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName('Venue closed');
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
@@ -412,6 +414,7 @@ final class CalendarEntryConflictsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName('Venue closed');
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);

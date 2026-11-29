@@ -127,7 +127,7 @@ trait LoadsVersionDecorTrait
     private function loadTeamRule(Team $team, string $minStart): Constraint
     {
         $this->scopeGucToClub($this->clubId);
-        $rule = (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setName('Pas avant ' . $minStart)
+        $rule = (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->seasonId))->setName('Pas avant ' . $minStart)
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setFamily(ConstraintFamily::TIME)
             ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => $minStart])->setIsActive(true);
         $this->em->persist($rule);

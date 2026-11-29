@@ -543,7 +543,7 @@ final class ReservationApiTest extends WebTestCase
             ->setStartDate(new DateTimeImmutable($entryStart))->setEndDate(new DateTimeImmutable($entryEnd));
         $this->em->persist($entry);
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName($title)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId(self::VENUE)
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)

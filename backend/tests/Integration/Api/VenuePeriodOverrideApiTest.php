@@ -783,7 +783,7 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
     private function closeVenue(Venue $venue, string $title, string $startDate, string $endDate): void
     {
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName($title)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)

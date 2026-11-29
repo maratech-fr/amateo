@@ -28,6 +28,7 @@ use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -118,7 +119,7 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         self::assertInstanceOf(Venue::class, $venue);
 
         $constraint = new Constraint;
-        $constraint->setClubId($club->getId())->setSeasonId($seasonId);
+        $constraint->setClubId($club->getId())->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId));
         $constraint->setName('Indisponibilité')->setScope(ConstraintScope::COACH)->setScopeTargetId($ctx['coach']);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2]]);

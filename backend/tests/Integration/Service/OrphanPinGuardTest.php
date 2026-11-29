@@ -116,7 +116,7 @@ final class OrphanPinGuardTest extends WebTestCase
         // Gymnase fermé le mardi 2025-10-21 de la période ; la réservation du mardi 18:00
         // (un créneau qui EXISTE dans la grille) devient orpheline par cette fermeture.
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName('Gymnase réquisitionné')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($this->venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
@@ -504,7 +504,7 @@ final class OrphanPinGuardTest extends WebTestCase
     private function closureOnEntry(string $name, string $startDate, string $endDate, string $carrierEntryId): Constraint
     {
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName($name)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($this->venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)

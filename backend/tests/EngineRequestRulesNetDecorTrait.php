@@ -62,7 +62,7 @@ trait EngineRequestRulesNetDecorTrait
             'UPDATE implicit_rule_setting SET intensity = \'HARD\', params = :params WHERE rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type <> \'SEASON\')',
             ['params' => json_encode(ImplicitRuleSetting::travelParams(10, 15), \JSON_THROW_ON_ERROR), 's' => self::ER_SEASON],
         );
-        $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+        $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
             ->setTeamAId(self::ER_TEAM_U15)->setTeamBId(self::ER_TEAM_SM1)->setLinkType(TeamLinkType::BACK_TO_BACK)
             ->setTrainingIntensity(RuleIntensity::HARD));
         $this->erConstraint(23, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '20:30']);

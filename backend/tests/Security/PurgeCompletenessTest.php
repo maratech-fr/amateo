@@ -455,7 +455,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         $teamA = $this->team($clubId, $seasonId);
         $teamB = $this->team($clubId, $seasonId)->setName('U13 F2');
         $venue = $this->newVenue($clubId, $seasonId, 'Gymnase Nord');
-        $constraint = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Pas le vendredi')->setScope(ConstraintScope::CLUB)
+        $constraint = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setName('Pas le vendredi')->setScope(ConstraintScope::CLUB)
             ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]);
         $entry = (new CalendarEntry)->setClubId($clubId)->setSeasonId($seasonId)->setKind(CalendarEntryKind::PERIOD)
             ->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Travaux')

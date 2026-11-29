@@ -15,6 +15,7 @@ use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Exception\ScheduleGenerationInProgressException;
 use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Structure\PersonDirectory;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\LockMode;
@@ -67,6 +68,7 @@ final class CoachWishTransferService
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly PlanComposition $planComposition,
         private readonly PersonDirectory $personDirectory,
+        private readonly SoclePlan $soclePlan,
     ) {}
 
     /**
@@ -189,7 +191,7 @@ final class CoachWishTransferService
 
         // Idempotence : on efface d'abord TOUTES les contraintes du précédent transfert de
         // cette doléance, puis on recrée le jeu courant (décision 7).
-        $this->removePriorTransferConstraints($clubId, $wish->getId());
+        $this->removePriorTransferConstraints($clubId, $seasonId, $wish->getId());
 
         $comment = $wish->getComment();
 
@@ -290,12 +292,16 @@ final class CoachWishTransferService
         $this->entityManager->persist($constraint);
     }
 
-    /** Une contrainte DATÉE tracée « via doléances », pendue à l'entrée de la semaine/du bloc. */
+    /**
+     * Une contrainte DATÉE tracée « via doléances », pendue à l'entrée de la semaine/du bloc, rangée au planning de saison
+     * (une règle datée ne se range jamais dans le plan de sa période).
+     */
     private function newTransferConstraint(CoachWish $wish, string $clubId, string $seasonId, string $entryId, ?string $comment): Constraint
     {
         return (new Constraint)
             ->setClubId($clubId)
             ->setSeasonId($seasonId)
+            ->setSchedulePlanId($this->soclePlan->idOf($seasonId))
             ->setCalendarEntryId($entryId)
             ->setSource(self::SOURCE)
             ->setSourceOccurrenceId($wish->getId())
@@ -303,10 +309,11 @@ final class CoachWishTransferService
     }
 
     /** Efface les contraintes d'un transfert précédent de cette doléance (idempotence). */
-    private function removePriorTransferConstraints(string $clubId, string $wishId): void
+    private function removePriorTransferConstraints(string $clubId, string $seasonId, string $wishId): void
     {
         $prior = $this->entityManager->getRepository(Constraint::class)->findBy([
             'clubId' => $clubId,
+            'schedulePlanId' => $this->soclePlan->idOf($seasonId),
             'source' => self::SOURCE,
             'sourceOccurrenceId' => $wishId,
         ]);

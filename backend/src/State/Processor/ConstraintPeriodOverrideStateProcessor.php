@@ -75,7 +75,9 @@ class ConstraintPeriodOverrideStateProcessor extends AbstractStateProcessor
         // P2-59 — modèle FAIT/GENÈSE : une contrainte DATÉE (portant un calendarEntryId)
         // appartient à sa période, elle n'est jamais décochée — un fait est un fait, une
         // genèse ne vaut que pour son plan. Seules les PERMANENTES se décochent.
-        $constraint = $this->entityManager->getRepository(Constraint::class)->find($input->constraintId);
+        // Une règle est rangée au planning de saison (bulle, PR 3a) : celui de la saison de la requête.
+        $seasonPlanId = $this->planFromApi(null);
+        $constraint = $this->entityManager->getRepository(Constraint::class)->findOneBy(['id' => $input->constraintId, 'schedulePlanId' => $seasonPlanId]);
         if ($constraint instanceof Constraint && null !== $constraint->getCalendarEntryId()) {
             $this->refuse('Une contrainte datée appartient à sa période : modifiez-la ou supprimez-la — elle ne se décoche pas.');
         }

@@ -21,6 +21,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -218,6 +219,7 @@ final class ReopenScheduleTest extends WebTestCase
         $dated = new Constraint;
         $dated->setClubId($season->getClubId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Salle fermée');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId('55555555-5555-4555-8555-555555555555');

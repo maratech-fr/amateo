@@ -21,6 +21,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -372,6 +373,7 @@ final class CalendarEntryApiTest extends WebTestCase
         $old->setEndDate(new DateTimeImmutable('2025-06-30'));
         $old->setStatus(SeasonStatus::ARCHIVED);
         $this->em->persist($old);
+        SeasonPlanOf::id(self::getContainer(), $old->getId());
         $oldEntry = new CalendarEntry;
         $oldEntry->setClubId($club->getId());
         $oldEntry->setSeasonId($old->getId());
@@ -758,6 +760,7 @@ final class CalendarEntryApiTest extends WebTestCase
         $season->setEndDate(new DateTimeImmutable('2026-06-30'));
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $this->em->flush();
 

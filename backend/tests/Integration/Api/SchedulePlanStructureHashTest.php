@@ -254,7 +254,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
 
         // Contrainte : une contrainte permanente de plus.
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Pas le lundi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)
             ->setRuleType(RuleIntensity::HARD)->setCalendarEntryId(null);

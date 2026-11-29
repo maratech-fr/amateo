@@ -290,6 +290,7 @@ final class RecapReservedGroupIsNotAFailureTest extends WebTestCase
         $off = new Constraint;
         $off->setClubId($club->getId());
         $off->setSeasonId($season->getId());
+        $off->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $off->setName($firstName . ' indisponible');
         $off->setScope(ConstraintScope::COACH);
         $off->setScopeTargetId($coach->getId());

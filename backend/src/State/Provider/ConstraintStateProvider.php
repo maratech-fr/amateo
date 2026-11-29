@@ -7,6 +7,9 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\ConstraintResource;
 use App\Entity\Constraint;
+use App\Entity\SchedulePlan;
+use App\Enum\SchedulePlanType;
+use Doctrine\ORM\Query\Expr\Join;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -31,6 +34,9 @@ class ConstraintStateProvider extends AbstractStateProvider
         $qb = $this->entityManager->createQueryBuilder()
             ->select('e')
             ->from($this->getEntityClass(), 'e')
+            // Les règles du planning de saison, datées comprises (bulle, PR 3a) : la route ne sert aucun autre plan.
+            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId AND p.type = :seasonPlan')
+            ->setParameter('seasonPlan', SchedulePlanType::SEASON)
             // UUID PK order → stable offset pagination (see AbstractStateProvider): an
             // unordered collection reshuffles rows between page requests and collectionAll
             // silently drops boundary rows.

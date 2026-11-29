@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Plans;
 
+use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
@@ -11,6 +12,7 @@ use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
+use App\Entity\TeamLink;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ImplicitRuleKey;
@@ -130,6 +132,24 @@ final readonly class PlanBirth
                                 ->setConstraintId($row->getConstraintId())->setApplies($row->applies()),
                         );
                     }
+                    break;
+                case Constraint::class:
+                    // Les règles rangées dans le plan (bulle, PR 3a), écrites en SQL comme la grille : une règle datée ne
+                    // l'est jamais que dans le plan de saison, un plan de période n'en porte que de permanentes.
+                    $this->entityManager->getConnection()->executeStatement(
+                        'INSERT INTO "constraint" (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, name, description, scope, scope_target_id, family, rule_type, config, created_by, source, source_occurrence_id, calendar_entry_id, is_active, sort_order) '
+                        . 'SELECT gen_random_uuid(), 1, now(), now(), :clubId, :seasonId, :targetPlanId, name, description, scope, scope_target_id, family, rule_type, config, created_by, source, source_occurrence_id, NULL, is_active, sort_order '
+                        . 'FROM "constraint" WHERE schedule_plan_id = :sourcePlanId AND calendar_entry_id IS NULL ORDER BY id',
+                        ['clubId' => $clubId, 'seasonId' => $seasonId, 'targetPlanId' => $targetPlanId, 'sourcePlanId' => $sourcePlanId],
+                    );
+                    break;
+                case TeamLink::class:
+                    $this->entityManager->getConnection()->executeStatement(
+                        'INSERT INTO team_link (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, team_a_id, team_b_id, link_type, training_intensity) '
+                        . 'SELECT gen_random_uuid(), 1, now(), now(), :clubId, :seasonId, :targetPlanId, team_a_id, team_b_id, link_type, training_intensity '
+                        . 'FROM team_link WHERE schedule_plan_id = :sourcePlanId ORDER BY id',
+                        ['clubId' => $clubId, 'seasonId' => $seasonId, 'targetPlanId' => $targetPlanId, 'sourcePlanId' => $sourcePlanId],
+                    );
                     break;
                 case PlanVenue::class:
                     foreach ($this->entityManager->getRepository(PlanVenue::class)->findBy(['schedulePlanId' => $sourcePlanId]) as $row) {

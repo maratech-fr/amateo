@@ -280,7 +280,7 @@ final class PlanStatesTest extends KernelTestCase
         $this->teamId = $team->getId();
         $this->em->persist((new TeamCoach)->setClubId($clubId)->setSeasonId($seasonId)->setTeamId($this->teamId)
             ->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
-        $rule = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setName('Pas avant 18h')
+        $rule = (new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setName('Pas avant 18h')
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($this->teamId)->setFamily(ConstraintFamily::TIME)
             ->setRuleType(RuleIntensity::HARD)->setConfig(['minStartTime' => '18:00']);
         $this->em->persist($rule);

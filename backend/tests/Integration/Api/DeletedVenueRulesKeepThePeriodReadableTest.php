@@ -13,6 +13,7 @@ use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\LoadsVersionDecorTrait;
+use App\Tests\SeasonPlanOf;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -45,10 +46,10 @@ final class DeletedVenueRulesKeepThePeriodReadableTest extends WebTestCase
         $venue = $this->loadVenue('Gymnase Nord');
         $this->scopeGucToClub($this->clubId);
         $named = [
-            (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setName('Nord · pas avant 18:00')
+            (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->seasonId))->setName('Nord · pas avant 18:00')
                 ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())->setFamily(ConstraintFamily::TIME)
                 ->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '18:00'])->setIsActive(true),
-            (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setName('SM1 · au Gymnase Nord')
+            (new Constraint)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->seasonId))->setName('SM1 · au Gymnase Nord')
                 ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setFamily(ConstraintFamily::FACILITY)
                 ->setRuleType(RuleIntensity::HARD)->setConfig(['forcedVenueId' => $venue->getId()])->setIsActive(true),
         ];

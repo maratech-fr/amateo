@@ -17,6 +17,7 @@ use App\Plans\PlanComposition;
 use App\Service\MatchConflictDetector;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -237,6 +238,7 @@ final class PlayersPayloadParityTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $season->setTransitionData([]);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         // Un sport actif est requis par le résolveur d'enveloppe (même rituel que
         // HabitPayloadParityTest) même si nos équipes ne mappent aucune fenêtre.

@@ -37,6 +37,7 @@ use App\Service\SolverMetricsMapper;
 use App\Service\TenantConnectionContext;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -377,7 +378,7 @@ final class SocleReferencePayloadParityTest extends KernelTestCase
     {
         $constraint = (new Constraint)
             ->setClubId($club->getId())
-            ->setSeasonId($season->getId())
+            ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setCalendarEntryId($entry->getId())
             ->setName('Garder les créneaux de saison')
             ->setScope(ConstraintScope::TEAM)

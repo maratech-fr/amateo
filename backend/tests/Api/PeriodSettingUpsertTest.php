@@ -218,7 +218,7 @@ final class PeriodSettingUpsertTest extends WebTestCase
         $this->em->persist($past);
         $this->em->flush();
         SeasonPlanOf::id(self::getContainer(), $past->getId());
-        $pastRule = (new Constraint)->setClubId($this->clubId)->setSeasonId($past->getId())->setName('Pas le dimanche')
+        $pastRule = (new Constraint)->setClubId($this->clubId)->setSeasonId($past->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $past->getId()))->setName('Pas le dimanche')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]]);
         $this->em->persist($pastRule);
         $entry = (new CalendarEntry)->setClubId($this->clubId)->setSeasonId($past->getId())

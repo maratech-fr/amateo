@@ -21,6 +21,7 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\VenueClosureImpact;
 use App\Tests\ClosurePinDecorTrait;
 use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -199,7 +200,7 @@ final class VenueClosureImpactTest extends WebTestCase
             ->setStartDate(new DateTimeImmutable($d['closedTuesday']))->setEndDate(new DateTimeImmutable($d['closedTuesday']))
             ->setIsDisruptive(true)->setStatus(CalendarEntryStatus::ACTIVE);
         $this->em->persist($entry);
-        $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setName('Mistral indisponible')
+        $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $d['season']->getId()))->setName('Mistral indisponible')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId((string) $d['mistral'])
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $d['closedTuesday'], 'endDate' => $d['closedTuesday']]);
