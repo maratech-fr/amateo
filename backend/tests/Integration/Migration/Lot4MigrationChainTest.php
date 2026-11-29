@@ -50,6 +50,10 @@ use Symfony\Component\Console\Output\BufferedOutput;
  * Pour ces trois cas, la chaîne compare donc à leur demande d'avant la PR 1, rangée à part
  * ({@see self::MIGRATED_REFERENCES}) ; tous les autres cas comparent au fichier de la référence.
  *
+ * Chantier « bulle », PR 3b : chaque cas de référence joue, après la capture, la conversion des règles de période
+ * (`app:plans:convert-period-rules`) ; la demande migrée ne change que pour la 24, qui perd la règle éteinte cochée (sa
+ * copie naît décochée, une période n'émet que ses copies actives).
+ *
  * Bloquant (step `Blocking suite` de `ci.yml`, `docs/testing/blocking-tests.md`) : le groupe `phase1` est requis.
  */
 #[Group('phase1')]
@@ -107,14 +111,23 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * composée (plan, club) en cascade vers le plan, indexée ; l'unicité d'une passerelle gagne le plan ; s'annule si une
      * saison porte une règle ou une passerelle sans planning de saison
      * (testTheConversionGivesEveryRuleAndLinkItsSeasonPlan, testTheRuleAndLinkConversionIsCancelledOnASeasonWithoutSeasonPlan).
+     *
+     * Chantier « bulle », PR 3b « chaque période porte ses règles », réversible : `copied_from_id` sur `constraint` et
+     * `team_link`, nulle, unique par (plan, source). Elle ne copie rien elle-même : la copie des règles et des passerelles
+     * dans chaque plan de période, et la photo des règles « garder ses créneaux de saison », sont la commande
+     * `app:plans:convert-period-rules`, jouée par la procédure après la capture (testTheMigratedDecorGivesTheReferenceRequest ;
+     * les cas de la commande : `BubbleRulesConversionTest`).
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION];
 
     /** Chantier « bulle », PR 2 : la marque « à revoir ». */
     private const string STRUCTURE_MARK_MIGRATION = 'DoctrineMigrations\Version20261209120000';
 
     /** Chantier « bulle », PR 3a : les règles et les passerelles rangées dans leur plan. */
     private const string RULES_IN_THEIR_PLAN_MIGRATION = 'DoctrineMigrations\Version20261210120000';
+
+    /** Chantier « bulle », PR 3b : l'identifiant de la source d'une copie de règle ou de passerelle. */
+    private const string PERIOD_COPIES_MIGRATION = 'DoctrineMigrations\Version20261211120000';
 
     /** Lot 9, PR 2 : la migration du vocabulaire unique. */
     private const string INTENSITY_MIGRATION = 'DoctrineMigrations\Version20261207120000';
@@ -299,6 +312,11 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame(self::LOT_MIGRATIONS, $played, 'la chaîne joue exactement les migrations du lot');
         // Lot 5 : la procédure du lot capture la copie des versions gardées après les migrations (§6, étape 2).
         self::assertSame(0, $this->console(['command' => 'app:plans:capture-version-states']), 'la capture réussit');
+        // Chantier « bulle », PR 3b : la procédure convertit ensuite les règles de période et prend la photo des règles
+        // « garder ses créneaux de saison » (plan du chantier, §6, étape 3) ; la demande du jour de la conversion est
+        // identique (références 3, 8, 10 en régime « garder »), la 24 perd la règle éteinte que le moteur ignorait.
+        self::assertSame(0, $this->console(['command' => 'app:plans:convert-period-rules']), 'la conversion des règles de période réussit');
+        self::assertSame(0, $this->console(['command' => 'app:plans:convert-period-rules', '--check' => true]), '--check rend 0 après la conversion');
 
         $this->scopeGucToClub(self::ER_CLUB);
         $body = match ($rail) {
@@ -961,7 +979,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
             'SELECT (SELECT string_agg(a.attname::text, \',\' ORDER BY k.n) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, n) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum)'
             . ' FROM pg_index i WHERE i.indrelid = \'public.team_link\'::regclass AND i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL',
         ));
-        self::assertSame(['club_id,season_id,schedule_plan_id,team_a_id,team_b_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, plan, couple) : l\'unicité sans le plan est retirée');
+        sort($uniqueOfLink);
+        // Bulle, PR 3b : une copie de période par (plan, origine).
+        self::assertSame(['club_id,season_id,schedule_plan_id,team_a_id,team_b_id', 'schedule_plan_id,copied_from_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, plan, couple) : l\'unicité sans le plan est retirée');
 
         // La procédure capture les copies des versions gardées après les migrations : celle du planning de saison porte
         // les règles permanentes et les passerelles d'avant, jamais une règle datée.

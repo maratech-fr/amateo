@@ -221,10 +221,10 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 $this->overlayManager->deleteVersion($sibling);
             }
 
-            // Les lignes des plans de période se règlent sur le socle qui entre en vigueur : une règle sortie perd ses
-            // lignes, une ligne manquante naît décochée ({@see PlanComposition::settleLines}).
+            // Une ligne manquante d'un plan de période naît décochée ({@see PlanComposition::ensureLines}) ; ses règles,
+            // copiées à sa naissance, ne suivent pas le socle qui entre en vigueur (ADR-0008).
             if ($socleChanges) {
-                $this->planComposition->settleLines($schedule->getSeasonId(), $this->planStates->of($schedule->getId()));
+                $this->planComposition->ensureLines($schedule->getSeasonId());
             }
             // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
             $this->structureMark->markWhereChecked($schedule->getClubId(), $schedule->getSeasonId(), $changes);

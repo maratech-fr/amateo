@@ -17,6 +17,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\PeriodConstraintSelector;
+use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -54,6 +55,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class PeriodConstraintSelectorTest extends KernelTestCase
 {
+    use ComposesPlanConstraintsTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -162,7 +164,7 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
             ->selectForPlan($planId);
 
-        return array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+        return array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
     }
 
     private function reload(CalendarEntry $entry): CalendarEntry
@@ -242,6 +244,6 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     private function override(Club $club, Season $season, string $planId, string $constraintId, bool $isActive): void
     {
         unset($club, $season);
-        self::getContainer()->get(PlanComposition::class)->constraintsOf($planId)[$constraintId]->setApplies($isActive);
+        $this->setRuleCopy($planId, $constraintId, $isActive);
     }
 }

@@ -375,8 +375,15 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
 
 ### Chantier « défaire » (décision du 2026-11-28, hors numérotation)
 
-- **Plan d'exécution** : [lot-conception-bulle-des-plannings.md](lot-conception-bulle-des-plannings.md). Statut : plan validé le 2026-11-28, quatre PR : 1, 2, 3a, 3b ; PR 1, 2 et 3a livrées sur `lot/conception`, non déployées (valider ne supprime plus rien ; la structure informe ; les règles et les passerelles rangées dans leur plan, sans changement de comportement), reste la PR 3b.
+- **Plan d'exécution** : [lot-conception-bulle-des-plannings.md](lot-conception-bulle-des-plannings.md). Statut : plan validé le 2026-11-28, quatre PR : 1, 2, 3a, 3b, toutes livrées sur `lot/conception`, non déployées (valider ne supprime plus rien ; la structure informe ; les règles et les passerelles rangées dans leur plan ; chaque période porte ses règles, ses passerelles et la photo de ses créneaux de saison).
 - **Décision** : [ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md), « chaque planning vit dans sa bulle ».
+- **Conversion à la mise en production** (PR 3b ; à porter dans `docs/ops/deploy.md` par la dernière PR du lot conception), site fermé, une seule fois, après les migrations :
+  1. `make bootstrap` (les migrations, toutes) ;
+  2. `app:plans:capture-version-states`, puis son `--check` ;
+  3. `app:plans:convert-period-rules` ;
+  4. `app:plans:convert-period-rules --check` : code 0 exigé, sinon le site ne rouvre pas.
+
+  Rien d'automatique ne la lance. Jusqu'à elle, une base qui porte des plans de période démarre mais tout écran qui lit les règles d'une période lève en nommant la commande. Rejouée, elle n'écrit rien. Sur la base de travail du fondateur, ces commandes ne se jouent qu'après annonce et avec son accord.
 - **Ce que le gestionnaire voit changer** : valider le planning de saison ne supprime plus aucune période ; une période ne suit plus les règles du planning de saison après sa naissance ; un changement de structure affiche « à revoir » sur les plannings touchés.
 - **Défait** : la suppression des plans de période futurs à la validation, la propagation des lignes de règle (`PlanComposition::propagateSocleChanges`), la lecture directe des règles du socle par une période (`PeriodConstraintSelector`). **Touche** les plans des lots 5 (comportements livrés) et 9 (décision 6, ligne A2, `onSocleAppliesChanged`, ligne 29), qui portent un bloc daté.
 - **Ordre** : après la PR 3 du lot 9 ; avant les PR 4 à 6 du lot 9 et avant le lot 6.
@@ -417,7 +424,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(les lots 9 et 10 : plans écrits et validés le 2026-11-27, rien de construit) ; le lot 6 n'a pas de plan écrit. Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré jusqu'à la PR 3a sur `lot/conception`, non déployé ; reste la PR 3b. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(les lots 9 et 10 : plans écrits et validés le 2026-11-27, rien de construit) ; le lot 6 n'a pas de plan écrit. Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le

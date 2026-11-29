@@ -35,8 +35,9 @@ final readonly class ScopedConstraintStep implements CascadeStep
 
     public function count(EntityManagerInterface $entityManager, DeletionTarget $target): int
     {
+        // Une règle et ses copies de période (bulle, PR 3b) sont une seule règle pour le gestionnaire : comptée une fois.
         return (int) $entityManager->createQueryBuilder()
-            ->select('COUNT(e.id)')
+            ->select('COUNT(DISTINCT COALESCE(e.copiedFromId, e.id))')
             ->from(Constraint::class, 'e')
             ->where('e.clubId = :clubId')
             ->andWhere('e.seasonId = :seasonId')

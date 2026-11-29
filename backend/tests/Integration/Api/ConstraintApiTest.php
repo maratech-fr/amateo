@@ -65,6 +65,14 @@ final class ConstraintApiTest extends WebTestCase
         yield 'ruleType' => ['ruleType', 'HARDER'];
     }
 
+    /** @return iterable<string, array{string, string, bool}> */
+    public static function familySwitchesAroundSeasonSlots(): iterable
+    {
+        yield 'une règle permanente vers « garder ses créneaux »' => ['DAY', 'SEASON_SLOTS', false];
+        yield 'une règle datée vers « garder ses créneaux »' => ['DAY', 'SEASON_SLOTS', true];
+        yield '« garder ses créneaux » vers une autre famille' => ['SEASON_SLOTS', 'DAY', true];
+    }
+
     public function testCreateConstraint(): void
     {
         $client = $this->client;
@@ -521,46 +529,70 @@ final class ConstraintApiTest extends WebTestCase
     }
 
     /**
-     * Dater une contrainte (lot 4, PR 4, ligne 31 du plan ; P2-59, revue sécurité #814) : refusé, même texte, tant
-     * qu'une période l'applique autrement que le défaut de sa nature — la coche d'une période deviendrait orpheline sur
-     * une datée, état que le modèle FAIT/GENÈSE proscrit. Ici le gestionnaire l'a décochée pour une fermeture ; la règle
-     * reste permanente et sa coche reste.
+     * Chantier « bulle », PR 3b (la garde de datation disparaît, plan §9) : dater une règle du planning de saison est
+     * permis même quand une période l'a décochée ; la copie de chaque période reste, coche comprise.
      */
-    public function testDatingIsRefusedWhileAPeriodSetsTheRuleAgainstItsDefault(): void
-    {
-        $ruleId = $this->postClubRule('Permanente décochée');
-        $closure = $this->periodPlanOf(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
-        $this->publishRuleSetting($closure, $ruleId, false);
-        self::assertFalse($this->ruleLineRow($closure, $ruleId), 'témoin : la fermeture décoche la règle, contre le défaut');
-
-        $this->dateRule($ruleId, 'Permanente décochée');
-
-        self::assertSame(422, $this->client->getResponse()->getStatusCode(), 'dater une règle qu\'une période applique autrement que le défaut est refusé');
-        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertSame('Cette contrainte a des décochages par plan : retirez-les avant de la dater.', \is_array($body) ? ($body['violations'][0]['message'] ?? null) : null, 'même texte qu\'avant le lot');
-        self::assertFalse($this->ruleLineRow($closure, $ruleId), 'la coche de la fermeture reste');
-        self::assertNull($this->em->getConnection()->fetchOne('SELECT calendar_entry_id FROM "constraint" WHERE id = ?', [$ruleId]), 'la règle reste permanente');
-    }
-
-    /**
-     * Dater une contrainte (lot 4, PR 4, ligne 31 du plan) : permis quand aucune période ne l'applique autrement que le
-     * défaut de sa nature — une coche publiée égale au défaut n'est pas un écart ; ses lignes disparaissent de chaque
-     * plan de période, une datée n'en porte aucune.
-     */
-    public function testDatingIsAcceptedWhenNoPeriodDeviatesAndItsLinesLeave(): void
+    public function testDatingASeasonRuleIsAcceptedAndThePeriodCopiesStay(): void
     {
         $ruleId = $this->postClubRule('Permanente à dater');
         $closure = $this->periodPlanOf(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
         $holiday = $this->periodPlanOf(CalendarEntryPeriodType::HOLIDAY, '2026-04-06', '2026-04-12');
-        $this->publishRuleSetting($holiday, $ruleId, true);
-        self::assertSame([true, true], [$this->ruleLineRow($closure, $ruleId), $this->ruleLineRow($holiday, $ruleId)], 'témoin : les deux périodes appliquent la règle de club, leur défaut');
+        $this->publishRuleSetting($closure, $ruleId, false);
+        self::assertSame([false, true], [$this->copyIsActive($closure, $ruleId), $this->copyIsActive($holiday, $ruleId)], 'témoin : la fermeture décoche sa copie, les vacances gardent la leur cochée');
 
         $this->dateRule($ruleId, 'Permanente à dater');
 
         self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
         $data = json_decode((string) $this->client->getResponse()->getContent(), true);
         self::assertSame('22222222-2222-4222-8222-222222222222', $data['calendarEntryId'] ?? null);
-        self::assertSame(0, $this->ruleLineCountOf($ruleId), 'datée, la règle n\'a plus aucune ligne de période');
+        self::assertSame([false, true], [$this->copyIsActive($closure, $ruleId), $this->copyIsActive($holiday, $ruleId)], 'datée en saison, la règle laisse chaque copie de période telle qu\'elle était');
+    }
+
+    /**
+     * Chantier « bulle », PR 3b (ADR-0008 décision 7) : une règle « garder ses créneaux de saison » est toujours datée —
+     * sa photo ne vaut que pour la période qui l'a demandée ; sans entrée de calendrier, l'API la refuse, rien n'est écrit.
+     */
+    public function testASeasonSlotsRuleWithoutCalendarEntryIsRefused(): void
+    {
+        $team = $this->createTeamWithGender('U15', Gender::M);
+        $before = $this->seasonSlotsRuleCount();
+
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode([
+            'name' => 'Garder les créneaux de saison',
+            'scope' => 'TEAM',
+            'scopeTargetId' => $team->getId(),
+            'family' => 'SEASON_SLOTS',
+            'ruleType' => 'PREFERRED',
+        ], \JSON_THROW_ON_ERROR));
+
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->seasonSlotsRuleCount(), 'aucune règle « garder ses créneaux » permanente n\'est écrite');
+    }
+
+    /**
+     * Chantier « bulle », PR 3b : un PUT ne fait passer aucune règle vers « garder ses créneaux de saison », ni l'en
+     * faire sortir — la photo ne naît qu'à la création d'une règle datée ; la règle reste telle qu'elle était.
+     */
+    #[DataProvider('familySwitchesAroundSeasonSlots')]
+    public function testAPutCannotSwitchARuleToOrFromSeasonSlots(string $from, string $to, bool $dated): void
+    {
+        $team = $this->createTeamWithGender('U15', Gender::M);
+        $entryId = $this->calendarEntryId();
+        $bodies = [
+            'SEASON_SLOTS' => ['family' => 'SEASON_SLOTS', 'ruleType' => 'PREFERRED'],
+            'DAY' => ['family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [6]]],
+        ];
+        $common = ['name' => 'Règle U15', 'scope' => 'TEAM', 'scopeTargetId' => $team->getId()] + ($dated ? ['calendarEntryId' => $entryId] : []);
+
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode($common + $bodies[$from], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
+        $ruleId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? null;
+        self::assertIsString($ruleId);
+
+        $this->client->request('PUT', '/api/constraints/' . $ruleId, [], [], $this->bearer(), json_encode($common + $bodies[$to], \JSON_THROW_ON_ERROR));
+
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($from, $this->em->getConnection()->fetchOne('SELECT family FROM "constraint" WHERE id = ?', [$ruleId]), 'la règle garde sa famille');
     }
 
     public function testDeleteConstraint(): void
@@ -800,15 +832,25 @@ final class ConstraintApiTest extends WebTestCase
         return $this->planIdOf($entry);
     }
 
-    /** Le geste de l'étape Règles d'une période : cocher ou décocher la règle pour ce plan. */
+    /** Le geste de l'étape Règles d'une période : cocher ou décocher la copie de la règle que ce plan porte. */
     private function publishRuleSetting(string $planId, string $ruleId, bool $applies): void
     {
-        $this->client->request('POST', '/api/constraint_period_overrides', [], [], $this->bearer(), json_encode([
-            'schedulePlanId' => $planId,
-            'constraintId' => $ruleId,
+        $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($copyId, 'la période porte la copie de la règle');
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], $this->bearer(), json_encode([
             'isActive' => $applies,
         ], \JSON_THROW_ON_ERROR));
-        self::assertContains($this->client->getResponse()->getStatusCode(), [200, 201], 'la coche se publie : ' . $this->client->getResponse()->getContent());
+        self::assertResponseIsSuccessful('la coche se publie : ' . $this->client->getResponse()->getContent());
+    }
+
+    /** La coche de la copie de la règle dans ce plan, relue en base. */
+    private function copyIsActive(string $planId, string $ruleId): bool
+    {
+        // `::text` : un booléen faux lu par `fetchOne` ne se distingue pas d'une ligne absente.
+        $value = $this->em->getConnection()->fetchOne('SELECT is_active::text FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($value, 'la copie de la période existe toujours');
+
+        return 'true' === $value;
     }
 
     /** Le geste « dater » : rattacher la règle à une entrée de calendrier. */
@@ -822,6 +864,23 @@ final class ConstraintApiTest extends WebTestCase
             'config' => ['forbiddenDays' => [6]],
             'calendarEntryId' => '22222222-2222-4222-8222-222222222222',
         ], \JSON_THROW_ON_ERROR));
+    }
+
+    private function seasonSlotsRuleCount(): int
+    {
+        return (int) $this->em->getConnection()->fetchOne('SELECT count(*) FROM "constraint" WHERE club_id = ? AND family = ?', [$this->club->getId(), 'SEASON_SLOTS']);
+    }
+
+    /** Une fermeture de la saison, à laquelle dater une règle ; rend son identifiant. */
+    private function calendarEntryId(): string
+    {
+        $entry = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Fermeture de mai')
+            ->setStartDate(new DateTimeImmutable('2026-05-04'))->setEndDate(new DateTimeImmutable('2026-05-10'));
+        $this->em->persist($entry);
+        $this->em->flush();
+
+        return $entry->getId();
     }
 
     private function createConstraint(string $name, string $scope): Constraint

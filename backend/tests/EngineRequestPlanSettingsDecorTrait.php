@@ -50,6 +50,8 @@ use PHPUnit\Framework\Assert;
  */
 trait EngineRequestPlanSettingsDecorTrait
 {
+    use ComposesPlanConstraintsTrait;
+
     private const string ER_TEAM_U17_HOLIDAY = '7ea00000-0000-4000-8000-000000000031';
     private const string ER_TEAM_U17_CLOSURE = '7ea00000-0000-4000-8000-000000000041';
     private const string ER_HOLIDAY_MOTHER = 'e0770000-0000-4000-8000-000000000031';
@@ -111,9 +113,8 @@ trait EngineRequestPlanSettingsDecorTrait
         $this->erConstraint(32, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['forbiddenDays' => [4]], self::ER_HOLIDAY_MOTHER);
         $planId = $this->planIdOf($week);
 
-        // Plan ancien : sans copie des règles de bien-être, il lit celles de la saison. Sa règle de trajet, posée à sa
-        // naissance, reste la sienne (lot 9).
-        $em->getConnection()->executeStatement('DELETE FROM implicit_rule_setting WHERE schedule_plan_id = :p AND rule_key <> \'travelTime\'', ['p' => $planId]);
+        // Chantier « bulle », PR 3b : un plan de période sans ligne de bien-être lève ; le plan garde celles copiées à sa
+        // naissance, aux valeurs de la saison en vigueur, ce qu'il lisait quand il suivait la saison.
 
         $this->erTeamSetting(31, $planId, self::ER_TEAM_U13, false, null, null);
         $this->erTeamSetting(32, $planId, self::ER_TEAM_U15, true, 1, null);
@@ -197,7 +198,7 @@ trait EngineRequestPlanSettingsDecorTrait
     private function erRuleSetting(int $n, string $planId, string $constraintId, bool $applies): void
     {
         unset($n);
-        static::getContainer()->get(PlanComposition::class)->constraintsOf($planId)[$constraintId]->setApplies($applies);
+        $this->setRuleCopy($planId, $constraintId, $applies);
     }
 
     /**

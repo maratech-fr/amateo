@@ -14,6 +14,7 @@ use App\Entity\MatchConstraint;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
+use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
@@ -30,10 +31,12 @@ use App\Enum\ConstraintScope;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\MatchWeek;
 use App\Enum\RuleIntensity;
+use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Enum\TeamLinkType;
+use App\Plans\PlanBirth;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
@@ -241,6 +244,41 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         // D-08 : `forcedVenueId` n'était PAS dans la liste de remap — la contrainte partait
         // en saison N+1 avec l'uuid du gymnase de l'ancienne saison, sans skip ni log.
         self::assertSame($newVenueB?->getId(), $copied[1]->getConfig()['forcedVenueId'], 'forcedVenueId doit être remappé comme les autres clés uuid.');
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 25) : « Préparer la saison suivante » ne reprend que les règles et les passerelles du planning
+     * de saison ; ni les copies portées par un plan de période, ni une règle propre à la période n'y passent.
+     */
+    public function testTheNextSeasonTakesOnlyTheSeasonPlanRulesAndLinks(): void
+    {
+        [$club, $season, $refs] = $this->createClubGraph();
+        $plan = (new SchedulePlan)->setClubId($club->getId())->setSeasonId($season->getId())->setType(SchedulePlanType::CLOSURE)
+            ->setName('Fermeture de février')->setStartDate($season->getStartDate()->modify('+6 months'))->setEndDate($season->getStartDate()->modify('+6 months +6 days'));
+        $this->em->persist($plan);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
+        self::getContainer()->get(PlanBirth::class)->copy(SeasonPlanOf::id(self::getContainer(), $season->getId()), $plan->getId());
+        $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($plan->getId())->setName('Propre à février')
+            ->setScope(ConstraintScope::TEAM)->setScopeTargetId($refs['teamA']->getId())->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [3]]));
+        $this->em->flush();
+        $connection = $this->em->getConnection();
+        self::assertGreaterThan(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id IS NOT NULL', [$plan->getId()]), 'témoin : la fermeture porte les copies des règles de saison');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = ? AND copied_from_id IS NOT NULL', [$plan->getId()]), 'témoin : et la copie de la passerelle');
+
+        $target = $this->service->transition($season, $this->inPreparationWindow());
+
+        $nextSocle = SeasonPlanOf::id(self::getContainer(), $target->getId());
+        self::assertSame(
+            ['Coach indispo', 'Salle imposée', 'Salle interdite'],
+            array_map('strval', $connection->fetchFirstColumn('SELECT name FROM "constraint" WHERE season_id = ? ORDER BY name', [$target->getId()])),
+            'la saison suivante reprend les règles permanentes du planning de saison, une fois chacune, sans la règle propre à la fermeture',
+        );
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE season_id = ?', [$target->getId()]), 'une passerelle, celle du planning de saison');
+        self::assertSame(0, (int) $connection->fetchOne(
+            'SELECT (SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND (schedule_plan_id <> :p OR copied_from_id IS NOT NULL)) + (SELECT COUNT(*) FROM team_link WHERE season_id = :s AND (schedule_plan_id <> :p OR copied_from_id IS NOT NULL))',
+            ['s' => $target->getId(), 'p' => $nextSocle],
+        ), 'tout ce qui passe est rangé dans le planning de saison suivant, sans rattachement à une copie');
     }
 
     public function testDanglingConstraintReferencesAreSkippedNotPropagated(): void

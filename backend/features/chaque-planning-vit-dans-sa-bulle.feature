@@ -28,6 +28,21 @@ Fonctionnalité: Chaque planning vit dans sa bulle
       | de vacances à venir        | je valide ces modifications |
       | d'une fermeture commencée  | je régénère puis je valide  |
 
+  Plan du scénario: Une règle modifiée, supprimée ou élargie dans le planning de saison ne touche pas une période née ; une période née ensuite prend le nouvel état
+    La fermeture de février garde la copie de la règle prise à sa naissance. Une fermeture née après la validation prend la règle telle qu'elle est devenue.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et « SM1 pas avant 20:30 » dans le planning de saison en vigueur et une fermeture de février créée
+    Quand <geste> dans le planning de saison, puis je régénère et je valide
+    Alors la génération de la fermeture de février respecte « SM1 pas avant 20:30 »
+    Quand je crée une fermeture en avril
+    Alors sa génération <verdict>
+
+    Exemples:
+      | geste                       | verdict                                           |
+      | je passe la règle à 21:00   | respecte « SM1 pas avant 21:00 »                  |
+      | je supprime la règle        | ne connaît pas « SM1 pas avant 20:30 »            |
+      | je l'élargis à tout le club | applique « pas avant 20:30 » à toutes les équipes |
+
   Plan du scénario: Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché
     Même dans la grille des vacances, un gymnase décoché ne sert pas leur génération. Une période née ensuite le reçoit coché.
     Les vacances où il arrive décoché sont à revoir.

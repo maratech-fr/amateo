@@ -721,27 +721,10 @@ export function usePeriodConstraintOverrides(schedulePlanId: string | null) {
   });
 }
 
-export function useCreatePeriodConstraintOverride(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: wizardApi.ConstraintPeriodOverridePayload) => wizardApi.createConstraintPeriodOverride(body),
-    // Return the invalidation promise so mutateAsync awaits the refetch (accurate busy state).
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "constraint_period_overrides", schedulePlanId] }),
-  });
-}
-
 export function useUpdatePeriodConstraintOverride(schedulePlanId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: wizardApi.ConstraintPeriodOverridePayload }) => wizardApi.updateConstraintPeriodOverride(id, body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "constraint_period_overrides", schedulePlanId] }),
-  });
-}
-
-export function useDeletePeriodConstraintOverride(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteConstraintPeriodOverride(id),
+    mutationFn: ({ id, body }: { id: string; body: wizardApi.PeriodConstraintOverridePayload }) => wizardApi.updateConstraintPeriodOverride(id, body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "constraint_period_overrides", schedulePlanId] }),
   });
 }

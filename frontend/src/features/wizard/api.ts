@@ -408,24 +408,24 @@ export const createTeamPeriodOverride = (body: TeamPeriodOverridePayload): Promi
 export const updateTeamPeriodOverride = (id: string, body: TeamPeriodOverridePayload): Promise<TeamPeriodOverride> => api.put(`team_period_overrides/${id}`, { json: body }).json();
 export const deleteTeamPeriodOverride = (id: string): Promise<void> => api.delete(`team_period_overrides/${id}`).then(() => undefined);
 
-/** Period-editable structure: a sparse per-(period, constraint) toggle — isActive=false disables the permanent constraint for the period. No row = applies as usual. */
-export interface ConstraintPeriodOverride {
+/**
+ * La copie d'une règle dans un plan de période (chantier « bulle », PR 3b) : prise à la naissance de la période, avec
+ * sa coche. `id` = la copie ; `constraintId` = l'identifiant émis au moteur, celui de la règle d'origine. Une ligne par
+ * copie du plan ; seule la coche se publie (`PUT`).
+ */
+export type PeriodConstraintOverride = {
   id: string;
   schedulePlanId: string;
   constraintId: string;
   isActive: boolean;
-}
+} & Pick<Constraint, "name" | "scope" | "scopeTargetId" | "family" | "ruleType" | "config">;
 
-export interface ConstraintPeriodOverridePayload {
-  schedulePlanId: string;
-  constraintId: string;
+export interface PeriodConstraintOverridePayload {
   isActive: boolean;
 }
 
-export const listConstraintPeriodOverrides = (schedulePlanId: string): Promise<ConstraintPeriodOverride[]> => collectionAll<ConstraintPeriodOverride>("constraint_period_overrides", { schedulePlanId });
-export const createConstraintPeriodOverride = (body: ConstraintPeriodOverridePayload): Promise<ConstraintPeriodOverride> => api.post("constraint_period_overrides", { json: body }).json();
-export const updateConstraintPeriodOverride = (id: string, body: ConstraintPeriodOverridePayload): Promise<ConstraintPeriodOverride> => api.put(`constraint_period_overrides/${id}`, { json: body }).json();
-export const deleteConstraintPeriodOverride = (id: string): Promise<void> => api.delete(`constraint_period_overrides/${id}`).then(() => undefined);
+export const listConstraintPeriodOverrides = (schedulePlanId: string): Promise<PeriodConstraintOverride[]> => collectionAll<PeriodConstraintOverride>("constraint_period_overrides", { schedulePlanId });
+export const updateConstraintPeriodOverride = (id: string, body: PeriodConstraintOverridePayload): Promise<PeriodConstraintOverride> => api.put(`constraint_period_overrides/${id}`, { json: body }).json();
 
 /**
  * A persistent HARD pin (base plan or a period overlay). Server-backed. Lot 4bis — une réservation

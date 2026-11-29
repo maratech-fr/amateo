@@ -129,18 +129,6 @@
             "isActive": true
         },
         {
-            "id": "c0570000-0000-4000-8000-000000000023",
-            "scope": "TEAM",
-            "scopeTargetId": "7ea00000-0000-4000-8000-000000000003",
-            "family": "TIME",
-            "ruleType": "HARD",
-            "name": "Contrainte 23",
-            "config": {
-                "minStartTime": "20:30"
-            },
-            "isActive": false
-        },
-        {
             "id": "c0570000-0000-4000-8000-000000000032",
             "scope": "TEAM",
             "scopeTargetId": "7ea00000-0000-4000-8000-000000000003",

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\SchedulePlanType;
 use App\Plans\PlanComposition;
 use App\Structure\Family;
 use App\Structure\Level;
@@ -14,16 +13,15 @@ use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
 /**
- * Les règles appliquées par un plan de période (lot 4, PR 4) : une ligne par (plan de période, contrainte permanente de
- * sa saison), aucune au plan de saison ni pour une contrainte datée (elle appartient à sa période). `applies` dit si la
- * règle de saison part au moteur avec la demande de cette période.
+ * L'ancienne forme des règles appliquées par un plan de période (lot 4, PR 4) : une ligne par (plan de période, contrainte
+ * permanente de sa saison), `applies` disant si la règle de saison partait au moteur avec la demande de cette période.
  *
- * Le défaut se lit sur la nature du plan et la portée de la règle ({@see SchedulePlanType::keepsSocleConstraintByDefault}) ;
- * une ligne égale au défaut n'est pas un réglage. Les lignes ne se posent que par {@see PlanComposition::ensureLines} ;
- * changer la portée d'une règle n'en touche aucune (ADR-0008). Pas de clé
- * vers la contrainte : « Charger » efface puis réinsère les contraintes permanentes.
+ * Inerte depuis le chantier « bulle », PR 3b (ADR-0008) : chaque période porte sa copie des règles
+ * ({@see Constraint::getCopiedFromId}). Plus rien ne pose de ligne ; la commande `app:plans:convert-period-rules` convertit
+ * puis supprime celles d'une base d'avant, et {@see PlanComposition::assertRulesCopied} lève tant qu'un plan en porte.
+ * La table attend sa suppression par une livraison ultérieure : elle reste mappée, libre, purgée avec son plan.
  */
-#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: Family::ALL, copiedToNextSeason: false)]
+#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: [], copiedToNextSeason: false)]
 #[ORM\Entity]
 #[ORM\Table(name: 'plan_constraint')]
 #[ORM\UniqueConstraint(name: 'uniq_plan_constraint', columns: ['schedule_plan_id', 'constraint_id'])]

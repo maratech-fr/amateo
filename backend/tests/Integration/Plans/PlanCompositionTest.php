@@ -22,7 +22,6 @@ use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
-use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ComposesPlanVenuesTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
@@ -53,9 +52,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * période, gymnase), aucune au plan de saison, posée par la même porte ; les cinq créateurs de gymnase (API,
  * « Préparer la saison suivante », import du parc, deux seeds) l'appellent.
  *
- * Lot 4, PR 4 (ligne 33 du plan) : même promesse pour les règles appliquées par une période — une ligne par (plan de
- * période, contrainte permanente), au défaut de la nature (fermeture : tout ; vacances : les règles de tout le club),
- * aucune au plan de saison ni pour une contrainte datée ; les créateurs de règles permanentes appellent la porte.
+ * Lot 4, PR 4 (ligne 33 du plan) : les créateurs de règles permanentes appellent la porte. Depuis la bulle PR 3b
+ * (ADR-0008), une période ne porte plus de lignes de règle : elle porte ses copies, prises à sa naissance (preuve :
+ * `features/chaque-planning-vit-dans-sa-bulle.feature`, `features/plan-de-periode-en-overlay.feature`).
  *
  * Chantier « Les plannings dans leur bulle », PR 1 (ligne 2 du plan, ADR-0008) : seul le plan qui naît reçoit ses
  * lignes au défaut de sa nature ; toute autre ligne posée dans un plan de période (équipe, gymnase ou règle créé
@@ -64,7 +63,6 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class PlanCompositionTest extends WebTestCase
 {
-    use ComposesPlanConstraintsTrait;
     use ComposesPlanTeamsTrait;
     use ComposesPlanVenuesTrait;
     use CreatesPeopleAndPlacesTrait;
@@ -342,85 +340,15 @@ final class PlanCompositionTest extends WebTestCase
     }
 
     /**
-     * Chantier « bulle », PR 1 (ligne 2 du plan ; état intermédiaire jusqu'à la PR 3b) : le gestionnaire crée des règles
-     * de saison alors qu'une fermeture et des vacances ont déjà leur plan. Chaque règle permanente y a sa ligne,
-     * décochée ; une fermeture née ensuite reçoit la sienne au défaut de sa nature (elle applique tout). Aucune ligne au
-     * plan de saison, aucune pour une règle datée (elle appartient à sa période).
-     */
-    public function testAPermanentRuleCreatedAfterAPeriodsBirthArrivesUntickedInIt(): void
-    {
-        [, $closure] = $this->periodEntryAndPlan(CalendarEntryPeriodType::CLOSURE, '2025-11-03', '2025-11-09');
-        [$holidayEntry, $holiday] = $this->periodEntryAndPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
-        $sm1 = $this->team('SM1', 1);
-        $this->layTeamLines($this->season->getId());
-
-        $teamRule = $this->postRule(['name' => 'SM1 · pas le vendredi', 'scope' => 'TEAM', 'scopeTargetId' => $sm1]);
-        $clubRule = $this->postRule(['name' => 'Toutes les équipes · pas le dimanche', 'scope' => 'CLUB', 'config' => ['forbiddenDays' => [7]]]);
-        $datedRule = $this->postRule(['name' => 'SM1 · pas le mardi pendant les vacances', 'scope' => 'TEAM', 'scopeTargetId' => $sm1, 'config' => ['forbiddenDays' => [2]], 'calendarEntryId' => $holidayEntry]);
-
-        self::assertFalse($this->ruleLineRow($closure, $teamRule), 'la fermeture, née avant, reçoit la règle d\'équipe décochée');
-        self::assertFalse($this->ruleLineRow($holiday, $teamRule), 'les vacances, nées avant, aussi');
-        self::assertFalse($this->ruleLineRow($closure, $clubRule), 'la fermeture, née avant, reçoit la règle de club décochée');
-        self::assertFalse($this->ruleLineRow($holiday, $clubRule), 'les vacances, nées avant, aussi');
-        self::assertNull($this->ruleLineRow($this->seasonPlan(), $teamRule), 'aucune ligne au plan de saison');
-
-        $laterClosure = $this->periodPlan(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
-        self::assertTrue($this->ruleLineRow($laterClosure, $teamRule), 'une fermeture née après la règle d\'équipe l\'applique, défaut de sa nature');
-        self::assertTrue($this->ruleLineRow($laterClosure, $clubRule), 'et la règle de club aussi');
-        self::assertSame(3, $this->ruleLineCountOf($teamRule), 'une ligne par plan de période, ni plus ni moins');
-        self::assertSame(3, $this->ruleLineCountOf($clubRule));
-        self::assertSame(0, $this->ruleLineCountOf($datedRule), 'une règle datée n\'a aucune ligne');
-    }
-
-    /**
-     * Lot 4, PR 4 : un plan de période né après les règles reçoit leurs lignes au défaut de sa nature ; rappeler la porte
-     * ne change aucune coche existante, ni celle que le gestionnaire a posée contre le défaut ; une règle créée depuis
-     * reçoit les siennes, et seulement elle.
-     */
-    public function testCallingTheDoorAgainChangesNoExistingRuleLine(): void
-    {
-        $sm1 = $this->team('SM1', 1);
-        $this->layTeamLines($this->season->getId());
-        $teamRule = $this->postRule(['name' => 'SM1 · pas le vendredi', 'scope' => 'TEAM', 'scopeTargetId' => $sm1]);
-        $holiday = $this->periodPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
-        self::assertFalse($this->ruleLineRow($holiday, $teamRule), 'témoin : née après la règle, les vacances ont sa ligne, au défaut');
-        $this->setRuleLine($holiday, $teamRule, true);
-        $before = $this->allRuleLines();
-
-        $this->layRuleLines($this->season->getId());
-        self::assertSame($before, $this->allRuleLines(), 'la porte rappelée ne change rien, ligne pour ligne');
-
-        $clubRule = $this->postRule(['name' => 'Toutes les équipes · pas le dimanche', 'scope' => 'CLUB', 'config' => ['forbiddenDays' => [7]]]);
-        $after = $this->allRuleLines();
-        self::assertSame($before, array_intersect_key($after, $before), 'la coche des vacances sur la règle d\'équipe reste');
-        self::assertCount(2, $after, 'la règle de club, créée depuis, reçoit sa ligne');
-        self::assertFalse($this->ruleLineRow($holiday, $clubRule), 'créée après la naissance des vacances : décochée');
-    }
-
-    /** Lot 4, PR 4 : lire un plan de période dont une règle permanente n'a pas de ligne lève, jamais un défaut silencieux. */
-    public function testReadingAPlanWhereARuleLineIsMissingFailsLoudly(): void
-    {
-        $holiday = $this->periodPlan(CalendarEntryPeriodType::HOLIDAY, '2025-12-22', '2025-12-28');
-        $clubRule = $this->postRule(['name' => 'Toutes les équipes · pas le dimanche', 'scope' => 'CLUB', 'config' => ['forbiddenDays' => [7]]]);
-        $composition = self::getContainer()->get(PlanComposition::class);
-        self::assertArrayHasKey($clubRule, $composition->constraintsOf($holiday), 'témoin : la ligne existe et se lit');
-        self::assertSame([], $composition->constraintsOf($this->seasonPlan()), 'le plan de saison ne porte aucune ligne de règle');
-        $this->em->getConnection()->executeStatement('DELETE FROM plan_constraint WHERE schedule_plan_id = ? AND constraint_id = ?', [$holiday, $clubRule]);
-        $this->em->clear();
-
-        $this->expectException(LogicException::class);
-        $composition->constraintsOf($holiday);
-    }
-
-    /**
      * Lot 4, PR 4 — balayage : chaque fichier de `src/` qui construit une contrainte (`new Constraint`, lu au jeton)
      * appelle la porte `ensureLines`. Témoin : le balayage voit les quatre créateurs de règles permanentes connus.
-     * Exception nommée : le transfert des doléances, qui ne crée que des contraintes datées (pendues à l'entrée de la
-     * semaine), sans ligne dans aucun plan.
+     * Exceptions nommées : le transfert des doléances, qui ne crée que des contraintes datées (pendues à l'entrée de la
+     * semaine), sans ligne dans aucun plan ; la copie d'un plan (`PlanBirth`, bulle PR 3b), qui écrit par les entités les
+     * copies des règles dans le plan qui naît ou dans un plan sœur, sans créer de règle du planning de saison.
      */
     public function testEveryPermanentRuleCreatorCallsTheDoor(): void
     {
-        $datedOnly = ['Service/CoachWishTransferService.php'];
+        $datedOnly = ['Service/CoachWishTransferService.php', 'Plans/PlanBirth.php'];
         $creators = $this->filesBuilding('Constraint');
 
         foreach (self::KNOWN_RULE_CREATORS as $known) {
@@ -508,52 +436,6 @@ final class PlanCompositionTest extends WebTestCase
         $this->em->flush();
 
         return $this->planIdOf($entry);
-    }
-
-    /**
-     * Une période et son plan, nés du geste ; rend l'entrée de calendrier et le plan.
-     *
-     * @return array{0: string, 1: string}
-     */
-    private function periodEntryAndPlan(CalendarEntryPeriodType $type, string $start, string $end): array
-    {
-        $entry = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType($type)->setTitle($type->value . ' ' . $start)
-            ->setStartDate(new DateTimeImmutable($start))->setEndDate(new DateTimeImmutable($end));
-        $this->em->persist($entry);
-
-        return [$entry->getId(), $this->planIdOf($entry)];
-    }
-
-    /**
-     * Le geste du gestionnaire : une règle « jour interdit » créée par l'API ; rend son identifiant.
-     *
-     * @param array<string, mixed> $body
-     */
-    private function postRule(array $body): string
-    {
-        $this->client->request('POST', '/api/constraints', [], [], $this->headers(), json_encode($body + [
-            'family' => 'DAY',
-            'ruleType' => 'HARD',
-            'config' => ['forbiddenDays' => [5]],
-            'isActive' => true,
-        ], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
-        $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
-        self::assertIsString($id);
-
-        return $id;
-    }
-
-    /** @return array<string, array<string, mixed>> chaque ligne de règle de la saison, colonne par colonne, par identifiant */
-    private function allRuleLines(): array
-    {
-        $lines = [];
-        foreach ($this->em->getConnection()->fetchAllAssociative('SELECT * FROM plan_constraint WHERE season_id = ? ORDER BY id', [$this->season->getId()]) as $row) {
-            $lines[(string) $row['id']] = $row;
-        }
-
-        return $lines;
     }
 
     /**

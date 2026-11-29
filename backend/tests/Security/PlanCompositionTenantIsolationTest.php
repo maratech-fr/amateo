@@ -150,34 +150,35 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
-     * Abus (lot 4, PR 4, ligne 33 du plan) : le gestionnaire du club A coche ou décoche, dans son plan de vacances, la
-     * règle du club B, puis sa propre règle dans le plan du club B. Les deux sont refusés, aucune ligne n'est écrite, et
-     * les coches du club B restent intactes ; les coches du club B ne se lisent pas depuis le club A.
+     * Abus (lot 4, PR 4, ligne 33 ; chantier « bulle », PR 3b, sur les copies) : la copie d'une règle dans les vacances
+     * du club B ne se coche ni ne se lit depuis le club A, et la liste des coches du club A ne sert jamais une copie du
+     * club B ; la copie du club B garde sa coche.
      */
     public function testAPlanOfOneClubNeverTakesTheRuleOfAnotherNorReachesIt(): void
     {
         $aRule = $this->clubRuleOf($this->a);
         $bRule = $this->clubRuleOf($this->b);
-        // Le club B décoche sa règle de club pour ses vacances : un réglage à protéger.
+        $aHoliday = $this->holidayBornAfterTheRules($this->a, 'A');
+        $bHoliday = $this->holidayBornAfterTheRules($this->b, 'B');
         $this->scopeGucToClub($this->b['club']->getId());
-        $this->setRuleLine($this->b['holiday'], $bRule, false);
-        $bBefore = self::getContainer()->get(Connection::class)->fetchAllAssociative('SELECT * FROM plan_constraint WHERE club_id = ? ORDER BY id', [$this->b['club']->getId()]);
+        $bCopy = self::getContainer()->get(Connection::class)->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$bHoliday, $bRule]);
         $this->clearGuc();
-        self::assertNotSame([], $bBefore, 'témoin : le club B a ses lignes de règle');
+        self::assertIsString($bCopy, 'témoin : les vacances du club B portent la copie de sa règle');
+        $bBefore = $this->copiesOfClub($this->b);
 
-        $this->post($this->a, ['schedulePlanId' => $this->a['holiday'], 'constraintId' => $bRule, 'isActive' => true], 'constraint_period_overrides');
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 422], 'la règle d\'un autre club est refusée : ' . $this->client->getResponse()->getContent());
-        $this->post($this->a, ['schedulePlanId' => $this->b['holiday'], 'constraintId' => $aRule, 'isActive' => false], 'constraint_period_overrides');
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 422], 'le plan d\'un autre club est refusé : ' . $this->client->getResponse()->getContent());
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $bCopy, [], [], $this->headers($this->a), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(404, 'la copie d\'un autre club est introuvable : ' . $this->client->getResponse()->getContent());
+        self::assertSame($bBefore, $this->copiesOfClub($this->b), 'les copies du club B sont intactes, coche comprise');
 
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM plan_constraint WHERE schedule_plan_id = ? AND constraint_id = ?', [$this->a['holiday'], $bRule]), 'aucune ligne du plan A ne porte la règle B');
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM plan_constraint WHERE schedule_plan_id = ? AND constraint_id = ?', [$this->b['holiday'], $aRule]), 'aucune ligne du plan B ne porte la règle A');
-        $this->scopeGucToClub($this->b['club']->getId());
-        self::assertSame($bBefore, self::getContainer()->get(Connection::class)->fetchAllAssociative('SELECT * FROM plan_constraint WHERE club_id = ? ORDER BY id', [$this->b['club']->getId()]), 'les coches du club B sont intactes');
-        $this->clearGuc();
+        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $bHoliday, [], [], $this->headers($this->a));
+        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'aucune copie du club B ne sort vers le club A');
 
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
-        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'aucune coche du club B ne sort vers le club A');
+        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $aHoliday, [], [], $this->headers($this->a));
+        self::assertResponseIsSuccessful();
+        $served = array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'id');
+        self::assertNotSame([], $served, 'témoin : le club A lit les copies de ses vacances');
+        self::assertNotContains($bCopy, $served, 'la liste du club A ne sert aucune copie du club B');
+        self::assertContains($aRule, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'constraintId'), 'témoin : la copie de sa propre règle y est');
     }
 
     /**
@@ -362,6 +363,46 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertIsString($id);
 
         return $id;
+    }
+
+    /**
+     * Des vacances nées après les règles du club, sous son propre contexte : elles en portent les copies ; rend le plan.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function holidayBornAfterTheRules(array $of, string $tag): string
+    {
+        $this->em = self::getContainer()->get(EntityManagerInterface::class);
+        foreach (['tenant_filter', 'season_filter'] as $filter) {
+            if ($this->em->getFilters()->isEnabled($filter)) {
+                $this->em->getFilters()->disable($filter);
+            }
+        }
+        $this->scopeGucToClub($of['club']->getId());
+        $entry = (new CalendarEntry)->setClubId($of['club']->getId())->setSeasonId($of['season']->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Février ' . $tag)
+            ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-02-22'));
+        $this->em->persist($entry);
+        $planId = $this->planIdOf($entry);
+        $this->clearGuc();
+
+        return $planId;
+    }
+
+    /**
+     * Les copies de règle d'un club, colonne par colonne, lues sous son propre contexte.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function copiesOfClub(array $of): array
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        $rows = self::getContainer()->get(Connection::class)->fetchAllAssociative('SELECT * FROM "constraint" WHERE club_id = ? AND copied_from_id IS NOT NULL ORDER BY id', [$of['club']->getId()]);
+        $this->clearGuc();
+
+        return $rows;
     }
 
     /**

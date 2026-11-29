@@ -13,6 +13,7 @@ use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Plans\PlanComposition;
+use App\Plans\SeasonSlotPhoto;
 use App\Service\ClosurePinRemover;
 use App\Service\ConstraintConfigValidator;
 use App\Service\ManagementAccessGuard;
@@ -22,6 +23,7 @@ use App\Service\SeasonResolver;
 use App\Service\TeamTagResolver;
 use App\Service\TeamTagService;
 use Doctrine\ORM\EntityManagerInterface;
+use Error;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
@@ -45,6 +47,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly TeamTagService $tagService,
         private readonly PlanComposition $planComposition,
+        private readonly SeasonSlotPhoto $seasonSlotPhoto,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -61,9 +64,9 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     // il n'y a plus de nom générique à recaler quand le gymnase devient connu.
 
     /**
-     * Lot 4, PR 4 — une règle permanente a sa ligne dans chaque plan de période de sa saison : la porte pose celles qui
-     * manquent, décochées dans un plan de période déjà né (rejouable, ne touche aucune ligne existante). Une règle datée
-     * n'en a aucune. Changer la portée d'une règle ne touche aucune ligne de période (ADR-0008).
+     * Lot 4, PR 4 — un créateur de règle permanente passe par la porte des lignes (rejouable, ne touche aucune ligne
+     * existante). Bulle, PR 3b : une règle ajoutée au planning de saison n'entre dans aucune période déjà née ; une
+     * période née ensuite en prend la copie (ADR-0008).
      *
      * @param Constraint $entity
      */
@@ -71,6 +74,11 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     {
         if ($this->createdByThisWrite && null === $entity->getCalendarEntryId()) {
             $this->planComposition->ensureLines($entity->getSeasonId());
+        }
+        // Bulle, PR 3b — « Garder ses créneaux de saison » retient la photo du jour de sa création (ADR-0008 décision 7).
+        if ($this->createdByThisWrite && ConstraintFamily::SEASON_SLOTS === $entity->getFamily()) {
+            $this->seasonSlotPhoto->take($entity);
+            $this->entityManager->flush();
         }
         $this->createdByThisWrite = false;
     }
@@ -122,10 +130,20 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         $entity->setScopeTargetId($input->scopeTargetId);
         $entity->setFamily($this->parseFamily($input->family));
         $entity->setRuleType($this->parseRuleType($input->ruleType));
-        // SEC-13 : le `config` était le seul champ sans contrôle — une clé mal
-        // orthographiée entrait en base et le solveur l'ignorait en silence.
-        $this->assertConfigIsValid($entity->getFamily(), $input->config ?? []);
-        $entity->setConfig($input->config ?? []);
+        if (ConstraintFamily::SEASON_SLOTS === $entity->getFamily()) {
+            // Bulle, PR 3b — la photo ne vaut que pour la période qui la demande : une règle « garder ses créneaux » est
+            // toujours datée. Son réglage est la photo du serveur, prise après l'écriture ({@see afterPersist}) : un
+            // réglage envoyé est ignoré.
+            if (null === $input->calendarEntryId) {
+                $this->refuse('« Garder ses créneaux de saison » se demande pour une période : datez la règle.');
+            }
+            $entity->setConfig([]);
+        } else {
+            // SEC-13 : le `config` était le seul champ sans contrôle — une clé mal
+            // orthographiée entrait en base et le solveur l'ignorait en silence.
+            $this->assertConfigIsValid($entity->getFamily(), $input->config ?? []);
+            $entity->setConfig($input->config ?? []);
+        }
         $entity->setCreatedBy($input->createdBy);
         $entity->setSource($input->source);
         $entity->setSourceOccurrenceId($input->sourceOccurrenceId);
@@ -149,8 +167,13 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         // modifie depuis le calendrier, où le retrait s'annonce puis s'applique.
         $attachedClosure = $this->isVenueClosed($entity) && null !== $entity->getCalendarEntryId();
         $closureBefore = $attachedClosure ? $this->closureIdentity($entity) : null;
-        // Lot 4, PR 4 — la portée d'avant : la garde de datation lit les lignes de période avec elle (ci-dessous).
-        $previousScope = $entity->getScope();
+        // Bulle, PR 3b — une photo ne naît qu'à la création d'une règle datée : aucune écriture ne fait passer une règle
+        // vers « garder ses créneaux de saison », ni l'en fait sortir.
+        $keepsSeasonSlots = $this->keepsSeasonSlots($entity);
+        if (null !== $input->family && $keepsSeasonSlots !== (ConstraintFamily::SEASON_SLOTS === $this->parseFamily($input->family))) {
+            $this->refuse('« Garder ses créneaux de saison » ne se change pas en une autre règle, ni l\'inverse : supprimez-la et créez la nouvelle.');
+        }
+        $previousTargetId = $entity->getScopeTargetId();
         if (null !== $input->name) {
             $entity->setName($input->name);
         }
@@ -176,9 +199,10 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         if (null !== $input->ruleType) {
             $entity->setRuleType($this->parseRuleType($input->ruleType));
         }
-        if (null !== $input->config) {
+        if (null !== $input->config && !$keepsSeasonSlots) {
             // La famille FINALE, pas celle du payload : un PUT peut changer l'une
             // sans l'autre, et un `config` valide pour TIME ne l'est pas pour DAY.
+            // Le réglage d'une règle « garder ses créneaux » est la photo du serveur : un réglage envoyé est ignoré.
             $this->assertConfigIsValid($entity->getFamily(), $input->config);
             $entity->setConfig($input->config);
         }
@@ -192,20 +216,14 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             $entity->setSourceOccurrenceId($input->sourceOccurrenceId);
         }
         if (null !== $input->calendarEntryId) {
-            // P2-59 — garde SYMÉTRIQUE de ConstraintPeriodOverrideStateProcessor (revue #814).
-            // L'ordre inverse la contournait : décocher une contrainte PERMANENTE pour une période,
-            // PUIS la dater, laissait une coche orpheline sur une datée. Une datée n'est jamais
-            // décochée (modèle FAIT/GENÈSE) : on refuse de la dater tant qu'une période l'applique
-            // autrement que le défaut de sa nature (lot 4, PR 4 : ligne qui diffère du défaut, lue
-            // avec la portée d'avant cette écriture) ; sinon ses lignes de période partent.
-            if ([] !== $this->planComposition->ruleLinesOfConstraintDifferingFromDefault($entity->getId(), $previousScope)) {
-                $this->refuse('Cette contrainte a des décochages par plan : retirez-les avant de la dater.');
-            }
-            // Planning de saison validé (lot 5) : ses lignes de période partent à la validation.
-            if (!$this->socleInForce($entity)) {
-                $this->planComposition->removeRuleLines($entity->getId());
-            }
+            // Bulle, PR 3b — dater une règle du planning de saison ne touche aucune période : chacune garde la copie
+            // prise à sa naissance (ADR-0008).
             $entity->setCalendarEntryId($input->calendarEntryId);
+        }
+        // Bulle, PR 3b — changer l'équipe visée est une demande modifiée : la photo est reprise, sur la version en
+        // vigueur du jour. Renommer, éteindre ou rallumer la garde.
+        if ($keepsSeasonSlots && $entity->getScopeTargetId() !== $previousTargetId) {
+            $this->seasonSlotPhoto->take($entity);
         }
         if (null !== $input->isActive) {
             $entity->setIsActive($input->isActive);
@@ -229,22 +247,16 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     }
 
     /**
-     * @param Constraint $entity
+     * La règle est-elle « garder ses créneaux de saison » ? Une entité partielle de test unitaire n'a pas toujours sa
+     * famille : elle ne l'est pas.
      */
-    protected function cascadeBeforeDelete(object $entity): void
+    private function keepsSeasonSlots(Constraint $entity): bool
     {
-        // A permanent constraint has a line in every period plan (lot 4, PR 4); the lines
-        // are keyed on constraintId and would orphan on a bare delete. Under a validated
-        // season plan (lot 5) the periods follow the plan in force: its lines go at validation.
-        if (!$this->socleInForce($entity)) {
-            $this->planComposition->removeRuleLines($entity->getId());
+        try {
+            return ConstraintFamily::SEASON_SLOTS === $entity->getFamily();
+        } catch (Error) {
+            return false;
         }
-    }
-
-    /** Le planning de saison de la règle est-il validé ? Les lignes des périodes suivent alors le socle en vigueur. */
-    private function socleInForce(Constraint $entity): bool
-    {
-        return null !== $this->schedulePlanProvisioner->chosenOfSeasonPlan($entity->getSeasonId());
     }
 
     private function isVenueClosed(Constraint $entity): bool

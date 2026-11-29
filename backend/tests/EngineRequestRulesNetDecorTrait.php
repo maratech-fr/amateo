@@ -12,6 +12,7 @@ use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
+use App\Plans\PlanBirth;
 use App\Plans\PlanComposition;
 use DateTimeImmutable;
 use PHPUnit\Framework\Assert;
@@ -78,11 +79,24 @@ trait EngineRequestRulesNetDecorTrait
         $this->erEngineRequestTravelTime(23, 14, 35);
     }
 
-    /** Référence 24 : la règle éteinte cochée dans le plan de vacances (une règle d'équipe n'y est pas cochée par défaut). */
+    /**
+     * Référence 24 : la règle éteinte cochée dans le plan de vacances (une règle d'équipe n'y est pas cochée par défaut).
+     * Chantier « bulle », PR 3b : les vacances sont nées avant les règles du filet ; elles en reçoivent les copies comme
+     * les convertit `app:plans:convert-period-rules` d'une base d'avant ({@see PlanBirth::copyRuleInto}), coche = la
+     * ligne cochée ET la case éteinte de la règle : décochée.
+     */
     private function checkTheOffRuleIn(string $planId): void
     {
-        static::getContainer()->get(PlanComposition::class)->constraintsOf($planId)[self::ER_RULE_OFF]->setApplies(true);
-        $this->erEm()->flush();
+        $em = $this->erEm();
+        $em->flush();
+        $birth = static::getContainer()->get(PlanBirth::class);
+        $rule = $em->find(Constraint::class, self::ER_RULE_OFF);
+        Assert::assertInstanceOf(Constraint::class, $rule);
+        $birth->copyRuleInto($planId, $rule, $rule->getIsActive());
+        $link = $em->getRepository(TeamLink::class)->findOneBy(['id' => self::ER_LINK_MANDATORY, 'schedulePlanId' => $this->erSeasonPlanId()]);
+        Assert::assertInstanceOf(TeamLink::class, $link);
+        $birth->copyLinkInto($planId, $link);
+        $em->flush();
     }
 
     /** Témoins des références 23 et 24, lus en base avant la composition. `$holidayPlanId` : la coche de la 24. */
@@ -93,16 +107,16 @@ trait EngineRequestRulesNetDecorTrait
         foreach ([
             'SELECT COUNT(*) FROM implicit_rule_setting WHERE season_id = :s AND rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\') AND intensity = \'HARD\' AND (params->>\'toleranceMinutes\')::int = 10 AND (params->>\'defaultMinutes\')::int = 15' => 1,
             'SELECT COUNT(*) FROM place_travel_time WHERE club_id = (SELECT club_id FROM season WHERE id = :s)' => 1,
-            'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\'' => 1,
-            'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL AND NOT is_active' => 1,
+            'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
+            'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL AND NOT is_active AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
         ] as $sql => $expected) {
             Assert::assertSame($expected, (int) $connection->fetchOne($sql, ['s' => self::ER_SEASON]), 'témoin 23-24 : ' . $sql);
         }
         if (null !== $holidayPlanId) {
-            Assert::assertTrue((bool) $connection->fetchOne(
-                'SELECT applies FROM plan_constraint WHERE schedule_plan_id = :p AND constraint_id = :c',
+            Assert::assertSame(['false'], array_map(strval(...), $connection->fetchFirstColumn(
+                'SELECT is_active::text FROM "constraint" WHERE schedule_plan_id = :p AND copied_from_id = :c',
                 ['p' => $holidayPlanId, 'c' => self::ER_RULE_OFF],
-            ), 'témoin 24 : la règle éteinte est cochée dans le plan de vacances');
+            )), 'témoin 24 : le plan de vacances porte la copie de la règle éteinte, décochée');
         }
     }
 

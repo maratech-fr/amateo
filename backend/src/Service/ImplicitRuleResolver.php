@@ -7,9 +7,9 @@ namespace App\Service;
 use App\Entity\ImplicitRuleSetting;
 use App\Enum\ImplicitRuleKey;
 use App\Enum\RuleIntensity;
-use App\Plans\InForce;
 use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
+use LogicException;
 
 /**
  * RÉSOUT les 4 règles implicites « bien-être » d'un club+saison — stocké OU défaut.
@@ -29,7 +29,6 @@ final class ImplicitRuleResolver
     public function __construct(
         private readonly ImplicitRuleSettingRepository $repository,
         private readonly SoclePlan $soclePlan,
-        private readonly InForce $inForce,
     ) {}
 
     /**
@@ -113,10 +112,9 @@ final class ImplicitRuleResolver
      * Le bloc RÉSOLU des 4 règles pour un PLAN (ADR-0002 inv. 5) — le plan de saison y vaut la
      * portée saison.
      *
-     * Un plan né après la fonctionnalité porte ses 4 lignes (copie prise à la naissance) : on
-     * les résout. Un plan de période LEGACY (aucune ligne) retombe sur les règles du planning de
-     * saison EN VIGUEUR (la porte {@see InForce}, lot 5 : une règle changée sans validation n'y
-     * entre pas) ; le plan de saison sans ligne, sur ses propres défauts.
+     * Un plan de période porte ses lignes (copie prise à la naissance) : on les résout. Le plan de
+     * saison sans ligne retombe sur ses propres défauts. Bulle, PR 3b (ADR-0008) : un plan de
+     * période sans ligne de bien-être lève — il ne suit plus le planning de saison.
      *
      * @return array<string, array<string, mixed>>
      */
@@ -127,15 +125,8 @@ final class ImplicitRuleResolver
             if ($schedulePlanId === $this->soclePlan->idOf($seasonId)) {
                 return $this->resolve($clubId, $seasonId);
             }
-            $inForce = [];
-            foreach ($this->inForce->rows($seasonId, ImplicitRuleSetting::class) as $setting) {
-                if ($setting->isTravelRule()) {
-                    continue; // la règle de trajet n'est pas une règle de bien-être
-                }
-                $inForce[$setting->getRuleKey()->value] = $setting;
-            }
 
-            return $this->resolveFromIndexed($inForce);
+            throw new LogicException(\sprintf('Le planning de période %s n\'a aucune ligne de règle de bien-être : elles naissent avec lui, il ne suit pas le planning de saison.', $schedulePlanId));
         }
 
         return $this->resolveFromIndexed($stored);

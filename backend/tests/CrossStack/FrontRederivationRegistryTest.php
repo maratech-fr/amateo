@@ -84,8 +84,10 @@ final class FrontRederivationRegistryTest extends TestCase
             'parityTest' => 'TagTeamIdsMirrorParityTest.php',
         ],
         'features/wizard/steps/PeriodConstraints.tsx' => [
-            'decides' => 'défaut par scope (fermeture : tout gardé ; vacances : seul CLUB hérité, TEAM/COACH/FACILITY OFF) + masquage CLUB+tag sans équipe active',
-            'backendTruth' => 'App\\Enum\\SchedulePlanType::keepsSocleConstraintByDefault (défaut écrit sur la ligne par PlanComposition::ensureLines)',
+            // Bulle, PR 3b : le défaut par nature (fermeture : tout ; vacances : seul CLUB) n'est plus redérivé à l'écran —
+            // il est posé par le serveur sur la copie à la naissance de la période, l'écran montre la coche servie.
+            'decides' => 'masquage CLUB+tag sans équipe active, et règle d\'équipe en pause non applicable',
+            'backendTruth' => 'App\\Service\\ScheduleConstraintBuilder (expansion du payload d\'une période)',
             'parityTest' => 'TagTeamIdsMirrorParityTest.php',
         ],
         'features/wizard/lib/coachDoubleBooking.ts' => [

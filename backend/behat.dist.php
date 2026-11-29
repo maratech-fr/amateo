@@ -22,6 +22,7 @@ use App\Tests\Behat\FbiCorrectionContext;
 use App\Tests\Behat\FbiErrorLedgerContext;
 use App\Tests\Behat\FixtureReviewContext;
 use App\Tests\Behat\InvitationContext;
+use App\Tests\Behat\KeepSeasonSlotsContext;
 use App\Tests\Behat\LeagueValidationContext;
 use App\Tests\Behat\LoadVersionContext;
 use App\Tests\Behat\LockContext;
@@ -122,7 +123,7 @@ return (new Config)
             ->withSuite(
                 new Suite('voeux')
                     ->withPaths('%paths.base%/features/voeux-des-coachs.feature')
-                    ->withContexts(CoachWishesContext::class),
+                    ->withContexts(CoachWishesContext::class, KeepSeasonSlotsContext::class),
             )
             ->withSuite(
                 new Suite('bulle')

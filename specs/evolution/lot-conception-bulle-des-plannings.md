@@ -153,6 +153,28 @@ Limites pour la 3b, telles que livrées :
 - Si elle dépasse ce qui se relit, elle se scinde à l'ouverture, sans changer ce plan : les copies, puis la photo. La commande reste unique.
 - Tests : lignes 21 à 35. `/security-review` : **oui**.
 
+**Livrée le 2026-11-29 (PR 3b), sur `lot/conception`, non déployée.** Tel que livré :
+- `constraint` et `team_link` portent `copied_from_id` (`Version20261211120000`, réversible, unique par plan) ; `plan_constraint` n'est pas supprimée.
+- `PlanBirth::copy` copie règles permanentes et passerelles à la naissance d'un plan de période, `copyAll` vers un plan sœur avec `copied_from_id = source.copiedFromId ?? source.id` ; `PeriodConstraintSelector` et la demande d'une période lisent ces copies sous `engineId()`.
+- `/api/constraint_period_overrides` : GET (liste par plan, élément) et PUT `{isActive}` seulement ; la création et la suppression sont retirées.
+- `SeasonSlotPhoto` pose la photo (`takenOn`, `seasonSlots`) ; la génération d'une période émet la photo et ne relit plus les séances du socle hors comblement.
+- `app:plans:convert-period-rules [--check]` ; `PlanComposition::assertRulesCopied` et `SeasonSlotPhoto::entriesOf` lèvent en nommant la commande sur une base non convertie.
+- `PlanComposition::settleLines` et les lectures de règles de `PlanComposition` sont supprimées ; `Deletion/TouchedPlans` compte règles et passerelles par planning (la limite de la 3a est levée).
+- Écran : `PeriodConstraints.tsx` liste ce que la route sert ; l'étape Équipes d'une période dit les créneaux gardés.
+- Référence moteur 24 (`periode-24-vacances-regle-eteinte-cochee`) : la demande d'une période n'émet plus la règle éteinte, que le moteur ignorait ; les autres références restent à l'octet.
+
+### Contre-revue de la photo, 2026-11-29
+
+Décisions de l'orchestrateur à la contre-revue de la photo, qui n'avait pas été relue par `smith` :
+- **A.** Aucun planning de saison en vigueur, ou aucune séance de l'équipe : la photo est vide (`seasonSlots: []`) et rien n'est émis.
+- **B.** `SEASON_SLOTS` est toujours datée : 422 à la création sans date ; 422 sur un changement de famille vers elle ou depuis elle (supprimer puis recréer) ; la commande de conversion s'arrête sur une règle « garder ses créneaux » permanente.
+- **C.** La photo n'est reprise à l'écriture que si l'équipe visée change ; renommer, éteindre ou rallumer la garde.
+- **D.** Un test bloquant dans `SocleReferencePayloadParityTest` : photo prise sur la version V1 (mardi 18:00), V2 validée (jeudi 18:00), la demande de la période émet mardi 18:00.
+
+Limites, telles que livrées :
+- Un plan de période né avant la migration, auquel l'en vigueur n'avait rien à copier le jour de la conversion, reste sans copie ; la commande rejouée après l'ajout d'une passerelle au planning de saison la lui copie.
+- L'image frontend de la stack d'épreuve n'est pas reconstruite par `epreuve-up` : un contrôle visuel d'un écran modifié sert l'ancienne image (`backend/docs/commands.md`, ligne `epreuve-up`).
+
 ### Ce que deviennent les PR 4 à 6 du lot 9
 
 | PR du lot 9 | Sort |
@@ -428,7 +450,7 @@ ScheduleConstraintBuilder::withSeasonSlotKeepReferences(array $payload, array $p
 
 ## 11. Limites écrites
 
-1. Entre la PR 1 et la PR 3b, jamais déployé : une règle ajoutée reste visible, décochée, à l'écran d'une période née ; une règle supprimée ou datée quitte les périodes à la validation ; une règle modifiée y est encore lue ; « garder ses créneaux » relit encore le planning de saison.
+1. **Levée par la PR 3b.** Entre la PR 1 et la PR 3b, jamais déployé : une règle ajoutée reste visible, décochée, à l'écran d'une période née ; une règle supprimée ou datée quitte les périodes à la validation ; une règle modifiée y est encore lue ; « garder ses créneaux » relit encore le planning de saison.
 2. Un gymnase qui accueille des matchs reste refusé à la suppression jusqu'au lot 6 ; l'alerte comptera les matchs dès que le lot 6 ouvrira ce geste.
 3. Aucun geste ne modifie le contenu d'une règle dans une période, ni n'y ramène une règle ajoutée ou modifiée depuis en saison : il faut la saisir dans la période. Le Wizard unique du lot 6 l'apportera.
 4. **Une passerelle supprimée dans le planning de saison reste appliquée dans une période née avant ; aucun écran de la période ne la montre jusqu'au lot 6** (décision 6).
@@ -465,7 +487,7 @@ ScheduleConstraintBuilder::withSeasonSlotKeepReferences(array $payload, array $p
 - **Axes §7.1 et NR** : *cycle des plans* (1, 2, 4 à 7, 9 à 12, 24, 25) ; *sens des contraintes* (1, 3, 22, 23, 27, 33, 34) ; *chaîne de génération* (15, 21, 30, 35) ; *isolation* (13, 19, 29) ; *contrat avec le moteur* : non modifié, `socleReferenceAssignments` garde sa forme ; *périmètre engagé*, *auth et adhésions* : non touchés. Un test neuf bloquant, `ci.yml` et `blocking-tests.md` dans la même PR : ligne 18. Non bloquants, et le plan le dit : `StructureChangeMarkTest`, `RulesOwnedByPlanTest`, `BubbleRulesConversionTest`, `PeriodMoveReadsPeriodRulesTest`, `PeriodDiagnosticNamesItsCopyTest`, `PeriodRulesApiTest`, `SeasonSlotPhotoTest`.
 - **Tests d'abus** : pas de section « Signaux » ; chemins nommés : lignes 13, 19, 29, et le cas « réglage envoyé par un script » de la ligne 34.
 - **`/security-review`** : PR 2 (courte), PR 3a, PR 3b. Non : PR 1.
-- **Contre-revue** : `smith`, deux passes faites ; cette v4 est la dernière version. La photo des créneaux de saison, décidée après sa seconde passe, n'a pas été relue par lui : à lui montrer avant la PR 3b, sans réécrire ce plan.
+- **Contre-revue** : `smith`, deux passes faites ; cette v4 est la dernière version. La photo des créneaux de saison, décidée après sa seconde passe, n'a pas été relue par lui : voir « Contre-revue de la photo » sous la PR 3b.
 - **Behat touchés** : `le-socle-commande-les-plans.feature` (renommée), `valider-des-modifications-sans-regenerer.feature`, `supprimer-emporte-ce-qui-en-depend.feature`, `plan-de-periode-en-overlay.feature`, `voeux-des-coachs.feature` (un scénario neuf) ; rejouées : `charger-une-version-ramene-son-etat`, `preparer-la-saison-suivante-reprend-la-structure`, `effacer-une-personne-efface-tout`, `une-contrainte-saisie-est-honoree` ; contextes au §8.
 - **Playwright touchés** : `member-read-only.spec.ts` ; `journey.spec.ts` et `closure-extend.spec.ts` à rejouer ; `visual-reference.spec.ts` si la référence « wizard contraintes » en période change.
 - **Feature qui prouve la zone** : `chaque-planning-vit-dans-sa-bulle.feature`, `supprimer-emporte-ce-qui-en-depend.feature`, `plan-de-periode-en-overlay.feature`, `voeux-des-coachs.feature`.

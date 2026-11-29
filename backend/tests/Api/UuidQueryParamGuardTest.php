@@ -51,7 +51,9 @@ final class UuidQueryParamGuardTest extends WebTestCase
         yield 'team_period_overrides / schedulePlanId' => ['/api/team_period_overrides', 'schedulePlanId'];
         yield 'team_period_overrides / teamId' => ['/api/team_period_overrides', 'teamId'];
         yield 'venue_period_overrides / venueId' => ['/api/venue_period_overrides', 'venueId'];
-        yield 'constraint_period_overrides / constraintId' => ['/api/constraint_period_overrides', 'constraintId'];
+        // Les règles d'une période ne se lisent que par plan (chantier « bulle », PR 3b) : la liste sans plan répond 400, son
+        // seul filtre est le plan.
+        yield 'constraint_period_overrides / schedulePlanId' => ['/api/constraint_period_overrides', 'schedulePlanId'];
         yield 'schedule_plans / calendarEntryId' => ['/api/schedule_plans', 'calendarEntryId'];
         yield 'constraints / calendarEntryId' => ['/api/constraints', 'calendarEntryId'];
         yield 'coach_wishes / calendarEntryId' => ['/api/coach_wishes', 'calendarEntryId'];

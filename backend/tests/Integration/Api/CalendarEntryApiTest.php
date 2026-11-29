@@ -8,7 +8,6 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
-use App\Entity\PlanConstraint;
 use App\Entity\Schedule;
 use App\Entity\SchedulePlan;
 use App\Entity\ScheduleSlotTemplate;
@@ -279,6 +278,10 @@ final class CalendarEntryApiTest extends WebTestCase
         self::assertNull($this->em->getRepository(Constraint::class)->find($constraintId));
     }
 
+    /**
+     * Chantier « bulle », PR 3b : supprimer une période emporte la copie que son plan porte d'une règle de saison, sa
+     * coche comprise ; la règle du planning de saison reste.
+     */
     public function testDeletingPeriodCascadesConstraintPeriodOverrides(): void
     {
         [$user, $club] = $this->seed('CE13b');
@@ -286,7 +289,7 @@ final class CalendarEntryApiTest extends WebTestCase
         $this->post($user, $club, ['kind' => 'period', 'title' => 'Fermeture', 'startDate' => '2026-05-04', 'endDate' => '2026-05-10', 'periodType' => 'closure']);
         $entryId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'];
 
-        // A permanent constraint (no calendarEntryId) the period disables.
+        // Une règle permanente du planning de saison, créée avant la naissance du plan de la période.
         $this->client->request('POST', '/api/constraints', [], [], [
             ...$this->authHeaders($user, $club),
             'CONTENT_TYPE' => 'application/ld+json',
@@ -294,35 +297,26 @@ final class CalendarEntryApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(201);
         $constraintId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'];
 
-        // Disable it for the period (sparse override). Ancré au PLAN depuis le lot C2
-        // (inv. 5) — le plan naît du geste Adapter (ADR-0002 amendé 2026-07-24) :
-        // on le crée explicitement avant d'y accrocher le réglage.
-        $this->client->request('POST', '/api/schedule_plans', [], [], [
+        $planId = $this->periodPlanBornByTheGesture($user, $club, $entryId);
+        $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $constraintId]);
+        self::assertIsString($copyId, 'témoin : le plan de la période porte la copie de la règle');
+        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], [
             ...$this->authHeaders($user, $club),
             'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode(['calendarEntryId' => $entryId], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
-        $planId = self::getContainer()->get(SchedulePlanProvisioner::class)->periodPlanId($entryId);
-        self::assertIsString($planId);
-        $this->client->request('POST', '/api/constraint_period_overrides', [], [], [
-            ...$this->authHeaders($user, $club),
-            'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode(['schedulePlanId' => $planId, 'constraintId' => $constraintId, 'isActive' => false], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
-        $overrideId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'];
+        ], json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
+        self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
 
-        // Delete the period → the override keyed on it must go too (else it orphans).
         $this->client->request('DELETE', "/api/calendar_entries/{$entryId}", [], [], $this->authHeaders($user, $club));
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
-        self::assertNull($this->em->getRepository(PlanConstraint::class)->find($overrideId), 'a period constraint override must not survive its period');
+        self::assertNull($this->em->getRepository(Constraint::class)->find($copyId), 'la copie de la période ne survit pas à sa période');
+        self::assertInstanceOf(Constraint::class, $this->em->getRepository(Constraint::class)->find($constraintId), 'la règle du planning de saison reste');
     }
 
     /**
-     * P2-59 (D4) — une contrainte DATÉE (portant un calendarEntryId : fait ou genèse) appartient
-     * à sa période, elle ne se décoche PAS par override. Poser un `ConstraintPeriodOverride` sur
-     * elle rend un 422 PARLANT, jamais un 201 muet. Le motif voyage dans le corps que le front lit.
+     * P2-59 (D4), chantier « bulle » PR 3b : une contrainte DATÉE appartient à sa période ; le plan de la période n'en
+     * reçoit jamais de copie, et la liste des règles de la période ne la sert pas comme une coche.
      */
     public function testOverrideOnADatedConstraintIsRefused(): void
     {
@@ -331,7 +325,6 @@ final class CalendarEntryApiTest extends WebTestCase
         $this->post($user, $club, ['kind' => 'period', 'title' => 'Fermeture', 'startDate' => '2026-05-04', 'endDate' => '2026-05-10', 'periodType' => 'closure']);
         $entryId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'];
 
-        // Une contrainte DATÉE (calendarEntryId non nul) : elle appartient à sa période.
         $this->client->request('POST', '/api/constraints', [], [], [
             ...$this->authHeaders($user, $club),
             'CONTENT_TYPE' => 'application/ld+json',
@@ -339,21 +332,12 @@ final class CalendarEntryApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(201);
         $constraintId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'];
 
-        $this->client->request('POST', '/api/schedule_plans', [], [], [
-            ...$this->authHeaders($user, $club),
-            'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode(['calendarEntryId' => $entryId], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
-        $planId = self::getContainer()->get(SchedulePlanProvisioner::class)->periodPlanId($entryId);
-        self::assertIsString($planId);
+        $planId = $this->periodPlanBornByTheGesture($user, $club, $entryId);
 
-        // Décocher une datée → 422 propre et PARLANT (pas un 201 muet).
-        $this->client->request('POST', '/api/constraint_period_overrides', [], [], [
-            ...$this->authHeaders($user, $club),
-            'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode(['schedulePlanId' => $planId, 'constraintId' => $constraintId, 'isActive' => false], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(422);
-        self::assertStringContainsString('elle ne se décoche pas', (string) $this->client->getResponse()->getContent());
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $constraintId]), 'une datée n\'est jamais copiée dans le plan de sa période');
+        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $planId, [], [], $this->authHeaders($user, $club));
+        self::assertResponseIsSuccessful();
+        self::assertNotContains($constraintId, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'constraintId'), 'la liste des coches de la période ne sert pas la datée');
     }
 
     public function testCollectionScopedToActiveSeason(): void
@@ -654,6 +638,20 @@ final class CalendarEntryApiTest extends WebTestCase
         $this->em = $container->get(EntityManagerInterface::class);
         $this->hasher = $container->get('security.user_password_hasher');
         $this->jwt = $container->get(JWTTokenManagerInterface::class);
+    }
+
+    /** Le plan de la période, né du geste « Adapter » (`POST /api/schedule_plans`) ; rend son identifiant. */
+    private function periodPlanBornByTheGesture(User $user, Club $club, string $entryId): string
+    {
+        $this->client->request('POST', '/api/schedule_plans', [], [], [
+            ...$this->authHeaders($user, $club),
+            'CONTENT_TYPE' => 'application/ld+json',
+        ], json_encode(['calendarEntryId' => $entryId], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201);
+        $planId = self::getContainer()->get(SchedulePlanProvisioner::class)->periodPlanId($entryId);
+        self::assertIsString($planId);
+
+        return $planId;
     }
 
     /**
