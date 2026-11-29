@@ -360,7 +360,7 @@ autre. Aucune table dédiée.
 
 - **`intensity`** — vocabulaire unique `App\Enum\RuleIntensity` (`OFF`/`PREFERRED`/`HARD`), le
   même que les contraintes, les passerelles et le bien-être : `HARD` est rangé tel quel et part au
-  moteur en `MANDATORY` (`RuleIntensity::engineValue()`, `ScheduleConstraintBuilder.php:545`) ; l'empreinte d'une version garde le mot du moteur (`:225`).
+  moteur en `MANDATORY` (`RuleIntensity::engineValue()`, `ScheduleConstraintBuilder.php:555`) ; l'empreinte d'une version garde le mot du moteur (`:225`).
   `OFF` (« Inactive ») ⇒ la règle **n'est pas émise** au solveur (le
   payload devient byte-identique à un club sans matrice) — la matrice `place_travel_time`, elle,
   reste **STOCKÉE**, elle n'est simplement pas envoyée.

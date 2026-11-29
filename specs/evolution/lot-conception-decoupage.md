@@ -390,7 +390,7 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
   Rien d'automatique ne la lance. Jusqu'à elle, une base qui porte des plans de période démarre mais tout écran qui lit les règles d'une période lève en nommant la commande. Rejouée, elle n'écrit rien. Sur la base de travail du fondateur, ces commandes ne se jouent qu'après annonce et avec son accord.
 - **Ce que le gestionnaire voit changer** : valider le planning de saison ne supprime plus aucune période ; une période ne suit plus les règles du planning de saison après sa naissance ; un changement de structure affiche « à revoir » sur les plannings touchés.
 - **Défait** : la suppression des plans de période futurs à la validation, la propagation des lignes de règle (`PlanComposition::propagateSocleChanges`), la lecture directe des règles du socle par une période (`PeriodConstraintSelector`). **Touche** les plans des lots 5 (comportements livrés) et 9 (décision 6, ligne A2, `onSocleAppliesChanged`, ligne 29), qui portent un bloc daté.
-- **Ordre** : après la PR 3 du lot 9 ; avant les PR 4 à 6 du lot 9 et avant le lot 6.
+- **Ordre** : après la PR 3 du lot 9 ; avant le lot 6.
 
 ## 4. Ce qui n'est pas dans ces lots
 
