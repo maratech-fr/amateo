@@ -39,12 +39,12 @@ final readonly class ValidationImpact
      *
      * @param array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>} $impact
      *
-     * @return array{changes: list<array{family: string, count: int, cold: bool}>, changesToken: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: list<array{family: string, count: int, cold: bool, structure: bool}>, changesToken: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
      */
     public static function served(array $impact): array
     {
         return [
-            'changes' => $impact['changes']->lines(),
+            'changes' => $impact['changes']->servedLines(),
             'changesToken' => $impact['token'],
             'coachChanges' => $impact['coachChanges'],
         ];

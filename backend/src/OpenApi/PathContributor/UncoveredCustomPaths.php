@@ -40,6 +40,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     'family' => ['type' => 'string', 'description' => 'Short name of the changed family (e.g. TeamCoach ; ScheduleSlotTemplate = moved sessions)'],
                     'count' => ['type' => 'integer', 'description' => 'Rows added, removed or changed'],
                     'cold' => ['type' => 'boolean', 'description' => 'A cold change (always false for moved sessions); no period plan is ever deleted'],
+                    'structure' => ['type' => 'boolean', 'description' => 'A change of the club structure (team, venue, main coach, coach-player): once validated, the period plans where its team or venue is checked read "the club structure changed: this plan needs a review"'],
                 ],
             ]],
             'changesToken' => ['type' => 'string', 'description' => 'Token of the announced list, to send back as confirmChanges to apply-pending-changes'],

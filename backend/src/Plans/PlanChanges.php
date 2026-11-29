@@ -25,6 +25,13 @@ final readonly class PlanChanges
     public const string TRAVEL_RULE = 'VenueTravelRuleSetting';
 
     /**
+     * Chantier « bulle », PR 2 — les familles de STRUCTURE : une ligne de l'une d'elles rend « à revoir » les plans de
+     * période où son équipe ou son gymnase est coché ({@see self::structureObjects}, lu par la validation). L'annonce le
+     * sert ligne par ligne (`structure`, {@see self::servedLines}) : l'écran le lit, il ne le redérive pas.
+     */
+    public const array STRUCTURE_FAMILIES = ['Team', 'Venue', 'TeamCoach', 'CoachPlayerMembership'];
+
+    /**
      * @param list<array{family: string, count: int, cold: bool}>                                             $lines
      * @param array<string, array<string, array{0: array<string, mixed>|null, 1: array<string, mixed>|null}>> $rows  famille => id => [avant, après]
      */
@@ -57,6 +64,17 @@ final readonly class PlanChanges
     public function lines(): array
     {
         return $this->lines;
+    }
+
+    /**
+     * La liste servie par l'annonce : chaque ligne dit en plus si elle porte de la structure ({@see self::STRUCTURE_FAMILIES}).
+     * Le jeton reste celui de {@see self::lines}.
+     *
+     * @return list<array{family: string, count: int, cold: bool, structure: bool}>
+     */
+    public function servedLines(): array
+    {
+        return array_map(static fn (array $line): array => [...$line, 'structure' => \in_array($line['family'], self::STRUCTURE_FAMILIES, true)], $this->lines);
     }
 
     /** @return array<string, array<string, array{0: array<string, mixed>|null, 1: array<string, mixed>|null}>> famille => id => [avant, après] */
