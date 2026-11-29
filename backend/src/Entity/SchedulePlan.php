@@ -142,6 +142,14 @@ class SchedulePlan implements TenantOwnedInterface
     private ?DateTimeImmutable $coldChangedAt = null;
 
     /**
+     * Chantier « bulle », PR 2 (ADR-0008) — l'instant où la structure du club a changé pour ce planning : « La structure
+     * du club a changé : ce planning est à revoir. ». Posé et éteint en SQL par {@see SchedulePlanProvisioner}
+     * (suppression, ligne posée décochée, validation ; « J'ai vu », version réussie née après). null = rien à revoir.
+     */
+    #[ORM\Column(type: 'datetimetz_immutable', nullable: true)]
+    private ?DateTimeImmutable $structureChangedAt = null;
+
+    /**
      * Monotonic version counter (ADR-0002 lot B1). Never derived from
      * MAX(versionNumber): validating a plan DELETES the non-chosen versions, so a
      * MAX-based number would be reused (a deleted V3 then regenerated as V3
@@ -295,6 +303,11 @@ class SchedulePlan implements TenantOwnedInterface
     public function getColdChangedAt(): ?DateTimeImmutable
     {
         return $this->coldChangedAt;
+    }
+
+    public function getStructureChangedAt(): ?DateTimeImmutable
+    {
+        return $this->structureChangedAt;
     }
 
     public function getAutoValidatedDate(): ?DateTimeImmutable

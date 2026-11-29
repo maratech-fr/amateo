@@ -98,8 +98,11 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * de sa saison ; copies converties ; table `venue_travel_rule_setting` supprimée ; s'annule si un plan de période ne
      * porte aucune ligne de bien-être, ou si un plan de période ne reçoit pas sa ligne
      * (testTheTravelConversionGivesEveryPlanItsTravelLine, testTheTravelConversionIsCancelled…).
+     *
+     * Chantier « bulle », PR 2 « la structure informe » : `schedule_plan.structure_changed_at`, nulle (aucun planning
+     * n'est « à revoir » après la migration).
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, 'DoctrineMigrations\Version20261209120000'];
 
     /** Lot 9, PR 2 : la migration du vocabulaire unique. */
     private const string INTENSITY_MIGRATION = 'DoctrineMigrations\Version20261207120000';

@@ -133,7 +133,7 @@ final class DeletionImpactController extends AbstractController
             'blocked' => $impact->blocked,
             'reason' => $impact->reason,
             'lines' => $impact->lines,
-            'slotsInForce' => $impact->slotsInForce,
+            'plans' => $impact->plans,
             'placedFixtures' => $impact->placedFixtures,
             'declaredFixtures' => $impact->declaredFixtures,
         ]);

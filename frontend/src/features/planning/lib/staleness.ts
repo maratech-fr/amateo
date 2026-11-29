@@ -17,6 +17,10 @@
  *
  * Une version NON CHARGÉE (`notLoaded`) se tait aussi : on la consulte, et sa bannière dit déjà tout.
  *
+ * Un plan MARQUÉ par le serveur (`structureMarked` : « La structure du club a changé : ce planning est à
+ * revoir. », son propre bandeau) ne fait plus dire « vos données ont changé » : un seul bandeau porte ce
+ * fait. La retouche à la main reste dite.
+ *
  * Retourne `null` quand rien n'est périmé (aucune bannière).
  */
 export function stalenessMessage(opts: {
@@ -24,6 +28,7 @@ export function stalenessMessage(opts: {
   structureChanged: boolean;
   readOnly: boolean;
   notLoaded?: boolean;
+  structureMarked?: boolean;
 }): string | null {
   // Un planning validé (en vigueur) ou consulté est muet : pas de signal « à régénérer » dessus.
   if (opts.readOnly || true === opts.notLoaded) {
@@ -34,7 +39,7 @@ export function stalenessMessage(opts: {
   if (opts.manuallyEdited) {
     causes.push("il a été modifié à la main");
   }
-  if (opts.structureChanged) {
+  if (opts.structureChanged && true !== opts.structureMarked) {
     causes.push("vos données ont changé");
   }
   if (0 === causes.length) {

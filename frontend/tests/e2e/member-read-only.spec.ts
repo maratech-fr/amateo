@@ -206,6 +206,37 @@ async function addPendingSeasonGridSlot(manager: Page): Promise<{ slotId: string
   return { slotId: ((await slot.json()) as { id: string }).id, planId };
 }
 
+/**
+ * Bulle, PR 2 (ligne 14 du plan) — décor du bandeau de structure, posé par le GESTIONNAIRE et par l'API (geste réel) :
+ * une équipe créée (elle reçoit sa ligne dans le planning de saison) puis supprimée — le planning de saison est touché,
+ * le serveur le marque « à revoir », ainsi que les plannings de période en cours ou à venir où l'équipe est arrivée
+ * décochée. Rend l'id du planning de saison ; en `finally`, chaque planning marqué par ce décor s'éteint par « J'ai vu »
+ * ({@link structureMarkedPlanIds}).
+ */
+async function markSeasonPlanByDeletingATeam(manager: Page): Promise<string> {
+  const me = (await (await manager.request.get("/api/me")).json()) as { seasonPlan?: { id?: string } | null };
+  const planId = me.seasonPlan?.id ?? "";
+  expect(planId, "décor : le club seedé a un planning de saison").not.toBe("");
+  const teams = (await (await manager.request.get("/api/teams")).json()) as { sportCategoryId: string }[] | { member?: { sportCategoryId: string }[] };
+  const model = (Array.isArray(teams) ? teams : (teams.member ?? []))[0];
+  expect(model, "décor : le club seedé a au moins une équipe").toBeDefined();
+  const created = await manager.request.post("/api/teams", { data: { name: `Éphémère ${uniqueAra("t")}`, sportCategoryId: model.sportCategoryId, priorityTierId: 5, sessionsPerWeek: 1 } });
+  expect(created.status(), `création de l'équipe éphémère (HTTP ${created.status()})`).toBe(201);
+  const removed = await manager.request.delete(`/api/teams/${((await created.json()) as { id: string }).id}`);
+  expect(removed.status(), `suppression de l'équipe éphémère (HTTP ${removed.status()})`).toBe(204);
+  const plan = (await (await manager.request.get(`/api/schedule_plans/${planId}`)).json()) as { structureChanged?: boolean };
+  expect(plan.structureChanged, "décor : la suppression marque le planning de saison « à revoir »").toBe(true);
+  return planId;
+}
+
+/** Les plannings du club « à revoir » (`structureChanged`), lus par le gestionnaire. */
+async function structureMarkedPlanIds(manager: Page): Promise<Set<string>> {
+  const res = await manager.request.get("/api/schedule_plans");
+  const body = (await res.json()) as { id: string; structureChanged?: boolean }[] | { member?: { id: string; structureChanged?: boolean }[] };
+  const plans = Array.isArray(body) ? body : (body.member ?? []);
+  return new Set(plans.filter((plan) => true === plan.structureChanged).map((plan) => plan.id));
+}
+
 test.describe("Membre — lecture seule de bout en bout", () => {
   test("club établi : chaque écran se lit, rien ne s'écrit, rien ne sort", async ({ page, browser }) => {
     test.setTimeout(240_000);
@@ -214,6 +245,7 @@ test.describe("Membre — lecture seule de bout en bout", () => {
     let locatedVenueId = "";
     let occupancyId = "";
     let pendingSlotId = "";
+    let markedBeforeDecor: Set<string> | null = null;
     try {
       await loginSeededClub(manager);
       const meRes = await manager.request.get("/api/me");
@@ -230,6 +262,8 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       occupancyId = await createSeasonOccupancy(manager);
       const pendingDecor = await addPendingSeasonGridSlot(manager);
       pendingSlotId = pendingDecor.slotId;
+      markedBeforeDecor = await structureMarkedPlanIds(manager);
+      await markSeasonPlanByDeletingATeam(manager);
 
       await becomeMember(page, manager, ara, email);
       const watch = watchMember(page);
@@ -257,6 +291,10 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       expect(forced.status(), "le Membre ne valide pas ces modifications").toBe(403);
       const stillPending = (await (await manager.request.get(`/api/schedule_plans/${pendingDecor.planId}/pending-changes`)).json()) as { pending?: boolean };
       expect(stillPending.pending, "refusé : les modifications attendent toujours").toBe(true);
+      // Bulle, PR 2 — la structure a changé : le Membre LIT le bandeau « à revoir » (témoin positif) sans se voir
+      // offrir « J'ai vu » (une écriture). Jumeaux : `SchedulePlanAlertSeenTest` (403 sans écriture), `PlanningPage.test.tsx`.
+      await expect(page.getByText("La structure du club a changé : ce planning est à revoir."), "/planning : le Membre lit que la structure a changé").toBeVisible();
+      await expect(page.getByRole("button", { name: /^J'ai vu/ }), "/planning : « J'ai vu » est offert au Membre").toHaveCount(0);
       for (const sub of ["consulter", "semaine-type", "conflits"]) {
         await visit(page, watch, `/matchs/${sub}`, false);
       }
@@ -313,6 +351,16 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       }
       if ("" !== pendingSlotId) {
         await manager.request.delete(`/api/venue_training_slots/${pendingSlotId}`).catch(() => undefined);
+      }
+      if (null !== markedBeforeDecor) {
+        // Le club seedé sert aux autres specs (référence visuelle) : chaque planning que le décor a marqué — le planning de
+        // saison et les périodes en cours ou à venir où l'équipe éphémère est arrivée décochée — s'éteint par « J'ai vu » ;
+        // une marque posée avant le décor reste.
+        const before = markedBeforeDecor;
+        const markedByDecor = [...(await structureMarkedPlanIds(manager).catch(() => new Set<string>()))].filter((id) => !before.has(id));
+        for (const planId of markedByDecor) {
+          await manager.request.post(`/api/schedule_plans/${planId}/alert-seen`, { data: { kind: "structure_changed" } }).catch(() => undefined);
+        }
       }
       await manager.context().close();
     }

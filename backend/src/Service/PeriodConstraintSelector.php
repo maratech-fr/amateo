@@ -139,9 +139,15 @@ final class PeriodConstraintSelector
         // sens. Les STRUCTURES — blocs de mutualisation, liens coach↔équipe, coach↔joueur, passerelles — passent hors de
         // ce sélecteur (elles ne sont pas des `Constraint`) et ne changent donc pas.
         $permanent = [];
+        $deadRules = null;
         foreach ($this->inForce->rows($seasonId, Constraint::class) as $constraint) {
             if (null !== $constraint->getCalendarEntryId()) {
                 continue; // une datée n'est pas une règle de saison
+            }
+            // Bulle, PR 2 — une règle que l'en vigueur porte encore mais que la suppression d'une équipe, d'un gymnase ou
+            // d'un coach a emportée (ses lignes avec elle) n'a plus de ligne : elle est écartée, jamais une levée.
+            if (!isset($ruleLines[$constraint->getId()]) && isset(($deadRules ??= $this->inForce->deadRuleIds($seasonId))[$constraint->getId()])) {
+                continue;
             }
             $line = $ruleLines[$constraint->getId()] ?? throw new LogicException(\sprintf('La contrainte %s n\'a pas de ligne dans le plan %s.', $constraint->getId(), $schedulePlanId));
             if ($line->applies()) {

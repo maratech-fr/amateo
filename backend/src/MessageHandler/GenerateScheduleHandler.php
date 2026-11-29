@@ -427,6 +427,9 @@ final class GenerateScheduleHandler
         // chargé ici et la ClubGenerationLock sérialise les écritures de génération du club.
         // ADR-0002 inv. 2 : générer ne VALIDE pas (aucun pointage de `chosenScheduleId`).
         $this->schedulePlanProvisioner->pointLockSource($schedule->getSchedulePlanId(), $schedule->getId());
+        // Chantier « bulle », PR 2 : une version réussie née après « la structure du club a changé » l'éteint ; une
+        // version née avant, ou une génération en échec, n'éteint rien.
+        $this->schedulePlanProvisioner->clearStructureChange($schedule->getSchedulePlanId(), $schedule->getCreatedAt());
         $this->completeOnboarding($schedule);
     }
 

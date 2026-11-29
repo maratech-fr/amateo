@@ -13,6 +13,7 @@ use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Plans\PlanBirth;
 use App\Plans\PlanComposition;
+use App\Plans\StructureMark;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Support\FrenchDate;
 use DateTimeImmutable;
@@ -74,6 +75,7 @@ final class SchedulePlanProvisioner
         private readonly PlanBirth $planBirth,
         private readonly ImplicitRuleSettingRepository $implicitRuleSettingRepository,
         private readonly PlanComposition $planComposition,
+        private readonly StructureMark $structureMark,
     ) {}
 
     /**
@@ -604,6 +606,34 @@ final class SchedulePlanProvisioner
             'UPDATE schedule_plan SET alert_seen_kind = :kind, alert_seen_date = CAST(:today AS date), updated_at = now() WHERE id = :pid',
             ['kind' => $kind, 'today' => $today->format('Y-m-d'), 'pid' => $planId],
         ) > 0;
+    }
+
+    /**
+     * « La structure du club a changé : ce planning est à revoir. » posée sur ces plans, bornée au club du contexte ; un
+     * plan de période terminé au jour du club est ignoré, un plan d'un autre club aussi, sans lever ({@see StructureMark}).
+     *
+     * @param list<string> $planIds
+     */
+    public function markStructureChanged(array $planIds, DateTimeImmutable $at): void
+    {
+        $this->structureMark->mark($planIds, $at);
+    }
+
+    /** Une version RÉUSSIE du plan, née à `$versionBornAt`, éteint la marque posée avant elle (à la seconde, {@see StructureMark::clear}). */
+    public function clearStructureChange(string $planId, DateTimeImmutable $versionBornAt): void
+    {
+        $this->structureMark->clear($planId, $versionBornAt);
+    }
+
+    /**
+     * « J'ai vu » sur « la structure du club a changé » : n'écrit que la marque, jamais `alert_seen_kind` ni
+     * `alert_seen_date` (le « J'ai vu » d'une alerte de période reste).
+     *
+     * @return bool false si le plan n'existe pas pour ce club
+     */
+    public function markStructureSeen(string $planId): bool
+    {
+        return $this->structureMark->seen($planId);
     }
 
     /**

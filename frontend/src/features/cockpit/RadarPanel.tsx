@@ -20,6 +20,7 @@ import { seasonLockTitle, useSocleValidated } from "./lib/socle";
 import { useWeekAdapt } from "./lib/useWeekAdapt";
 import { WeekPickerDialog } from "./WeekPickerDialog";
 import { PeriodPlanAlertCard } from "./PeriodPlanAlertCard";
+import { StructureChangedCard } from "./StructureChangedCard";
 import { useVenues } from "@/features/matches/queries";
 import { staleByClosureMessage } from "@/features/planning/lib/staleByClosure";
 import { WindowAlreadyPlannedNotice } from "./WindowAlreadyPlannedNotice";
@@ -150,6 +151,8 @@ export function RadarPanel({ entries, holidays, publicHolidays, publicHolidaysLo
   // génériques « à finaliser » ; une période « vue » sort du radar jusqu'à sa fin (cartes génériques,
   // semaine orpheline, couverture de la mère, carte de fermeture) — elle reste au calendrier.
   const alertPlans = (plans ?? []).filter((p) => null !== p.calendarEntryId && null != p.alert);
+  // Bulle, PR 2 — les plannings que le serveur marque « à revoir » (planning de saison compris) : une carte chacun.
+  const structureChangedPlans = (plans ?? []).filter((p) => true === p.structureChanged);
   const dismissedEntryIds = new Set((plans ?? []).filter((p) => null !== p.calendarEntryId && true === p.radarDismissed).map((p) => p.calendarEntryId as string));
   const alertEntryIds = new Set(alertPlans.map((p) => p.calendarEntryId as string));
   // Une fermeture validée automatiquement (alerte non vue) n'a QUE sa carte d'alerte ; une fermeture
@@ -448,6 +451,7 @@ export function RadarPanel({ entries, holidays, publicHolidays, publicHolidaysLo
     !stillLoading &&
     !readsFailed &&
     alertPlans.length === 0 &&
+    structureChangedPlans.length === 0 &&
     inProgressEntries.length === 0 &&
     orphanWeekChildren.length === 0 &&
     splitMothers.length === 0 &&
@@ -507,6 +511,12 @@ export function RadarPanel({ entries, holidays, publicHolidays, publicHolidaysLo
         const locked = !socleValidated && !startedEntryIds.has(entryId);
         return <PeriodPlanAlertCard key={`alert-${p.id}`} plan={p} onView={viewOverlay} onResume={() => adapt(entryId)} resumeDisabledReason={locked ? lockTitle : undefined} />;
       })}
+
+      {/* Bulle, PR 2 — « La structure du club a changé : ce planning est à revoir. » : un planning marqué par le
+          serveur, planning de saison compris. */}
+      {structureChangedPlans.map((p) => (
+        <StructureChangedCard key={`structure-${p.id}`} plan={p} />
+      ))}
 
       {zone === null && !zoneLoading ? (
         <RadarCard icon={<MapPin className="size-4" />} title={COCKPIT_TEXTS.schoolZoneToSet} detail={COCKPIT_TEXTS.setZoneHint}>

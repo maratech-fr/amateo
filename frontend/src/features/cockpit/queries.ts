@@ -95,6 +95,18 @@ export function useMarkPlanAlertSeen() {
 }
 
 /**
+ * « J'ai vu » sur « La structure du club a changé : ce planning est à revoir. » (bandeau de `/planning`, carte de
+ * l'accueil) : la vue vaut pour tout le club. Les plans servis (`["calendar-entries", "plans"]`) sont périmés au succès.
+ */
+export function useMarkStructureSeen() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (planId: string) => cockpitApi.markStructureSeen(planId),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["calendar-entries", "plans"] }),
+  });
+}
+
+/**
  * L'ANCRE des réglages d'une période, et son état — ADR-0002 inv. 5 (lots C2-C3).
  *
  * À utiliser PARTOUT plutôt que `useSchedulePlanForEntry(x).data?.id ?? null`. Cet idiome

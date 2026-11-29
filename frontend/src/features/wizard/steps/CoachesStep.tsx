@@ -256,6 +256,7 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
         impact={coachImpact.data ?? undefined}
         impactLoading={coachImpact.isPending && confirmDelete}
         impactFailed={coachImpact.isError}
+        sessionsLoseCoach
         onConfirm={() => {
           del.mutate(coach.id);
           setConfirmDelete(false);

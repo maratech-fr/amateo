@@ -470,6 +470,16 @@ final class SoclePlansContext extends BaseContext
         }
     }
 
+    /** Bulle, PR 2 (ligne 10 du plan) : la ligne posée décochée d'un objet créé depuis marque la période « à revoir » (`structureChanged`). */
+    #[Then('les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »')]
+    public function lesVacancesDeFevrierSontARevoir(): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->februaryPlanId), $this->token);
+        if (true !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('les vacances de février, où il arrive décoché, devraient être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
     #[Then('leur génération ne lui donne aucune séance')]
     public function leurGenerationNeLuiDonneAucuneSeance(): void
     {

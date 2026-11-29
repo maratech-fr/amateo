@@ -209,6 +209,8 @@ export const COCKPIT_TEXTS = {
     `Période commencée : V${version} validée automatiquement, ${kept} ${plural(kept, "autre version gardée", "autres versions gardées")}. Rouvrez le planning pour choisir.`,
   seen: "J'ai vu",
   seenFor: (title: string) => `J'ai vu — ${title}`,
+  // Chantier « bulle », PR 2 — carte de l'accueil et bandeau de /planning d'un planning marqué par le serveur.
+  structureChangedNotice: "La structure du club a changé : ce planning est à revoir.",
   validatedAutomatically: "Validé automatiquement",
   validated: "Validé",
   // SeasonSchedulesModal (« Tous les plannings »).

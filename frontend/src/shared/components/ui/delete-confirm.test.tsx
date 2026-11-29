@@ -5,20 +5,49 @@ import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirm } from "./delete-confirm";
 
 describe("DeleteConfirm", () => {
-  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], slotsInForce: 0, placedFixtures: 0, declaredFixtures: 0, ...over });
+  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, ...over });
+
+  /**
+   * Bulle, PR 2 (ligne 9 du plan, ADR-0008 décision 4) — avant une suppression, la fenêtre liste CHAQUE planning touché
+   * servi par le serveur (`plans`), période terminée comprise et dite terminée ; elle ne parle plus du seul planning
+   * « en vigueur ». La liste vient du serveur (jumeau : `backend/tests/Integration/Service/DeletionImpactParityTest.php`).
+   */
+  it("liste chaque planning touché servi par le serveur, une période terminée dite terminée", () => {
+    render(
+      <DeleteConfirm
+        open
+        entityName="Gymnase Nord"
+        impact={impact({
+          plans: [
+            { planId: "p-season", name: "Planning de la saison", finished: false, sessions: 6, settings: 1 },
+            { planId: "p-feb", name: "Vacances de février", finished: false, sessions: 2, settings: 0 },
+            { planId: "p-xmas", name: "Vacances de Noël", finished: true, sessions: 3, settings: 0 },
+          ],
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const christmas = screen.getByText(/Vacances de Noël/);
+    const february = screen.getByText(/Vacances de février/);
+    expect(screen.getByText(/Planning de la saison/).closest("li")).not.toBeNull();
+    expect(christmas.closest("li")?.textContent).toMatch(/terminé/);
+    expect(february.closest("li")?.textContent).not.toMatch(/terminé/);
+    expect(screen.queryByText(/en vigueur/)).not.toBeInTheDocument();
+  });
 
   /**
    * P3-16 — les comptes ET les libellés viennent du serveur : une famille ajoutée à la
    * cascade s'affiche d'office, au lieu de disparaître faute de traduction côté écran.
    */
-  it("affiche l'impact SERVEUR, la casse du planning en vigueur et l'alerte fédération", () => {
+  it("affiche l'impact SERVEUR et l'alerte fédération", () => {
     render(
       <DeleteConfirm
         open
         entityName="Matéo"
         impact={impact({
           lines: [{ key: "venue_slot", count: 12, one: "créneau de disponibilité", many: "créneaux de disponibilité" }],
-          slotsInForce: 6,
           placedFixtures: 5,
           declaredFixtures: 2,
         })}
@@ -28,7 +57,6 @@ describe("DeleteConfirm", () => {
     );
 
     expect(screen.getByText(/12 créneaux de disponibilité/)).toBeInTheDocument();
-    expect(screen.getByText(/planning/i)).toBeInTheDocument();
     // P4-270 — les matchs placés redeviennent « à placer », dont le sous-ensemble déclaré.
     expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();

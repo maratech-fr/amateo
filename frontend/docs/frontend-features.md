@@ -147,6 +147,15 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   modifications »** (`ApplyPendingChangesDialog`, bandeau du planning de saison, seulement quand du froid
   attend) lit `GET /api/schedule_plans/{id}/pending-impact` et y ajoute les incohérences avec le planning
   en vigueur, qui avertissent sans bloquer.
+  **Structure (bulle, PR 2)** : le serveur dit par ligne si elle porte de la structure (`changes[].structure`,
+  lu par `ValidateDialog`, jamais redérivé) ; au dialogue de validation d'un planning de saison la phrase
+  `validateStructureNote` s'ajoute à celle des plannings de période, dans « Valider ces modifications » une phrase
+  autonome (`applyStructureNote`) ; la ligne gymnase se lit « 1 gymnase ajouté, retiré ou modifié ».
+  **« La structure du club a changé : ce planning est à revoir. »** : `SchedulePlan.structureChanged` (servi) ouvre
+  `StructureChangedBanner` sur `/planning` (planning validé compris ; quand il s'affiche, le bandeau « périmé » ne dit
+  plus « vos données ont changé », `stalenessMessage({structureMarked})`) et `StructureChangedCard` à l'accueil
+  (planning de saison compris) ; « J'ai vu » (`useMarkStructureSeen`, `alert-seen {kind: structure_changed}`) est réservé
+  au gestionnaire, un Membre lit.
 - « Retravailler » (`POST /api/schedules/{id}/rework`, planning de saison, bouton `/planning`
   autonome uniquement, `!embedded`, `PlanningPage.tsx` `rework()`) copie la version en vigueur en une
   version de travail et y pose l'étoile ; le pointeur ne bouge pas, rien n'est détruit. « Rouvrir »

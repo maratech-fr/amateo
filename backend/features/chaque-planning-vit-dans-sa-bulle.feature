@@ -3,8 +3,8 @@ Fonctionnalité: Chaque planning vit dans sa bulle
   Un planning de période garde ce qu'il avait à sa naissance. Valider le planning de saison dit ce qui
   change, famille par famille, et ne supprime aucun planning de période : une règle ajoutée ensuite au
   planning de saison ne s'applique pas à une période déjà née, seulement à une période née après. Une
-  équipe ou un gymnase créé après la naissance d'une période y arrive décoché. Une doléance reçue avant
-  la modification du planning de saison le dit. Le retravailler ne détruit rien : le planning validé
+  équipe ou un gymnase créé après la naissance d'une période y arrive décoché, et la période est à
+  revoir. Une doléance reçue avant la modification du planning de saison le dit. Le retravailler ne détruit rien : le planning validé
   reste en vigueur tant qu'une copie de travail n'est pas validée, et l'écran dit quand des
   modifications attendent la validation. Tant qu'aucun planning de saison n'a été validé, on ne peut pas
   générer un planning de période : il n'y a pas de base sur laquelle l'adapter.
@@ -30,10 +30,12 @@ Fonctionnalité: Chaque planning vit dans sa bulle
 
   Plan du scénario: Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché
     Même dans la grille des vacances, un gymnase décoché ne sert pas leur génération. Une période née ensuite le reçoit coché.
+    Les vacances où il arrive décoché sont à revoir.
     Étant donné un petit club dont le planning de saison est en vigueur
     Et des vacances de février préparées
     Quand je crée <objet>
     Alors sa ligne est décochée dans les vacances de février
+    Et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »
     Et leur génération ne lui donne aucune séance
     Quand je crée une fermeture pour la semaine suivante
     Alors sa ligne y est cochée
