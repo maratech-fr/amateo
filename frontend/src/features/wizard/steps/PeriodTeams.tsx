@@ -253,25 +253,27 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
               const active = isActive(t);
               return (
                 <div key={t.id} className="flex items-center justify-between gap-3 border-b border-border/60 py-1.5 text-sm last:border-0">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={active} disabled={busy || !canManage} onChange={(e) => toggle(t, e.target.checked)} aria-label={`${t.name} active cette période`} />
-                      <span className={cn("flex items-center", !active && "text-muted-foreground line-through")}>
-                        {true === t.isCtc ? <CtcMark partner={t.ctcPartner} /> : null}
-                        {t.name}
-                      </span>
-                    </label>
-                    <DailyCapMarker max={effectiveMaxPerDay(t, overrideOf.get(t.id))} />
-                    {linksLabelOf(t) ? <span className="text-xs italic text-muted-foreground">· {linksLabelOf(t)}</span> : null}
-                    {/* P2-63 PR 5 (F) — provenance « via doléances », SEULEMENT pour la valeur
-                        'coach_wish' (une équipe activée par la mutualisation porte 'mutualisation'). */}
-                    {"coach_wish" === overrideOf.get(t.id)?.source ? <StatusPill variant="accent">via doléances</StatusPill> : null}
-                    {/* PR 6 (lot 8) — « garde ses créneaux de saison » : pastille + retrait. Variante
-                        neutre (distincte de l'accent « via doléances », qui peut coexister sur la ligne) ;
-                        pas de bouton d'ajout ici — la contrainte naît du transfert seul. */}
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" checked={active} disabled={busy || !canManage} onChange={(e) => toggle(t, e.target.checked)} aria-label={`${t.name} active cette période`} />
+                        <span className={cn("flex items-center", !active && "text-muted-foreground line-through")}>
+                          {true === t.isCtc ? <CtcMark partner={t.ctcPartner} /> : null}
+                          {t.name}
+                        </span>
+                      </label>
+                      <DailyCapMarker max={effectiveMaxPerDay(t, overrideOf.get(t.id))} />
+                      {linksLabelOf(t) ? <span className="text-xs italic text-muted-foreground">· {linksLabelOf(t)}</span> : null}
+                      {/* P2-63 PR 5 (F) — provenance « via doléances », SEULEMENT pour la valeur
+                          'coach_wish' (une équipe activée par la mutualisation porte 'mutualisation'). */}
+                      {"coach_wish" === overrideOf.get(t.id)?.source ? <StatusPill variant="accent">via doléances</StatusPill> : null}
+                    </div>
+                    {/* PR 6 (lot 8), bulle PR 3b — « garde ses créneaux de saison » : une ligne de texte
+                        sous le nom de l'équipe (la phrase de la photo est longue), avec son retrait ; pas
+                        de bouton d'ajout ici — la contrainte naît du transfert seul. */}
                     {seasonSlotConstraintOf.has(t.id) ? (
-                      <span className="inline-flex items-center gap-1">
-                        <StatusPill variant="neutral">{seasonSlotsLabelOf(t.id)}</StatusPill>
+                      <p className="flex items-center gap-1 pl-6 text-xs text-muted-foreground">
+                        <span>{seasonSlotsLabelOf(t.id)}</span>
                         <ManagerOnly>
                         <Button
                           size="icon-sm"
@@ -283,7 +285,7 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
                           <X className="size-3.5" />
                         </Button>
                         </ManagerOnly>
-                      </span>
+                      </p>
                     ) : null}
                   </div>
                   <div className="flex items-center gap-2">

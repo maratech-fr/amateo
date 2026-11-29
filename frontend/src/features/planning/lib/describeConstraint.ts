@@ -123,7 +123,7 @@ function seasonSlotsPart(cfg: Record<string, unknown>, venueName: VenueNameFn): 
   const entries = slots.map((slot) => {
     const time = "string" === typeof slot.startTime ? slot.startTime.slice(0, 5) : "";
     const venue = "string" === typeof slot.venueId ? venueName(slot.venueId) : undefined;
-    return `${dayLabelLong(Number(slot.dayOfWeek))} ${time}, ${venue ?? "gymnase supprimé"}`;
+    return `${dayLabelLong(Number(slot.dayOfWeek))} ${time}, ${venue ?? "gymnase supprimé : plus gardé"}`;
   });
 
   return { verb: 1 === entries.length ? `garde son créneau de saison du ${date} :` : `garde ses créneaux de saison du ${date} :`, value: entries.join(" ; "), verbFirst: true };
