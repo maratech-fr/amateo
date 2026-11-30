@@ -2,7 +2,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Venue } from "@/shared/structure/venues";
-import { ColorField } from "./VenuesStep";
+import { ColorField } from "@/features/structure/VenueIdentityEditor";
 
 const venue = (color: string | null): Venue => ({ id: "v1", name: "A", color, canSplit: false, isActive: true, externalLabels: [] }) as Venue;
 

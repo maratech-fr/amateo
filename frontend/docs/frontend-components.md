@@ -152,7 +152,7 @@ En-tête, de gauche à droite :
   verrouillé, il garde le même aspect mais éteint par `text-muted-foreground` SANS opacité (l'opacité
   faisait tomber le contraste sous l'AA), raison annoncée — A11Y-30 préservé ; déverrouillé, `NavItem`
   de « Matchs » porte `end={false}` : l'item reste allumé sur tous les onglets `/matchs/…`), la bascule thème clair/sombre, puis le
-  `Menu` du compte : Club (`/club`), Profil (`/profile`), Nouveautés (`/nouveautes`), Signaler
+  `Menu` du compte : Club (`/club`), Structure du club (`/structure`), Profil (`/profile`), Nouveautés (`/nouveautes`), Signaler
   un bug (`FeedbackDialog`), Confidentialité (`/confidentialite`), Se déconnecter.
 
 `<main aria-busy={navigating}>` (`navigating` dérivé de `useNavigation()`) rend

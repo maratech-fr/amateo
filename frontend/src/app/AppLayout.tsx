@@ -1,4 +1,4 @@
-import { Flag, LogOut, Menu as MenuIcon, Moon, Settings, Sparkles, Sun, User, ShieldCheck } from "lucide-react";
+import { Building2, Flag, LogOut, Menu as MenuIcon, Moon, Settings, Sparkles, Sun, User, ShieldCheck } from "lucide-react";
 import { useId, useState } from "react";
 import { NavLink, Outlet, useNavigation } from "react-router";
 
@@ -187,6 +187,9 @@ export function AppLayout() {
             <Menu label="Menu du compte" trigger={<MenuIcon />}>
               <MenuItem to="/club" icon={<Settings />}>
                 Club
+              </MenuItem>
+              <MenuItem to="/structure" icon={<Building2 />}>
+                Structure du club
               </MenuItem>
               <MenuItem to="/profile" icon={<User />}>
                 Profil

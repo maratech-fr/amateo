@@ -258,6 +258,9 @@ test.describe("Membre — lecture seule de bout en bout", () => {
     let locatedVenueId = "";
     let occupancyId = "";
     let pendingSlotId = "";
+    let contactCoachId = "";
+    const contactPhone = "06 98 76 54 32";
+    const contactEmail = `paul.${uniqueAra("c").toLowerCase()}@exemple.test`;
     let markedBeforeDecor: Set<string> | null = null;
     try {
       await loginSeededClub(manager);
@@ -277,6 +280,12 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       pendingSlotId = pendingDecor.slotId;
       markedBeforeDecor = await structureMarkedPlanIds(manager);
       await markSeasonPlanByDeletingATeam(manager);
+      // Lot 6, PR 6 (ligne 24b du plan, avenant) — un coach dont le gestionnaire a saisi le téléphone et l'e-mail.
+      const contactCoach = await manager.request.post("/api/coaches", {
+        data: { firstName: "Paul", lastName: `Contact ${uniqueAra("p")}`, email: contactEmail, phone: contactPhone, isActive: true },
+      });
+      expect(contactCoach.status(), `le gestionnaire crée « Paul » avec ses contacts (HTTP ${contactCoach.status()})`).toBe(201);
+      contactCoachId = ((await contactCoach.json()) as { id: string }).id;
 
       await becomeMember(page, manager, ara, email);
       const watch = watchMember(page);
@@ -346,6 +355,20 @@ test.describe("Membre — lecture seule de bout en bout", () => {
         }
       }
 
+      // Lot 6, PR 6 (ligne 24b du plan, avenant) — « Structure du club » se lit, ses trois onglets sans écriture, sans
+      // appel sortant ni 403 ; à l'onglet Personnes, le Membre lit le téléphone et l'e-mail de « Paul », sans champ pour
+      // les modifier ni geste d'édition. Jumeaux serveur : `un-membre-lit-le-gestionnaire-ecrit.feature` (lecture, 403
+      // à l'écriture), `MemberWriteSweepTest` (`PUT /api/coaches/{id}`).
+      for (const tab of ["equipes", "gymnases", "personnes"]) {
+        await visit(page, watch, `/structure?onglet=${tab}`, true);
+      }
+      const paulCard = page.locator(`[data-coach-id="${contactCoachId}"]`);
+      await expect(paulCard.getByText(contactPhone), "Personnes : le Membre lit le téléphone de « Paul »").toBeVisible({ timeout: 20_000 });
+      await expect(paulCard.getByText(contactEmail), "Personnes : le Membre lit l'e-mail de « Paul »").toBeVisible();
+      await expect(page.getByRole("textbox", { name: /Téléphone|Email/ }).and(page.locator(":enabled")), "Personnes : un champ de contact est modifiable par le Membre").toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Éditer/ }), "Personnes : « Éditer » est offert au Membre").toHaveCount(0);
+      expect(watch.violations, `/structure : le Membre a déclenché ${watch.violations.join(" · ")}`).toEqual([]);
+
       await visit(page, watch, "/club", true);
       // `/club` : ni Demandes d'adhésion, ni Invitations, ni Membres.
       await expect(page.getByRole("button", { name: /Demandes d'adhésion/ })).toHaveCount(0);
@@ -364,6 +387,9 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       }
       if ("" !== pendingSlotId) {
         await manager.request.delete(`/api/venue_training_slots/${pendingSlotId}`).catch(() => undefined);
+      }
+      if ("" !== contactCoachId) {
+        await deleteConfirmed(manager, "coaches", contactCoachId).catch(() => undefined);
       }
       if (null !== markedBeforeDecor) {
         // Le club seedé sert aux autres specs (référence visuelle) : chaque planning que le décor a marqué — le planning de

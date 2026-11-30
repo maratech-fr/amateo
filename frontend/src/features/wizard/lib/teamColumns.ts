@@ -22,8 +22,8 @@
  * Qu'aucune valeur ne soit coupée n'a plus de mesure automatique (l'e2e de calibration est retiré).
  */
 export const TEAM_COLUMNS = {
-  /** Nom : occupe la place restante, mais PLAFONNÉE — « SM1 » n'a pas besoin de 1050 px. */
-  name: "min-w-0 flex-1 max-w-xl",
+  /** Nom : occupe la place restante, PLAFONNÉE (« SM1 » n'a pas besoin de 1050 px) et PLANCHÉE (sur une tablette, la ligne passe à la ligne plutôt que de l'écraser). */
+  name: "min-w-40 flex-1 max-w-xl",
   /**
    * Catégorie. ⚠ Dimensionnée sur son **placeholder** « — catégorie — » (~103 px), plus long
    * que toutes ses valeurs — c'est lui qu'un club NEUF a sous les yeux, et `w-36` le coupait.
