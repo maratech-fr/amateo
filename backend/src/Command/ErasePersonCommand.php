@@ -107,6 +107,7 @@ final class ErasePersonCommand extends Command
 
             if (true === $input->getOption('dry-run')) {
                 $io->success(\sprintf('[dry-run] %d coach line(s) of club %s would be erased (%s).', \count($coachIds), $clubId, implode(', ', $coachIds)));
+                $this->warnSameName($io, $this->personEraser->sameNameCoachIdsOf($clubId, $coachIds));
 
                 return Command::SUCCESS;
             }
@@ -132,17 +133,23 @@ final class ErasePersonCommand extends Command
                 $result['rewrittenFeedbacks'],
                 $result['rewrittenMailboxMessages'],
             ));
-            if ([] !== $result['sameNameCoachIds']) {
-                $io->warning(\sprintf(
-                    'Not erased, same name but not designated (may be a namesake): %s. Re-run with these lines if they are the same person.',
-                    implode(', ', $result['sameNameCoachIds']),
-                ));
-            }
+            $this->warnSameName($io, $result['sameNameCoachIds']);
 
             return Command::SUCCESS;
         } finally {
             $this->tenantConnectionContext->clear();
             $this->entityManager->clear();
+        }
+    }
+
+    /** @param list<string> $sameNameCoachIds */
+    private function warnSameName(SymfonyStyle $io, array $sameNameCoachIds): void
+    {
+        if ([] !== $sameNameCoachIds) {
+            $io->warning(\sprintf(
+                'Not erased, same name but not designated (may be a namesake): %s. Re-run with these lines if they are the same person.',
+                implode(', ', $sameNameCoachIds),
+            ));
         }
     }
 }

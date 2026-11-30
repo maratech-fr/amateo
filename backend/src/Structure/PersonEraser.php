@@ -23,6 +23,7 @@ use App\Service\MatchPlacementLock;
 use App\Service\PdfGenerator;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\TenantConnectionContext;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use RuntimeException;
@@ -152,6 +153,30 @@ final class PersonEraser
             }
             $this->generationLock->release($clubId, $generationToken);
         }
+    }
+
+    /**
+     * Pour l'essai à blanc : les lignes du club du même nom qu'une ligne désignée, non désignées, par identifiant (la
+     * même règle que {@see erase()}), sans rien écrire. Une ligne désignée absente du club ne compte pour aucun nom.
+     *
+     * @param list<string> $coachIds
+     *
+     * @return list<string>
+     */
+    public function sameNameCoachIdsOf(string $clubId, array $coachIds): array
+    {
+        return $this->asClub($clubId, function () use ($clubId, $coachIds): array {
+            $names = [];
+            foreach ($this->entityManager->getConnection()->fetchAllAssociative(
+                'SELECT first_name, last_name FROM coach WHERE club_id = ? AND id IN (?)',
+                [$clubId, $coachIds],
+                [1 => ArrayParameterType::STRING],
+            ) as $row) {
+                $names[$row['first_name'] . "\0" . $row['last_name']] = [(string) $row['first_name'], (string) $row['last_name']];
+            }
+
+            return $this->sameNameCoachIds($clubId, array_values($names), array_fill_keys($coachIds, true));
+        });
     }
 
     /**
