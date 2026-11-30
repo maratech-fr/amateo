@@ -336,13 +336,20 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         );
     }
 
-    /** @return array<mixed> la copie de la version, décodée, clés triées (une conversion en `jsonb` les réordonne) */
+    /**
+     * La copie de la version, décodée, clés triées (une conversion en `jsonb` les réordonne), sans la famille `PlanVenue` :
+     * la chaîne joue aussi la conversion du lot 6 (PR 4), qui donne à la copie d'une version de planning de saison la ligne
+     * de chaque gymnase — prouvé par `Lot6CopiesConversionTest`, hors du sujet de ce test.
+     *
+     * @return array<mixed>
+     */
     private function copyOf(Connection $admin, string $versionId): array
     {
         $data = $admin->fetchOne('SELECT data FROM schedule_state WHERE schedule_id = ?', [$versionId]);
         self::assertIsString($data, \sprintf('la version %s n\'a plus de copie', $versionId));
         $decoded = json_decode($data, true, 512, \JSON_THROW_ON_ERROR);
         self::assertIsArray($decoded);
+        unset($decoded['PlanVenue']);
 
         return self::canonical($decoded);
     }
