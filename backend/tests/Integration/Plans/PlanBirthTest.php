@@ -81,7 +81,7 @@ final class PlanBirthTest extends KernelTestCase
             $this->gridOf($closure),
             'la grille du socle, créneau par créneau, sans le libellé de groupe « CEC3 »',
         );
-        self::assertSame([[$this->venueNord, 2, '14:00', 'École']], $this->occupanciesOf($closure), 'les occupations d\'un gymnase présent, jamais la dormante');
+        self::assertSame([[$this->venueNord, 2, '14:00', 'École']], $this->occupanciesOf($closure), 'les occupations du socle');
         self::assertSame([[2, null, [self::TEAM_A, self::TEAM_B]]], $this->blocksOf($closure), 'le groupe du socle et ses deux membres, rattachés au groupe copié, sans son nom (limite héritée)');
         $this->assertWellbeingRulesCopied($closure);
         self::assertSame(0, $this->rowCount(Reservation::class, $closure), 'une réservation du socle ne naît jamais dans un plan');
@@ -138,8 +138,9 @@ final class PlanBirthTest extends KernelTestCase
     }
 
     /**
-     * Le socle : deux créneaux (l'un mutualisé et nommé « CEC3 »), une occupation par gymnase présent et une dormante
-     * (gymnase absent), un groupe de deux équipes, une réservation, une règle de bien-être déviée du défaut.
+     * Le socle : deux créneaux (l'un mutualisé et nommé « CEC3 »), une occupation au Gymnase Nord
+     * (une occupation « dormante », vers un gymnase absent, est refusée par la base depuis le lot 6 PR 3 :
+     * `fk_venue_occupancy_venue_id_club`), un groupe de deux équipes, une réservation, une règle de bien-être déviée du défaut.
      */
     private function seedSocle(): void
     {
@@ -165,8 +166,8 @@ final class PlanBirthTest extends KernelTestCase
             ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)->setIntensity(RuleIntensity::PREFERRED)->setParams(['minRestDays' => 3]));
         $this->em->flush();
 
-        // Les occupations, en base sur les colonnes du contrat : celle du Gymnase Nord, et une dormante (gymnase absent).
-        foreach ([[$this->venueNord, 2, '14:00', 'École'], [Uuid::v4()->toRfc4122(), 4, '10:00', 'Dormante']] as [$venueId, $day, $start, $label]) {
+        // L'occupation, en base sur les colonnes du contrat : celle du Gymnase Nord.
+        foreach ([[$this->venueNord, 2, '14:00', 'École']] as [$venueId, $day, $start, $label]) {
             $this->em->getConnection()->executeStatement(
                 'INSERT INTO venue_occupancy (id, version, created_at, updated_at, club_id, season_id, venue_id, day_of_week, start_time, duration_minutes, label, schedule_plan_id)'
                 . ' VALUES (:id, 1, now(), now(), :club, :season, :venue, :day, :start, 120, :label, :plan)',
