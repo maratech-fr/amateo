@@ -6,18 +6,17 @@ namespace App\State\Provider;
 
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\VenueTravelTimeResource;
-use App\Entity\PlaceTravelTime;
-use App\Repository\PlaceTravelTimeRepository;
+use App\Entity\VenueTravelTime;
+use App\Repository\VenueTravelTimeRepository;
 use LogicException;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Les temps de trajet du club servis pour une saison : le temps vit au club entre deux lieux, chaque
- * saison le sert nommé par SES gymnases, rangé selon eux ({@see PlaceTravelTimeRepository::forSeason}).
- * Un temps dont un lieu n'a pas de gymnase dans la saison n'y paraît pas (ni en liste, ni en lecture).
- * La saison servie est celle de la requête (`X-Season-Id`, ou la saison courante), ou `?seasonId=`.
+ * Les temps de trajet d'une saison, entre deux de ses gymnases ({@see VenueTravelTimeRepository::forSeason}) :
+ * chaque saison ne sert que les siens (ni en liste, ni en lecture). La saison servie est celle de la requête
+ * (`X-Season-Id`, ou la saison courante), ou `?seasonId=`.
  *
- * @extends AbstractStateProvider<PlaceTravelTime, VenueTravelTimeResource>
+ * @extends AbstractStateProvider<VenueTravelTime, VenueTravelTimeResource>
  */
 class VenueTravelTimeStateProvider extends AbstractStateProvider
 {
@@ -25,11 +24,11 @@ class VenueTravelTimeStateProvider extends AbstractStateProvider
 
     protected function getEntityClass(): string
     {
-        return PlaceTravelTime::class;
+        return VenueTravelTime::class;
     }
 
     /**
-     * @param PlaceTravelTime $entity
+     * @param VenueTravelTime $entity
      */
     protected function mapEntityToOutput(object $entity): VenueTravelTimeResource
     {
@@ -90,7 +89,7 @@ class VenueTravelTimeStateProvider extends AbstractStateProvider
         return null;
     }
 
-    /** @return list<array{row: PlaceTravelTime, venueAId: string, venueBId: string}> */
+    /** @return list<array{row: VenueTravelTime, venueAId: string, venueBId: string}> */
     private function served(string $clubId): array
     {
         $request = $this->requestStack->getCurrentRequest();
@@ -98,7 +97,7 @@ class VenueTravelTimeStateProvider extends AbstractStateProvider
         if (!\is_string($seasonId) || '' === $seasonId) {
             return [];
         }
-        $repository = $this->entityManager->getRepository(PlaceTravelTime::class);
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
 
         return $repository->forSeason($clubId, $seasonId);
     }

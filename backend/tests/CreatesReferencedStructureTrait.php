@@ -17,7 +17,7 @@ use Doctrine\ORM\EntityManagerInterface;
  * Les clés étrangères du lot 6 (PR 3) refusent une ligne qui désigne une équipe, un gymnase ou un coach absent de son
  * club. Un décor qui forgeait l'identifiant de l'objet désigné, sans le créer, l'écrit ici d'abord : la ligne de
  * structure naît sous l'identifiant forgé, dans le club et la saison donnés, avec le minimum que la table exige
- * (le gymnase avec son lieu, le coach avec sa fiche). Écriture immédiate, sous le club posé par l'appelant
+ * (le gymnase et le coach de la saison, sans plus). Écriture immédiate, sous le club posé par l'appelant
  * (`scopeGucToClub`) ; une ligne déjà présente n'est pas touchée.
  */
 trait CreatesReferencedStructureTrait
@@ -95,11 +95,9 @@ trait CreatesReferencedStructureTrait
         if (false !== $connection->fetchOne('SELECT 1 FROM venue WHERE id = ?', [$venueId])) {
             return;
         }
-        $placeId = $connection->fetchOne('SELECT gen_random_uuid()::text');
-        $connection->executeStatement('INSERT INTO place (id, version, created_at, updated_at, club_id) VALUES (?, 1, now(), now(), ?)', [$placeId, $clubId]);
         $connection->executeStatement(
-            'INSERT INTO venue (id, version, created_at, updated_at, club_id, season_id, name, source, is_active, place_id) VALUES (?, 1, now(), now(), ?, ?, ?, \'manual\', true, ?)',
-            [$venueId, $clubId, $seasonId, $name, $placeId],
+            'INSERT INTO venue (id, version, created_at, updated_at, club_id, season_id, name, source, is_active) VALUES (?, 1, now(), now(), ?, ?, ?, \'manual\', true)',
+            [$venueId, $clubId, $seasonId, $name],
         );
     }
 

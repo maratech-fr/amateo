@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Service;
 
 use App\Entity\Club;
 use App\Entity\Fixture;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
@@ -147,9 +146,7 @@ final class MatchPlacementResultApplierTest extends WebTestCase
         $this->team->setIsActive(true);
         $this->em->persist($this->team);
 
-        $place = (new Place)->setClubId($club->getId());
-        $this->em->persist($place);
-        $this->venue = new Venue($place);
+        $this->venue = new Venue;
         $this->venue->setClubId($club->getId());
         $this->venue->setSeasonId($season->getId());
         $this->venue->setName('Gymnase Retour');

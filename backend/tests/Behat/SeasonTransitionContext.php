@@ -18,11 +18,10 @@ use RuntimeException;
  * chaque saison est sa propre ligne, qui porte nom, e-mail et téléphone ; la saison suivante les recopie, puis une
  * correction (prénom, e-mail) ne vaut que dans la saison où on la fait, dans les deux sens, et un retrait de la
  * saison suivante ne touche pas la saison en cours. Le genre, que l'API ne sert pas, est prouvé recopié par
- * `Integration/Service/SeasonTransitionServiceTest`. Les gymnases des deux saisons sont
- * aux mêmes lieux (PR 4) : une adresse corrigée vaut pour les deux ; dissocier un gymnase de sa salle
- * fédérale dans la saison suivante le passe sur un lieu neuf et laisse la saison en cours intacte
- * (décision 2, A). Le temps de trajet entre deux gymnases est celui de leurs lieux (PR 5) : une seule valeur, servie
- * dans chaque saison rangée selon les gymnases de cette saison, corrigée dans l'une, lue corrigée dans l'autre.
+ * `Integration/Service/SeasonTransitionServiceTest`. Lot 6, PR 7b : le gymnase de chaque saison porte son adresse et
+ * sa position, et le temps de trajet entre deux gymnases est celui de leur saison ; la saison suivante les recopie,
+ * puis une correction (adresse, minutes) ne vaut que dans la saison où on la fait ; dissocier un gymnase de sa salle
+ * fédérale dans la saison suivante vide sa ligne de cette saison et ses temps de trajet, la saison en cours intacte.
  * Lot 5, PR 7 : la saison suivante reprend aussi réservations (d'équipe et libres), passerelles, règles de bien-être et
  * séances par équipe, jamais les groupes mutualisés ni l'entente ; elle part de la copie du planning de saison en
  * vigueur (une modification en attente ne suit pas), ou de l'état de travail si rien n'a jamais été validé. Le reste de
@@ -67,8 +66,11 @@ final class SeasonTransitionContext extends BaseContext
     /** L'équipe mise en entente au décor. */
     private string $ctcTeam = '';
 
-    /** Les minutes en voiture du trajet Nord–Sud, saisies au décor, puis corrigées dans la saison suivante. */
+    /** Les minutes en voiture du trajet Nord–Sud saisies au décor, dans la saison en cours (lot 6, PR 7b : elles n'en bougent plus). */
     private int $drivingMinutes = 0;
+
+    /** Les minutes en voiture du trajet Nord–Sud corrigées dans la saison suivante. */
+    private int $nextSeasonDrivingMinutes = 0;
 
     /** @var array<string, mixed> le « Gymnase Nord » de la saison en cours tel que l'écran le lit, juste avant la dissociation */
     private array $currentNordBeforeDissociation = [];
@@ -602,21 +604,41 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Pointage : chaque gymnase de la saison suivante est l'usage du lieu d'un gymnase de la saison en cours, et le club n'a pas de lieu en plus. */
-    #[Then('/^les (?P<count>\d+) gymnases de la saison suivante sont aux mêmes lieux$/u')]
-    public function lesGymnasesSontAuxMemesLieux(string $count): void
+    /**
+     * Lot 6, PR 7b (ligne 46 du plan) : chaque gymnase de la saison suivante est une ligne neuve qui porte l'adresse et
+     * la position du gymnase du même nom de la saison en cours, lues comme l'écran les lit (`GET /api/venues` dans chaque
+     * saison). Témoin : le « Gymnase Nord » de la saison en cours a bien une adresse et une position.
+     */
+    #[Then('/^les (?P<count>\d+) gymnases de la saison suivante portent l\'adresse et la position de ceux de la saison en cours$/u')]
+    public function lesGymnasesPortentLeurAdresse(string $count): void
     {
-        $shared = $this->dbalScalar(\sprintf(
-            'SELECT COUNT(*) AS behatval FROM venue n JOIN venue c ON c.place_id = n.place_id AND c.season_id=\'%s\' WHERE n.season_id=\'%s\'',
-            $this->currentSeasonId,
-            $this->nextSeasonId,
-        ), admin: true);
-        if ($count !== $shared) {
-            throw new RuntimeException(\sprintf('%s gymnases de la saison suivante sont aux lieux de la saison en cours (attendu %s)', $shared, $count));
+        $places = function (string $seasonId): array {
+            $listed = $this->apiGet('venues', $this->smallClubToken, ['X-Season-Id' => $seasonId]);
+            $rows = [];
+            foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $member) {
+                if (\is_array($member) && \is_string($member['name'] ?? null)) {
+                    $rows[$member['name']] = ['id' => $member['id'] ?? null, 'where' => [$member['address'] ?? null, $member['latitude'] ?? null, $member['longitude'] ?? null]];
+                }
+            }
+            ksort($rows);
+
+            return $rows;
+        };
+        $current = $places($this->currentSeasonId);
+        $next = $places($this->nextSeasonId);
+        if ([self::LINKED_ADDRESS, '45.7700000', '4.8800000'] !== ($current['Gymnase Nord']['where'] ?? null)) {
+            throw new RuntimeException(\sprintf('témoin : dans la saison en cours, le Gymnase Nord n\'a pas l\'adresse et la position du décor : %s', json_encode($current['Gymnase Nord'] ?? null, \JSON_UNESCAPED_UNICODE)));
         }
-        $places = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM place WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
-        if ($count !== $places) {
-            throw new RuntimeException(\sprintf('le club porte %s lieux pour %s gymnases par saison (un lieu par gymnase attendu)', $places, $count));
+        if ((int) $count !== \count($next) || array_keys($current) !== array_keys($next)) {
+            throw new RuntimeException(\sprintf('la saison suivante porte les gymnases %s (attendu %s gymnases, ceux de la saison en cours : %s)', json_encode(array_keys($next), \JSON_UNESCAPED_UNICODE), $count, json_encode(array_keys($current), \JSON_UNESCAPED_UNICODE)));
+        }
+        foreach ($current as $name => $row) {
+            if ($row['id'] === $next[$name]['id']) {
+                throw new RuntimeException(\sprintf('le %s de la saison suivante est la ligne de la saison en cours (une ligne neuve attendue)', $name));
+            }
+            if ($row['where'] !== $next[$name]['where']) {
+                throw new RuntimeException(\sprintf('le %s de la saison suivante porte %s (attendu l\'adresse et la position de la saison en cours : %s)', $name, json_encode($next[$name]['where'], \JSON_UNESCAPED_UNICODE), json_encode($row['where'], \JSON_UNESCAPED_UNICODE)));
+            }
         }
     }
 
@@ -635,29 +657,37 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    #[Then('/^le « (?P<venue>[^»]+) » de la saison en cours a cette adresse$/u')]
-    public function leGymnaseDeLaSaisonEnCoursACetteAdresse(string $venue): void
+    /** Lot 6, PR 7b (ligne 46 du plan) : l'adresse corrigée dans la saison suivante ne touche pas la saison en cours. */
+    #[Then('/^le « (?P<venue>[^»]+) » de la saison en cours garde son ancienne adresse$/u')]
+    public function leGymnaseDeLaSaisonEnCoursGardeSonAncienneAdresse(string $venue): void
     {
+        $corrected = $this->venueOfSeason($venue, $this->nextSeasonId)['address'] ?? null;
+        if (self::CORRECTED_ADDRESS !== $corrected) {
+            throw new RuntimeException(\sprintf('témoin : dans la saison suivante, le %s est au « %s » (attendu « %s », l\'adresse corrigée)', $venue, \is_string($corrected) ? $corrected : '', self::CORRECTED_ADDRESS));
+        }
         $address = $this->venueOfSeason($venue, $this->currentSeasonId)['address'] ?? null;
-        if (self::CORRECTED_ADDRESS !== $address) {
-            throw new RuntimeException(\sprintf('dans la saison en cours, le %s est au « %s » (attendu « %s », corrigé dans la saison suivante)', $venue, \is_string($address) ? $address : '', self::CORRECTED_ADDRESS));
+        if (self::LINKED_ADDRESS !== $address) {
+            throw new RuntimeException(\sprintf('dans la saison en cours, le %s est au « %s » (attendu son ancienne adresse « %s » : la correction faite dans la saison suivante ne la touche pas)', $venue, \is_string($address) ? $address : '', self::LINKED_ADDRESS));
         }
     }
 
     /**
-     * Lot 3, PR 5 : une seule valeur au club, sans recopie — la fenêtre des trajets de chaque saison sert la MÊME ligne
-     * (même identifiant, mêmes minutes), rangée selon les gymnases de cette saison.
+     * Lot 6, PR 7b (ligne 47 du plan) : la saison suivante a SA ligne de trajet entre ses deux gymnases, recopiée de la
+     * saison en cours (autre identifiant, mêmes minutes), lue comme la fenêtre des trajets de chaque saison la lit.
      */
-    #[Then('/^le temps de trajet entre le « (?P<a>[^»]+) » et le « (?P<b>[^»]+) » est le même dans les deux saisons$/u')]
-    public function leTempsDeTrajetEstLeMemeDansLesDeuxSaisons(string $a, string $b): void
+    #[Then('/^le temps de trajet Nord–Sud de la saison suivante vaut (?P<minutes>\d+) minutes en voiture, comme en saison en cours$/u')]
+    public function leTempsDeTrajetEstRecopie(string $minutes): void
     {
-        $current = $this->travelTimeOfSeason($a, $b, $this->currentSeasonId);
-        $next = $this->travelTimeOfSeason($a, $b, $this->nextSeasonId);
-        if ($current['id'] !== $next['id']) {
-            throw new RuntimeException(\sprintf('le trajet %s – %s est une copie par saison (« %s » dans la saison en cours, « %s » dans la suivante), une seule valeur au club attendue', $a, $b, json_encode($current['id']), json_encode($next['id'])));
+        $current = $this->travelTimeOfSeason('Gymnase Nord', 'Gymnase Sud', $this->currentSeasonId);
+        $next = $this->travelTimeOfSeason('Gymnase Nord', 'Gymnase Sud', $this->nextSeasonId);
+        if ((int) $minutes !== $current['drivingMinutes']) {
+            throw new RuntimeException(\sprintf('témoin : dans la saison en cours, le trajet Nord – Sud vaut %s minutes (attendu %s, saisi au décor)', json_encode($current['drivingMinutes']), $minutes));
         }
-        if ($this->drivingMinutes !== $current['drivingMinutes'] || $this->drivingMinutes !== $next['drivingMinutes']) {
-            throw new RuntimeException(\sprintf('le trajet %s – %s vaut %s minutes dans la saison en cours et %s dans la suivante (attendu %d dans les deux)', $a, $b, json_encode($current['drivingMinutes']), json_encode($next['drivingMinutes']), $this->drivingMinutes));
+        if ($current['id'] === $next['id']) {
+            throw new RuntimeException(\sprintf('le trajet Nord – Sud est la même ligne « %s » dans les deux saisons (une ligne par saison attendue)', json_encode($current['id'])));
+        }
+        if ((int) $minutes !== $next['drivingMinutes']) {
+            throw new RuntimeException(\sprintf('dans la saison suivante, le trajet Nord – Sud vaut %s minutes (attendu %s, recopié de la saison en cours)', json_encode($next['drivingMinutes']), $minutes));
         }
     }
 
@@ -674,15 +704,20 @@ final class SeasonTransitionContext extends BaseContext
         if (200 !== $updated['status']) {
             throw new RuntimeException(\sprintf('corriger le trajet Nord – Sud dans la saison suivante a répondu %d (200 attendu) : %s', $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
         }
-        $this->drivingMinutes = (int) $minutes;
+        $this->nextSeasonDrivingMinutes = (int) $minutes;
     }
 
-    #[Then('/^il vaut (?P<minutes>\d+) minutes en voiture dans la saison en cours$/u')]
-    public function ilVautDansLaSaisonEnCours(string $minutes): void
+    /** Lot 6, PR 7b (ligne 47 du plan) : le temps corrigé dans la saison suivante ne touche pas la saison en cours. */
+    #[Then('/^il vaut toujours (?P<minutes>\d+) minutes en voiture dans la saison en cours$/u')]
+    public function ilVautToujoursDansLaSaisonEnCours(string $minutes): void
     {
+        $next = $this->travelTimeOfSeason('Gymnase Nord', 'Gymnase Sud', $this->nextSeasonId);
+        if ($this->nextSeasonDrivingMinutes !== $next['drivingMinutes']) {
+            throw new RuntimeException(\sprintf('témoin : dans la saison suivante, le trajet Nord – Sud vaut %s minutes (attendu %d, corrigé)', json_encode($next['drivingMinutes']), $this->nextSeasonDrivingMinutes));
+        }
         $current = $this->travelTimeOfSeason('Gymnase Nord', 'Gymnase Sud', $this->currentSeasonId);
         if ((int) $minutes !== $current['drivingMinutes']) {
-            throw new RuntimeException(\sprintf('dans la saison en cours, le trajet Nord – Sud vaut %s minutes (attendu %s, corrigé dans la saison suivante)', json_encode($current['drivingMinutes']), $minutes));
+            throw new RuntimeException(\sprintf('dans la saison en cours, le trajet Nord – Sud vaut %s minutes (attendu %s : la correction faite dans la saison suivante ne la touche pas)', json_encode($current['drivingMinutes']), $minutes));
         }
     }
 
@@ -705,7 +740,7 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Décision 2 du lot 3 (A) : la saison en cours garde numéro fédéral, adresse, position et temps de trajet. */
+    /** La saison en cours garde numéro fédéral, adresse, position et temps de trajet (les 12 minutes du décor). */
     #[Then('/^le « (?P<venue>[^»]+) » de la saison en cours garde son adresse et ses temps de trajet$/u')]
     public function leGymnaseDeLaSaisonEnCoursGardeTout(string $venue): void
     {
@@ -721,19 +756,21 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Décision 2 du lot 3 (A) : le gymnase dissocié passe sur un lieu neuf, sans adresse ; le lieu de la saison en cours n'est pas touché. */
-    #[Then('/^le « (?P<venue>[^»]+) » de la saison suivante n\'a plus d\'adresse, sur un lieu distinct de celui de la saison en cours$/u')]
-    public function leGymnaseDeLaSaisonSuivanteEstSurUnLieuNeuf(string $venue): void
+    /**
+     * Lot 6, PR 7b (ligne 46 du plan) : dissocier vide la ligne du gymnase de sa saison — numéro fédéral, adresse,
+     * position — et ses temps de trajet de cette saison (sans position, plus rien à mesurer), sans créer de ligne :
+     * le gymnase garde son identifiant.
+     */
+    #[Then('/^le « (?P<venue>[^»]+) » de la saison suivante n\'a plus ni adresse, ni position, ni temps de trajet$/u')]
+    public function leGymnaseDeLaSaisonSuivanteEstVide(string $venue): void
     {
         $next = $this->venueOfSeason($venue, $this->nextSeasonId);
-        if (null !== ($next['address'] ?? null) || null !== ($next['latitude'] ?? null) || null !== ($next['externalRef'] ?? null)) {
+        if (null !== ($next['address'] ?? null) || null !== ($next['latitude'] ?? null) || null !== ($next['longitude'] ?? null) || null !== ($next['externalRef'] ?? null)) {
             throw new RuntimeException(\sprintf('dans la saison suivante, le %s dissocié garde adresse, position ou numéro fédéral : %s', $venue, json_encode($next, \JSON_UNESCAPED_UNICODE)));
         }
-        $placeOf = fn (string $venueId): string => $this->dbalScalar(\sprintf('SELECT place_id AS behatval FROM venue WHERE id=\'%s\'', $venueId), admin: true);
-        $nextPlace = $placeOf((string) $next['id']);
-        $currentPlace = $placeOf($this->smallClubVenueIds[$venue]);
-        if ('' === $nextPlace || $nextPlace === $currentPlace) {
-            throw new RuntimeException(\sprintf('le %s dissocié dans la saison suivante est encore sur le lieu de la saison en cours (« %s »)', $venue, $currentPlace));
+        $minutes = array_values(array_filter($this->drivingMinutesFrom((string) $next['id'], $this->nextSeasonId), static fn (?int $value): bool => null !== $value));
+        if ([] !== $minutes) {
+            throw new RuntimeException(\sprintf('dans la saison suivante, le %s dissocié garde des temps de trajet : %s', $venue, json_encode($minutes)));
         }
     }
 

@@ -10,7 +10,6 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\Constraint;
-use App\Entity\Place;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -971,9 +970,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
 
     private function venue(Club $club, Season $season, string $id, string $name): Venue
     {
-        $place = (new Place)->setClubId($club->getId());
-        $this->em->persist($place);
-        $venue = new Venue($place);
+        $venue = new Venue;
         $venue->setId($id);
         $venue->setClubId($club->getId());
         $venue->setSeasonId($season->getId());

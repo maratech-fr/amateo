@@ -6,7 +6,6 @@ namespace App\Tests;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
-use App\Entity\Place;
 use App\Entity\Schedule;
 use App\Entity\SchedulePlan;
 use App\Entity\Season;
@@ -24,7 +23,6 @@ use App\Plans\PlanComposition;
 use App\Service\SchedulePlanProvisioner;
 use DateTimeImmutable;
 use PHPUnit\Framework\Assert;
-use ReflectionProperty;
 
 /**
  * Ce que le lot des personnes et des lieux déplace, posé sur le décor des demandes au moteur : les temps de trajet
@@ -41,10 +39,8 @@ use ReflectionProperty;
  * rangé à l'envers d'une saison à l'autre (« plus petit identifiant de gymnase d'abord »). Mêmes couples, minutes
  * différentes ; deux équipes, deux coachs (salarié véhiculé, non véhiculé), une règle de coach.
  *
- * Depuis le lot 3, PR 5, le temps de trajet vit au club entre deux LIEUX (`place_travel_time`). Sud et Est gardent
- * leurs lieux d'une saison à l'autre (le couple Sud–Est, sans minutes, est UNE ligne servie aux deux saisons) ; Nord
- * passe sur un lieu à lui, d'identifiant fixé le plus petit du décor : Nord–Sud de la saison suivante est rangé en base
- * Nord d'abord, et doit partir au moteur Sud d'abord. Les deux références restent celles captées sur le code d'avant.
+ * Le temps de trajet vit dans sa saison, entre deux gymnases (`venue_travel_time`, lot 6 PR 7b) : chaque saison a
+ * ses trois couples, Sud–Est sans minutes dans les deux. Les deux références restent celles captées sur le code d'avant.
  *
  * Consommé par `Integration/EngineRequestReferenceTest` (références 9 et 10) et
  * `Integration/Command/EngineRequestsRecordCommandTest`.
@@ -52,10 +48,6 @@ use ReflectionProperty;
 trait EngineRequestTravelDecorTrait
 {
     private const string ER_VENUE_EST = 'be0e0000-0000-4000-8000-000000000003';
-    /** Le plus grand identifiant de lieu du décor (les lieux de Nord et Sud de la saison en cours sont tirés au hasard). */
-    private const string ER_PLACE_EST = 'ffffffff-0000-4000-8000-000000000003';
-    /** Le plus petit : Nord–Sud de la saison suivante se range ainsi en base à l'inverse de ses gymnases. */
-    private const string ER_NEXT_PLACE_NORD = '00000000-0000-4000-8000-000000000022';
 
     private const string ER_NEXT_SEASON = '5ea50000-0000-4000-8000-000000000002';
     private const string ER_NEXT_VENUE_SUD = 'be0e0000-0000-4000-8000-000000000021';
@@ -71,9 +63,7 @@ trait EngineRequestTravelDecorTrait
     private function seedEngineRequestTravelOfCurrentSeason(): void
     {
         $em = $this->erEm();
-        $place = $this->erPlace(self::ER_PLACE_EST);
-        $em->persist($place);
-        $em->persist(new Venue($place)->setId(self::ER_VENUE_EST)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+        $em->persist(new Venue()->setId(self::ER_VENUE_EST)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setName('Gymnase Est')->setCanSplit(false)->setSource('manual'));
         foreach ([[7, 2, '19:30'], [8, 5, '18:00']] as [$n, $day, $time]) {
             $em->persist((new VenueTrainingSlot)->setId(self::erId('a7a1', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
@@ -88,10 +78,9 @@ trait EngineRequestTravelDecorTrait
         }
         $em->flush();
 
-        $this->erTravelTime(1, $this->erPlaceOf(self::ER_VENUE_NORD), $this->erPlaceOf(self::ER_VENUE_SUD), 12, 30, 'MANUAL');
-        $this->erTravelTime(2, $this->erPlaceOf(self::ER_VENUE_NORD), self::ER_PLACE_EST, 8, 20, 'AUTO');
-        // Sud–Est vaut pour les deux saisons : la saison suivante reprend ces deux lieux.
-        $this->erTravelTime(3, $this->erPlaceOf(self::ER_VENUE_SUD), self::ER_PLACE_EST, null, null, null);
+        $this->erTravelTime(1, self::ER_SEASON, self::ER_VENUE_NORD, self::ER_VENUE_SUD, 12, 30, 'MANUAL');
+        $this->erTravelTime(2, self::ER_SEASON, self::ER_VENUE_NORD, self::ER_VENUE_EST, 8, 20, 'AUTO');
+        $this->erTravelTime(3, self::ER_SEASON, self::ER_VENUE_SUD, self::ER_VENUE_EST, null, null, null);
     }
 
     /**
@@ -109,15 +98,12 @@ trait EngineRequestTravelDecorTrait
         $nextSeasonPlanId = $provisioner->ensureSeasonPlan($season)->getId();
         $em->flush();
 
-        // Sud et Est restent aux lieux de la saison en cours ; Nord passe sur un lieu à lui (ses minutes diffèrent).
-        $nextNordPlace = $this->erPlace(self::ER_NEXT_PLACE_NORD);
-        $em->persist($nextNordPlace);
         foreach ([
-            [self::ER_NEXT_VENUE_SUD, 'Gymnase Sud', false, $this->erPlaceEntityOf(self::ER_VENUE_SUD)],
-            [self::ER_NEXT_VENUE_NORD, 'Gymnase Nord', true, $nextNordPlace],
-            [self::ER_NEXT_VENUE_EST, 'Gymnase Est', false, $this->erPlaceEntityOf(self::ER_VENUE_EST)],
-        ] as [$venueId, $name, $canSplit, $place]) {
-            $em->persist(new Venue($place)->setId($venueId)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_NEXT_SEASON)
+            [self::ER_NEXT_VENUE_SUD, 'Gymnase Sud', false],
+            [self::ER_NEXT_VENUE_NORD, 'Gymnase Nord', true],
+            [self::ER_NEXT_VENUE_EST, 'Gymnase Est', false],
+        ] as [$venueId, $name, $canSplit]) {
+            $em->persist(new Venue()->setId($venueId)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_NEXT_SEASON)
                 ->setName($name)->setCanSplit($canSplit)->setSource('manual'));
         }
         foreach ([
@@ -150,11 +136,10 @@ trait EngineRequestTravelDecorTrait
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [3]]));
 
         $em->flush();
-        // Les couples du lieu de Nord de cette saison. Nord–Sud est rangé lieu de Nord d'abord en base (le plus petit
-        // identifiant de lieu du décor), mais part au moteur Sud d'abord (gymnases 21 < 22) : le rangement de sortie
-        // suit les gymnases de la saison demandée, jamais les lieux. Sud–Est est celui de la saison en cours.
-        $this->erTravelTime(21, self::ER_NEXT_PLACE_NORD, $this->erPlaceOf(self::ER_VENUE_SUD), 15, 35, 'MANUAL');
-        $this->erTravelTime(22, self::ER_NEXT_PLACE_NORD, self::ER_PLACE_EST, 9, 22, 'AUTO');
+        // Les couples de cette saison : Nord–Sud part au moteur Sud d'abord (gymnases 21 < 22).
+        $this->erTravelTime(21, self::ER_NEXT_SEASON, self::ER_NEXT_VENUE_NORD, self::ER_NEXT_VENUE_SUD, 15, 35, 'MANUAL');
+        $this->erTravelTime(22, self::ER_NEXT_SEASON, self::ER_NEXT_VENUE_NORD, self::ER_NEXT_VENUE_EST, 9, 22, 'AUTO');
+        $this->erTravelTime(23, self::ER_NEXT_SEASON, self::ER_NEXT_VENUE_SUD, self::ER_NEXT_VENUE_EST, null, null, null);
 
         $planId = $provisioner->ensureSeasonPlanId(self::ER_NEXT_SEASON);
         Assert::assertIsString($planId);
@@ -189,42 +174,18 @@ trait EngineRequestTravelDecorTrait
     }
 
     /**
-     * Un temps de trajet au club entre deux lieux (table `place_travel_time`, lot 3 PR 5), couple rangé « plus petit
-     * identifiant de LIEU d'abord » comme en base. Écrit en SQL sur la connexion du décor (RLS du club posée).
+     * Un temps de trajet de la saison entre deux gymnases (table `venue_travel_time`), couple rangé « plus petit
+     * identifiant de gymnase d'abord » comme en base. Écrit en SQL sur la connexion du décor (RLS du club posée).
      */
-    private function erTravelTime(int $n, string $placeA, string $placeB, ?int $driving, ?int $walking, ?string $source): void
+    private function erTravelTime(int $n, string $seasonId, string $venueA, string $venueB, ?int $driving, ?int $walking, ?string $source): void
     {
-        if (strcmp($placeA, $placeB) > 0) {
-            [$placeA, $placeB] = [$placeB, $placeA];
+        if (strcmp($venueA, $venueB) > 0) {
+            [$venueA, $venueB] = [$venueB, $venueA];
         }
         $this->erEm()->getConnection()->executeStatement(
-            'INSERT INTO place_travel_time (id, version, created_at, updated_at, club_id, place_a_id, place_b_id, driving_minutes, walking_minutes, driving_source, walking_source)'
-            . ' VALUES (?, 1, now(), now(), ?, ?, ?, ?, ?, ?, ?)',
-            [self::erId('7a7e', $n), self::ER_CLUB, $placeA, $placeB, $driving, $walking, null === $driving ? null : $source, null === $walking ? null : $source],
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, walking_minutes, driving_source, walking_source)'
+            . ' VALUES (?, 1, now(), now(), ?, ?, ?, ?, ?, ?, ?, ?)',
+            [self::erId('7a7e', $n), self::ER_CLUB, $seasonId, $venueA, $venueB, $driving, $walking, null === $driving ? null : $source, null === $walking ? null : $source],
         );
-    }
-
-    /** Un lieu du club à l'identifiant fixé : le rangement des couples en base ne dépend plus du hasard. */
-    private function erPlace(string $id): Place
-    {
-        $place = (new Place)->setClubId(self::ER_CLUB);
-        new ReflectionProperty(Place::class, 'id')->setValue($place, $id);
-
-        return $place;
-    }
-
-    private function erPlaceOf(string $venueId): string
-    {
-        return $this->erPlaceEntityOf($venueId)->getId();
-    }
-
-    private function erPlaceEntityOf(string $venueId): Place
-    {
-        $venue = $this->erEm()->getRepository(Venue::class)->find($venueId);
-        Assert::assertInstanceOf(Venue::class, $venue);
-        $place = $this->erEm()->find(Place::class, $venue->getPlaceId());
-        Assert::assertInstanceOf(Place::class, $place);
-
-        return $place;
     }
 }

@@ -11,10 +11,8 @@ use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishToken;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\Team;
-use App\Entity\Venue;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
@@ -170,28 +168,37 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
     }
 
     /**
-     * Lot 3, PR 4 — même règle pour le lieu d'un gymnase : le lieu qui ne servait plus que dans la
-     * saison purgée part avec elle ; le lieu d'un gymnase de saison gardée reste, son gymnase intact.
+     * Lot 6, PR 7b — même règle pour le gymnase : sa ligne de la saison purgée part, adresse et temps de trajet
+     * compris ; le « Gymnase Nord » de la saison gardée reste, avec son adresse et son temps de trajet.
      */
-    public function testThePlaceOfAVenueOnlyInThePurgedSeasonGoesAndASharedOneStays(): void
+    public function testTheVenueOfThePurgedSeasonGoesWithItsAddressAndTravelTimesAndTheKeptOneStays(): void
     {
         [$club, $seasons] = $this->createClubWithSeasons();
         [$old, , $current] = $seasons;
-        $leaving = $this->newVenue($club->getId(), $old->getId(), 'Ancien gymnase');
-        $staying = $this->newVenue($club->getId(), $old->getId(), 'Gymnase Nord');
+        $oldNord = $this->newVenue($club->getId(), $old->getId(), 'Gymnase Nord');
+        $oldSud = $this->newVenue($club->getId(), $old->getId(), 'Gymnase Sud');
+        $nord = $this->newVenue($club->getId(), $current->getId(), 'Gymnase Nord');
+        $sud = $this->newVenue($club->getId(), $current->getId(), 'Gymnase Sud');
         $this->em->flush();
-        $stayingNow = new Venue($this->placeOf($staying))->setClubId($club->getId())->setSeasonId($current->getId())->setName('Gymnase Nord')->setSource('manual');
-        $this->em->persist($stayingNow);
-        $this->em->flush();
-        [$leavingPlace, $stayingPlace, $stayingNowId] = [$leaving->getPlaceId(), $staying->getPlaceId(), $stayingNow->getId()];
+        $connection = $this->em->getConnection();
+        foreach ([[$oldNord, $oldSud, $old, '12 rue de l\'Ancien Nord'], [$nord, $sud, $current, '14 rue du Nord']] as [$a, $b, $season, $address]) {
+            $connection->executeStatement('UPDATE venue SET address = ? WHERE id = ?', [$address, $a->getId()]);
+            [$lo, $hi] = strcmp($a->getId(), $b->getId()) > 0 ? [$b->getId(), $a->getId()] : [$a->getId(), $b->getId()];
+            $connection->executeStatement(
+                'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, ?, 12, \'MANUAL\')',
+                [Uuid::v4()->toRfc4122(), $club->getId(), $season->getId(), $lo, $hi],
+            );
+        }
 
         $this->runPurge(['--club' => $club->getId(), '--date' => $this->purgeDate()])->assertCommandIsSuccessful();
         $this->em->clear();
         $this->scopeGucToClub($club->getId());
 
-        self::assertNull($this->em->getRepository(Place::class)->find($leavingPlace), 'le lieu sans gymnase dans une saison gardée part avec la saison purgée');
-        self::assertNotNull($this->em->getRepository(Place::class)->find($stayingPlace), 'le lieu d\'un gymnase de saison gardée reste');
-        self::assertSame($stayingPlace, $this->em->getRepository(Venue::class)->find($stayingNowId)?->getPlaceId(), 'son gymnase de la saison en cours le pointe toujours');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue WHERE season_id = ?', [$old->getId()]), 'les gymnases de la saison purgée partent');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue WHERE club_id = ? AND address = ?', [$club->getId(), '12 rue de l\'Ancien Nord']), 'plus aucune ligne du club ne porte l\'adresse de la saison purgée');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE season_id = ?', [$old->getId()]), 'ni son temps de trajet');
+        self::assertSame('14 rue du Nord', $connection->fetchOne('SELECT address FROM venue WHERE id = ?', [$nord->getId()]), 'le Gymnase Nord de la saison gardée garde son adresse');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE season_id = ?', [$current->getId()]), 'et son temps de trajet');
     }
 
     protected function setUp(): void

@@ -7,7 +7,6 @@ namespace App\Tests\CrossStack;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Coach;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\Team;
@@ -15,6 +14,7 @@ use App\Entity\TeamCoach;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Entity\VenueTravelTime;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
@@ -297,7 +297,7 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
         $venueB = $this->em->find(Venue::class, $venueIdB);
         self::assertInstanceOf(Venue::class, $venueA);
         self::assertInstanceOf(Venue::class, $venueB);
-        $row = PlaceTravelTime::between($club->getId(), $venueA->getPlaceId(), $venueB->getPlaceId())->setWalkingMinutes($walkingMinutes);
+        $row = VenueTravelTime::between($club->getId(), $venueA->getSeasonId(), $venueA->getId(), $venueB->getId())->setWalkingMinutes($walkingMinutes);
         $this->em->persist($row);
     }
 

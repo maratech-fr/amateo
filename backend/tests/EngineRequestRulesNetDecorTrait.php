@@ -106,7 +106,7 @@ trait EngineRequestRulesNetDecorTrait
         $connection = $this->erEm()->getConnection();
         foreach ([
             'SELECT COUNT(*) FROM implicit_rule_setting WHERE season_id = :s AND rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\') AND intensity = \'HARD\' AND (params->>\'toleranceMinutes\')::int = 10 AND (params->>\'defaultMinutes\')::int = 15' => 1,
-            'SELECT COUNT(*) FROM place_travel_time WHERE club_id = (SELECT club_id FROM season WHERE id = :s)' => 1,
+            'SELECT COUNT(*) FROM venue_travel_time WHERE season_id = :s' => 1,
             'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
             'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL AND NOT is_active AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
         ] as $sql => $expected) {
@@ -162,19 +162,15 @@ trait EngineRequestRulesNetDecorTrait
         }
     }
 
-    /** Le temps de trajet Nord–Sud, au club entre les deux lieux (`place_travel_time`), couple rangé « plus petit lieu d'abord ». */
+    /** Le temps de trajet Nord–Sud de la saison (`venue_travel_time`), couple rangé « plus petit gymnase d'abord ». */
     private function erEngineRequestTravelTime(int $n, int $driving, int $walking): void
     {
-        $connection = $this->erEm()->getConnection();
-        $places = array_map(strval(...), $connection->fetchFirstColumn(
-            'SELECT place_id::text FROM venue WHERE id IN (:nord, :sud) ORDER BY place_id',
-            ['nord' => self::ER_VENUE_NORD, 'sud' => self::ER_VENUE_SUD],
-        ));
-        Assert::assertCount(2, $places, 'Nord et Sud ont chacun leur lieu');
-        $connection->executeStatement(
-            'INSERT INTO place_travel_time (id, version, created_at, updated_at, club_id, place_a_id, place_b_id, driving_minutes, walking_minutes, driving_source, walking_source)'
-            . ' VALUES (?, 1, now(), now(), ?, ?, ?, ?, ?, \'MANUAL\', \'MANUAL\')',
-            [self::erId('7a7e', $n), self::ER_CLUB, $places[0], $places[1], $driving, $walking],
+        $venues = [self::ER_VENUE_NORD, self::ER_VENUE_SUD];
+        sort($venues, \SORT_STRING);
+        $this->erEm()->getConnection()->executeStatement(
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, walking_minutes, driving_source, walking_source)'
+            . ' VALUES (?, 1, now(), now(), ?, ?, ?, ?, ?, ?, \'MANUAL\', \'MANUAL\')',
+            [self::erId('7a7e', $n), self::ER_CLUB, self::ER_SEASON, $venues[0], $venues[1], $driving, $walking],
         );
     }
 }

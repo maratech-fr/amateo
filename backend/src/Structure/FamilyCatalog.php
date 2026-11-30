@@ -300,7 +300,7 @@ final class FamilyCatalog
             }
         }
 
-        // Chaque enfant avant le parent dont il meurt : un temps de trajet avant ses lieux.
+        // Chaque enfant avant le parent dont il meurt.
         return $this->childrenFirst($purged);
     }
 

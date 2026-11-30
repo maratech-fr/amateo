@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Plans;
 
 use App\Entity\Club;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\Place;
 use App\Entity\Reservation;
 use App\Entity\SchedulePlan;
 use App\Entity\Season;
@@ -190,9 +189,7 @@ final class PlanBirthTest extends KernelTestCase
 
     private function venue(string $name): string
     {
-        $place = (new Place)->setClubId($this->club->getId());
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)->setSource('manual');
+        $venue = new Venue()->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
 

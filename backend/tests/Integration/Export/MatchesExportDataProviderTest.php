@@ -705,7 +705,7 @@ final class MatchesExportDataProviderTest extends KernelTestCase
     private function venue(string $name, ?string $address): Venue
     {
         $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name);
-        $this->placeOf($venue)->setAddress($address);
+        $this->managedVenue($venue)->setAddress($address);
         $this->em->persist($venue);
         $this->em->flush();
 

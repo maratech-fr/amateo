@@ -91,32 +91,22 @@ d'un coach vivent sur sa ligne `coach`, qui garde sa RLS (motif normal) et sa cl
 `person_id` à composer. La lecture SQL des adresses des coachs (`CoachRepository::emailsOfClub`) porte le club en
 clause explicite, sous RLS. La migration refuse de s'appliquer si un coach n'a pas sa fiche dans son club ; son retour
 recrée `person` avec le même patron (RLS `ENABLE` + `FORCE`, clé composée `ON DELETE RESTRICT`), gardé par
-`tests/Integration/Migration/Lot4MigrationChainTest.php`. Gardé : `tests/Security/PersonPlaceTenantIsolationTest.php`
+`tests/Integration/Migration/Lot4MigrationChainTest.php`. Gardé : `tests/Security/CoachIdentityTenantIsolationTest.php`
 (SQL brut sur `amateo_app`, step bloquant).
 
-## `place` — le motif normal, plus une clé étrangère composée
+## `venue_travel_time` — le temps de trajet d'une saison, deux clés composées
 
-`place` (le lieu d'un gymnase au club : adresse et position, ADR-0006 ; `Version20261125120000`) suit le même
-motif normal : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`)
-et `readonly_tenant` (`amateo_read`, comme `venue` avant elle). La clé qui la désigne est COMPOSÉE :
-`venue (place_id, club_id)` → `place (id, club_id)` (`fk_venue_place_club`), `ON DELETE RESTRICT`, posée à la
-main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`), adossée à
-`UNIQUE (id, club_id)`. Une vérification de clé étrangère ignore la RLS : une clé simple `place_id → place(id)`
-laisserait un gymnase du club A désigner le lieu du club B. `UNIQUE (season_id, place_id)` : au plus un gymnase
-par lieu et par saison. Gardé par `tests/Security/PersonPlaceTenantIsolationTest.php` (SQL brut sur `amateo_app`,
-step bloquant). Deux lectures SQL brutes contournent l'ORM et portent donc le club en clause explicite :
-`UnusedIdentitySweeper` (balayage) et `VenueStateProcessor::afterPersist` (saisons où le lieu a un gymnase).
-
-## `place_travel_time` — le temps de trajet entre deux lieux, deux clés composées
-
-`place_travel_time` (le temps de trajet au club entre deux lieux, ADR-0006 ; `Version20261126120000`) suit le même
-motif que `place` : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`) et
-`readonly_tenant` (`amateo_read`). Ses deux clés sont COMPOSÉES, posées à la main (invisibles de Doctrine : ne
-jamais committer le DROP que propose `migration-diff`) : `(place_a_id, club_id)` et `(place_b_id, club_id)` →
-`place (id, club_id)`, `ON DELETE CASCADE` (un temps part avec l'un de ses lieux). Une clé simple laisserait un
-temps du club A relier le lieu du club B (une vérification de clé étrangère ignore la RLS). Gardé par
-`tests/Security/PersonPlaceTenantIsolationTest.php` (step bloquant). La lecture servie pour une saison
-(`PlaceTravelTimeRepository::forSeason`) joint `venue` en SQL avec club et saison en clause explicite.
+`venue_travel_time` (le temps de trajet d'une saison entre deux gymnases, ADR-0010 ; `Version20261216120000`,
+réversible) suit le motif normal : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_app`, `admin_all`
+(`amateo_owner`) et `readonly_tenant` (`amateo_read`). L'adresse et la position d'un gymnase sont des colonnes de
+`venue` : ni table `place`, ni clé vers elle. Les deux clés du couple sont COMPOSÉES, posées à la main
+(invisibles de Doctrine : ne jamais committer le DROP que propose `migration-diff`) : `(venue_a_id, club_id)` et
+`(venue_b_id, club_id)` → `venue (id, club_id)`, `NO ACTION` (la suppression d'un gymnase emporte ses temps par la
+cascade de l'application, `CascadePlan::forVenue`). Une clé simple laisserait un temps du club A relier le gymnase
+du club B (une vérification de clé étrangère ignore la RLS). Le couple est rangé `venue_a_id < venue_b_id`
+(`chk_venue_travel_time_order`), un par saison (`uniq_venue_travel_time_couple`). Gardé par
+`tests/Security/VenueTravelTimeTenantIsolationTest.php` (step bloquant). La lecture servie pour une saison
+(`VenueTravelTimeRepository::forSeason`) porte club et saison en clause explicite.
 
 ## `plan_team` — les équipes d'un plan, une clé composée vers le plan
 
