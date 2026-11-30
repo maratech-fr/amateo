@@ -30,7 +30,6 @@ use App\Matches\FriendlyCompetitions;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Structure\FamilyCatalog;
-use App\Structure\PersonDirectory;
 use App\Structure\PlaceDirectory;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -105,7 +104,6 @@ final class SeasonTransitionService
         private readonly ConstraintConfigValidator $constraintConfigValidator,
         private readonly ClubLeagueWindowSeeder $clubLeagueWindowSeeder,
         private readonly DemoRegime $demoRegime,
-        private readonly PersonDirectory $personDirectory,
         private readonly PlaceDirectory $placeDirectory,
         private readonly PlanEntitlements $planEntitlements,
         private readonly PlanComposition $planComposition,
@@ -438,11 +436,15 @@ final class SeasonTransitionService
     private function copyCoaches(array &$run): void
     {
         foreach ($this->sourceRows($run, Coach::class) as $coach) {
-            // La saison suivante réutilise la fiche de la personne (nom, mail, téléphone, genre) :
-            // seul le rôle de la saison se recopie.
-            $copy = new Coach($this->personDirectory->personOf($coach));
+            // La personne appartient à la saison : son identité se recopie, puis chaque saison vit seule.
+            $copy = new Coach;
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
+            $copy->setFirstName($coach->getFirstName());
+            $copy->setLastName($coach->getLastName());
+            $copy->setEmail($coach->getEmail());
+            $copy->setPhone($coach->getPhone());
+            $copy->setGender($coach->getGender());
             $copy->setMaxDaysOverride($coach->getMaxDaysOverride());
             $copy->setIsActive($coach->getIsActive());
             $copy->setIsEmployee($coach->isEmployee());

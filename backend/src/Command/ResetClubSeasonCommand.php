@@ -93,7 +93,7 @@ final class ResetClubSeasonCommand extends Command
             }
 
             $deleted = $this->seasonDataPurger->purge($clubId, $current->getId(), deleteSeasonRow: false);
-            // Les fiches de personne que plus aucun rôle ne désigne partent avec la saison remise à zéro.
+            // Les lieux que plus aucun gymnase ne désigne partent avec la saison remise à zéro.
             $this->unusedIdentitySweeper->sweep($clubId);
             $this->auditTrail->record(AuditAction::SEASON_RESET, null, $clubId, 'Season', $current->getId(), ['rowsDeleted' => $deleted, 'source' => 'cli']);
             $io->success(\sprintf('Season %s of club %s wiped (%d rows) — Season row kept, the club restarts at the wizard.', $current->getName(), $clubId, $deleted));

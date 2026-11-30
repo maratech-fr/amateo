@@ -7,7 +7,6 @@ namespace App\State\Provider;
 use ApiPlatform\State\Pagination\Pagination;
 use App\ApiResource\CoachResource;
 use App\Entity\Coach;
-use App\Structure\PersonDirectory;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 
@@ -20,7 +19,6 @@ class CoachStateProvider extends AbstractStateProvider
         EntityManagerInterface $entityManager,
         RequestStack $requestStack,
         Pagination $pagination,
-        private readonly PersonDirectory $personDirectory,
     ) {
         parent::__construct($entityManager, $requestStack, $pagination);
     }
@@ -35,6 +33,6 @@ class CoachStateProvider extends AbstractStateProvider
      */
     protected function mapEntityToOutput(object $entity): CoachResource
     {
-        return CoachResource::fromEntity($entity, $this->personDirectory->of($entity));
+        return CoachResource::fromEntity($entity);
     }
 }

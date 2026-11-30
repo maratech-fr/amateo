@@ -15,7 +15,6 @@ use App\Mail\ClubBusinessMail;
 use App\Mail\ClubMailMetadata;
 use App\Mail\EmailTemplateRenderer;
 use App\Service\Conflicts\ConflictMoments;
-use App\Structure\PersonDirectory;
 use App\Structure\PersonIdentity;
 use DateTimeImmutable;
 use Symfony\Component\Mime\Address;
@@ -69,7 +68,6 @@ final class ConflictCoachMailBuilder
         // Expéditeur unique (P5-15) — le défaut ne sert qu'aux tests unitaires.
         private readonly MailFrom $mailFrom = new MailFrom,
         private readonly ProductIdentity $productIdentity = new ProductIdentity,
-        private readonly PersonDirectory $personDirectory = new PersonDirectory,
     ) {}
 
     /**
@@ -91,7 +89,7 @@ final class ConflictCoachMailBuilder
             ? \sprintf('Un conflit vous concerne — %s', $label)
             : \sprintf('%d conflits vous concernent — %s', $count, $label);
 
-        $greeting = \sprintf('Bonjour %s,', $this->personDirectory->of($coach)->firstName);
+        $greeting = \sprintf('Bonjour %s,', $coach->identity()->firstName);
         $intro = \sprintf(
             '%s (%s) vous informe, à titre indicatif, des conflits de personnes sur un match, datés d\'aujourd\'hui ou à venir, qui vous concernent pour la saison %s, au %s.',
             $senderFirstName,
@@ -138,7 +136,7 @@ final class ConflictCoachMailBuilder
     {
         $label = $club->emailLabel();
         $paragraphs = [
-            \sprintf('Bonjour %s,', $this->personDirectory->of($coach)->firstName),
+            \sprintf('Bonjour %s,', $coach->identity()->firstName),
             \sprintf(
                 'Les conflits qui vous avaient été signalés ne sont plus d\'actualité au %s : aucun conflit de personne sur un match, daté d\'aujourd\'hui ou à venir, ne vous concerne pour la saison %s. %s (%s) vous en informe.',
                 $clubToday->format('d/m/Y'),
@@ -190,7 +188,7 @@ final class ConflictCoachMailBuilder
     {
         $type = \is_string($conflict['type'] ?? null) ? $conflict['type'] : '';
         $personId = \is_string($conflict['coachId'] ?? null) ? $conflict['coachId'] : '';
-        $person = isset($coaches[$personId]) ? $this->personDirectory->of($coaches[$personId]) : null;
+        $person = isset($coaches[$personId]) ? $coaches[$personId]->identity() : null;
         $personName = $person instanceof PersonIdentity ? $this->shortName($person) : 'Un coach';
         $gender = $person instanceof PersonIdentity ? $person->gender : CoachGender::UNSPECIFIED;
 

@@ -10,7 +10,6 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishToken;
-use App\Entity\Person;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
@@ -246,7 +245,7 @@ final class CoachWishSendAbuseTest extends WebTestCase
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
         $this->coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
-        $this->personOf($this->coach)->setEmail('maxime@test.com');
+        $this->managedCoach($this->coach)->setEmail('maxime@test.com');
         $this->em->persist($this->coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
@@ -322,7 +321,7 @@ final class CoachWishSendAbuseTest extends WebTestCase
     {
         $this->scopeGucToClub($this->club->getId());
         $coach = $this->newCoach($this->club->getId(), $this->season->getId(), ucfirst($emailLocal), 'Extra');
-        $this->personOf($coach)->setEmail($emailLocal . '@test.com');
+        $this->managedCoach($coach)->setEmail($emailLocal . '@test.com');
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new CoachWishToken)->setCampaignId($this->campaign->getId())->setCoachId($coach->getId())->setClubId($this->club->getId())->setTeamIds($this->campaign->getTeamIds()));
@@ -338,9 +337,7 @@ final class CoachWishSendAbuseTest extends WebTestCase
         $this->em->persist($team);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
-        $person = (new Person)->setClubId($this->club->getId())->setFirstName('Nadia')->setLastName('Bernard')->setEmail('nadia@test.com');
-        $this->em->persist($person);
-        $coach = new Coach($person)->setClubId($this->club->getId())->setSeasonId($this->season->getId());
+        $coach = new Coach()->setFirstName('Nadia')->setLastName('Bernard')->setEmail('nadia@test.com')->setClubId($this->club->getId())->setSeasonId($this->season->getId());
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())

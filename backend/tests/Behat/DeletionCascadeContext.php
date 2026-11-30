@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Behat;
 
+use App\Tests\PersonTraceSweep;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
 use Behat\Step\Then;
@@ -59,6 +60,9 @@ final class DeletionCascadeContext extends BaseContext
 
     /** Une date bien passée : le premier match joué fait démarrer le championnat, que le dépôt valide alors seul. */
     private const string PLAYED_DATE = '2020-09-19';
+
+    /** Les colonnes des versions déjà générées : la demande figée garde le nom d'un coach supprimé depuis (lot 6, PR 7a). */
+    private const array FROZEN_VERSION_COLUMNS = ['schedule.snapshot_data', 'schedule.payload_graft'];
 
     private string $clubName = '';
 
@@ -129,6 +133,9 @@ final class DeletionCascadeContext extends BaseContext
 
     private string $louRuleId = '';
 
+    /** @var array{lastName?: string, email?: string, phone?: string} le nom, l'e-mail et le téléphone de Camille, propres au scénario « trois équipes » */
+    private array $camilleIdentity = [];
+
     #[Given('un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré')]
     public function unPetitClubDeTroisEquipes(): void
     {
@@ -156,9 +163,15 @@ final class DeletionCascadeContext extends BaseContext
                 }
             }
         }
-        foreach (['Camille', 'Dominique'] as $firstName) {
-            $this->smallClubCoachIds[$firstName] = $this->createdId($this->apiPost('coaches', ['firstName' => $firstName], $this->smallClubToken), 'coach ' . $firstName);
-        }
+        // Lot 6, PR 7a : Camille porte un nom, un e-mail et un téléphone propres au scénario, cherchés dans toute la base
+        // après sa suppression ; Dominique, le prénom seul.
+        $this->camilleIdentity = [
+            'lastName' => 'Durand-' . ucfirst(strtr(strtolower(substr($this->smallClubAra, -8)), '0123456789', 'ghijklmnop')),
+            'email' => 'camille.' . strtolower($this->smallClubAra) . '@smoke.fr',
+            'phone' => '06' . substr(str_pad((string) crc32($this->smallClubAra), 8, '0', \STR_PAD_LEFT), 0, 8),
+        ];
+        $this->smallClubCoachIds['Camille'] = $this->createdId($this->apiPost('coaches', ['firstName' => 'Camille'] + $this->camilleIdentity, $this->smallClubToken), 'coach Camille');
+        $this->smallClubCoachIds['Dominique'] = $this->createdId($this->apiPost('coaches', ['firstName' => 'Dominique'], $this->smallClubToken), 'coach Dominique');
         $this->assignSmallClubCoach('Camille', 'U13M1');
         $this->assignSmallClubCoach('Camille', 'U15M1');
         $this->assignSmallClubCoach('Dominique', 'SM1');
@@ -460,6 +473,14 @@ final class DeletionCascadeContext extends BaseContext
         if (0 === $this->count('schedule_slot_template', \sprintf('schedule_id=\'%s\' AND team_id=\'%s\' AND coach_id=\'%s\'', $this->scheduleId, $this->smallClubTeamIds['U15M1'], $this->smallClubCoachIds[$coach]))) {
             throw new RuntimeException(\sprintf('décor : aucune séance de U15M1 ne nomme %s avant sa suppression', $coach));
         }
+        if ('Camille' === $coach && [] !== $this->camilleIdentity) {
+            // Témoin du balayage : avant la suppression, il trouve son nom, son e-mail et son téléphone.
+            foreach ($this->camilleIdentity as $field => $value) {
+                if ('' === $this->dbalScalar(PersonTraceSweep::sql([$value]), admin: true)) {
+                    throw new RuntimeException(\sprintf('témoin : avant sa suppression, le balayage ne trouve pas le %s de Camille', $field));
+                }
+            }
+        }
         $this->assertDeleted($this->apiDeleteConfirmed('coaches', $this->smallClubCoachIds[$coach], $this->smallClubToken), 'le coach ' . $coach);
     }
 
@@ -488,20 +509,24 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
-    /** Décision 1 du lot 3 (A) : supprimer le coach garde la fiche de la personne, sans rôle, jusqu'à la purge de la saison. */
-    #[Then('/^la fiche de « (?P<coach>[^»]+) » existe toujours dans le club$/u')]
-    public function laFicheExisteToujours(string $coach): void
+    /**
+     * Lot 6, PR 7a (ligne 43 du plan) : supprimer un coach supprime sa ligne de la saison, identité comprise. Le balayage
+     * de toute la base (connexion d'administration, {@see PersonTraceSweep}) ne trouve plus ni son e-mail ni son
+     * téléphone, nulle part ; son nom ne reste que dans les demandes figées des versions déjà générées, que seul
+     * l'effacement (`app:people:erase`) réécrit. Témoin dans {@see self::jeSupprimeLeCoach} : avant, il trouve les trois.
+     */
+    #[Then('/^plus aucune ligne de la saison ne porte le nom, l\'e-mail ni le téléphone de « Camille »$/u')]
+    public function plusAucuneLigneNePorteSonIdentite(): void
     {
-        if (1 !== $this->count('person', \sprintf('club_id=\'%s\' AND first_name=\'%s\'', $this->smallClubId, $coach))) {
-            throw new RuntimeException(\sprintf('la fiche de %s a disparu avec son rôle de coach', $coach));
+        $contacts = $this->dbalScalar(PersonTraceSweep::sql([(string) $this->camilleIdentity['email'], (string) $this->camilleIdentity['phone']]), admin: true);
+        if ('' !== $contacts) {
+            throw new RuntimeException(\sprintf('après la suppression de Camille, son e-mail ou son téléphone reste dans : %s', $contacts));
         }
-    }
-
-    /** La remise à zéro balaie les fiches que plus aucun rôle ne pointe. */
-    #[Then('le club n\'a plus aucune fiche de personne')]
-    public function leClubNAPlusAucuneFiche(): void
-    {
-        $this->assertNone(['fiche de personne' => ['person', \sprintf('club_id=\'%s\'', $this->smallClubId)]], 'le club remis à zéro');
+        $found = $this->dbalScalar(PersonTraceSweep::sql([(string) $this->camilleIdentity['lastName']]), admin: true);
+        $left = array_diff('' === $found ? [] : explode(', ', $found), self::FROZEN_VERSION_COLUMNS);
+        if ([] !== $left) {
+            throw new RuntimeException(\sprintf('après la suppression de Camille, son nom reste hors des versions déjà générées, dans : %s', implode(', ', $left)));
+        }
     }
 
     /**

@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Command;
 
 use App\Entity\Coach;
 use App\Entity\Feedback;
-use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Service\ClubGenerationLock;
 use App\Service\MatchPlacementLock;
@@ -22,11 +21,12 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
- * La commande de support `app:people:erase --club=<uuid> --coach=<uuid> [--dry-run]` (décision 4, A) :
- * le support désigne la personne par l'identifiant de l'un de ses rôles coach, dans un club donné ; la
- * commande l'efface (code 0) ou répond « introuvable » (code 1), et ne parle qu'en identifiants et en
- * comptes. Elle laisse une trace d'audit `PERSON_ERASED` sans nom ni adresse ; un coach d'un autre club
- * est introuvable, et l'effacement ne touche ni le signalement ni l'homonyme d'un autre club (abus).
+ * La commande de support `app:people:erase --club=<uuid> --coach=<uuid> [--coach=<uuid> …] [--dry-run]` (lot 6, PR 7a,
+ * avenant A3 et A10.6) : le support désigne chaque ligne de coach à effacer, une par saison, dans un club donné ; la
+ * commande les efface (code 0) ou répond « introuvable » (code 1, rien ne bouge) si l'une n'est pas du club, et ne parle
+ * qu'en identifiants et en comptes. Une ligne du même nom qu'il n'a pas désignée n'est jamais effacée (elle peut être
+ * celle d'une homonyme) : la commande la nomme par son identifiant. Elle laisse une trace d'audit `PERSON_ERASED` sans
+ * nom ni adresse ; l'effacement ne touche ni le signalement ni l'homonyme d'un autre club (abus).
  *
  * Jumeaux cités : {@see PersonEraserTest} (chaque étape de l'effacement, appelé sans la commande),
  * {@see PersonErasureLeavesNoTraceTest} (le balayage de toutes les colonnes) ; ici la porte du support.
@@ -38,17 +38,17 @@ final class ErasePersonCommandTest extends KernelTestCase
 
     private EntityManagerInterface $em;
 
-    /** Désignée par son rôle de la saison PASSÉE, la personne est effacée de toutes les saisons ; l'audit ne porte que des identifiants. */
-    public function testTheSupportErasesThePersonOfACoachAndTracesIdentifiersOnly(): void
+    /** Ses deux lignes désignées, saison en cours et saison passée, sont effacées ; l'audit ne porte que des identifiants. */
+    public function testTheSupportErasesEveryDesignatedCoachLineAndTracesIdentifiersOnly(): void
     {
         $this->seedErasureDecor();
 
-        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->decor['coachPast']]);
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->erasedCoachLines()]);
 
         self::assertSame(0, $tester->getStatusCode(), 'effacée : code 0');
         $this->scopeGucToClub($this->decor['club']);
-        self::assertNull($this->em->find(Person::class, $this->decor['person']), 'sa fiche est effacée');
-        self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'son rôle de la saison en cours aussi, désigné par celui de la saison passée');
+        self::assertNull($this->em->find(Coach::class, $this->decor['coachPast']), 'sa ligne de la saison passée est effacée');
+        self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'sa ligne de la saison en cours aussi');
         $output = $tester->getDisplay();
         foreach ($this->erasedPersonNeedles() as $needle) {
             self::assertStringNotContainsString($needle, $output, 'la sortie de la commande ne cite rien de la personne');
@@ -57,42 +57,70 @@ final class ErasePersonCommandTest extends KernelTestCase
         $rows = $this->decorConnection()->fetchAllAssociative('SELECT entity_id, details FROM audit_log WHERE club_id = ? AND action = ?', [$this->decor['club'], 'person.erased']);
         self::assertCount(1, $rows, 'une trace d\'audit de l\'effacement');
         $details = json_decode((string) $rows[0]['details'], true, 512, \JSON_THROW_ON_ERROR);
-        self::assertSame($this->decor['person'], $details['personId'] ?? null, 'la trace nomme la fiche par son identifiant');
         $removed = $details['removedCoachIds'] ?? [];
         sort($removed);
         $expected = [$this->decor['coach'], $this->decor['coachPast']];
         sort($expected);
-        self::assertSame($expected, $removed, 'et les rôles retirés par leurs identifiants');
+        self::assertSame($expected, $removed, 'et les lignes retirées par leurs identifiants');
         foreach ($this->erasedPersonNeedles() as $needle) {
             self::assertStringNotContainsString($needle, json_encode($rows[0], \JSON_UNESCAPED_UNICODE) ?: '', 'la trace d\'audit ne porte ni nom, ni mail, ni téléphone, ni commentaire');
         }
     }
 
-    /** Le coach d'un autre club est « introuvable » : code 1, rien ne bouge, dans aucun des deux clubs (abus). */
+    /**
+     * Lot 6, PR 7a (A10.6) : le support ne désigne que sa ligne de la saison en cours. Elle est effacée ; sa ligne de la
+     * saison passée, du même nom mais non désignée, reste entière (nom, e-mail, téléphone) et la sortie la nomme par son
+     * identifiant, sans jamais citer ni son nom ni ses contacts.
+     */
+    public function testAnUndesignatedLineOfTheSameNameIsNamedByItsIdentifierAndKept(): void
+    {
+        $this->seedErasureDecor();
+
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => [$this->decor['coach']]]);
+
+        self::assertSame(0, $tester->getStatusCode(), 'la ligne désignée est effacée : code 0');
+        $output = $tester->getDisplay();
+        self::assertStringContainsString($this->decor['coachPast'], $output, 'la sortie nomme la ligne du même nom qu\'elle n\'a pas effacée');
+        foreach ($this->erasedPersonNeedles() as $needle) {
+            self::assertStringNotContainsString($needle, $output, 'par son identifiant seulement');
+        }
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'la ligne désignée est effacée');
+        $kept = $this->em->find(Coach::class, $this->decor['coachPast']);
+        self::assertInstanceOf(Coach::class, $kept, 'la ligne non désignée reste');
+        self::assertSame([self::ERASED_FIRST_NAME, $this->decor['lastName'], $this->decor['email'], $this->decor['phone']], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'avec son nom, son e-mail et son téléphone');
+    }
+
+    /**
+     * Une ligne d'un autre club, seule ou désignée avec une ligne du club, est « introuvable » : code 1, rien ne bouge,
+     * dans aucun des deux clubs (abus).
+     */
     public function testACoachOfAnotherClubIsNotFoundAndNothingMoves(): void
     {
         $this->seedErasureDecor();
 
-        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->decor['homonymCoach']]);
+        foreach (['seule' => [$this->decor['homonymCoach']], 'avec une ligne du club' => [$this->decor['coach'], $this->decor['homonymCoach']]] as $case => $lines) {
+            $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $lines]);
 
-        self::assertSame(1, $tester->getStatusCode(), 'un coach d\'un autre club est introuvable : code 1');
-        $this->scopeGucToClub($this->decor['clubB']);
-        self::assertNotNull($this->em->find(Person::class, $this->decor['homonymPerson']), 'la fiche de l\'autre club reste');
-        self::assertNotNull($this->em->find(Coach::class, $this->decor['homonymCoach']), 'et son rôle');
-        $this->scopeGucToClub($this->decor['club']);
-        self::assertNotNull($this->em->find(Person::class, $this->decor['person']), 'la personne du club désigné n\'est pas effacée à sa place');
-        self::assertSame(0, (int) $this->decorConnection()->fetchOne('SELECT COUNT(*) FROM audit_log WHERE action = ? AND club_id IN (?, ?)', ['person.erased', $this->decor['club'], $this->decor['clubB']]), 'aucune trace d\'effacement');
+            self::assertSame(1, $tester->getStatusCode(), 'une ligne d\'un autre club est introuvable (' . $case . ') : code 1');
+            $this->scopeGucToClub($this->decor['clubB']);
+            self::assertNotNull($this->em->find(Coach::class, $this->decor['homonymCoach']), 'la ligne de l\'autre club reste (' . $case . ')');
+            $this->scopeGucToClub($this->decor['club']);
+            self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'la ligne du club désigné n\'est pas effacée (' . $case . ')');
+            self::assertSame(0, (int) $this->decorConnection()->fetchOne('SELECT COUNT(*) FROM audit_log WHERE action = ? AND club_id IN (?, ?)', ['person.erased', $this->decor['club'], $this->decor['clubB']]), 'aucune trace d\'effacement (' . $case . ')');
+            $this->em->clear();
+        }
     }
 
     public function testAnUnknownCoachIsNotFound(): void
     {
         $this->seedErasureDecor();
 
-        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => '00000000-0000-4000-8000-000000000000']);
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => [$this->decor['coach'], '00000000-0000-4000-8000-000000000000']]);
 
-        self::assertSame(1, $tester->getStatusCode(), 'un coach inconnu est introuvable : code 1');
+        self::assertSame(1, $tester->getStatusCode(), 'une ligne inconnue parmi les désignées est introuvable : code 1');
         $this->scopeGucToClub($this->decor['club']);
-        self::assertNotNull($this->em->find(Person::class, $this->decor['person']), 'rien n\'est effacé');
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'rien n\'est effacé');
     }
 
     /** Effacer la personne d'un club ne touche ni l'homonyme, ni le signalement, ni le PDF d'un autre club (abus). */
@@ -103,12 +131,12 @@ final class ErasePersonCommandTest extends KernelTestCase
         $contextBefore = $this->em->find(Feedback::class, $this->decor['feedbackB'])?->getContext();
         $this->em->clear();
 
-        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->decor['coach']]);
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->erasedCoachLines()]);
 
         self::assertSame(0, $tester->getStatusCode(), 'témoin : la personne du club A est effacée');
         $this->scopeGucToClub($this->decor['clubB']);
-        $homonym = $this->em->find(Person::class, $this->decor['homonymPerson']);
-        self::assertInstanceOf(Person::class, $homonym, 'la fiche de l\'homonyme de l\'autre club reste');
+        $homonym = $this->em->find(Coach::class, $this->decor['homonymCoach']);
+        self::assertInstanceOf(Coach::class, $homonym, 'la ligne de l\'homonyme de l\'autre club reste');
         self::assertSame([self::ERASED_FIRST_NAME, $this->decor['lastName']], [$homonym->getFirstName(), $homonym->getLastName()], 'avec son nom');
         self::assertSame($contextBefore, $this->em->find(Feedback::class, $this->decor['feedbackB'])?->getContext(), 'le signalement de l\'autre club qui la cite n\'est pas réécrit');
         self::assertFileExists($this->decor['pdfB'], 'le PDF de l\'autre club reste sur le disque');
@@ -120,14 +148,35 @@ final class ErasePersonCommandTest extends KernelTestCase
     {
         $this->seedErasureDecor();
 
-        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->decor['coach'], '--dry-run' => true]);
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->erasedCoachLines(), '--dry-run' => true]);
 
-        self::assertSame(0, $tester->getStatusCode(), 'la personne est trouvée : code 0');
+        self::assertSame(0, $tester->getStatusCode(), 'ses lignes sont trouvées : code 0');
         $this->scopeGucToClub($this->decor['club']);
-        self::assertNotNull($this->em->find(Person::class, $this->decor['person']), 'rien n\'est effacé à blanc');
-        self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'ses rôles restent');
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'rien n\'est effacé à blanc');
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coachPast']), 'ses deux lignes restent');
         self::assertFileExists($this->decor['pdfV1'], 'les PDF restent');
         self::assertSame(0, (int) $this->decorConnection()->fetchOne('SELECT COUNT(*) FROM audit_log WHERE action = ? AND club_id = ?', ['person.erased', $this->decor['club']]), 'aucune trace d\'effacement');
+    }
+
+    /**
+     * Lot 6, PR 7a (décision de l'orchestrateur) : l'essai à blanc nomme, par identifiant seulement, la ligne du même nom
+     * que le support n'a pas désignée — il voit l'homonyme AVANT d'effacer, comme l'effacement réel la nomme après.
+     */
+    public function testADryRunNamesTheUndesignatedLineOfTheSameNameByItsIdentifier(): void
+    {
+        $this->seedErasureDecor();
+
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => [$this->decor['coach']], '--dry-run' => true]);
+
+        self::assertSame(0, $tester->getStatusCode(), 'la ligne désignée est trouvée : code 0');
+        $output = $tester->getDisplay();
+        self::assertStringContainsString($this->decor['coachPast'], $output, 'l\'essai à blanc nomme la ligne du même nom non désignée');
+        foreach ($this->erasedPersonNeedles() as $needle) {
+            self::assertStringNotContainsString($needle, $output, 'par son identifiant seulement');
+        }
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'rien n\'est effacé à blanc');
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coachPast']), 'ni la ligne nommée');
     }
 
     /**
@@ -149,15 +198,15 @@ final class ErasePersonCommandTest extends KernelTestCase
             self::assertNotNull($token, 'témoin : le verrou de ' . $run . ' est pris');
 
             try {
-                $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->decor['coach']]);
+                $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->erasedCoachLines()]);
             } finally {
                 $lock->release($this->decor['club'], $token);
             }
 
             self::assertSame(1, $tester->getStatusCode(), 'un(e) ' . $run . ' en cours refuse l\'effacement : code 1');
             $this->scopeGucToClub($this->decor['club']);
-            self::assertNotNull($this->em->find(Person::class, $this->decor['person']), 'sa fiche reste (' . $run . ')');
-            self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'son rôle reste (' . $run . ')');
+            self::assertNotNull($this->em->find(Coach::class, $this->decor['coachPast']), 'sa ligne de la saison passée reste (' . $run . ')');
+            self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'sa ligne de la saison en cours reste (' . $run . ')');
             self::assertFileExists($this->decor['pdfV1'], 'les PDF restent (' . $run . ')');
             self::assertSame(0, (int) $this->decorConnection()->fetchOne('SELECT COUNT(*) FROM audit_log WHERE action = ? AND club_id = ?', ['person.erased', $this->decor['club']]), 'aucune trace d\'effacement (' . $run . ')');
             $this->em->clear();
@@ -174,7 +223,7 @@ final class ErasePersonCommandTest extends KernelTestCase
     {
         $this->seedErasureDecor();
         $this->scopeGucToClub($this->decor['club']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
         $left = [];
         foreach ([$this->decor['v1'] => ['all', 'venue-nord'], $this->decor['v0'] => ['all']] as $scheduleId => $views) {
@@ -182,7 +231,7 @@ final class ErasePersonCommandTest extends KernelTestCase
                 $left[] = $this->leftBehindRender((string) $scheduleId, $view);
             }
         }
-        self::assertSame(1, $this->runErase(['--club' => $this->decor['club'], '--coach' => $this->decor['coach']])->getStatusCode(), 'témoin : rejouée par son rôle, la commande ne la trouve plus');
+        self::assertSame(1, $this->runErase(['--club' => $this->decor['club'], '--coach' => [$this->decor['coach']]])->getStatusCode(), 'témoin : rejouée par sa ligne, la commande ne la trouve plus');
         foreach ($left as $path) {
             self::assertFileExists($path, 'témoin : le rendu est resté sur le disque');
         }

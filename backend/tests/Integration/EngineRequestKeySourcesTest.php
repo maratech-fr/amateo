@@ -8,7 +8,6 @@ use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\Person;
 use App\Entity\PlanTeam;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -133,8 +132,8 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         'teams[].forbiddenVenueIds[]' => [self::HOT, null, null, 'interdiction de gymnase du module matchs, lue en direct'],
         // Coachs : rien de froid sur la fiche, hors son identité.
         'coaches[].id' => [self::COLD, null, null, 'identité du coach'],
-        'coaches[].firstName' => [self::FREE, Person::class, 'firstName', 'un nom'],
-        'coaches[].lastName' => [self::FREE, Person::class, 'lastName', 'un nom'],
+        'coaches[].firstName' => [self::FREE, Coach::class, 'firstName', 'un nom'],
+        'coaches[].lastName' => [self::FREE, Coach::class, 'lastName', 'un nom'],
         'coaches[].isEmployee' => [self::FREE, Coach::class, 'isEmployee', 'case salarié'],
         'coaches[].isVehicled' => [self::FREE, Coach::class, 'isVehicled', 'véhiculé (décision 6)'],
         'coaches[].maxDaysOverride' => [self::FREE, Coach::class, 'maxDaysOverride', 'jours maximum (décision 6)'],

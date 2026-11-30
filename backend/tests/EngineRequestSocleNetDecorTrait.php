@@ -232,8 +232,11 @@ trait EngineRequestSocleNetDecorTrait
         /** @var array<string, array<string, string>> $pending table → [id → contenu sans identifiant ni horodatage] */
         $pending = [];
         foreach ($tables as $table) {
+            // Lot 6, PR 7a : l'identité du coach est revenue sur sa ligne ; elle reste hors de la clé de numérotation, comme
+            // l'était sa fiche, sinon les coachs de la saison suivante échangent leurs identifiants fixés.
+            $identity = 'coach' === $table ? ' - \'first_name\' - \'last_name\' - \'email\' - \'phone\' - \'gender\'' : '';
             $rows = $connection->fetchAllKeyValue(
-                \sprintf('SELECT id::text, (to_jsonb(t) - \'id\' - \'created_at\' - \'updated_at\' - \'version\')::text FROM public.%s t WHERE season_id = :s%s', $connection->quoteSingleIdentifier((string) $table), 'competition' === $table ? ' AND NOT t.default_friendly' : ''),
+                \sprintf('SELECT id::text, (to_jsonb(t) - \'id\' - \'created_at\' - \'updated_at\' - \'version\'%s)::text FROM public.%s t WHERE season_id = :s%s', $identity, $connection->quoteSingleIdentifier((string) $table), 'competition' === $table ? ' AND NOT t.default_friendly' : ''),
                 ['s' => $nextSeasonId],
             );
             if ([] !== $rows) {

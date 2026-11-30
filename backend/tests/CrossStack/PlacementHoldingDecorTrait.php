@@ -9,7 +9,6 @@ use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
-use App\Entity\Person;
 use App\Entity\Place;
 use App\Entity\Schedule;
 use App\Entity\SchedulePlan;
@@ -176,9 +175,7 @@ trait PlacementHoldingDecorTrait
         if (null !== $this->em->find(Coach::class, $coachId)) {
             return;
         }
-        $person = (new Person)->setClubId($this->club->getId())->setFirstName('Coach')->setLastName(substr($coachId, 0, 8));
-        $this->em->persist($person);
-        $coach = new Coach($person)
+        $coach = new Coach()->setFirstName('Coach')->setLastName(substr($coachId, 0, 8))
             ->setId($coachId)
             ->setClubId($this->club->getId())
             ->setSeasonId($this->season->getId())

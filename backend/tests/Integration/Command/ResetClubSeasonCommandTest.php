@@ -7,7 +7,6 @@ namespace App\Tests\Integration\Command;
 use App\Command\ResetClubSeasonCommand;
 use App\Entity\Club;
 use App\Entity\Coach;
-use App\Entity\Person;
 use App\Entity\Season;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
@@ -20,14 +19,13 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
- * La remise à zéro de support (`app:clubs:reset-season`) balaie les fiches de personne que plus aucun
- * rôle ne désigne, comme la remise à zéro de l'écran (lot conception 3, PR 2b, décision 1 A) ; la fiche
- * d'une personne qui entraîne encore dans une autre saison reste.
+ * Lot 6, PR 7a : la remise à zéro de support (`app:clubs:reset-season`) emporte les lignes de coach de la saison
+ * remise à zéro, nom, e-mail et téléphone compris ; la ligne du même coach dans une autre saison reste, avec son
+ * identité (la personne appartient à la saison ; avant, lot 3 PR 2b, le geste balayait des fiches au club).
  *
- * Jumeaux cités : `supprimer-emporte-ce-qui-en-depend.feature` (« le club n'a plus aucune fiche de
- * personne », le geste de l'écran, `ResetSeasonController`) et
- * {@see PurgeSeasonsCommandTest::testThePersonRecordOfACoachOnlyInThePurgedSeasonGoesAndASharedOneStays}
- * (la purge de rétention). Ce test garde le troisième appelant du balayage, sans autre test.
+ * Jumeaux cités : `supprimer-emporte-ce-qui-en-depend.feature` (la remise à zéro de l'écran, `ResetSeasonController`)
+ * et {@see PurgeSeasonsCommandTest::testTheCoachLinesOfThePurgedSeasonGoWithTheirIdentityAndThoseOfAKeptSeasonStay}
+ * (la purge de rétention).
  */
 #[Group('integration')]
 final class ResetClubSeasonCommandTest extends KernelTestCase
@@ -37,7 +35,7 @@ final class ResetClubSeasonCommandTest extends KernelTestCase
 
     private EntityManagerInterface $em;
 
-    public function testTheSupportResetSweepsRecordsLeftWithoutRoleAndKeepsOneStillCoaching(): void
+    public function testTheSupportResetTakesTheSeasonCoachLinesWithTheirIdentityAndKeepsThoseOfAnotherSeason(): void
     {
         $uid = uniqid('', true);
         $club = (new Club)->setName('Remise ' . $uid)->setSlug('remise-' . $uid)->setTimezone('Europe/Paris')->setLocale('fr')->setOnboardingCompleted(true);
@@ -49,24 +47,24 @@ final class ResetClubSeasonCommandTest extends KernelTestCase
         $current = $this->season($club, $year);
         $this->em->flush();
 
-        $onlyNow = $this->newCoach($club->getId(), $current->getId(), 'Seulement', 'Maintenant');
-        $before = $this->newCoach($club->getId(), $previous->getId(), 'Toujours', 'Là');
-        $roleless = (new Person)->setClubId($club->getId())->setFirstName('Sans')->setLastName('Rôle');
-        $this->em->persist($roleless);
+        $onlyNow = $this->newCoach($club->getId(), $current->getId(), 'Seulement', 'Maintenant')->setEmail('seulement.' . $uid . '@club.fr')->setPhone('0611111111');
+        $before = $this->newCoach($club->getId(), $previous->getId(), 'Toujours', 'Là')->setEmail('toujours.' . $uid . '@club.fr')->setPhone('0622222222');
+        $now = $this->newCoach($club->getId(), $current->getId(), 'Toujours', 'Là')->setEmail('toujours.' . $uid . '@club.fr')->setPhone('0622222222');
         $this->em->flush();
-        $this->em->persist(new Coach($this->personOf($before))->setClubId($club->getId())->setSeasonId($current->getId()));
-        $this->em->flush();
-        [$onlyNowPerson, $beforePerson, $rolelessId, $beforeId] = [$onlyNow->getPersonId(), $before->getPersonId(), $roleless->getId(), $before->getId()];
+        [$onlyNowId, $beforeId, $nowId] = [$onlyNow->getId(), $before->getId(), $now->getId()];
+        $this->em->clear();
 
         $tester = new CommandTester(self::getContainer()->get(ResetClubSeasonCommand::class));
         $tester->execute(['--club' => $club->getId()]);
         $tester->assertCommandIsSuccessful();
         $this->scopeGucToClub($club->getId());
 
-        self::assertNull($this->em->getRepository(Person::class)->find($onlyNowPerson), 'la fiche du coach de la seule saison remise à zéro part');
-        self::assertNull($this->em->getRepository(Person::class)->find($rolelessId), 'une fiche déjà sans rôle part');
-        self::assertNotNull($this->em->getRepository(Person::class)->find($beforePerson), 'la fiche d\'une personne qui entraîne dans une autre saison reste');
-        self::assertSame($beforePerson, $this->em->getRepository(Coach::class)->find($beforeId)?->getPersonId(), 'son rôle de l\'autre saison la pointe toujours');
+        self::assertNull($this->em->find(Coach::class, $onlyNowId), 'la ligne du coach de la seule saison remise à zéro part');
+        self::assertNull($this->em->find(Coach::class, $nowId), 'la ligne de la saison remise à zéro d\'un coach présent dans une autre saison part aussi');
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM coach WHERE club_id = ? AND email = ?', [$club->getId(), 'seulement.' . $uid . '@club.fr']), 'plus aucune ligne du club ne porte l\'e-mail du coach parti');
+        $kept = $this->em->find(Coach::class, $beforeId);
+        self::assertInstanceOf(Coach::class, $kept, 'la ligne de l\'autre saison reste');
+        self::assertSame(['Toujours', 'Là', 'toujours.' . $uid . '@club.fr', '0622222222'], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'avec son nom, son e-mail et son téléphone');
     }
 
     protected function setUp(): void

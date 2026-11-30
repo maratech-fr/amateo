@@ -15,7 +15,6 @@ use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
 use App\Enum\TeamCoachRole;
-use App\Structure\PersonDirectory;
 use App\Support\WeeklySlot;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -69,7 +68,6 @@ final class CoachDoubleBookingDetector
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
-        private readonly PersonDirectory $personDirectory,
     ) {}
 
     /**
@@ -1082,7 +1080,7 @@ final class CoachDoubleBookingDetector
 
         $coach = [];
         foreach ([] === $coachIds ? [] : $this->entityManager->getRepository(Coach::class)->findBy(['id' => $coachIds]) as $entity) {
-            $coach[$entity->getId()] = $this->personDirectory->of($entity)->fullName();
+            $coach[$entity->getId()] = $entity->identity()->fullName();
         }
         $team = [];
         foreach ([] === $teamIds ? [] : $this->entityManager->getRepository(Team::class)->findBy(['id' => $teamIds]) as $entity) {
@@ -1171,7 +1169,7 @@ final class CoachDoubleBookingDetector
         $names = [];
         $vehicled = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $coach) {
-            $names[$coach->getId()] = $this->personDirectory->of($coach)->fullName();
+            $names[$coach->getId()] = $coach->identity()->fullName();
             $vehicled[$coach->getId()] = $coach->isVehicled();
         }
 

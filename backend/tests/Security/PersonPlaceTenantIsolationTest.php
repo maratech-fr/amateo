@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
+use App\Repository\CoachRepository;
 use App\Service\TenantConnectionContext;
-use App\Structure\PersonDirectory;
-use App\Tests\Integration\Migration\PersonConversionMigrationTest;
 use App\Tests\Integration\Migration\PlaceConversionMigrationTest;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
@@ -14,23 +13,24 @@ use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 /**
- * NR d'axe *tenant isolation* (lot conception 3, PR 2b pour la personne, PR 4 pour le lieu) : la fiche
- * d'une personne et le lieu d'un gymnase appartiennent à leur club. Un autre club ne les lit pas, ne
- * les modifie pas, ne les efface pas ; un coach ne peut désigner que la fiche d'une personne de son
- * propre club, un gymnase que le lieu de son propre club ; une personne a au plus un rôle coach par
- * saison, un lieu au plus un gymnase par saison, et ni la fiche ni le lieu ne disparaissent sous la
- * ligne de saison qui les pointe. PR 5 : un temps de trajet relie deux lieux du MÊME club (deux clés composées
- * avec le club, ON DELETE CASCADE), un par couple, sous la RLS de `place_travel_time`.
+ * NR d'axe *tenant isolation*. Lot 6, PR 7a : l'identité d'un coach (nom, e-mail, téléphone) vit sur sa ligne de
+ * saison ; un autre club ne la lit pas — ni en SQL brut, ni par la porte des adresses des coachs —, ne la modifie pas,
+ * ne l'efface pas. Les cas de la fiche de personne du lot 3 (PR 2b : RLS de `person`, clé composée coach → fiche, un
+ * rôle par saison) sont partis avec la table ; les clés composées vers `coach` posées par la PR 3 du lot 6 restent
+ * gardées par `Security/StructureReferenceTenantIsolationTest` et `Integration/ForeignKeyMatchesDeclarationTest`.
+ * Lot 3, PR 4 : le lieu d'un gymnase appartient à son club — un autre club ne le lit pas, ne le modifie pas, ne
+ * l'efface pas ; un gymnase ne désigne que le lieu de son propre club ; un lieu sert au plus un gymnase par saison et
+ * ne disparaît pas sous lui. PR 5 : un temps de trajet relie deux lieux du MÊME club (deux clés composées avec le
+ * club, ON DELETE CASCADE), un par couple, sous la RLS de `place_travel_time`. (La PR 7b du lot 6 remplace ces cas
+ * par `VenueTravelTimeTenantIsolationTest`.).
  *
  * Prouvé en SQL brut sur la connexion de l'application (`amateo_app`, sous RLS, aucune couche
- * applicative) : la RLS de `person` et de `place`, les clés étrangères COMPOSÉES `(person_id, club_id)`
- * et `(place_id, club_id)`. Une clé simple `person_id → person(id)` laisserait passer un coach du
- * club A pointant la fiche du club B : une vérification de clé étrangère ne voit pas la RLS. dama
- * annule chaque test (lignes et GUC).
+ * applicative) : la RLS de `coach` et de `place`, la clé étrangère COMPOSÉE `(place_id, club_id)`. Une clé simple
+ * laisserait passer un gymnase du club A pointant le lieu du club B : une vérification de clé étrangère ne voit pas
+ * la RLS. dama annule chaque test (lignes et GUC).
  *
  * Jumeaux cités : {@see RlsIsolationTest::testEveryClubIdTableIsUnderForcedRls} (RLS forcée sur toute
- * table à `club_id`, `person` et `place` comprises), {@see PersonConversionMigrationTest} et
- * {@see PlaceConversionMigrationTest} (les runs qui créent les fiches et les lieux).
+ * table à `club_id`, `coach` et `place` comprises), {@see PlaceConversionMigrationTest} (le run qui crée les lieux).
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -44,62 +44,34 @@ final class PersonPlaceTenantIsolationTest extends KernelTestCase
 
     private string $clubB;
 
-    private string $personA;
-
-    private string $personB;
-
-    public function testAClubNeverReadsThePersonRecordOfAnotherClub(): void
+    /**
+     * Lot 6, PR 7a : le nom, l'e-mail et le téléphone d'un coach vivent sur sa ligne de saison. Un autre club ne la lit
+     * pas, ni en SQL brut sous RLS, ni par la porte des adresses des coachs (`CoachRepository::emailsOfClub`, lue par
+     * l'intercepteur des mails d'un club de démonstration), même appelée avec l'identifiant de l'autre club.
+     */
+    public function testAClubNeverReadsTheIdentityOfACoachOfAnotherClub(): void
     {
+        [$coachA, $coachB] = $this->coachesOfBothClubs();
         $this->guc->setClubId($this->clubA);
 
-        self::assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM person WHERE id = ?', [$this->personB]), 'la fiche du club B est invisible au club A');
-        self::assertSame([$this->clubA], $this->connection->fetchFirstColumn('SELECT DISTINCT club_id FROM person WHERE id IN (?, ?)', [$this->personA, $this->personB]), 'témoin : le club A voit sa propre fiche');
-        self::assertSame([], self::getContainer()->get(PersonDirectory::class)->emailsOfClub($this->clubB), 'la porte de lecture de l\'identité ne rend aucune adresse d\'un autre club');
+        self::assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM coach WHERE id = ?', [$coachB]), 'la ligne du coach du club B est invisible au club A');
+        self::assertSame(['paul@club-a.fr'], $this->connection->fetchFirstColumn('SELECT email FROM coach WHERE id IN (?, ?)', [$coachA, $coachB]), 'témoin : le club A lit l\'e-mail de son propre coach');
+        $repository = self::getContainer()->get(CoachRepository::class);
+        self::assertSame([], $repository->emailsOfClub($this->clubB), 'la porte des adresses ne rend aucune adresse d\'un autre club');
+        self::assertSame(['paul@club-a.fr'], $repository->emailsOfClub($this->clubA), 'témoin : elle rend celles du club du contexte');
     }
 
-    public function testAClubNeverModifiesOrErasesThePersonRecordOfAnotherClub(): void
+    /** Lot 6, PR 7a : un autre club ne corrige ni n'efface jamais la ligne d'un coach, identité comprise. */
+    public function testAClubNeverModifiesOrErasesTheCoachOfAnotherClub(): void
     {
+        [, $coachB] = $this->coachesOfBothClubs();
         $this->guc->setClubId($this->clubA);
 
-        self::assertSame(0, $this->connection->executeStatement('UPDATE person SET phone = ? WHERE id = ?', ['0000000000', $this->personB]), 'UPDATE d\'une fiche d\'un autre club : zéro ligne');
-        self::assertSame(0, $this->connection->executeStatement('DELETE FROM person WHERE id = ?', [$this->personB]), 'DELETE d\'une fiche d\'un autre club : zéro ligne');
+        self::assertSame(0, $this->connection->executeStatement('UPDATE coach SET phone = ?, email = ? WHERE id = ?', ['0000000000', 'pirate@club-a.fr', $coachB]), 'UPDATE du coach d\'un autre club : zéro ligne');
+        self::assertSame(0, $this->connection->executeStatement('DELETE FROM coach WHERE id = ?', [$coachB]), 'DELETE du coach d\'un autre club : zéro ligne');
 
         $this->guc->setClubId($this->clubB);
-        self::assertSame('0611111111', $this->connection->fetchOne('SELECT phone FROM person WHERE id = ?', [$this->personB]), 'la fiche du club B est intacte');
-    }
-
-    public function testACoachCannotDesignateThePersonRecordOfAnotherClub(): void
-    {
-        $this->guc->setClubId($this->clubA);
-
-        self::assertSame('23503', $this->sqlStateOf(fn (): int => $this->insertCoach($this->clubA, $this->personB)), 'un coach du club A ne pointe jamais la fiche du club B (clé composée avec le club)');
-        self::assertNull($this->sqlStateOf(fn (): int => $this->insertCoach($this->clubA, $this->personA)), 'témoin : un coach du club A pointe une fiche du club A');
-    }
-
-    public function testAPersonHasOneCoachRolePerSeasonAndItsRecordCannotVanishUnderIt(): void
-    {
-        $this->guc->setClubId($this->clubA);
-        $season = $this->uuid();
-        $this->insertCoach($this->clubA, $this->personA, $season);
-
-        self::assertSame('23505', $this->sqlStateOf(fn (): int => $this->insertCoach($this->clubA, $this->personA, $season)), 'au plus un rôle coach par personne et par saison');
-        self::assertNull($this->sqlStateOf(fn (): int => $this->insertCoach($this->clubA, $this->personA)), 'témoin : la même personne coache une autre saison');
-        self::assertSame('23503', $this->sqlStateOf(fn (): int => $this->connection->executeStatement('DELETE FROM person WHERE id = ?', [$this->personA])), 'une fiche pointée par un rôle ne s\'efface pas (ON DELETE RESTRICT)');
-    }
-
-    /** La forme exacte de la clé : un autre club n'y entre que si la colonne du club fait partie de la référence. */
-    public function testTheCoachToPersonKeyIsCompositeWithTheClub(): void
-    {
-        $keys = $this->connection->fetchAllAssociative(<<<'SQL'
-            SELECT
-              (SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS local_columns,
-              (SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM unnest(c.confkey) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS referenced_columns,
-              c.confdeltype AS on_delete
-            FROM pg_constraint c
-            WHERE c.contype = 'f' AND c.conrelid = 'public.coach'::regclass AND c.confrelid = 'public.person'::regclass
-            SQL);
-
-        self::assertSame([['local_columns' => 'person_id,club_id', 'referenced_columns' => 'id,club_id', 'on_delete' => 'r']], $keys, 'une seule clé coach → person : (person_id, club_id) → (id, club_id), ON DELETE RESTRICT');
+        self::assertSame(['Inès', 'ines@club-b.fr', '0611111111'], array_values($this->connection->fetchAssociative('SELECT first_name, email, phone FROM coach WHERE id = ?', [$coachB]) ?: []), 'le coach du club B est intact');
     }
 
     /** Lot 3, PR 4 : le lieu d'un gymnase (adresse, position) appartient à son club, comme la fiche d'une personne. */
@@ -138,7 +110,7 @@ final class PersonPlaceTenantIsolationTest extends KernelTestCase
         self::assertSame('23503', $this->sqlStateOf(fn (): int => $this->connection->executeStatement('DELETE FROM place WHERE id = ?', [$placeA])), 'un lieu pointé par un gymnase ne s\'efface pas (ON DELETE RESTRICT)');
     }
 
-    /** La forme exacte de la clé gymnase → lieu, patron de {@see testTheCoachToPersonKeyIsCompositeWithTheClub}. */
+    /** La forme exacte de la clé gymnase → lieu : un autre club n'y entre que si la colonne du club fait partie de la référence. */
     public function testTheVenueToPlaceKeyIsCompositeWithTheClub(): void
     {
         $keys = $this->connection->fetchAllAssociative(<<<'SQL'
@@ -221,11 +193,6 @@ final class PersonPlaceTenantIsolationTest extends KernelTestCase
 
         $this->clubA = $this->insertClub('A');
         $this->clubB = $this->insertClub('B');
-        $this->guc->setClubId($this->clubA);
-        $this->personA = $this->insertPerson($this->clubA, 'Paul', 'paul@club-a.fr', '0600000000');
-        $this->guc->setClubId($this->clubB);
-        $this->personB = $this->insertPerson($this->clubB, 'Inès', 'ines@club-b.fr', '0611111111');
-        $this->guc->clear();
     }
 
     private function insertClub(string $tag): string
@@ -240,23 +207,27 @@ final class PersonPlaceTenantIsolationTest extends KernelTestCase
         return $id;
     }
 
-    private function insertPerson(string $clubId, string $firstName, string $email, string $phone): string
+    /**
+     * Un coach dans chaque club, son identité sur sa ligne (lot 6, PR 7a), posé sous le contexte de son club. Hors de
+     * `setUp` : les cas du lieu ne dépendent pas de la table `coach`.
+     *
+     * @return array{0: string, 1: string} [coach du club A, coach du club B]
+     */
+    private function coachesOfBothClubs(): array
     {
-        $id = $this->uuid();
-        $this->connection->executeStatement(
-            'INSERT INTO person (id, version, created_at, updated_at, club_id, first_name, last_name, email, phone, gender) VALUES (?, 1, now(), now(), ?, ?, \'Test\', ?, ?, \'UNSPECIFIED\')',
-            [$id, $clubId, $firstName, $email, $phone],
-        );
+        $coaches = [];
+        foreach ([[$this->clubA, 'Paul', 'paul@club-a.fr', '0600000000'], [$this->clubB, 'Inès', 'ines@club-b.fr', '0611111111']] as [$clubId, $firstName, $email, $phone]) {
+            $this->guc->setClubId($clubId);
+            $id = $this->uuid();
+            $this->connection->executeStatement(
+                'INSERT INTO coach (id, version, created_at, updated_at, club_id, season_id, first_name, last_name, email, phone, gender, is_active, is_employee, is_vehicled) VALUES (?, 1, now(), now(), ?, ?, ?, \'Test\', ?, ?, \'UNSPECIFIED\', true, false, false)',
+                [$id, $clubId, $this->uuid(), $firstName, $email, $phone],
+            );
+            $coaches[] = $id;
+        }
+        $this->guc->clear();
 
-        return $id;
-    }
-
-    private function insertCoach(string $clubId, string $personId, ?string $seasonId = null): int
-    {
-        return $this->connection->executeStatement(
-            'INSERT INTO coach (id, version, created_at, updated_at, club_id, season_id, person_id, is_active, is_employee, is_vehicled) VALUES (?, 1, now(), now(), ?, ?, ?, true, false, false)',
-            [$this->uuid(), $clubId, $seasonId ?? $this->uuid(), $personId],
-        );
+        return [$coaches[0], $coaches[1]];
     }
 
     /**

@@ -14,9 +14,11 @@ use RuntimeException;
 /**
  * Promesse : préparer la saison suivante reprend la structure du club (équipes, coachs et
  * affectations, gymnases et créneaux, règles), une règle qui nomme un gymnase nomme celui de la
- * nouvelle saison, le geste ne se rejoue pas, et la saison en cours reste intacte. Les coachs des deux
- * saisons sont les mêmes personnes (lot 3, PR 2b) : une correction d'identité vaut pour les deux, un
- * retrait de la saison suivante ne touche pas la saison en cours. Les gymnases des deux saisons sont
+ * nouvelle saison, le geste ne se rejoue pas, et la saison en cours reste intacte. Lot 6, PR 7a : le coach de
+ * chaque saison est sa propre ligne, qui porte nom, e-mail et téléphone ; la saison suivante les recopie, puis une
+ * correction (prénom, e-mail) ne vaut que dans la saison où on la fait, dans les deux sens, et un retrait de la
+ * saison suivante ne touche pas la saison en cours. Le genre, que l'API ne sert pas, est prouvé recopié par
+ * `Integration/Service/SeasonTransitionServiceTest`. Les gymnases des deux saisons sont
  * aux mêmes lieux (PR 4) : une adresse corrigée vaut pour les deux ; dissocier un gymnase de sa salle
  * fédérale dans la saison suivante le passe sur un lieu neuf et laisse la saison en cours intacte
  * (décision 2, A). Le temps de trajet entre deux gymnases est celui de leurs lieux (PR 5) : une seule valeur, servie
@@ -55,11 +57,12 @@ final class SeasonTransitionContext extends BaseContext
 
     private const array DAYS = ['lundi' => 1, 'mardi' => 2, 'mercredi' => 3, 'jeudi' => 4];
 
-    private const string CORRECTED_PHONE = '0612345678';
-
     private const string LINKED_ADDRESS = '12 rue du Nord, 69100 Villeurbanne';
 
     private const string CORRECTED_ADDRESS = '14 rue du Nord, 69100 Villeurbanne';
+
+    /** @var array<string, array{email: string, phone: string}> prénom de coach → contacts saisis dans la saison en cours, au décor */
+    private array $contacts = [];
 
     /** L'équipe mise en entente au décor. */
     private string $ctcTeam = '';
@@ -471,46 +474,107 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Pointage : chaque coach de la saison suivante pointe la fiche d'un coach de la saison en cours, et le club n'a pas de fiche en plus. */
-    #[Then('/^les (?P<count>\d+) coachs de la saison suivante sont les mêmes personnes que ceux de la saison en cours$/u')]
-    public function lesCoachsSontLesMemesPersonnes(string $count): void
+    /** Une coach sans équipe, saisie à l'étape Coachs : `POST /api/coaches`. */
+    #[Given('/^la coach « (?P<coach>[^»]+) », sans équipe$/u')]
+    public function laCoachSansEquipe(string $coach): void
     {
-        $shared = $this->dbalScalar(\sprintf(
-            'SELECT COUNT(*) AS behatval FROM coach n JOIN coach c ON c.person_id = n.person_id AND c.season_id=\'%s\' WHERE n.season_id=\'%s\'',
-            $this->currentSeasonId,
-            $this->nextSeasonId,
-        ), admin: true);
-        if ($count !== $shared) {
-            throw new RuntimeException(\sprintf('%s coachs de la saison suivante sont des personnes de la saison en cours (attendu %s)', $shared, $count));
+        $created = $this->apiPost('coaches', ['firstName' => $coach], $this->smallClubToken);
+        $id = $created['json']['id'] ?? null;
+        if (!\in_array($created['status'], [200, 201], true) || !\is_string($id)) {
+            throw new RuntimeException(\sprintf('créer la coach %s a répondu %d (201 attendu) : %s', $coach, $created['status'], json_encode($created['json'], \JSON_UNESCAPED_UNICODE)));
         }
-        $people = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM person WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
-        if ($count !== $people) {
-            throw new RuntimeException(\sprintf('le club porte %s fiches de personne pour %s coachs (une fiche par personne attendue)', $people, $count));
+        $this->smallClubCoachIds[$coach] = $id;
+    }
+
+    /** Le geste de l'étape Coachs, pour chaque coach de la saison en cours : un e-mail et un téléphone propres au scénario. */
+    #[Given('chaque coach du club joignable par mail et par téléphone')]
+    public function chaqueCoachJoignable(): void
+    {
+        foreach ($this->coachesOfSeason($this->currentSeasonId) as $index => $coach) {
+            $firstName = (string) $coach['firstName'];
+            $this->contacts[$firstName] = [
+                'email' => strtolower($firstName . '.' . $this->smallClubAra) . '@smoke.fr',
+                'phone' => '06' . str_pad((string) ((crc32($this->smallClubAra) + $index) % 100000000), 8, '0', \STR_PAD_LEFT),
+            ];
+            $this->putCoach($coach, $this->currentSeasonId, $this->contacts[$firstName]);
+        }
+        if (\count($this->contacts) < 2) {
+            throw new RuntimeException('décor : le petit club devrait porter plusieurs coachs');
         }
     }
 
-    /** Le geste de l'étape Coachs du wizard, dans la saison suivante : `PUT /api/coaches/{id}`. */
-    #[When('/^je corrige le téléphone de « (?P<coach>[^»]+) » dans la saison suivante$/u')]
-    public function jeCorrigeLeTelephone(string $coach): void
+    /**
+     * Lot 6, PR 7a : chaque coach de la saison suivante est une ligne neuve qui porte le nom, l'e-mail et le
+     * téléphone du coach de la saison en cours, lus comme l'écran les lit (`GET /api/coaches` dans chaque saison).
+     */
+    #[Then('/^les (?P<count>\d+) coachs de la saison suivante portent le nom, l\'e-mail et le téléphone de ceux de la saison en cours$/u')]
+    public function lesCoachsPortentLeurIdentite(string $count): void
     {
-        $nextCoach = $this->coachOfSeason($coach, $this->nextSeasonId);
-        // L'écran renvoie la fiche telle qu'il l'a lue, téléphone corrigé.
-        $updated = $this->apiPut(\sprintf('coaches/%s', $nextCoach['id']), [
-            'firstName' => $nextCoach['firstName'],
-            'lastName' => $nextCoach['lastName'] ?? '',
-            'phone' => self::CORRECTED_PHONE,
-        ], $this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId]);
-        if (200 !== $updated['status']) {
-            throw new RuntimeException(\sprintf('corriger le téléphone de %s a répondu %d (200 attendu) : %s', $coach, $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
+        $identities = function (string $seasonId): array {
+            $rows = [];
+            foreach ($this->coachesOfSeason($seasonId) as $coach) {
+                $rows[(string) $coach['id']] = [$coach['firstName'] ?? null, $coach['lastName'] ?? null, $coach['email'] ?? null, $coach['phone'] ?? null];
+            }
+
+            return $rows;
+        };
+        $current = $identities($this->currentSeasonId);
+        $next = $identities($this->nextSeasonId);
+        foreach ($current as $row) {
+            if (null === $row[2] || null === $row[3]) {
+                throw new RuntimeException(\sprintf('témoin : dans la saison en cours, %s n\'a pas d\'e-mail ou de téléphone', json_encode($row, \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+        if ((int) $count !== \count($next) || [] !== array_intersect_key($current, $next)) {
+            throw new RuntimeException(\sprintf('la saison suivante porte %d coachs (attendu %s), lignes partagées avec la saison en cours : %s', \count($next), $count, json_encode(array_keys(array_intersect_key($current, $next)))));
+        }
+        $sorted = static function (array $rows): array {
+            $rows = array_values($rows);
+            sort($rows);
+
+            return $rows;
+        };
+        if ($sorted($current) !== $sorted($next)) {
+            throw new RuntimeException(\sprintf('les coachs de la saison suivante ne portent pas l\'identité de ceux de la saison en cours : %s / %s', json_encode($sorted($current), \JSON_UNESCAPED_UNICODE), json_encode($sorted($next), \JSON_UNESCAPED_UNICODE)));
         }
     }
 
-    #[Then('/^« (?P<coach>[^»]+) » a ce téléphone dans la saison en cours$/u')]
-    public function aCeTelephoneDansLaSaisonEnCours(string $coach): void
+    /** Le geste de l'étape Coachs, dans la saison nommée : `PUT /api/coaches/{id}`, la fiche renvoyée telle que l'écran l'a lue, e-mail corrigé. */
+    #[When('/^je corrige l\'e-mail de « (?P<coach>[^»]+) » dans la (?P<season>saison suivante|saison en cours)$/u')]
+    public function jeCorrigeLEmail(string $coach, string $season): void
     {
-        $phone = $this->coachOfSeason($coach, $this->currentSeasonId)['phone'] ?? null;
-        if (self::CORRECTED_PHONE !== $phone) {
-            throw new RuntimeException(\sprintf('dans la saison en cours, %s a le téléphone « %s » (attendu « %s », corrigé dans la saison suivante)', $coach, \is_string($phone) ? $phone : '', self::CORRECTED_PHONE));
+        $seasonId = $this->seasonNamed($season);
+        $row = $this->coachOfSeason($coach, $seasonId);
+        $this->putCoach($row, $seasonId, ['email' => 'corrige.' . strtolower($coach . '.' . $this->smallClubAra) . '@smoke.fr']);
+    }
+
+    #[Then('/^« (?P<coach>[^»]+) » garde son ancien e-mail dans la (?P<season>saison suivante|saison en cours)$/u')]
+    public function gardeSonAncienEmail(string $coach, string $season): void
+    {
+        $other = 'saison suivante' === $season ? 'saison en cours' : 'saison suivante';
+        $corrected = $this->coachOfSeason($coach, $this->seasonNamed($other))['email'] ?? null;
+        if ($corrected === $this->contacts[$coach]['email']) {
+            throw new RuntimeException(\sprintf('témoin : dans la %s, l\'e-mail de %s n\'a pas été corrigé', $other, $coach));
+        }
+        $email = $this->coachOfSeason($coach, $this->seasonNamed($season))['email'] ?? null;
+        if ($this->contacts[$coach]['email'] !== $email) {
+            throw new RuntimeException(\sprintf('dans la %s, %s a l\'e-mail « %s » (attendu son ancien e-mail « %s » : la correction faite dans la %s ne la touche pas)', $season, $coach, \is_string($email) ? $email : '', $this->contacts[$coach]['email'], $other));
+        }
+    }
+
+    #[When('/^je corrige le prénom de « (?P<coach>[^»]+) » en « (?P<corrected>[^»]+) » dans la saison suivante$/u')]
+    public function jeCorrigeLePrenom(string $coach, string $corrected): void
+    {
+        $this->putCoach($this->coachOfSeason($coach, $this->nextSeasonId), $this->nextSeasonId, ['firstName' => $corrected]);
+        $this->coachOfSeason($corrected, $this->nextSeasonId);
+    }
+
+    #[Then('/^« (?P<coach>[^»]+) » garde son prénom dans la saison en cours$/u')]
+    public function gardeSonPrenom(string $coach): void
+    {
+        $names = array_map(static fn (array $row): mixed => $row['firstName'] ?? null, $this->coachesOfSeason($this->currentSeasonId));
+        if (!\in_array($coach, $names, true)) {
+            throw new RuntimeException(\sprintf('dans la saison en cours, plus aucun coach ne s\'appelle « %s » : le prénom corrigé dans la saison suivante l\'a touchée (prénoms lus : %s)', $coach, json_encode($names, \JSON_UNESCAPED_UNICODE)));
         }
     }
 
@@ -525,7 +589,7 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    #[Then('/^« (?P<coach>[^»]+) » entraîne toujours ses équipes dans la saison en cours$/u')]
+    #[Then('/^« (?P<coach>[^»]+) » entraîne toujours ses équipes dans la saison en cours, avec son nom et son e-mail$/u')]
     public function entraineToujoursSesEquipes(string $coach): void
     {
         $current = $this->coachOfSeason($coach, $this->currentSeasonId);
@@ -533,8 +597,8 @@ final class SeasonTransitionContext extends BaseContext
         if ('2' !== $teams) {
             throw new RuntimeException(\sprintf('dans la saison en cours, %s entraîne %s équipes (attendu 2, SM1 et U13M1)', $coach, $teams));
         }
-        if (self::CORRECTED_PHONE !== ($current['phone'] ?? null)) {
-            throw new RuntimeException(\sprintf('dans la saison en cours, %s a perdu son téléphone avec son retrait de la saison suivante', $coach));
+        if ($this->contacts[$coach]['email'] !== ($current['email'] ?? null)) {
+            throw new RuntimeException(\sprintf('dans la saison en cours, %s a perdu son e-mail avec son retrait de la saison suivante (lu : %s)', $coach, json_encode($current['email'] ?? null)));
         }
     }
 
@@ -678,6 +742,46 @@ final class SeasonTransitionContext extends BaseContext
     {
         $this->releaseDevClock($this->smallClubToken);
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Les coachs d'une saison, lus comme l'écran les lit : `GET /api/coaches` dans cette saison (`X-Season-Id`).
+     *
+     * @return list<array<mixed>>
+     */
+    private function coachesOfSeason(string $seasonId): array
+    {
+        $listed = $this->apiGet('coaches', $this->smallClubToken, ['X-Season-Id' => $seasonId]);
+        if (200 !== $listed['status']) {
+            throw new RuntimeException(\sprintf('lire les coachs de la saison %s a répondu %d', $seasonId, $listed['status']));
+        }
+
+        return array_values(array_filter(\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [], 'is_array'));
+    }
+
+    /**
+     * `PUT /api/coaches/{id}` dans la saison nommée : la fiche renvoyée telle que l'écran l'a lue, champs donnés remplacés.
+     *
+     * @param array<mixed>          $coach
+     * @param array<string, string> $changes
+     */
+    private function putCoach(array $coach, string $seasonId, array $changes): void
+    {
+        $body = array_merge([
+            'firstName' => $coach['firstName'] ?? '',
+            'lastName' => $coach['lastName'] ?? '',
+            'email' => $coach['email'] ?? null,
+            'phone' => $coach['phone'] ?? null,
+        ], $changes);
+        $updated = $this->apiPut(\sprintf('coaches/%s', (string) $coach['id']), $body, $this->smallClubToken, ['X-Season-Id' => $seasonId]);
+        if (200 !== $updated['status']) {
+            throw new RuntimeException(\sprintf('corriger le coach %s a répondu %d (200 attendu) : %s', (string) ($coach['firstName'] ?? ''), $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    private function seasonNamed(string $season): string
+    {
+        return 'saison suivante' === $season ? $this->nextSeasonId : $this->currentSeasonId;
     }
 
     /**

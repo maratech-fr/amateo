@@ -9,7 +9,6 @@ use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishToken;
-use App\Structure\PersonDirectory;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -26,7 +25,6 @@ final class CoachWishCampaignPresenter
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly CoachWishPerimeter $perimeter,
-        private readonly PersonDirectory $personDirectory,
     ) {}
 
     /**
@@ -78,7 +76,7 @@ final class CoachWishCampaignPresenter
             if (null !== $respondedAt) {
                 ++$responded;
             }
-            $person = $this->personDirectory->of($coach);
+            $person = $coach->identity();
             $row = [
                 'coachId' => $coachId,
                 'firstName' => $person->firstName,
@@ -127,7 +125,7 @@ final class CoachWishCampaignPresenter
             foreach ($entry['candidateCoachIds'] as $coachId) {
                 $coach = $coachById[$coachId] ?? null;
                 if ($coach instanceof Coach) {
-                    $person = $this->personDirectory->of($coach);
+                    $person = $coach->identity();
                     $candidates[] = ['coachId' => $coachId, 'firstName' => $person->firstName, 'lastName' => $person->lastName];
                 }
             }
