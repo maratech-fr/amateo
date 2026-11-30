@@ -1123,6 +1123,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertCount(4, $up['unique'], 'témoin : quatre unicités (id, club_id) après l\'aller');
         self::assertSame([], $up['simple'], 'témoin : plus aucune clé simple vers un coach après l\'aller');
 
+        // Une migration jouée est figée dans son noyau : chaque sens se joue dans un noyau neuf, sur la même base.
+        self::ensureKernelShutdown();
+        self::bootKernel();
         [$code, $output] = $this->runMigrationsUpTo(self::TEAM_FIELDS_MIGRATION);
         self::assertSame(0, $code, 'le retour se joue : ' . $output);
         self::assertNotContains(self::FOREIGN_KEYS_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'le retour désenregistre la migration');
@@ -1131,6 +1134,8 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame([], $down['unique'], 'et les quatre unicités');
         self::assertSame(['fk_coach_wish_token_coach' => 'c', 'fk_conflict_mail_receipt_coach' => 'c'], $down['simple'], 'et rend les deux anciennes cascades simples vers un coach');
 
+        self::ensureKernelShutdown();
+        self::bootKernel();
         [$code, $output] = $this->runMigrations();
         self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
         self::assertSame($up, $this->foreignKeysShape($admin), 'l\'aller remet les clés et les unicités à l\'identique');
