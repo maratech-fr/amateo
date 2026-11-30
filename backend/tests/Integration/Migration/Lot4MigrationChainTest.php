@@ -1344,6 +1344,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame($before, $this->identityOfEachCoach($admin, 'person'), 'le retour rend à chaque coach une fiche à son identité');
         self::assertSame(\count($before), (int) $admin->fetchOne('SELECT COUNT(DISTINCT person_id) FROM coach'), 'une fiche par coach, sans fusion : la fiche partagée devient deux');
         self::assertSame(\count($before), (int) $admin->fetchOne('SELECT COUNT(*) FROM person'), 'et aucune fiche sans coach');
+        // Axe *tenant isolation* : la table rendue retrouve la sécurité par club du lot 3 (Version20261122140000).
+        self::assertTrue((bool) $admin->fetchOne('SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = \'public.person\'::regclass'), 'le retour remet la RLS forcée sur les fiches');
+        self::assertSame(['admin_all', 'readonly_tenant', 'tenant_isolation'], array_map(strval(...), $admin->fetchFirstColumn('SELECT policyname FROM pg_policies WHERE schemaname = \'public\' AND tablename = \'person\' ORDER BY policyname')), 'et ses trois règles d\'accès par club');
         self::assertFalse($this->columnExists($admin, 'coach', 'first_name'), 'l\'identité quitte de nouveau la ligne du coach');
         self::assertSame($keysBefore, $this->foreignKeysShape($admin), 'les clés de la PR 3 restent au retour');
 
@@ -1374,6 +1377,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
         [$code, $output] = $this->runMigrations();
 
         self::assertNotSame(0, $code, 'la conversion refuse un coach sans sa fiche : ' . $output);
+        // C'est la garde de la migration qui arrête (RAISE EXCEPTION, P0001), avant toute écriture : sans elle, le
+        // `SET NOT NULL` du prénom arrêterait aussi (23502), et ce test resterait vert la garde retirée.
+        self::assertStringContainsString('SQLSTATE[P0001]', $output, 'la garde de la migration nomme le refus');
         self::assertNotContains(self::COACH_IDENTITY_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
         self::assertTrue($this->tableExists($admin, 'person'), 'la table des fiches reste');
         self::assertTrue($this->columnExists($admin, 'coach', 'person_id'), 'la colonne qui désigne la fiche reste');
