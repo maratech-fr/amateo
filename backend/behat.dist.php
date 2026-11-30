@@ -38,6 +38,7 @@ use App\Tests\Behat\PeriodOverlayContext;
 use App\Tests\Behat\PersonErasureContext;
 use App\Tests\Behat\PlacedPersonConflictContext;
 use App\Tests\Behat\PlanTeamsSmallClubContext;
+use App\Tests\Behat\QuittedSeasonContext;
 use App\Tests\Behat\SeasonGenerationContext;
 use App\Tests\Behat\SeasonPreparationDateContext;
 use App\Tests\Behat\SeasonTransitionContext;
@@ -267,6 +268,11 @@ return (new Config)
                 new Suite('saison-suivante')
                     ->withPaths('%paths.base%/features/preparer-la-saison-suivante-reprend-la-structure.feature')
                     ->withContexts(SeasonTransitionContext::class),
+            )
+            ->withSuite(
+                new Suite('saison-quittee')
+                    ->withPaths('%paths.base%/features/une-saison-quittee-ne-garde-que-les-noms.feature')
+                    ->withContexts(QuittedSeasonContext::class),
             )
             ->withSuite(
                 new Suite('premier-mai')

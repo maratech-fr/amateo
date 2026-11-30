@@ -26,6 +26,16 @@ vi.mock("./PeopleEditor", () => ({ PeopleEditor: () => <p>ÉDITEUR PERSONNES</p>
 vi.mock("@/shared/components/ui/page-header", () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
 vi.mock("@/shared/session/ReadOnlyNotice", () => ({ ReadOnlyNotice: () => null }));
 
+/** La saison de travail lue par l'écran (`/api/me`, `seasons[]`) ; par défaut la saison en cours. */
+type WorkingSeason = { id: string; name: string; startDate: string; endDate: string; isCurrent: boolean; isReadonly: boolean; contactsCleared: boolean };
+const CURRENT: WorkingSeason = { id: "s-2027", name: "2027-2028", startDate: "2027-07-15", endDate: "2028-07-14", isCurrent: true, isReadonly: false, contactsCleared: false };
+let workingSeason: WorkingSeason = CURRENT;
+vi.mock("@/shared/session/queries", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useWorkingSeason: () => workingSeason,
+  useCanManage: () => true,
+}));
+
 const TABS = [
   { onglet: "equipes", error: STRUCTURE_TEXTS.teamsLoadError, editor: "ÉDITEUR ÉQUIPES" },
   { onglet: "gymnases", error: STRUCTURE_TEXTS.venuesLoadError, editor: "ÉDITEUR GYMNASES" },
@@ -43,6 +53,7 @@ function renderAt(onglet: string) {
 describe("StructurePage — un échec de lecture n'est jamais une liste vide", () => {
   beforeEach(() => {
     failing = false;
+    workingSeason = CURRENT;
   });
 
   it.each(TABS)("onglet $onglet : la lecture échoue → l'échec se dit, l'éditeur n'est pas monté", ({ onglet, error, editor }) => {
@@ -56,5 +67,39 @@ describe("StructurePage — un échec de lecture n'est jamais une liste vide", (
     renderAt(onglet);
     expect(screen.getByText(editor)).toBeInTheDocument();
     expect(screen.queryByText(error)).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Promesse (lot 6, PR 7c, annexe 2 C7) : sur « Structure du club » d'une saison quittée, le bandeau dit que les
+ * téléphones, les e-mails et les adresses ne sont plus conservés — une fois l'effacement FAIT seulement (`/api/me`,
+ * `seasons[].contactsCleared`), jamais avant (jour 10), jamais dans la saison en cours. Le serveur qui pose le drapeau :
+ * `features/une-saison-quittee-ne-garde-que-les-noms.feature` (dernière étape).
+ */
+describe("StructurePage — la saison quittée se dit vidée une fois l'effacement fait", () => {
+  const QUITTED: WorkingSeason = { id: "s-2026", name: "2026-2027", startDate: "2026-07-15", endDate: "2027-07-14", isCurrent: false, isReadonly: true, contactsCleared: true };
+
+  beforeEach(() => {
+    failing = false;
+    workingSeason = CURRENT;
+  });
+
+  it.each(TABS)("onglet $onglet : saison quittée et vidée → le bandeau le dit", ({ onglet }) => {
+    workingSeason = QUITTED;
+    renderAt(onglet);
+    expect(STRUCTURE_TEXTS.quittedSeasonNotice).toEqual(expect.any(String));
+    expect(screen.getByRole("status")).toHaveTextContent(STRUCTURE_TEXTS.quittedSeasonNotice);
+  });
+
+  it("saison quittée pas encore vidée (jour 10) → aucun bandeau", () => {
+    workingSeason = { ...QUITTED, contactsCleared: false };
+    renderAt("personnes");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByText("ÉDITEUR PERSONNES")).toBeInTheDocument();
+  });
+
+  it("saison en cours → aucun bandeau", () => {
+    renderAt("personnes");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 });
