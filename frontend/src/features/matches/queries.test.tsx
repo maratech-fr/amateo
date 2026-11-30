@@ -56,7 +56,7 @@ import { useVenues } from "@/shared/structure/venues";
 // pas — il prouve l'appel, pas l'EFFET. Donc ici la majorité des cas montent le lecteur (la
 // query) ET la mutation sur le MÊME client, déclenchent la mutation, et assertent que le
 // lecteur REFETCHE (sa fn `./api` est rappelée une 2ᵉ fois). L'espion ne sert qu'aux clés
-// secondaires (p. ex. `['wizard','teams']`, dont aucun lecteur ne vit dans ce module).
+// secondaires (p. ex. `teamsKey`, dont aucun lecteur ne vit dans ce module).
 vi.mock("./api", () => ({
   getFixtures: vi.fn().mockResolvedValue([]),
   getConflicts: vi.fn().mockResolvedValue({ clubId: "c", seasonId: null, conflicts: [], seasonPlanChosen: true }),
@@ -157,7 +157,7 @@ beforeEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("matches queries — le radar de conflits est réellement rafraîchi (effet, pas espion)", () => {
-  it("une écriture de rencontre (useDeleteFixture) refetche la LISTE ['fixtures'] ET le radar ['fixtures','conflicts'] (préfixe), + engage ['wizard','teams']", async () => {
+  it("une écriture de rencontre (useDeleteFixture) refetche la LISTE ['fixtures'] ET le radar ['fixtures','conflicts'] (préfixe), + engage la clé des équipes", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(
@@ -177,7 +177,7 @@ describe("matches queries — le radar de conflits est réellement rafraîchi (e
     // n'invalidait que le radar (ou une clé fantôme), l'un des deux resterait à 1.
     await waitFor(() => expect(matchesApi.getFixtures).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(matchesApi.getConflicts).toHaveBeenCalledTimes(2));
-    // L'engagement d'équipe (isEngaged) ne voyage QUE dans ['wizard','teams'] — aucun lecteur
+    // L'engagement d'équipe (isEngaged) ne voyage QUE dans la liste des équipes (`teamsKey`) — aucun lecteur
     // de ce module ne l'expose, donc c'est le seul cas où l'espion est la bonne preuve.
     expect(spy).toHaveBeenCalledWith({ queryKey: teamsKey });
   });
