@@ -1,5 +1,6 @@
 import type { DeletionImpact, DeletionImpactPlan } from "@/shared/api/deletionImpact";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
+import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
 
 /** « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». */
 function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean): string {
@@ -153,7 +154,7 @@ export function DeleteConfirm({
             </p>
           ) : null}
           {placedFixtures > 0 ? (
-            <p className="mt-2 text-foreground">{"Pour qu'il ne serve plus aux entraînements sans toucher aux matchs, décochez-le dans vos plannings au lieu de le supprimer."}</p>
+            <p className="mt-2 text-foreground">{DELETE_CONFIRM_TEXTS.venueUncheckAdvice}</p>
           ) : null}
           <p className={lines.length > 0 ? "mt-3 font-medium text-foreground" : "font-medium text-foreground"}>
             Cette action est définitive{affectsPeriodPlans ? ", y compris les réservations des plannings de période" : ""}.
