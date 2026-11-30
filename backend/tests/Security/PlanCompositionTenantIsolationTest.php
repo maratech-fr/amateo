@@ -7,6 +7,7 @@ namespace App\Tests\Security;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
@@ -186,10 +187,19 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
     /**
      * Isolation (bulle, ligne 13) : le gestionnaire du club A supprime son équipe ; son planning de saison, qui portait sa
-     * ligne, est « à revoir » (témoin), aucun plan du club B ne l'est.
+     * réservation, est « à revoir » (témoin), aucun plan du club B ne l'est. La réservation est ce qui touche le planning :
+     * depuis le lot 6 (PR 2, détail tranché 2), la seule ligne de participation de l'équipe n'en fait pas un planning touché.
      */
     public function testADeletionInOneClubNeverMarksAPlanOfAnother(): void
     {
+        $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $this->scopeGucToClub($this->a['club']->getId());
+        $this->em->persist((new Reservation)->setClubId($this->a['club']->getId())->setSeasonId($this->a['season']->getId())
+            ->setSchedulePlanId($aSeasonPlan)->setTeamId($this->a['team'])->setVenueId($this->a['venue'])
+            ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        $this->em->flush();
+        $this->clearGuc();
+
         $this->client->request('DELETE', '/api/teams/' . $this->a['team'] . $this->confirmQueryFor($this->client, 'teams', $this->a['team'], $this->headers($this->a)), [], [], $this->headers($this->a));
         self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
 
