@@ -11,7 +11,6 @@ use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishToken;
-use App\Entity\Person;
 use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\Team;
@@ -145,29 +144,29 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
     }
 
     /**
-     * Lot 3, PR 2b (décision 1, A) — la fiche d'une personne qui n'entraînait plus que dans la saison
-     * purgée part avec elle ; la fiche d'une personne qui entraîne encore dans une saison gardée reste,
-     * son rôle de la saison gardée intact.
+     * Lot 6, PR 7a — les lignes de coach de la saison purgée partent avec elle, nom, e-mail et téléphone compris ; la
+     * ligne du même coach dans une saison gardée reste, avec son identité (la personne appartient à la saison).
      */
-    public function testThePersonRecordOfACoachOnlyInThePurgedSeasonGoesAndASharedOneStays(): void
+    public function testTheCoachLinesOfThePurgedSeasonGoWithTheirIdentityAndThoseOfAKeptSeasonStay(): void
     {
         [$club, $seasons] = $this->createClubWithSeasons();
         [$old, , $current] = $seasons;
-        $leaving = $this->newCoach($club->getId(), $old->getId(), 'Ancien', 'Seulement');
-        $staying = $this->newCoach($club->getId(), $old->getId(), 'Toujours', 'Là');
+        $leaving = $this->newCoach($club->getId(), $old->getId(), 'Ancien', 'Seulement')->setEmail('ancien@club.fr')->setPhone('0611111111');
+        $staying = $this->newCoach($club->getId(), $old->getId(), 'Toujours', 'Là')->setEmail('toujours@club.fr')->setPhone('0622222222');
+        $stayingNow = $this->newCoach($club->getId(), $current->getId(), 'Toujours', 'Là')->setEmail('toujours@club.fr')->setPhone('0622222222');
         $this->em->flush();
-        $stayingNow = new Coach($this->personOf($staying))->setClubId($club->getId())->setSeasonId($current->getId());
-        $this->em->persist($stayingNow);
-        $this->em->flush();
-        [$leavingPerson, $stayingPerson, $stayingNowId] = [$leaving->getPersonId(), $staying->getPersonId(), $stayingNow->getId()];
+        [$leavingId, $stayingId, $stayingNowId] = [$leaving->getId(), $staying->getId(), $stayingNow->getId()];
 
         $this->runPurge(['--club' => $club->getId(), '--date' => $this->purgeDate()])->assertCommandIsSuccessful();
         $this->em->clear();
         $this->scopeGucToClub($club->getId());
 
-        self::assertNull($this->em->getRepository(Person::class)->find($leavingPerson), 'la fiche sans rôle dans une saison gardée part avec la saison purgée');
-        self::assertNotNull($this->em->getRepository(Person::class)->find($stayingPerson), 'la fiche d\'une personne qui entraîne encore reste');
-        self::assertSame($stayingPerson, $this->em->getRepository(Coach::class)->find($stayingNowId)?->getPersonId(), 'son rôle de la saison en cours la pointe toujours');
+        self::assertNull($this->em->find(Coach::class, $leavingId), 'la ligne de la saison purgée part');
+        self::assertNull($this->em->find(Coach::class, $stayingId), 'celle d\'un coach encore présent dans une saison gardée aussi');
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM coach WHERE club_id = ? AND email = ?', [$club->getId(), 'ancien@club.fr']), 'plus aucune ligne du club ne porte l\'e-mail du coach parti');
+        $kept = $this->em->find(Coach::class, $stayingNowId);
+        self::assertInstanceOf(Coach::class, $kept, 'la ligne de la saison gardée reste');
+        self::assertSame(['Toujours', 'Là', 'toujours@club.fr', '0622222222'], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'avec son nom, son e-mail et son téléphone');
     }
 
     /**

@@ -142,7 +142,7 @@ final class PurgeSeasonsCommand extends Command
             }
             ++$purged;
         }
-        // Les fiches de personne qui n'avaient plus de rôle que dans les saisons purgées partent avec elles.
+        // Les lieux qui n'avaient plus de gymnase que dans les saisons purgées partent avec elles.
         if ($purged > 0 && !$dryRun) {
             $this->unusedIdentitySweeper->sweep($clubId);
         }

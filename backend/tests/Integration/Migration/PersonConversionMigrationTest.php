@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Migration;
 
-use App\Tests\Security\PersonPlaceTenantIsolationTest;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Schema\Schema;
@@ -31,8 +30,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * toujours annulée (patron {@see ClubRoleClosingMigrationTest}) : colonnes d'identité sur `coach`,
  * ni `person` ni `coach.person_id`. Puis on joue TOUTES les requêtes de `up()` (et `postUp()`).
  *
- * Jumeau vivant : {@see PersonPlaceTenantIsolationTest} — la clé composée et l'isolation de la fiche
- * sur le schéma réel. Ce test ne garde que le run qui convertit les données.
+ * Lot 6, PR 7a : la fiche de personne disparaît (l'identité revient sur `coach`) ; cette conversion reste dans la
+ * chaîne de migrations, son aller-retour avec la conversion inverse est rejoué par
+ * `Lot4MigrationChainTest::testTheCoachIdentityConversionGoesDownAndUpAgain`. Ce test ne garde que le run qui
+ * convertit les données.
  */
 #[Group('integration')]
 final class PersonConversionMigrationTest extends KernelTestCase

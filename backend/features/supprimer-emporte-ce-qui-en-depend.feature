@@ -87,8 +87,9 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Quand je supprime le coach « Camille »
     Alors « Camille » n'a plus ni lien d'équipe, ni indisponibilité
     Et l'équipe « U15M1 » garde ses séances, sans coach nommé
-    # La fiche de la personne reste au club jusqu'à la purge de la saison : « Charger » une version d'avant la ramène.
-    Et la fiche de « Camille » existe toujours dans le club
+    # Le nom, l'e-mail et le téléphone d'un coach vivent sur sa ligne de la saison : ils partent avec elle.
+    # Les versions déjà générées gardent son nom dans leur demande figée ; seul l'effacement le retire.
+    Et plus aucune ligne de la saison ne porte le nom, l'e-mail ni le téléphone de « Camille »
     Et la suppression du « Gymnase Nord » annonce 1 contrainte qui nomme ce gymnase
     # Le temps de trajet est celui des lieux, au club : supprimer le gymnase d'une saison ne l'annonce pas et ne l'emporte pas.
     Et la suppression du « Gymnase Nord » n'annonce aucun barème de trajet
@@ -108,6 +109,5 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Et le « Gymnase Sud » garde ses créneaux et ses séances
     Quand je remets la saison à zéro
     Alors la saison n'a plus ni équipe, ni coach, ni gymnase, ni créneau, ni règle, ni réservation, ni séance
-    Et le club n'a plus aucune fiche de personne
     Et le club n'a plus aucun lieu, ni temps de trajet
     Et le club existe toujours, avec sa saison, et j'en suis toujours le gestionnaire

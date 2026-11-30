@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Plans;
 
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
-use App\Entity\Person;
 use App\Entity\PlanTeam;
 use App\Entity\Reservation;
 use App\Entity\Team;
@@ -277,9 +276,7 @@ final class InForceCoherenceTest extends KernelTestCase
         $this->scopeGucToClub(self::ER_CLUB);
         switch ($modification) {
             case 'coach principal':
-                $person = (new Person)->setClubId(self::ER_CLUB)->setFirstName('Cyan')->setLastName('Entraîneur');
-                $em->persist($person);
-                $em->persist(new Coach($person)->setId(self::ER_COACH_C)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
+                $em->persist(new Coach()->setFirstName('Cyan')->setLastName('Entraîneur')->setId(self::ER_COACH_C)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
                 $em->remove($this->found(TeamCoach::class, self::erId('7c0a', 3)));
                 $em->flush();
                 $em->persist((new TeamCoach)->setId(self::erId('7c0a', 9))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)

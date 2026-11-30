@@ -62,12 +62,15 @@ final class RgpdExportCompletenessTest extends KernelTestCase
     }
 
     /**
-     * Lot 3, PR 2b — nom, mail et téléphone d'un coach vivent sur sa fiche de personne : la fiche sort
-     * dans l'export, jamais traitée à part ni exclue (l'exclure ferait disparaître l'identité de l'export).
+     * Lot 6, PR 7a (annexe 2, réponse 1 : l'export de portabilité garde les contacts) — nom, mail et téléphone d'un
+     * coach vivent sur sa ligne de saison : la table des coachs sort dans l'export, jamais traitée à part ni exclue
+     * (l'exclure ferait disparaître l'identité de l'export), et la fiche de personne n'existe plus.
      */
-    public function testThePersonRecordIsExported(): void
+    public function testTheCoachIdentityIsExportedWithItsLine(): void
     {
-        self::assertContains('person', $this->exportService()->clubScopedTables(), 'la fiche de personne sort dans l\'export des données du club');
+        $tables = $this->exportService()->clubScopedTables();
+        self::assertContains('coach', $tables, 'la ligne du coach, identité comprise, sort dans l\'export des données du club');
+        self::assertNotContains('person', $tables, 'plus de fiche de personne à exporter');
     }
 
     /**

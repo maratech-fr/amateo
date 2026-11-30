@@ -6,6 +6,7 @@ Voie **Full**. Branche cible : `lot/conception` (aucune branche
 `lot/personnes-lieux`) ; une PR vers elle ne joue que « Lot Gate » (`docs/ops/ci-runner.md` § Branche de lot) : ni
 Behat, ni e2e, ni `backend-tests`. Avant chaque merge : `make -C backend tests-complete` et les features/specs de la
 zone sur la stack d'épreuve. Exécutant : `neo`, après les rouges de `tank`.
+**Renversé en partie** : le lot 6 (PR 7a) remet l'identité du coach sur sa ligne de saison et supprime `person` et `PersonDirectory` ([ADR-0010](../../docs/architecture/adr-0010-season-in-its-bubble.md)) ; les passages de ce plan sur la fiche au club décrivent ce qui a été livré puis renversé. La moitié lieu reste.
 La fiche du lot est dans [`lot-conception-decoupage.md`](lot-conception-decoupage.md) § Lot 3 ; ce fichier dit
 **comment**.
 

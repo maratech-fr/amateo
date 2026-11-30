@@ -20,7 +20,6 @@ use App\Dto\CoachInput;
 use App\Entity\Coach;
 use App\State\Processor\CoachStateProcessor;
 use App\State\Provider\CoachStateProvider;
-use App\Structure\PersonIdentity;
 use DateTimeImmutable;
 use Symfony\Component\Serializer\Attribute\Groups;
 
@@ -77,10 +76,11 @@ class CoachResource
     #[Groups(['read'])]
     public string $gender = 'UNSPECIFIED';
 
-    /** L'identité vient de `PersonDirectory`, jamais de la ligne du coach. */
-    public static function fromEntity(Coach $entity, PersonIdentity $person): self
+    /** L'identité est celle de la ligne du coach, dans sa saison. */
+    public static function fromEntity(Coach $entity): self
     {
         $dto = new self;
+        $person = $entity->identity();
         $dto->id = $entity->getId();
         $dto->version = $entity->getVersion();
         $dto->createdAt = $entity->getCreatedAt();

@@ -43,7 +43,6 @@ use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonAlreadyTransitionedException;
 use App\Service\SeasonResolver;
 use App\Service\SeasonTransitionService;
-use App\Structure\PersonDirectory;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
@@ -190,9 +189,8 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $newLink = $this->em->getRepository(TeamCoach::class)->findOneBy(['seasonId' => $target->getId()]);
         self::assertSame($newTeams[0]->getId(), $newLink?->getTeamId());
         self::assertSame($this->copiedCoach($target, $refs['anna'])->getId(), $newLink?->getCoachId());
-        // Lot 3, PR 2b — la saison suivante réutilise les mêmes personnes : un rôle neuf par coach, aucune fiche neuve.
-        self::assertNotSame($refs['anna']->getId(), $this->copiedCoach($target, $refs['anna'])->getId(), 'le rôle de la saison suivante est une ligne neuve');
-        self::assertSame(2, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM person WHERE club_id = ?', [$club->getId()]), 'préparer la saison suivante ne crée aucune fiche de personne');
+        // Lot 6, PR 7a — la saison suivante recopie chaque coach sur une ligne neuve (identité : testTheNextSeasonCoachLineCarriesACopyOfTheFiveIdentityFields).
+        self::assertNotSame($refs['anna']->getId(), $this->copiedCoach($target, $refs['anna'])->getId(), 'le coach de la saison suivante est une ligne neuve');
         // Le destinataire choisi et l'ordre de liaison passent à la saison suivante (premier lié = défaut).
         self::assertTrue($newLink?->isWishRecipient(), 'le choix du gestionnaire est mémorisé d\'une saison à l\'autre');
         self::assertSame('2025-09-15', $newLink?->getCreatedAt()->format('Y-m-d'));
@@ -387,17 +385,30 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         self::assertCount(0, $this->em->getRepository(Schedule::class)->findBy(['seasonId' => $target->getId()]));
     }
 
-    public function testCoachGenderSurvivesTheTransition(): void
+    /**
+     * Lot 6, PR 7a (ligne 42 du plan) : « Préparer la saison suivante » recopie sur la ligne neuve du coach son prénom,
+     * son nom, son e-mail, son téléphone et son genre (P4-311 : jamais retombé à UNSPECIFIED ; l'API ne sert pas le
+     * genre, seul ce test le voit). Anna est posée FEMALE, avec contacts. Puis aucune saison ne touche l'autre : corriger
+     * la copie laisse la ligne de la saison en cours telle quelle. Jumelle, par l'API :
+     * `features/preparer-la-saison-suivante-reprend-la-structure.feature`.
+     */
+    public function testTheNextSeasonCoachLineCarriesACopyOfTheFiveIdentityFields(): void
     {
-        // P4-311 — le genre saisi (accord des libellés désignant LA personne) est un
-        // attribut PERMANENT : il vit sur la fiche de la personne (lot 3, PR 2b), que le rôle
-        // de la saison suivante pointe, jamais retombé à UNSPECIFIED. Anna est posée FEMALE.
         [, $season, $refs] = $this->createClubGraph();
 
         $target = $this->service->transition($season, $this->inPreparationWindow());
 
         $copiedAnna = $this->copiedCoach($target, $refs['anna']);
-        self::assertSame(CoachGender::FEMALE, self::getContainer()->get(PersonDirectory::class)->of($copiedAnna)->gender, 'le genre du coach survit au passage de saison (P4-311)');
+        self::assertNotSame($refs['anna']->getId(), $copiedAnna->getId(), 'une ligne neuve');
+        $identity = static fn (Coach $coach): array => [$coach->getFirstName(), $coach->getLastName(), $coach->getEmail(), $coach->getPhone(), $coach->getGender()];
+        self::assertSame(['Anna', 'Test', 'anna@club.fr', '0611223344', CoachGender::FEMALE], $identity($copiedAnna), 'les cinq champs d\'identité sont recopiés');
+
+        $copiedAnna->setEmail('anna.nouvelle@club.fr')->setPhone('0699887766');
+        $this->em->flush();
+        $this->em->clear();
+        $current = $this->em->find(Coach::class, $refs['anna']->getId());
+        self::assertInstanceOf(Coach::class, $current);
+        self::assertSame(['anna@club.fr', '0611223344'], [$current->getEmail(), $current->getPhone()], 'corriger la copie ne touche pas la ligne de la saison en cours');
     }
 
     /** Le plafond de séances par jour est un réglage permanent de l'équipe : il suit la copie de la saison suivante. */
@@ -867,11 +878,11 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         ]];
     }
 
-    /** Le rôle coach de la saison `$target` que tient la personne de `$source` (lot 3, PR 2b : la même fiche, jamais une copie). */
+    /** Le coach de la saison `$target` recopié de `$source` (lot 6, PR 7a : une ligne neuve, au même prénom et au même nom). */
     private function copiedCoach(Season $target, Coach $source): Coach
     {
-        $copied = $this->em->getRepository(Coach::class)->findOneBy(['seasonId' => $target->getId(), 'personId' => $source->getPersonId()]);
-        self::assertInstanceOf(Coach::class, $copied, 'la saison suivante donne un rôle coach à la même personne');
+        $copied = $this->em->getRepository(Coach::class)->findOneBy(['seasonId' => $target->getId(), 'firstName' => $source->getFirstName(), 'lastName' => $source->getLastName()]);
+        self::assertInstanceOf(Coach::class, $copied, 'la saison suivante recopie le coach');
 
         return $copied;
     }
@@ -922,9 +933,10 @@ final class SeasonTransitionServiceTest extends KernelTestCase
     private function coach(Club $club, Season $season, string $firstName, CoachGender $gender = CoachGender::UNSPECIFIED, bool $isVehicled = false): Coach
     {
         $coach = $this->newCoach($club->getId(), $season->getId(), $firstName, 'Test');
-        $coach->setIsVehicled($isVehicled);
-        $this->em->flush();
-        $this->personOf($coach)->setGender($gender);
+        $coach->setIsVehicled($isVehicled)->setGender($gender);
+        if ('Anna' === $firstName) {
+            $coach->setEmail('anna@club.fr')->setPhone('0611223344');
+        }
         $this->em->flush();
 
         return $coach;

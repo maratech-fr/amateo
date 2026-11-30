@@ -7,7 +7,7 @@ namespace App\Structure;
 use App\Enum\CoachGender;
 
 /**
- * L'identité d'une personne du club, telle qu'un lecteur la reçoit de {@see PersonDirectory} :
+ * L'identité d'une personne du club, telle qu'un lecteur la reçoit de `Coach::identity()` :
  * prénom, nom de famille, mail, téléphone, genre. Le nom de famille peut être vide (un coach
  * saisi par son seul prénom).
  */

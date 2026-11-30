@@ -27,3 +27,15 @@ Fonctionnalité: Charger une version ramène son état
       | réservée              |
       | libre                 |
       | d'un groupe mutualisé |
+
+  Plan du scénario: Un coach supprimé n'est pas ramené par « Charger », ni son nom, ni son e-mail, ni son téléphone
+    Le coach d'une saison porte son identité sur sa ligne : supprimé, il part avec elle, et une version d'avant ne le recrée pas.
+    Étant donné un petit club dont « Camille », joignable par mail et par téléphone, entraîne « SM1 » et « U13M1 »
+    Et <planning> a une version où « Camille » entraîne
+    Quand je supprime le coach « Camille » puis charge la version d'avant de <planning>
+    Alors « Camille » n'existe pas et « SM1 » et « U13M1 » n'ont pas de coach principal
+
+    Exemples:
+      | planning                |
+      | le planning de saison   |
+      | les vacances de février |

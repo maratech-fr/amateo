@@ -26,7 +26,6 @@ use App\Service\ClubDay;
 use App\Service\CoachWishMailBuilder;
 use App\Service\CoachWishPerimeter;
 use App\Service\TenantConnectionContext;
-use App\Structure\PersonDirectory;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -308,7 +307,6 @@ final class CoachWishDigestCommandTest extends KernelTestCase
             $container->get(CoachWishPerimeter::class),
             $container->get(ClockInterface::class),
             $container->get(ClubDay::class),
-            $container->get(PersonDirectory::class),
         );
 
         $tester = new CommandTester($command);

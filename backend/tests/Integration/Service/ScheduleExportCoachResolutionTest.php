@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Service;
 
 use App\Entity\Club;
 use App\Entity\Coach;
-use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\TeamCoach;
@@ -182,9 +181,7 @@ final class ScheduleExportCoachResolutionTest extends KernelTestCase
 
     private function makeCoach(Club $club, Season $season, string $first, string $last, ?string $id = null): string
     {
-        $person = (new Person)->setClubId($club->getId())->setFirstName($first)->setLastName($last);
-        $this->em->persist($person);
-        $coach = new Coach($person);
+        $coach = new Coach()->setFirstName($first)->setLastName($last);
         if (null !== $id) {
             $coach->setId($id);
         }

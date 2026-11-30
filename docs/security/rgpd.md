@@ -19,7 +19,7 @@
 |------------|---------|-------------|-------|-------------------|-----------|
 | Compte gestionnaire | User : email, prénom/nom, hash | contrat | activité + 24 mois (préavis à 23) — **comptes `is_demo` hors rétention** (P4-304 : une horloge simulée souvent passée les ferait paraître inactifs dès leur création) | `app:users:purge-inactive` (cron horaire) — anonymisation | `InactiveUsersRetentionTest` |
 | Compte jamais vérifié | User non vérifié + token | contrat (précontractuel) | 7 jours | `app:users:purge-unverified` (cron) | — |
-| Données du club | Fiche de personne `person` (prénom, nom, email/tél, **genre** — donnée ordinaire, PAS une catégorie particulière art. 9) et son rôle coach de saison (`coach`), lieu d'un gymnase (`place`, adresse et position — donnée d'établissement), équipes, plannings, contraintes | contrat (via le club) | saison courante + N-1 ; une fiche dont le dernier rôle a disparu, un lieu dont le dernier gymnase a disparu, restent au club jusqu'au prochain balayage (remise à zéro ou purge de rétention) | `app:seasons:purge` (cron, grâce 30 j post-bascule) puis `UnusedIdentitySweeper` ; suppression manuelle par le club (cascade, auditée) | `AccountErasureTest` (d), `PurgeCompletenessTest` |
+| Données du club | Identité d'un coach sur sa ligne de saison `coach` (prénom, nom, email/tél, **genre** — donnée ordinaire, PAS une catégorie particulière art. 9), lieu d'un gymnase (`place`, adresse et position — donnée d'établissement), équipes, plannings, contraintes | contrat (via le club) | saison courante + N-1 ; un lieu dont le dernier gymnase a disparu, reste au club jusqu'au prochain balayage (remise à zéro ou purge de rétention) | `app:seasons:purge` (cron, grâce 30 j post-bascule) puis `UnusedIdentitySweeper` ; suppression manuelle par le club (cascade, auditée) | `AccountErasureTest` (d), `PurgeCompletenessTest` |
 | Effacement de compte | anonymisation immédiate + purge du club resté sans gestionnaire | obligation légale (art. 17) | grâce 30 j (annulable, revalidée) | `DELETE /api/me` → `app:clubs:purge-erased` — **l'identité publique FFBB du club survit** | `AccountErasureTest` |
 | Compte sans club (P4-301) | `User.orphanNoticeSentAt` — un compte ORPHELIN (zéro adhésion active/pending, zéro demande de création de club encore vivante — prédicat unique `OrphanAccountNotifier::isOrphan`) | obligation légale (art. 17 — « garder un utilisateur relié à aucun club n'a aucun intérêt », décision fondateur 2026-10-04) | préavis par email puis grâce 30 j (annulable par toute réactivation d'accès, jamais par une simple connexion) ; comptes démo exclus | déclencheurs immédiats (désactivation/refus d'adhésion/refus de création/purge de club) best-effort via `OrphanAccountNotifier` + cron quotidien `app:users:purge-orphaned` (couvre aussi le stock au déploiement : mail PUIS 30 j, jamais supprimé sans mail) → anonymisation par `AccountErasureService` (même routine que `DELETE /api/me`) | `OrphanAccountLifecycleTest` |
 | Portabilité | export JSON compte / workspace club — **périmètre DÉRIVÉ** des entités `TenantOwnedInterface`, plus recopié (D-01) | obligation légale (art. 20) | à la demande (10/h par user) | `GET /api/me/export`, `GET /api/club/export` (management) | `RgpdExportTest` + **`RgpdExportCompletenessTest`** |
@@ -91,36 +91,38 @@ leur plan, là où sa cascade les emportait hors du compte).
 Une entité tenant nouvelle fait **échouer** ce test tant qu'elle n'est pas explicitement
 couverte ou exclue — le même défaut par défaut que pour l'export.
 
-### La fiche de personne (`person`)
+### L'identité d'un coach (ligne `coach` de la saison)
 
-Le nom, le mail, le téléphone et le genre d'un coach vivent sur `person`, une fois, au club
-(ADR-0006) ; la ligne `coach` n'est que le rôle d'une saison. Ce que cela change pour les droits :
+Le nom, le mail, le téléphone et le genre d'un coach vivent sur sa ligne `coach`, une par saison
+(ADR-0010 ; plus de table `person`). Ce que cela change pour les droits :
 
-- **Qui lit, qui écrit, qui exporte** : le gestionnaire ET le Membre lisent le mail et le téléphone d'un coach (`/api/coaches`, écran `/structure` et étape Coachs) ; le gestionnaire seul les écrit, et un champ envoyé vide ou à null les efface (`CoachStateProcessor::writeIdentity`). Ni l'export du planning ni celui des matchs ne les portent (`CoachContactsNeverExportedTest`, non bloquant) ; l'export de portabilité du club (`GET /api/club/export`, gestionnaire seul) les garde : c'est la reprise de ses données par le club.
-
-- **Conservation** : supprimer un coach garde sa fiche (« Charger » une version d'avant la ramène
-  dessus). `App\Structure\UnusedIdentitySweeper::sweep($clubId)` supprime les fiches sans aucun
-  `coach` ; il est appelé après la purge, par ses trois seuls appelants : `ResetSeasonController`
-  (remise à zéro HTTP), `ResetClubSeasonCommand`, `PurgeSeasonsCommand` (hors `--dry-run`, et
-  seulement si une saison a été purgée). Il n'est pas dans `SeasonDataPurger`. Le nombre de fiches
-  balayées n'entre PAS dans le `rowsDeleted` d'une remise à zéro ; celui de l'effacement du club
-  compte les fiches (famille de niveau club, `FamilyCatalog::purgedWithClub()`).
+- **Qui lit, qui écrit, qui exporte** : le gestionnaire ET le Membre lisent le mail et le téléphone d'un coach (`/api/coaches`, écran `/structure` et étape Coachs) ; le gestionnaire seul les écrit, et un champ envoyé vide ou à null les efface (`CoachStateProcessor::writeIdentity`). Ni l'export du planning ni celui des matchs ne les portent (`CoachContactsNeverExportedTest`, non bloquant) ; l'export de portabilité du club (`GET /api/club/export`, gestionnaire seul) les garde, avec la table `coach` : c'est la reprise de ses données par le club (`RgpdExportCompletenessTest::testTheCoachIdentityIsExportedWithItsLine`).
+- **Une ligne par saison, aucun lien** : « Préparer la saison suivante » recopie les cinq champs
+  (`SeasonTransitionService::copyCoaches`), puis chaque saison vit seule. Supprimer un coach supprime son
+  identité de la saison ; « Charger » une version d'avant ne la ramène pas. Rien à balayer : l'identité part avec
+  sa ligne, par la purge de sa saison (`SeasonDataPurger`) ou l'effacement du club.
 - **Effacement du club** : `ErasedClubPurger` efface d'abord, par `club_id`, les lignes de saison dont la
-  saison n'existe plus (`season_id` n'a aucune clé étrangère : aucune purge de saison ne les voit) ; sans
-  cela un coach orphelin retiendrait sa fiche (clé `RESTRICT`) et le club ne s'effacerait pas. Seules les
-  familles `purgedWithSeason()` y passent, pas les `purgedViaOwner()` d'une saison disparue.
-- **Export** : `person` sort dans l'export des données du club (dérivée de `TenantOwnedInterface`, jamais
-  exclue) — gardé par `RgpdExportCompletenessTest::testThePersonRecordIsExported`.
+  saison n'existe plus (`season_id` n'a aucune clé étrangère : aucune purge de saison ne les voit), pour qu'un coach
+  orphelin ne garde ni son nom ni ses contacts. Seules les familles `purgedWithSeason()` y passent, pas les
+  `purgedViaOwner()` d'une saison disparue.
 - **Effacer UNE personne** (art. 17) : commande de support `app:people:erase` (`App\Command\ErasePersonCommand`,
-  options dans `backend/docs/commands.md`), aucune route ni écran avant le lot 6. `App\Structure\PersonEraser`
-  joue tout dans une transaction, sous le contexte du club, toutes saisons du club (lecture seule comprise,
-  décision 5A). Ce qui est **effacé** : la fiche `person` et ses rôles `coach` (cascade de suppression
-  d'un coach), le commentaire de ses doléances, ses jetons de collecte (resynchronisés), ses diagnostics qui
-  portent l'identifiant d'un de ses rôles, ses liens de coach principal, de joueur et ses règles dans les copies du
-  froid des versions (`schedule_state`), les messages de la boîte d'un club de démonstration qui lui sont
-  adressés (`ClubMailboxMessage`), les PDF stockés des versions du club (`PdfGenerator::deleteRendersOf`)
-  et l'adresse de rendu remise à vide sur la version et la saison, le cache des demandes du club
-  (`cache.schedule`). Les séances restent, sans coach.
+  options dans `backend/docs/commands.md`), aucune route ni écran. **La personne est désignée par chacune de ses
+  lignes de coach** (`--coach` répété, une par saison où elle entraîne) : `App\Structure\PersonEraser::erase($clubId,
+  $coachIds)` joue tout dans une transaction, sous le contexte du club, sur toutes les saisons du club (lecture seule
+  comprise). Une ligne inconnue ou d'un autre club : refus (code 1), rien ne bouge.
+  - **Homonymes** : une ligne du même nom qui n'est pas désignée n'est JAMAIS effacée (elle peut être celle d'une
+    homonyme) ; la sortie la nomme par identifiant (`sameNameCoachIds`), `--dry-run` compris, pour que le support
+    relance avec elle si c'est la même personne.
+  - **Limite écrite, tant qu'elle n'est pas levée** : `sameNameCoachIds` ne repère les lignes que par le nom.
+    Une ligne d'une autre saison dont le nom a été corrigé entre-temps n'est pas signalée, ni une ligne qui partage
+    l'e-mail ou le téléphone d'une ligne désignée : le support vérifie lui-même qu'il a désigné toutes les lignes.
+  - Ce qui est **effacé** : les lignes `coach` désignées (cascade de suppression d'un coach), le commentaire de leurs
+    doléances, leurs jetons de collecte (resynchronisés), leurs diagnostics qui portent leur identifiant, leurs
+    liens de coach principal, de joueur et leurs règles dans les copies du froid des versions (`schedule_state`),
+    les messages de la boîte d'un club de démonstration qui leur sont adressés (`ClubMailboxMessage`), les PDF
+    stockés des versions du club (`PdfGenerator::deleteRendersOf`) et l'adresse de rendu remise à vide sur la
+    version et la saison, le cache des demandes du club (`cache.schedule`). Les séances restent, sans coach. Toutes
+    les graphies du nom des lignes désignées sont effacées.
   - **Ce qui est remplacé par « Personne supprimée »** (`PersonEraser::PLACEHOLDER`), par une seule règle :
     **par identifiant** (ligne de ses rôles dans une demande figée, nom de ses règles de portée coach,
     libellé de tout tableau portant `constraintId` d'une de ses règles) ; **par texte** (demandes figées
@@ -129,8 +131,12 @@ Le nom, le mail, le téléphone et le genre d'un coach vivent sur `person`, une 
     entier, casse ignorée. **Un nom réduit à un seul mot n'est JAMAIS remplacé par texte** (il se
     retrouverait dans le nom d'une autre personne). Ses règles sont relevées par identifiant AVANT la
     cascade : leur nom exact est remplacé dans les diagnostics et signalements même sans son nom composé
-    (« Indispo Camille mardi »). Une homonyme exacte du même club garde fiche, rôle, règles et ligne ;
-    aucun autre club n'est lu. Une erreur du moteur d'expressions annule la transaction.
+    (« Indispo Camille mardi »). Le remplacement par texte ne sait pas distinguer une homonyme non désignée : son
+    nom, dans le texte des versions figées et des diagnostics, est réécrit aussi (perte de texte, pas une fuite) ;
+    sa ligne, ses règles et sa place dans les demandes restent. Aucun autre club n'est lu. Une erreur du moteur
+    d'expressions annule la transaction.
+  - **Dans les demandes figées des versions déjà générées**, le nom de la ligne reste (par identifiant, c'est le
+    libellé de la ligne) ; le mail et le téléphone n'y ont jamais figuré.
   - **Verrous** : `ClubGenerationLock` et `MatchPlacementLock` du club sont pris ; tenus, l'effacement est
     refusé (`PersonErasureBlockedException`, rien ne bouge, code retour 1). Les fichiers PDF et le cache,
     hors base, sont traités après la validation ; un arrêt entre les deux se rattrape par
@@ -151,11 +157,11 @@ Le nom, le mail, le téléphone et le genre d'un coach vivent sur `person`, une 
 
 L'adresse et la position d'un gymnase vivent sur `place`, une fois, au club (ADR-0006) ; la ligne `venue` n'est
 que l'usage du lieu dans une saison. C'est une donnée d'établissement, pas une donnée de personne ; elle suit
-pourtant la même vie que la fiche :
+pourtant la même vie :
 
 - **Conservation** : supprimer un gymnase garde son lieu (« Charger » une version d'avant le ramène dessus,
-  adresse comprise). `UnusedIdentitySweeper::sweep($clubId)` supprime aussi les lieux sans aucun `venue`, aux
-  trois mêmes appelants que les fiches (`ResetSeasonController`, `ResetClubSeasonCommand`, `PurgeSeasonsCommand`) ;
+  adresse comprise). `UnusedIdentitySweeper::sweep($clubId)` supprime les lieux sans aucun `venue`, à
+  trois appelants (`ResetSeasonController`, `ResetClubSeasonCommand`, `PurgeSeasonsCommand`) ;
   sa lecture SQL porte le club en clause explicite. Un lieu balayé ne se retrouve pas : « Charger » ne crée ni ne supprime
   aucun gymnase (`PlanStates::restore`) : une version qui le désignait n'en recrée pas.
 - **Effacement du club** : `Place` est de niveau club (`FamilyCatalog::purgedWithClub()`), `ErasedClubPurger` le

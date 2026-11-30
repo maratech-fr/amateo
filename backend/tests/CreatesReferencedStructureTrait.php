@@ -109,11 +109,9 @@ trait CreatesReferencedStructureTrait
         if (false !== $connection->fetchOne('SELECT 1 FROM coach WHERE id = ?', [$coachId])) {
             return;
         }
-        $personId = $connection->fetchOne('SELECT gen_random_uuid()::text');
-        $connection->executeStatement('INSERT INTO person (id, version, created_at, updated_at, club_id, first_name, last_name) VALUES (?, 1, now(), now(), ?, \'Coach\', \'Décor\')', [$personId, $clubId]);
         $connection->executeStatement(
-            'INSERT INTO coach (id, version, created_at, updated_at, club_id, season_id, is_active, is_employee, person_id) VALUES (?, 1, now(), now(), ?, ?, true, false, ?)',
-            [$coachId, $clubId, $seasonId, $personId],
+            'INSERT INTO coach (id, version, created_at, updated_at, club_id, season_id, is_active, is_employee, first_name, last_name) VALUES (?, 1, now(), now(), ?, ?, true, false, \'Coach\', \'Décor\')',
+            [$coachId, $clubId, $seasonId],
         );
     }
 

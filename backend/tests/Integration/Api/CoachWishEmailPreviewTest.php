@@ -153,7 +153,7 @@ final class CoachWishEmailPreviewTest extends WebTestCase
         $this->em->persist($this->season);
 
         $coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
-        $this->personOf($coach)->setEmail('maxime@test.com');
+        $this->managedCoach($coach)->setEmail('maxime@test.com');
         $this->em->persist($coach);
 
         $this->mother = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())

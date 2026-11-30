@@ -17,4 +17,21 @@ final class CoachRepository extends ServiceEntityRepository
     {
         parent::__construct($registry, Coach::class);
     }
+
+    /**
+     * Les adresses (telles que saisies) des coachs du club qui en ont une, toutes saisons, bornées par le club en
+     * clause explicite, sous RLS.
+     *
+     * @return list<string>
+     */
+    public function emailsOfClub(string $clubId): array
+    {
+        /** @var list<mixed> $emails */
+        $emails = $this->getEntityManager()->getConnection()->fetchFirstColumn(
+            'SELECT email FROM coach WHERE club_id = ? AND email IS NOT NULL',
+            [$clubId],
+        );
+
+        return array_values(array_filter($emails, \is_string(...)));
+    }
 }

@@ -153,7 +153,7 @@ final class CoachContactsNeverExportedTest extends KernelTestCase
 
         $coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Paul', 'Contact');
         $this->em->flush();
-        $this->personOf($coach)->setEmail(self::EMAIL)->setPhone(self::PHONE);
+        $this->managedCoach($coach)->setEmail(self::EMAIL)->setPhone(self::PHONE);
         $this->linkMainCoach($coach);
         $this->em->flush();
     }

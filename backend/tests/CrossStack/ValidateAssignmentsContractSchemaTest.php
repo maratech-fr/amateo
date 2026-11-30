@@ -6,7 +6,6 @@ namespace App\Tests\CrossStack;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
-use App\Entity\Person;
 use App\Entity\Place;
 use App\Entity\PlanTeam;
 use App\Entity\Team;
@@ -128,7 +127,7 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
             ->setSource('manual')
             ->setIsActive(true);
 
-        $coach = new Coach((new Person)->setClubId(self::CLUB_ID)->setFirstName('Coach')->setLastName('One'))
+        $coach = new Coach()->setFirstName('Coach')->setLastName('One')
             ->setId('coach-1')
             ->setClubId(self::CLUB_ID)
             ->setSeasonId(self::SEASON_ID)

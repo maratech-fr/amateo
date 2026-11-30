@@ -308,7 +308,7 @@ final class ClockedClubMailInterceptTest extends WebTestCase
 
         $this->scopeGucToClub($club->getId());
         $coachEmail = 'coach-' . $suffix . '@club.fr';
-        $this->personOf($this->newCoach($club->getId(), Uuid::v4()->toRfc4122(), 'C', 'H'))->setEmail($coachEmail);
+        $this->managedCoach($this->newCoach($club->getId(), Uuid::v4()->toRfc4122(), 'C', 'H'))->setEmail($coachEmail);
         $this->em->flush();
 
         return [$club->getId(), $member->getEmail(), $coachEmail, $member];
@@ -320,7 +320,7 @@ final class ClockedClubMailInterceptTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $coach = $this->newCoach($clubId, Uuid::v4()->toRfc4122(), 'Fiche', 'Adresse');
         $this->em->flush();
-        $this->personOf($coach)->setEmail($email);
+        $this->managedCoach($coach)->setEmail($email);
         $this->em->flush();
         $this->guc->clear();
 
