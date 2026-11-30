@@ -371,6 +371,7 @@ final class TeamsImportContext extends BaseContext
             static fn (string $n): string => \sprintf('\'%s\'', $n),
             [self::TEAM_A, self::TEAM_B, self::TEAM_C, self::TEAM_D],
         ));
+        $this->purgeRowsReferencing('team', \sprintf('SELECT id FROM team WHERE club_id=\'%s\' AND name IN (%s)', $this->clubId, $names));
         $this->dbalExec(
             \sprintf('DELETE FROM team WHERE club_id=\'%s\' AND name IN (%s)', $this->clubId, $names),
             admin: true,
