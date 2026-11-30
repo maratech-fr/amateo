@@ -219,9 +219,6 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
             if (!$team instanceof Team) {
                 $this->refuse('Une équipe du bloc est inconnue de cette saison.');
             }
-            if (!$team->getIsActive()) {
-                $this->refuse('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
-            }
         }
 
         // État POST-changement de la portée : le jeu de blocs réel avec CE bloc substitué

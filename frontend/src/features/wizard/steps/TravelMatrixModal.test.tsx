@@ -47,7 +47,6 @@ const venue = (id: string, name: string, geo = true): Venue => ({
   name,
   color: null,
   canSplit: false,
-  isActive: true,
   latitude: geo ? "45.7" : null,
   longitude: geo ? "4.8" : null,
   address: geo ? "1 rue X" : null,

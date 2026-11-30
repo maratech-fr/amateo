@@ -69,11 +69,12 @@ class TeamStateProvider extends AbstractStateProvider
     }
 
     /**
-     * Honors the ?seasonId= and ?isActive= query params documented by the
-     * #[ApiFilter] attributes on TeamResource (the custom provider bypasses API
-     * Platform's built-in Doctrine filters, so they are applied here — BCK-05).
-     * These narrow the set but do not bound it to a single parent → return false
-     * so the default pagination still applies.
+     * Honors the ?seasonId= query param documented by the #[ApiFilter] attribute on
+     * TeamResource (the custom provider bypasses API Platform's built-in Doctrine
+     * filters, so it is applied here — BCK-05). It narrows the set but does not
+     * bound it to a single parent → return false so the default pagination still
+     * applies. Lot 6, PR 4 : plus de filtre `?isActive=` — la participation vit sur
+     * la ligne d'un plan (`/api/plan_teams`).
      */
     protected function applyRequestFilters(QueryBuilder $qb): bool
     {
@@ -82,18 +83,6 @@ class TeamStateProvider extends AbstractStateProvider
         $seasonId = $request instanceof Request ? $this->uuidQueryParam($request, 'seasonId') : null;
         if (null !== $seasonId) {
             $qb->andWhere('e.seasonId = :seasonId')->setParameter('seasonId', $seasonId);
-        }
-
-        // Only a present, recognized boolean ('true'/'false'/'1'/'0'/…) filters.
-        // Guard the raw string first: an absent param must skip the filter — NOT
-        // fall through to filter_var(null, …), which returns false and would
-        // silently apply "isActive = false" to every unfiltered listing.
-        $isActiveRaw = $request?->query->get('isActive');
-        if (\is_string($isActiveRaw) && '' !== $isActiveRaw) {
-            $isActive = filter_var($isActiveRaw, \FILTER_VALIDATE_BOOL, \FILTER_NULL_ON_FAILURE);
-            if (null !== $isActive) {
-                $qb->andWhere('e.isActive = :isActive')->setParameter('isActive', $isActive);
-            }
         }
 
         return false;

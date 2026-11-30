@@ -18,8 +18,9 @@ use LogicException;
 
 /**
  * Les équipes d'un plan (lot 4, PR 3a) : toute équipe a sa ligne dans chaque plan de sa saison, socle compris
- * ({@see PlanTeam}). Les gymnases d'une période (PR 3b) : tout gymnase a sa ligne dans chaque plan de période de sa
- * saison, aucune au plan de saison ({@see PlanVenue}). Cette classe est la seule porte qui pose les lignes
+ * ({@see PlanTeam}). Les gymnases (PR 3b ; le planning de saison compris depuis le lot 6, PR 4) : tout gymnase a sa
+ * ligne dans chaque plan de sa saison ({@see PlanVenue}). Aucune case n'en écrit une autre (ADR-0008) ; seule la
+ * naissance d'une période lit les cases du planning de saison en vigueur. Cette classe est la seule porte qui pose les lignes
  * ({@see ensureLines}) et la seule qui dit qu'une ligne de période « diffère du socle » (équipes) ou « du défaut »
  * (gymnases).
  *
@@ -51,6 +52,13 @@ final class PlanComposition
      */
     public const string VENUE_DIFFERS_FROM_DEFAULT_DQL = '(e.participates = false OR e.closureLifted = true OR e.dayOverrides IS NOT NULL)';
 
+    /**
+     * DQL : la ligne de gymnase `e` est un réglage de PÉRIODE — elle diffère du défaut et n'est pas la case du planning
+     * de saison (lot 6, PR 4 : la participation au planning de saison n'est pas un réglage de période).
+     */
+    public const string VENUE_PERIOD_SETTING_DQL = self::VENUE_DIFFERS_FROM_DEFAULT_DQL
+        . ' AND NOT EXISTS (SELECT 1 FROM App\Entity\SchedulePlan venuePlan WHERE venuePlan.id = e.schedulePlanId AND venuePlan.type = \'SEASON\')';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly InForce $inForce,
@@ -62,20 +70,25 @@ final class PlanComposition
      * Pose, dans chaque plan de la saison, les lignes qui manquent ; ne touche jamais une ligne existante. Écrit ce
      * qui attend d'être écrit avant de lire, puis écrit les lignes posées.
      *
-     * - Ligne du socle : participe, aux valeurs données par le créateur pour cette équipe, sinon aux valeurs par
-     *   défaut d'une équipe ({@see PlanTeam::DEFAULT_SESSIONS_PER_WEEK}).
-     * - Ligne de période : les séances et le plafond du socle du moment.
-     * - Ligne de gymnase, dans chaque plan de période seulement : fermeture non levée, sans masque.
+     * - Ligne d'équipe du socle : cochée (sauf valeur donnée), aux valeurs données par le créateur pour cette équipe,
+     *   sinon aux valeurs par défaut d'une équipe ({@see PlanTeam::DEFAULT_SESSIONS_PER_WEEK}).
+     * - Ligne de gymnase du socle : cochée (sauf valeur donnée), fermeture non levée, sans masque, à l'identifiant
+     *   calculé ({@see PlanVenue::socleLineId}).
+     * - Ligne de période : les séances et le plafond du socle du moment ; ligne de gymnase sans réglage.
      *
-     * Seul le plan qui naît (`$bornPlanId`) reçoit ses lignes au défaut de sa nature : la nature dit quelles équipes sont
-     * cochées ({@see SchedulePlanType::defaultTeamSelection}), tout gymnase participe. Toute autre ligne posée dans un
-     * plan de période (équipe ou gymnase créés après sa naissance, ligne manquante posée à une validation) naît
-     * décochée : un plan de période garde ce qu'il avait à sa naissance (ADR-0008). Un plan de période non terminé où une
-     * équipe ou un gymnase naît ainsi décoché est marqué « à revoir » ({@see StructureMark}).
+     * Seul le plan qui naît (`$bornPlanId`) reçoit ses lignes du planning de saison EN VIGUEUR ({@see InForce}) : une
+     * équipe y est cochée si sa nature la garde ({@see SchedulePlanType::defaultTeamSelection}) et si elle l'est au
+     * planning de saison en vigueur, à ses séances et son plafond en vigueur ; un gymnase, s'il l'est au planning de
+     * saison en vigueur (lot 6, PR 4 ; ADR-0008, décision 1). Une équipe ou un gymnase créé depuis la validation est lu en
+     * direct. Toute autre ligne posée dans un plan de période (équipe ou gymnase créés après sa naissance, ligne
+     * manquante posée à une validation) naît décochée : un plan de période garde ce qu'il avait à sa naissance
+     * (ADR-0008). Un plan de période non terminé où une équipe ou un gymnase naît ainsi décoché est marqué « à revoir »
+     * ({@see StructureMark}).
      *
-     * @param array<string, array{sessionsPerWeek?: int, maxSessionsPerDay?: int}> $socleValues par équipe : ce que le créateur a saisi
+     * @param array<string, array{sessionsPerWeek?: int, maxSessionsPerDay?: int, participates?: bool}> $socleValues      par équipe : ce que le créateur a saisi
+     * @param array<string, bool>                                                                       $socleVenueValues par gymnase : sa coche au socle (la reprise à la saison suivante)
      */
-    public function ensureLines(string $seasonId, array $socleValues = [], ?string $bornPlanId = null): void
+    public function ensureLines(string $seasonId, array $socleValues = [], ?string $bornPlanId = null, array $socleVenueValues = []): void
     {
         $this->entityManager->flush();
         $connection = $this->entityManager->getConnection();
@@ -90,7 +103,7 @@ final class PlanComposition
         }
         /** @var array<string, true> $unchecked plans de période où une équipe ou un gymnase créé depuis arrive décoché */
         $unchecked = [];
-        $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId, $unchecked);
+        $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId, $socleVenueValues, $unchecked);
         // Les équipes de la saison, lues par la porte de l'en vigueur (triées par id).
         $teams = array_map(
             static fn (Team $team): array => ['id' => $team->getId(), 'club_id' => $team->getClubId(), 'priority_tier_id' => $team->getPriorityTierId()],
@@ -127,7 +140,7 @@ final class PlanComposition
                         'sessions' => $socleValues[$teamId]['sessionsPerWeek'] ?? PlanTeam::DEFAULT_SESSIONS_PER_WEEK,
                         'max' => $socleValues[$teamId]['maxSessionsPerDay'] ?? PlanTeam::DEFAULT_MAX_SESSIONS_PER_DAY,
                     ];
-                    $this->persistLine((string) $team['club_id'], $seasonId, $planId, $teamId, true, $values['sessions'], $values['max']);
+                    $this->persistLine((string) $team['club_id'], $seasonId, $planId, $teamId, $socleValues[$teamId]['participates'] ?? true, $values['sessions'], $values['max']);
                     $lines[$planId][$teamId] = $values;
                     $wrote = true;
                 }
@@ -141,13 +154,17 @@ final class PlanComposition
             }
             $born = $planId === $bornPlanId;
             $kept = $born ? $this->keptAtBirth($type->defaultTeamSelection(), $teams) : [];
+            $inForce = $born ? $this->inForceTeamLines($seasonId) : [];
             foreach ($teams as $team) {
                 $teamId = (string) $team['id'];
                 if (isset($planLines[$teamId])) {
                     continue;
                 }
-                $socleLine = $lines[$socle][$teamId];
-                $this->persistLine((string) $team['club_id'], $seasonId, $planId, $teamId, null === $kept || isset($kept[$teamId]), $socleLine['sessions'], $socleLine['max']);
+                // Le plan qui naît lit le planning de saison en vigueur ; une ligne de travail sinon (équipe sans ligne
+                // en vigueur, ou plan qui ne naît pas : le socle du moment).
+                $socleLine = $inForce[$teamId] ?? [...$lines[$socle][$teamId], 'participates' => true];
+                $participates = $born ? (null === $kept || isset($kept[$teamId])) && $socleLine['participates'] : false;
+                $this->persistLine((string) $team['club_id'], $seasonId, $planId, $teamId, $participates, $socleLine['sessions'], $socleLine['max']);
                 if (!$born) {
                     $unchecked[$planId] = true;
                 }
@@ -187,19 +204,16 @@ final class PlanComposition
     }
 
     /**
-     * Les lignes de gymnase d'un plan de période, par gymnase ; lève si un gymnase de la saison du plan n'a pas la
-     * sienne. Vide pour le plan de saison, qui n'en porte pas.
+     * Les lignes de gymnase d'un plan, planning de saison compris (lot 6, PR 4), par gymnase ; lève si un gymnase de la
+     * saison du plan n'a pas la sienne.
      *
      * @return array<string, PlanVenue>
      */
     public function venuesOf(string $planId): array
     {
-        $plan = $this->entityManager->getConnection()->fetchAssociative('SELECT season_id, type FROM schedule_plan WHERE id = :p', ['p' => $planId]);
+        $plan = $this->entityManager->getConnection()->fetchAssociative('SELECT season_id FROM schedule_plan WHERE id = :p', ['p' => $planId]);
         if (false === $plan) {
             throw new LogicException(\sprintf('Le plan %s n\'existe pas.', $planId));
-        }
-        if (SchedulePlanType::SEASON->value === $plan['type']) {
-            return [];
         }
 
         $lines = [];
@@ -213,6 +227,45 @@ final class PlanComposition
         }
 
         return $lines;
+    }
+
+    /**
+     * Les équipes et les gymnases décochés d'un plan, lus sur ses lignes (lot 6, PR 4) : ce que la demande au moteur, le
+     * Récap et les guichets écartent. Une ligne absente ne décoche rien.
+     *
+     * @return array{teams: array<string, true>, venues: array<string, true>}
+     */
+    public function uncheckedOf(string $planId): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $unchecked = ['teams' => [], 'venues' => []];
+        foreach ($connection->fetchFirstColumn('SELECT team_id FROM plan_team WHERE schedule_plan_id = :p AND NOT participates', ['p' => $planId]) as $teamId) {
+            $unchecked['teams'][(string) $teamId] = true;
+        }
+        foreach ($connection->fetchFirstColumn('SELECT venue_id FROM plan_venue WHERE schedule_plan_id = :p AND NOT participates', ['p' => $planId]) as $venueId) {
+            $unchecked['venues'][(string) $venueId] = true;
+        }
+
+        return $unchecked;
+    }
+
+    /**
+     * Le plan a des équipes (ou des gymnases), et aucune ne participe : il est voué à l'échec (lot 6, PR 4). Rend
+     * `['teams' => bool, 'venues' => bool]`, vrai quand rien de cette sorte n'est coché.
+     *
+     * @return array{teams: bool, venues: bool}
+     */
+    public function noneChecked(string $planId): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $none = static fn (string $kind): bool => (bool) $connection->fetchOne(
+            \sprintf('SELECT EXISTS (SELECT 1 FROM %1$s o JOIN schedule_plan p ON p.season_id = o.season_id WHERE p.id = :p)'
+                . ' AND NOT EXISTS (SELECT 1 FROM %1$s o JOIN schedule_plan p ON p.season_id = o.season_id WHERE p.id = :p'
+                . ' AND NOT EXISTS (SELECT 1 FROM plan_%1$s l WHERE l.schedule_plan_id = p.id AND l.%1$s_id = o.id AND NOT l.participates))', $kind),
+            ['p' => $planId],
+        );
+
+        return ['teams' => $none('team'), 'venues' => $none('venue')];
     }
 
     /**
@@ -318,15 +371,32 @@ final class PlanComposition
     }
 
     /**
-     * Pose, dans chaque plan de période de la saison, la ligne de chaque gymnase qui n'en a pas : participante dans le
-     * plan qui naît, décochée ailleurs. Ne flush pas.
+     * Les lignes d'équipe du planning de saison en vigueur, par équipe ({@see InForce}) : ce dont naît un plan de période.
+     *
+     * @return array<string, array{sessions: int, max: int, participates: bool}>
+     */
+    private function inForceTeamLines(string $seasonId): array
+    {
+        $lines = [];
+        foreach ($this->inForce->rows($seasonId, PlanTeam::class) as $line) {
+            $lines[$line->getTeamId()] = ['sessions' => $line->getSessionsPerWeek(), 'max' => $line->getMaxSessionsPerDay(), 'participates' => $line->isParticipating()];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Pose, dans chaque plan de la saison, la ligne de chaque gymnase qui n'en a pas : au planning de saison, cochée (ou
+     * la coche donnée) à l'identifiant calculé ; dans le plan qui naît, la coche du planning de saison en vigueur ;
+     * décochée ailleurs. Ne flush pas.
      *
      * @param list<array{id: string, type: string, club_id: string}> $plans
-     * @param array<string, true>                                    $unchecked reçoit les plans où une ligne naît décochée
+     * @param array<string, bool>                                    $socleVenueValues par gymnase : sa coche au socle
+     * @param array<string, true>                                    $unchecked        reçoit les plans où une ligne naît décochée
      *
      * @return bool vrai si une ligne a été posée
      */
-    private function ensureVenueLines(string $seasonId, array $plans, ?string $bornPlanId, array &$unchecked): bool
+    private function ensureVenueLines(string $seasonId, array $plans, ?string $bornPlanId, array $socleVenueValues, array &$unchecked): bool
     {
         $connection = $this->entityManager->getConnection();
         // Les gymnases de la saison, lus par la porte de l'en vigueur (triés par id).
@@ -339,24 +409,37 @@ final class PlanComposition
             $existing[(string) $row['schedule_plan_id']][(string) $row['venue_id']] = true;
         }
 
+        // Le plan qui naît lit la coche de chaque gymnase au planning de saison en vigueur ; un gymnase sans ligne en
+        // vigueur (créé depuis la validation, lu en direct, ou d'avant la ligne de saison) participe.
+        $inForce = [];
+        if (null !== $bornPlanId) {
+            foreach ($this->inForce->rows($seasonId, PlanVenue::class) as $line) {
+                $inForce[$line->getVenueId()] = $line->isParticipating();
+            }
+        }
+
         $wrote = false;
         foreach ($plans as $plan) {
-            if (SchedulePlanType::SEASON->value === $plan['type']) {
-                continue;
-            }
+            $planId = (string) $plan['id'];
+            $season = SchedulePlanType::SEASON->value === $plan['type'];
             foreach ($venues as $venueId) {
-                if (isset($existing[(string) $plan['id']][(string) $venueId])) {
+                if (isset($existing[$planId][(string) $venueId])) {
                     continue;
                 }
-                $this->entityManager->persist((new PlanVenue)
+                $line = (new PlanVenue)
                     ->setClubId((string) $plan['club_id'])
                     ->setSeasonId($seasonId)
-                    ->setSchedulePlanId((string) $plan['id'])
-                    ->setVenueId((string) $venueId)
-                    ->setParticipating($plan['id'] === $bornPlanId));
-                if ($plan['id'] !== $bornPlanId) {
-                    $unchecked[(string) $plan['id']] = true;
+                    ->setSchedulePlanId($planId)
+                    ->setVenueId((string) $venueId);
+                if ($season) {
+                    $line->setId(PlanVenue::socleLineId($planId, (string) $venueId))->setParticipating($socleVenueValues[(string) $venueId] ?? true);
+                } elseif ($planId === $bornPlanId) {
+                    $line->setParticipating($inForce[(string) $venueId] ?? true);
+                } else {
+                    $line->setParticipating(false);
+                    $unchecked[$planId] = true;
                 }
+                $this->entityManager->persist($line);
                 $wrote = true;
             }
         }

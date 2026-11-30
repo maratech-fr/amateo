@@ -22,7 +22,6 @@ export interface Team {
   gender: Gender | null;
   level: TeamLevel | null;
   sessionsPerWeek: number;
-  isActive: boolean;
   /** Séances max le même jour pour cette équipe (1 à 4, 1 par défaut) — valeur de SAISON, lue par
    *  le Récap, les gestes et le système. En période, la surcharge du plan peut la remplacer. */
   maxSessionsPerDay: number;
@@ -34,7 +33,7 @@ export interface Team {
    * L'équipe joue déjà en compétition — vrai dès qu'elle porte AU MOINS UN match, quel
    * qu'en soit le statut : la correspondance faite par l'import FBI suffit, la
    * fédération la connaît. Donc ni suppression ni changement de niveau. Son nom, son
-   * rang, son `isActive` et ses créneaux restent libres.
+   * rang, sa participation à un planning et ses créneaux restent libres.
    *
    * Vient du serveur — celui-là même qui refuse ces écritures. Le recalculer ici
    * ferait un second endroit qui répond « engagée ? », et il finirait par répondre
@@ -65,7 +64,6 @@ export interface TeamPayload {
   level?: TeamLevel | null;
   sessionsPerWeek?: number;
   maxSessionsPerDay?: number;
-  isActive?: boolean;
   isCtc?: boolean;
   ctcPartner?: string | null;
 }
@@ -162,7 +160,6 @@ export interface Venue {
   name: string;
   color: string | null;
   canSplit: boolean;
-  isActive: boolean;
   /** Numéro fédéral FFBB (ancre P2-20/P2-21) — null pour un gymnase saisi à la main. */
   externalRef?: string | null;
   /** P2-53 RMM-8 — adresse saisie (géocodée en lat/long via GET /api/geocode). null tant que non renseignée. */
@@ -190,7 +187,6 @@ export interface VenuePayload {
   name: string;
   color?: string | null;
   canSplit?: boolean;
-  isActive?: boolean;
   // Ancrage FFBB (P2-20) : posés quand le gymnase est créé depuis une
   // suggestion de salle — numéro fédéral + GPS, colonnes déjà en base.
   externalRef?: string | null;

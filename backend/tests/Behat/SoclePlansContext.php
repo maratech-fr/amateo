@@ -37,6 +37,7 @@ use RuntimeException;
  */
 final class SoclePlansContext extends BaseContext
 {
+    use PlanCheckboxTrait;
     use SmallClubFixtureTrait;
 
     private const string USER_EMAIL = 'dev-bccl@amateo.local';
@@ -46,6 +47,9 @@ final class SoclePlansContext extends BaseContext
      * toujours `cold: false`. Nom choisi par le test (contrat de la PR 6) ; un renommage côté code est mécanique.
      */
     private const string MOVED_SESSIONS = 'ScheduleSlotTemplate';
+
+    /** Lot 6, PR 4 (ligne 17 du plan) : l'objet dont la dernière étape a touché la case, `team|<id>` ou `venue|<id>`. */
+    private string $checkboxObject = '';
 
     private string $token = '';
 
@@ -539,6 +543,76 @@ final class SoclePlansContext extends BaseContext
         ], $this->token);
         $this->februaryPlanId = $this->openSmallClubPeriodPlan($this->idOf($entry, 'vacances de février'));
         $this->currentPeriodPlanId = $this->februaryPlanId;
+    }
+
+    /**
+     * Lot 6, PR 4 (ligne 17 du plan) : des vacances de février nées du planning de saison en vigueur, avec une version
+     * (la transcription, sans solve) ; témoin : la case de l'objet y est cochée (par la nature des vacances pour une
+     * équipe des deux premiers rangs, d'office pour un gymnase).
+     */
+    #[Given('/^des vacances de février préparées avec une version, où « (?P<name>[^»]+) » est coché$/u')]
+    public function desVacancesDeFevrierPrepareesAvecUneVersion(string $name): void
+    {
+        $this->desVacancesDeFevrierPreparees();
+        $this->periodPlanId = $this->februaryPlanId;
+        $this->periodVersionId = $this->transcribeSmallClubSocleToPlan($this->februaryPlanId);
+        $this->checkboxObject = $this->namedObject($name);
+        [$kind, $id] = explode('|', $this->checkboxObject);
+        if ('true' !== $this->caseIn($this->februaryPlanId, $kind, $id)) {
+            throw new RuntimeException(\sprintf('témoin : « %s » devrait être coché dans les vacances de février ; case lue : « %s »', $name, $this->caseIn($this->februaryPlanId, $kind, $id)));
+        }
+    }
+
+    /** Le geste de la case au planning de saison, puis « Valider ces modifications » (l'annonce, puis la validation sur son jeton). */
+    #[When('/^je (?P<geste>décoche|recoche) « (?P<name>[^»]+) » du planning de saison et valide$/u')]
+    public function jeTouchLaCaseDuPlanningDeSaisonEtValide(string $geste, string $name): void
+    {
+        $this->checkboxObject = $this->namedObject($name);
+        [$kind, $id] = explode('|', $this->checkboxObject);
+        $this->checkInPlan($this->soclePlanId(), $kind, $id, 'recoche' === $geste, $this->token);
+        $this->jeValideLePlanningDeSaison('je valide ces modifications');
+    }
+
+    #[When('/^je décoche « (?P<name>[^»]+) » des vacances de février$/u')]
+    public function jeDecocheDesVacancesDeFevrier(string $name): void
+    {
+        $this->checkboxObject = $this->namedObject($name);
+        [$kind, $id] = explode('|', $this->checkboxObject);
+        if ('true' !== $this->caseIn($this->soclePlanId(), $kind, $id)) {
+            throw new RuntimeException(\sprintf('témoin : « %s » devrait être coché au planning de saison avant le geste', $name));
+        }
+        $this->checkInPlan($this->februaryPlanId, $kind, $id, false, $this->token);
+        if ('false' !== $this->caseIn($this->februaryPlanId, $kind, $id)) {
+            throw new RuntimeException(\sprintf('témoin : « %s » devrait être décoché dans les vacances de février après le geste', $name));
+        }
+    }
+
+    /** Aucune case n'en écrit une autre (ADR-0008) : la case de l'objet de la dernière étape reste cochée dans l'autre planning. */
+    #[Then('/^sa case reste cochée dans (?P<plan>les vacances de février|le planning de saison)$/u')]
+    public function saCaseResteCochee(string $plan): void
+    {
+        [$kind, $id] = explode('|', $this->checkboxObject);
+        $planId = 'le planning de saison' === $plan ? $this->soclePlanId() : $this->februaryPlanId;
+        $case = $this->caseIn($planId, $kind, $id);
+        if ('true' !== $case) {
+            throw new RuntimeException(\sprintf('une case écrite dans un planning ne doit écrire aucune autre : dans %s, la case lue est « %s » (true attendu)', $plan, $case));
+        }
+    }
+
+    #[Then('les vacances de février subsistent, avec leur version')]
+    public function lesVacancesDeFevrierSubsistent(): void
+    {
+        $this->lePlanningDePeriodeSubsiste();
+    }
+
+    /** Bulle, annexe de la v4 point 7 : une case du planning de saison, décochée ou recochée puis validée, ne rend aucune période « à revoir ». */
+    #[Then('les vacances de février n\'affichent pas « à revoir »')]
+    public function lesVacancesDeFevrierNeSontPasARevoir(): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->februaryPlanId), $this->token);
+        if (200 !== $plan['status'] || false !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('les vacances de février ne devraient pas être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
     }
 
     #[When('/^je crée (?P<objet>l\'équipe « Loisir 2 »|le gymnase « Est », ouvert dans la grille des vacances)$/u')]
@@ -1084,6 +1158,19 @@ final class SoclePlansContext extends BaseContext
         }
 
         $this->teardownSmallClub();
+    }
+
+    /** `team|<id>` ou `venue|<id>` : l'équipe ou le gymnase du petit club qui porte ce nom. */
+    private function namedObject(string $name): string
+    {
+        if (isset($this->smallClubTeamIds[$name])) {
+            return 'team|' . $this->smallClubTeamIds[$name];
+        }
+        if (isset($this->smallClubVenueIds[$name])) {
+            return 'venue|' . $this->smallClubVenueIds[$name];
+        }
+
+        throw new RuntimeException(\sprintf('« %s » ne nomme ni une équipe ni un gymnase du petit club', $name));
     }
 
     /**

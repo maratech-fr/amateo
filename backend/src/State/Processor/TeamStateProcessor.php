@@ -108,7 +108,6 @@ class TeamStateProcessor extends AbstractStateProcessor
         // (afterPersist) ; ils ne vivent plus sur l'équipe.
         $this->createdSocleValues = array_filter(['sessionsPerWeek' => $input->sessionsPerWeek, 'maxSessionsPerDay' => $input->maxSessionsPerDay], static fn (?int $value): bool => null !== $value);
         $entity->setMinSessionsOverride($input->minSessionsOverride);
-        $entity->setIsActive($input->isActive ?? true);
 
         $isCtc = $input->isCtc ?? false;
         $entity->setIsCtc($isCtc);
@@ -195,7 +194,6 @@ class TeamStateProcessor extends AbstractStateProcessor
         if (null !== $input->minSessionsOverride) {
             $entity->setMinSessionsOverride($input->minSessionsOverride);
         }
-        $entity->setIsActive($input->isActive ?? $entity->getIsActive());
 
         // Entente (CTC) : PERCEPTION INTERNE, aucune garde d'engagement (modifiable comme le nom,
         // contrairement au `level`). Même idiome « PUT partiel » que les champs ci-dessus : absent =

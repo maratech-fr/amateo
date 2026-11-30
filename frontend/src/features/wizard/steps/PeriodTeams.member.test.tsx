@@ -18,7 +18,7 @@ import type { Team } from "../api";
 const h = vi.hoisted(() => ({ canManage: true, create: vi.fn(() => Promise.resolve({})) }));
 
 const team = (id: string, name: string, priorityTierId: number): Team =>
-  ({ id, name, sportCategoryId: "cat", priorityTierId, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true }) as Team;
+  ({ id, name, sportCategoryId: "cat", priorityTierId, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2 }) as Team;
 
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/session/queries")>()),

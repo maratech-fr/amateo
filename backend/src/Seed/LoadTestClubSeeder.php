@@ -369,7 +369,6 @@ final class LoadTestClubSeeder
                 $venue->setSeasonId($seasonId);
                 $venue->setName($name);
                 $venue->setSource('fixture');
-                $venue->setIsActive(true);
                 $venue->setCanSplit(0 === $k % 2);
                 $manager->persist($venue);
             }
@@ -426,7 +425,6 @@ final class LoadTestClubSeeder
                 $team->setLevel($level);
                 $team->setGender($gender);
                 $team->setTierOrder($tierOrders[$tier]);
-                $team->setIsActive(true);
                 $manager->persist($team);
                 $createdSessions[$team->getId()] = ['sessionsPerWeek' => $sessions];
             }

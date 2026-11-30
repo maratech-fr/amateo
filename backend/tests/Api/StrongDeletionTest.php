@@ -7,6 +7,7 @@ namespace App\Tests\Api;
 use App\Entity\ScheduleSlotTemplate;
 use App\Enum\FixtureStatus;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\StrongDeletionDecorTrait;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
@@ -88,6 +89,24 @@ final class StrongDeletionTest extends WebTestCase
 
         self::assertSame(204, $this->deleteObject('teams', $team->getId()), 'elle passe sans jeton');
         self::assertFalse($this->rowExists('team', $team->getId()));
+    }
+
+    /**
+     * Lot 6, PR 4 : tout gymnase a désormais sa ligne de participation au planning de saison ; seule, elle ne touche aucun
+     * planning et ne rend pas la suppression forte, comme celle d'une équipe (cas précédent). Témoin : la ligne existe.
+     */
+    public function testAVenueWithNothingButItsOwnParticipationIsDeletedWithASimpleConfirmation(): void
+    {
+        $venue = $this->deletionVenue('Gymnase en double');
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        self::assertSame(1, (int) $this->em()->getConnection()->fetchOne('SELECT COUNT(*) FROM plan_venue WHERE venue_id = ? AND participates', [$venue->getId()]), 'témoin : le gymnase a sa ligne de participation au planning de saison');
+        $impact = $this->impactOf('venues', $venue->getId());
+        self::assertSame([], $impact['lines'] ?? null, 'témoin : rien n\'en dépend');
+        self::assertSame([], $impact['plans'] ?? null, 'sa seule ligne de participation ne touche aucun planning');
+        self::assertFalse($impact['strong'] ?? null, 'sa seule ligne de participation ne rend pas la suppression forte');
+
+        self::assertSame(204, $this->deleteObject('venues', $venue->getId()), 'elle passe sans jeton');
+        self::assertFalse($this->rowExists('venue', $venue->getId()));
     }
 
     /** La même équipe avec une séance dans le planning de saison en vigueur : la suppression reste forte. */

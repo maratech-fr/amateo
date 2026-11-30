@@ -45,9 +45,6 @@ class VenueInput
     public ?string $externalRef = null;
 
     #[Groups(['write'])]
-    public ?bool $isActive = null;
-
-    #[Groups(['write'])]
     public ?bool $canSplit = null;
 
     /**

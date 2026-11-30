@@ -134,6 +134,8 @@ Voici ce que fait la branche de base, dans l'ordre :
 
    > Exemple : SM3 part avec `sessionsPerWeek: 2` et son `ageMin` ; son niveau `HONNEUR` ne part pas.
 
+   Une équipe (ou un gymnase) **décochée** du plan généré, planning de saison compris, ne part pas, ni ses séances, ni les règles et passerelles qui la visent (`ScheduleConstraintBuilder::buildForSocle`, mêmes filtres que la demande d'une période) ; la coche vit sur la ligne `plan_team` / `plan_venue` du plan, jamais sur l'équipe ou le gymnase. Un plan sans équipe cochée, ou sans gymnase coché, est refusé 422 avant le moteur (`GenerationBlockersGuard`).
+
 3. **Entraîneurs actifs** (`coaches[]`) : récupère tous les entraîneurs, sérialisés avec leur **identité et métadonnées seules** (nom, `isEmployee`, `maxDaysOverride`, etc.). Leurs indisponibilités ne sont **pas** portées par l'objet coach : ce sont des contraintes `COACH_AVAILABILITY` dans `constraints[]`. Les liens d'encadrement (`TeamCoach`) sont eux aussi sérialisés en contraintes dédiées.
 
    > Exemple : l'objet coach de Coach 05 ne contient que son identité. Son indisponibilité du vendredi voyage dans `constraints[]` (`COACH_AVAILABILITY`, `scopeTargetId` = Coach 05, `config: {unavailableDays: [5]}` — la cible est le scope, SEC-13), et ses encadrements SM1 (MAIN) / SM2 (ASSISTANT) en contraintes issues de `TeamCoach`.

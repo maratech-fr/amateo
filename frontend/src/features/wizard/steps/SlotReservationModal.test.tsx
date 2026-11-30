@@ -25,11 +25,11 @@ vi.mock("../queries", () => ({
 import { SlotReservationModal } from "./SlotReservationModal";
 
 const team = (id: string, name: string, sessionsPerWeek = 2): Team =>
-  ({ id, name, sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: "M", level: null, sessionsPerWeek, isActive: true }) as Team;
+  ({ id, name, sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: "M", level: null, sessionsPerWeek }) as Team;
 
 const TEAMS: Team[] = [team("a", "SM1"), team("b", "SM2"), team("c", "SM3"), team("d", "SM4")];
 const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null }];
-const VENUE: Venue = { id: "v1", name: "Gymnase A", color: null, canSplit: true, isActive: true };
+const VENUE: Venue = { id: "v1", name: "Gymnase A", color: null, canSplit: true };
 const SLOT: VenueTrainingSlot = { id: "slot1", venueId: "v1", dayOfWeek: 1, startTime: "18:00", durationMinutes: 90, capacity: 2 };
 
 const block = (id: string, teamIds: string[], commonSessions = 1): SharedTrainingBlock =>
@@ -102,7 +102,7 @@ describe("SlotReservationModal — relais de l'adjoint (chantier H)", () => {
     { id: "tc-d", teamId: "d", coachId: "m", role: "MAIN" as const, wishRecipient: false },
     { id: "tc-j", teamId: "d", coachId: "j", role: "ASSISTANT" as const, wishRecipient: false },
   ];
-  const V2: Venue = { id: "v2", name: "Gymnase B", color: null, canSplit: false, isActive: true };
+  const V2: Venue = { id: "v2", name: "Gymnase B", color: null, canSplit: false };
   // Les coachs NOMMÉS, comme `useWizardCoaches`/`listCoaches` les sert : le CTA de relais doit
   // nommer l'adjoint éligible (« Jules Martin »), pas un « adjoint » générique.
   const COACHES: Coach[] = [

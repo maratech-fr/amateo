@@ -74,6 +74,7 @@ class Team implements TenantOwnedInterface
     #[ORM\Column(type: 'smallint', nullable: true)]
     private ?int $minSessionsOverride = null;
 
+    // Ni lue ni écrite depuis le lot 6, PR 4 : la participation vit sur la ligne du plan ; la colonne part en PR 10.
     #[ORM\Column(type: 'boolean')]
     private bool $isActive = true;
 
