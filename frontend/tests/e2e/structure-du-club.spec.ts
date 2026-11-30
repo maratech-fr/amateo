@@ -46,7 +46,9 @@ test("structure du club : créer, renommer et supprimer une équipe ; saisir le 
 
     // --- L'entrée : le menu du compte mène à la page.
     await page.getByRole("button", { name: "Menu du compte" }).click();
-    await page.getByRole("menuitem", { name: "Structure du club" }).click();
+    const entry = page.getByRole("menuitem", { name: "Structure du club" });
+    await expect(entry, "le menu du compte offre « Structure du club »").toBeVisible({ timeout: 15_000 });
+    await entry.click();
     await expect(page).toHaveURL(/\/structure/, { timeout: 15_000 });
     await settleVeil(page);
     await expect(page.getByRole("heading", { level: 1, name: "Structure du club" })).toBeVisible({ timeout: 20_000 });
