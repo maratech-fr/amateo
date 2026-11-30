@@ -18,3 +18,7 @@ Fonctionnalité: Un membre lit, le gestionnaire écrit
     Alors ce membre lit le téléphone et l'e-mail de « Paul »
     Et sa tentative de les modifier est refusée : « Cette action est réservée aux gestionnaires. »
     Et le téléphone et l'e-mail de « Paul » n'ont pas changé
+    Quand le gestionnaire modifie « Paul » sans envoyer ses contacts
+    Alors le téléphone et l'e-mail de « Paul » n'ont pas changé
+    Quand le gestionnaire vide le téléphone de « Paul », puis son e-mail
+    Alors « Paul » n'a plus ni téléphone ni e-mail

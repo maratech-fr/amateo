@@ -109,6 +109,20 @@ test("structure du club : créer, renommer et supprimer une équipe ; saisir le 
     await expect(page.locator(`[data-coach-id="${coachId}"]`).getByText(PHONE), "le téléphone est relu dans la liste après rechargement").toBeVisible({ timeout: 20_000 });
     const coach = (await listOf(page, "/api/coaches")).find((c) => c.id === coachId);
     expect(coach?.phone, "le serveur porte le téléphone saisi").toBe(PHONE);
+
+    // --- Vider le téléphone : le champ effacé s'enregistre, et rien ne revient après rechargement.
+    const reloadedCard = page.locator(`[data-coach-id="${coachId}"]`);
+    await reloadedCard.getByRole("button", { name: "Éditer le coach" }).click();
+    const phoneCleared = writeTo(page, "PUT", `/api/coaches/${coachId}`);
+    await reloadedCard.getByRole("textbox", { name: "Téléphone" }).fill("");
+    await page.keyboard.press("Tab");
+    await phoneCleared;
+    await page.reload();
+    await settleVeil(page);
+    await expect(page.locator(`[data-coach-id="${coachId}"]`), "la carte du coach est rendue après rechargement").toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(`[data-coach-id="${coachId}"]`).getByText(PHONE), "le téléphone vidé ne revient pas après rechargement").toHaveCount(0);
+    const cleared = (await listOf(page, "/api/coaches")).find((c) => c.id === coachId);
+    expect(cleared?.phone ?? null, "le serveur n'a plus de téléphone pour ce coach").toBeNull();
   } finally {
     await page.request.delete("/api/me", { data: { password: PASSWORD } }).catch(() => undefined);
   }

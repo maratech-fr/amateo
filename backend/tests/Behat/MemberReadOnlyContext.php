@@ -193,7 +193,44 @@ final class MemberReadOnlyContext extends BaseContext
         $phone = $read['json']['phone'] ?? null;
         $email = $read['json']['email'] ?? null;
         if (200 !== $read['status'] || $this->coachPhone !== $phone || $this->coachEmail !== $email) {
-            throw new RuntimeException(\sprintf('après le refus, « Paul » porte le téléphone « %s » et l\'e-mail « %s » (attendus « %s » et « %s »)', \is_string($phone) ? $phone : 'absent', \is_string($email) ? $email : 'absent', $this->coachPhone, $this->coachEmail));
+            throw new RuntimeException(\sprintf('« Paul » porte le téléphone « %s » et l\'e-mail « %s » (attendus « %s » et « %s »)', \is_string($phone) ? $phone : 'absent', \is_string($email) ? $email : 'absent', $this->coachPhone, $this->coachEmail));
+        }
+    }
+
+    /** Un PUT partiel : un champ absent du corps reste tel quel (ici, ni téléphone ni e-mail). */
+    #[When('le gestionnaire modifie « Paul » sans envoyer ses contacts')]
+    public function leGestionnaireModifiePaulSansSesContacts(): void
+    {
+        $put = $this->apiPut(\sprintf('coaches/%s', $this->coachId), ['firstName' => 'Paul', 'isEmployee' => true], $this->managerToken);
+        if (200 !== $put['status']) {
+            throw new RuntimeException(\sprintf('la modification de « Paul » sans contacts a répondu %d : %s', $put['status'], json_encode($put['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /**
+     * Lot 6, PR 6 — vider un contact, c'est l'envoyer à `null` : le geste de l'écran quand le gestionnaire efface le
+     * champ (`PeopleEditor`, `phone.trim() || null`). Deux PUT, un champ chacun, comme deux champs vidés l'un après
+     * l'autre ; le champ que le PUT n'envoie pas reste tel quel (étape précédente).
+     */
+    #[When('le gestionnaire vide le téléphone de « Paul », puis son e-mail')]
+    public function leGestionnaireVideLesContactsDePaul(): void
+    {
+        foreach (['phone', 'email'] as $field) {
+            $put = $this->apiPut(\sprintf('coaches/%s', $this->coachId), ['firstName' => 'Paul', $field => null], $this->managerToken);
+            if (200 !== $put['status']) {
+                throw new RuntimeException(\sprintf('vider « %s » de « Paul » a répondu %d : %s', $field, $put['status'], json_encode($put['json'], \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+    }
+
+    #[Then('« Paul » n\'a plus ni téléphone ni e-mail')]
+    public function paulNAPlusDeContacts(): void
+    {
+        $read = $this->apiGet(\sprintf('coaches/%s', $this->coachId), $this->managerToken);
+        $phone = $read['json']['phone'] ?? null;
+        $email = $read['json']['email'] ?? null;
+        if (200 !== $read['status'] || (null !== $phone && '' !== $phone) || (null !== $email && '' !== $email)) {
+            throw new RuntimeException(\sprintf('après les avoir vidés, « Paul » porte encore le téléphone « %s » et l\'e-mail « %s »', \is_string($phone) ? $phone : 'aucun', \is_string($email) ? $email : 'aucun'));
         }
     }
 
