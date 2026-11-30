@@ -238,12 +238,8 @@ final class MemberReadOnlyContext extends BaseContext
     public function nettoyer(): void
     {
         if ('' !== $this->coachId) {
-            // La fiche de la personne survit au coach (lot 3) : lue avant, effacée après, pour ne laisser aucun contact au club de démonstration.
-            $personId = $this->dbalScalar(\sprintf('SELECT person_id AS behatval FROM coach WHERE id=\'%s\'', $this->coachId), admin: true);
+            // L'identité vit sur la ligne du coach : elle part avec lui, aucun contact ne reste au club de démonstration.
             $this->apiDeleteConfirmed('coaches', $this->coachId, $this->managerToken);
-            if ('' !== $personId) {
-                $this->dbalExec(\sprintf('DELETE FROM person WHERE id=\'%s\' AND NOT EXISTS (SELECT 1 FROM coach WHERE person_id=\'%s\')', $personId, $personId), admin: true);
-            }
         }
         if ('' !== $this->memberUserId) {
             $this->dbalExec(\sprintf('DELETE FROM club_user WHERE user_id=\'%s\'', $this->memberUserId), admin: true);

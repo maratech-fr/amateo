@@ -25,7 +25,6 @@ use App\Service\ConflictCoachMailing;
 use App\Service\ConflictMailingLock;
 use App\Service\SeasonResolver;
 use App\Service\SocleGuard;
-use App\Structure\PersonDirectory;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
@@ -376,7 +375,7 @@ final class ConflictCoachMailApiTest extends WebTestCase
         foreach ([$this->karim, $this->emma] as $coach) {
             \assert($coach instanceof Coach);
             $rows = $this->receipts($coach);
-            self::assertSame($fingerprints, array_keys($rows), \sprintf('%s détient un reçu par conflit envoyé', self::getContainer()->get(PersonDirectory::class)->of($coach)->firstName));
+            self::assertSame($fingerprints, array_keys($rows), \sprintf('%s détient un reçu par conflit envoyé', $coach->getFirstName()));
             self::assertMatchesRegularExpression('/^[0-9a-f]{40}$/', (string) array_values($rows)[0], 'le reçu porte le digest du contenu affiché');
         }
         self::assertSame([], array_values(array_diff($this->receiptCoachIds(), $this->memory())), 'tout coach ayant un reçu est en mémoire');
@@ -1090,7 +1089,7 @@ final class ConflictCoachMailApiTest extends WebTestCase
     {
         $this->scopeGucToClub($this->club->getId());
         $coach = $this->newCoach($this->club->getId(), $this->season->getId(), $first, $last)->setIsActive(true);
-        $this->personOf($coach)->setEmail($email);
+        $this->managedCoach($coach)->setEmail($email);
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -1245,7 +1244,7 @@ final class ConflictCoachMailApiTest extends WebTestCase
     private function setEmail(Coach $coach, ?string $email): void
     {
         $this->scopeGucToClub($this->club->getId());
-        $this->em->getConnection()->executeStatement('UPDATE person SET email = :e WHERE id = :id', ['e' => $email, 'id' => $coach->getPersonId()]);
+        $this->em->getConnection()->executeStatement('UPDATE coach SET email = :e WHERE id = :id', ['e' => $email, 'id' => $coach->getId()]);
     }
 
     private function member(string $role): User
@@ -1360,7 +1359,7 @@ final class ConflictCoachMailApiTest extends WebTestCase
                 return $row;
             }
         }
-        self::fail(\sprintf('%s absent de l\'aperçu (%s)', self::getContainer()->get(PersonDirectory::class)->of($coach)->firstName, mb_substr((string) json_encode($preview), 0, 300)));
+        self::fail(\sprintf('%s absent de l\'aperçu (%s)', $coach->getFirstName(), mb_substr((string) json_encode($preview), 0, 300)));
     }
 
     /**

@@ -13,7 +13,6 @@ use App\Entity\ConflictResolution;
 use App\Entity\FbiCorrection;
 use App\Entity\Fixture;
 use App\Entity\OpponentDirectoryEntry;
-use App\Entity\Person;
 use App\Entity\Season;
 use App\Entity\TeamCoach;
 use App\Entity\User;
@@ -670,9 +669,7 @@ final class FixtureConflictsApiTest extends WebTestCase
         $seasonId = $this->em->getRepository(Season::class)->findOneBy(['clubId' => $club->getId()])?->getId();
         self::assertNotNull($seasonId);
 
-        $person = (new Person)->setClubId($club->getId())->setFirstName('Second')->setLastName('Coach');
-        $this->em->persist($person);
-        $coach = new Coach($person)->setClubId($club->getId())->setSeasonId($seasonId);
+        $coach = new Coach()->setFirstName('Second')->setLastName('Coach')->setClubId($club->getId())->setSeasonId($seasonId);
         $this->em->persist($coach);
         $this->em->flush();
 

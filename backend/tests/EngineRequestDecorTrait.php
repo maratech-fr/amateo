@@ -15,7 +15,6 @@ use App\Entity\Competition;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
-use App\Entity\Person;
 use App\Entity\Place;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -203,12 +202,8 @@ trait EngineRequestDecorTrait
                 ->setSportCategoryId(self::ER_CATEGORY)->setPriorityTierId($tier)->setName($name)->setIsActive(true));
         }
 
-        $alix = (new Person)->setClubId(self::ER_CLUB)->setFirstName('Alix')->setLastName('Entraîneur');
-        $bao = (new Person)->setClubId(self::ER_CLUB)->setFirstName('Bao')->setLastName('Entraîneur');
-        $em->persist($alix);
-        $em->persist($bao);
-        $em->persist(new Coach($alix)->setId(self::ER_COACH_A)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
-        $em->persist(new Coach($bao)->setId(self::ER_COACH_B)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
+        $em->persist(new Coach()->setFirstName('Alix')->setLastName('Entraîneur')->setId(self::ER_COACH_A)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
+        $em->persist(new Coach()->setFirstName('Bao')->setLastName('Entraîneur')->setId(self::ER_COACH_B)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
         $em->flush();
         // Chaque équipe a sa ligne dans le plan de saison : 2 séances, 1 par jour.
         static::getContainer()->get(PlanComposition::class)->ensureLines(self::ER_SEASON);

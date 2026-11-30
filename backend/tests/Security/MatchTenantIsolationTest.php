@@ -1829,7 +1829,7 @@ final class MatchTenantIsolationTest extends WebTestCase
     private function soloCoachInConflict(Club $club, Season $season, string $email): Coach
     {
         $coach = $this->createCoach($club, $season, 'Solo');
-        $this->personOf($coach)->setEmail($email);
+        $this->managedCoach($coach)->setEmail($email);
         $teams = [$this->createTeam($club, $season, 'U15'), $this->createTeam($club, $season, 'SM2')];
         $this->scopeGucToClub($club->getId());
         foreach ($teams as $i => $team) {
