@@ -90,8 +90,10 @@ final class QuittedSeasonContactsTest extends KernelTestCase
         self::assertIsArray($details);
         ksort($details);
         self::assertSame(['coaches' => 2, 'seasonId' => $quitted, 'venues' => 1], $details, 'identifiants et comptes : Paul et Léa avaient un contact, Sam aucun ; le Gymnase Nord seul une adresse');
+        // L'identifiant de la saison, déjà comparé à l'identique, sort du balayage : un UUID aléatoire peut contenir « 06 ».
+        $scanned = (string) json_encode(array_diff_key($details, ['seasonId' => true]));
         foreach (['Paul', 'Martin', 'Léa', 'paul.', '06', 'rue du Nord', 'Gymnase'] as $leak) {
-            self::assertStringNotContainsString($leak, (string) $audits[0]['details'], 'la trace ne porte ni un nom, ni un contact, ni une adresse');
+            self::assertStringNotContainsString($leak, $scanned, 'la trace ne porte ni un nom, ni un contact, ni une adresse');
         }
     }
 
