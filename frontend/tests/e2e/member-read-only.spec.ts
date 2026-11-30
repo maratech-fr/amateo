@@ -214,7 +214,7 @@ async function deleteConfirmed(manager: Page, route: "teams" | "venues" | "coach
 
 /**
  * Bulle, PR 2 (ligne 14 du plan) — décor du bandeau de structure, posé par le GESTIONNAIRE et par l'API (geste réel) :
- * une équipe créée (elle reçoit sa ligne dans le planning de saison) puis supprimée — le planning de saison est touché,
+ * une équipe créée avec une règle à elle (rangée au planning de saison) puis supprimée — le planning de saison est touché,
  * le serveur le marque « à revoir », ainsi que les plannings de période en cours ou à venir où l'équipe est arrivée
  * décochée. Rend l'id du planning de saison ; en `finally`, chaque planning marqué par ce décor s'éteint par « J'ai vu »
  * ({@link structureMarkedPlanIds}).
@@ -228,7 +228,14 @@ async function markSeasonPlanByDeletingATeam(manager: Page): Promise<string> {
   expect(model, "décor : le club seedé a au moins une équipe").toBeDefined();
   const created = await manager.request.post("/api/teams", { data: { name: `Éphémère ${uniqueAra("t")}`, sportCategoryId: model.sportCategoryId, priorityTierId: 5, sessionsPerWeek: 1 } });
   expect(created.status(), `création de l'équipe éphémère (HTTP ${created.status()})`).toBe(201);
-  const removed = await deleteConfirmed(manager, "teams", ((await created.json()) as { id: string }).id);
+  const teamId = ((await created.json()) as { id: string }).id;
+  // Lot 6, PR 2 (détail tranché 2) : la seule ligne de participation ne touche pas le planning ; une règle de l'équipe,
+  // rangée au planning de saison, le touche.
+  const rule = await manager.request.post("/api/constraints", {
+    data: { name: "Éphémère · pas avant 18:00", scope: "TEAM", scopeTargetId: teamId, family: "TIME", ruleType: "HARD", config: { minStartTime: "18:00" }, isActive: true },
+  });
+  expect(rule.status(), `règle de l'équipe éphémère (HTTP ${rule.status()})`).toBe(201);
+  const removed = await deleteConfirmed(manager, "teams", teamId);
   expect(removed.status(), `suppression de l'équipe éphémère (HTTP ${removed.status()})`).toBe(204);
   const plan = (await (await manager.request.get(`/api/schedule_plans/${planId}`)).json()) as { structureChanged?: boolean };
   expect(plan.structureChanged, "décor : la suppression marque le planning de saison « à revoir »").toBe(true);
