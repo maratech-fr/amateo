@@ -1,3 +1,4 @@
+import { Info } from "lucide-react";
 import { useSearchParams } from "react-router";
 
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
@@ -54,7 +55,7 @@ export function StructurePage() {
     <div className="space-y-6">
       <PageHeader title={STRUCTURE_TEXTS.pageTitle} screen="/structure" />
       <ReadOnlyNotice />
-      {contactsCleared ? <NoticeBanner tone="muted" role="status" message={STRUCTURE_TEXTS.quittedSeasonNotice} /> : null}
+      {contactsCleared ? <NoticeBanner tone="muted" role="status" icon={<Info className="size-4" />} message={STRUCTURE_TEXTS.quittedSeasonNotice} /> : null}
       <Tabs tabs={TABS} activeTab={active} onTabChange={selectTab} ariaLabel={STRUCTURE_TEXTS.tabsLabel} idPrefix={ID_PREFIX} />
       <TabPanel tabId={active} idPrefix={ID_PREFIX} active>
         {"equipes" === active ? <TeamsTab /> : null}
