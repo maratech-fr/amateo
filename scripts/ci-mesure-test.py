@@ -237,6 +237,15 @@ sys.exit(1)
 """
 
 
+def current_cycle():
+    """Jour de renouvellement valable quel que soit le jour de la CI (la CLI refuse 29-31 : borné à
+    28) et la date de renouvellement que la CLI en tire aujourd'hui — ce jour du mois en cours,
+    jamais après aujourd'hui."""
+    today = datetime.now(timezone.utc).date()
+    cycle_day = min(today.day, 28)
+    return cycle_day, today.replace(day=cycle_day)
+
+
 class CliCase(MesureCase):
     def setUp(self):
         super().setUp()
@@ -277,13 +286,13 @@ class Cli(CliCase):
         self.assertNotIn("Minutes facturées", done.stdout)
 
     def test_the_quota_code_is_the_exit_code(self):
-        """De bout en bout : 2 310 minutes depuis le renouvellement (aujourd'hui) — code 3, la phrase de la réserve imprimée."""
-        today = datetime.now(timezone.utc).date()
-        billing = {"usageItems": [item(today.isoformat(), 2310)]}
-        done = self.run_cli({"billing": billing}, "--cycle-day", str(today.day))
+        """De bout en bout : 2 310 minutes depuis le dernier renouvellement — code 3, la phrase de la réserve imprimée avec sa date."""
+        cycle_day, since = current_cycle()
+        billing = {"usageItems": [item(since.isoformat(), 2310)]}
+        done = self.run_cli({"billing": billing}, "--cycle-day", str(cycle_day))
 
         self.assertEqual(3, done.returncode, done.stdout + done.stderr)
-        self.assertIn(f"Minutes facturées depuis le {today.isoformat()} : 2 310 sur 3 000 (77 %). {LOT_SWITCH}", done.stdout)
+        self.assertIn(f"Minutes facturées depuis le {since.isoformat()} : 2 310 sur 3 000 (77 %). {LOT_SWITCH}", done.stdout)
 
 
 def weekly_run(conclusion):
@@ -295,9 +304,9 @@ class WeeklyCoverageReading(CliCase):
     (décision de l'orchestrateur, PR 2) : `failure` = un plancher est franchi."""
 
     def run_weekly(self, runs):
-        today = datetime.now(timezone.utc).date()
-        billing = {"usageItems": [item(today.isoformat(), 100)]}
-        return self.run_cli({"billing": billing, "weekly": runs}, "--cycle-day", str(today.day))
+        cycle_day, since = current_cycle()
+        billing = {"usageItems": [item(since.isoformat(), 100)]}
+        return self.run_cli({"billing": billing, "weekly": runs}, "--cycle-day", str(cycle_day))
 
     def test_a_red_weekly_run_prints_the_roadmap_line_to_open(self):
         """Relevé rouge : la ligne de roadmap à ouvrir dans la prochaine PR est imprimée."""
