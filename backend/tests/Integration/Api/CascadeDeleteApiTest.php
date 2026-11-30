@@ -43,6 +43,7 @@ use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
@@ -69,6 +70,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     use ComposesPlanConstraintsTrait;
     use CreatesCompetitionsTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use StagesFixturesTrait;
     use TenantGucTrait;
 
@@ -529,6 +531,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     /** @return string the persisted entity id */
     private function persist(object $entity): string
     {
+        $this->ensureReferencedStructureOf($entity);
         $this->em->persist($entity);
         $this->em->flush();
 

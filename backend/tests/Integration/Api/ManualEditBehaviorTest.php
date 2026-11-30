@@ -14,6 +14,7 @@ use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -33,6 +34,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class ManualEditBehaviorTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -179,6 +181,7 @@ final class ManualEditBehaviorTest extends WebTestCase
         // startTime, so the conflict comparison operates on the same date basis.
         $slot->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startHm));
         $slot->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         $this->em->flush();
 

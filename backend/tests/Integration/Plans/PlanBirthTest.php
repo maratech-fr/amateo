@@ -19,6 +19,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanBirth;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\Security\PeriodPlanBirthTest as PeriodPlanBirthGestureTest;
 use App\Tests\TenantGucTrait;
@@ -48,6 +49,7 @@ use Symfony\Component\Uid\Uuid;
 #[Group('integration')]
 final class PlanBirthTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string TEAM_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -153,6 +155,7 @@ final class PlanBirthTest extends KernelTestCase
         $this->em->persist($block);
         $this->em->flush();
         foreach ([self::TEAM_A, self::TEAM_B] as $teamId) {
+            $this->ensureTeamRow($teamId, $clubId, $seasonId);
             $this->em->persist((new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($this->soclePlanId)
                 ->setBlockId($block->getId())->setTeamId($teamId));
         }

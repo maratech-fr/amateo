@@ -29,6 +29,7 @@ use App\Service\ScheduleResultImporter;
 use App\Service\SolverMetricsMapper;
 use App\Service\SolverMetricsRecorder;
 use App\Service\TenantConnectionContext;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\CrossStack\EngineFailureTypeMirrorTest;
 use App\Tests\TenantGucTrait;
 use DAMA\DoctrineTestBundle\PHPUnit\PHPUnitExtension;
@@ -52,6 +53,7 @@ use Symfony\Component\Mercure\Update;
 #[Group('integration')]
 final class GenerateScheduleFailureTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     /** Le préfixe de slug du seul club dont la copie est refusée par le déclencheur de test. */
@@ -378,6 +380,7 @@ final class GenerateScheduleFailureTest extends KernelTestCase
         $placement->setStartTime(new DateTimeImmutable('18:00'));
         $placement->setDurationMinutes(90);
         $placement->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($placement, withPlanLines: true);
         $em->persist($placement);
 
         // La V2 à régénérer.

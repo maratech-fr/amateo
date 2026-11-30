@@ -20,6 +20,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\VenuePeriodMode;
 use App\Service\PlanVenueClosures;
 use App\Service\SchedulePlanProvisioner;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -44,6 +45,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class PlanVenueClosuresTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -284,6 +286,7 @@ final class PlanVenueClosuresTest extends KernelTestCase
      */
     private function override(Club $club, Season $season, string $schedulePlanId, ?VenuePeriodMode $mode, array $dayOverrides): PlanVenue
     {
+        $this->ensureVenueRow(self::VENUE, $club->getId(), $season->getId());
         $override = (new PlanVenue)
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSchedulePlanId($schedulePlanId)->setVenueId(self::VENUE)

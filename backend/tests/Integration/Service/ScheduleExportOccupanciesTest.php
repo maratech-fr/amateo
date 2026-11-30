@@ -35,6 +35,7 @@ use App\Service\SpreadsheetGenerator;
 use App\Storage\LogoStorage;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -76,6 +77,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -460,7 +462,9 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $placed->setClubId($this->club->getId());
         $placed->setSeasonId($this->season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $teamId = $this->uuid();
+        $this->ensureTeamRow($teamId, $this->club->getId(), $this->season->getId());
+        $placed->setTeamId($teamId);
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek($day);
         $placed->setStartTime(new DateTimeImmutable($start));

@@ -17,6 +17,7 @@ use App\Export\ScheduleExportData;
 use App\Export\ScheduleExportDataProvider;
 use App\State\Provider\AbstractStateProvider;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use App\Tests\Unit\Service\PdfGridCoachNameTest;
 use DateTimeImmutable;
@@ -62,6 +63,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class ScheduleExportCoachResolutionTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -195,6 +197,7 @@ final class ScheduleExportCoachResolutionTest extends KernelTestCase
 
     private function linkCoach(Club $club, Season $season, string $teamId, string $coachId, TeamCoachRole $role, ?string $id = null): void
     {
+        $this->ensureTeamRow($teamId, $club->getId(), $season->getId());
         $link = new TeamCoach;
         if (null !== $id) {
             $link->setId($id);
