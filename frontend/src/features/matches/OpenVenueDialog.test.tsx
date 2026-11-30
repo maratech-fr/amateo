@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Venue } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { OpenVenueDialog } from "./OpenVenueDialog";
 import { MATCHES_TEXTS } from "./texts";
 
@@ -18,7 +18,7 @@ vi.mock("@/shared/session/queries", () => ({
   useWorkingSeason: () => ({ id: "season-1", name: "2026-2027", startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true, isReadonly: false }),
 }));
 
-const venue: Venue = { id: "venue-1", name: "Gymnase A", color: null, externalLabels: [] };
+const venue: Venue = { id: "venue-1", name: "Gymnase A", color: null, externalLabels: [], canSplit: false };
 
 function open(matchDate = "2026-11-11") {
   const onClose = vi.fn();

@@ -4,6 +4,8 @@ import { HTTPError, TimeoutError } from "ky";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { teamsKey } from "@/shared/structure/teams";
+import * as structureApi from "@/shared/structure/api";
 import * as matchesApi from "./api";
 import { MATCHES_EXPORT_TEXTS } from "./texts/export";
 import {
@@ -44,8 +46,8 @@ import {
   useUpdateSportCategoryDuration,
   useVenueMatchWindows,
   useVenueLabelInventory,
-  useVenues,
 } from "./queries";
+import { useVenues } from "@/shared/structure/venues";
 
 // FRT-20 (2ᵉ tranche) — on n'exerce QUE `queries.ts` : le module voisin `./api` est le SEUL
 // double (patron vivant du dépôt, cf. wizard/queries.test.tsx & cockpit/queries.test.tsx). Les
@@ -64,7 +66,6 @@ vi.mock("./api", () => ({
   getLatestFbiIngestion: vi.fn().mockResolvedValue({ latest: null }),
   getVenueMatchWindows: vi.fn().mockResolvedValue([]),
   getSportCategoryDurations: vi.fn().mockResolvedValue([]),
-  getVenues: vi.fn().mockResolvedValue([]),
   listFfbbSalles: vi.fn().mockResolvedValue({ postalCode: null, salles: [] }),
   getVenueSuggestions: vi.fn().mockResolvedValue([]),
   getLeagueValidationOutlook: vi.fn().mockResolvedValue({ matured: [], toTreat: [], missingDeadline: [], totalValidatable: 0, swept: 0 }),
@@ -103,6 +104,9 @@ vi.mock("./api", () => ({
   putConflictResolution: vi.fn().mockResolvedValue({ fingerprint: "fp-1", resolution: { status: "DEROGATION_REQUESTED", note: null, updatedAt: "2026-10-03T20:45:00+02:00" } }),
   deleteConflictResolution: vi.fn().mockResolvedValue(undefined),
   exportFixturesPdf: vi.fn(),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listVenues: vi.fn().mockResolvedValue([]),
 }));
 
 // La barre de toasts est mockée pour ces cas (aucun autre test du fichier ne l'asserte) :
@@ -175,7 +179,7 @@ describe("matches queries — le radar de conflits est réellement rafraîchi (e
     await waitFor(() => expect(matchesApi.getConflicts).toHaveBeenCalledTimes(2));
     // L'engagement d'équipe (isEngaged) ne voyage QUE dans ['wizard','teams'] — aucun lecteur
     // de ce module ne l'expose, donc c'est le seul cas où l'espion est la bonne preuve.
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "teams"] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: teamsKey });
   });
 
   it("usePlaceMatches (rail async) invalide le RUN de placement — le lecteur du run refetche (l'écran passe en « en cours »)", async () => {
@@ -493,7 +497,7 @@ describe("matches queries — rattacher un libellé de salle (P4-187b)", () => {
     await waitFor(() => expect(result.current.fixtures.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.venues.isSuccess).toBe(true));
     expect(matchesApi.getFixtures).toHaveBeenCalledTimes(1);
-    expect(matchesApi.getVenues).toHaveBeenCalledTimes(1);
+    expect(structureApi.listVenues).toHaveBeenCalledTimes(1);
 
     result.current.attach.mutate({ venueId: "v1", label: "GYMNASE MATEO" });
 
@@ -501,7 +505,7 @@ describe("matches queries — rattacher un libellé de salle (P4-187b)", () => {
     // Les DEUX lecteurs vivants refetchent : un rattachement pose un venueId (fixtures)
     // ET ajoute un externalLabels (venues). Si l'un manquait, il resterait à 1.
     await waitFor(() => expect(matchesApi.getFixtures).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(matchesApi.getVenues).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listVenues).toHaveBeenCalledTimes(2));
   });
 
   it("useAttachVenueLabel refetche AUSSI l'inventaire ['venue-label-inventory'] (bandeau + écran d'appariement)", async () => {
@@ -565,14 +569,14 @@ describe("matches queries — retirer un libellé de salle (P4-196)", () => {
     await waitFor(() => expect(result.current.fixtures.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.venues.isSuccess).toBe(true));
     expect(matchesApi.getFixtures).toHaveBeenCalledTimes(1);
-    expect(matchesApi.getVenues).toHaveBeenCalledTimes(1);
+    expect(structureApi.listVenues).toHaveBeenCalledTimes(1);
 
     result.current.detach.mutate({ venueId: "v1", label: "gymnase mateo" });
 
     await waitFor(() => expect(result.current.detach.isError).toBe(true));
     // L'échec n'a PAS empêché le rafraîchissement des deux lecteurs vivants.
     await waitFor(() => expect(matchesApi.getFixtures).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(matchesApi.getVenues).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listVenues).toHaveBeenCalledTimes(2));
   });
 });
 

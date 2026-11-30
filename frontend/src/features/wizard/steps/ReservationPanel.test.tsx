@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { ReservationPanel } from "./ReservationPanel";
 
 // Les hooks de données sont mockés : ce test ne porte que sur le TEXTE d'intro du panneau
@@ -14,17 +14,20 @@ vi.mock("../queries", () => ({
   useSharedTrainingBlocks: () => ({ data: [] }),
   useVenueTravelTimes: () => ({ data: [] }),
   useTeamSoloBudgets: () => ({ data: [], isPending: false, isError: false, refetch: vi.fn() }),
-  useWizardTeamCoaches: () => ({ data: new Map(), isPending: false, isError: false, refetch: vi.fn() }),
-  useWizardCoachPlayers: () => ({ data: [] }),
   useWizardConstraints: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useTeamCoaches: () => ({ data: new Map(), isPending: false, isError: false, refetch: vi.fn() }),
+  useCoachPlayers: () => ({ data: [] }),
+  useCoaches: () => ({ data: [] }),
 }));
 
 vi.mock("@/features/cockpit/queries", () => ({
   useEntryConflicts: () => ({ data: { closures: [] }, isError: false, refetch: vi.fn() }),
 }));
 
-const venue: Venue = { id: "v1", name: "Gymnase A", color: "#00aa00", canSplit: false, isActive: true } as Venue;
+const venue: Venue = { id: "v1", name: "Gymnase A", color: "#00aa00", canSplit: false, isActive: true, externalLabels: [] } as Venue;
 
 describe("ReservationPanel — l'intro énonce la survie des verrous", () => {
   it("dit que les réservations survivent aux régénérations", () => {

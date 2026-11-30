@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { listboxTrigger, openListbox, pickListboxOption } from "@/test/pickListboxOption";
 
-import type { Fixture, TeamMatchHabit, Venue, VenueClosure, VenueMatchWindow } from "./api";
+import type { Fixture, TeamMatchHabit, VenueClosure, VenueMatchWindow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import type { EnvelopeResult } from "./lib/envelope";
 import { PlacementPanel } from "./PlacementPanel";
 import { MATCHES_TEXTS } from "./texts";
@@ -34,8 +35,8 @@ const fixture: Fixture = {
   ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null,
 };
 const venues: Venue[] = [
-  { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] },
-  { id: "venue-2", name: "Gymnase Beta", color: null, externalLabels: [] },
+  { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false },
+  { id: "venue-2", name: "Gymnase Beta", color: null, externalLabels: [], canSplit: false },
 ];
 
 // Mapped envelope: 14:00 is inside, 20:00 is outside.

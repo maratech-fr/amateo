@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Fixture, Team, Venue } from "../api";
+import type { Fixture } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { buildWeekendGrid, isPlacedOnGrid, listWeekends, resolveActiveWeekend, weekendKeyOf, weekendShortLabel, weekLabel } from "./weekendGrid";
 
 const fixture = (over: Partial<Fixture> = {}): Fixture => ({
@@ -20,8 +22,8 @@ const fixture = (over: Partial<Fixture> = {}): Fixture => ({
   unplacedReason: null, neutralGround: false, reviewState: "NEW" as const, reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null, fbiEcho: null, awayTravel: null, ...over,
 });
 
-const venues = new Map<string, Venue>([["venue-1", { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [] }]]);
-const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "U13", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0 }]]);
+const venues = new Map<string, Venue>([["venue-1", { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [], canSplit: false }]]);
+const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "U13", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }]]);
 
 describe("weekendKeyOf", () => {
   it("buckets Saturday and its Sunday into the same weekend (the Saturday)", () => {
@@ -139,8 +141,8 @@ describe("enchaînement des blocs (PR F — retour fondateur 2026-09-14)", () =>
 
   it("(d) deux gymnases ne s'enchaînent jamais entre eux", () => {
     const twoVenues = new Map<string, Venue>([
-      ["venue-1", { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [] }],
-      ["venue-2", { id: "venue-2", name: "Gymnase Beta", color: "#0000aa", externalLabels: [] }],
+      ["venue-1", { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [], canSplit: false }],
+      ["venue-2", { id: "venue-2", name: "Gymnase Beta", color: "#0000aa", externalLabels: [], canSplit: false }],
     ]);
     const grid = buildWeekendGrid(
       [fixture({ id: "a", kickoffTime: "10:00", venueId: "venue-1" }), fixture({ id: "b", kickoffTime: "12:00", venueId: "venue-2" })],

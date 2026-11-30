@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { Coach, Constraint, PriorityTier, Team, TeamTag, Venue } from "@/features/wizard/api";
+import type { Constraint, PriorityTier, TeamTag } from "@/features/wizard/api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 
 import { FAMILY_ORDER, groupConstraints } from "./constraintOrder";
 

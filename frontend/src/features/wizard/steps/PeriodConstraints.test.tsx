@@ -39,10 +39,13 @@ vi.mock("../queries", () => ({
   usePeriodConstraintOverrides: () => ({ data: copies.data, isLoading: false, isError: false }),
   useUpdatePeriodConstraintOverride: () => ({ mutate: update, isPending: false }),
   useWizardConstraints: () => ({ data: seasonRules.data, isLoading: false, isError: false }),
-  useWizardTeams: () => ({ data: [{ id: "t1", name: "SM1" }] }),
   useWizardTeamTags: () => ({ data: [], isLoading: false, isError: false }),
   useWizardTeamTagAssignments: () => ({ data: [], isLoading: false, isError: false }),
   useTeamPeriodOverrides: () => ({ data: [], isLoading: false, isError: false }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [{ id: "t1", name: "SM1" }] }),
 }));
 vi.mock("@/features/cockpit/queries", () => ({
   useCalendarEntry: () => ({ data: entry.data, isLoading: false }),

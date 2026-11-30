@@ -10,12 +10,21 @@ const state = {
 
 vi.mock("./queries", () => ({
   useSlots: () => ({ data: state.slots }),
-  useTeams: () => ({ data: [{ id: "t1", name: "U11 M1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }] }),
-  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase Matéo", color: "#00aa00" }] }),
+  useTrainingSlots: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
   useCoaches: () => ({ data: [] }),
   useTeamCoaches: () => ({ data: [] }),
   useCoachPlayers: () => ({ data: [] }),
-  useTrainingSlots: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [{ id: "t1", name: "U11 M1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase Matéo", color: "#00aa00" }] }),
 }));
 
 import { SeasonComparisonModal } from "./SeasonComparisonModal";

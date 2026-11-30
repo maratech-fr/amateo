@@ -6,11 +6,12 @@ import type { ReactNode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import * as wizardApi from "@/features/wizard/api";
+import * as structureApi from "@/shared/structure/api";
 import { queryClient } from "@/shared/lib/queryClient";
 import { useToastStore } from "@/shared/stores/toastStore";
 
-import type { Coach, ConflictMailPreview, ConflictMailPreviewRecipient } from "./api";
+import type { ConflictMailPreview, ConflictMailPreviewRecipient } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
 import * as matchesApi from "./api";
 import { CoachMailBar } from "./CoachMailBar";
 import { useConflictMailPreview } from "./queries";
@@ -33,7 +34,10 @@ vi.mock("./api", () => ({
   mailConflictsToCoaches: vi.fn(),
 }));
 
-vi.mock("@/features/wizard/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/wizard/api")>()), updateCoach: vi.fn() }));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  updateCoach: vi.fn(),
+}));
 
 const NADIA: ConflictMailPreviewRecipient = {
   coachId: "coach-nadia",
@@ -91,7 +95,7 @@ describe("CoachMailBar — filets globaux (vrai queryClient)", () => {
   it("une adresse refusée (422) : UN seul toast d'erreur, la ligne reste « Adresse invalide »", async () => {
     vi.mocked(matchesApi.getConflictMailPreview).mockResolvedValue(PREVIEW);
     const refusal = "Cette valeur n'est pas une adresse email valide.";
-    vi.mocked(wizardApi.updateCoach).mockRejectedValue(httpError(422, { detail: refusal, violations: [{ propertyPath: "email", message: refusal }] }));
+    vi.mocked(structureApi.updateCoach).mockRejectedValue(httpError(422, { detail: refusal, violations: [{ propertyPath: "email", message: refusal }] }));
     const user = userEvent.setup();
     renderBarWithTheRealClient();
 

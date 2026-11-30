@@ -2,14 +2,16 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Competition, FbiCorrection, Fixture, Team, Venue } from "./api";
+import type { Competition, FbiCorrection, Fixture } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { FbiEntryList } from "./FbiEntryList";
 
 const teams = new Map<string, Team>([
   { id: "tA", name: "U13" },
   { id: "tB", name: "Seniors" },
 ].map((t) => [t.id, t as Team]));
-const venues = new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: null, externalLabels: [] }]]);
+const venues = new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false }]]);
 
 const base = { seasonId: "s", competitionId: null, homeAway: "HOME" as const, fbiVenueLabel: null, placementSource: "MANUAL" as const, unplacedReason: null, neutralGround: false, reviewState: "NEW" as const, reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null, fbiEcho: null, fbiTracked: true };
 

@@ -7,7 +7,8 @@ import { renderWithProviders } from "@/test/utils";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { FfbbSalle, Venue, VenuePayload } from "../api";
+import type { FfbbSalle } from "../api";
+import type { Venue, VenuePayload } from "@/shared/structure/venues";
 
 /**
  * Retour Rillieux #20 (améliorations légères 6/6) — PROMESSE : depuis l'étape « Gymnases », quand
@@ -64,38 +65,12 @@ vi.mock("@/shared/lib/travelStream", () => ({
 }));
 
 vi.mock("../queries", () => ({
-  useWizardVenues: () => ({ data: h.venues.data, isSuccess: true }),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useVenueOccupancies: () => ({ data: [] }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
-  // La création mémorise le gymnase créé (exposé par `data`, comme l'API) ET consigne le payload
-  // reçu : c'est lui qui prouve « créé AVEC son adresse/ancrage » (test 1) ou « sans ancrage » (test 2).
-  useCreateVenue: () => ({
-    mutate: (body: CreateBody, opts?: { onSuccess?: (created: Venue) => void }) => {
-      h.createCalls.push(body);
-      const created: Venue = {
-        id: "created-id",
-        name: body.name,
-        color: body.color ?? "#3498DB",
-        canSplit: body.canSplit ?? false,
-        externalRef: body.externalRef ?? null,
-        address: body.address ?? null,
-        latitude: body.latitude ?? null,
-        longitude: body.longitude ?? null,
-      };
-      h.created.value = created;
-      opts?.onSuccess?.(created);
-    },
-    data: h.created.value,
-    isPending: false,
-  }),
-  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteVenue: () => ({ mutate: vi.fn() }),
   useCreateSlot: () => ({ mutate: vi.fn() }),
   useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSlot: () => ({ mutate: vi.fn() }),
@@ -111,6 +86,42 @@ vi.mock("../queries", () => ({
     h.nameSearch.lastQuery = query;
     return { data: { postalCode: null, salles: h.nameSearch.salles }, isPending: false };
   },
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: h.venues.data, isSuccess: true }),
+  // La création mémorise le gymnase créé (exposé par `data`, comme l'API) ET consigne le payload
+  // reçu : c'est lui qui prouve « créé AVEC son adresse/ancrage » (test 1) ou « sans ancrage » (test 2).
+  useCreateVenue: () => ({
+    mutate: (body: CreateBody, opts?: { onSuccess?: (created: Venue) => void }) => {
+      h.createCalls.push(body);
+      const created: Venue = {
+        id: "created-id",
+        name: body.name,
+        color: body.color ?? "#3498DB",
+        canSplit: body.canSplit ?? false,
+        externalRef: body.externalRef ?? null,
+        address: body.address ?? null,
+        latitude: body.latitude ?? null,
+        longitude: body.longitude ?? null,
+        externalLabels: [],
+      };
+      h.created.value = created;
+      opts?.onSuccess?.(created);
+    },
+    data: h.created.value,
+    isPending: false,
+  }),
+  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteVenue: () => ({ mutate: vi.fn() }),
 }));
 
 vi.mock("@/features/matches/queries", () => ({ useVenueMatchWindows: () => ({ data: [] }) }));

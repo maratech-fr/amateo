@@ -7,11 +7,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { download } from "@/shared/lib/download";
 import { toast } from "@/shared/stores/toastStore";
 
+import * as structureApi from "@/shared/structure/api";
 import * as planningApi from "./api";
 import { OverlaysExistError } from "./api";
 import {
   useCategories,
-  useCoaches,
   useDeleteSchedule,
   useDeleteSlot,
   useDeleteSlotGroup,
@@ -33,11 +33,12 @@ import {
   useSchedules,
   useSlots,
   useSocleDeviation,
-  useTeams,
   useValidateImpact,
   useValidateSchedule,
-  useVenues,
 } from "./queries";
+import { useCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 
 // FRT-20 (3ᵉ tranche) — on n'exerce QUE `queries.ts` : le module voisin `./api` est le SEUL double
 // (patron VIVANT du dépôt, cf. matches/queries.test.tsx & wizard/queries.test.tsx). Les VRAIS hooks
@@ -67,13 +68,8 @@ vi.mock("./api", async (importOriginal) => {
     getDiagnostics: vi.fn().mockResolvedValue([]),
     getSocleDeviation: vi.fn().mockResolvedValue({}),
     getValidateImpact: vi.fn().mockResolvedValue({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] }),
-    getTeams: vi.fn().mockResolvedValue([]),
-    getVenues: vi.fn().mockResolvedValue([]),
-    getCoaches: vi.fn().mockResolvedValue([]),
     getCategories: vi.fn().mockResolvedValue([]),
     getConstraints: vi.fn().mockResolvedValue([]),
-    getTeamCoaches: vi.fn().mockResolvedValue([]),
-    getCoachPlayers: vi.fn().mockResolvedValue([]),
     getTrainingSlots: vi.fn().mockResolvedValue([]),
     getSchedule: vi.fn().mockResolvedValue({}),
     // écritures
@@ -96,6 +92,14 @@ vi.mock("./api", async (importOriginal) => {
     exportSchedulePdf: vi.fn().mockResolvedValue({}),
   };
 });
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listTeams: vi.fn().mockResolvedValue([]),
+  listVenues: vi.fn().mockResolvedValue([]),
+  listCoaches: vi.fn().mockResolvedValue([]),
+  listTeamCoaches: vi.fn().mockResolvedValue([]),
+  listCoachPlayers: vi.fn().mockResolvedValue([]),
+}));
 
 // `useScheduleExport` télécharge via ce foyer ; on le double pour observer l'URL retenue sans
 // toucher le DOM. `slugFilename` → identité pour que le nom de fichier soit lisible dans l'assertion.
@@ -549,9 +553,9 @@ describe("planning queries — régénérations", () => {
     // La boucle sur des clés CONSTRUITES à l'exécution (l.421-423) atteint chaque lecteur vivant :
     // le terrain classique de la clé fantôme, prouvé par un refetch, pas par un espion.
     await waitFor(() => expect(planningApi.listSchedules).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(planningApi.getTeams).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(planningApi.getVenues).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(planningApi.getCoaches).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listTeams).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listVenues).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listCoaches).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(planningApi.getCategories).toHaveBeenCalledTimes(2));
     // Les deux familles sans lecteur monté ici → l'espion.
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard"] });

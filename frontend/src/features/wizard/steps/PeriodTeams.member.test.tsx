@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Team } from "../api";
+import type { Team } from "@/shared/structure/teams";
 
 /**
  * PROMESSE (chantier Membre, PR 2) : ouvrir l'étape Équipes d'une PÉRIODE ne fait écrire un Membre
@@ -31,8 +31,6 @@ vi.mock("@/features/cockpit/queries", () => ({
 }));
 vi.mock("@/features/matches/queries", () => ({ useTeamLinks: () => ({ data: [] }) }));
 vi.mock("../queries", () => ({
-  // Deux rangs : S (gardé) et C (désactivé par l'amorçage d'une reprise).
-  useWizardTeams: () => ({ data: [team("t-s", "SM1", 1), team("t-c", "U9", 4)] }),
   // Une reprise garde les DEUX premiers rangs (S, A) : avec S/A/B/C, l'équipe C est désactivée.
   usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 2, label: "A", name: "Réserve", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }, { id: 4, label: "C", name: "Loisir", color: null }] }),
   useTeamPeriodOverrides: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
@@ -41,8 +39,16 @@ vi.mock("../queries", () => ({
   useDeleteTeamPeriodOverride: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
   useSharedTrainingBlocks: () => ({ data: [] }),
   useWizardConstraints: () => ({ data: [] }),
-  useWizardVenues: () => ({ data: [] }),
   useDeleteConstraint: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  // Deux rangs : S (gardé) et C (désactivé par l'amorçage d'une reprise).
+  useTeams: () => ({ data: [team("t-s", "SM1", 1), team("t-c", "U9", 4)] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 
 import { PeriodTeams } from "./PeriodTeams";

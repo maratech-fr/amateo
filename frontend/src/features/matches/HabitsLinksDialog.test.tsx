@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
-import type { PriorityTier, Team, TeamLink } from "./api";
+import type { PriorityTier, TeamLink } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { HabitsLinksDialog } from "./HabitsLinksDialog";
 
 const createLink = vi.fn();
@@ -23,7 +24,7 @@ vi.mock("./queries", () => ({
   useDeleteTeamLink: () => ({ mutate: deleteLink, isPending: false }),
 }));
 
-const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0 });
+const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 });
 const TEAMS: Team[] = [team("t1", "SM1"), team("t2", "SM2")];
 const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null }];
 

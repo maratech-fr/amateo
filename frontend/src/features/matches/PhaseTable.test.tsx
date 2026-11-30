@@ -1,7 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Coach, Conflict, Team, Venue } from "./api";
+import type { Conflict } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { PhaseTable } from "./PhaseTable";
 
 // État « aucune compétition appariée » (phaseCount=0) : la SEULE surface qui porte le bouton

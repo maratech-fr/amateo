@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { MatchWeek, Team, TeamMatchHabit } from "../api";
+import type { MatchWeek, TeamMatchHabit } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { buildTypicalWeekend } from "./typicalWeekend";
 
 const habit = (over: Partial<TeamMatchHabit> = {}): TeamMatchHabit => ({
@@ -21,6 +22,7 @@ const team = (id: string, sportCategoryId: string): Team => ({
   gender: null,
   priorityTierId: 1,
   tierOrder: 0,
+  sessionsPerWeek: 1, maxSessionsPerDay: 1,
 });
 
 // Deux catégories aux durées de match SERVIES (résolues côté serveur) différentes — elles

@@ -83,10 +83,13 @@ vi.mock("./queries", () => ({
   usePlannedWindows: () => ({ data: [], isError: false }),
 }));
 vi.mock("@/features/planning/queries", () => ({
-  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true }] }),
   useSchedules: () => ({ data: queriesNoData ? undefined : schedulesData }),
   // P2-36 — la découpe destructive supprime les versions via useDeleteSchedule.
   useDeleteSchedule: () => ({ mutateAsync: deleteScheduleMutateAsync, isPending: false }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true }] }),
 }));
 vi.mock("react-router", async (orig) => ({ ...(await orig<typeof import("react-router")>()), useNavigate: () => navigate }));
 // Toast espionné : un refus de chevauchement s'affiche DANS le dialogue (proposition), jamais en

@@ -111,10 +111,13 @@ vi.mock("./queries", () => ({
   useEntryImpactList: (ids: string[]) => ids.map(() => ({ data: entryImpactData, isPending: false })),
 }));
 vi.mock("@/features/matches/queries", () => ({
-  useVenues: () => ({ data: [{ id: "gym-1", name: "Armand" }] }),
   // Promesse 5 — le feed des fermetures (gymnase d'une closure) consommé par RadarPanel ; vide par
   // défaut, aucun changement pour les cas existants.
   useVenueClosures: () => ({ data: venueClosuresData }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "gym-1", name: "Armand" }] }),
 }));
 vi.mock("@/features/planning/queries", () => ({
   useSchedules: () => ({ data: schedulesData }),

@@ -2,7 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Fixture, Team, TeamMatchHabit } from "./api";
+import type { Fixture, TeamMatchHabit } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { AwayList } from "./AwayList";
 
 const away = (over: Partial<Fixture> = {}): Fixture => ({
@@ -22,7 +23,7 @@ const away = (over: Partial<Fixture> = {}): Fixture => ({
   unplacedReason: null, neutralGround: false, reviewState: "NEW" as const, reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, suggestedVenueId: null, opponentOrganismeCode: null, opponentTeamKey: null, fbiEcho: null, awayTravel: null, ...over,
 });
 
-const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "SM2", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }]]);
+const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "SM2", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }]]);
 const habit: TeamMatchHabit = { id: "h-1", teamId: "team-1", dayOfWeek: 6, kickoffTime: "20:30", venueId: null, week: "A" };
 
 describe("AwayList (P1-4 PR E2 — l'extérieur visible)", () => {

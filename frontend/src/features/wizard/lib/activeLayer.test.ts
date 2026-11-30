@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Team, TeamPeriodOverride, Venue, VenuePeriodOverride } from "../api";
+import type { TeamPeriodOverride, VenuePeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { activeTeams, activeVenues, pausedTeamIds } from "./activeLayer";
 
 /**
@@ -12,7 +14,7 @@ import { activeTeams, activeVenues, pausedTeamIds } from "./activeLayer";
  * qu'il prétend vérifier ne garde rien.
  */
 const team = (id: string): Team => ({ id, name: id, sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2 }) as Team;
-const venue = (id: string): Venue => ({ id, name: id, color: null, canSplit: false, isActive: true }) as Venue;
+const venue = (id: string): Venue => ({ id, name: id, color: null, canSplit: false, isActive: true, externalLabels: [] }) as Venue;
 const teamOverride = (teamId: string, isActive: boolean): TeamPeriodOverride => ({ id: `o-${teamId}`, teamId, isActive, sessionsPerWeek: null }) as TeamPeriodOverride;
 const venueOverride = (venueId: string, mode: string): VenuePeriodOverride => ({ id: `o-${venueId}`, venueId, mode }) as VenuePeriodOverride;
 
