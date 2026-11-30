@@ -1,6 +1,6 @@
 import { AddressGeocodeField } from "@/shared/components/ui/address-geocode-field";
 
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * P2-53 RMM-8 — le geste géo d'une fiche de gymnase : un WRAPPER MINCE autour de la maison

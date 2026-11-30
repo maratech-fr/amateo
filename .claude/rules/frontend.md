@@ -161,6 +161,10 @@ paths:
   nominative des pages de route de `app/routes.tsx`) ; `Spinner` inline / `FullPageSpinner` de page ;
   `snapshotFile` (`shared/lib/fileSnapshot.ts`) fige un `File` en mémoire avant envoi
   (`ERR_UPLOAD_FILE_CHANGED` déguisé en « Problème de connexion »).
+- **Équipe, gymnase, coach et leurs liens : une seule déclaration, `shared/structure/`** (types,
+  clés `["structure", …]`, hooks, appels `list*`) — jamais une seconde lecture de la collection ni
+  une clé de cache à soi, sinon une écriture du Wizard n'arrive plus aux autres écrans. Gardé par
+  `frontend/src/test/structureSingleReadGuard.test.ts`.
 - **Couleurs = tokens du thème** (`text-warning`, `text-muted-foreground`, `bg-muted`,
   `border-border`…), jamais un `#hex` ni une classe sans jeton. `PRODUCT_ACCENT`
   (`shared/lib/product.ts`) est la SEULE maison d'un hex d'accent produit ; les accents statiques

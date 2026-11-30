@@ -42,7 +42,7 @@ async function getJson(page: Page, path: string): Promise<unknown> {
 
 /**
  * Arme l'attente du refetch GET `/api/venues` déclenché par `useCreateVenue`
- * (`invalidateEverywhere(queryClient, "venues")`, queries.ts:202). À APPELER juste AVANT
+ * (invalidation de `venuesKey`, `shared/structure/venues.ts`). À APPELER juste AVANT
  * le clic « Ajouter un gymnase », puis à `await` juste après : le témoin texte du sélecteur
  * ne peut afficher le gymnase créé qu'une fois CE GET revenu, et son propre `timeout` ne doit
  * donc partir que de là — pas du clic (sous charge CI le GET traîne au-delà d'une petite marge,

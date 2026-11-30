@@ -9,11 +9,12 @@ import { useCanManage } from "@/shared/session/queries";
 import { useTeamLinks } from "@/features/matches/queries";
 import { TeamLinksSection } from "@/features/matches/TeamLinksSection";
 
-import type { PriorityTier, Team } from "../api";
+import type { PriorityTier } from "../api";
+import { type Team, useUpdateTeam } from "@/shared/structure/teams";
 import { initialLinksTab } from "../lib/linksTab";
 import { blocksInScope } from "../lib/sharedTrainingBlock";
 import { payload } from "../lib/teamPayload";
-import { useSharedTrainingBlocks, useUpdateTeam } from "../queries";
+import { useSharedTrainingBlocks } from "../queries";
 import { TEAMS_TEXTS } from "../texts/teams";
 import { SharedTrainingBlockPanel } from "./SharedTrainingBlockPanel";
 import { TeamDailyCapPanel } from "./TeamDailyCapPanel";

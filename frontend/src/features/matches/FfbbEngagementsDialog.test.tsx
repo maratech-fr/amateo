@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
-import type { FfbbEngagement, PriorityTier, Team } from "./api";
+import type { FfbbEngagement, PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { FfbbEngagementsDialog } from "./FfbbEngagementsDialog";
 import { MATCHES_TEXTS } from "./texts";
 
@@ -17,9 +18,9 @@ const { getFfbbEngagements, confirmFfbbPairings } = vi.hoisted(() => ({
 vi.mock("./api", () => ({ getFfbbEngagements, confirmFfbbPairings }));
 
 const teams: Team[] = [
-  { id: "team-sm1", name: "SM1", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-  { id: "team-sm2", name: "SM2", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-  { id: "team-u13", name: "U13", sportCategoryId: "cat", level: "REGIONAL", gender: null, priorityTierId: 3, tierOrder: 1 },
+  { id: "team-sm1", name: "SM1", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+  { id: "team-sm2", name: "SM2", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+  { id: "team-u13", name: "U13", sportCategoryId: "cat", level: "REGIONAL", gender: null, priorityTierId: 3, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
 ];
 const tiers: PriorityTier[] = [
   { id: 1, label: "S", name: "Fanion", color: null },

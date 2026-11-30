@@ -11,13 +11,16 @@ import type { ReconciliationPayload } from "./store";
 import { ReconciliationView } from "./ReconciliationView";
 import { useMatchesStore } from "./store";
 
-const { getTeams, getPriorityTiers, applyFfbbRencontres } = vi.hoisted(() => ({
-  getTeams: vi.fn(() => Promise.resolve([{ id: "team-1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }])),
+const { listTeams, getPriorityTiers, applyFfbbRencontres } = vi.hoisted(() => ({
+  listTeams: vi.fn(() => Promise.resolve([{ id: "team-1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }])),
   getPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Fanion", color: null }])),
   applyFfbbRencontres: vi.fn(),
 }));
 
-vi.mock("./api", () => ({ getTeams, getPriorityTiers, applyFfbbRencontres }));
+vi.mock("./api", () => ({ getPriorityTiers, applyFfbbRencontres }));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams,
+}));
 // Chantier Membre (PR 2) : `useCanManage` piloté par cas (gestionnaire par défaut) ; le reste de la session reste réel.
 const session = vi.hoisted(() => ({ canManage: true }));
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
@@ -58,7 +61,7 @@ function renderView(payload: ReconciliationPayload | null) {
 }
 
 beforeEach(() => {
-  getTeams.mockClear();
+  listTeams.mockClear();
   applyFfbbRencontres.mockClear();
   useMatchesStore.setState({ reconciliation: null });
 });

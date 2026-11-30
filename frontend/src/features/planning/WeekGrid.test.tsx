@@ -2,13 +2,16 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 
-import type { Coach, Slot, Team, Venue } from "./api";
+import type { Slot } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { buildGrid, type Lookups } from "./lib/grid";
 import { WeekGrid } from "./WeekGrid";
 
 const lookups: Lookups = {
-  teams: new Map<string, Team>([["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]]),
-  venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
+  teams: new Map<string, Team>([["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]]),
+  venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
   coaches: new Map<string, Coach>(),
   teamCoach: new Map<string, string>(),
   teamPlayerCoaches: new Map<string, string[]>(),
@@ -52,8 +55,8 @@ describe("WeekGrid", () => {
   // primitive CtcMark ; le flag voyage par le modèle de grille (GridResource/grid.ts).
   it("affiche le repère CtcMark devant une équipe en entente sur la tuile", () => {
     const ctcLookups: Lookups = {
-      teams: new Map<string, Team>([["t1", { id: "t1", name: "U15F", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, isCtc: true, ctcPartner: "AS Voisine" } as Team]]),
-      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
+      teams: new Map<string, Team>([["t1", { id: "t1", name: "U15F", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, isCtc: true, ctcPartner: "AS Voisine", gender: null, level: null, maxSessionsPerDay: 1 } as Team]]),
+      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
       coaches: new Map<string, Coach>(),
       teamCoach: new Map<string, string>(),
       teamPlayerCoaches: new Map<string, string[]>(),
@@ -77,10 +80,10 @@ describe("WeekGrid", () => {
   it("fusionne un créneau mutualisé sous son libellé, chaque équipe restant cliquable (P2-17 D4)", async () => {
     const mergeLookups: Lookups = {
       teams: new Map<string, Team>([
-        ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-        ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+        ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+        ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
       ]),
-      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
+      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
       coaches: new Map<string, Coach>(),
       teamCoach: new Map<string, string>(),
       teamPlayerCoaches: new Map<string, string[]>(),
@@ -109,9 +112,9 @@ describe("WeekGrid", () => {
   // QUAND la tuile a la hauteur (gridRowSpan ≥ 2), sinon la ligne unique « Prénom Nom ».
   describe("sous-ligne coach en deux lignes quand la tuile a la hauteur (D5)", () => {
     const coachLookups: Lookups = {
-      teams: new Map<string, Team>([["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]]),
-      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
-      coaches: new Map<string, Coach>([["c1", { id: "c1", firstName: "Marie", lastName: "Durand", gender: "UNSPECIFIED" }]]),
+      teams: new Map<string, Team>([["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]]),
+      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
+      coaches: new Map<string, Coach>([["c1", { id: "c1", firstName: "Marie", lastName: "Durand", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }]]),
       teamCoach: new Map<string, string>(),
       teamPlayerCoaches: new Map<string, string[]>(),
     };
@@ -136,8 +139,8 @@ describe("WeekGrid", () => {
     const twoCoaches: Lookups = {
       ...lookups,
       coaches: new Map<string, Coach>([
-        ["c1", { id: "c1", firstName: "Marie", lastName: "Durand", gender: "UNSPECIFIED" }],
-        ["c2", { id: "c2", firstName: "Paul", lastName: "Leroy", gender: "UNSPECIFIED" }],
+        ["c1", { id: "c1", firstName: "Marie", lastName: "Durand", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
+        ["c2", { id: "c2", firstName: "Paul", lastName: "Leroy", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
       ]),
       teamMainCoaches: new Map([["t1", ["c1", "c2"]]]),
     };
@@ -195,10 +198,10 @@ describe("WeekGrid", () => {
     it("carte fusionnée : un cadenas par membre, nommant SON équipe", () => {
       const mergeLookups: Lookups = {
         teams: new Map<string, Team>([
-          ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-          ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+          ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+          ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
         ]),
-        venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
+        venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
         coaches: new Map<string, Coach>(),
         teamCoach: new Map<string, string>(),
         teamPlayerCoaches: new Map<string, string[]>(),
@@ -283,10 +286,10 @@ describe("WeekGrid", () => {
     // types MIXTES → picto seulement sur les rangées verrouillées.
     const mergeLookups: Lookups = {
       teams: new Map<string, Team>([
-        ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-        ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+        ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+        ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
       ]),
-      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
+      venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
       coaches: new Map<string, Coach>(),
       teamCoach: new Map<string, string>(),
       teamPlayerCoaches: new Map<string, string[]>(),
@@ -362,8 +365,8 @@ describe("WeekGrid", () => {
       const twoTeams: Lookups = {
         ...lookups,
         teams: new Map<string, Team>([
-          ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-          ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+          ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+          ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
         ]),
       };
       const other: Slot = { ...slot, id: "b", teamId: "t2", dayOfWeek: 3 };
@@ -475,10 +478,10 @@ describe("WeekGrid", () => {
     it("carte fusionnée : chaque membre dévié est marqué INDIVIDUELLEMENT", () => {
       const mergeLookups: Lookups = {
         teams: new Map<string, Team>([
-          ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-          ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+          ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+          ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
         ]),
-        venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }]]),
+        venues: new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]]),
         coaches: new Map<string, Coach>(),
         teamCoach: new Map<string, string>(),
         teamPlayerCoaches: new Map<string, string[]>(),

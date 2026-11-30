@@ -2,7 +2,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Coach, Conflict, Fixture, Team, Venue } from "./api";
+import type { Conflict, Fixture } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { MatchRowsTable } from "./MatchRowsTable";
 import { MATCHES_TEXTS } from "./texts";
 
@@ -31,10 +34,10 @@ function fx(partial: Partial<Fixture> & Pick<Fixture, "id">): Fixture {
   };
 }
 
-const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "U13", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }]]);
-const venues = new Map<string, Venue>([["venue-1", { id: "venue-1", name: "Gymnase Alpha", color: "#0a0", externalLabels: [] }]]);
+const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "U13", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }]]);
+const venues = new Map<string, Venue>([["venue-1", { id: "venue-1", name: "Gymnase Alpha", color: "#0a0", externalLabels: [], canSplit: false }]]);
 
-const coaches = new Map<string, Coach>([["coach-1", { id: "coach-1", firstName: "Emerick", lastName: "", gender: "UNSPECIFIED" }]]);
+const coaches = new Map<string, Coach>([["coach-1", { id: "coach-1", firstName: "Emerick", lastName: "", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }]]);
 
 function renderTable(props: Partial<Parameters<typeof MatchRowsTable>[0]> = {}) {
   const onSelectFixture = props.onSelectFixture ?? vi.fn();
@@ -123,7 +126,7 @@ describe("MatchRowsTable (PR-2b — ligne de match partagée Mois/Phase)", () =>
   });
 
   it("deux personnes en double sur le même match → « Emerick +1 »", () => {
-    const withSecond = new Map<string, Coach>([...coaches, ["coach-2", { id: "coach-2", firstName: "Nadia", lastName: "", gender: "UNSPECIFIED" }]]);
+    const withSecond = new Map<string, Coach>([...coaches, ["coach-2", { id: "coach-2", firstName: "Nadia", lastName: "", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }]]);
     const second = mm({ coachId: "coach-2" });
     renderTable({ conflictsByFixture: new Map([["fx-1", [mm(), second]]]), coaches: withSecond });
     expect(screen.getByRole("button", { name: /Emerick \+1/ })).toBeInTheDocument();

@@ -31,11 +31,14 @@ vi.mock("./queries", () => ({
   usePlannedWindows: () => ({ data: [], isError: false }),
 }));
 vi.mock("@/features/planning/queries", () => ({
-  useVenues: () => ({ data: [] }),
   // DayDialog (ouvert au clic) lit les versions du plan pour la garde de suppression (lot D-b).
   useSchedules: () => ({ data: [], isSuccess: true }),
   // P2-36 tranche 2 — useWeekAdapt (dans DayList) lit useDeleteSchedule pour la découpe destructive.
   useDeleteSchedule: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 // Pin "today" to mid-May 2026 so the past/future split is deterministic
 // (real-clock today would make the whole rendered month past). Only todayISO

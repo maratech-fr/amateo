@@ -4,12 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Slot, Team } from "./api";
+import type { Slot } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { MutualizeDialog } from "./MutualizeDialog";
 
 const tiers = [{ id: 1, label: "S", name: "Fanion", color: null }];
 
-const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 });
+const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 });
 
 const slot = (id: string, teamId: string, over: Partial<Slot> = {}): Slot => ({
   id,

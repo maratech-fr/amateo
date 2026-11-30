@@ -1,4 +1,6 @@
-import type { Team, TeamPeriodOverride, Venue, VenuePeriodOverride } from "../api";
+import type { TeamPeriodOverride, VenuePeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * P2-15 — LA RÈGLE : « ce que la période contient », en fonctions PURES.

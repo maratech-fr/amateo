@@ -29,7 +29,10 @@ import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import type { Constraint, ConstraintFamily, ConstraintPayload } from "../api";
 import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { dayLabelLong } from "@/shared/lib/days";
-import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useUpdateConstraint, useWizardCoachPlayers, useWizardCoaches, useWizardConstraints, useWizardTeamCoaches, useWizardTeamTagAssignments, useWizardTeamTags, useWizardTeams, useActiveTeams, useActiveVenues, useWizardVenues, useReservations } from "../queries";
+import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useUpdateConstraint, useWizardConstraints, useWizardTeamTagAssignments, useWizardTeamTags, useActiveTeams, useActiveVenues, useReservations } from "../queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { useCalendarEntry, useEntryConflicts, usePeriodAnchor } from "@/features/cockpit/queries";
 import { sortByName } from "@/shared/lib/nameOrder";
 import { useWizardStore } from "../store";
@@ -97,13 +100,13 @@ export function ConstraintsStep() {
   // Titre de la mère pour le badge des faits (« Toutes les semaines de … »).
   const motherTitle = motherEntry?.title ?? "";
   const constraints = useMemo(() => [...genesisConstraints, ...factConstraints], [genesisConstraints, factConstraints]);
-  const { data: allTeams = [] } = useWizardTeams();
+  const { data: allTeams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
   const { data: tags = [] } = useWizardTeamTags();
   const { data: tagAssignments = [] } = useWizardTeamTagAssignments();
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
+  const { data: coaches = [] } = useCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
   // ALIGN-19 — les coachs qui ne sont ADJOINTS sur AUCUNE équipe (jamais principal). Le moteur
   // ne lit pas l'indisponibilité d'un adjoint (parsing.py les exclut) : sa règle est INDICATIVE,
   // pas obligatoire. Un coach principal, même sur une seule équipe, n'y entre pas.
@@ -132,7 +135,7 @@ export function ConstraintsStep() {
   const { data: entryConflicts } = useEntryConflicts(periodEntryId);
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
-  const { data: allVenues = [] } = useWizardVenues();
+  const { data: allVenues = [] } = useVenues();
   // Mode période dont l'ancre n'est PAS résolue (`loading`, `failed`, `absent`) : la couche
   // vaut null, donc les listes ci-dessus sont celles de la SAISON. `failed` et `absent` sont
   // des états TERMINAUX, pas un flash : sans cet aveu, l'onglet « Gymnases » (hors

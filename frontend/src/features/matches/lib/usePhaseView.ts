@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
-import type { Competition, Conflict, ConflictType, Fixture, Team } from "../api";
+import type { Competition, Conflict, ConflictType, Fixture } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { applyFamilyFilter, countByFamily } from "./consultFilter";
 import { conflictsByFixture } from "./monthView";
 import { listPhases, phaseCompleteness, phaseFixtures, scopeConflictsToPhase } from "./phaseView";

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { AwayTravel, Fixture, Team } from "../api";
+import type { AwayTravel, Fixture } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { type AwayLayout, buildAwayCells } from "./awayColumn";
 import type { WeekendCell } from "./weekendGrid";
 
-const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "U13", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0 }]]);
+const teams = new Map<string, Team>([["team-1", { id: "team-1", name: "U13", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }]]);
 
 const away = (over: Partial<Fixture> = {}): Fixture => ({
   id: "ax",

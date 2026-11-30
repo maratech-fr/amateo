@@ -38,11 +38,20 @@ const teamsLate = { value: false };
 const teamsFetching = { value: false };
 const teamCoachesUnread = { value: false };
 vi.mock("@/features/wizard/queries", () => ({
+  usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useTeamCoaches: () => ({ data: teamCoachesUnread.value ? undefined : [{ id: "tc1", teamId: "t1", coachId: "c1", role: "MAIN" }, { id: "tc2", teamId: "t2", coachId: "c2", role: "MAIN" }] }),
+  useUpdateCoach: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
   // Rangs posés : t3/U11 en fanion (S) mais SANS coach — elle ne doit apparaître nulle
   // part ; t1/SM1 et t2/U13 en rang B, dans cet ordre de `tierOrder`.
   // `isFetching` compte : la graine attend une lecture POSÉE, pas un cache périmé servi
   // pendant que le refetch tourne (revue #346 round 2).
-  useWizardTeams: () => ({
+  useTeams: () => ({
     isFetching: teamsFetching.value,
     data: teamsLate.value
       ? []
@@ -52,9 +61,6 @@ vi.mock("@/features/wizard/queries", () => ({
           { id: "t3", name: "U11", isActive: true, priorityTierId: 1, tierOrder: 0 },
         ],
   }),
-  usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
-  useWizardTeamCoaches: () => ({ data: teamCoachesUnread.value ? undefined : [{ id: "tc1", teamId: "t1", coachId: "c1", role: "MAIN" }, { id: "tc2", teamId: "t2", coachId: "c2", role: "MAIN" }] }),
-  useUpdateCoach: () => ({ mutate: vi.fn() }),
 }));
 
 const createMut = vi.fn();

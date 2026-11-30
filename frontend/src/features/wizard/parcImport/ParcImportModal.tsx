@@ -18,7 +18,8 @@ import { groupTeamsByTier, type TeamLike, type TierLike, tierGroupLabel } from "
 import { formatMinutes } from "@/shared/lib/time";
 import { cn } from "@/shared/lib/utils";
 
-import { usePriorityTiers, useWizardTeams } from "@/features/wizard/queries";
+import { usePriorityTiers } from "@/features/wizard/queries";
+import { useTeams } from "@/shared/structure/teams";
 
 import { DurationSelect, SlotEndField } from "../steps/slotFields";
 import { ParcCaseGrid, type ParcCaseGridCase, type ParcCaseGridVenue } from "./ParcCaseGrid";
@@ -147,7 +148,7 @@ export function ParcImportModal(props: ParcImportModalProps) {
   const importMut = useImportParc(clubId);
   // 3d — équipes COMPLÈTES + rangs du club, lus DANS la modale (sans changer ses props d'ouverture) :
   // le groupe « Toutes les équipes du club » du sélecteur d'équipe est rangé par rang.
-  const wizardTeams = useWizardTeams().data;
+  const wizardTeams = useTeams().data;
   const allTeams = useMemo(() => (wizardTeams ?? []) as TeamLike[], [wizardTeams]);
   const tiers = (usePriorityTiers().data ?? []) as TierLike[];
 

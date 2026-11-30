@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
-import { useUpdateCoach } from "@/features/wizard/queries";
+import { type Coach, useUpdateCoach } from "@/shared/structure/coaches";
 import { StatusPill } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -11,7 +11,7 @@ import { Spinner } from "@/shared/components/ui/spinner";
 import { coachFullName, coachShortName } from "@/shared/lib/coachName";
 import { formatMinutes } from "@/shared/lib/time";
 
-import type { Coach, ConflictCoachMailing, ConflictMailPreview, ConflictMailPreviewRecipient } from "./api";
+import type { ConflictCoachMailing, ConflictMailPreview, ConflictMailPreviewRecipient } from "./api";
 import { CONFLICT_MAIL_PREVIEW_KEY, useConflictMailPreview, useMailConflictsToCoaches } from "./queries";
 import { MATCHES_CONFLICTS_MAIL_TEXTS as MAIL_TEXTS } from "./texts/conflictsMail";
 

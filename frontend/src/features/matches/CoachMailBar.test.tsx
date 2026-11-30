@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { HTTPError } from "ky";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import * as wizardApi from "@/features/wizard/api";
+import * as structureApi from "@/shared/structure/api";
 import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
-import type { Coach, ConflictCoachMailing, ConflictMailingResult, ConflictMailPreview, ConflictMailPreviewRecipient } from "./api";
+import type { ConflictCoachMailing, ConflictMailingResult, ConflictMailPreview, ConflictMailPreviewRecipient } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
 import * as matchesApi from "./api";
 import { CoachMailBar } from "./CoachMailBar";
 import { useConflicts } from "./queries";
@@ -32,7 +33,10 @@ vi.mock("./api", () => ({
   mailConflictsToCoaches: vi.fn(),
 }));
 
-vi.mock("@/features/wizard/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/wizard/api")>()), updateCoach: vi.fn() }));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  updateCoach: vi.fn(),
+}));
 
 const SENT_AT = "2026-11-03T14:32:00+01:00"; // affiché « 03/11/2026 à 14:32 » (heure murale servie)
 const COACHES = new Map<string, Coach>([
@@ -385,7 +389,7 @@ describe("CoachMailBar — l'adresse se saisit ou se corrige sur place", () => {
   });
 
   it("blur : le PUT part avec `{ firstName, lastName, email }`, puis l'aperçu est relu", async () => {
-    vi.mocked(wizardApi.updateCoach).mockResolvedValue({} as never);
+    vi.mocked(structureApi.updateCoach).mockResolvedValue({} as never);
     const user = userEvent.setup();
     renderBar();
     const dialog = await openPreview(user);
@@ -396,8 +400,8 @@ describe("CoachMailBar — l'adresse se saisit ou se corrige sur place", () => {
     await user.type(field, "nadia@club.test");
     await user.tab();
 
-    await waitFor(() => expect(wizardApi.updateCoach).toHaveBeenCalledTimes(1));
-    expect(wizardApi.updateCoach).toHaveBeenCalledWith("coach-nadia", { firstName: "Nadia", lastName: "Kader", email: "nadia@club.test" });
+    await waitFor(() => expect(structureApi.updateCoach).toHaveBeenCalledTimes(1));
+    expect(structureApi.updateCoach).toHaveBeenCalledWith("coach-nadia", { firstName: "Nadia", lastName: "Kader", email: "nadia@club.test" });
     await waitFor(() => expect(vi.mocked(matchesApi.getConflictMailPreview).mock.calls.length).toBeGreaterThan(readsBefore));
   });
 
@@ -411,11 +415,11 @@ describe("CoachMailBar — l'adresse se saisit ou se corrige sur place", () => {
     await user.tab(); // inchangée
     await user.clear(field);
     await user.tab(); // vide
-    expect(wizardApi.updateCoach).not.toHaveBeenCalled();
+    expect(structureApi.updateCoach).not.toHaveBeenCalled();
   });
 
   it("pendant l'enregistrement de l'adresse : « Envoyer » grisé, motif « Enregistrement de l'adresse… »", async () => {
-    vi.mocked(wizardApi.updateCoach).mockReturnValue(new Promise(() => undefined));
+    vi.mocked(structureApi.updateCoach).mockReturnValue(new Promise(() => undefined));
     const user = userEvent.setup();
     renderBar();
     const dialog = await openPreview(user);

@@ -4,7 +4,8 @@ import { CtcMark } from "@/shared/components/ui/ctc-mark";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { frDateWeekdayNoYear } from "@/shared/lib/date";
 
-import type { Fixture, Team } from "./api";
+import type { Fixture } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { unplacedReasonLabel } from "./lib/unplacedReasonLabel";
 
 interface UnplacedListProps {

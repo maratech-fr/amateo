@@ -14,7 +14,8 @@ vi.mock("@/shared/session/queries", () => ({
 }));
 
 import { buildTagTeamIds } from "./lib/applicableConstraints";
-import type { Constraint, LockOrigin, Slot, Venue } from "./api";
+import type { Constraint, LockOrigin, Slot } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import type { GridCell } from "./lib/grid";
 import { SlotDetail, type MoveFeedback } from "./SlotDetail";
 import { PLANNING_TEXTS } from "./texts";
@@ -265,7 +266,7 @@ describe("SlotDetail — contraintes applicables (F1)", () => {
 });
 
 describe("SlotDetail — le panneau dit ce que la règle FAIT, pas seulement son nom", () => {
-  const mateo: Venue = { id: "v-mateo", name: "Matéo", color: null };
+  const mateo: Venue = { id: "v-mateo", name: "Matéo", color: null, canSplit: false, externalLabels: [] };
 
   it("une DAY forbiddenDays:[6] mal NOMMÉE affiche quand même « samedi » — le cas fondateur", async () => {
     // Une règle « samedi interdit, tout le club » portant un nom qui décrit autre chose : le

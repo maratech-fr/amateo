@@ -193,7 +193,7 @@ vi.mock("./queries", async () => {
 });
 
 // 3d — le groupe « Toutes les équipes du club » du sélecteur est rangé PAR RANG via `groupTeamsByTier`.
-// NEO lit les équipes COMPLÈTES (+ rangs) via les queries EXISTANTES du wizard (`useWizardTeams` /
+// NEO lit les équipes COMPLÈTES (+ rangs) via les queries EXISTANTES du wizard (`useTeams` /
 // `usePriorityTiers`) SANS changer les props d'ouverture de la modale (`teams: {id,name}[]`). On mute
 // donc ces deux hooks (rien d'autre dans l'arbre de la modale ne les importe). Fixtures via `vi.hoisted`
 // (la factory `vi.mock` est hoistée) : des équipes de rangs DIFFÉRENTS (S et D).
@@ -209,8 +209,11 @@ const w = vi.hoisted(() => ({
 }));
 
 vi.mock("@/features/wizard/queries", () => ({
-  useWizardTeams: () => ({ data: w.teams }),
   usePriorityTiers: () => ({ data: w.tiers }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: w.teams }),
 }));
 
 import { ParcImportModal } from "./ParcImportModal";

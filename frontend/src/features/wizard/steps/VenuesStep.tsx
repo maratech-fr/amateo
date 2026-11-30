@@ -28,29 +28,26 @@ import { useVenueMatchWindows } from "@/features/matches/queries";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { useCanManage, useMe, useWorkingSeason } from "@/shared/session/queries";
 
-import type { FfbbSalle, Venue, VenueOccupancy, VenueTrainingSlot } from "../api";
+import type { FfbbSalle, VenueOccupancy, VenueTrainingSlot } from "../api";
+import { useTeams } from "@/shared/structure/teams";
+import { useCreateVenue, useDeleteVenue, useUpdateVenue, useVenues, type Venue } from "@/shared/structure/venues";
 import { DAYS, hhmm } from "../lib/days";
 import { filterSalles } from "../lib/salleSuggestions";
 import { occupancyPlacementError, slotPlacementError } from "../lib/slotOverlap";
 import {
   useCreateSlot,
-  useCreateVenue,
   useCreateVenueOccupancy,
   useDeleteSlot,
   useDeletionImpact,
-  useDeleteVenue,
   useFfbbSalles,
   useFfbbSallesByName,
   useFfbbSallesProches,
   useLocateVenue,
   useReservations,
   useUpdateSlot,
-  useUpdateVenue,
   useVenueGeoCheck,
   useVenueOccupancies,
   useVenueSlots,
-  useWizardTeams,
-  useWizardVenues,
 } from "../queries";
 import { venueGeoAlertMessage } from "../lib/venueGeoAlert";
 import { useWizardStore } from "../store";
@@ -283,7 +280,7 @@ function VenuesEditor() {
   // « Modifier les données du club » : quand le socle (plan de saison) est VALIDÉ, la grille des créneaux
   // se modifie comme avant la validation (lot 5) — le planning validé reste en vigueur, la modification
   // attend la validation.
-  const { data: venues = [], isSuccess: venuesLoaded } = useWizardVenues();
+  const { data: venues = [], isSuccess: venuesLoaded } = useVenues();
   // Accordéon « Ajouter un gymnase » (demande fondateur 2026-08-05 : l'encart prenait trop de
   // place). Tant que le gestionnaire n'y a pas touché, il est ouvert pour un club sans gymnase, et
   // lui seul. Un ajout RÉUSSI le referme, quel que soit le chemin ; un échec le laisse ouvert.
@@ -311,7 +308,7 @@ function VenuesEditor() {
   // Chantier G — l'import du parc par IA (onboarding), même porte d'entrée que côté Équipes. Le
   // prompt embarque le périmètre DÉJÀ saisi (équipes/gymnases/coachs), d'où les deux lectures voisines.
   const [parcOpen, setParcOpen] = useState(false);
-  const { data: parcTeams = [] } = useWizardTeams();
+  const { data: parcTeams = [] } = useTeams();
   const parcSeasonId = useWorkingSeason()?.id;
 
   const [name, setName] = useState("");

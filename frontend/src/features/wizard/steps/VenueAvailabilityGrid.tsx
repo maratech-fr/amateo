@@ -7,7 +7,8 @@ import { formatDuration } from "@/shared/lib/duration";
 import { formatTimeRange } from "@/shared/lib/time";
 import { cn } from "@/shared/lib/utils";
 
-import type { Venue, VenueOccupancy, VenueTrainingSlot } from "../api";
+import type { VenueOccupancy, VenueTrainingSlot } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { fmtMinutes as fmt, hhmm, toMinutes as startMinutes } from "../lib/days";
 import { WIZARD_TEXTS } from "../texts";
 import { closureForSlot, closureLabel } from "../lib/venueClosures";

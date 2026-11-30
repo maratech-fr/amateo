@@ -11,7 +11,10 @@ import { Spinner } from "@/shared/components/ui/spinner";
 import { frDateShortNoYear } from "@/shared/lib/date";
 import { cn } from "@/shared/lib/utils";
 
-import type { Coach, Conflict, ConflictResolutionStatus, DeviationField, Team, Venue } from "./api";
+import type { Conflict, ConflictResolutionStatus, DeviationField } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ConflictLine } from "./ConflictLine";
 import { FbiErrorDialog } from "./FbiErrorDialog";
 import type { DiagnosticGroup } from "./lib/diagnostic";

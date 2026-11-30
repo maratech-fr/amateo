@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Coach, CoachPlayerMembership, Team } from "../api";
+import type { Coach, CoachPlayerMembership } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
 import { useWizardStore } from "../store";
 
 const updateMut = vi.fn();
@@ -15,19 +16,25 @@ const teamsState: { data: Team[] } = { data: [] };
 const coachPlayersState: { data: CoachPlayerMembership[] } = { data: [] };
 
 vi.mock("../queries", () => ({
-  useWizardCoaches: () => ({ data: coachesState.data }),
-  useWizardTeams: () => ({ data: teamsState.data }),
   usePriorityTiers: () => ({ data: [] }),
-  useWizardTeamCoaches: () => ({ data: [] }),
-  useWizardCoachPlayers: () => ({ data: coachPlayersState.data }),
-  useCreateCoach: () => ({ mutate: createMut, isPending: false }),
-  useUpdateCoach: () => ({ mutate: updateMut, isPending: false }),
-  useDeleteCoach: () => ({ mutate: vi.fn() }),
   useCreateTeamCoach: () => ({ mutate: vi.fn() }),
   useDeleteTeamCoach: () => ({ mutate: vi.fn() }),
   useCreateCoachPlayer: () => ({ mutate: vi.fn() }),
   useDeleteCoachPlayer: () => ({ mutate: vi.fn() }),
   useDeletionImpact: () => ({ data: null, isPending: false, isError: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: coachesState.data }),
+  useTeamCoaches: () => ({ data: [] }),
+  useCoachPlayers: () => ({ data: coachPlayersState.data }),
+  useCreateCoach: () => ({ mutate: createMut, isPending: false }),
+  useUpdateCoach: () => ({ mutate: updateMut, isPending: false }),
+  useDeleteCoach: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: teamsState.data }),
 }));
 
 // P4-269 — l'étape Coachs lit le radar « personne à deux endroits » du planning EN VIGUEUR.

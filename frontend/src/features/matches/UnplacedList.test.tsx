@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Fixture, Team } from "./api";
+import type { Fixture } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { UnplacedList } from "./UnplacedList";
 
 const team: Team = { id: "team-1", name: "SM1" } as Team;

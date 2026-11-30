@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { listboxTrigger, openListbox, pickListboxOption } from "@/test/pickListboxOption";
 
-import type { Conflict, Fixture, Venue, VenueMatchWindow } from "./api";
+import type { Conflict, Fixture, VenueMatchWindow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import type { EnvelopeResult } from "./lib/envelope";
 import { PlacementPanel } from "./PlacementPanel";
 import { MATCHES_TEXTS } from "./texts";
@@ -26,9 +27,9 @@ vi.mock("@/shared/session/queries", () => ({
 
 const HOLIDAY = "2026-11-11";
 const venues: Venue[] = [
-  { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] },
-  { id: "venue-2", name: "Gymnase Beta", color: null, externalLabels: [] },
-  { id: "venue-3", name: "Gymnase Gamma", color: null, externalLabels: [] },
+  { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false },
+  { id: "venue-2", name: "Gymnase Beta", color: null, externalLabels: [], canSplit: false },
+  { id: "venue-3", name: "Gymnase Gamma", color: null, externalLabels: [], canSplit: false },
 ];
 const line = (over: Partial<VenueMatchWindow>): VenueMatchWindow => ({ id: "w", venueId: "venue-1", dayOfWeek: 6, appliesOnPublicHolidays: false, openingDate: null, label: null, startTime: "14:00", endTime: "18:00", ...over });
 const saturdayAlpha = line({});

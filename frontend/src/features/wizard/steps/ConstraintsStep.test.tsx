@@ -84,13 +84,9 @@ vi.mock("../queries", () => ({
     }
     return { data: h.list };
   },
-  useWizardTeams: () => ({ data: SEASON_TEAMS }),
   usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
   useWizardTeamTags: () => ({ data: h.tags }),
   useWizardTeamTagAssignments: () => ({ data: h.tagAssignments }),
-  useWizardCoaches: () => ({ data: [{ id: "co1", firstName: "Jean", lastName: "Dupont", isEmployee: false, isActive: true, email: null }] }),
-  useWizardCoachPlayers: () => ({ data: [] }),
-  useWizardVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", isActive: true }, { id: "v2", name: "Gymnase B", isActive: true }] }),
   // P2-15 : les sélecteurs ne voient QUE les gymnases et les équipes actifs de la couche.
   useActiveVenues: () => ({ venues: activeVenuesState.venues, disabledIds: activeVenuesState.disabledIds, layerRead: activeVenuesState.layerRead }),
   useActiveTeams: () => ({ teams: SEASON_TEAMS.filter((t) => !activeTeamsState.pausedIds.has(t.id)), pausedIds: activeTeamsState.pausedIds, layerRead: activeTeamsState.layerRead }),
@@ -112,10 +108,6 @@ vi.mock("../queries", () => ({
     reservationArgs.enabled = enabled;
     return { data: false === enabled ? [] : h.reservations };
   },
-  // P2-9 PR C : la modale est transactionnelle (on compose, on valide) — elle appelle
-  // donc mutateAsync et non mutate, et lit le lien équipe→coach pour refuser au clic une
-  // affectation qui dédoublerait un coach.
-  useWizardTeamCoaches: () => ({ data: h.teamCoaches, isPending: h.coachesPending, isError: h.coachesFailed, refetch: vi.fn() }),
   useCreateReservation: () => ({ mutateAsync: h.resCreate, isPending: false }),
   useDeleteReservation: () => ({ mutateAsync: h.resDelete, isPending: false }),
   useCreateGroupReservation: () => ({ mutateAsync: h.resGroupCreate, isPending: false }),
@@ -160,6 +152,23 @@ vi.mock("../queries", () => ({
     return { data: undefined };
   },
   useUpdateTravelRuleSetting: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [{ id: "co1", firstName: "Jean", lastName: "Dupont", isEmployee: false, isActive: true, email: null }] }),
+  useCoachPlayers: () => ({ data: [] }),
+  // P2-9 PR C : la modale est transactionnelle (on compose, on valide) — elle appelle
+  // donc mutateAsync et non mutate, et lit le lien équipe→coach pour refuser au clic une
+  // affectation qui dédoublerait un coach.
+  useTeamCoaches: () => ({ data: h.teamCoaches, isPending: h.coachesPending, isError: h.coachesFailed, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: SEASON_TEAMS }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", isActive: true }, { id: "v2", name: "Gymnase B", isActive: true }] }),
 }));
 
 // Contrat réel de usePeriodAnchor : sans entrée (mode saison) l'ancre est la BASE
@@ -320,7 +329,7 @@ describe("ConstraintsStep — constraint-matrix offer lock", () => {
   it("never drops a COACH constraint whose coach is absent from the list (revue #204)", async () => {
     const user = userEvent.setup();
     h.list = [
-      // co-gone is NOT in useWizardCoaches (removed/deactivated) — must still show.
+      // co-gone is NOT in useCoaches (removed/deactivated) — must still show.
       { id: "cx", name: "Coach retiré · indispo vendredi", scope: "COACH", scopeTargetId: "co-gone", family: "COACH_AVAILABILITY", ruleType: "HARD", config: {}, isActive: true },
     ] as Constraint[];
 

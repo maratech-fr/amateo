@@ -9,6 +9,7 @@ import { setTodayOverride } from "@/shared/lib/clock";
 import { pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
+import * as structureApi from "@/shared/structure/api";
 import * as matchesApi from "./api";
 import { CalendarPage } from "./CalendarPage";
 import { useMatchesStore } from "./store";
@@ -95,6 +96,9 @@ vi.mock("@/features/cockpit/queries", () => ({
 
 const planningLinks = vi.hoisted(() => ({ teamCoaches: [] as unknown[], coachPlayers: [] as unknown[] }));
 vi.mock("@/features/planning/queries", () => ({
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
   useTeamCoaches: () => ({ data: planningLinks.teamCoaches }),
   useCoachPlayers: () => ({ data: planningLinks.coachPlayers }),
 }));
@@ -108,14 +112,7 @@ vi.mock("./api", () => ({
     ]),
   ),
   getCompetitions: vi.fn(() => Promise.resolve([])),
-  getTeams: vi.fn(() =>
-    Promise.resolve([
-      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-    ]),
-  ),
   getPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }])),
-  getVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [] }])),
   getCategories: vi.fn(() => Promise.resolve([{ id: "cat-1", name: "U13" }, { id: "cat-2", name: "Seniors" }])),
   getSportCategoryDurations: vi.fn(() =>
     Promise.resolve([
@@ -123,7 +120,6 @@ vi.mock("./api", () => ({
       { id: "cat-2", sportId: "sp", name: "Seniors", matchMinutes: null, warmupMinutes: null, defaultMatchMinutes: 90, defaultWarmupMinutes: 30 },
     ]),
   ),
-  getCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont" }])),
   getLeagueWindows: vi.fn(() => Promise.resolve({ league: "AURA", items: [], resolvedTeamWindows: {} })),
   getVenueMatchWindows: vi.fn(() => Promise.resolve([])),
   getVenueClosures: vi.fn(() => Promise.resolve([])),
@@ -171,6 +167,16 @@ vi.mock("./api", () => ({
   reopenFbiCorrection: vi.fn(() => Promise.resolve({})),
   getLeagueValidationOutlook: vi.fn(() => Promise.resolve({ matured: [], toTreat: [], missingDeadline: [], totalValidatable: 0, swept: 0 })),
   confirmLeagueValidatedFixtures: vi.fn(() => Promise.resolve({ confirmed: 0 })),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: vi.fn(() =>
+    Promise.resolve([
+      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+    ]),
+  ),
+  listVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [], canSplit: false }])),
+  listCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }])),
 }));
 
 beforeEach(() => {
@@ -481,7 +487,7 @@ describe("CalendarPage — la Semaine (ex-boucle, fusion PR 3b)", () => {
   });
 
   it("P4-133 — un échec de lecture des gymnases cède aussi la place au message d'échec", async () => {
-    vi.mocked(matchesApi.getVenues).mockRejectedValueOnce(new Error("réseau"));
+    vi.mocked(structureApi.listVenues).mockRejectedValueOnce(new Error("réseau"));
     renderWithProviders(<CalendarPage />, { route: EXPLICIT });
     expect(await screen.findByText("Le chargement a échoué.")).toBeInTheDocument();
   });
@@ -497,14 +503,14 @@ describe("CalendarPage — filtres PR-1 + navigation de semaine", () => {
   });
 
   it("filtre « par coach » : grille, compteurs et radar recadrés sur le périmètre du coach", async () => {
-    vi.mocked(matchesApi.getCoaches).mockResolvedValueOnce([
-      { id: "thomas", firstName: "Thomas", lastName: "Martin", gender: "UNSPECIFIED" },
-      { id: "autre", firstName: "Autre", lastName: "Coach", gender: "UNSPECIFIED" },
+    vi.mocked(structureApi.listCoaches).mockResolvedValueOnce([
+      { id: "thomas", firstName: "Thomas", lastName: "Martin", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false },
+      { id: "autre", firstName: "Autre", lastName: "Coach", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false },
     ]);
-    vi.mocked(matchesApi.getTeams).mockResolvedValueOnce([
-      { id: "sm1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-      { id: "u15m1", name: "U15M1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "hors", name: "HorsPerim", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 1 },
+    vi.mocked(structureApi.listTeams).mockResolvedValueOnce([
+      { id: "sm1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "u15m1", name: "U15M1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "hors", name: "HorsPerim", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(matchesApi.getFixtures).mockResolvedValueOnce([
       { id: "fx-sm1", teamId: "sm1", seasonId: "s", competitionId: null, matchDate: "2026-10-04", homeAway: "HOME", opponentLabel: "AlphaOpp", status: "PLACED", venueId: "venue-1", kickoffTime: "14:00", externalRef: null, fbiVenueLabel: null, placementSource: null, unplacedReason: null, neutralGround: false, reviewState: "NEW" as const, reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null },
@@ -523,8 +529,8 @@ describe("CalendarPage — filtres PR-1 + navigation de semaine", () => {
       ],
     });
     planningLinks.teamCoaches = [
-      { id: "tc1", teamId: "sm1", coachId: "thomas", role: "ASSISTANT" },
-      { id: "tc2", teamId: "u15m1", coachId: "thomas", role: "MAIN" },
+      { id: "tc1", teamId: "sm1", coachId: "thomas", role: "ASSISTANT", wishRecipient: false },
+      { id: "tc2", teamId: "u15m1", coachId: "thomas", role: "MAIN", wishRecipient: false },
     ];
 
     const user = userEvent.setup();
@@ -657,10 +663,10 @@ describe("CalendarPage — chips, familles, temporalités (ex-Consulter)", () =>
   it("la semaine type (interrupteur ON) montre les ghosts d'habitude ; l'éteindre les retire", async () => {
     seedConsult();
     vi.mocked(matchesApi.getTeamMatchHabits).mockResolvedValueOnce([{ id: "h-1", teamId: "team-3", dayOfWeek: 6, kickoffTime: "14:00", venueId: "venue-1" }] as never);
-    vi.mocked(matchesApi.getTeams).mockResolvedValueOnce([
-      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-      { id: "team-3", name: "Cadets", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 1 },
+    vi.mocked(structureApi.listTeams).mockResolvedValueOnce([
+      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "team-3", name: "Cadets", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
     ] as never);
     const user = userEvent.setup();
     renderWithProviders(<CalendarPage />, { route: EXPLICIT });

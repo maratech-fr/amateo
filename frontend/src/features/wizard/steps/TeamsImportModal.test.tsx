@@ -14,6 +14,7 @@ vi.mock("@/shared/api/client", () => ({
 }));
 
 import { api } from "@/shared/api/client";
+import { teamsKey } from "@/shared/structure/teams";
 
 import { TeamsImportModal } from "./TeamsImportModal";
 
@@ -220,7 +221,7 @@ describe("TeamsImportModal", () => {
     await screen.findByText(/équipes? créées?/);
 
     const keys = invalidateSpy.mock.calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey));
-    expect(keys).toContain(JSON.stringify(["teams"]));
+    expect(keys).toContain(JSON.stringify(teamsKey));
     expect(keys).toContain(JSON.stringify(["sport_categories"]));
   });
 

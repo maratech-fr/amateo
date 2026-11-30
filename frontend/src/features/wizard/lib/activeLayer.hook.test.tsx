@@ -3,6 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as structureApi from "@/shared/structure/api";
 import * as api from "../api";
 import { useActiveTeams, useActiveVenues } from "../queries";
 
@@ -19,10 +20,13 @@ import { useActiveTeams, useActiveVenues } from "../queries";
  */
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof api>()),
-  listVenues: vi.fn(),
-  listTeams: vi.fn(),
   listVenuePeriodOverrides: vi.fn(),
   listTeamPeriodOverrides: vi.fn(),
+}));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listVenues: vi.fn(),
+  listTeams: vi.fn(),
 }));
 
 const VENUES = [
@@ -41,8 +45,8 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
-  vi.mocked(api.listVenues).mockResolvedValue(VENUES as never);
-  vi.mocked(api.listTeams).mockResolvedValue(TEAMS as never);
+  vi.mocked(structureApi.listVenues).mockResolvedValue(VENUES as never);
+  vi.mocked(structureApi.listTeams).mockResolvedValue(TEAMS as never);
   vi.mocked(api.listVenuePeriodOverrides).mockReset();
   vi.mocked(api.listTeamPeriodOverrides).mockReset();
 });

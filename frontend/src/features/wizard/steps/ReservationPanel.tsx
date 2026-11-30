@@ -8,11 +8,14 @@ import { VenueSelect } from "@/shared/components/ui/venue-select";
 import { readFailed } from "@/shared/lib/readState";
 import { useCanManage } from "@/shared/session/queries";
 
-import type { PriorityTier, Team, Venue, VenueTrainingSlot } from "../api";
+import type { PriorityTier, VenueTrainingSlot } from "../api";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { completeBlockOnCase } from "../lib/blockOccupancy";
 import { occupantsBySlot, effectiveSlotCapacity, reservedTeamsBySlot, slotKey } from "../lib/reservationSlots";
 import { closuresByVenue, closurePeriodLabel, isSlotClosed } from "../lib/venueClosures";
-import { useGridSlots, useReservations, useSharedTrainingBlocks, useTeamSoloBudgets, useVenueTravelTimes, useWizardCoachPlayers, useWizardCoaches, useWizardConstraints, useWizardTeamCoaches } from "../queries";
+import { useGridSlots, useReservations, useSharedTrainingBlocks, useTeamSoloBudgets, useVenueTravelTimes, useWizardConstraints } from "../queries";
 import { ReservationGrid } from "./ReservationGrid";
 import { SlotReservationModal } from "./SlotReservationModal";
 
@@ -52,7 +55,7 @@ export function ReservationPanel({
   // une réservation hors de la grille servie bloquerait la génération (#8).
   const { data: slots = [] } = useGridSlots(schedulePlanId);
   const { data: reservations = [] } = useReservations(schedulePlanId);
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
+  const { data: coachPlayers = [] } = useCoachPlayers();
   const { data: holdConstraints = [] } = useWizardConstraints(entryId);
   // P2-51 — les BLOCS de mutualisation de la portée courante (SEULE notion), posables sur un
   // créneau libre comme une équipe. En portée socle le provider renvoie socle ET périodes : on ne
@@ -70,9 +73,9 @@ export function ReservationPanel({
   // trouve JAMAIS de conflit (Map vide ⇒ aucun coach MAIN ⇒ rien à dédoubler). Un repli
   // silencieux éteindrait donc le contrôle pendant le chargement ou après un échec — un
   // fail-OPEN sur la garde même que ce lot ajoute. La modale doit savoir qu'elle ne sait pas.
-  const { data: teamCoaches, isPending: coachesPending, isError: coachesFailed, refetch: refetchCoaches } = useWizardTeamCoaches();
+  const { data: teamCoaches, isPending: coachesPending, isError: coachesFailed, refetch: refetchCoaches } = useTeamCoaches();
   // Chantier H — les coachs nommés, pour que le CTA de relais nomme l'adjoint qui ouvrira.
-  const { data: coaches = [] } = useWizardCoaches();
+  const { data: coaches = [] } = useCoaches();
   // P2-60 — le budget solo par équipe de la portée courante (résidu R(T), posées, appartenance à un
   // bloc), calculé et servi par le backend. La modale l'AFFICHE ; sans lui elle ferme la saisie
   // (fail-closed) — on passe donc l'état de la requête, jamais un `= []` de confort.

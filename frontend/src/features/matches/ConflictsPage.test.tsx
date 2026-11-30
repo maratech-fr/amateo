@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useToastStore } from "@/shared/stores/toastStore";
 
 import type { Conflict } from "./api";
+import * as structureApi from "@/shared/structure/api";
 import * as matchesApi from "./api";
 import { ConflictsPage } from "./ConflictsPage";
 import { useMatchesStore } from "./store";
@@ -57,20 +58,6 @@ vi.mock("./api", () => ({
   getCompetitions: vi.fn(() => Promise.resolve(compState.competitions)),
   putConflictResolution: vi.fn(() => Promise.resolve({ fingerprint: "fp", resolution: { status: "DEROGATION_REQUESTED", note: null, updatedAt: "2026-10-03T20:45:00+02:00" } })),
   deleteConflictResolution: vi.fn(() => Promise.resolve(undefined)),
-  getTeams: vi.fn(() =>
-    Promise.resolve([
-      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-    ]),
-  ),
-  getVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] }])),
-  getCoaches: vi.fn(() =>
-    Promise.resolve([
-      { id: "coach-1", firstName: "Mara", lastName: "" },
-      { id: "coach-karim", firstName: "Karim", lastName: "Benali" },
-      { id: "coach-emma", firstName: "Emma", lastName: "Durand" },
-    ]),
-  ),
   getFixtures: vi.fn(() =>
     Promise.resolve([
       { id: "fx-1", teamId: "team-1", seasonId: "s", competitionId: null, matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "Adv", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", externalRef: null, fbiVenueLabel: null, placementSource: "MANUAL", unplacedReason: null, neutralGround: false, reviewState: "NEW", reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null },
@@ -78,6 +65,22 @@ vi.mock("./api", () => ({
     ]),
   ),
   postModuleVisit: vi.fn(() => (visitState.pending ? new Promise(() => undefined) : Promise.resolve(visitState.delta))),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: vi.fn(() =>
+    Promise.resolve([
+      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
+      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
+    ]),
+  ),
+  listVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] }])),
+  listCoaches: vi.fn(() =>
+    Promise.resolve([
+      { id: "coach-1", firstName: "Mara", lastName: "" },
+      { id: "coach-karim", firstName: "Karim", lastName: "Benali" },
+      { id: "coach-emma", firstName: "Emma", lastName: "Durand" },
+    ]),
+  ),
 }));
 
 // Sonde de destination : « Voir la semaine » navigue vers /matchs ; on LIT la query de
@@ -702,11 +705,11 @@ describe("ConflictsPage — filet des chemins de lecture (FRT-36)", () => {
     expect(screen.queryByText("Aucun conflit sur la saison")).not.toBeInTheDocument();
   });
 
-  it("le retry RÉPARE : échec initial sur getTeams, clic « Réessayer » → refetch des trois, le contenu apparaît", async () => {
-    // getTeams échoue au 1ᵉʳ appel seulement ; le retry refetch les TROIS lectures — dont
-    // getTeams, désormais au vert — et la page revient. (Falsif. : retirer `void teams.refetch()`
-    // de l'onRetry ⇒ getTeams reste en échec, l'alerte ne cède jamais.)
-    vi.mocked(matchesApi.getTeams).mockRejectedValueOnce(new Error("réseau"));
+  it("le retry RÉPARE : échec initial sur listTeams, clic « Réessayer » → refetch des trois, le contenu apparaît", async () => {
+    // listTeams échoue au 1ᵉʳ appel seulement ; le retry refetch les TROIS lectures — dont
+    // listTeams, désormais au vert — et la page revient. (Falsif. : retirer `void teams.refetch()`
+    // de l'onRetry ⇒ listTeams reste en échec, l'alerte ne cède jamais.)
+    vi.mocked(structureApi.listTeams).mockRejectedValueOnce(new Error("réseau"));
     const user = userEvent.setup();
     renderAt();
     const alert = await screen.findByRole("alert");
@@ -716,15 +719,15 @@ describe("ConflictsPage — filet des chemins de lecture (FRT-36)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("l'échec d'UNE lecture secondaire (getTeams seul) lève l'alerte", async () => {
-    vi.mocked(matchesApi.getTeams).mockRejectedValueOnce(new Error("réseau"));
+  it("l'échec d'UNE lecture secondaire (listTeams seul) lève l'alerte", async () => {
+    vi.mocked(structureApi.listTeams).mockRejectedValueOnce(new Error("réseau"));
     renderAt();
     expect(await screen.findByText("Le chargement a échoué.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Mara · 3/ })).not.toBeInTheDocument();
   });
 
-  it("l'échec d'UNE lecture secondaire (getVenues seul) lève l'alerte", async () => {
-    vi.mocked(matchesApi.getVenues).mockRejectedValueOnce(new Error("réseau"));
+  it("l'échec d'UNE lecture secondaire (listVenues seul) lève l'alerte", async () => {
+    vi.mocked(structureApi.listVenues).mockRejectedValueOnce(new Error("réseau"));
     renderAt();
     expect(await screen.findByText("Le chargement a échoué.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Mara · 3/ })).not.toBeInTheDocument();

@@ -2,11 +2,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Team, Venue } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { buildWeekendGrid } from "./lib/weekendGrid";
 import { WeekendGrid } from "./WeekendGrid";
 
-const venues = new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [] }]]);
+const venues = new Map<string, Venue>([["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [], canSplit: false }]]);
 const teams = new Map<string, Team>([
   { id: "tA", name: "U13" },
   { id: "tB", name: "Seniors" },

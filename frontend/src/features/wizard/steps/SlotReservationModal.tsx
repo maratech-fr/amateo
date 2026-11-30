@@ -15,7 +15,10 @@ import { parseTime } from "@/shared/lib/time";
 
 import type { Closure } from "@/features/cockpit/api";
 
-import type { Coach, PriorityTier, Reservation, SharedTrainingBlock, Team, TeamCoach, TeamSoloBudget, Venue, VenueTrainingSlot, VenueTravelTime } from "../api";
+import type { PriorityTier, Reservation, SharedTrainingBlock, TeamSoloBudget, VenueTrainingSlot, VenueTravelTime } from "../api";
+import type { Coach, TeamCoach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { blockedIntervalsByCoach, conflictingReservation, lateArrivalTolerated, mainCoachByTeam } from "../lib/coachDoubleBooking";
 import { dayLabel, hhmm } from "../lib/days";
 import { closureLabel } from "../lib/venueClosures";

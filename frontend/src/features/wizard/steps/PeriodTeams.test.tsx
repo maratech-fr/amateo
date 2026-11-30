@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Team, TeamPeriodOverride } from "../api";
+import type { TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { TEAMS_TEXTS } from "../texts/teams";
 
 /**
@@ -45,7 +46,6 @@ vi.mock("@/features/matches/queries", () => ({ useTeamLinks: () => ({ data: [] }
 vi.mock("../queries", async () => {
   const { useReducer } = await vi.importActual<typeof import("react")>("react");
   return {
-    useWizardTeams: () => ({ data: h.teams }),
     usePriorityTiers: () => ({ data: h.tiers }),
     // Comme le vrai hook : la liste se relit après une écriture (le double se re-rend sur demande).
     useTeamPeriodOverrides: () => {
@@ -58,10 +58,17 @@ vi.mock("../queries", async () => {
     useDeleteTeamPeriodOverride: () => ({ mutate: h.del, mutateAsync: h.del, isPending: false }),
     useSharedTrainingBlocks: () => ({ data: [] }),
     useWizardConstraints: () => ({ data: [] }),
-    useWizardVenues: () => ({ data: [] }),
     useDeleteConstraint: () => ({ mutate: vi.fn(), isPending: false }),
   };
 });
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: h.teams }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
+}));
 
 import { PeriodTeams } from "./PeriodTeams";
 

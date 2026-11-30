@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Team, TeamPeriodOverride } from "../api";
+import type { TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import {
   effectiveSessionsPerWeek,
   filterCandidates,

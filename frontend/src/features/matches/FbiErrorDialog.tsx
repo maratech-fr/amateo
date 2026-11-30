@@ -6,7 +6,9 @@ import { Listbox } from "@/shared/components/ui/listbox";
 import { Modal } from "@/shared/components/ui/modal";
 import { frDateShortNoYear } from "@/shared/lib/date";
 
-import type { Conflict, ConflictFixtureView, DeviationField, Team, Venue } from "./api";
+import type { Conflict, ConflictFixtureView, DeviationField } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { FIELD_LABEL } from "./lib/fbiCorrectionLabel";
 
 /**

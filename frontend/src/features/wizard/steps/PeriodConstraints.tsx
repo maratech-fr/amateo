@@ -15,8 +15,8 @@ import {
   useWizardTeamTags,
   useTeamPeriodOverrides,
   useUpdatePeriodConstraintOverride,
-  useWizardTeams,
 } from "../queries";
+import { useTeams } from "@/shared/structure/teams";
 import { PeriodAnchorGate } from "./PeriodAnchorGate";
 
 /** Libellés gestionnaire (jamais l'enum brut à l'écran). */
@@ -73,7 +73,7 @@ function PeriodConstraintsPanel({
   const isClosure = "closure" === entry?.periodType;
   const isReprise = "holiday" === entry?.periodType;
   const isOverlay = isClosure || isReprise;
-  const { data: teams = [] } = useWizardTeams();
+  const { data: teams = [] } = useTeams();
   const { data: tags = [], isLoading: tagsLoading, isError: tagsError } = useWizardTeamTags();
   const { data: tagAssignments = [], isLoading: tagAssignmentsLoading, isError: tagAssignmentsError } = useWizardTeamTagAssignments();
   // Les copies de la période, à leur coche (hors période qui génère, null coupe la requête).

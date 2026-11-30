@@ -8,7 +8,10 @@ import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { frDateWeekdayNoYear } from "@/shared/lib/date";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { Category, Coach, Conflict, Fixture, LeagueWindow, Team, TeamMatchHabit, Venue } from "./api";
+import type { Category, Conflict, Fixture, LeagueWindow, TeamMatchHabit } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { AwayFixtureCard } from "./AwayFixtureCard";
 import { AwayList } from "./AwayList";
 import { ConflictFocusBanner } from "./ConflictFocusBanner";

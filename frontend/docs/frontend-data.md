@@ -171,11 +171,9 @@ type QueryKey =
   | ['schedules', scheduleId]                    // GET /api/schedules/{id}
   | ['schedule-slots', scheduleId]               // GET /api/schedule-slot-templates?scheduleId=X
   | ['schedule-diagnostics', scheduleId]         // GET /api/schedule-diagnostics?scheduleId=X
-  | ['teams', { seasonId: string }]              // GET /api/teams
+  | ['structure', 'teams']                       // GET /api/teams (aussi venues, coaches, team_coaches, coach_players — `shared/structure/`)
   | ['priority-tiers']                           // GET /api/priority-tiers (cache longue durée)
   | ['sport-categories']                         // GET /api/sport-categories
-  | ['venues', { seasonId: string }]             // GET /api/venues
-  | ['coaches', { seasonId: string }]            // GET /api/coaches
   ;
 ```
 
@@ -185,7 +183,7 @@ type QueryKey =
 |----------------|-------------|--------|
 | Auth (`/api/me`) | 5 min | Change rarement, mais doit détecter logout côté serveur |
 | Référentiels (tiers, categories, sports) | 30 min | Données quasi-statiques |
-| Collections métier (teams, venues, coaches) | 1 min | Changent pendant la saisie |
+| Collections de structure (teams, venues, coaches et leurs deux liens, `shared/structure/`) | 30 s, un seul réglage pour tous les écrans | Changent pendant la saisie |
 | Schedule + slots | 0 (toujours stale) | Temps réel via Mercure, re-fetch systématique |
 | Diagnostics | 0 | Re-fetch après génération |
 

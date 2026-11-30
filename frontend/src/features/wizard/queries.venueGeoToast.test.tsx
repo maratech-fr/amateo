@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "@/shared/stores/toastStore";
 
-import * as wizardApi from "./api";
+import * as structureApi from "@/shared/structure/api";
 import { useLocateVenue } from "./queries";
 import { WIZARD_TEXTS } from "./texts";
 
@@ -21,7 +21,8 @@ import { WIZARD_TEXTS } from "./texts";
  * PROD, pas un double du hook — cf. .claude/rules/frontend.md). Tant que le hook ne pose pas le
  * toast au succès, l'attente reste ROUGE. Patron exact de `queries.travelToast.test.tsx`.
  */
-vi.mock("./api", () => ({
+vi.mock("./api", () => ({}));
+vi.mock("@/shared/structure/api", () => ({
   updateVenue: vi.fn(() => Promise.resolve({ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true })),
 }));
 
@@ -41,7 +42,7 @@ describe("useLocateVenue — le PUT géo d'un gymnase se confirme au niveau hook
 
     result.current.mutate({ id: "v1", body: { name: "Gymnase A", address: "12 rue du sport", latitude: "45.76", longitude: "4.88" } });
 
-    await waitFor(() => expect(vi.mocked(wizardApi.updateVenue)).toHaveBeenCalledWith("v1", expect.objectContaining({ latitude: "45.76", longitude: "4.88" })));
+    await waitFor(() => expect(vi.mocked(structureApi.updateVenue)).toHaveBeenCalledWith("v1", expect.objectContaining({ latitude: "45.76", longitude: "4.88" })));
     await waitFor(() => expect(successSpy).toHaveBeenCalledWith(WIZARD_TEXTS.venuePositionSaved));
     // La promesse : le toast ne redérive PAS « recalcul lancé » — il dit EXACTEMENT la position.
     await waitFor(() => expect(successSpy).toHaveBeenCalledTimes(1));

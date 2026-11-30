@@ -3,7 +3,10 @@ import { useMemo } from "react";
 import { Modal } from "@/shared/components/ui/modal";
 
 import { buildGrid, type Lookups, slotGroupKey } from "./lib/grid";
-import { useCoachPlayers, useCoaches, useSlots, useTeamCoaches, useTeams, useTrainingSlots, useVenues } from "./queries";
+import { useSlots, useTrainingSlots } from "./queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import type { ViewMode } from "./store";
 import { WeekGrid } from "./WeekGrid";
 

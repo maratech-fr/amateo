@@ -8,7 +8,8 @@ import { toast } from "@/shared/stores/toastStore";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue, VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * PR6 « occupations de gymnase » (plan v5 §5, §6 V1) — ce que SEUL l'écran Gymnases porte : le
@@ -51,7 +52,6 @@ const h = vi.hoisted(() => ({
 // fonctions du contrat du plan (§3 Frontend, `wizard/api.ts`).
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
-  listVenues: async () => h.venues,
   listVenueSlots: async () => h.seasonSlots,
   listPeriodSlots: async () => h.periodSlots,
   listVenuePeriodOverrides: async () => h.overrides,
@@ -67,23 +67,36 @@ vi.mock("../api", async (importOriginal) => ({
   clearVenuePeriodGrid: h.clearVenuePeriodGrid,
   deleteVenuePeriodOverride: h.deleteVenuePeriodOverride,
 }));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listVenues: async () => h.venues,
+}));
 
 // Les lectures VOISINES de l'écran (équipes, FFBB, géo, réservations, impact de suppression) sont
 // réduites à des stubs : elles ne disent rien des occupations. Tout le reste de `../queries` est réel.
 vi.mock("../queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../queries")>()),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
   useFfbbSalles: () => ({ data: { salles: [] } }),
   useFfbbSallesProches: () => ({ data: { salles: [] } }),
   useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
+  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
   useCreateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteVenue: () => ({ mutate: vi.fn() }),
-  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
 }));
 
 vi.mock("@/features/cockpit/queries", async (importOriginal) => ({
@@ -118,7 +131,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null });
+const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] });
 
 const trainingSlot = (over: Partial<VenueTrainingSlot>): VenueTrainingSlot =>
   ({ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90, capacity: 1, groupLabel: null, schedulePlanId: null, ...over }) as VenueTrainingSlot;

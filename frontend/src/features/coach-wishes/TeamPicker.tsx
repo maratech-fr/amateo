@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 
-import type { PriorityTier, Team } from "@/features/wizard/api";
+import type { PriorityTier } from "@/features/wizard/api";
+import type { Team } from "@/shared/structure/teams";
 import { CtcMark } from "@/shared/components/ui/ctc-mark";
 import { compareTeamsByRank, groupTeamsByTier, tierGroupLabel } from "@/shared/lib/teamTiers";
 import { cn } from "@/shared/lib/utils";

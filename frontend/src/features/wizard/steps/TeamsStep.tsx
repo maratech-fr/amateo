@@ -21,11 +21,13 @@ import { cn } from "@/shared/lib/utils";
 
 import { TEAM_COLUMNS } from "../lib/teamColumns";
 
-import type { Gender, PriorityTier, SportCategory, Team, TeamLevel, TeamPayload } from "../api";
+import type { Gender, PriorityTier, SportCategory, TeamLevel } from "../api";
+import { type Team, type TeamPayload, useCreateTeam, useDeleteTeam, useReorderTeams, useTeams, useUpdateTeam } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { useWizardFooter } from "../lib/footerSlot";
 import { orderedTeams, teamsOfTier } from "../lib/ranking";
 import { mutualisedTeammateLabel } from "../lib/sharedTraining";
-import { useCreateTeam, useDeleteTeam, useDeletionImpact, usePriorityTiers, useReorderTeams, useSharedTrainingBlocks, useSportCategories, useUpdateTeam, useWizardTeams, useWizardVenues } from "../queries";
+import { useDeletionImpact, usePriorityTiers, useSharedTrainingBlocks, useSportCategories } from "../queries";
 import { useWizardStore } from "../store";
 import { WIZARD_TEXTS } from "../texts";
 import { TEAMS_TEXTS } from "../texts/teams";
@@ -392,7 +394,7 @@ export function TeamsStep() {
 }
 
 function TeamsEditor() {
-  const { data: teams = [] } = useWizardTeams();
+  const { data: teams = [] } = useTeams();
   const { data: categories = [], isLoading: categoriesLoading } = useSportCategories();
   const { data: tiers = [] } = usePriorityTiers();
   // P3-16 — ces trois collections n'étaient chargées ICI que pour compter l'impact d'une
@@ -412,7 +414,7 @@ function TeamsEditor() {
   // Chantier G — l'import du parc par IA (onboarding). Même porte d'entrée saison-seule ; le prompt
   // embarque le périmètre DÉJÀ saisi (équipes/gymnases/coachs), d'où les deux lectures voisines.
   const [parcOpen, setParcOpen] = useState(false);
-  const { data: parcVenues = [] } = useWizardVenues();
+  const { data: parcVenues = [] } = useVenues();
   // La saison de TRAVAIL résolue (X-Season-Id, sinon saison courante serveur) : c'est
   // exactement ce que l'en-tête posera, donc le seasonId du corps que le serveur exige.
   const workingSeasonId = useWorkingSeason()?.id;

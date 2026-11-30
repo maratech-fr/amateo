@@ -52,7 +52,8 @@ final class TsUnionsMatchPhpEnumsTest extends TestCase
         // d'identité FFBB d'une équipe) ; le chemin remonte de src/features via `../`.
         'Gender' => '../shared/lib/teamIdentity.ts',
         'VenuePeriodMode' => 'wizard/api.ts',
-        'TeamCoachRole' => 'wizard/api.ts',
+        // Lot 6, PR 5 — le coach et ses liens sont déclarés une fois, dans shared/structure/coaches.ts.
+        'TeamCoachRole' => '../shared/structure/coaches.ts',
         'ConstraintFamily' => 'wizard/api.ts',
         'ConstraintScope' => 'wizard/api.ts',
         // Lot 9, PR 2 — un seul vocabulaire d'intensité (contrainte, règle de match, passerelle, bien-être, trajet) :

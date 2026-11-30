@@ -9,7 +9,7 @@ import { toast } from "@/shared/stores/toastStore";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue, VenuePayload } from "../api";
+import type { Venue, VenuePayload } from "@/shared/structure/venues";
 
 /**
  * PROMESSE : ce que le gestionnaire tape pour son gymnase SUIVANT n'est jamais effacé par la fin de
@@ -21,7 +21,7 @@ import type { Venue, VenuePayload } from "../api";
  * Trace visible en CI : capture de l'essai 1 de `listbox.spec.ts`, champ vide et « Donnez un nom au
  * gymnase avant de l'ajouter. » alors que le test venait d'y écrire « Gymnase Deux ».
  *
- * Le vrai `useCreateVenue`, le vrai `useWizardVenues` et un vrai `QueryClient` sont exercés : le mock
+ * Le vrai `useCreateVenue`, le vrai `useVenues` et un vrai `QueryClient` sont exercés : le mock
  * s'arrête à l'API, et seul le second GET des gymnases est différé, pour figer la fenêtre sans minuteur.
  */
 
@@ -33,20 +33,19 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
+  geoCheckVenues: h.geoCheckVenues,
+}));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
   createVenue: h.createVenue,
   listVenues: h.listVenues,
-  geoCheckVenues: h.geoCheckVenues,
 }));
 
 vi.mock("../queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../queries")>()),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useReservations: () => ({ data: [] }),
-  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteVenue: () => ({ mutate: vi.fn() }),
   useCreateSlot: () => ({ mutate: vi.fn() }),
   useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSlot: () => ({ mutate: vi.fn() }),
@@ -54,6 +53,19 @@ vi.mock("../queries", async (importOriginal) => ({
   useFfbbSalles: () => ({ data: { salles: [] } }),
   useFfbbSallesProches: () => ({ data: { salles: [] } }),
   useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteVenue: () => ({ mutate: vi.fn() }),
 }));
 
 vi.mock("@/shared/lib/travelStream", () => ({ useTravelStream: () => ({ connected: false, latest: null }) }));
@@ -76,7 +88,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const GYM_ONE: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null };
+const GYM_ONE: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] };
 
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);

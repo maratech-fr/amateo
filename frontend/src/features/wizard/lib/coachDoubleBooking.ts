@@ -1,4 +1,5 @@
-import type { Reservation, TeamCoach } from "../api";
+import type { Reservation } from "../api";
+import type { TeamCoach } from "@/shared/structure/coaches";
 import { parseTime } from "@/shared/lib/time";
 
 /**

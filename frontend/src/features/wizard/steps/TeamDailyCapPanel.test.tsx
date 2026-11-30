@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Team } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { TEAMS_TEXTS } from "../texts/teams";
 
 /**
@@ -32,11 +32,14 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
   useCanManage: () => h.canManage,
 }));
 vi.mock("../queries", () => ({
-  useUpdateTeam: () => ({ mutate: h.updateTeam, mutateAsync: h.updateTeam, isPending: false }),
   useTeamPeriodOverrides: () => ({ data: h.overrides, isLoading: false, isPending: false, isError: false, refetch: vi.fn() }),
   useCreateTeamPeriodOverride: () => ({ mutate: h.createOverride, mutateAsync: h.createOverride, isPending: false }),
   useUpdateTeamPeriodOverride: () => ({ mutate: h.updateOverride, mutateAsync: h.updateOverride, isPending: false }),
   useDeleteTeamPeriodOverride: () => ({ mutate: h.deleteOverride, mutateAsync: h.deleteOverride, isPending: false }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useUpdateTeam: () => ({ mutate: h.updateTeam, mutateAsync: h.updateTeam, isPending: false }),
 }));
 
 import { TeamDailyCapPanel } from "./TeamDailyCapPanel";

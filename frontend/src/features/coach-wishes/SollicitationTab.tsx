@@ -4,7 +4,9 @@ import { Check, Copy, Eye, Mail, Send } from "lucide-react";
 
 import { todayISO } from "@/features/cockpit/lib/date";
 import { ResourceFilter } from "@/features/planning/ResourceFilter";
-import { usePriorityTiers, useUpdateCoach, useWizardTeams } from "@/features/wizard/queries";
+import { usePriorityTiers } from "@/features/wizard/queries";
+import { useUpdateCoach } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
 import { StatusPill } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
@@ -94,7 +96,7 @@ export function SollicitationTab({
   const canManage = useCanManage();
   const sendLinks = useSendCampaignLinks();
   const remind = useRemindCampaignSilent();
-  const teamsQuery = useWizardTeams();
+  const teamsQuery = useTeams();
   const setRecipient = useSetCampaignRecipient({ onSuccess: (r) => onCampaignRefreshed(r.campaign) });
   const { data: tiers = [] } = usePriorityTiers();
   // Aperçu de l'e-mail (envoi initial) — chargé seulement quand la fenêtre est ouverte.

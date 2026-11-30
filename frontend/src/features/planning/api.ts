@@ -1,8 +1,6 @@
 import { HTTPError, TimeoutError } from "ky";
 
 import { api } from "@/shared/api/client";
-import type { CoachGender } from "@/shared/lib/coachWording";
-import { sortByName } from "@/shared/lib/nameOrder";
 import type { ScheduleStatus } from "@/shared/lib/scheduleStatus";
 
 /**
@@ -394,30 +392,6 @@ export interface Diagnostic {
   openCandidates: number | null;
 }
 
-export interface Team {
-  id: string;
-  name: string;
-  sportCategoryId: string;
-  /** Priority tier (1=S…5=D) + manual order within it — drives the canonical
-   *  team ordering (see shared/lib/teamTiers). Exposed by TeamResource. */
-  priorityTierId: number;
-  tierOrder: number;
-  /** P2-30 : nombre de séances attendues par semaine (seuil de dérive). Exposé par
-   *  TeamResource ; le plan de PÉRIODE peut le surcharger (override). Le front l'AFFICHE
-   *  (compte des séances à replacer), il ne décide d'aucune règle. */
-  sessionsPerWeek: number;
-  /** Équipe « en entente (CTC) » — repère visuel porté devant le nom sur les tuiles (exposé par TeamResource). */
-  isCtc?: boolean;
-  /** Le/les partenaire(s) de l'entente, texte libre ; null hors entente. */
-  ctcPartner?: string | null;
-}
-
-export interface Venue {
-  id: string;
-  name: string;
-  color: string | null;
-}
-
 /** A venue availability window (defined in the wizard). A window with no team
  *  placement in the schedule is an "empty slot" surfaced in the grid. */
 export interface VenueTrainingSlot {
@@ -432,31 +406,9 @@ export interface VenueTrainingSlot {
   groupLabel?: string | null;
 }
 
-export interface Coach {
-  id: string;
-  firstName: string;
-  lastName: string;
-  /** P4-311 — genre pour l'accord du tag de rôle planning (`coachWording`). */
-  gender: CoachGender;
-}
-
 export interface Category {
   id: string;
   name: string;
-}
-
-export interface TeamCoach {
-  id: string;
-  teamId: string;
-  coachId: string;
-  role: "MAIN" | "ASSISTANT";
-}
-
-export interface CoachPlayerMembership {
-  id: string;
-  teamId: string;
-  coachId: string;
-  isActive: boolean;
 }
 
 export interface SlotMovePatch {
@@ -1384,8 +1336,6 @@ export interface ValidateImpact {
 
 export const getValidateImpact = (scheduleId: string): Promise<ValidateImpact> => api.get(`schedules/${scheduleId}/validate-impact`).json<ValidateImpact>();
 export const getDiagnostics = (scheduleId: string): Promise<Diagnostic[]> => collection<Diagnostic>("schedule_diagnostics", { scheduleId });
-export const getTeams = (): Promise<Team[]> => collectionAll<Team>("teams");
-export const getVenues = async (): Promise<Venue[]> => sortByName(await collectionAll<Venue>("venues"));
 /**
  * Les créneaux de la COUCHE d'une version : le socle (aucun filtre → le provider
  * restreint à `schedulePlanId IS NULL`) ou la grille que possède un plan de période
@@ -1395,10 +1345,7 @@ export const getVenues = async (): Promise<Venue[]> => sortByName(await collecti
  */
 export const getTrainingSlots = (schedulePlanId: string | null): Promise<VenueTrainingSlot[]> =>
   collectionAll<VenueTrainingSlot>("venue_training_slots", null === schedulePlanId ? undefined : { schedulePlanId });
-export const getCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
 export const getCategories = (): Promise<Category[]> => collectionAll<Category>("sport_categories");
-export const getTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
-export const getCoachPlayers = (): Promise<CoachPlayerMembership[]> => collectionAll<CoachPlayerMembership>("coach_player_memberships");
 /** Toutes les contraintes du club — le wrap de créneau (F1) filtre côté client celles qui
  *  s'appliquent au créneau sélectionné (composition, pas de calcul serveur). */
 export const getConstraints = (): Promise<Constraint[]> => collectionAll<Constraint>("constraints");

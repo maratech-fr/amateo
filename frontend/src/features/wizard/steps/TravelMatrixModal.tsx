@@ -18,8 +18,9 @@ import { readState } from "@/shared/lib/readState";
 import { useTravelStream } from "@/shared/lib/travelStream";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { AutofillUnresolvedReason, Venue, VenueTravelTime, VenueTravelTimeAutofillResult, VenueTravelTimePayload } from "../api";
-import { useAutofillVenueTravelTimes, useCreateVenueTravelTime, useUpdateVenueTravelTime, useVenueTravelTimes, useWizardVenues } from "../queries";
+import type { AutofillUnresolvedReason, VenueTravelTime, VenueTravelTimeAutofillResult, VenueTravelTimePayload } from "../api";
+import { useVenues, type Venue } from "@/shared/structure/venues";
+import { useAutofillVenueTravelTimes, useCreateVenueTravelTime, useUpdateVenueTravelTime, useVenueTravelTimes } from "../queries";
 import { WIZARD_TEXTS } from "../texts";
 
 /**
@@ -265,7 +266,7 @@ function AutofillConsent({ onRun, onClose, running, error }: { onRun: () => void
 }
 
 export function TravelMatrixModal({ onClose, onLocateVenue }: { onClose: () => void; onLocateVenue?: (venueId: string) => void }) {
-  const venuesQuery = useWizardVenues();
+  const venuesQuery = useVenues();
   const matrixQuery = useVenueTravelTimes();
   // Un Membre lit la matrice : ni calcul, ni saisie d'un temps.
   const canManage = useCanManage();

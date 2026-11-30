@@ -3,10 +3,11 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import * as wizardApi from "./api";
-import { useCreateVenue, useDeleteVenue, useUpdateVenue } from "./queries";
+import * as structureApi from "@/shared/structure/api";
+import { useCreateVenue, useDeleteVenue, useUpdateVenue } from "@/shared/structure/venues";
 
-vi.mock("./api", () => ({
+vi.mock("./api", () => ({}));
+vi.mock("@/shared/structure/api", () => ({
   createVenue: vi.fn(() => Promise.resolve({ id: "v1" })),
   updateVenue: vi.fn(() => Promise.resolve({ id: "v1" })),
   deleteVenue: vi.fn(() => Promise.resolve()),
@@ -36,7 +37,7 @@ describe("une écriture de gymnase invalide le contrôle de cohérence de positi
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useUpdateVenue(), { wrapper });
     result.current.mutate({ id: "v1", body: { name: "ADN" } });
-    await waitFor(() => expect(vi.mocked(wizardApi.updateVenue)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(structureApi.updateVenue)).toHaveBeenCalled());
     await waitFor(() => expect(invalidated(spy, "wizard", "venue_geo_check")).toBe(true));
   });
 
@@ -44,7 +45,7 @@ describe("une écriture de gymnase invalide le contrôle de cohérence de positi
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useCreateVenue(), { wrapper });
     result.current.mutate({ name: "JDR" });
-    await waitFor(() => expect(vi.mocked(wizardApi.createVenue)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(structureApi.createVenue)).toHaveBeenCalled());
     await waitFor(() => expect(invalidated(spy, "wizard", "venue_geo_check")).toBe(true));
   });
 
@@ -52,7 +53,7 @@ describe("une écriture de gymnase invalide le contrôle de cohérence de positi
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useDeleteVenue(), { wrapper });
     result.current.mutate({ id: "v1" });
-    await waitFor(() => expect(vi.mocked(wizardApi.deleteVenue)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(structureApi.deleteVenue)).toHaveBeenCalled());
     await waitFor(() => expect(invalidated(spy, "wizard", "venue_geo_check")).toBe(true));
   });
 });
