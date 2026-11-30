@@ -24,13 +24,13 @@ use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
+use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintScope;
 use App\Enum\SeasonStatus;
 use App\Matches\FriendlyCompetitions;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Structure\FamilyCatalog;
-use App\Structure\PlaceDirectory;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
@@ -82,6 +82,7 @@ final class SeasonTransitionService
         VenueTrainingSlot::class => 'copyTrainingSlots',
         VenueOccupancy::class => 'copyOccupancies',
         VenueMatchWindow::class => 'copyMatchWindows',
+        VenueTravelTime::class => 'copyTravelTimes',
         Coach::class => 'copyCoaches',
         Team::class => 'copyTeams',
         PlanTeam::class => 'copyTeamLines',
@@ -104,7 +105,6 @@ final class SeasonTransitionService
         private readonly ConstraintConfigValidator $constraintConfigValidator,
         private readonly ClubLeagueWindowSeeder $clubLeagueWindowSeeder,
         private readonly DemoRegime $demoRegime,
-        private readonly PlaceDirectory $placeDirectory,
         private readonly PlanEntitlements $planEntitlements,
         private readonly PlanComposition $planComposition,
         private readonly FriendlyCompetitions $friendlyCompetitions,
@@ -329,13 +329,15 @@ final class SeasonTransitionService
     private function copyVenues(array &$run): void
     {
         foreach ($this->sourceRows($run, Venue::class) as $venue) {
-            // Le gymnase de la saison suivante est l'usage du même lieu : adresse et position ne se
-            // recopient pas, elles vivent une fois au club.
-            $copy = new Venue($this->placeDirectory->of($venue));
+            // Le lieu appartient à la saison : adresse et position se recopient, puis chaque saison vit seule.
+            $copy = new Venue;
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
             $copy->setName($venue->getName());
             $copy->setColor($venue->getColor());
+            $copy->setAddress($venue->getAddress());
+            $copy->setLatitude($venue->getLatitude());
+            $copy->setLongitude($venue->getLongitude());
             $copy->setCanSplit($venue->getCanSplit());
             $copy->setSource($venue->getSource());
             $copy->setExternalRef($venue->getExternalRef());
@@ -429,6 +431,29 @@ final class SeasonTransitionService
             $copy->setStartTime($window->getStartTime());
             $copy->setEndTime($window->getEndTime());
             $this->entityManager->persist($copy);
+        }
+    }
+
+    /**
+     * Le temps de trajet suit la saison, entre les gymnases copiés. Un gymnase non recopié casse le couple : non
+     * recopié. Les minutes ET leurs sources (dont le MANUAL, la donnée terrain à préserver) sont transcrites.
+     *
+     * @param Run $run
+     */
+    private function copyTravelTimes(array &$run): void
+    {
+        foreach ($this->sourceRows($run, VenueTravelTime::class) as $travel) {
+            $venueAId = $run['venues'][$travel->getVenueAId()] ?? null;
+            $venueBId = $run['venues'][$travel->getVenueBId()] ?? null;
+            if (null === $venueAId || null === $venueBId) {
+                continue;
+            }
+            // Les gymnases copiés ont des identifiants neufs : le couple se range de nouveau.
+            $this->entityManager->persist(
+                VenueTravelTime::between($run['club'], $run['target'], $venueAId, $venueBId)
+                    ->setDrivingMinutes($travel->getDrivingMinutes())->setDrivingSource($travel->getDrivingSource())
+                    ->setWalkingMinutes($travel->getWalkingMinutes())->setWalkingSource($travel->getWalkingSource()),
+            );
         }
     }
 
@@ -684,9 +709,7 @@ final class SeasonTransitionService
     }
 
     /**
-     * Permanent constraints only: dated ones (calendarEntryId set) belong to season-N periods and die with them. Les
-     * temps de trajet vivent au club entre deux lieux (lot 3, PR 5) : les gymnases copiés pointent les mêmes lieux, la
-     * saison suivante lit les mêmes temps, rien n'est recopié.
+     * Permanent constraints only: dated ones (calendarEntryId set) belong to season-N periods and die with them.
      *
      * @param Run $run
      */

@@ -7,12 +7,12 @@ namespace App\Service;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Reservation;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintFamily;
 use App\Enum\TeamCoachRole;
 use App\Support\WeeklySlot;
@@ -1150,7 +1150,7 @@ final class CoachDoubleBookingDetector
      */
     private function travelMatrix(string $clubId, string $seasonId): array
     {
-        $repository = $this->entityManager->getRepository(PlaceTravelTime::class);
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
         $matrix = [];
         foreach ($repository->forSeason($clubId, $seasonId) as $served) {
             $matrix[$served['venueAId'] . '|' . $served['venueBId']] = ['driving' => $served['row']->getDrivingMinutes(), 'walking' => $served['row']->getWalkingMinutes()];

@@ -8,7 +8,6 @@ use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\PlaceTravelTime;
 use App\Entity\PlanTeam;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
@@ -22,6 +21,7 @@ use App\Entity\TeamLink;
 use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
@@ -34,8 +34,8 @@ use App\Plans\PlanComposition;
 use App\Plans\SeasonSlotPhoto;
 use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
-use App\Repository\PlaceTravelTimeRepository;
 use App\Repository\VenueTrainingSlotRepository;
+use App\Repository\VenueTravelTimeRepository;
 use App\Support\SchemaEpoch;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -449,7 +449,7 @@ final class ScheduleConstraintBuilder
      * @param array<Reservation>                                                        $reservations           persistent team→slot HARD pins (base/overlay)
      * @param array<SharedTrainingBlock>                                                $sharedBlocks           P2-51 mutualisation blocks (base: season plan / period: = planId)
      * @param array<TeamLink>                                                           $teamLinks              lot PASSERELLES — club+season bridges (roster-filtered)
-     * @param list<array{row: PlaceTravelTime, venueAId: string, venueBId: string}>     $venueTravelTimes       P2-53 RMM-8 — temps de trajet servis pour la saison (PlaceTravelTimeRepository::forSeason)
+     * @param list<array{row: VenueTravelTime, venueAId: string, venueBId: string}>     $venueTravelTimes       P2-53 RMM-8 — temps de trajet servis pour la saison (VenueTravelTimeRepository::forSeason)
      * @param array<string, array<string, mixed>>|null                                  $implicitRules          le bloc bien-être d'un plan de période déjà résolu ; null = la portée saison
      * @param array<string, PlanTeam>                                                   $teamLines              la ligne de chaque équipe dans le plan construit (séances, plafond), par équipe
      * @param array{defaultMinutes: int, intensity: string, toleranceMinutes: int}|null $travelRule             la règle de trajet du plan construit ({@see self::travelRuleOf}) ; null = les défauts (mode léger sans DB)
@@ -1424,11 +1424,11 @@ final class ScheduleConstraintBuilder
      * Sérialise la matrice de trajet en `{venueAId, venueBId, drivingMinutes, walkingMinutes}`,
      * TRIÉE par (venueAId, venueBId) — tri déterministe pour un payload stable. Les couples sont
      * nommés par les gymnases de la saison et rangés selon eux, venueAId < venueBId
-     * ({@see PlaceTravelTimeRepository::forSeason}) ; on ne filtre PAS au roster des gymnases (le
+     * ({@see VenueTravelTimeRepository::forSeason}) ; on ne filtre PAS au roster des gymnases (le
      * moteur ne lit un couple que si les deux gymnases portent des séances). Les minutes NULLABLES
      * passent telles quelles : le moteur applique le défaut 20.
      *
-     * @param list<array{row: PlaceTravelTime, venueAId: string, venueBId: string}> $rows
+     * @param list<array{row: VenueTravelTime, venueAId: string, venueBId: string}> $rows
      *
      * @return array<int, array{venueAId: string, venueBId: string, drivingMinutes: ?int, walkingMinutes: ?int}>
      */
@@ -1472,10 +1472,10 @@ final class ScheduleConstraintBuilder
         );
     }
 
-    /** @return list<array{row: PlaceTravelTime, venueAId: string, venueBId: string}> */
+    /** @return list<array{row: VenueTravelTime, venueAId: string, venueBId: string}> */
     private function travelTimesOfSeason(string $clubId, string $seasonId, EntityManagerInterface $em): array
     {
-        $repository = $em->getRepository(PlaceTravelTime::class);
+        $repository = $em->getRepository(VenueTravelTime::class);
 
         return $repository->forSeason($clubId, $seasonId);
     }

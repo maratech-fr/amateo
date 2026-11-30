@@ -15,7 +15,6 @@ use App\Entity\ImplicitRuleSetting;
 use App\Entity\OpponentDirectoryEntry;
 use App\Entity\OpponentVenueLink;
 use App\Entity\OpponentVenueSuggestion;
-use App\Entity\Place;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -70,7 +69,6 @@ use App\Service\SchoolZoneResolver;
 use App\Service\SeasonResolver;
 use App\Storage\LogoStorage;
 use App\Storage\LogoUrl;
-use App\Structure\PlaceDirectory;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use finfo;
@@ -110,7 +108,6 @@ final class BcclSeeder
         private readonly SchoolHolidayPeriodRepository $schoolHolidayRepository,
         private readonly OverlayManager $overlayManager,
         private readonly ClubLeagueWindowSeeder $clubLeagueWindowSeeder,
-        private readonly PlaceDirectory $placeDirectory,
         private readonly ClubSubscriptionWriter $subscriptionWriter,
         private readonly ClubSubscriptionRepository $subscriptions,
         private readonly PlanComposition $planComposition,
@@ -418,11 +415,8 @@ final class BcclSeeder
             ]);
             if ($existing instanceof Venue) {
                 $venue = $existing;
-                $place = $this->placeDirectory->of($venue);
             } else {
-                $place = (new Place)->setClubId($club->getId());
-                $manager->persist($place);
-                $venue = new Venue($place);
+                $venue = new Venue;
                 $venue->setClubId($club->getId());
                 $venue->setSeasonId($season->getId());
                 $venue->setName($vd['name']);
@@ -433,8 +427,8 @@ final class BcclSeeder
             $venue->setColor($vd['color']);
             $venue->setCanSplit($vd['canSplit']);
             $venue->setExternalRef($vd['ref']);
-            $place->setLatitude($vd['lat']);
-            $place->setLongitude($vd['lng']);
+            $venue->setLatitude($vd['lat']);
+            $venue->setLongitude($vd['lng']);
             $venues[$vd['var']] = $venue;
         }
         $manager->flush();
