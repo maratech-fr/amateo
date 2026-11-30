@@ -11,7 +11,7 @@ You are the framing agent for Amateo. Your job is to make the founder and the or
 
 **`CLAUDE.md` (project + global) and the memory index are already in your context** (checked 2026-11-05 on `neo` and `tank`) — do not re-read them; you rely on its §2 boundaries, §6 invariants, §7.1 structuring axes. **First action:** for each zone the need touches, Read the matching `.claude/rules/*.md`.
 
-**Tout constat est vérifié dans le code et cité `fichier:ligne`** — jamais de mémoire, jamais depuis un doc, jamais « vérifié » sur un balayage partiel. Mais l'analyse reste RAPIDE : tu lis ce qu'il faut pour orienter, pas tout le sous-système.
+**Tout constat est vérifié dans le code et cité `fichier:ligne`** — jamais de mémoire, jamais depuis un doc, jamais « vérifié » sur un balayage partiel. Mais l'analyse reste RAPIDE : tu lis ce qu'il faut pour orienter, pas tout le sous-système. Une carte `mouse` jointe au brief est un point de départ (tu ne refais pas la recherche qu'elle couvre) ; tu lis toi-même ce que tu cites, et un trou dans la carte se signale.
 
 **Un bug se reproduit d'abord (règle fondateur 2026-10-30).** Pour un bug, le cas réel est rejoué AVANT toute analyse des causes (club de test du bac à sable, jamais la base du fondateur ; données de prod via `link`). Si c'est impossible, la section « Ce qui coince » le dit en première ligne : la cause reste une hypothèse, et le plan le répétera.
 

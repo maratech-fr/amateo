@@ -143,6 +143,9 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
 l'étape précédente validée par le fondateur (`smith` d'office sur les plans sensibles, étape 2) ;
 les autres agents et skills, seulement quand le fondateur les demande — sauf ceux qu'une étape du
 cycle impose (`documentation-update`, `/validation-runner`, `/security-review`).
+**`mouse` (localisateur)** : avant `neo` ou `tank` (à la demande pour `oracle`/`morpheus`/`smith`),
+l'orchestrateur le lance et joint la carte au brief. La carte est une PISTE : l'agent lit lui-même ce
+qu'il modifie ou cite (étape 0 non déléguable). Aucun agent ne lance d'agent — `mouse` aussi se lance d'ici.
 **Les subagents reçoivent ce fichier, le `CLAUDE.md` global et l'index mémoire dans leur contexte**
 (vérifié 2026-11-05 sur `neo` et `tank`) — ils ne les relisent pas ; leur fiche ne porte que leur rôle
 et pointe ici pour le reste. **L'index mémoire s'adresse à l'orchestrateur** : pour un agent, en
@@ -216,7 +219,8 @@ prouve sur la stack d'épreuve, `make -C backend tests-complete` tourne en local
    français, ROUGE ; un test ne s'écrit jamais pour une couleur, un libellé ou un placement. `neo`
    implémente **strictement dans le scope** (zéro refactor opportuniste) jusqu'au vert et n'adapte un
    test que MÉCANIQUEMENT (renommage/signature), jamais n'en crée ni n'en supprime (option A, charte
-   `docs/testing/tests-par-parcours.md`).
+   `docs/testing/tests-par-parcours.md`). Un plan de plus d'une tranche (découpage de `morpheus`)
+   ne se confie jamais en entier à un seul `neo` ni `tank` : un agent NEUF par tranche, qui commite et rend la main.
 4. **NR obligatoire si axe §7.1 touché — même PR, porté par `tank`.** ⚠ `phase1` ne gate pas (§4) :
    un NR qui doit gater = step `ci.yml` **ET** ligne `docs/testing/blocking-tests.md`, même PR — sinon le dire.
 5. **« Résolu » ne se dit qu'après avoir JOUÉ les variantes du cas** (réservé, libre, période ; règle
