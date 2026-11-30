@@ -13,7 +13,7 @@ export interface Coach {
   id: string;
   firstName: string;
   lastName: string;
-  email: string | null;
+  email?: string | null;
   phone?: string | null;
   isEmployee: boolean;
   isActive: boolean;
@@ -32,6 +32,8 @@ export interface CoachPayload {
   firstName: string;
   lastName?: string | null;
   email?: string | null;
+  /** PUT partiel : null = inchangé côté serveur. */
+  phone?: string | null;
   isEmployee?: boolean;
   isActive?: boolean;
   maxDaysOverride?: number | null;

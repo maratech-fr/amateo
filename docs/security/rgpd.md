@@ -96,6 +96,8 @@ couverte ou exclue — le même défaut par défaut que pour l'export.
 Le nom, le mail, le téléphone et le genre d'un coach vivent sur `person`, une fois, au club
 (ADR-0006) ; la ligne `coach` n'est que le rôle d'une saison. Ce que cela change pour les droits :
 
+- **Qui lit, qui écrit, qui exporte** : le gestionnaire ET le Membre lisent le mail et le téléphone d'un coach (`/api/coaches`, écran `/structure` et étape Coachs) ; le gestionnaire seul les écrit, et un champ envoyé vide ou à null les efface (`CoachStateProcessor::writeIdentity`). Ni l'export du planning ni celui des matchs ne les portent (`CoachContactsNeverExportedTest`, non bloquant) ; l'export de portabilité du club (`GET /api/club/export`, gestionnaire seul) les garde : c'est la reprise de ses données par le club.
+
 - **Conservation** : supprimer un coach garde sa fiche (« Charger » une version d'avant la ramène
   dessus). `App\Structure\UnusedIdentitySweeper::sweep($clubId)` supprime les fiches sans aucun
   `coach` ; il est appelé après la purge, par ses trois seuls appelants : `ResetSeasonController`

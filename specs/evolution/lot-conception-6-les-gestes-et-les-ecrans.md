@@ -169,6 +169,16 @@ Raison du nombre : chaque PR se relit en une séance ; trois portent une convers
 - Contacts réservés au gestionnaire aux trois endroits du §2 (question 2).
 - Tests : lignes 22 à 25. `/security-review` : **oui** (données personnelles : qui les lit).
 
+**Livrée le 2026-11-30 (PR 6), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées (l'avenant A2 fait foi : contacts lus par le gestionnaire et le Membre, écrits par le gestionnaire seul, aucun export ; `/security-review` : non) :
+- (a) **`/structure` entre dans `ONBOARDING_ALLOWED`** (`AuthGuard.tsx:19`) : sans cela un club qui n'a jamais généré était renvoyé au Wizard depuis l'entrée du menu ; cas ajouté à `AuthGuard.test.tsx`.
+- (b) **`StructurePage.test.tsx` ajouté** : la garde statique ne voyait pas un échec de lecture affiché comme une liste vide.
+- (c) **Correctif « un contact se vide »** : champ `email` ou `phone` présent à null ou vide = effacé, absent = inchangé (`CoachStateProcessor::writeIdentity`) ; avant, vider le champ à l'écran laissait le contact en base.
+- (d) **« Trier » par glisser-déposer reste dans le Wizard** ; sur `/structure`, flèches ↑↓ seulement.
+- (e) **Tri par colonne et en-têtes de colonnes absents sous 992 px** de largeur d'éditeur, pour tenir à 768 ; équipes sur deux rangées.
+- (f) **`hardcodedTextGuard` gagne `TeamsEditor.tsx` et `VenueIdentityEditor.tsx`.**
+- (g) **Re-référence visuelle « wizard coachs » REPORTÉE à la fin du lot** (rouge dû au bandeau du Wizard sur deux lignes, antérieur à la PR) : une seule régénération après les PR 8a et 8b, qui changent aussi le Wizard. **Geste obligatoire avant la PR finale** (voir Restes).
+- (h) **P4-615 cite le téléphone d'un coach sans écran** : ligne de roadmap à relire par le fondateur, non retirée par cette PR.
+
 ### PR 7 · « Effacer une personne depuis l'écran »
 - Route `POST /api/people/{personId}/erase` ; `PersonEraser` restaure les filtres de club en sortie et reçoit l'acteur ; `CoachResource.personId` ; bouton et dialogue (question 4).
 - Tests : lignes 26 et 27. `/security-review` : **oui** (RGPD, isolation).
@@ -916,6 +926,10 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - PR 4 — `PlanComposition::uncheckedOf` et `noneChecked` lisent un gymnase sans ligne coché : les aligner sur la doctrine du docblock (une ligne manque, on lève), ou écrire la limite dans le docblock, avec les décors sans lignes.
 - PR 5 — `frontend/src/features/wizard/api.ts:299`, `:310` : un `maxSessionsPerDay` déclaré à vérifier (`TeamPeriodOverride`, `TeamPeriodOverridePayload`).
 - PR 5 — `backend/tests/CrossStack/TsFieldsMatchOpenApiSchemaTest.php:33` : le docblock cite encore « `planning/Team` » (code de test, hors de la passe de doc).
+- PR 6 — **OBLIGATOIRE avant la PR finale** : régénérer la référence visuelle « wizard coachs » (`visual-reference.spec.ts`), une seule fois après les PR 8a et 8b ; elle est rouge depuis le bandeau du Wizard sur deux lignes.
+- PR 6 — les boutons de défilement flottants du Wizard recouvrent « Ajouter l'équipe » à 768 (déjà connu).
+- PR 6 — la fiche `person` laissée par `structure-du-club.spec.ts` (le compte s'efface, pas sa fiche) : disparaît avec la PR 7a.
+- PR 6 — `backend/tests/Behat/MemberReadOnlyContext.php::nettoyer` à adapter en PR 7a (la fiche `person` disparaît).
 - PR 4 — `PlanComposition::uncheckedOf` et `noneChecked` : borne `club_id` explicite à ajouter (relecture de sécurité).
 - PR 4 — `backend/docs/generation-flow.md:133` : titre « Équipes actives » à relire ; `specs/courantes/etat-des-lieux.md:60` cite `PlanConstraint` parmi les lignes portées par le plan, à vérifier.
 - Documents à recaler (déjà levés dans le code) : `lot-conception-decoupage.md:404` (« §7.2 ») ; P4-618 (5) ; L9:215 ; consigne c du lot 2 ; bulle `TouchedPlans`.

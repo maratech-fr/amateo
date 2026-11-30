@@ -38,6 +38,7 @@ function renderAt(path: string) {
           <Route path="/" element={<div>COCKPIT</div>} />
           <Route path="/profile" element={<div>PROFILE</div>} />
           <Route path="/club" element={<div>CLUB</div>} />
+          <Route path="/structure" element={<div>STRUCTURE</div>} />
           <Route path="/matchs" element={<div>MATCHS</div>} />
           <Route path="/confidentialite" element={<div>PRIVACY</div>} />
           <Route path="/boite-aux-lettres" element={<div>MAILBOX</div>} />
@@ -68,6 +69,14 @@ describe("AuthGuard — onboarding lock", () => {
     meState.data = activeMember(false);
     renderAt("/club");
     expect(screen.getByText("CLUB")).toBeInTheDocument();
+  });
+
+  // Lot 6, PR 6 — « Structure du club » est une entrée du menu du compte : un club qui n'a jamais généré y crée,
+  // renomme et supprime ses équipes ; l'omettre de ONBOARDING_ALLOWED le renvoyait au Wizard.
+  it("keeps /structure reachable while onboarding", () => {
+    meState.data = activeMember(false);
+    renderAt("/structure");
+    expect(screen.getByText("STRUCTURE")).toBeInTheDocument();
   });
 
   // Le menu compte affiche « Confidentialité » (AppLayout) : l'omettre de

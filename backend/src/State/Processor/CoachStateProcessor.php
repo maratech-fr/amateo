@@ -18,6 +18,8 @@ use App\Service\SeasonResolver;
 use App\Structure\PersonDirectory;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\HttpFoundation\Exception\JsonException;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -149,20 +151,48 @@ class CoachStateProcessor extends AbstractStateProcessor
         return CoachResource::fromEntity($entity, $this->personDirectory->of($entity));
     }
 
-    /** Prénom, mail, téléphone, genre : null = inchangé (le nom de famille, l'appelant le décide). */
+    /**
+     * Prénom et genre : null = inchangé. Mail et téléphone : absents du corps = inchangés, envoyés à
+     * null ou vides = effacés (le gestionnaire vide le champ à l'écran). Le nom de famille, l'appelant le décide.
+     */
     private function writeIdentity(Person $person, CoachInput $input): void
     {
+        $sent = $this->sentFields();
         if (null !== $input->firstName) {
             $person->setFirstName($input->firstName);
         }
-        if (null !== $input->email) {
-            $person->setEmail($input->email);
+        if (null !== $input->email || \array_key_exists('email', $sent)) {
+            $person->setEmail($this->blankToNull($input->email));
         }
-        if (null !== $input->phone) {
-            $person->setPhone($input->phone);
+        if (null !== $input->phone || \array_key_exists('phone', $sent)) {
+            $person->setPhone($this->blankToNull($input->phone));
         }
         if (null !== $input->gender) {
             $person->setGender(CoachGender::from($input->gender));
         }
+    }
+
+    /**
+     * Les champs que le corps de la requête porte : `CoachInput` met à null un champ absent comme un
+     * champ envoyé à null, seul le corps brut les distingue.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function sentFields(): array
+    {
+        $request = $this->requestStack->getCurrentRequest();
+        if (!$request instanceof Request || '' === $request->getContent()) {
+            return [];
+        }
+        try {
+            return $request->toArray();
+        } catch (JsonException) {
+            return [];
+        }
+    }
+
+    private function blankToNull(?string $value): ?string
+    {
+        return null === $value || '' === trim($value) ? null : $value;
     }
 }
