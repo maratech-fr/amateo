@@ -247,7 +247,7 @@ frontend/src/
   `data ?? []` pendant un premier chargement fabrique un **vide crédible** (« aucun créneau »)
   qui pousse à re-saisir (doublons) ou à valider une période qu'on croit vide.
 - **`shared/components/ui/delete-confirm`** — confirmation destructive qui **annonce ses
-  impacts** (« N réservations seront retirées »). À réutiliser plutôt qu'un `confirm()` nu.
+  impacts** (« N réservations seront retirées ») et, pour une suppression forte, fait écrire « supprimer » avant de rendre le jeton de l'annonce. À réutiliser plutôt qu'un `confirm()` nu.
 - **`shared/components/ui/team-select`** — tout sélecteur d'équipes de l'app (contraintes,
   coachs, matchs, import FBI) passe par lui, construit depuis P4-164 sur la primitive
   `listbox` (APG single-select maison, `Select` natif = les ~20 pickers simples sans couleur/

@@ -64,9 +64,8 @@ final class CascadePlan
             // Un diagnostic est un constat du solveur sur une génération passée : il ne
             // survit pas à son sujet, et l'annoncer n'aiderait personne à décider.
             new DeleteByFieldStep(ScheduleDiagnostic::class, 'teamId', null),
-            // Module matchs. Depuis la PR 4a du lot 7, seul un match d'une compétition NON amicale engage
-            // l'équipe (`TeamEngagementGuard`, refus AVANT d'arriver ici) : une équipe qui n'a que des amicaux
-            // arrive ici, et ses amicaux partent pour de bon — leurs entrées « à corriger dans FBI » d'abord.
+            // Module matchs. Depuis le lot 6 (PR 2), une équipe engagée arrive ici aussi, sa suppression confirmée : ses
+            // matchs partent pour de bon, compétition comprise — leurs entrées « à corriger dans FBI » d'abord.
             new TeamFixtureCorrectionStep,
             new DeleteByFieldStep(Fixture::class, 'teamId', new ImpactLabel('team_fixture', 'match', 'matchs')),
             // Lot 7, PR 3b — l'engagement de l'équipe part après ses matchs (la clé du match vers l'engagement les
@@ -113,12 +112,10 @@ final class CascadePlan
             // Les règles dont un réglage NOMME ce gymnase (« impose ce gymnase »…) partent avec lui,
             // leurs bascules de période avant elles : laissées, elles sortaient l'équipe du planning.
             new VenueConfigConstraintStep(new ImpactLabel('venue_config_constraint', 'contrainte qui nomme ce gymnase', 'contraintes qui nomment ce gymnase')),
-            // PR4 « fermetures à la source » (décision fondateur 2026-10-22) — un match à domicile
-            // sans gymnase est rendu IMPOSSIBLE à la source : supprimer un gymnase porteur de
-            // matchs est désormais REFUSÉ (`VenueStateProcessor::cascadeBeforeDelete`,
-            // `DeletionImpactCounter::forVenue`). La cascade n'a donc plus à dépointer de match —
-            // le pas dédié a quitté le plan. La VALIDATION d'un planning reste la seule gâchette
-            // qui dépointe un match en venue_lost (via `FixtureVenueLossMarker`, conservé).
+            // Lot 6, PR 2 — la suppression d'un gymnase qui accueille des matchs est forte, jamais refusée : TOUS les
+            // matchs qui le désignent (joués, saisis, importés non placés compris) redeviennent « à placer », aucun ne
+            // disparaît ni ne garde la salle supprimée.
+            new FixtureVenueLossStep(new ImpactLabel(FixtureVenueLossStep::KEY, 'match qui perdra sa salle', 'matchs qui perdront leur salle')),
         ];
     }
 

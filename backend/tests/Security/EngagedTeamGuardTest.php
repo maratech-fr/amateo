@@ -48,13 +48,14 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
  * NR BLOQUANT — le PÉRIMÈTRE ENGAGÉ (axe structurant §7.1).
  *
  * Valider le planning de la saison valide aussi un périmètre : les équipes qui font de
- * la compétition. Une fois leurs matchs déposés à la fédération, on n'y revient plus —
- * « une équipe qui joue ne peut pas être supprimée, ni avoir son niveau modifié ; elle
- * peut être déplacée ou changer de créneau ».
+ * la compétition. Une fois leurs matchs déposés à la fédération, leur niveau ne bouge plus ;
+ * elles peuvent être déplacées ou changer de créneau. Depuis le lot 6 (PR 2, ADR-0008
+ * décision 4), une équipe qui joue se supprime, mais seulement en confirmant ce que la
+ * fenêtre a annoncé (jeton de l'annonce).
  *
  * Bloquant parce qu'une régression détruit des données RÉELLES et irrattrapables :
  * `EntityCascadeDeleter::purgeChildrenOfTeam` emporte les `Fixture` de l'équipe, donc
- * une suppression qui passe efface des matchs que la fédération connaît déjà.
+ * une suppression qui passe sans confirmation efface des matchs que la fédération connaît déjà.
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -99,27 +100,35 @@ final class EngagedTeamGuardTest extends WebTestCase
     }
 
     /**
-     * ADR — périmètre engagé : une équipe qui joue est inscrite auprès de la
-     * fédération. On ne la supprime plus (ses matchs partiraient avec elle via
-     * purgeChildrenOfTeam) et son niveau ne bouge plus (c'est sous ce niveau
-     * qu'elle est inscrite). Le reste — nom, tier, créneaux — suit le club.
+     * CE TEST A CHANGÉ DE SENS (lot 6, PR 2 ; ADR-0008, décision 4) : une équipe engagée se supprime, mais seulement en
+     * confirmant ce que la fenêtre a annoncé — ses matchs et son engagement partent avec elle (`purgeChildrenOfTeam`).
+     * Sans le jeton de l'annonce, 409 `impact_to_confirm`, et le refus tombe AVANT la cascade : l'équipe et ses matchs
+     * survivent. Son niveau, lui, reste figé ({@see self::testAnEngagedTeamCannotChangeLevel}). Le parcours de bout en
+     * bout : `features/supprimer-emporte-ce-qui-en-depend.feature`, scénario de l'équipe engagée.
      */
-    public function testAnEngagedTeamCannotBeDeletedAndKeepsItsFixtures(): void
+    public function testAnEngagedTeamIsDeletedOnlyByConfirmingWhatGoesWithIt(): void
     {
-        $client = $this->client;
         $team = $this->createTeam('U15 en championnat');
         $fixture = $this->fixture($team, FixtureStatus::PLACED);
-        $client->loginUser($this->user);
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
-
-        self::assertResponseStatusCodeSame(409, 'une équipe qui joue ne se supprime pas');
-        $this->em->clear();
+        $this->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
+        self::assertResponseStatusCodeSame(409, 'sans confirmer, une équipe qui joue ne se supprime pas');
+        self::assertSame('impact_to_confirm', json_decode((string) $this->client->getResponse()->getContent(), true)['code'] ?? null, 'le refus demande de confirmer l\'annonce');
         $this->scopeGucToClub($this->club->getId());
-        self::assertNotNull($this->em->getRepository(Team::class)->find($team->getId()));
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM team WHERE id = ?', [$team->getId()]), 'l\'équipe reste');
         // Le vrai risque : la cascade détruit les Fixture. Le refus doit tomber AVANT.
-        self::assertNotNull($this->em->getRepository(Fixture::class)->find($fixture->getId()), 'ses matchs engagés survivent');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM fixture WHERE id = ?', [$fixture->getId()]), 'ses matchs engagés survivent au refus');
+
+        $this->request('GET', \sprintf('/api/teams/%s/deletion-impact', $team->getId()));
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? null;
+        self::assertIsString($token, 'l\'annonce sert le jeton de sa confirmation');
+        $this->request('DELETE', \sprintf('/api/teams/%s?confirm=%s', $team->getId(), rawurlencode($token)));
+        self::assertResponseStatusCodeSame(204, 'en confirmant, l\'équipe engagée se supprime');
+        $this->scopeGucToClub($this->club->getId());
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM fixture WHERE team_id = ?', [$team->getId()]), 'ses matchs partent avec elle');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM engagement WHERE team_id = ?', [$team->getId()]), 'son engagement aussi');
     }
 
     public function testAnUnplacedFixtureEngagesTheTeamToo(): void
@@ -128,19 +137,12 @@ final class EngagedTeamGuardTest extends WebTestCase
         // « Status is always UNPLACED ») : une garde qui exigerait PLACED serait donc
         // inerte au moment précis où elle doit mordre — juste après l'import, quand la
         // fédération connaît déjà les rencontres. Décision fondateur : la correspondance
-        // import↔équipe EST l'engagement, le statut ne dit rien de lui.
-        $client = $this->client;
+        // import↔équipe EST l'engagement, le statut ne dit rien de lui. Depuis le lot 6 (PR 2), l'engagement se
+        // prouve par le niveau figé ({@see self::assertLevelFrozen}) : la suppression, elle, se confirme.
         $team = $this->createTeam('U13 fraîchement importée');
-        $fixture = $this->fixture($team, FixtureStatus::UNPLACED);
-        $client->loginUser($this->user);
+        $this->fixture($team, FixtureStatus::UNPLACED);
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
-
-        self::assertResponseStatusCodeSame(409, 'un match importé, même non placé, engage l\'équipe');
-        $this->em->clear();
-        $this->scopeGucToClub($this->club->getId());
-        self::assertNotNull($this->em->getRepository(Fixture::class)->find($fixture->getId()), 'et l\'import FBI ne part pas avec elle');
+        $this->assertLevelFrozen($team, 'un match importé, même non placé, engage l\'équipe');
     }
 
     /**
@@ -151,16 +153,14 @@ final class EngagedTeamGuardTest extends WebTestCase
      */
     public function testAFriendlyFromTheFfbbApiChannelNoLongerEngagesTheTeam(): void
     {
-        $client = $this->client;
         $team = $this->createTeam('U15 amical FFBB');
         $fixture = $this->fixture($team, FixtureStatus::UNPLACED, nature: CompetitionType::FRIENDLY);
         $this->scopeGucToClub($this->club->getId());
         $fixture->setFfbbRencontreId('renc-api-1');
         $this->em->flush();
-        $client->loginUser($this->user);
-
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
+        // Lot 6, PR 2 : une suppression confirmée passe même engagée — l'engagement se lit au verdict servi.
+        self::assertFalse($this->servedIsEngaged($team), 'un amical de la fédération n\'engage plus l\'équipe');
+        $this->deleteTeamConfirmed($team);
 
         self::assertResponseStatusCodeSame(204, 'un amical de la fédération n\'engage plus l\'équipe');
         $this->em->clear();
@@ -200,7 +200,7 @@ final class EngagedTeamGuardTest extends WebTestCase
         self::assertResponseIsSuccessful('une équipe qui n\'a que des amicaux change de niveau');
         self::assertFalse(json_decode((string) $this->client->getResponse()->getContent(), true)['isEngaged'], 'elle n\'est pas servie engagée');
 
-        $this->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
+        $this->deleteTeamConfirmed($team);
         self::assertResponseStatusCodeSame(204, 'une équipe qui n\'a que des amicaux se supprime');
 
         $connection = $this->em->getConnection();
@@ -213,24 +213,17 @@ final class EngagedTeamGuardTest extends WebTestCase
 
     /**
      * Lot 7, PR 4a (Q3) : championnat, coupe et brassage engagent toujours, même un match importé non placé — le
-     * cas qui fait rougir une condition inversée (« seul l'amical engage »).
+     * cas qui fait rougir une condition inversée (« seul l'amical engage »). Prouvé par le niveau figé (lot 6, PR 2).
      */
     #[TestWith([CompetitionType::CHAMPIONSHIP])]
     #[TestWith([CompetitionType::CUP])]
     #[TestWith([CompetitionType::BRASSAGE])]
     public function testEveryNonFriendlyNatureEngagesEvenUnplaced(CompetitionType $nature): void
     {
-        $client = $this->client;
         $team = $this->createTeam('U17 en ' . $nature->value);
-        $fixture = $this->fixture($team, FixtureStatus::UNPLACED, nature: $nature);
-        $client->loginUser($this->user);
+        $this->fixture($team, FixtureStatus::UNPLACED, nature: $nature);
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
-
-        self::assertResponseStatusCodeSame(409, \sprintf('un match non placé d\'une compétition %s engage l\'équipe', $nature->value));
-        $this->em->clear();
-        $this->scopeGucToClub($this->club->getId());
-        self::assertNotNull($this->em->getRepository(Fixture::class)->find($fixture->getId()), 'et il ne part pas avec elle');
+        $this->assertLevelFrozen($team, \sprintf('un match non placé d\'une compétition %s engage l\'équipe', $nature->value));
     }
 
     /**
@@ -320,8 +313,7 @@ final class EngagedTeamGuardTest extends WebTestCase
             self::assertSame($championshipId, $this->em->getConnection()->fetchOne('SELECT competition_id FROM fixture WHERE id = ?', [$fixture->getId()]), 'le match reste dans son championnat');
         }
 
-        $this->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
-        self::assertResponseStatusCodeSame(409, 'l\'équipe reste engagée');
+        $this->assertLevelFrozen($team, 'l\'équipe reste engagée');
     }
 
     /**
@@ -352,15 +344,13 @@ final class EngagedTeamGuardTest extends WebTestCase
     public function testATeamWithoutAnyFixtureIsDeletable(): void
     {
         // La garde ne bloque QUE ce qui joue : une équipe sans aucune rencontre reste
-        // une ligne de travail ordinaire (un club qui range ses équipes avant la saison).
-        $client = $this->client;
+        // une ligne de travail ordinaire (un club qui range ses équipes avant la saison). Lot 6, PR 2 (détail
+        // tranché 2) : rien n'en dépend, la suppression est simple — sans jeton.
         $team = $this->createTeam('U13 sans match');
-        $client->loginUser($this->user);
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
+        $this->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
 
-        self::assertResponseStatusCodeSame(204);
+        self::assertResponseStatusCodeSame(204, 'une équipe sans rien se supprime sans jeton');
     }
 
     public function testAnAwayFixtureEngagesTheTeamToo(): void
@@ -368,16 +358,11 @@ final class EngagedTeamGuardTest extends WebTestCase
         // Un match à l'extérieur engage aussi : l'équipe joue, la fédération le sait.
         // Il naît UNPLACED comme les autres — le croire PLACED (ce que prétendait le
         // docblock de FixtureStatus) faisait passer ce test sur un état que l'import ne
-        // produit JAMAIS, donc sur rien.
-        $client = $this->client;
+        // produit JAMAIS, donc sur rien. Prouvé par le niveau figé (lot 6, PR 2).
         $team = $this->createTeam('U18 qui joue dehors');
         $this->fixture($team, FixtureStatus::UNPLACED, FixtureHomeAway::AWAY);
-        $client->loginUser($this->user);
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
-
-        self::assertResponseStatusCodeSame(409);
+        $this->assertLevelFrozen($team, 'un match à l\'extérieur engage l\'équipe');
     }
 
     public function testAnEngagedTeamCannotChangeLevel(): void
@@ -557,22 +542,27 @@ final class EngagedTeamGuardTest extends WebTestCase
         $client->request('DELETE', \sprintf('/api/fixtures/%s', $fixture->getId()), [], [], [
         ]);
         self::assertResponseStatusCodeSame(204, 'supprimer un match d\'une équipe engagée passe — ce n\'est pas le DELETE d\'équipe');
+        $this->scopeGucToClub($this->club->getId());
+        self::assertSame(1, (int) self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT COUNT(*) FROM team WHERE id = ?', [$team->getId()]), 'l\'équipe reste');
 
-        // Stateless firewall: loginUser only arms ONE request — the second rides a real JWT.
-        $token = self::getContainer()->get('lexik_jwt_authentication.jwt_manager')->create($this->user);
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $token,
+        // Stateless firewall: loginUser only arms ONE request — the next ones ride a real JWT.
+        // Lot 6, PR 2 : l'engagement relâché se lit au verdict servi et au niveau redevenu libre.
+        self::assertFalse($this->servedIsEngaged($team), 'sans plus aucun match, l\'équipe n\'est plus engagée');
+        $this->request('PUT', \sprintf('/api/teams/%s', $team->getId()), [
+            'name' => 'U15 dont le match s\'annule',
+            'sportCategoryId' => $this->sportCategory->getId(),
+            'priorityTierId' => $this->priorityTier->getId(),
+            'level' => 'REGIONAL',
         ]);
-        self::assertResponseStatusCodeSame(204, 'sans plus aucun match, l\'équipe redevient supprimable');
+        self::assertResponseIsSuccessful('sans plus aucun match, son niveau redevient libre');
     }
 
     public function testAFixtureVenueLostByValidationStillEngagesItsTeam(): void
     {
         // P2-52 (RMM-10) — la gâchette de VALIDATION dépointe un match dont le gymnase a disparu :
         // il repasse « à placer » MAIS EXISTE toujours (venue_lost). L'engagement étant dérivé de
-        // l'EXISTENCE d'un match, l'équipe reste engagée — DELETE → 409. Le dépointage ne doit
-        // JAMAIS être une porte dérobée pour supprimer une équipe engagée.
-        $client = $this->client;
+        // l'EXISTENCE d'un match, l'équipe reste engagée — son niveau reste figé (lot 6, PR 2). Le
+        // dépointage ne doit JAMAIS être une porte dérobée pour dégager une équipe engagée.
         $team = $this->createTeam('U15 dont le gymnase ferme');
         $fixture = $this->fixture($team, FixtureStatus::SUBMITTED);
 
@@ -585,25 +575,20 @@ final class EngagedTeamGuardTest extends WebTestCase
         self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($marked, $this->em));
         self::assertSame(FixtureUnplacedReason::VENUE_LOST, $marked->getUnplacedReason());
 
-        $client->loginUser($this->user);
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
-        self::assertResponseStatusCodeSame(409, 'un match dépointé engage toujours son équipe');
-        $this->em->clear();
-        $this->scopeGucToClub($this->club->getId());
-        self::assertNotNull($this->em->getRepository(Fixture::class)->find($fixture->getId()), 'et il ne part pas avec elle');
+        $this->assertLevelFrozen($team, 'un match dépointé engage toujours son équipe');
     }
 
-    public function testDeletingAVenueCarryingAnEngagedTeamsMatchIsRefused(): void
+    /**
+     * CE TEST A CHANGÉ DE SENS (lot 6, PR 2 ; ADR-0008, décision 4) : un gymnase qui accueille le match d'une équipe
+     * engagée se supprime en confirmant ; le match ne disparaît pas, il redevient « à placer » (salle perdue), son suivi
+     * fédéral « à saisir » — donc l'équipe reste engagée : son niveau reste figé. Supprimer le gymnase n'est pas une porte
+     * dérobée pour dégager une équipe. Angle « périmètre engagé » (§7.1) de la promesse prouvée en base par
+     * `Integration/Service/DeletionImpactParityTest::testAVenueCarryingMatchesAnnouncesThemAllAndItsDeletionUnplacesThemAll`.
+     */
+    public function testDeletingAVenueCarryingAnEngagedTeamsMatchKeepsTheMatchAndTheTeamEngaged(): void
     {
-        // PR4 « fermetures à la source » (décision fondateur 2026-10-22) — l'ANCIENNE porte
-        // dérobée : supprimer le GYMNASE d'un match engagé le dépointait (venue_lost) sans toucher
-        // à l'équipe. Elle est fermée : supprimer un gymnase porteur de matchs est REFUSÉ (422), le
-        // match GARDE sa salle, et l'équipe reste donc engagée — DELETE équipe → 409. Angle
-        // « périmètre engagé » (§7.1, domaine sensible) de la promesse prouvée côté API par
-        // CascadeDeleteApiTest::testDeletingAVenueCarryingAMatchIsRefusedAndWritesNothing.
-        $client = $this->client;
         $team = $this->createTeam('U18 dont la salle est convoitée');
+        $team->setLevel(TeamLevel::REGIONAL);
         $this->scopeGucToClub($this->club->getId());
         $venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Gymnase convoité');
         $this->em->persist($venue);
@@ -613,22 +598,26 @@ final class EngagedTeamGuardTest extends WebTestCase
         $fixture->setVenueId($venue->getId());
         $this->em->flush();
 
-        $token = self::getContainer()->get('lexik_jwt_authentication.jwt_manager')->create($this->user);
-        $client->request('DELETE', \sprintf('/api/venues/%s', $venue->getId()), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $token,
-        ]);
-        self::assertResponseStatusCodeSame(422, 'supprimer un gymnase porteur de matchs est refusé');
+        $this->request('GET', \sprintf('/api/venues/%s/deletion-impact', $venue->getId()));
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? null;
+        self::assertIsString($token, 'l\'annonce de suppression du gymnase sert le jeton de sa confirmation');
+        $this->request('DELETE', \sprintf('/api/venues/%s?confirm=%s', $venue->getId(), rawurlencode($token)));
+        self::assertResponseStatusCodeSame(204, 'en confirmant, un gymnase porteur de matchs se supprime');
 
-        $this->em->clear();
         $this->scopeGucToClub($this->club->getId());
-        $survivor = $this->em->getRepository(Fixture::class)->find($fixture->getId());
-        self::assertNotNull($survivor, 'le match ne bouge pas');
-        self::assertSame($venue->getId(), $survivor->getVenueId(), 'il garde sa salle : zéro écriture');
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        $survivor = $connection->fetchAssociative('SELECT venue_id, status, unplaced_reason FROM fixture WHERE id = ?', [$fixture->getId()]);
+        self::assertIsArray($survivor, 'le match ne disparaît pas avec son gymnase');
+        self::assertSame([null, 'UNPLACED', FixtureUnplacedReason::VENUE_LOST->value], [$survivor['venue_id'], $survivor['status'], $survivor['unplaced_reason']], 'il redevient « à placer », salle perdue');
+        self::assertSame('TO_ENTER', $connection->fetchOne('SELECT state FROM fixture_federal_tracking WHERE fixture_id = ?', [$fixture->getId()]), 'saisi dans FBI, il est de nouveau « à saisir »');
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $token,
+        $this->request('PUT', \sprintf('/api/teams/%s', $team->getId()), [
+            'name' => 'U18 dont la salle est convoitée',
+            'sportCategoryId' => $this->sportCategory->getId(),
+            'priorityTierId' => $this->priorityTier->getId(),
+            'level' => 'DEPARTEMENTAL',
         ]);
-        self::assertResponseStatusCodeSame(409, 'l\'équipe dont le match a gardé sa salle reste engagée');
+        self::assertResponseStatusCodeSame(409, 'l\'équipe dont le match a perdu sa salle reste engagée : son niveau reste figé');
     }
 
     protected function setUp(): void
@@ -864,6 +853,42 @@ final class EngagedTeamGuardTest extends WebTestCase
             'HTTP_X_SEASON_ID' => $this->season->getId(),
             'CONTENT_TYPE' => 'application/json',
         ], null === $body ? null : json_encode($body, \JSON_THROW_ON_ERROR));
+    }
+
+    /** Le verdict d'engagement servi au client (`GET /api/teams/{id}`, champ `isEngaged`). */
+    private function servedIsEngaged(Team $team): ?bool
+    {
+        $this->request('GET', \sprintf('/api/teams/%s', $team->getId()));
+        self::assertResponseIsSuccessful();
+
+        return json_decode((string) $this->client->getResponse()->getContent(), true)['isEngaged'] ?? null;
+    }
+
+    /** Le geste de la fenêtre (lot 6, PR 2) : l'annonce lue, puis la suppression confirmée par son jeton. */
+    private function deleteTeamConfirmed(Team $team): void
+    {
+        $this->request('GET', \sprintf('/api/teams/%s/deletion-impact', $team->getId()));
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? '';
+        $this->request('DELETE', \sprintf('/api/teams/%s?confirm=%s', $team->getId(), rawurlencode(\is_string($token) ? $token : '')));
+    }
+
+    /**
+     * La preuve de l'engagement depuis le lot 6 (PR 2) : le niveau d'une équipe engagée ne se renseigne ni ne change
+     * (409), et il reste celui d'avant. La suppression, elle, n'est plus refusée : elle se confirme.
+     */
+    private function assertLevelFrozen(Team $team, string $why): void
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $before = self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT level FROM team WHERE id = ?', [$team->getId()]);
+        $this->request('PUT', \sprintf('/api/teams/%s', $team->getId()), [
+            'name' => $team->getName(),
+            'sportCategoryId' => $this->sportCategory->getId(),
+            'priorityTierId' => $this->priorityTier->getId(),
+            'level' => 'REGIONAL' === $before ? 'DEPARTEMENTAL' : 'REGIONAL',
+        ]);
+        self::assertResponseStatusCodeSame(409, $why . ' : son niveau est figé');
+        $this->scopeGucToClub($this->club->getId());
+        self::assertSame($before, self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT level FROM team WHERE id = ?', [$team->getId()]), $why . ' : son niveau n\'a pas bougé');
     }
 
     /** @param array<string, mixed> $body */

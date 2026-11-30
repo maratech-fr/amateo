@@ -51,16 +51,18 @@ const reorderPending = { value: false };
 const deleteMut = vi.fn();
 // P3-16 — l'impact d'une suppression vient du SERVEUR : le mock le rend tel quel, l'écran
 // ne dérive plus aucun compte de son cache.
-const deletionImpact = {
-  value: {
-    blocked: false,
-    reason: null as string | null,
-    lines: [{ key: "team_reservation", count: 1, one: "créneau réservé", many: "créneaux réservés" }],
-    plans: [],
-    placedFixtures: 0,
-    declaredFixtures: 0,
-  },
+const DEFAULT_DELETION_IMPACT = {
+  blocked: false,
+  reason: null as string | null,
+  lines: [{ key: "team_reservation", count: 1, one: "créneau réservé", many: "créneaux réservés" }],
+  plans: [],
+  placedFixtures: 0,
+  declaredFixtures: 0,
+  playedFixtures: 0,
+  strong: false,
+  confirmToken: "",
 };
+const deletionImpact = { value: DEFAULT_DELETION_IMPACT };
 
 vi.mock("../queries", () => ({
   useWizardTeams: () => ({ data: teamsState.data ?? [team] }),
@@ -144,6 +146,7 @@ describe("TeamsStep", () => {
     // sinon un test « mode période » contaminerait les suivants.
     useWizardStore.setState({ mode: "season", calendarEntryId: null });
     team = baseTeam;
+    deletionImpact.value = DEFAULT_DELETION_IMPACT;
     teamsState.data = null;
     socleState.validated = false;
     sharedBlocksState.data = [];
@@ -190,32 +193,46 @@ describe("TeamsStep", () => {
     expect(deleteMut).not.toHaveBeenCalled();
 
     await user.click(within(dialog).getByRole("button", { name: "Supprimer" }));
-    expect(deleteMut).toHaveBeenCalledWith("t1");
+    expect(deleteMut).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }));
   });
 
   /** La ligne de l'équipe — le formulaire d'ajout porte les mêmes libellés. */
   const teamRow = (): HTMLElement => screen.getByRole("button", { name: "Supprimer l'équipe SM3" }).closest("div") as HTMLElement;
 
-  it("locks Supprimer and the play level on a team already engaged in competition", () => {
-    // Le serveur refuse les deux (ses matchs sont connus de la fédé) : l'écran ne
-    // doit pas les proposer, sinon il promet un geste qui finit en 409.
+  /**
+   * CE TEST A CHANGÉ DE SENS (lot 6, PR 2, ligne 9 du plan ; ADR-0008, décision 4) : une équipe engagée se supprime, en
+   * confirmant. Sa corbeille est active ; son niveau, lui, reste grisé (le serveur le refuse toujours). La suppression,
+   * forte, demande d'écrire « supprimer » et part avec le jeton de l'annonce (jumeau serveur :
+   * `backend/tests/Security/EngagedTeamGuardTest.php`, `testAnEngagedTeamIsDeletedOnlyByConfirmingWhatGoesWithIt`).
+   */
+  it("une équipe engagée se supprime en confirmant ; son niveau reste grisé", async () => {
+    const user = userEvent.setup();
     team = { ...baseTeam, isEngaged: true };
+    deletionImpact.value = {
+      ...deletionImpact.value,
+      lines: [{ key: "team_fixture", count: 3, one: "match", many: "matchs" }],
+      strong: true,
+      confirmToken: "jeton-sm3",
+    };
     renderWithProviders(<TeamsStep />);
     const row = teamRow();
 
-    expect(within(row).getByRole("button", { name: "Supprimer l'équipe SM3" })).toBeDisabled();
     expect(within(row).getByRole("combobox", { name: "Niveau de jeu" })).toBeDisabled();
     // Ce qui reste libre le reste : le nom et les créneaux ne dépendent pas de la fédé.
     expect(within(row).getByRole("textbox", { name: "Nom" })).toBeEnabled();
     expect(within(row).getByRole("spinbutton", { name: "Séances/sem" })).toBeEnabled();
-    // Deux niveaux : le pourquoi en texte une fois pour la liste…
-    expect(screen.getByText(/joue en compétition/)).toBeInTheDocument();
-    // …et un cadenas sur LA ligne (P4-375) : la raison est son nom accessible et son infobulle.
-    const rowBox = within(row.parentElement as HTMLElement);
-    const lock = rowBox.getByRole("img", { name: TEAMS_TEXTS.engagedRowMarker });
-    expect(lock).toHaveAttribute("title", TEAMS_TEXTS.engagedRowMarker);
-    // Plus de texte permanent sous la ligne.
-    expect(rowBox.queryByText(TEAMS_TEXTS.engagedRowMarker)).not.toBeInTheDocument();
+    // Le cadenas sur LA ligne (P4-375) dit le niveau verrouillé : la raison est son nom accessible.
+    expect(within(row.parentElement as HTMLElement).getByRole("img", { name: TEAMS_TEXTS.engagedRowMarker })).toBeInTheDocument();
+
+    const trash = within(row).getByRole("button", { name: "Supprimer l'équipe SM3" });
+    expect(trash).toBeEnabled();
+    await user.click(trash);
+    const dialog = screen.getByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Supprimer" });
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByRole("textbox"), "supprimer");
+    await user.click(confirm);
+    expect(deleteMut).toHaveBeenCalledWith(expect.objectContaining({ id: "t1", confirm: "jeton-sm3" }));
   });
 
   it("no lock on a team that is not engaged (P4-375)", () => {

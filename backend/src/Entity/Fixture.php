@@ -106,7 +106,7 @@ class Fixture implements TenantOwnedInterface
 
     /** Home only: the venue that receives the match. */
     #[ORM\Column(type: 'guid', nullable: true)]
-    #[RefersTo(Venue::class, OnDelete::CUSTOM, 'supprimer un gymnase porteur de matchs est refusé (VenueStateProcessor) ; la validation d\'un planning dépointe le match (FixtureVenueLossMarker)')]
+    #[RefersTo(Venue::class, OnDelete::CUSTOM, 'la suppression du gymnase dépointe le match, qui redevient « à placer » (FixtureVenueLossStep) ; la validation d\'un planning aussi (FixtureVenueLossMarker)')]
     private ?string $venueId = null;
 
     /** Home: the placed kickoff. Away: the estimated kickoff (or null). */

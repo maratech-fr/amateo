@@ -415,10 +415,10 @@ final class LeagueValidationContext extends BaseContext
             $this->apiDelete(\sprintf('venue_match_windows/%s', $this->matchWindowId), $this->token);
         }
         if ('' !== $this->teamId) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $this->teamId, $this->token);
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
         if ($this->pointerSetBySelf && '' !== $this->clubId) {
             $this->dbalExec(

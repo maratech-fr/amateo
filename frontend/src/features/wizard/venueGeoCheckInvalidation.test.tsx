@@ -51,7 +51,7 @@ describe("une écriture de gymnase invalide le contrôle de cohérence de positi
   it("supprimer un gymnase invalide le contrôle de position", async () => {
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useDeleteVenue(), { wrapper });
-    result.current.mutate("v1");
+    result.current.mutate({ id: "v1" });
     await waitFor(() => expect(vi.mocked(wizardApi.deleteVenue)).toHaveBeenCalled());
     await waitFor(() => expect(invalidated(spy, "wizard", "venue_geo_check")).toBe(true));
   });

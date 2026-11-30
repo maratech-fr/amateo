@@ -12,6 +12,7 @@ use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Service\SchedulePlanProvisioner;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\LoadsVersionDecorTrait;
 use App\Tests\SeasonPlanOf;
 use DateTimeImmutable;
@@ -34,6 +35,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class DeletedVenueRulesKeepThePeriodReadableTest extends WebTestCase
 {
+    use ConfirmsStrongDeletionTrait;
     use LoadsVersionDecorTrait;
 
     private KernelBrowser $client;
@@ -64,7 +66,7 @@ final class DeletedVenueRulesKeepThePeriodReadableTest extends WebTestCase
         $entry = $this->holiday('Vacances de février', '2027-02-13', '2027-02-28');
         $this->assertValidateAnswers200($entry, 'témoin : avant la suppression, la période valide ses règles');
 
-        $this->call('DELETE', '/api/venues/' . $venue->getId());
+        $this->call('DELETE', '/api/venues/' . $venue->getId() . $this->confirmQueryFor($this->client, 'venues', $venue->getId(), ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken]));
         self::assertSame(204, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE id IN (?, ?)', [$named[0]->getId(), $named[1]->getId()]), 'témoin : les deux règles qui nommaient le gymnase sont parties');
 

@@ -81,10 +81,10 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useDeleteVenue(), { wrapper: wrapperFor(client) });
 
-    result.current.mutate("v1");
+    result.current.mutate({ id: "v1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.deleteVenue).toHaveBeenCalledWith("v1");
+    expect(wizardApi.deleteVenue).toHaveBeenCalledWith("v1", undefined);
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "venues"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["venues"] });
     // Supprimer un gymnase emporte ses créneaux : sans cette invalidation l'écran garderait
@@ -97,10 +97,10 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useDeleteCoach(), { wrapper: wrapperFor(client) });
 
-    result.current.mutate("co1");
+    result.current.mutate({ id: "co1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.deleteCoach).toHaveBeenCalledWith("co1");
+    expect(wizardApi.deleteCoach).toHaveBeenCalledWith("co1", undefined);
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "coaches"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["coaches"] });
     // Les liens qui référencent le coach supprimé (rôles d'équipe, mémberships joueur) doivent

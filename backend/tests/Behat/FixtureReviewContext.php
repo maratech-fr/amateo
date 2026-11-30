@@ -816,7 +816,7 @@ final class FixtureReviewContext extends BaseContext
                     $this->apiDelete(\sprintf('fixtures/%s', $id), $this->token);
                 }
             }
-            $this->apiDelete(\sprintf('teams/%s', $this->duoTeamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $this->duoTeamId, $this->token);
         }
         // La compétition part avec l'équipe (cascade teams → competitions) : les matchs
         // ayant été supprimés juste au-dessus, l'équipe n'est plus engagée et se supprime.
@@ -826,10 +826,10 @@ final class FixtureReviewContext extends BaseContext
             }
         }
         if ('' !== $this->teamId) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $this->teamId, $this->token);
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
         if ($this->pointerSetBySelf && '' !== $this->clubId) {
             $this->dbalExec(

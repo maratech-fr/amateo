@@ -45,10 +45,10 @@ const GENDER_VALUES: (Gender | "")[] = ["", "M", "F", "MIXTE"];
 const LEVEL_VALUES: (TeamLevel | "")[] = ["", "ELITE", "NATIONAL", "REGIONAL", "PRE_REGION", "DEPARTEMENTAL", "HONNEUR", "PROMOTION", "LOISIR_ADULTE", "LOISIR_JEUNE"];
 
 /**
- * Une équipe qui JOUE déjà est inscrite sous son niveau auprès de la fédération : on
- * ne la supprime plus (ses matchs partiraient avec elle) et son niveau ne bouge plus.
- * Le serveur refuse les deux ; l'écran ne les propose donc pas, plutôt que d'offrir un
- * geste qui finira en 409. Le POURQUOI affiché = `TEAMS_TEXTS.engagedReason`.
+ * Une équipe qui JOUE déjà est inscrite sous son niveau auprès de la fédération : son
+ * niveau ne bouge plus (le serveur le refuse, l'écran le grise). Elle se supprime, en
+ * confirmant : ses matchs partent avec elle (lot 6, PR 2). Le POURQUOI affiché =
+ * `TEAMS_TEXTS.engagedReason`.
  */
 
 /**
@@ -208,7 +208,7 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
           <Link2 className="size-4" />
         </Button>
         <ManagerOnly>
-          <Button size="icon" variant="ghost" className="size-8 text-destructive" aria-label={TEAMS_TEXTS.deleteTeam(team.name)} disabled={engaged} onClick={() => onDelete(team)}>
+          <Button size="icon" variant="ghost" className="size-8 text-destructive" aria-label={TEAMS_TEXTS.deleteTeam(team.name)} onClick={() => onDelete(team)}>
             <Trash2 className="size-4" />
           </Button>
         </ManagerOnly>
@@ -421,8 +421,10 @@ function TeamsEditor() {
   const del = useDeleteTeam();
   const reorder = useReorderTeams();
   const [toDelete, setToDelete] = useState<Team | null>(null);
-  // P3-16 — l'impact vient du serveur (et porte le refus du périmètre engagé).
+  // P3-16 — l'impact vient du serveur (et dit si la suppression est forte).
   const teamImpact = useDeletionImpact("team", toDelete?.id ?? null);
+  // Les matchs que la suppression emporte, comptés par le serveur (ligne `team_fixture` de l'annonce).
+  const engagedFixtures = teamImpact.data?.lines.find((line) => "team_fixture" === line.key)?.count ?? 0;
 
   // P2-21 lot A — la modale d'annonce de l'import automatique FFBB (décision
   // fondateur 2026-08-04 : « le gestionnaire n'a rien à faire, il constate que
@@ -992,13 +994,14 @@ function TeamsEditor() {
         open={toDelete !== null}
         entityName={toDelete?.name ?? ""}
         affectsPeriodPlans
-        // P3-16 : le serveur compte (et dit si le périmètre engagé refusera le geste).
+        // P3-16 : le serveur compte ; lot 6, PR 2 : il dit si la suppression est forte et sert le jeton de l'annonce.
         impact={teamImpact.data ?? undefined}
         impactLoading={teamImpact.isPending && null !== toDelete}
         impactFailed={teamImpact.isError}
-        onConfirm={() => {
+        note={true === toDelete?.isEngaged && engagedFixtures > 0 ? TEAMS_TEXTS.engagedDeleteNote(engagedFixtures) : undefined}
+        onConfirm={(confirm) => {
           if (toDelete) {
-            del.mutate(toDelete.id);
+            del.mutate({ id: toDelete.id, confirm });
           }
           setToDelete(null);
         }}

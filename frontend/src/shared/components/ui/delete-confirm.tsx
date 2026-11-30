@@ -1,5 +1,6 @@
 import type { DeletionImpact, DeletionImpactPlan } from "@/shared/api/deletionImpact";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
+import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
 
 /** « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». */
 function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean): string {
@@ -34,7 +35,8 @@ interface DeleteConfirmProps {
   /** Une conséquence que seul l'appelant connaît, dite en clair avant le geste. */
   note?: string;
   confirmLabel?: string;
-  onConfirm: () => void;
+  /** Reçoit le jeton de l'annonce affichée (`impact.confirmToken`), que le serveur exige pour une suppression forte. */
+  onConfirm: (confirmToken?: string) => void;
   onCancel: () => void;
 }
 
@@ -78,6 +80,9 @@ export function DeleteConfirm({
   // est le sous-ensemble déjà déposé à la fédération (à re-soumettre). Zéro hors gymnase.
   const placedFixtures = impact?.placedFixtures ?? 0;
   const declaredFixtures = impact?.declaredFixtures ?? 0;
+  const playedFixtures = impact?.playedFixtures ?? 0;
+  // Lot 6, PR 2 — une suppression qui emporte quelque chose (le serveur le dit) ne se confirme qu'après avoir écrit le mot.
+  const strong = true === impact?.strong;
   // P4-270 — la phrase placedFixtures ci-dessous couvre EXACTEMENT le même ensemble que la ligne
   // de cascade `venue_fixture` (les matchs qui perdent leur salle) : on retire cette puce quand la
   // phrase est rendue, pour ne pas dire deux fois la même chose. Filtre par CLÉ (jamais le libellé,
@@ -132,7 +137,7 @@ export function DeleteConfirm({
           {placedFixtures > 0 ? (
             <p className="mt-3 text-foreground">
               <strong>
-                {placedFixtures} {placedFixtures > 1 ? "matchs placés" : "match placé"} dans ce gymnase {placedFixtures > 1 ? "redeviendront" : "redeviendra"} «&nbsp;à placer&nbsp;».
+                {placedFixtures} {placedFixtures > 1 ? "matchs prévus" : "match prévu"} dans ce gymnase {placedFixtures > 1 ? "redeviendront" : "redeviendra"} «&nbsp;à placer&nbsp;».
               </strong>
               {declaredFixtures > 0 ? (
                 <>
@@ -140,7 +145,16 @@ export function DeleteConfirm({
                   Dont {declaredFixtures} {declaredFixtures > 1 ? "déjà déclarés" : "déjà déclaré"}, à re-soumettre à la fédération.
                 </>
               ) : null}
+              {playedFixtures > 0 ? (
+                <>
+                  {" "}
+                  Dont {playedFixtures} {playedFixtures > 1 ? "déjà joués" : "déjà joué"}.
+                </>
+              ) : null}
             </p>
+          ) : null}
+          {placedFixtures > 0 ? (
+            <p className="mt-2 text-foreground">{DELETE_CONFIRM_TEXTS.venueUncheckAdvice}</p>
           ) : null}
           <p className={lines.length > 0 ? "mt-3 font-medium text-foreground" : "font-medium text-foreground"}>
             Cette action est définitive{affectsPeriodPlans ? ", y compris les réservations des plannings de période" : ""}.
@@ -160,7 +174,8 @@ export function DeleteConfirm({
       // Confirmer sans savoir ce qu'on détruit — ou alors que le serveur refusera — n'est
       // jamais offert.
       confirmDisabled={blocked || impactLoading || impactFailed}
-      onConfirm={onConfirm}
+      confirmPhrase={strong ? "supprimer" : undefined}
+      onConfirm={() => onConfirm(impact?.confirmToken)}
       onCancel={onCancel}
     />
   );
