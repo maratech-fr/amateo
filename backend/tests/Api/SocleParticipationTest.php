@@ -60,10 +60,11 @@ final class SocleParticipationTest extends WebTestCase
         $this->assertRefused('generate', $this->version(ScheduleStatus::DRAFT));
         $this->assertRefused('regenerate', $this->version(ScheduleStatus::COMPLETED));
 
-        $composition->lineOf($this->seasonPlanId, $this->sm1->getId())->setParticipating(true);
+        // Le noyau a redémarré avec les requêtes : la porte se relit sur le conteneur du moment.
+        self::getContainer()->get(PlanComposition::class)->lineOf($this->seasonPlanId, $this->sm1->getId())->setParticipating(true);
         $this->em()->flush();
         $this->post('generate', $this->version(ScheduleStatus::DRAFT));
-        self::assertSame(202, $this->client->getResponse()->getStatusCode(), 'témoin : une équipe recochée, la génération part');
+        self::assertSame(202, $this->client->getResponse()->getStatusCode(), 'témoin : une équipe recochée, la génération part : ' . $this->client->getResponse()->getContent());
     }
 
     /** Aucun gymnase coché au planning de saison : le Récap bloque, `/generate` et `/regenerate` refusent. */
@@ -152,7 +153,7 @@ final class SocleParticipationTest extends WebTestCase
     private function assertTheRecapBlocks(): void
     {
         $this->client->request('POST', '/api/constraints/validate', [], [], $this->deletionHeaders(null, null));
-        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'le Récap répond');
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), 'le Récap répond 422 quand il porte un blocage (ValidateConstraintsController)');
         self::assertNotSame([], $this->responseJson()['blockers'] ?? [], 'le Récap dit le planning voué à l\'échec');
     }
 }
