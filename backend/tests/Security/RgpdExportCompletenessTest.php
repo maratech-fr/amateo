@@ -74,12 +74,16 @@ final class RgpdExportCompletenessTest extends KernelTestCase
     }
 
     /**
-     * Lot 3, PR 4 — l'adresse et la position d'un gymnase vivent sur son lieu au club : le lieu sort dans
-     * l'export, comme la fiche de personne (l'exclure ferait disparaître l'adresse des gymnases de l'export).
+     * Lot 6, PR 7b — l'adresse et la position d'un gymnase vivent sur sa ligne de saison, et ses temps de trajet dans
+     * `venue_travel_time` : les deux tables sortent dans l'export (exclure l'une ferait disparaître l'adresse ou les
+     * trajets de l'export), et le lieu au club n'existe plus.
      */
-    public function testThePlaceIsExported(): void
+    public function testTheVenueAndItsTravelTimesAreExported(): void
     {
-        self::assertContains('place', $this->exportService()->clubScopedTables(), 'le lieu sort dans l\'export des données du club');
+        $tables = $this->exportService()->clubScopedTables();
+        self::assertContains('venue', $tables, 'la ligne du gymnase, adresse comprise, sort dans l\'export des données du club');
+        self::assertContains('venue_travel_time', $tables, 'ses temps de trajet aussi');
+        self::assertNotContains('place', $tables, 'plus de lieu au club à exporter');
     }
 
     /** Une exclusion sans raison écrite n'est pas une décision — c'est un oubli déguisé. */

@@ -10,7 +10,6 @@ use App\Entity\CoachWish;
 use App\Entity\Constraint;
 use App\Entity\HolidayReminderLog;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\Place;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
 use App\Entity\PlanVenue;
@@ -201,11 +200,11 @@ final class PurgeCompletenessTest extends KernelTestCase
     /**
      * L'effacement d'un club efface exactement, pour chaque saison, les familles de la purge de
      * saison et la ligne de saison, puis les familles que le catalogue efface avec le club ; son
-     * compte rendu `CLUB_PURGED` compte chaque ligne effacée (16 sur ce décor : 2 saisons, 11 lignes
+     * compte rendu `CLUB_PURGED` compte chaque ligne effacée (14 sur ce décor : 2 saisons, 11 lignes
      * de saison dont une doléance purgée par son entrée de calendrier et le plan de saison que porte le
-     * créneau depuis le lot 4, la ligne de l'équipe et celle du gymnase dans ce plan, 1 catégorie du club, 2 lieux dont
-     * un sans gymnase, gardé après la suppression du sien — lot 3, PR 4 ; lot 6, PR 7a : plus de fiche de personne,
-     * l'identité du coach est sur sa ligne de saison).
+     * créneau depuis le lot 4, la ligne de l'équipe et celle du gymnase dans ce plan, 1 catégorie du club ; lot 6,
+     * PR 7a : plus de fiche de personne, l'identité du coach est sur sa ligne de saison ; PR 7b : plus de lieu, l'adresse
+     * du gymnase est sur sa ligne de saison).
      */
     public function testTheErasureDeletesExactlyTheCatalogFamiliesAndCountsEveryRow(): void
     {
@@ -224,19 +223,14 @@ final class PurgeCompletenessTest extends KernelTestCase
 
         // Lot 4 : le créneau du décor porte le plan de saison, né avec lui — une ligne de plus (16) ; PR 3a : l'équipe du
         // décor a sa ligne dans ce plan — une de plus (17) ; lot 6, PR 4 : le gymnase du décor aussi (18) ; lot 6, PR 7a :
-        // les deux fiches de personne disparaissent avec la table (16).
-        self::assertSame(16, $deleted, 'le nombre rendu compte chaque ligne effacée');
-        $places = (int) self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne(
-            'SELECT COUNT(*) FROM place WHERE club_id = :club',
-            ['club' => $club->getId()],
-        );
-        self::assertSame(0, $places, 'l\'effacement du club emporte tous ses lieux, celui sans gymnase compris');
+        // les deux fiches de personne disparaissent avec la table (16) ; PR 7b : les deux lieux aussi (14).
+        self::assertSame(14, $deleted, 'le nombre rendu compte chaque ligne effacée');
         $details = self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne(
             'SELECT details FROM audit_log WHERE club_id = :club AND action = :action',
             ['club' => $club->getId(), 'action' => AuditAction::CLUB_PURGED->value],
         );
         self::assertIsString($details, 'l\'effacement écrit son compte rendu');
-        self::assertSame(['rowsDeleted' => 16], json_decode($details, true, 512, \JSON_THROW_ON_ERROR));
+        self::assertSame(['rowsDeleted' => 14], json_decode($details, true, 512, \JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -298,8 +292,7 @@ final class PurgeCompletenessTest extends KernelTestCase
      * L'effacement emporte aussi les lignes de saison dont la saison n'existe plus : `season_id` n'a
      * aucune clé étrangère, un coach (et son équipe, leur lien) d'une saison disparue n'est vu par
      * aucune purge de saison. Sans cela, son nom, son e-mail et son téléphone (sur sa ligne, lot 6
-     * PR 7a) survivraient en silence. Le lieu d'un gymnase de saison disparue (lot 3, PR 4, clé composée
-     * `(place_id, club_id)` RESTRICT) ne s'effacerait pas, et le club jamais. Règle lue sur toutes les
+     * PR 7a), comme l'adresse d'un gymnase (lot 6, PR 7b), survivraient en silence. Règle lue sur toutes les
      * familles de la purge de saison.
      */
     public function testTheErasureAlsoRemovesSeasonRowsWhoseSeasonIsGone(): void
@@ -323,7 +316,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         self::getContainer()->get(ErasedClubPurger::class)->purge($club);
 
         $left = [];
-        foreach ([...$this->tablesOf($this->catalog()->purgedWithSeason()), 'place'] as $table) {
+        foreach ($this->tablesOf($this->catalog()->purgedWithSeason()) as $table) {
             $count = (int) $connection->fetchOne(\sprintf('SELECT COUNT(*) FROM %s WHERE club_id = :club', $connection->quoteIdentifier($table)), ['club' => $clubId]);
             if ($count > 0) {
                 $left[] = \sprintf('%s (%d)', $table, $count);
@@ -623,11 +616,11 @@ final class PurgeCompletenessTest extends KernelTestCase
     }
 
     /**
-     * Onze lignes de plus que la saison déjà là : une seconde saison et son équipe ; dans la
+     * Des lignes de plus que la saison déjà là : une seconde saison et son équipe ; dans la
      * première, une équipe, un coach (son identité sur sa ligne, lot 6 PR 7a) et leur lien, un gymnase (son
-     * lieu compris) et son créneau de saison, une entrée de calendrier et la doléance qui en dépend ;
-     * une catégorie du club ; le lieu sans gymnase d'un ancien gymnase. Aucune ligne qu'une clé étrangère
-     * emporterait d'elle-même : le compte ne dépend pas de l'ordre de purge.
+     * adresse sur sa ligne, lot 6 PR 7b) et son créneau de saison, une entrée de calendrier et la doléance qui en
+     * dépend ; une catégorie du club. Aucune ligne qu'une clé étrangère emporterait d'elle-même : le compte ne
+     * dépend pas de l'ordre de purge.
      */
     private function decorOfFifteenRows(Club $club, Season $season): void
     {
@@ -642,7 +635,6 @@ final class PurgeCompletenessTest extends KernelTestCase
         $team = $this->team($clubId, $seasonId);
         $coach = $this->newCoach($clubId, $seasonId, 'Alex', 'Martin');
         $venue = $this->newVenue($clubId, $seasonId, 'Coubertin');
-        $em->persist((new Place)->setClubId($clubId)->setAddress('1 rue de l\'Ancien Gymnase'));
         $entry = (new CalendarEntry)->setClubId($clubId)->setSeasonId($seasonId)->setKind(CalendarEntryKind::PERIOD)
             ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Pâques')
             ->setStartDate(new DateTimeImmutable('2026-04-06'))->setEndDate(new DateTimeImmutable('2026-04-19'));

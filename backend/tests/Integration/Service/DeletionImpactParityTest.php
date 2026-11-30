@@ -1022,18 +1022,20 @@ final class DeletionImpactParityTest extends KernelTestCase
     }
 
     /**
-     * Lot 3, PR 5 : le temps de trajet vit au club, entre deux LIEUX ; supprimer le gymnase d'une saison ne l'annonce
-     * pas et ne l'emporte pas (annoncé == détruit, à zéro) — il part avec son lieu. Témoin : la règle qui vise le
-     * gymnase reste annoncée par la même réponse.
+     * Lot 6, PR 7b (ligne 47 du plan) : le temps de trajet vit dans sa saison, entre deux gymnases ; supprimer un gymnase
+     * annonce ses temps de trajet et les emporte (annoncé == détruit), le couple des deux autres gymnases reste. Le
+     * gymnase peut tenir l'une ou l'autre colonne du couple : deux pas, une annonce sommée. Témoin : la règle qui vise
+     * le gymnase est annoncée par la même réponse.
      */
-    public function testDeletingAVenueNeitherAnnouncesNorDeletesTheTravelTimesOfItsPlace(): void
+    public function testDeletingAVenueAnnouncesAndDeletesItsTravelTimes(): void
     {
         [$club, $season] = $this->seed();
         $venue = $this->venue($club, $season, 'Coubertin');
         $other = $this->venue($club, $season, 'Debarros');
         $third = $this->venue($club, $season, 'Gerland');
 
-        $ofItsPlace = $this->travelTime($club, $venue, $other);
+        $ofTheVenue = $this->travelTime($club, $venue, $other);
+        $alsoOfTheVenue = $this->travelTime($club, $third, $venue);
         $elsewhere = $this->travelTime($club, $other, $third);
         $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Coubertin · au moins une séance')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
@@ -1044,18 +1046,27 @@ final class DeletionImpactParityTest extends KernelTestCase
         $impact = self::getContainer()->get(DeletionImpactCounter::class)->forVenue($venue);
         $aimed = array_values(array_filter($impact->lines, static fn (array $line): bool => 'venue_constraint' === $line['key']));
         self::assertSame(1, $aimed[0]['count'] ?? 0, 'témoin : la règle qui vise le gymnase est annoncée');
+        $announced = 0;
         foreach ($impact->lines as $line) {
-            self::assertStringNotContainsString('trajet', $line['one'] . ' ' . $line['many'], \sprintf('aucune ligne de trajet n\'est annoncée (servi : %s)', json_encode($impact->lines, \JSON_UNESCAPED_UNICODE)));
+            if (\in_array($line['key'], ['venue_travel_time_a', 'venue_travel_time_b'], true)) {
+                $announced += $line['count'];
+            }
         }
+        self::assertSame(2, $announced, \sprintf('les deux barèmes de trajet du gymnase sont annoncés (servi : %s)', json_encode($impact->lines, \JSON_UNESCAPED_UNICODE)));
 
         self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfVenue($venue);
         $this->em->flush();
         $this->em->clear();
 
         self::assertSame(
-            2,
-            (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM place_travel_time WHERE id IN (?, ?)', [$ofItsPlace, $elsewhere]),
-            'les deux temps de trajet restent au club, celui du lieu du gymnase supprimé compris',
+            0,
+            (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE id IN (?, ?)', [$ofTheVenue, $alsoOfTheVenue]),
+            'les deux temps de trajet du gymnase partent avec lui : annoncé == détruit',
+        );
+        self::assertSame(
+            1,
+            (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE id = ?', [$elsewhere]),
+            'le temps des deux autres gymnases reste',
         );
     }
 
@@ -1446,14 +1457,14 @@ final class DeletionImpactParityTest extends KernelTestCase
         return $venue;
     }
 
-    /** Un temps de trajet au club entre les lieux de deux gymnases (couple rangé plus petit lieu d'abord), et son id. */
+    /** Un temps de trajet de la saison entre deux gymnases (couple rangé plus petit gymnase d'abord, lot 6 PR 7b), et son id. */
     private function travelTime(Club $club, Venue $x, Venue $y): string
     {
-        [$lo, $hi] = strcmp($x->getPlaceId(), $y->getPlaceId()) > 0 ? [$y->getPlaceId(), $x->getPlaceId()] : [$x->getPlaceId(), $y->getPlaceId()];
+        [$lo, $hi] = strcmp($x->getId(), $y->getId()) > 0 ? [$y->getId(), $x->getId()] : [$x->getId(), $y->getId()];
         $id = Uuid::v4()->toRfc4122();
         $this->em->getConnection()->executeStatement(
-            'INSERT INTO place_travel_time (id, version, created_at, updated_at, club_id, place_a_id, place_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, 12, \'MANUAL\')',
-            [$id, $club->getId(), $lo, $hi],
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, ?, 12, \'MANUAL\')',
+            [$id, $club->getId(), $x->getSeasonId(), $lo, $hi],
         );
 
         return $id;

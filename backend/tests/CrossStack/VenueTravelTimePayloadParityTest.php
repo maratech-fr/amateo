@@ -7,7 +7,6 @@ namespace App\Tests\CrossStack;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Coach;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
@@ -42,8 +41,8 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  *  - une ligne d'un AUTRE club/saison ne fuit PAS ; un club SANS matrice émet [] ET n'active PAS la
  *    règle ET son payload est par ailleurs identique à avant (l'anti-régression).
  *
- * Lot 3, PR 5 : la ligne vit au club entre deux LIEUX ; n'en part que le couple dont les deux lieux ont un
- * gymnase dans la saison demandée, nommé par ces gymnases. Jumeau : `Integration/EngineRequestReferenceTest`
+ * Lot 6, PR 7b : la ligne vit dans sa saison, entre deux GYMNASES de cette saison (`venue_travel_time`) ; la demande
+ * d'une saison n'émet que les siennes, jamais celles d'une autre saison du club. Jumeau : `Integration/EngineRequestReferenceTest`
  * (références 9 et 10, la demande entière à l'octet, couple rangé à l'envers d'une saison à l'autre).
  *
  * Lot 9, PR 3 : la règle de trajet est rangée plan par plan (la ligne `travelTime` des réglages de règles) : la
@@ -265,38 +264,37 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Lot 3, PR 5 — le temps de trajet vit au club entre deux LIEUX, et survit à la suppression d'un gymnase : un temps
-     * dont un lieu n'a pas de gymnase dans la saison demandée n'est pas émis et n'active pas la règle (la demande reste
-     * celle d'avant, quand la suppression du gymnase emportait son barème). Témoin : le couple dont les deux lieux ont un
-     * gymnase cette saison, posé sur le même décor dans une seconde saison, est émis.
+     * Lot 6, PR 7b (ligne 47 du plan) — le temps de trajet vit dans sa saison : celui de la saison suivante du club, entre
+     * ses propres gymnases, ne part pas dans la demande de la saison en cours et n'y active pas la règle. Témoin : le temps
+     * de la saison en cours, entre ses gymnases, est émis, seul ; celui de la saison suivante part dans la demande de
+     * son planning de saison, seul.
      */
-    public function testATravelTimeWhosePlaceHasNoVenueThisSeasonIsNotEmitted(): void
+    public function testATravelTimeOfAnotherSeasonOfTheClubIsNotEmitted(): void
     {
         [$club, $season] = $this->seed();
-        $a = $this->venueWithId($club, $season, 'aaaaaaaa-0000-4000-8000-00000000000e');
-        $b = $this->venueWithId($club, $season, 'bbbbbbbb-0000-4000-8000-00000000000e');
-        $this->em->flush();
-        // Un lieu du club sans gymnase cette saison, mais avec un gymnase dans une autre saison du club.
-        $otherSeason = (new Season)->setClubId($club->getId())->setName('2026-2027')
+        $nextSeason = (new Season)->setClubId($club->getId())->setName('2026-2027')
             ->setStartDate(new DateTimeImmutable('2026-09-01'))->setEndDate(new DateTimeImmutable('2027-06-30'))->setStatus(SeasonStatus::DRAFT);
-        $this->em->persist($otherSeason);
-        $elsewhere = $this->venueWithId($club, $otherSeason, 'cccccccc-0000-4000-8000-00000000000e');
+        $this->em->persist($nextSeason);
         $this->em->flush();
-        SeasonPlanOf::id(self::getContainer(), $otherSeason->getId());
-        $this->travelTimeBetweenPlaces($club, $a->getPlaceId(), $elsewhere->getPlaceId(), 10, 20);
+        SeasonPlanOf::id(self::getContainer(), $nextSeason->getId());
+        $this->travelTime($club, $nextSeason, 'aaaaaaaa-0000-4000-8000-0000000000e1', 'bbbbbbbb-0000-4000-8000-0000000000e1', 15, 35);
 
         $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
-        self::assertSame([], $payload['venueTravelTimes'], 'un temps dont un lieu n’a pas de gymnase dans la saison ne part pas au moteur');
+        self::assertSame([], $payload['venueTravelTimes'], 'le temps d’une autre saison du club ne part pas au moteur');
         self::assertArrayNotHasKey('travelTime', $payload['implicitRules'], 'et il n’active pas la règle à lui seul');
 
-        $this->travelTimeBetweenPlaces($club, $a->getPlaceId(), $b->getPlaceId(), 12, null);
+        $this->travelTime($club, $season, 'aaaaaaaa-0000-4000-8000-0000000000e0', 'bbbbbbbb-0000-4000-8000-0000000000e0', 12, null);
         self::getContainer()->get('cache.schedule')->clear();
-        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
         self::assertSame(
-            [['venueAId' => $a->getId(), 'venueBId' => $b->getId(), 'drivingMinutes' => 12, 'walkingMinutes' => null]],
-            $payload['venueTravelTimes'],
-            'témoin : le couple des deux gymnases de la saison est émis, seul',
+            [['venueAId' => 'aaaaaaaa-0000-4000-8000-0000000000e0', 'venueBId' => 'bbbbbbbb-0000-4000-8000-0000000000e0', 'drivingMinutes' => 12, 'walkingMinutes' => null]],
+            $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()))['venueTravelTimes'],
+            'témoin : le temps de la saison en cours est émis, seul',
+        );
+        self::assertSame(
+            [['venueAId' => 'aaaaaaaa-0000-4000-8000-0000000000e1', 'venueBId' => 'bbbbbbbb-0000-4000-8000-0000000000e1', 'drivingMinutes' => 15, 'walkingMinutes' => 35]],
+            $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($nextSeason->getId()))['venueTravelTimes'],
+            'témoin : celui de la saison suivante part dans la demande de sa saison, seul',
         );
     }
 
@@ -327,36 +325,30 @@ final class VenueTravelTimePayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Un temps de trajet saisi à la main entre deux gymnases de la saison (créés au besoin, chacun sur son lieu) :
-     * depuis le lot 3, PR 5, la ligne vit au club entre leurs deux LIEUX (`place_travel_time`), rangée plus petit
-     * identifiant de lieu d'abord.
+     * Un temps de trajet saisi à la main entre deux gymnases de la saison (créés au besoin) : depuis le lot 6, PR 7b, la
+     * ligne vit dans sa saison entre ses deux gymnases (`venue_travel_time`), rangée plus petit identifiant de gymnase
+     * d'abord, comme en base.
      */
     private function travelTime(Club $club, Season $season, string $vA, string $vB, ?int $driving, ?int $walking): void
     {
-        $this->travelTimeBetweenPlaces($club, $this->venueWithId($club, $season, $vA)->getPlaceId(), $this->venueWithId($club, $season, $vB)->getPlaceId(), $driving, $walking);
-    }
-
-    private function travelTimeBetweenPlaces(Club $club, string $placeA, string $placeB, ?int $driving, ?int $walking): void
-    {
+        $this->venueWithId($club, $season, $vA);
+        $this->venueWithId($club, $season, $vB);
         $this->em->flush();
-        if (strcmp($placeA, $placeB) > 0) {
-            [$placeA, $placeB] = [$placeB, $placeA];
+        if (strcmp($vA, $vB) > 0) {
+            [$vA, $vB] = [$vB, $vA];
         }
         $this->em->getConnection()->executeStatement(
-            'INSERT INTO place_travel_time (id, version, created_at, updated_at, club_id, place_a_id, place_b_id, driving_minutes, walking_minutes, driving_source, walking_source)'
-            . ' VALUES (?, 1, now(), now(), ?, ?, ?, ?, ?, ?, ?)',
-            [$this->uuid(), $club->getId(), $placeA, $placeB, $driving, $walking, null === $driving ? null : 'MANUAL', null === $walking ? null : 'MANUAL'],
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, walking_minutes, driving_source, walking_source)'
+            . ' VALUES (?, 1, now(), now(), ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$this->uuid(), $club->getId(), $season->getId(), $vA, $vB, $driving, $walking, null === $driving ? null : 'MANUAL', null === $walking ? null : 'MANUAL'],
         );
     }
 
-    /** Le gymnase de la saison à cet identifiant, créé sur un lieu neuf au premier appel. */
+    /** Le gymnase de la saison à cet identifiant, créé au premier appel comme l'application le crée. */
     private function venueWithId(Club $club, Season $season, string $id): Venue
     {
         if (!isset($this->venues[$id])) {
-            $place = (new Place)->setClubId($club->getId());
-            $this->em->persist($place);
-            $this->venues[$id] = new Venue($place)->setId($id)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase ' . substr($id, 0, 4))->setSource('manual');
-            $this->em->persist($this->venues[$id]);
+            $this->venues[$id] = $this->newVenue($club->getId(), $season->getId(), 'Gymnase ' . substr($id, 0, 4), $id);
         }
 
         return $this->venues[$id];

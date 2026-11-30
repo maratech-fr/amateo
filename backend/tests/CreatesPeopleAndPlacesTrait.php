@@ -36,10 +36,14 @@ trait CreatesPeopleAndPlacesTrait
      * Un gymnase de saison comme l'application le crée depuis la PR 4 du lot 3 : un lieu neuf au club
      * (adresse et position, vides ici), puis le gymnase de la saison qui en est l'usage.
      */
-    private function newVenue(string $clubId, string $seasonId, string $name): Venue
+    private function newVenue(string $clubId, string $seasonId, string $name, ?string $id = null): Venue
     {
         $place = (new Place)->setClubId($clubId);
         $venue = new Venue($place)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+        // L'identifiant choisi se pose avant que l'EntityManager ne prenne le gymnase en charge (un test qui range des couples en dépend).
+        if (null !== $id) {
+            $venue->setId($id);
+        }
 
         if (static::$booted) {
             $em = static::getContainer()->get(EntityManagerInterface::class);

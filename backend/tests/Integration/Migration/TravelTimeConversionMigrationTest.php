@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Migration;
 
-use App\Tests\Security\PersonPlaceTenantIsolationTest;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Schema\Schema;
@@ -31,8 +30,9 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * toujours annulée (patron {@see PlaceConversionMigrationTest}) : `venue_travel_time` présente, pas de
  * `place_travel_time`. Puis on joue TOUTES les requêtes de `up()` (et `postUp()`).
  *
- * Jumeau vivant : {@see PersonPlaceTenantIsolationTest} — les deux clés composées et l'isolation du temps de
- * trajet sur le schéma réel. Ce test ne garde que le run qui convertit les données.
+ * Lot 6, PR 7b : la migration `Version20261216120000` ramène le temps de trajet à la saison, entre deux gymnases ; le
+ * retour de ce temps-là est gardé par {@see Lot4MigrationChainTest::testTheVenuePlaceConversionGoesDownAndUpAgain}. Ce
+ * test ne garde que le run du lot 3 qui convertit les données, qui part en production avant elle.
  */
 #[Group('integration')]
 final class TravelTimeConversionMigrationTest extends KernelTestCase

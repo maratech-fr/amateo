@@ -148,8 +148,20 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * vers `coach` restent (testTheForeignKeysMigrationGoesDownAndUpAgain) ; les demandes des références restent
      * identiques (testTheMigratedDecorGivesTheReferenceRequest) ; testTheCoachIdentityConversionGoesDownAndUpAgain,
      * testTheCoachIdentityConversionIsCancelledOnACoachWithoutItsRecord.
+     *
+     * Lot 6, PR 7b « le lieu et les trajets appartiennent à la saison », réversible (avenant, A6) : `venue` reprend
+     * adresse, latitude et longitude depuis son lieu ; `venue_travel_time` naît (une ligne par saison où les deux lieux
+     * d'un temps ont chacun leur gymnase, entre ces gymnases, couple rangé « plus petit identifiant de gymnase
+     * d'abord », minutes et origines recopiées ; un lieu sans gymnase et ses temps disparaissent), sous RLS forcée, avec
+     * ses deux clés composées vers `venue` (règle de la PR 3) ; `venue.place_id`, sa clé, son unicité, `place_travel_time`
+     * et `place` partent. Le retour rejoue la conversion du lot 3 : un lieu par gymnase, un temps entre lieux par temps de
+     * saison, sans fusion. Les demandes des références restent identiques à l'octet (références 9 et 10 :
+     * testTheMigratedDecorGivesTheReferenceRequest) ; testTheVenuePlaceConversionGoesDownAndUpAgain.
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION, self::COACH_IDENTITY_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION, self::COACH_IDENTITY_MIGRATION, self::VENUE_PLACE_MIGRATION];
+
+    /** Lot 6, PR 7b : l'adresse et la position reviennent sur le gymnase, le temps de trajet sur la saison ; `place` et `place_travel_time` disparaissent. */
+    private const string VENUE_PLACE_MIGRATION = 'DoctrineMigrations\Version20261216120000';
 
     /** Lot 6, PR 7a : le nom, l'e-mail, le téléphone et le genre reviennent sur la ligne du coach ; `person` disparaît. */
     private const string COACH_IDENTITY_MIGRATION = 'DoctrineMigrations\Version20261215120000';
@@ -1138,7 +1150,8 @@ final class Lot4MigrationChainTest extends KernelTestCase
     /**
      * Lot 6, PR 3 (§6 du plan : réversible) : la migration des clés fait l'aller-retour. Son retour retire les trente clés
      * composées vers équipe, gymnase et coach et les quatre unicités `(id, club_id)`, et rend les deux anciennes clés
-     * simples en cascade vers un coach ; l'aller les remet, à l'identique.
+     * simples en cascade vers un coach ; l'aller les remet, à l'identique. Après toute la chaîne, la PR 7b en ajoute deux
+     * vers `venue` (`venue_travel_time`, une par gymnase du couple) : trente-deux.
      */
     #[TestWith(['socle-11-socle-complet'])]
     public function testTheForeignKeysMigrationGoesDownAndUpAgain(string $decor): void
@@ -1146,7 +1159,8 @@ final class Lot4MigrationChainTest extends KernelTestCase
         $admin = self::ownerConnection(self::caseName());
         self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
         $up = $this->foreignKeysShape($admin);
-        self::assertCount(30, $up['composite'], 'témoin : trente clés composées vers équipe, gymnase et coach après l\'aller');
+        self::assertCount(32, $up['composite'], 'témoin : trente-deux clés composées vers équipe, gymnase et coach après l\'aller, les deux du temps de trajet de saison comprises');
+        self::assertSame(['fk_venue_travel_time_venue_a_id_club' => 'a', 'fk_venue_travel_time_venue_b_id_club' => 'a'], array_intersect_key($up['composite'], array_flip(['fk_venue_travel_time_venue_a_id_club', 'fk_venue_travel_time_venue_b_id_club'])), 'les deux clés du temps de trajet de saison vers ses gymnases, NO ACTION (règle de la PR 3)');
         self::assertCount(4, $up['unique'], 'témoin : quatre unicités (id, club_id) après l\'aller');
         self::assertSame([], $up['simple'], 'témoin : plus aucune clé simple vers un coach après l\'aller');
 
@@ -1157,7 +1171,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame(0, $code, 'le retour se joue : ' . $output);
         self::assertNotContains(self::FOREIGN_KEYS_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'le retour désenregistre la migration');
         $down = $this->foreignKeysShape($admin);
-        self::assertSame([], $down['composite'], 'le retour retire les trente clés composées');
+        self::assertSame([], $down['composite'], 'le retour retire les clés composées');
         self::assertSame([], $down['unique'], 'et les quatre unicités');
         self::assertSame(['fk_coach_wish_token_coach' => 'c', 'fk_conflict_mail_receipt_coach' => 'c'], $down['simple'], 'et rend les deux anciennes cascades simples vers un coach');
 
@@ -1325,8 +1339,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame(['Alix', 'Entraîneur', 'alix.entraineur@club.fr', '0601020304', 'FEMALE'], $before[$coaches[0]], 'témoin : l\'identité complète, lue sur la fiche');
         $keysBefore = $this->foreignKeysShape($admin);
 
+        // L'aller s'arrête à la PR 7a : la PR 7b ajoute ses propres clés vers `venue` (testTheVenuePlaceConversionGoesDownAndUpAgain).
         $this->ensureKernelShutdownAndBoot();
-        [$code, $output] = $this->runMigrations();
+        [$code, $output] = $this->runMigrationsUpTo(self::COACH_IDENTITY_MIGRATION);
         self::assertSame(0, $code, 'l\'aller se joue : ' . $output);
 
         self::assertContains(self::COACH_IDENTITY_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration est enregistrée');
@@ -1351,7 +1366,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame($keysBefore, $this->foreignKeysShape($admin), 'les clés de la PR 3 restent au retour');
 
         $this->ensureKernelShutdownAndBoot();
-        [$code, $output] = $this->runMigrations();
+        [$code, $output] = $this->runMigrationsUpTo(self::COACH_IDENTITY_MIGRATION);
         self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
         self::assertSame($up, $this->identityOfEachCoach($admin, 'coach'), 'l\'aller rejoué redonne la même identité à chaque coach');
     }
@@ -1385,6 +1400,85 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertTrue($this->columnExists($admin, 'coach', 'person_id'), 'la colonne qui désigne la fiche reste');
         self::assertFalse($this->columnExists($admin, 'coach', 'first_name'), 'aucune colonne d\'identité n\'est posée sur le coach');
         self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM coach WHERE id = ?', [$coach]), 'le coach fautif reste, visible');
+    }
+
+    /**
+     * Lot 6, PR 7b (avenant, A6 : réversible), sur le décor à deux saisons de la référence 9 : Sud et Est y ont, depuis le
+     * lot 3, un lieu partagé par leurs deux saisons, Nord un lieu par saison. Après les migrations du lot 3 puis celle-ci,
+     * chaque gymnase porte l'adresse et la position de son lieu (celles d'un lieu partagé, sur ses deux lignes) ; chaque
+     * temps entre deux lieux devient un temps par saison où les deux lieux ont chacun leur gymnase, entre ces gymnases,
+     * minutes et origines recopiées (Sud–Est, partagé, devient deux lignes) ; un lieu sans gymnase et ses temps
+     * disparaissent. `venue_travel_time` naît sous RLS forcée, avec ses deux clés composées vers `venue` ; `place`,
+     * `place_travel_time`, `venue.place_id`, sa clé et son unicité partent ; les autres clés de la PR 3 restent. Le retour
+     * rend un lieu par gymnase et un temps entre lieux par temps de saison, sans fusion, aux mêmes adresses et minutes,
+     * RLS comprise ; l'aller se rejoue à l'identique.
+     */
+    #[TestWith(['socle-9-trajets-saison-suivante'])]
+    public function testTheVenuePlaceConversionGoesDownAndUpAgain(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::COACH_IDENTITY_MIGRATION);
+        self::assertSame(0, $code, 'les migrations d\'avant la PR 7b se jouent sur le décor : ' . $output);
+        // Le lieu partagé de Sud reçoit une adresse et une position ; un lieu sans gymnase, avec un temps vers lui.
+        $sudPlace = (string) $admin->fetchOne('SELECT place_id FROM venue WHERE id = ?', [self::DECOR_VENUES['Gymnase Sud']]);
+        self::assertSame(1, $admin->executeStatement('UPDATE place SET address = ?, latitude = ?, longitude = ? WHERE id = ?', ['3 rue du Sud', '45.7500000', '4.8500000', $sudPlace]), 'témoin : le lieu de Sud reçoit une adresse');
+        $orphan = 'dead0000-0000-4000-8000-0000000000b7';
+        $admin->executeStatement('INSERT INTO place (id, version, created_at, updated_at, club_id, address) VALUES (?, 1, now(), now(), ?, ?)', [$orphan, self::DECOR_CLUB, '9 rue de l\'Ancien Gymnase']);
+        [$lo, $hi] = strcmp($orphan, $sudPlace) > 0 ? [$sudPlace, $orphan] : [$orphan, $sudPlace];
+        $admin->executeStatement('INSERT INTO place_travel_time (id, version, created_at, updated_at, club_id, place_a_id, place_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, 7, \'MANUAL\')', ['7a7e0000-0000-4000-8000-0000000000b7', self::DECOR_CLUB, $lo, $hi]);
+
+        $placesBefore = $this->placeOfEachVenue($admin, 'place');
+        self::assertSame(['3 rue du Sud', '45.7500000', '4.8500000'], $placesBefore[self::DECOR_VENUES['Gymnase Sud']], 'témoin : l\'adresse de Sud, lue sur son lieu');
+        self::assertCount(2, array_keys($placesBefore, ['3 rue du Sud', '45.7500000', '4.8500000'], true), 'témoin : deux gymnases, de deux saisons, partagent le lieu de Sud');
+        $travelsBefore = $this->travelTimesBySeason($admin, 'place');
+        self::assertCount(6, $travelsBefore, 'témoin : six temps de saison attendus (Nord–Sud, Nord–Est, Sud–Est dans chaque saison), aucun pour le lieu sans gymnase');
+        $keysBefore = $this->foreignKeysShape($admin);
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'l\'aller se joue : ' . $output);
+
+        self::assertContains(self::VENUE_PLACE_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration est enregistrée');
+        $placesUp = $this->placeOfEachVenue($admin, 'venue');
+        self::assertSame($placesBefore, $placesUp, 'chaque gymnase porte, sur sa ligne, l\'adresse et la position de son lieu ; les deux gymnases du lieu partagé aussi');
+        $travelsUp = $this->travelTimesBySeason($admin, 'venue');
+        self::assertSame($travelsBefore, $travelsUp, 'un temps par saison et par couple de gymnases, minutes et origines recopiées ; le lieu sans gymnase et son temps disparaissent');
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE venue_a_id >= venue_b_id'), 'chaque couple est rangé plus petit identifiant de gymnase d\'abord');
+        self::assertFalse($this->tableExists($admin, 'place'), 'la table des lieux part');
+        self::assertFalse($this->tableExists($admin, 'place_travel_time'), 'celle des temps entre lieux aussi');
+        self::assertFalse($this->columnExists($admin, 'venue', 'place_id'), 'la colonne qui désignait le lieu part');
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_constraint WHERE conname IN (\'fk_venue_place_club\', \'uniq_venue_season_place\')'), 'la clé vers le lieu et l\'unicité (saison, lieu) partent');
+        $expectedKeys = $keysBefore['composite'] + ['fk_venue_travel_time_venue_a_id_club' => 'a', 'fk_venue_travel_time_venue_b_id_club' => 'a'];
+        $keysUp = $this->foreignKeysShape($admin)['composite'];
+        ksort($expectedKeys);
+        ksort($keysUp);
+        self::assertSame($expectedKeys, $keysUp, 'les clés de la PR 3 restent, et le temps de trajet de saison gagne ses deux clés composées vers ses gymnases, NO ACTION');
+        // Axe *tenant isolation* : la table neuve est sous la sécurité par club du lot (patron Version20261110120000).
+        self::assertTrue((bool) $admin->fetchOne('SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = \'public.venue_travel_time\'::regclass'), 'RLS forcée sur les temps de trajet de saison');
+        self::assertSame(['admin_all', 'readonly_tenant', 'tenant_isolation'], array_map(strval(...), $admin->fetchFirstColumn('SELECT policyname FROM pg_policies WHERE schemaname = \'public\' AND tablename = \'venue_travel_time\' ORDER BY policyname')), 'et ses trois règles d\'accès par club');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrationsUpTo(self::COACH_IDENTITY_MIGRATION);
+        self::assertSame(0, $code, 'le retour se joue : ' . $output);
+        self::assertNotContains(self::VENUE_PLACE_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'le retour désenregistre la migration');
+        self::assertSame($placesBefore, $this->placeOfEachVenue($admin, 'place'), 'le retour rend à chaque gymnase un lieu à son adresse et sa position');
+        self::assertSame((int) $admin->fetchOne('SELECT COUNT(*) FROM venue'), (int) $admin->fetchOne('SELECT COUNT(DISTINCT place_id) FROM venue'), 'un lieu par gymnase, sans fusion : le lieu partagé devient deux');
+        self::assertSame((int) $admin->fetchOne('SELECT COUNT(*) FROM venue'), (int) $admin->fetchOne('SELECT COUNT(*) FROM place'), 'et aucun lieu sans gymnase');
+        self::assertSame($travelsBefore, $this->travelTimesBySeason($admin, 'place'), 'un temps entre lieux par temps de saison, aux mêmes minutes et origines');
+        self::assertSame(\count($travelsBefore), (int) $admin->fetchOne('SELECT COUNT(*) FROM place_travel_time'), 'sans fusion : Sud–Est, de deux saisons, reste deux temps');
+        foreach (['place', 'place_travel_time'] as $table) {
+            self::assertTrue((bool) $admin->fetchOne(\sprintf('SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = \'public.%s\'::regclass', $table)), \sprintf('le retour remet la RLS forcée sur %s', $table));
+            self::assertSame(['admin_all', 'readonly_tenant', 'tenant_isolation'], array_map(strval(...), $admin->fetchFirstColumn('SELECT policyname FROM pg_policies WHERE schemaname = \'public\' AND tablename = ? ORDER BY policyname', [$table])), \sprintf('et les trois règles d\'accès par club de %s', $table));
+        }
+        self::assertFalse($this->tableExists($admin, 'venue_travel_time'), 'la table des temps de saison quitte de nouveau la base');
+        self::assertFalse($this->columnExists($admin, 'venue', 'address'), 'l\'adresse quitte de nouveau la ligne du gymnase');
+        self::assertSame($keysBefore, $this->foreignKeysShape($admin), 'les clés de la PR 3 restent au retour, et seulement elles');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
+        self::assertSame($placesUp, $this->placeOfEachVenue($admin, 'venue'), 'l\'aller rejoué redonne à chaque gymnase son adresse et sa position');
+        self::assertSame($travelsUp, $this->travelTimesBySeason($admin, 'venue'), 'et à chaque saison ses temps de trajet');
     }
 
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */
@@ -1612,6 +1706,64 @@ final class Lot4MigrationChainTest extends KernelTestCase
         }
 
         return $identities;
+    }
+
+    /**
+     * L'adresse et la position de chaque gymnase, lues sur son lieu (`place`, avant la PR 7b) ou sur sa ligne (`venue`, après).
+     *
+     * @param 'place'|'venue' $source
+     *
+     * @return array<string, list<mixed>> identifiant du gymnase => [adresse, latitude, longitude]
+     */
+    private function placeOfEachVenue(Connection $admin, string $source): array
+    {
+        $sql = 'place' === $source
+            ? 'SELECT v.id, p.address, p.latitude::text AS latitude, p.longitude::text AS longitude FROM venue v JOIN place p ON p.id = v.place_id AND p.club_id = v.club_id ORDER BY v.id'
+            : 'SELECT id, address, latitude::text AS latitude, longitude::text AS longitude FROM venue ORDER BY id';
+        $places = [];
+        foreach ($admin->fetchAllAssociative($sql) as $row) {
+            $places[(string) $row['id']] = [$row['address'], $row['latitude'], $row['longitude']];
+        }
+
+        return $places;
+    }
+
+    /**
+     * Les temps de trajet par saison, entre deux gymnases. Avant la PR 7b (`place`), oracle écrit ici et non dans la
+     * migration : chaque temps entre deux lieux vaut, pour chaque saison où ses deux lieux ont chacun leur gymnase, un
+     * temps entre ces gymnases (un lieu a au plus un gymnase par saison). Après (`venue`) : `venue_travel_time` lue telle
+     * quelle.
+     *
+     * @param 'place'|'venue' $source
+     *
+     * @return array<string, list<mixed>> « saison|gymnase A|gymnase B » (A < B) => [voiture, vélo, origine voiture, origine vélo]
+     */
+    private function travelTimesBySeason(Connection $admin, string $source): array
+    {
+        $times = [];
+        if ('venue' === $source) {
+            foreach ($admin->fetchAllAssociative('SELECT season_id, venue_a_id, venue_b_id, driving_minutes, walking_minutes, driving_source, walking_source FROM venue_travel_time') as $row) {
+                $times[\sprintf('%s|%s|%s', $row['season_id'], $row['venue_a_id'], $row['venue_b_id'])] = [$row['driving_minutes'], $row['walking_minutes'], $row['driving_source'], $row['walking_source']];
+            }
+        } else {
+            $venueOf = [];
+            foreach ($admin->fetchAllAssociative('SELECT id, season_id, place_id FROM venue') as $venue) {
+                $venueOf[(string) $venue['place_id']][(string) $venue['season_id']] = (string) $venue['id'];
+            }
+            foreach ($admin->fetchAllAssociative('SELECT place_a_id, place_b_id, driving_minutes, walking_minutes, driving_source, walking_source FROM place_travel_time') as $row) {
+                foreach ($venueOf[(string) $row['place_a_id']] ?? [] as $seasonId => $venueA) {
+                    $venueB = $venueOf[(string) $row['place_b_id']][$seasonId] ?? null;
+                    if (null === $venueB) {
+                        continue;
+                    }
+                    $couple = strcmp($venueA, $venueB) > 0 ? [$venueB, $venueA] : [$venueA, $venueB];
+                    $times[\sprintf('%s|%s|%s', $seasonId, $couple[0], $couple[1])] = [$row['driving_minutes'], $row['walking_minutes'], $row['driving_source'], $row['walking_source']];
+                }
+            }
+        }
+        ksort($times);
+
+        return $times;
     }
 
     private function tableExists(Connection $admin, string $table): bool

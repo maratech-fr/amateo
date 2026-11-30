@@ -6,7 +6,6 @@ namespace App\Tests\Api;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
@@ -18,7 +17,6 @@ use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
-use ReflectionProperty;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
@@ -26,8 +24,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * P2-53 RMM-8 (PR-1) — CRUD du barème de trajet entre deux gymnases : le couple est
  * NORMALISÉ (venueAId < venueBId), UNIQUE, une valeur saisie pose MANUAL, la lecture
  * est ouverte au Membre, et les refus de saisie sont NOMMÉS (422 gymnase
- * étranger/identique/hors bornes, doublon de paire). Lot 3, PR 5 : la valeur vit au club, entre deux lieux ;
- * chaque saison la sert rangée selon ses propres gymnases, et une saison archivée ne l'écrit pas.
+ * étranger/identique/hors bornes, doublon de paire). Lot 6, PR 7b : la valeur vit dans sa saison, entre deux
+ * gymnases ; chaque saison ne sert que les siennes, et une saison archivée ne l'écrit pas.
  */
 #[Group('integration')]
 final class VenueTravelTimeApiTest extends WebTestCase
@@ -132,63 +130,49 @@ final class VenueTravelTimeApiTest extends WebTestCase
     }
 
     /**
-     * Lot 3, PR 5 : un temps de trajet vit une fois, au club, entre deux LIEUX ; chaque saison le sert rangé selon
-     * SES gymnases (plus petit identifiant d'abord), même quand ce rangement s'inverse d'une saison à l'autre. Un
-     * temps dont un lieu n'a pas de gymnase dans la saison demandée n'y est pas servi.
+     * Lot 6, PR 7b : un temps de trajet vit dans sa saison, entre deux gymnases de cette saison ; chaque saison ne sert
+     * que les siens. Nord–Sud saisi à 15 minutes dans la saison en cours n'est pas servi dans la saison suivante ; saisi
+     * à 20 là, il y est une ligne à lui, et la saison en cours garde 15.
      */
-    public function testEachSeasonServesTheClubTravelTimeOrderedByItsOwnVenues(): void
+    public function testEachSeasonServesOnlyItsOwnTravelTimes(): void
     {
         [$club, $user, $current] = $this->createClubUser('a');
         $next = $this->addSeason($club, 1);
-        // Lieu de Nord < lieu de Sud, fixés : en base le couple se range Nord d'abord, quoi qu'il arrive.
-        $placeNord = $this->place($club, '00000000-0000-4000-8000-' . substr(bin2hex(random_bytes(6)), 0, 12));
-        $placeSud = $this->place($club, 'ffffffff-0000-4000-8000-' . substr(bin2hex(random_bytes(6)), 0, 12));
-        $placeEst = $this->place($club);
-        // Saison en cours : Nord < Sud. Saison suivante : mêmes lieux, mais Sud < Nord (le couple s'y range à l'envers
-        // de son rangement en base : seul un rangement par les gymnases de la saison le sert Sud d'abord).
-        [$lo, $hi] = $this->orderedIds();
-        $nord = $this->venueOn($placeNord, $club, $current, $lo, 'Nord');
-        $sud = $this->venueOn($placeSud, $club, $current, $hi, 'Sud');
-        $est = $this->venueOn($placeEst, $club, $current, $this->uuid(), 'Est');
-        [$nextLo, $nextHi] = $this->orderedIds();
-        $nextSud = $this->venueOn($placeSud, $club, $next, $nextLo, 'Sud');
-        $nextNord = $this->venueOn($placeNord, $club, $next, $nextHi, 'Nord');
+        $nord = $this->createVenue($club, $current, 'Nord');
+        $sud = $this->createVenue($club, $current, 'Sud');
+        $nextNord = $this->createVenue($club, $next, 'Nord');
+        $nextSud = $this->createVenue($club, $next, 'Sud');
+        $json = ['CONTENT_TYPE' => 'application/json'];
 
-        $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json', 'HTTP_X-Season-Id' => $current->getId()];
-        $this->client->request('POST', '/api/venue_travel_times', [], [], $headers, json_encode(['venueAId' => $nord->getId(), 'venueBId' => $sud->getId(), 'drivingMinutes' => 15], \JSON_THROW_ON_ERROR));
+        $this->client->request('POST', '/api/venue_travel_times', [], [], $this->authHeaders($user) + $json + ['HTTP_X-Season-Id' => $current->getId()], json_encode(['venueAId' => $nord->getId(), 'venueBId' => $sud->getId(), 'drivingMinutes' => 15], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $created = $this->responseData();
-        // Est n'a de gymnase que dans la saison en cours : ce couple-là ne doit pas paraître dans la suivante.
-        $this->client->request('POST', '/api/venue_travel_times', [], [], $headers, json_encode(['venueAId' => $nord->getId(), 'venueBId' => $est->getId(), 'drivingMinutes' => 8], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
+        self::assertSame([], $this->servedIn($user, $next), 'la saison suivante ne sert pas le temps de la saison en cours');
 
-        $this->client->request('GET', '/api/venue_travel_times', [], [], $this->authHeaders($user) + ['HTTP_X-Season-Id' => $next->getId()]);
-        self::assertResponseIsSuccessful();
-        $rows = $this->responseData()['member'] ?? [];
-        self::assertIsArray($rows);
-        self::assertCount(1, $rows, 'la saison suivante ne sert que le couple dont les deux lieux y ont un gymnase');
-        self::assertSame(
-            ['id' => $created['id'], 'venueAId' => $nextSud->getId(), 'venueBId' => $nextNord->getId(), 'drivingMinutes' => 15],
-            ['id' => $rows[0]['id'] ?? null, 'venueAId' => $rows[0]['venueAId'] ?? null, 'venueBId' => $rows[0]['venueBId'] ?? null, 'drivingMinutes' => $rows[0]['drivingMinutes'] ?? null],
-            'la même valeur, sans recopie, rangée selon les gymnases de la saison suivante (Sud d\'abord)',
-        );
-        self::assertSame([$nord->getId(), $sud->getId()], [$created['venueAId'] ?? null, $created['venueBId'] ?? null], 'témoin : la saison en cours la range Nord d\'abord');
+        $this->client->request('POST', '/api/venue_travel_times', [], [], $this->authHeaders($user) + $json + ['HTTP_X-Season-Id' => $next->getId()], json_encode(['venueAId' => $nextNord->getId(), 'venueBId' => $nextSud->getId(), 'drivingMinutes' => 20], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, 'la saison suivante saisit son propre Nord–Sud');
+        $nextRows = $this->servedIn($user, $next);
+        self::assertCount(1, $nextRows);
+        self::assertNotSame($created['id'] ?? null, $nextRows[0]['id'] ?? null, 'une ligne à elle');
+        self::assertSame(20, $nextRows[0]['drivingMinutes'] ?? null);
+        $currentRows = $this->servedIn($user, $current);
+        self::assertCount(1, $currentRows);
+        self::assertSame([$created['id'] ?? null, 15], [$currentRows[0]['id'] ?? null, $currentRows[0]['drivingMinutes'] ?? null], 'la saison en cours garde sa ligne, à 15 minutes');
     }
 
     /**
      * Lot 3, PR 5 (abus) : un temps de trajet ne s'écrit jamais depuis une saison archivée, ni en création ni en
-     * correction, même si les deux lieux ont un gymnase dans une saison ouverte. Témoin : la même écriture depuis
-     * la saison en cours passe.
+     * correction. Lot 6, PR 7b : le temps corrigé est celui de la saison archivée elle-même (posé par pointage : sa
+     * création y est refusée). Témoin : la même création depuis la saison en cours passe.
      */
     public function testATravelTimeIsNeverWrittenFromAnArchivedSeason(): void
     {
         [$club, $user, $current] = $this->createClubUser('a');
         $past = $this->addSeason($club, -1);
-        [$placeA, $placeB] = [$this->place($club), $this->place($club)];
-        $a = $this->venueOn($placeA, $club, $current, $this->uuid(), 'Coubertin');
-        $b = $this->venueOn($placeB, $club, $current, $this->uuid(), 'Debarros');
-        $pastA = $this->venueOn($placeA, $club, $past, $this->uuid(), 'Coubertin');
-        $pastB = $this->venueOn($placeB, $club, $past, $this->uuid(), 'Debarros');
+        $a = $this->createVenue($club, $current, 'Coubertin');
+        $b = $this->createVenue($club, $current, 'Debarros');
+        $pastA = $this->createVenue($club, $past, 'Coubertin');
+        $pastB = $this->createVenue($club, $past, 'Debarros');
         $json = ['CONTENT_TYPE' => 'application/json'];
 
         $this->client->request('POST', '/api/venue_travel_times', [], [], $this->authHeaders($user) + $json + ['HTTP_X-Season-Id' => $past->getId()], json_encode(['venueAId' => $pastA->getId(), 'venueBId' => $pastB->getId(), 'drivingMinutes' => 10], \JSON_THROW_ON_ERROR));
@@ -196,15 +180,29 @@ final class VenueTravelTimeApiTest extends WebTestCase
 
         $this->client->request('POST', '/api/venue_travel_times', [], [], $this->authHeaders($user) + $json + ['HTTP_X-Season-Id' => $current->getId()], json_encode(['venueAId' => $a->getId(), 'venueBId' => $b->getId(), 'drivingMinutes' => 12], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201, 'témoin : la même création depuis la saison en cours passe');
-        $id = $this->responseData()['id'] ?? null;
-        self::assertIsString($id);
 
-        $this->client->request('PUT', '/api/venue_travel_times/' . $id, [], [], $this->authHeaders($user) + $json + ['HTTP_X-Season-Id' => $past->getId()], json_encode(['venueAId' => $pastA->getId(), 'venueBId' => $pastB->getId(), 'drivingMinutes' => 40], \JSON_THROW_ON_ERROR));
+        $this->scopeGucToClub($club->getId());
+        $pastId = $this->uuid();
+        [$lo, $hi] = strcmp($pastA->getId(), $pastB->getId()) > 0 ? [$pastB->getId(), $pastA->getId()] : [$pastA->getId(), $pastB->getId()];
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, ?, 12, \'MANUAL\')',
+            [$pastId, $club->getId(), $past->getId(), $lo, $hi],
+        );
+        $this->client->request('PUT', '/api/venue_travel_times/' . $pastId, [], [], $this->authHeaders($user) + $json + ['HTTP_X-Season-Id' => $past->getId()], json_encode(['venueAId' => $lo, 'venueBId' => $hi, 'drivingMinutes' => 40], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(409, 'corriger un temps de trajet depuis une saison archivée est refusé');
 
-        $this->client->request('GET', '/api/venue_travel_times/' . $id, [], [], $this->authHeaders($user) + ['HTTP_X-Season-Id' => $current->getId()]);
+        $this->client->request('GET', '/api/venue_travel_times/' . $pastId, [], [], $this->authHeaders($user) + ['HTTP_X-Season-Id' => $past->getId()]);
         self::assertResponseIsSuccessful();
         self::assertSame(12, $this->responseData()['drivingMinutes'] ?? null, 'la valeur n\'a pas bougé');
+    }
+
+    private function uuid(): string
+    {
+        $bytes = random_bytes(16);
+        $bytes[6] = \chr((\ord($bytes[6]) & 0x0F) | 0x40);
+        $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
+
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 
     protected function setUp(): void
@@ -231,47 +229,19 @@ final class VenueTravelTimeApiTest extends WebTestCase
         return $season;
     }
 
-    /** Un lieu du club, à l'identifiant choisi quand le rangement du couple en base doit être fixé. */
-    private function place(Club $club, ?string $id = null): Place
+    /**
+     * Les temps de trajet que la fenêtre des trajets lit dans une saison (`X-Season-Id`).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function servedIn(User $user, Season $season): array
     {
-        $this->scopeGucToClub($club->getId());
-        $place = (new Place)->setClubId($club->getId());
-        if (null !== $id) {
-            new ReflectionProperty(Place::class, 'id')->setValue($place, $id);
-        }
-        $this->em->persist($place);
-        $this->em->flush();
+        $this->client->request('GET', '/api/venue_travel_times', [], [], $this->authHeaders($user) + ['HTTP_X-Season-Id' => $season->getId()]);
+        self::assertResponseIsSuccessful();
+        $rows = $this->responseData()['member'] ?? [];
+        self::assertIsArray($rows);
 
-        return $place;
-    }
-
-    /** Le gymnase d'une saison sur un lieu donné, à l'identifiant choisi (pour fixer le rangement du couple). */
-    private function venueOn(Place $place, Club $club, Season $season, string $id, string $name): Venue
-    {
-        $this->scopeGucToClub($club->getId());
-        $venue = new Venue($place)->setId($id)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
-        $this->em->persist($venue);
-        $this->em->flush();
-
-        return $venue;
-    }
-
-    /** @return array{0: string, 1: string} deux identifiants neufs, le plus petit d'abord */
-    private function orderedIds(): array
-    {
-        $ids = [$this->uuid(), $this->uuid()];
-        sort($ids, \SORT_STRING);
-
-        return [$ids[0], $ids[1]];
-    }
-
-    private function uuid(): string
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = \chr((\ord($bytes[6]) & 0x0F) | 0x40);
-        $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
-
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+        return array_values(array_filter($rows, 'is_array'));
     }
 
     private function createVenue(Club $club, Season $season, string $name): Venue
