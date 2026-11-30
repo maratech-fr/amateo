@@ -284,6 +284,35 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         self::assertSame('', $this->tracesSeenByClub($this->decor['club'], [$fullName, $lastName]), 'aucune colonne du club, json comprise, ne garde le nom accentué');
     }
 
+    /**
+     * Lot 6, PR 7a (RGPD) : ses deux lignes portent deux graphies de son nom (le prénom corrigé dans une seule saison,
+     * « Camile » puis « Camille »). Désignées toutes deux, aucune graphie ne survit dans un texte libre du club : le nom
+     * de chaque ligne désignée est remplacé, pas seulement celui de la première.
+     */
+    public function testEveryNameSpellingOfTheDesignatedLinesLeavesNoTrace(): void
+    {
+        $this->seedErasureDecor();
+        $this->scopeGucToClub($this->decor['club']);
+        $pastSpelling = 'Camile ' . $this->decor['lastName'];
+        $past = $this->em->find(Coach::class, $this->decor['coachPast']);
+        self::assertInstanceOf(Coach::class, $past);
+        $past->setFirstName('Camile');
+        $diagnostic = $this->em->find(ScheduleDiagnostic::class, $this->decor['citedDiagnostic']);
+        self::assertInstanceOf(ScheduleDiagnostic::class, $diagnostic);
+        $diagnostic->setMessage('SM1 : créneau partagé avec ' . $pastSpelling . ' puis avec ' . $this->decor['fullName']);
+        $this->em->flush();
+        $this->em->clear();
+        $before = explode(', ', $this->tracesSeenByClub($this->decor['club'], [$pastSpelling, $this->decor['fullName']]));
+        self::assertContains('schedule_diagnostic.message', $before, 'témoin : le balayage trouve les deux graphies avant l\'effacement');
+
+        $this->scopeGucToClub($this->decor['club']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
+        $this->em->clear();
+
+        self::assertSame('', $this->tracesSeenByClub($this->decor['club'], [$pastSpelling]), 'la graphie de sa ligne de la saison passée ne survit nulle part');
+        self::assertSame('', $this->tracesSeenByClub($this->decor['club'], [$this->decor['fullName']]), 'celle de sa ligne de la saison en cours non plus');
+    }
+
     protected function setUp(): void
     {
         self::bootKernel();
