@@ -98,7 +98,10 @@ describe("StructurePage — la saison quittée se dit vidée une fois l'effaceme
     expect(screen.getByText("ÉDITEUR PERSONNES")).toBeInTheDocument();
   });
 
-  it("saison en cours → aucun bandeau", () => {
+  // Le drapeau seul ne suffit pas : une démonstration à une date simulée ANTÉRIEURE à la vraie peut lire comme
+  // « en cours » une saison que la tâche de nuit (à la vraie date) a déjà vidée ; le bandeau ne parle que d'une saison quittée.
+  it("saison en cours, même portant le drapeau → aucun bandeau", () => {
+    workingSeason = { ...CURRENT, contactsCleared: true };
     renderAt("personnes");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
