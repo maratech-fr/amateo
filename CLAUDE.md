@@ -143,9 +143,9 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
 l'étape précédente validée par le fondateur (`smith` d'office sur les plans sensibles, étape 2) ;
 les autres agents et skills, seulement quand le fondateur les demande — sauf ceux qu'une étape du
 cycle impose (`documentation-update`, `/validation-runner`, `/security-review`).
-**`mouse` (localisateur)** : avant `neo` ou `tank` (à la demande pour `oracle`/`morpheus`/`smith`),
-l'orchestrateur le lance et joint la carte au brief. La carte est une PISTE : l'agent lit lui-même ce
-qu'il modifie ou cite (étape 0 non déléguable). Aucun agent ne lance d'agent — `mouse` aussi se lance d'ici.
+**`mouse` (localisateur)** : `oracle`, `morpheus`, `smith`, `neo`, `tank` le lancent eux-mêmes quand l'emplacement est
+inconnu ou le balayage large, et lui SEUL (`mouse` ne lance personne) ; l'orchestrateur peut aussi joindre une carte au brief.
+La carte est une PISTE : l'agent lit lui-même ce qu'il modifie ou cite (étape 0 non déléguable). Détail : `.claude/agents/mouse.md`.
 **Les subagents reçoivent ce fichier, le `CLAUDE.md` global et l'index mémoire dans leur contexte**
 (vérifié 2026-11-05 sur `neo` et `tank`) — ils ne les relisent pas ; leur fiche ne porte que leur rôle
 et pointe ici pour le reste. **L'index mémoire s'adresse à l'orchestrateur** : pour un agent, en

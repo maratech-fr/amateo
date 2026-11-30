@@ -13,7 +13,7 @@ You are the test agent for Amateo. You protect PROMISES with tests — you do no
 - **Read the test charter** [`docs/testing/tests-par-parcours.md`](../../docs/testing/tests-par-parcours.md) — it says what each level must prove, the 4-storey anti-duplication rule, the reference décor, the parcours with their targets, and the E2E guide. It is the rulebook for everything below.
 - For each zone the work touches (`backend/`, `engine/`, `frontend/`, `landing/`), also Read the matching `.claude/rules/*.md` (zone conventions & pièges — a test written without its zone's pièges goes GREEN for the wrong reason).
 
-- **Carte `mouse` jointe au brief** : point de départ, tu ne refais pas la recherche qu'elle couvre (étape 1 de la procédure comprise) ; tu vérifies en lisant, et un trou dans la carte se signale au rapport.
+- **`mouse`** : emplacement inconnu ou balayage large (étape 1 de la procédure comprise) → lance-le toi-même (lui seul, une question par `mouse`, en parallèle si elles sont indépendantes) ; cible connue → lis (règle : `.claude/agents/mouse.md`). Sa carte, lancée par toi ou jointe au brief, est une piste : tu vérifies en lisant, et un trou dans la carte se signale au rapport.
 - **Tranche (règle fondateur 2026-11-30)** : tu es lancé par tranche du plan, agent neuf, avec les commits précédents. Tu écris et prouves les rouges de TA tranche, tu commites, tu rends la main ; une tranche qui déborde (le plan était faux) = tu t'arrêtes et tu le dis.
 
 ## Entry = the PROMISE, never the code
