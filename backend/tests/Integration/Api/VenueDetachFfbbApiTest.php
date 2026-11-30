@@ -49,6 +49,10 @@ final class VenueDetachFfbbApiTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /**
+     * Lot 6, PR 7b (ligne 46 du plan) : dissocier vide la ligne du gymnase, sans rien créer — le club garde un seul
+     * gymnase, à son identifiant.
+     */
     public function testEmptyExternalRefLeavesOnlyTheName(): void
     {
         [$user, $club] = $this->seed();
@@ -62,6 +66,7 @@ final class VenueDetachFfbbApiTest extends WebTestCase
         self::assertNull($this->managedVenue($venue)->getAddress());
         self::assertNull($this->managedVenue($venue)->getLatitude());
         self::assertNull($this->managedVenue($venue)->getLongitude());
+        self::assertSame([$venueId], array_map(strval(...), $this->em->getConnection()->fetchFirstColumn('SELECT id FROM venue WHERE club_id = ?', [$club->getId()])), 'dissocier ne crée aucun gymnase : le club garde le sien, à son identifiant');
     }
 
     public function testValuesProvidedInTheSamePutWinOverTheClearing(): void
