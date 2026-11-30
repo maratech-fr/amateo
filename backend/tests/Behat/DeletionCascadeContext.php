@@ -21,8 +21,9 @@ use Symfony\Component\Mime\Part\Multipart\FormDataPart;
  * Promesse : supprimer une équipe (sans compétition), un gymnase ou un coach emporte ce qui ne
  * vit que par lui — séances, réservations, règles qui le VISENT (portée + cible), liens — et laisse
  * le reste du club tel quel ; la remise à zéro de la saison efface la structure et garde le club,
- * sa saison et son gestionnaire. Le temps de trajet entre deux lieux (lot 3, PR 5) n'est ni annoncé ni emporté par la
- * suppression d'un gymnase ; il part avec le lieu, à la remise à zéro. Supprimer une période emporte tout ce que
+ * sa saison et son gestionnaire. Lot 6, PR 7b : l'adresse d'un gymnase est sur sa ligne de la saison, et le temps de
+ * trajet entre deux gymnases est celui de leur saison ; supprimer un gymnase annonce ses temps de trajet et les emporte
+ * avec son adresse (pointage : le balayage de toute la base, {@see PersonTraceSweep}). Supprimer une période emporte tout ce que
  * son planning porte (lot 4, PR 2), et la grille du planning de saison reste.
  *
  * Chantier « bulle », PR 2 (ADR-0008 décisions 3 et 4) : supprimer un objet de la structure (gymnase, équipe, coach) ne
@@ -95,8 +96,8 @@ final class DeletionCascadeContext extends BaseContext
     /** @var array<string, string> type de règle → id */
     private array $ruleIds = [];
 
-    /** @var array<string, string> nom du gymnase → id de son lieu, relu juste avant sa suppression */
-    private array $placeIds = [];
+    /** @var array<string, string> nom du gymnase → son adresse, propre au scénario « trois équipes » (lot 6, PR 7b) */
+    private array $venueAddresses = [];
 
     /** @var array<string, string> titre de la période → id de son entrée de calendrier */
     private array $periodEntryIds = [];
@@ -153,7 +154,9 @@ final class DeletionCascadeContext extends BaseContext
             ], $this->smallClubToken), 'équipe ' . $name);
         }
         foreach (['Gymnase Nord', 'Gymnase Sud'] as $venue) {
-            $venueId = $this->createdId($this->apiPost('venues', ['name' => $venue, 'source' => 'manual'], $this->smallClubToken), $venue);
+            // Lot 6, PR 7b : une adresse propre au scénario, cherchée dans toute la base après la suppression du gymnase.
+            $this->venueAddresses[$venue] = \sprintf('%s rue du %s', strtolower(substr($this->smallClubAra, -6)), $venue);
+            $venueId = $this->createdId($this->apiPost('venues', ['name' => $venue, 'source' => 'manual', 'address' => $this->venueAddresses[$venue]], $this->smallClubToken), $venue);
             $this->smallClubVenueIds[$venue] = $venueId;
             foreach ([1, 2, 4] as $day) {
                 foreach (['18:00', '19:30'] as $start) {
@@ -254,22 +257,26 @@ final class DeletionCascadeContext extends BaseContext
     }
 
     /**
-     * Lot 3, PR 5 : le temps de trajet est celui des deux lieux, au club ; la fenêtre de suppression d'un gymnase
-     * n'annonce plus aucun barème. Témoin : la ligne « contrainte qui nomme ce gymnase » est servie par la même réponse.
+     * Lot 6, PR 7b (ligne 47 du plan) : le temps de trajet entre deux gymnases est celui de leur saison ; la fenêtre de
+     * suppression d'un gymnase l'annonce. Le couple se range « plus petit identifiant d'abord » : le gymnase peut tenir
+     * l'une ou l'autre colonne, d'où la somme de toutes les lignes qui parlent de « barème de trajet ».
      */
-    #[Then('/^la suppression du « (?P<venue>[^»]+) » n\'annonce aucun barème de trajet$/u')]
-    public function laSuppressionNAnnonceAucunBareme(string $venue): void
+    #[Then('/^la suppression du « (?P<venue>[^»]+) » annonce (?P<count>\d+) barèmes? de trajet$/u')]
+    public function laSuppressionAnnonceLesBaremes(string $venue, string $count): void
     {
         $impact = $this->apiGet(\sprintf('venues/%s/deletion-impact', $this->smallClubVenueIds[$venue]), $this->smallClubToken);
         $lines = \is_array($impact['json']['lines'] ?? null) ? $impact['json']['lines'] : [];
-        if (200 !== $impact['status'] || [] === $lines) {
-            throw new RuntimeException(\sprintf('l\'annonce de suppression du %s a répondu %d sans ligne (témoin : la règle qui le nomme doit y être) : %s', $venue, $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        if (200 !== $impact['status']) {
+            throw new RuntimeException(\sprintf('l\'annonce de suppression du %s a répondu %d : %s', $venue, $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
         }
+        $announced = 0;
         foreach ($lines as $line) {
-            // Tout libellé qui parle de trajet, quel que soit son mot (« barème », « temps ») : aucun ne doit être servi.
-            if (\is_array($line) && (str_contains((string) ($line['one'] ?? ''), 'trajet') || str_contains((string) ($line['many'] ?? ''), 'trajet'))) {
-                throw new RuntimeException(\sprintf('la suppression du %s annonce encore « %s %s » ; lignes servies : %s', $venue, json_encode($line['count'] ?? null), $line['many'] ?? '', json_encode($lines, \JSON_UNESCAPED_UNICODE)));
+            if (\is_array($line) && ('barème de trajet' === ($line['one'] ?? null) || 'barèmes de trajet' === ($line['many'] ?? null))) {
+                $announced += \is_int($line['count'] ?? null) ? $line['count'] : 0;
             }
+        }
+        if ((int) $count !== $announced) {
+            throw new RuntimeException(\sprintf('la suppression du %s annonce %d barème(s) de trajet (attendu %s) ; lignes servies : %s', $venue, $announced, $count, json_encode($lines, \JSON_UNESCAPED_UNICODE)));
         }
     }
 
@@ -436,7 +443,10 @@ final class DeletionCascadeContext extends BaseContext
     #[When('/^je supprime le gymnase « (?P<venue>[^»]+) »$/u')]
     public function jeSupprimeLeGymnase(string $venue): void
     {
-        $this->placeIds[$venue] = $this->dbalScalar(\sprintf('SELECT place_id AS behatval FROM venue WHERE id=\'%s\'', $this->smallClubVenueIds[$venue]), admin: true);
+        // Témoin du balayage : avant la suppression, il trouve l'adresse du gymnase.
+        if (isset($this->venueAddresses[$venue]) && '' === $this->dbalScalar(PersonTraceSweep::sql([$this->venueAddresses[$venue]]), admin: true)) {
+            throw new RuntimeException(\sprintf('témoin : avant sa suppression, le balayage ne trouve pas l\'adresse du %s', $venue));
+        }
         $this->sudSessionsBefore = $this->count('schedule_slot_template', \sprintf('schedule_id=\'%s\' AND venue_id=\'%s\' AND team_id IS NOT NULL', $this->scheduleId, $this->smallClubVenueIds['Gymnase Sud']));
         $this->assertDeleted($this->apiDeleteConfirmed('venues', $this->smallClubVenueIds[$venue], $this->smallClubToken), 'le ' . $venue);
     }
@@ -530,39 +540,37 @@ final class DeletionCascadeContext extends BaseContext
     }
 
     /**
-     * Lot 3, PR 4 : supprimer un gymnase garde son lieu, sans gymnase, jusqu'à la purge de la saison (même règle que la
-     * fiche d'un coach). PR 5 : le temps de trajet entre ce lieu et celui de l'autre gymnase reste au club, minutes
-     * comprises (pointage : aucun gymnase de la saison ne relie plus ce lieu, l'API de la saison ne le montre donc pas).
+     * Lot 6, PR 7b (ligne 47 du plan) : l'adresse du gymnase est sur sa ligne de la saison — le balayage de toute la base
+     * (connexion d'administration, {@see PersonTraceSweep}) ne la trouve plus nulle part ; aucun temps de trajet ne
+     * désigne plus le gymnase. Témoin dans {@see self::jeSupprimeLeGymnase} : avant, le balayage trouve l'adresse.
      */
-    #[Then('/^le lieu du « (?P<venue>[^»]+) » existe toujours dans le club, avec son temps de trajet jusqu\'au « (?P<other>[^»]+) »$/u')]
-    public function leLieuExisteToujours(string $venue, string $other): void
+    #[Then('/^le « (?P<venue>[^»]+) » n\'a plus ni adresse ni temps de trajet$/u')]
+    public function leGymnaseNAPlusNiAdresseNiTempsDeTrajet(string $venue): void
     {
-        $placeId = $this->placeIds[$venue] ?? '';
-        if ('' === $placeId || 1 !== $this->count('place', \sprintf('id=\'%s\' AND club_id=\'%s\'', $placeId, $this->smallClubId))) {
-            throw new RuntimeException(\sprintf('le lieu du %s a disparu avec le gymnase (lieu relu avant la suppression : « %s »)', $venue, $placeId));
+        $address = $this->dbalScalar(PersonTraceSweep::sql([$this->venueAddresses[$venue]]), admin: true);
+        if ('' !== $address) {
+            throw new RuntimeException(\sprintf('après la suppression du %s, son adresse reste dans : %s', $venue, $address));
         }
-        $otherPlace = $this->dbalScalar(\sprintf('SELECT place_id AS behatval FROM venue WHERE id=\'%s\'', $this->smallClubVenueIds[$other]), admin: true);
-        $minutes = $this->dbalScalar(\sprintf(
-            'SELECT driving_minutes AS behatval FROM place_travel_time WHERE club_id=\'%s\' AND ((place_a_id=\'%s\' AND place_b_id=\'%s\') OR (place_a_id=\'%s\' AND place_b_id=\'%s\'))',
-            $this->smallClubId,
-            $placeId,
-            $otherPlace,
-            $otherPlace,
-            $placeId,
-        ), admin: true);
-        if ('12' !== $minutes) {
-            throw new RuntimeException(\sprintf('le temps de trajet entre le lieu du %s et celui du %s vaut « %s » après la suppression du gymnase (attendu 12, saisi avant)', $venue, $other, $minutes));
-        }
+        $venueId = $this->smallClubVenueIds[$venue];
+        $this->assertNone([
+            'temps de trajet' => ['venue_travel_time', \sprintf('venue_a_id=\'%s\' OR venue_b_id=\'%s\'', $venueId, $venueId)],
+        ], 'le ' . $venue);
     }
 
-    /** La remise à zéro balaie les lieux que plus aucun gymnase ne désigne ; leurs temps de trajet partent avec eux. */
-    #[Then('le club n\'a plus aucun lieu, ni temps de trajet')]
-    public function leClubNAPlusAucunLieu(): void
+    /**
+     * Lot 6, PR 7b : la remise à zéro emporte les gymnases de la saison, adresses comprises, et leurs temps de trajet.
+     * Témoin dans {@see self::jeRemetsLaSaisonAZero} : avant, le balayage trouve l'adresse du gymnase qui reste.
+     */
+    #[Then('la saison n\'a plus ni adresse de gymnase ni temps de trajet')]
+    public function laSaisonNAPlusNiAdresseNiTempsDeTrajet(): void
     {
+        $addresses = $this->dbalScalar(PersonTraceSweep::sql(array_values($this->venueAddresses)), admin: true);
+        if ('' !== $addresses) {
+            throw new RuntimeException(\sprintf('après la remise à zéro, une adresse de gymnase de la saison reste dans : %s', $addresses));
+        }
         $this->assertNone([
-            'lieu' => ['place', \sprintf('club_id=\'%s\'', $this->smallClubId)],
-            'temps de trajet' => ['place_travel_time', \sprintf('club_id=\'%s\'', $this->smallClubId)],
-        ], 'le club remis à zéro');
+            'temps de trajet' => ['venue_travel_time', \sprintf('season_id=\'%s\'', $this->seasonId)],
+        ], 'la saison remise à zéro');
     }
 
     /**
@@ -646,6 +654,10 @@ final class DeletionCascadeContext extends BaseContext
     #[When('je remets la saison à zéro')]
     public function jeRemetsLaSaisonAZero(): void
     {
+        // Témoin du balayage (lot 6, PR 7b) : avant la remise à zéro, il trouve l'adresse du gymnase qui reste.
+        if (isset($this->venueAddresses['Gymnase Sud']) && '' === $this->dbalScalar(PersonTraceSweep::sql([$this->venueAddresses['Gymnase Sud']]), admin: true)) {
+            throw new RuntimeException('témoin : avant la remise à zéro, le balayage ne trouve pas l\'adresse du Gymnase Sud');
+        }
         $reset = $this->apiDelete('reset-season', $this->smallClubToken);
         if (200 !== $reset['status']) {
             throw new RuntimeException(\sprintf('la remise à zéro a répondu %d (200 attendu) : %s', $reset['status'], json_encode($reset['json'], \JSON_UNESCAPED_UNICODE)));

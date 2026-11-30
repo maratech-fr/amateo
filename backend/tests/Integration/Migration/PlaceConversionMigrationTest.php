@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Migration;
 
-use App\Tests\Security\PersonPlaceTenantIsolationTest;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Schema\Schema;
@@ -30,8 +29,9 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * toujours annulée (patron {@see PersonConversionMigrationTest}) : adresse et position sur `venue`, ni
  * `place` ni `venue.place_id`. Puis on joue TOUTES les requêtes de `up()` (et `postUp()`).
  *
- * Jumeau vivant : {@see PersonPlaceTenantIsolationTest} — la clé composée et l'isolation du lieu sur
- * le schéma réel. Ce test ne garde que le run qui convertit les données.
+ * Lot 6, PR 7b : la migration `Version20261216120000` ramène l'adresse et la position sur le gymnase ; ce retour est
+ * gardé par {@see Lot4MigrationChainTest::testTheVenuePlaceConversionGoesDownAndUpAgain}. Ce test ne garde que le run
+ * du lot 3 qui convertit les données, qui part en production avant elle.
  */
 #[Group('integration')]
 final class PlaceConversionMigrationTest extends KernelTestCase

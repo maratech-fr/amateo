@@ -7,7 +7,6 @@ namespace App\Tests\MessageHandler;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Constraint;
-use App\Entity\Place;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\SchedulePlan;
@@ -80,9 +79,7 @@ final class OverlayGenerationTest extends KernelTestCase
 
         // P2-5 5b : le gym fermé (toute la fenêtre — config sans dates) perd ses
         // créneaux du snapshot gelé. Un venue + créneau saisonnier pour le vérifier.
-        $place = (new Place)->setClubId($club->getId());
-        $em->persist($place);
-        $venue = new Venue($place);
+        $venue = new Venue;
         $venue->setId(self::VENUE_CLOSED);
         $venue->setClubId($club->getId());
         $venue->setSeasonId($season->getId());
@@ -164,9 +161,7 @@ final class OverlayGenerationTest extends KernelTestCase
 
         // Un gymnase ACTIF (dans le roster de la période) pour porter le placement copié.
         $activeVenueId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-        $place = (new Place)->setClubId($club->getId());
-        $em->persist($place);
-        $venue = new Venue($place);
+        $venue = new Venue;
         $venue->setId($activeVenueId);
         $venue->setClubId($club->getId());
         $venue->setSeasonId($season->getId());
@@ -298,9 +293,7 @@ final class OverlayGenerationTest extends KernelTestCase
         [$em, $club, $season, $entry] = $this->seedClosureOverlay('ov-graft');
 
         $activeVenueId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-        $place = (new Place)->setClubId($club->getId());
-        $em->persist($place);
-        $venue = new Venue($place);
+        $venue = new Venue;
         $venue->setId($activeVenueId);
         $venue->setClubId($club->getId());
         $venue->setSeasonId($season->getId());

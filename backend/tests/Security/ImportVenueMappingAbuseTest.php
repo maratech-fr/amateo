@@ -7,7 +7,6 @@ namespace App\Tests\Security;
 use App\Controller\VenueExternalLabelController;
 use App\Entity\Club;
 use App\Entity\Fixture;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
@@ -477,9 +476,7 @@ final class ImportVenueMappingAbuseTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $season = $this->em->getRepository(Season::class)->findOneBy(['clubId' => $clubId]);
         self::assertInstanceOf(Season::class, $season);
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($season->getId())->setName($name)->setSource('manual');
         if ([] !== $aliases) {
             $venue->setExternalLabels($aliases);
         }
@@ -506,9 +503,7 @@ final class ImportVenueMappingAbuseTest extends WebTestCase
         $past->setTransitionData([]);
         $this->em->persist($past);
 
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($past->getId())->setName($name)->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($past->getId())->setName($name)->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
 

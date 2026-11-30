@@ -232,19 +232,19 @@ final class PeriodOverlayContext extends BaseContext
     {
         $this->travelRuleBefore = $this->travelRuleOf(null);
 
-        if ('0' !== $this->dbalScalar(\sprintf('SELECT count(*) AS behatval FROM place_travel_time WHERE club_id=\'%s\'', $this->clubId), admin: true)) {
-            return; // le club a déjà un temps de trajet saisi
+        $season = \sprintf('(SELECT season_id FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' LIMIT 1)', $this->clubId);
+        if ('0' !== $this->dbalScalar(\sprintf('SELECT count(*) AS behatval FROM venue_travel_time WHERE club_id=\'%s\' AND season_id = %s', $this->clubId, $season), admin: true)) {
+            return; // la saison a déjà un temps de trajet saisi
         }
         $venues = explode(',', $this->dbalScalar(
             \sprintf(
-                'SELECT string_agg(id::text, \',\' ORDER BY id) AS behatval FROM (SELECT DISTINCT ON (place_id) id FROM venue'
-                . ' WHERE season_id = (SELECT season_id FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' LIMIT 1) AND parent_venue_id IS NULL ORDER BY place_id, id) v',
-                $this->clubId,
+                'SELECT string_agg(id::text, \',\' ORDER BY id) AS behatval FROM venue WHERE season_id = %s AND parent_venue_id IS NULL',
+                $season,
             ),
             admin: true,
         ));
         if (\count($venues) < 2) {
-            throw new RuntimeException('le club de démonstration n\'a pas deux gymnases sur deux lieux — la base est-elle seedée ?');
+            throw new RuntimeException('le club de démonstration n\'a pas deux gymnases — la base est-elle seedée ?');
         }
         $created = $this->apiPost('venue_travel_times', ['venueAId' => $venues[0], 'venueBId' => $venues[1], 'drivingMinutes' => 12], $this->token);
         $this->travelTimeId = $this->idOf($created, 'temps de trajet');
@@ -899,7 +899,7 @@ final class PeriodOverlayContext extends BaseContext
             return;
         }
         if ('' !== $this->travelTimeId) {
-            $this->dbalExec(\sprintf('DELETE FROM place_travel_time WHERE id=\'%s\'', $this->travelTimeId), admin: true);
+            $this->dbalExec(\sprintf('DELETE FROM venue_travel_time WHERE id=\'%s\'', $this->travelTimeId), admin: true);
         }
         if (true === ($this->travelRuleBefore['isDefault'] ?? null)) {
             $this->dbalExec(

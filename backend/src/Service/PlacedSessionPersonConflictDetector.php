@@ -9,13 +9,13 @@ use App\Entity\CalendarEntry;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForce;
 use Doctrine\ORM\EntityManagerInterface;
@@ -395,7 +395,7 @@ final class PlacedSessionPersonConflictDetector
      */
     private function travelMatrix(array $scope): array
     {
-        $repository = $this->entityManager->getRepository(PlaceTravelTime::class);
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
         $matrix = [];
         foreach ($repository->forSeason($scope['clubId'], $scope['seasonId']) as $served) {
             $matrix[$served['venueAId'] . '|' . $served['venueBId']] = ['driving' => $served['row']->getDrivingMinutes(), 'walking' => $served['row']->getWalkingMinutes()];

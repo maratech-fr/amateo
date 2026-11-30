@@ -9,7 +9,6 @@ use App\Entity\Club;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
-use App\Entity\PlaceTravelTime;
 use App\Entity\PriorityTier;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -21,6 +20,7 @@ use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
@@ -961,7 +961,7 @@ final class PlacedSessionPersonConflictDetectorTest extends KernelTestCase
         $venueB = $this->em->find(Venue::class, $venueIdB);
         self::assertInstanceOf(Venue::class, $venueA);
         self::assertInstanceOf(Venue::class, $venueB);
-        $row = PlaceTravelTime::between($ctx['clubId'], $venueA->getPlaceId(), $venueB->getPlaceId())->setWalkingMinutes($walkingMinutes);
+        $row = VenueTravelTime::between($ctx['clubId'], $venueA->getSeasonId(), $venueA->getId(), $venueB->getId())->setWalkingMinutes($walkingMinutes);
         $this->em->persist($row);
         $this->em->flush();
     }

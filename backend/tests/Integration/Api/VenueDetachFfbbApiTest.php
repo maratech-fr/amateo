@@ -6,14 +6,13 @@ namespace App\Tests\Integration\Api;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Place;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\SeasonStatus;
 use App\Enum\VenueTravelTimeSource;
-use App\Repository\PlaceTravelTimeRepository;
+use App\Repository\VenueTravelTimeRepository;
 use App\Service\SeasonResolver;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
@@ -50,6 +49,10 @@ final class VenueDetachFfbbApiTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /**
+     * Lot 6, PR 7b (ligne 46 du plan) : dissocier vide la ligne du gymnase, sans rien créer — le club garde un seul
+     * gymnase, à son identifiant.
+     */
     public function testEmptyExternalRefLeavesOnlyTheName(): void
     {
         [$user, $club] = $this->seed();
@@ -60,9 +63,10 @@ final class VenueDetachFfbbApiTest extends WebTestCase
         $venue = $this->reload($club, $venueId);
         self::assertSame('Gymnase G', $venue->getName());
         self::assertNull($venue->getExternalRef());
-        self::assertNull($this->placeOf($venue)->getAddress());
-        self::assertNull($this->placeOf($venue)->getLatitude());
-        self::assertNull($this->placeOf($venue)->getLongitude());
+        self::assertNull($this->managedVenue($venue)->getAddress());
+        self::assertNull($this->managedVenue($venue)->getLatitude());
+        self::assertNull($this->managedVenue($venue)->getLongitude());
+        self::assertSame([$venueId], array_map(strval(...), $this->em->getConnection()->fetchFirstColumn('SELECT id FROM venue WHERE club_id = ?', [$club->getId()])), 'dissocier ne crée aucun gymnase : le club garde le sien, à son identifiant');
     }
 
     public function testValuesProvidedInTheSamePutWinOverTheClearing(): void
@@ -74,9 +78,9 @@ final class VenueDetachFfbbApiTest extends WebTestCase
 
         $venue = $this->reload($club, $venueId);
         self::assertNull($venue->getExternalRef());
-        self::assertSame('2 rue Basse', $this->placeOf($venue)->getAddress());
-        self::assertSame('45.1000000', $this->placeOf($venue)->getLatitude());
-        self::assertSame('4.1000000', $this->placeOf($venue)->getLongitude());
+        self::assertSame('2 rue Basse', $this->managedVenue($venue)->getAddress());
+        self::assertSame('45.1000000', $this->managedVenue($venue)->getLatitude());
+        self::assertSame('4.1000000', $this->managedVenue($venue)->getLongitude());
     }
 
     public function testUndoRestoresTheAnchorAfterADetach(): void
@@ -89,9 +93,9 @@ final class VenueDetachFfbbApiTest extends WebTestCase
 
         $venue = $this->reload($club, $venueId);
         self::assertSame(self::ANCHOR['externalRef'], $venue->getExternalRef());
-        self::assertSame(self::ANCHOR['address'], $this->placeOf($venue)->getAddress());
-        self::assertSame(self::ANCHOR['latitude'], $this->placeOf($venue)->getLatitude());
-        self::assertSame(self::ANCHOR['longitude'], $this->placeOf($venue)->getLongitude());
+        self::assertSame(self::ANCHOR['address'], $this->managedVenue($venue)->getAddress());
+        self::assertSame(self::ANCHOR['latitude'], $this->managedVenue($venue)->getLatitude());
+        self::assertSame(self::ANCHOR['longitude'], $this->managedVenue($venue)->getLongitude());
     }
 
     public function testPutWithoutExternalRefKeepsTheAnchor(): void
@@ -104,9 +108,9 @@ final class VenueDetachFfbbApiTest extends WebTestCase
         $venue = $this->reload($club, $venueId);
         self::assertSame('Gymnase renommé', $venue->getName());
         self::assertSame(self::ANCHOR['externalRef'], $venue->getExternalRef());
-        self::assertSame(self::ANCHOR['address'], $this->placeOf($venue)->getAddress());
-        self::assertSame(self::ANCHOR['latitude'], $this->placeOf($venue)->getLatitude());
-        self::assertSame(self::ANCHOR['longitude'], $this->placeOf($venue)->getLongitude());
+        self::assertSame(self::ANCHOR['address'], $this->managedVenue($venue)->getAddress());
+        self::assertSame(self::ANCHOR['latitude'], $this->managedVenue($venue)->getLatitude());
+        self::assertSame(self::ANCHOR['longitude'], $this->managedVenue($venue)->getLongitude());
     }
 
     public function testDetachErasesOnlyTheTravelTimesOfThatVenueWithoutRecomputing(): void
@@ -130,9 +134,8 @@ final class VenueDetachFfbbApiTest extends WebTestCase
     }
 
     /**
-     * Lot 3, PR 5 : dissocier en fournissant une position dans le même PUT (le toast « Annuler » d'une association)
-     * passe le gymnase sur un lieu neuf ; ses temps de trajet de la saison l'y suivent, minutes et origine comprises,
-     * saisie à la main comprise. Jumeau : {@see testDetachErasesOnlyTheTravelTimesOfThatVenueWithoutRecomputing}
+     * Dissocier en fournissant une position dans le même PUT (le toast « Annuler » d'une association) garde les temps
+     * de trajet du gymnase dans sa saison, minutes et origine comprises, saisie à la main comprise. Jumeau : {@see testDetachErasesOnlyTheTravelTimesOfThatVenueWithoutRecomputing}
      * (sans position, les temps ne suivent pas).
      */
     public function testDetachWithAPositionInTheSamePutKeepsTheTravelTimesOfThatVenue(): void
@@ -147,7 +150,7 @@ final class VenueDetachFfbbApiTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         $this->em->clear();
         $times = $this->timesOf($venueId);
-        self::assertCount(1, $times, 'le temps du gymnase le suit sur son lieu neuf');
+        self::assertCount(1, $times, 'le temps du gymnase reste');
         self::assertSame(
             [12, VenueTravelTimeSource::MANUAL, 40, VenueTravelTimeSource::MANUAL],
             [$times[0]->getDrivingMinutes(), $times[0]->getDrivingSource(), $times[0]->getWalkingMinutes(), $times[0]->getWalkingSource()],
@@ -244,39 +247,37 @@ final class VenueDetachFfbbApiTest extends WebTestCase
     private function matrixRow(Club $club, Season $season, string $venueA, string $venueB, VenueTravelTimeSource $source): void
     {
         $this->scopeGucToClub($club->getId());
-        $row = PlaceTravelTime::between($club->getId(), $this->placeIdOf($club, $season, $venueA), $this->placeIdOf($club, $season, $venueB));
+        $row = VenueTravelTime::between($club->getId(), $season->getId(), $this->venueIdOf($club, $season, $venueA), $this->venueIdOf($club, $season, $venueB));
         $row->setDrivingMinutes(12)->setDrivingSource($source)->setWalkingMinutes(40)->setWalkingSource($source);
         $this->em->persist($row);
         $this->em->flush();
     }
 
-    /** Le lieu du gymnase de la saison à cet identifiant, créé sur un lieu neuf s'il n'existe pas encore. */
-    private function placeIdOf(Club $club, Season $season, string $venueId): string
+    /** Le gymnase de la saison à cet identifiant, créé s'il n'existe pas encore. */
+    private function venueIdOf(Club $club, Season $season, string $venueId): string
     {
         $venue = $this->em->find(Venue::class, $venueId);
         if (!$venue instanceof Venue) {
-            $place = (new Place)->setClubId($club->getId());
-            $this->em->persist($place);
-            $venue = new Venue($place)->setId($venueId)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase ' . substr($venueId, 0, 8))->setSource('manual');
+            $venue = new Venue()->setId($venueId)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase ' . substr($venueId, 0, 8))->setSource('manual');
             $this->em->persist($venue);
             $this->em->flush();
         }
 
-        return $venue->getPlaceId();
+        return $venue->getId();
     }
 
     /**
      * Les temps que la saison du gymnase lui sert et qui portent encore un temps : effacer peut supprimer
      * la ligne ou la vider, seul compte qu'aucun temps ni aucune origine ne survive.
      *
-     * @return list<PlaceTravelTime>
+     * @return list<VenueTravelTime>
      */
     private function timesOf(string $venueId): array
     {
         $venue = $this->em->find(Venue::class, $venueId);
         self::assertInstanceOf(Venue::class, $venue);
-        $repository = $this->em->getRepository(PlaceTravelTime::class);
-        self::assertInstanceOf(PlaceTravelTimeRepository::class, $repository);
+        $repository = $this->em->getRepository(VenueTravelTime::class);
+        self::assertInstanceOf(VenueTravelTimeRepository::class, $repository);
         $rows = [];
         foreach ($repository->forSeason($venue->getClubId(), $venue->getSeasonId()) as $served) {
             if (\in_array($venueId, [$served['venueAId'], $served['venueBId']], true)) {
@@ -286,7 +287,7 @@ final class VenueDetachFfbbApiTest extends WebTestCase
 
         return array_values(array_filter(
             $rows,
-            static fn (PlaceTravelTime $row): bool => null !== $row->getDrivingMinutes() || null !== $row->getWalkingMinutes() || $row->getDrivingSource() instanceof VenueTravelTimeSource || $row->getWalkingSource() instanceof VenueTravelTimeSource,
+            static fn (VenueTravelTime $row): bool => null !== $row->getDrivingMinutes() || null !== $row->getWalkingMinutes() || $row->getDrivingSource() instanceof VenueTravelTimeSource || $row->getWalkingSource() instanceof VenueTravelTimeSource,
         ));
     }
 

@@ -8,7 +8,6 @@ use App\Clock\DevClockStore;
 use App\Entity\Competition;
 use App\Entity\FbiIngestion;
 use App\Entity\Fixture;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
@@ -332,9 +331,7 @@ final class ImportFixturesApiTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $season = $this->em->getRepository(Season::class)->findOneBy(['clubId' => $clubId]);
         self::assertNotNull($season);
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($season->getId())->setName('Gymnase Matéo')->setSource('manual')->setExternalLabels(['gymnase mateo']);
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($season->getId())->setName('Gymnase Matéo')->setSource('manual')->setExternalLabels(['gymnase mateo']);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -573,9 +570,7 @@ final class ImportFixturesApiTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $season = $this->em->getRepository(Season::class)->findOneBy(['clubId' => $clubId]);
         self::assertNotNull($season);
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($season->getId())->setName($name)->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -619,9 +614,7 @@ final class ImportFixturesApiTest extends WebTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
         self::assertNotNull($fixture, 'imported fixture must exist');
         $this->scopeGucToClub($fixture->getClubId());
-        $place = (new Place)->setClubId($fixture->getClubId());
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($fixture->getClubId())->setSeasonId($fixture->getSeasonId())->setName($venueName)->setSource('manual');
+        $venue = new Venue()->setClubId($fixture->getClubId())->setSeasonId($fixture->getSeasonId())->setName($venueName)->setSource('manual');
         $this->em->persist($venue);
         $fixture->setVenueId($venue->getId());
         $this->em->flush();

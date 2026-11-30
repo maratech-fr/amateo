@@ -693,13 +693,17 @@ jobs:
           FILES="$FILES tests/CrossStack/PayloadVersionMatchesContractVersionTest.php"
           FILES="$FILES tests/CrossStack/ValidateAssignmentsContractSchemaTest.php"
           FILES="$FILES tests/Security/RlsIsolationTest.php"
-          # NR d'axe TENANT ISOLATION (lot conception 3, PR 2b pour la personne, PR 4 pour le lieu) — la
-          # fiche d'une personne et le lieu d'un gymnase appartiennent à leur club : un autre club ne les
-          # lit, ne les modifie ni ne les efface, un coach ne pointe que la fiche d'une personne de son
-          # club et un gymnase que le lieu de son club (clés étrangères COMPOSÉES avec le club). Sans ce
-          # gate, une clé simple person_id → person(id) ou place_id → place(id) laisserait le club A
-          # désigner la ligne du club B : une vérification de clé étrangère ignore la RLS.
-          FILES="$FILES tests/Security/PersonPlaceTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION (lot conception 6, PR 7a) — le nom, l'e-mail et le téléphone d'un
+          # coach vivent sur sa ligne de saison : un autre club ne les lit, ne les modifie ni ne les
+          # efface, et la porte des adresses des coachs ne rend aucune adresse d'un autre club. Sans ce
+          # gate, une lecture hors RLS livrerait les contacts d'un club à un autre.
+          FILES="$FILES tests/Security/CoachIdentityTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION, test d'abus (lot conception 6, PR 7b) — le temps de trajet d'une
+          # saison relie deux gymnases du MÊME club (deux clés étrangères COMPOSÉES avec le club) ; un
+          # autre club ne le lit, ne le modifie ni ne l'efface. Sans ce gate, une clé simple
+          # venue_a_id → venue(id) laisserait le club A relier un gymnase du club B : une vérification de
+          # clé étrangère ignore la RLS.
+          FILES="$FILES tests/Security/VenueTravelTimeTenantIsolationTest.php"
           # Test d'abus RGPD (lot conception 3, PR 3) — après l'effacement d'une personne (art. 17),
           # aucune colonne vue par son club ne garde son nom, son mail, son téléphone ni son commentaire
           # (demande figée, photo, diagnostics, signalements dont celui d'un échec de génération, boîte

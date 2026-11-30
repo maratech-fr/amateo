@@ -108,8 +108,8 @@ final class ErasedClubPurger
 
         // Les lignes de saison dont la saison n'existe plus : `season_id` n'a aucune clé
         // étrangère, aucune purge de saison ne les voit. Effacées par clubId, enfant avant
-        // parent, AVANT les familles de club (un gymnase orphelin retiendrait son lieu,
-        // clé RESTRICT ; un coach orphelin garderait son nom et ses contacts).
+        // parent, AVANT les familles de club (un gymnase orphelin garderait son adresse,
+        // un coach orphelin son nom et ses contacts).
         $deleted += $this->deleteSeasonRowsWithoutSeason($clubId);
 
         foreach ($this->familyCatalog->purgedWithClub() as $entityClass) {

@@ -15,7 +15,7 @@ use App\Access\Audience;
 use App\Access\ClubResource;
 use App\Access\Module;
 use App\Dto\VenueTravelTimeInput;
-use App\Entity\PlaceTravelTime;
+use App\Entity\VenueTravelTime;
 use App\State\Processor\VenueTravelTimeStateProcessor;
 use App\State\Provider\VenueTravelTimeStateProvider;
 use DateTimeImmutable;
@@ -66,10 +66,9 @@ class VenueTravelTimeResource
     public ?string $walkingSource = null;
 
     /**
-     * Le temps au club entre deux lieux, nommé par les gymnases de la saison servie (rangés par
-     * l'appelant, plus petit identifiant d'abord).
+     * Le temps de la saison entre deux gymnases, nommés par l'appelant (rangés plus petit identifiant d'abord).
      */
-    public static function fromEntity(PlaceTravelTime $entity, string $venueAId, string $venueBId): self
+    public static function fromEntity(VenueTravelTime $entity, string $venueAId, string $venueBId): self
     {
         $dto = new self;
         $dto->id = $entity->getId();

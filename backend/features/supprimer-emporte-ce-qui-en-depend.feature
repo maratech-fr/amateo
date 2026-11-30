@@ -3,8 +3,8 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
   Quand le gestionnaire supprime une équipe, un gymnase ou un coach, tout ce qui ne vit que par
   lui part avec lui : ses séances, ses réservations, les règles qui le visent ou le nomment, ses
   liens ; la fenêtre de suppression l'annonce avant qu'il confirme. Le reste
-  du club demeure tel quel ; le temps de trajet entre deux lieux du club ne dépend pas du gymnase
-  d'une saison. Et la remise à zéro de la saison efface toute la structure, mais garde
+  du club demeure tel quel ; l'adresse d'un gymnase et ses temps de trajet de la saison partent avec
+  lui. Et la remise à zéro de la saison efface toute la structure, mais garde
   le club, son gestionnaire et la saison elle-même. Supprimer ne supprime aucun planning : avant,
   la fenêtre liste chaque planning touché, terminés compris ; après, le planning de saison et les
   plannings en cours ou à venir disent « La structure du club a changé : ce planning est à revoir. »,
@@ -91,14 +91,14 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     # Les versions déjà générées gardent son nom dans leur demande figée ; seul l'effacement le retire.
     Et plus aucune ligne de la saison ne porte le nom, l'e-mail ni le téléphone de « Camille »
     Et la suppression du « Gymnase Nord » annonce 1 contrainte qui nomme ce gymnase
-    # Le temps de trajet est celui des lieux, au club : supprimer le gymnase d'une saison ne l'annonce pas et ne l'emporte pas.
-    Et la suppression du « Gymnase Nord » n'annonce aucun barème de trajet
+    # Le temps de trajet entre deux gymnases est celui de leur saison : supprimer l'un l'annonce et l'emporte.
+    Et la suppression du « Gymnase Nord » annonce 1 barème de trajet
     Quand je supprime le gymnase « Gymnase Nord »
     Alors le « Gymnase Nord » n'a plus ni créneau, ni séance, ni règle
     Et plus aucune règle ne nomme le « Gymnase Nord »
     Et le « Gymnase Sud » garde ses créneaux et ses séances
-    # Le lieu du gymnase reste au club jusqu'à la purge de la saison : « Charger » une version d'avant le ramène avec son adresse.
-    Et le lieu du « Gymnase Nord » existe toujours dans le club, avec son temps de trajet jusqu'au « Gymnase Sud »
+    # L'adresse du gymnase est sur sa ligne de la saison : elle part avec lui, comme ses temps de trajet.
+    Et le « Gymnase Nord » n'a plus ni adresse ni temps de trajet
     # Une période emporte tout ce que son planning porte : la grille copiée à sa naissance, ses réservations,
     # ses groupes mutualisés et leurs membres, ses règles de bien-être. La grille du planning de saison reste.
     Quand j'adapte la fermeture « Travaux », avec une réservation et un groupe mutualisé à elle
@@ -109,5 +109,5 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Et le « Gymnase Sud » garde ses créneaux et ses séances
     Quand je remets la saison à zéro
     Alors la saison n'a plus ni équipe, ni coach, ni gymnase, ni créneau, ni règle, ni réservation, ni séance
-    Et le club n'a plus aucun lieu, ni temps de trajet
+    Et la saison n'a plus ni adresse de gymnase ni temps de trajet
     Et le club existe toujours, avec sa saison, et j'en suis toujours le gestionnaire

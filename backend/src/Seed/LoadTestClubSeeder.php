@@ -12,7 +12,6 @@ use App\Entity\Competition;
 use App\Entity\Engagement;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
-use App\Entity\Place;
 use App\Entity\PriorityTier;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -361,9 +360,7 @@ final class LoadTestClubSeeder
             $name = \sprintf('Gymnase Charge %d-%d', $index, $k + 1);
             $venue = $manager->getRepository(Venue::class)->findOneBy(['clubId' => $clubId, 'name' => $name]);
             if (!$venue instanceof Venue) {
-                $place = (new Place)->setClubId($clubId);
-                $manager->persist($place);
-                $venue = new Venue($place);
+                $venue = new Venue;
                 $venue->setClubId($clubId);
                 $venue->setSeasonId($seasonId);
                 $venue->setName($name);

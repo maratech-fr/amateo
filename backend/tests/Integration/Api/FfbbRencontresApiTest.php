@@ -11,7 +11,6 @@ use App\Entity\Competition;
 use App\Entity\FbiCorrection;
 use App\Entity\FbiIngestion;
 use App\Entity\Fixture;
-use App\Entity\Place;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
@@ -1105,9 +1104,7 @@ final class FfbbRencontresApiTest extends WebTestCase
 
     private function aVenue(string $clubId, string $seasonId): string
     {
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($seasonId)->setName('GYMNASE APP')->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName('GYMNASE APP')->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -1122,9 +1119,7 @@ final class FfbbRencontresApiTest extends WebTestCase
     private function venueWithAlias(string $clubId, string $seasonId, string $name, array $aliases): string
     {
         $this->scopeGucToClub($clubId);
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual')->setExternalLabels($aliases);
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual')->setExternalLabels($aliases);
         $this->em->persist($venue);
         $this->em->flush();
 

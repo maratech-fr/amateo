@@ -271,7 +271,11 @@ trait EngineRequestSocleNetDecorTrait
                 }
                 // Lot 6, PR 4 : les lignes de gymnase du planning de saison sont numérotées en dernier, sinon tous les
                 // identifiants fixés après elles se décalent.
-                if ('plan_venue' === $table && \count($pending) > 1) {
+                if ('plan_venue' === $table && \count(array_diff_key($pending, ['venue_travel_time' => true])) > 1) {
+                    continue;
+                }
+                // Lot 6, PR 7b : les temps de trajet que la bascule recopie sont numérotés tout à la fin, pour la même raison.
+                if ('venue_travel_time' === $table && \count($pending) > 1) {
                     continue;
                 }
                 $keys = [];
@@ -336,6 +340,22 @@ trait EngineRequestSocleNetDecorTrait
             $name = $connection->quoteSingleIdentifier((string) $column['column_name']);
             if ('uuid' === $column['data_type'] && \in_array($column['table_name'], $parents, true)) {
                 continue; // déjà réinsérée sous sa forme finale
+            }
+            // Lot 6, PR 7b : le couple d'un temps de trajet est rangé en base (`venue_a_id < venue_b_id`) ; ses deux
+            // gymnases sont repointés ensemble, puis le couple est rangé de nouveau.
+            if ('venue_travel_time' === $column['table_name'] && \in_array($column['column_name'], ['venue_a_id', 'venue_b_id'], true)) {
+                if ('venue_a_id' === $column['column_name']) {
+                    $connection->executeStatement(
+                        \sprintf(
+                            'WITH m(o, n) AS (VALUES %1$s), r AS (SELECT t.id, COALESCE((SELECT m.n::uuid FROM m WHERE m.o::uuid = t.venue_a_id), t.venue_a_id) AS a, COALESCE((SELECT m.n::uuid FROM m WHERE m.o::uuid = t.venue_b_id), t.venue_b_id) AS b FROM public.venue_travel_time t)'
+                            . ' UPDATE public.venue_travel_time t SET venue_a_id = LEAST(r.a, r.b), venue_b_id = GREATEST(r.a, r.b) FROM r WHERE r.id = t.id AND (r.a <> t.venue_a_id OR r.b <> t.venue_b_id)',
+                            $values,
+                        ),
+                        $params,
+                    );
+                }
+
+                continue;
             }
             if ('uuid' === $column['data_type']) {
                 $connection->executeStatement(

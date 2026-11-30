@@ -6,8 +6,6 @@ namespace App\Tests\Integration\Api;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Place;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
@@ -15,6 +13,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\TravelComputeScope;
 use App\Message\ComputeTravelTimesMessage;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -30,10 +29,14 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
  * trajet, MAIS seulement si le club a DÉJÀ une matrice (opt-in). Coordonnées inchangées, aucun
  * champ géo touché, ou aucune matrice ⇒ rien n'est dispatché. La matrice d'un AUTRE club ne compte
  * pas. Le message est inspectable sur le transport `travel_in_memory` (config test).
+ *
+ * Lot 6, PR 7b : la position et les temps de trajet vivent dans la saison du gymnase ; le recalcul ne vise que sa
+ * saison, jamais une autre saison du club, même si elle a sa matrice et un gymnase du même nom.
  */
 #[Group('integration')]
 final class VenueGeoChangeTravelRecomputeTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -57,31 +60,30 @@ final class VenueGeoChangeTravelRecomputeTest extends WebTestCase
     }
 
     /**
-     * Lot 3, PR 4 : la position vit sur le lieu au club. Déplacer le gymnase d'une saison déplace aussi
-     * celui de chaque autre saison qui pointe le même lieu : le calcul repart pour CHAQUE saison qui a
-     * une matrice, et pour elle seule (une saison sans matrice reste sans matrice).
+     * Lot 6, PR 7b (annexe 2, C6) : la position vit sur la ligne du gymnase de la saison. Déplacer le gymnase de la
+     * saison en cours ne relance le calcul que pour elle, même quand la saison suivante a sa matrice et son « Gymnase G »,
+     * recopié à la même position ; celui-ci garde sa position.
      */
-    public function testMovingAPlaceSharedBySeasonsRecomputesEachSeasonThatHasAMatrix(): void
+    public function testMovingAVenueRecomputesOnlyItsSeason(): void
     {
         [$user, $club, $season] = $this->seed();
         $venueId = $this->createVenue($user, '45.7000000', '4.8000000');
         $this->matrixRow($club, $season, $venueId, 'bbbbbbbb-0000-4000-8000-000000000004');
-        $venue = $this->em->find(Venue::class, $venueId);
-        self::assertInstanceOf(Venue::class, $venue);
-        $place = $this->em->find(Place::class, $venue->getPlaceId());
-        self::assertInstanceOf(Place::class, $place);
-        $withMatrix = $this->otherSeason($club, $place, 'Saison suivante', '+1 year');
-        $this->matrixRow($club, $withMatrix, 'cccccccc-0000-4000-8000-000000000005', 'bbbbbbbb-0000-4000-8000-000000000005');
-        $this->otherSeason($club, $place, 'Saison passée', '-1 year');
+        $next = $this->otherSeason($club, 'Saison suivante', '+1 year');
+        $nextVenue = $this->ensureVenue($club, $next, 'cccccccc-0000-4000-8000-000000000005', 'Gymnase G');
+        $this->em->getConnection()->executeStatement('UPDATE venue SET latitude = ?, longitude = ? WHERE id = ?', ['45.7000000', '4.8000000', $nextVenue]);
+        $this->matrixRow($club, $next, $nextVenue, 'bbbbbbbb-0000-4000-8000-000000000005');
         $this->reset();
 
         $this->put($user, $venueId, '45.7654321', '4.8765432');
 
         $seasons = array_map(static fn (ComputeTravelTimesMessage $m): string => $m->getSeasonId(), $this->dispatched());
-        sort($seasons);
-        $expected = [$season->getId(), $withMatrix->getId()];
-        sort($expected);
-        self::assertSame($expected, $seasons, 'un recalcul par saison du lieu qui a une matrice, aucun pour la saison sans matrice');
+        self::assertSame([$season->getId()], $seasons, 'un seul recalcul, pour la saison du gymnase déplacé');
+        self::assertSame(
+            ['45.7000000', '4.8000000'],
+            array_values($this->em->getConnection()->fetchAssociative('SELECT latitude::text AS latitude, longitude::text AS longitude FROM venue WHERE id = ?', [$nextVenue]) ?: []),
+            'le gymnase du même nom de la saison suivante garde sa position',
+        );
     }
 
     public function testIdenticalCoordinatesDispatchNothing(): void
@@ -147,38 +149,38 @@ final class VenueGeoChangeTravelRecomputeTest extends WebTestCase
         self::assertResponseIsSuccessful();
     }
 
+    /** Un temps de trajet de la saison entre deux gymnases (créés au besoin), couple rangé plus petit identifiant d'abord (lot 6, PR 7b). */
     private function matrixRow(Club $club, Season $season, string $vA, string $vB): void
     {
         $this->scopeGucToClub($club->getId());
-        $row = PlaceTravelTime::between($club->getId(), $this->placeIdOf($club, $season, $vA), $this->placeIdOf($club, $season, $vB));
-        $this->em->persist($row);
-        $this->em->flush();
+        $this->ensureVenue($club, $season, $vA);
+        $this->ensureVenue($club, $season, $vB);
+        [$lo, $hi] = strcmp($vA, $vB) > 0 ? [$vB, $vA] : [$vA, $vB];
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, driving_source) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, ?, 12, \'AUTO\')',
+            [$club->getId(), $season->getId(), $lo, $hi],
+        );
     }
 
-    /** Le lieu du gymnase de la saison à cet identifiant, créé sur un lieu neuf s'il n'existe pas encore. */
-    private function placeIdOf(Club $club, Season $season, string $venueId): string
+    /** Le gymnase de la saison à cet identifiant, créé s'il n'existe pas encore. */
+    private function ensureVenue(Club $club, Season $season, string $venueId, ?string $name = null): string
     {
-        $venue = $this->em->find(Venue::class, $venueId);
-        if (!$venue instanceof Venue) {
-            $place = (new Place)->setClubId($club->getId());
-            $this->em->persist($place);
-            $venue = new Venue($place)->setId($venueId)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase ' . substr($venueId, 0, 8))->setSource('manual');
-            $this->em->persist($venue);
+        if (!$this->em->find(Venue::class, $venueId) instanceof Venue) {
+            $this->newVenue($club->getId(), $season->getId(), $name ?? 'Gymnase ' . substr($venueId, 0, 8), $venueId);
             $this->em->flush();
         }
 
-        return $venue->getPlaceId();
+        return $venueId;
     }
 
-    /** Une autre saison du club, décalée de `$shift`, dont un gymnase est l'usage du même lieu. */
-    private function otherSeason(Club $club, Place $place, string $name, string $shift): Season
+    /** Une autre saison du club, décalée de `$shift`. */
+    private function otherSeason(Club $club, string $name, string $shift): Season
     {
         $year = SeasonResolver::seasonYear(new DateTimeImmutable($shift));
         $season = (new Season)->setClubId($club->getId())->setName($name)
             ->setStartDate(new DateTimeImmutable($year . '-08-01'))->setEndDate(new DateTimeImmutable(($year + 1) . '-07-15'))
             ->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
-        $this->em->persist(new Venue($place)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase G')->setSource('manual'));
         $this->em->flush();
 
         return $season;

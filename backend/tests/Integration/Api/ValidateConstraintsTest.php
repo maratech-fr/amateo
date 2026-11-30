@@ -10,7 +10,6 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\Team;
@@ -18,6 +17,7 @@ use App\Entity\TeamCoach;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Entity\VenueTravelTime;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
@@ -1279,7 +1279,7 @@ final class ValidateConstraintsTest extends WebTestCase
         $venueB = $this->em->find(Venue::class, $venueIdB);
         self::assertInstanceOf(Venue::class, $venueA);
         self::assertInstanceOf(Venue::class, $venueB);
-        $row = PlaceTravelTime::between($this->club->getId(), $venueA->getPlaceId(), $venueB->getPlaceId())->setWalkingMinutes($walkingMinutes);
+        $row = VenueTravelTime::between($this->club->getId(), $venueA->getSeasonId(), $venueA->getId(), $venueB->getId())->setWalkingMinutes($walkingMinutes);
         $this->em->persist($row);
         $this->em->flush();
     }

@@ -8,10 +8,9 @@ use App\ApiResource\VenueResource;
 use App\Deletion\DeletionImpactCounter;
 use App\Deletion\StructureDeletionGate;
 use App\Dto\VenueInput;
-use App\Entity\Place;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Entity\VenueTravelTime;
 use App\Enum\TravelComputeScope;
 use App\Message\ComputeTravelTimesMessage;
 use App\Plans\PlanComposition;
@@ -19,8 +18,6 @@ use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use App\Service\TravelComputeLock;
-use App\Structure\PlaceDirectory;
-use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -36,12 +33,12 @@ class VenueStateProcessor extends AbstractStateProcessor
     private ?TravelComputeLock $travelComputeLock = null;
 
     /**
-     * Le lieu dont les matrices de trajet doivent être RE-CALCULÉES après le flush, posé par
+     * Le club+saison dont la matrice de trajet doit être RE-CALCULÉE après le flush, posé par
      * {@see updateEntityFromInput} quand la position d'un gymnase a réellement changé (lot G) : la
-     * position vit sur le lieu, elle vaut pour chaque saison où ce lieu a un gymnase. Consommé et
+     * position vit sur la ligne du gymnase de sa saison, seule cette saison est recalculée. Consommé et
      * remis à null par {@see afterPersist}. Jamais posé à la création (POST).
      *
-     * @var array{0: string, 1: string}|null [club, lieu]
+     * @var array{0: string, 1: string}|null [club, saison]
      */
     private ?array $pendingTravelRecompute = null;
 
@@ -51,7 +48,6 @@ class VenueStateProcessor extends AbstractStateProcessor
         SeasonResolver $seasonResolver,
         SeasonAccessGuard $seasonAccessGuard,
         ManagementAccessGuard $managementAccessGuard,
-        private readonly PlaceDirectory $placeDirectory,
         private readonly PlanComposition $planComposition,
         private readonly StructureDeletionGate $deletionGate,
         private readonly DeletionImpactCounter $deletionImpactCounter,
@@ -111,18 +107,8 @@ class VenueStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): Venue
     {
-        // Tout gymnase créé reçoit un lieu neuf au club de la requête (le gymnase reçoit le même club
-        // dans processPost), avec l'adresse et la position fournies ; le lieu est persisté avant le
-        // gymnase qui le pointe.
-        $place = new Place;
-        $clubId = $this->requestStack->getCurrentRequest()?->attributes->get('_club_id');
-        if (\is_string($clubId)) {
-            $place->setClubId($clubId);
-        }
-        $this->writePosition($place, $input);
-        $this->entityManager->persist($place);
-
-        $entity = new Venue($place);
+        $entity = new Venue;
+        $this->writePosition($entity, $input);
         if (null !== $input->name) {
             $entity->setName($input->name);
         }
@@ -151,21 +137,16 @@ class VenueStateProcessor extends AbstractStateProcessor
         // Lu AVANT toute mutation : c'est l'état d'origine du gymnase qui dit si on est sur une
         // transition « divisible » true→false (celle qui peut rendre des créneaux incohérents).
         $wasSplit = $entity->getCanSplit();
-        // Adresse et position vivent sur le lieu du gymnase au club : les écrire les corrige pour
-        // toutes les saisons où ce lieu a un gymnase.
-        $place = $this->placeDirectory->of($entity);
         // Lot G — la POSITION d'origine, pour détecter un vrai changement de coordonnées après coup.
-        $before = [$place->getAddress(), $place->getLatitude(), $place->getLongitude()];
+        $oldLatitude = $entity->getLatitude();
+        $oldLongitude = $entity->getLongitude();
         // Dissocier de la salle FFBB (`externalRef` vide) ramène le gymnase à l'état d'un gymnase qu'on
-        // vient de créer : seul le nom reste. Il passe sur un lieu NEUF, sans adresse : le lieu qu'il
-        // quitte, et les gymnases des autres saisons qui le pointent, ne bougent pas (décision 2 du
-        // lot 3, A). Une valeur fournie dans le même PUT l'emporte, juste après.
-        $leftPlace = null;
+        // vient de créer : seul le nom reste. Seule la ligne de sa saison est vidée : le gymnase des autres
+        // saisons garde son adresse. Une valeur fournie dans le même PUT l'emporte, juste après.
         if ('' === $input->externalRef) {
-            $leftPlace = $place;
-            $place = (new Place)->setClubId($entity->getClubId());
-            $this->entityManager->persist($place);
-            $entity->moveToPlace($place);
+            $entity->setAddress(null);
+            $entity->setLatitude(null);
+            $entity->setLongitude(null);
         }
         if (null !== $input->name) {
             $entity->setName($input->name);
@@ -173,28 +154,22 @@ class VenueStateProcessor extends AbstractStateProcessor
         if (null !== $input->color) {
             $entity->setColor($input->color);
         }
-        $this->writePosition($place, $input);
-        // La ligne du gymnase est touchée quand son lieu change, pour que sa version change avec lui
-        // (If-Match de l'écran).
-        if ($before !== [$place->getAddress(), $place->getLatitude(), $place->getLongitude()]) {
-            $entity->setUpdatedAt(new DateTimeImmutable);
-        }
+        $this->writePosition($entity, $input);
 
         // Lot G — la position a-t-elle RÉELLEMENT changé ? (Nom/couleur/autre champ seul ⇒ non.) On
-        // ne re-calcule que vers une position complète (les deux coordonnées posées). Le club et le
-        // lieu sont mémorisés ; le dispatch (sous garde matrice + verrou) part APRÈS le flush, dans
+        // ne re-calcule que vers une position complète (les deux coordonnées posées). Le club+saison
+        // est mémorisé ; le dispatch (sous garde matrice + verrou) part APRÈS le flush, dans
         // `afterPersist`.
-        $newLatitude = $place->getLatitude();
-        $newLongitude = $place->getLongitude();
-        $coordsChanged = $before[1] !== $newLatitude || $before[2] !== $newLongitude;
+        $newLatitude = $entity->getLatitude();
+        $newLongitude = $entity->getLongitude();
+        $coordsChanged = $oldLatitude !== $newLatitude || $oldLongitude !== $newLongitude;
         if ($coordsChanged && null !== $newLatitude && null !== $newLongitude) {
-            $this->pendingTravelRecompute = [$entity->getClubId(), $place->getId()];
+            $this->pendingTravelRecompute = [$entity->getClubId(), $entity->getSeasonId()];
         }
         // Une dissociation qui laisse le gymnase sans position efface ses temps de trajet dans sa saison,
-        // saisies à la main comprises ; une position fournie dans le même PUT les garde et suit le chemin
-        // ci-dessus. Le lieu quitté garde les siens, pour les autres saisons.
-        if ($leftPlace instanceof Place) {
-            $this->carryTravelTimes($entity, $leftPlace, $place, null !== $newLatitude && null !== $newLongitude);
+        // saisies à la main comprises. Une position fournie dans le même PUT suit le chemin ci-dessus.
+        if ('' === $input->externalRef && (null === $newLatitude || null === $newLongitude)) {
+            $this->blankTravelTimesOf($entity);
         }
         if (null !== $input->source) {
             $entity->setSource($input->source);
@@ -222,15 +197,14 @@ class VenueStateProcessor extends AbstractStateProcessor
      */
     protected function mapEntityToOutput(object $entity): VenueResource
     {
-        return VenueResource::fromEntity($entity, $this->placeDirectory->of($entity));
+        return VenueResource::fromEntity($entity);
     }
 
     /**
      * Lot G — après le flush d'un PUT qui a DÉPLACÉ un gymnase (coordonnées changées, posé par
-     * {@see updateEntityFromInput}), on relance le calcul ASYNCHRONE de la matrice de trajet de chaque
-     * saison où son lieu a un gymnase — mais SEULEMENT si le club a DÉJÀ au moins une ligne de matrice
-     * pour cette saison (opt-in respecté :
-     * jamais faire naître une matrice sur un simple déplacement). Les AUTO du couple impliquant ce
+     * {@see updateEntityFromInput}), on relance le calcul ASYNCHRONE de la matrice de trajet de sa
+     * saison — mais SEULEMENT si le club a DÉJÀ au moins une ligne de matrice pour cette saison (opt-in
+     * respecté : jamais faire naître une matrice sur un simple déplacement). Les AUTO du couple impliquant ce
      * gymnase sont recalculés (nouvelles coordonnées ⇒ MISS du cache — indexé par coordonnées —, donc
      * appel IGN), les MANUAL préservés (garanti par l'autofill), les autres couples retombant sur le
      * cache. Un calcul déjà en cours ⇒ pas de redispatch (le handler échouerait sur le verrou tenu,
@@ -243,71 +217,47 @@ class VenueStateProcessor extends AbstractStateProcessor
         if (null === $pending || !$this->messageBus instanceof MessageBusInterface || !$this->travelComputeLock instanceof TravelComputeLock) {
             return;
         }
-        [$clubId, $placeId] = $pending;
+        [$clubId, $seasonId] = $pending;
+        if ([] === $this->entityManager->getRepository(VenueTravelTime::class)->forSeason($clubId, $seasonId)) {
+            return; // opt-in : pas de matrice ⇒ on n'en crée pas une sur un déplacement.
+        }
         if ($this->travelComputeLock->isHeld($clubId)) {
             return;
         }
-        // SQL brut : le `season_filter` épinglerait la lecture ORM à la saison de la requête, or le lieu
-        // vaut pour toutes les saisons où il a un gymnase. Borne de club explicite sur les deux tables
-        // (et RLS). Opt-in : seule une saison qui a déjà au moins une ligne de matrice est recalculée.
-        /** @var list<string> $seasonIds */
-        $seasonIds = $this->entityManager->getConnection()->fetchFirstColumn(
-            'SELECT DISTINCT v.season_id FROM venue v'
-            . ' WHERE v.club_id = :c AND v.place_id = :p'
-            . ' AND EXISTS (SELECT 1 FROM place_travel_time t'
-            . ' JOIN venue va ON va.place_id = t.place_a_id AND va.club_id = t.club_id AND va.season_id = v.season_id'
-            . ' JOIN venue vb ON vb.place_id = t.place_b_id AND vb.club_id = t.club_id AND vb.season_id = v.season_id'
-            . ' WHERE t.club_id = :c)'
-            . ' ORDER BY v.season_id',
-            ['c' => $clubId, 'p' => $placeId],
-        );
-        foreach ($seasonIds as $seasonId) {
-            $this->messageBus->dispatch(new ComputeTravelTimesMessage($clubId, $seasonId, TravelComputeScope::VENUE_MATRIX));
-        }
+        $this->messageBus->dispatch(new ComputeTravelTimesMessage($clubId, $seasonId, TravelComputeScope::VENUE_MATRIX));
     }
 
     /**
-     * Adresse et position d'un PUT ou d'un POST, posées sur le lieu (null = inchangé). Une adresse vide
-     * efface l'adresse (saisie manuelle des coordonnées, lot E : « Position saisie à la main » sans
-     * adresse) ; sinon on pose l'adresse fournie.
+     * Adresse et position d'un PUT ou d'un POST, posées sur la ligne du gymnase (null = inchangé). Une
+     * adresse vide efface l'adresse (saisie manuelle des coordonnées, lot E : « Position saisie à la main »
+     * sans adresse) ; sinon on pose l'adresse fournie.
      */
-    private function writePosition(Place $place, VenueInput $input): void
+    private function writePosition(Venue $venue, VenueInput $input): void
     {
         if (null !== $input->latitude) {
-            $place->setLatitude($input->latitude);
+            $venue->setLatitude($input->latitude);
         }
         if (null !== $input->longitude) {
-            $place->setLongitude($input->longitude);
+            $venue->setLongitude($input->longitude);
         }
         if (null !== $input->address) {
-            $place->setAddress('' === trim($input->address) ? null : $input->address);
+            $venue->setAddress('' === trim($input->address) ? null : $input->address);
         }
     }
 
     /**
-     * Un gymnase dissocié passe sur un lieu neuf : les temps de trajet que sa saison servait depuis le
-     * lieu quitté sont reportés sur le nouveau lieu, mêmes couples, vidés quand le gymnase reste sans
-     * position. Le lieu quitté garde ses temps (les autres saisons qui le pointent les lisent). Une ligne
-     * vidée garde la matrice de la saison : {@see afterPersist} ne recalcule que si la saison sert au
-     * moins une ligne (opt-in), et « Annuler » ou une nouvelle adresse doivent recalculer même quand ce
-     * gymnase portait les seules lignes de la saison. L'autofill remplit une ligne vidée comme une
-     * colonne jamais renseignée (`VenueTravelTimeAutofillService::autofill`).
+     * Vide les temps de trajet du gymnase dans sa saison sans les supprimer : {@see afterPersist} ne
+     * recalcule que si la saison a au moins une ligne (opt-in), et « Annuler » ou une nouvelle adresse
+     * doivent recalculer même quand ce gymnase portait les seules lignes de la saison. L'autofill remplit
+     * une ligne vidée comme une colonne jamais renseignée (`VenueTravelTimeAutofillService::autofill`).
      */
-    private function carryTravelTimes(Venue $venue, Place $leftPlace, Place $newPlace, bool $keepValues): void
+    private function blankTravelTimesOf(Venue $venue): void
     {
-        $repository = $this->entityManager->getRepository(PlaceTravelTime::class);
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
         foreach ($repository->forSeason($venue->getClubId(), $venue->getSeasonId()) as $served) {
-            $row = $served['row'];
-            if ($venue->getId() !== $served['venueAId'] && $venue->getId() !== $served['venueBId']) {
-                continue;
+            if ($venue->getId() === $served['venueAId'] || $venue->getId() === $served['venueBId']) {
+                $served['row']->setDrivingMinutes(null)->setDrivingSource(null)->setWalkingMinutes(null)->setWalkingSource(null);
             }
-            $otherPlace = $row->getPlaceAId() === $leftPlace->getId() ? $row->getPlaceBId() : $row->getPlaceAId();
-            $carried = PlaceTravelTime::between($venue->getClubId(), $newPlace->getId(), $otherPlace);
-            if ($keepValues) {
-                $carried->setDrivingMinutes($row->getDrivingMinutes())->setDrivingSource($row->getDrivingSource())
-                    ->setWalkingMinutes($row->getWalkingMinutes())->setWalkingSource($row->getWalkingSource());
-            }
-            $this->entityManager->persist($carried);
         }
     }
 
