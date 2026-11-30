@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Tests\Api;
 
+use App\Entity\ScheduleSlotTemplate;
 use App\Enum\FixtureStatus;
+use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\StrongDeletionDecorTrait;
+use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -23,6 +26,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class StrongDeletionTest extends WebTestCase
 {
+    use ChoosesPlanVersionTrait;
     use StrongDeletionDecorTrait;
 
     private KernelBrowser $client;
@@ -67,6 +71,39 @@ final class StrongDeletionTest extends WebTestCase
 
         self::assertSame(204, $this->deleteObject('coaches', $coach->getId()), 'elle passe sans jeton');
         self::assertFalse($this->rowExists('coach', $coach->getId()));
+    }
+
+    /**
+     * Détail tranché 2 (orchestrateur, 2026-11-30) : la ligne de participation de l'équipe elle-même au planning de saison
+     * (`plan_team`), seule, sans séance ni autre ligne, ne rend pas la suppression forte — une équipe créée en double se
+     * supprime d'un clic. Témoin : l'équipe a bien sa ligne de participation.
+     */
+    public function testATeamWithNothingButItsOwnParticipationIsDeletedWithASimpleConfirmation(): void
+    {
+        $team = $this->deletionTeam('U13 en double');
+        self::assertSame(1, (int) $this->em()->getConnection()->fetchOne('SELECT COUNT(*) FROM plan_team WHERE team_id = ? AND participates', [$team->getId()]), 'témoin : l\'équipe a sa ligne de participation au planning de saison');
+        $impact = $this->impactOf('teams', $team->getId());
+        self::assertSame([], $impact['lines'] ?? null, 'témoin : rien n\'en dépend');
+        self::assertFalse($impact['strong'] ?? null, 'sa seule ligne de participation ne rend pas la suppression forte ; plans servis : ' . json_encode($impact['plans'] ?? null));
+
+        self::assertSame(204, $this->deleteObject('teams', $team->getId()), 'elle passe sans jeton');
+        self::assertFalse($this->rowExists('team', $team->getId()));
+    }
+
+    /** La même équipe avec une séance dans le planning de saison en vigueur : la suppression reste forte. */
+    public function testATeamWithASessionInTheSeasonPlanStaysStrong(): void
+    {
+        $team = $this->deletionTeam('U13 qui s\'entraîne');
+        $schedule = $this->settleSeasonPlan($this->season);
+        $this->scopeGucToClub($this->club->getId());
+        $this->em()->persist((new ScheduleSlotTemplate)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setScheduleId($schedule->getId())->setTeamId($team->getId())->setVenueId($this->deletionVenue('Gymnase Sud')->getId())
+            ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        $this->em()->flush();
+
+        self::assertTrue($this->impactOf('teams', $team->getId())['strong'] ?? null, 'une séance dans le planning de saison rend la suppression forte');
+        self::assertSame(409, $this->deleteObject('teams', $team->getId()), 'sans jeton, elle est refusée');
+        self::assertTrue($this->rowExists('team', $team->getId()));
     }
 
     /**

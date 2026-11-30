@@ -344,12 +344,13 @@ final class EngagedTeamGuardTest extends WebTestCase
     public function testATeamWithoutAnyFixtureIsDeletable(): void
     {
         // La garde ne bloque QUE ce qui joue : une équipe sans aucune rencontre reste
-        // une ligne de travail ordinaire (un club qui range ses équipes avant la saison).
+        // une ligne de travail ordinaire (un club qui range ses équipes avant la saison). Lot 6, PR 2 (détail
+        // tranché 2) : rien n'en dépend, la suppression est simple — sans jeton.
         $team = $this->createTeam('U13 sans match');
 
-        $this->deleteTeamConfirmed($team);
+        $this->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
 
-        self::assertResponseStatusCodeSame(204);
+        self::assertResponseStatusCodeSame(204, 'une équipe sans rien se supprime sans jeton');
     }
 
     public function testAnAwayFixtureEngagesTheTeamToo(): void
