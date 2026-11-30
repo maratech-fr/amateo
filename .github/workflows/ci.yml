@@ -1577,6 +1577,21 @@ jobs:
           # version en vigueur ou pendant une génération : 409, rien écrit. Sans ce gate, un identifiant forgé
           # écrirait la version en vigueur d'un autre club en passant le Lot Gate.
           FILES="$FILES tests/Api/ApplyPendingChangesGuardsTest.php"
+          # NR d'axe TENANT ISOLATION (lot conception 6, PR 3) — chaque colonne déclarée (#[RefersTo]) vers une équipe,
+          # un gymnase, un coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé composée
+          # (colonne, club_id) → cible (id, club_id), NO ACTION, et toute clé vers ces quatre cibles répond à une telle
+          # déclaration. Sans ce gate, une colonne neuve sans clé, ou une clé qui efface, passerait le Lot Gate.
+          FILES="$FILES tests/Integration/ForeignKeyMatchesDeclarationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 3) — la base refuse une ligne d'un club qui
+          # désigne l'équipe, le gymnase ou le coach d'un autre club, ou un objet absent, à l'écriture comme à la mise
+          # à jour. Sans ce gate, un identifiant forgé rattacherait une ligne à l'objet d'un autre club en passant le
+          # Lot Gate : la RLS ne vérifie que le club de la ligne écrite.
+          FILES="$FILES tests/Security/StructureReferenceTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 3) — une route d'écriture qui reçoit l'équipe,
+          # le gymnase ou le coach d'un autre club, ou un objet inconnu, répond le même 4xx dans les deux cas, jamais
+          # 500, sans rien écrire. Sans ce gate, une route laisserait remonter la violation de clé (500, détail SQL) et
+          # distinguerait « n'existe pas » de « n'est pas à vous » en passant le Lot Gate.
+          FILES="$FILES tests/Security/StructureReferenceWriteRouteTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la

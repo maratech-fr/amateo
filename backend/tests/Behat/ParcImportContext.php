@@ -566,6 +566,8 @@ final class ParcImportContext extends BaseContext
         $this->dbalExec(\sprintf('DELETE FROM shared_training_block_team WHERE block_id IN (%s) OR team_id IN (%s)', $blocks, $teams), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM shared_training_block WHERE club_id=\'%s\' AND label=\'%s\'', $this->clubId, self::GROUP_LABEL), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM venue_training_slot WHERE venue_id IN (%s)', $venues), admin: true);
+        $this->purgeRowsReferencing('team', $teams);
+        $this->purgeRowsReferencing('venue', $venues);
         $this->dbalExec(\sprintf('DELETE FROM team WHERE club_id=\'%s\' AND name LIKE \'ZZQWXYBEHAT%%\'', $this->clubId), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM venue WHERE club_id=\'%s\' AND name=\'%s\'', $this->clubId, self::VENUE), admin: true);
     }

@@ -26,10 +26,12 @@ use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Integration\Api\SchedulePlanStructureHashTest;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -109,6 +111,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ClosureWindowExtendTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     /** Un vrai gymnase pour les séances copiées et la fermeture datée. */
@@ -895,18 +898,20 @@ final class ClosureWindowExtendTest extends WebTestCase
         $this->em->persist($version);
         self::getContainer()->get(SchedulePlanProvisioner::class)->linkSchedule($version);
 
-        $slots = [[1, '18:00', self::VENUE_ID], [3, '19:00', self::VENUE_ID]];
+        $venueId = $this->clubVenueId(self::VENUE_ID, $club->getId(), $season->getId());
+        $slots = [[1, '18:00', $venueId], [3, '19:00', $venueId]];
         if ($alsoOnAnotherVenue) {
             // Mêmes jours, AUTRE gymnase (ouvert) : ces verrous-là doivent survivre à l'élargissement.
-            $slots[] = [1, '20:00', self::OTHER_VENUE_ID];
-            $slots[] = [3, '20:30', self::OTHER_VENUE_ID];
+            $otherVenueId = $this->clubVenueId(self::OTHER_VENUE_ID, $club->getId(), $season->getId());
+            $slots[] = [1, '20:00', $otherVenueId];
+            $slots[] = [3, '20:30', $otherVenueId];
         }
         foreach ($slots as $slot) {
             $tpl = (new ScheduleSlotTemplate)
                 ->setClubId($club->getId())
                 ->setSeasonId($season->getId())
                 ->setScheduleId($version->getId())
-                ->setTeamId(self::TEAM_ID)
+                ->setTeamId($this->clubTeamId(self::TEAM_ID, $club->getId(), $season->getId()))
                 ->setVenueId($slot[2])
                 ->setDayOfWeek($slot[0])
                 ->setStartTime(new DateTimeImmutable($slot[1]))
@@ -974,7 +979,7 @@ final class ClosureWindowExtendTest extends WebTestCase
             ->setScope(ConstraintScope::FACILITY)
             ->setFamily(ConstraintFamily::FACILITY)
             ->setRuleType(RuleIntensity::HARD)
-            ->setScopeTargetId(self::VENUE_ID)
+            ->setScopeTargetId($this->clubVenueId(self::VENUE_ID, $club->getId(), $season->getId()))
             ->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $constraint->setCalendarEntryId($entryId);
         $this->em->persist($constraint);
@@ -1184,6 +1189,11 @@ final class ClosureWindowExtendTest extends WebTestCase
         $this->em->flush();
 
         $this->provisionSeasonPlanFor($season);
+        // L'équipe et les deux gymnases que les verrous désignent existent avant tout plan de période, comme dans un club.
+        $this->clubTeamId(self::TEAM_ID, $club->getId(), $season->getId());
+        $this->clubVenueId(self::VENUE_ID, $club->getId(), $season->getId());
+        $this->clubVenueId(self::OTHER_VENUE_ID, $club->getId(), $season->getId());
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
         return [$user, $club, $season];
     }

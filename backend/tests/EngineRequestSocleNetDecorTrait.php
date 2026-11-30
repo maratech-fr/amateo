@@ -49,8 +49,10 @@ use PHPUnit\Framework\Assert;
  * identifiants dans l'ordre de leur contenu, identifiants aléatoires masqués, une table n'étant traitée
  * qu'une fois ses références nommées. Deux lignes copiées indiscernables font échouer le décor. Les plans
  * gardent leur identifiant aléatoire, comme dans le reste du décor (aucun ne paraît dans une demande).
- * Ce remplacement suppose qu'aucune clé étrangère ne vise une équipe, un gymnase, un coach ou une
- * contrainte : le lot 6 les pose ; une clé ajoutée fera échouer le remplacement, bruyamment.
+ * Les clés étrangères vers une équipe, un gymnase ou un coach (lot 6, PR 3) refusent un identifiant
+ * changé en place : ces lignes sont réinsérées sous leur nouvel identifiant, les lignes qui les désignent
+ * repointées, puis les anciennes supprimées. Une clé ajoutée vers une autre table renumérotée fera échouer
+ * le remplacement, bruyamment.
  *
  * Chaque cas lit ses témoins en base AVANT la composition : un témoin absent fait échouer le test.
  *
@@ -303,9 +305,30 @@ trait EngineRequestSocleNetDecorTrait
             $params[] = $new;
         }
         $alternation = implode('|', array_keys($map));
+        // Les clés étrangères (lot 6, PR 3) refusent qu'un identifiant d'équipe, de gymnase ou de coach change sous ses
+        // lignes : chaque ligne née de la bascule y est d'abord réinsérée sous sa forme finale (colonnes `uuid`
+        // remplacées), les lignes qui la désignent sont repointées par le remplacement commun, puis l'ancienne ligne
+        // est supprimée. Le contenu final est celui qu'aurait donné une mise à jour en place.
+        $parents = ['team', 'venue', 'coach'];
+        foreach ($parents as $parent) {
+            $selected = [];
+            $names = [];
+            foreach ($connection->fetchAllAssociative('SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = \'public\' AND table_name = ? ORDER BY ordinal_position', [$parent]) as $column) {
+                $name = $connection->quoteSingleIdentifier((string) $column['column_name']);
+                $names[] = $name;
+                $selected[] = 'uuid' === $column['data_type'] ? \sprintf('COALESCE((SELECT m.n::uuid FROM m WHERE m.o::uuid = t.%1$s), t.%1$s)', $name) : 't.' . $name;
+            }
+            $connection->executeStatement(
+                \sprintf('WITH m(o, n) AS (VALUES %1$s) INSERT INTO public.%2$s (%3$s) SELECT %4$s FROM public.%2$s t WHERE t.id IN (SELECT m.o::uuid FROM m)', $values, $parent, implode(', ', $names), implode(', ', $selected)),
+                $params,
+            );
+        }
         foreach ($columns as $column) {
             $table = $connection->quoteSingleIdentifier((string) $column['table_name']);
             $name = $connection->quoteSingleIdentifier((string) $column['column_name']);
+            if ('uuid' === $column['data_type'] && \in_array($column['table_name'], $parents, true)) {
+                continue; // déjà réinsérée sous sa forme finale
+            }
             if ('uuid' === $column['data_type']) {
                 $connection->executeStatement(
                     \sprintf('UPDATE public.%1$s t SET %2$s = m.n::uuid FROM (VALUES %3$s) AS m(o, n) WHERE t.%2$s = m.o::uuid', $table, $name, $values),
@@ -324,6 +347,10 @@ trait EngineRequestSocleNetDecorTrait
                     [strtr((string) $json, $map), $ctid],
                 );
             }
+        }
+        // Plus rien ne désigne les anciennes lignes : elles partent.
+        foreach ($parents as $parent) {
+            $connection->executeStatement(\sprintf('DELETE FROM public.%s t USING (VALUES %s) AS m(o, n) WHERE t.id = m.o::uuid', $parent, $values), $params);
         }
         // L'invariant que la bascule pose sur une passerelle (équipe A < équipe B) suit les identifiants
         // fixés : rangé sur les identifiants tirés au hasard, il ne tiendrait plus qu'une fois sur deux.

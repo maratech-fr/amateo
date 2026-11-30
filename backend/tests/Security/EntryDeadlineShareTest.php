@@ -18,6 +18,7 @@ use App\Enum\SeasonStatus;
 use App\Matches\CompetitionRegistry;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -57,6 +58,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('security')]
 final class EntryDeadlineShareTest extends WebTestCase
 {
+    use CreatesReferencedStructureTrait;
     use StagesFixturesTrait;
     use TenantGucTrait;
 
@@ -722,6 +724,8 @@ final class EntryDeadlineShareTest extends WebTestCase
             $competition->setFfbbCompetitionId($ffbbCompetitionId);
             $competition->setFfbbCompetitionName('Compétition ' . $teamN);
         }
+        // L'équipe forgée existe, dans le club de la saison (clé `(team_id, club_id)`).
+        $this->ensureTeamRow($this->teamUuid($season->getClubId(), $teamN), $season->getClubId(), $season->getId());
         $registry->engage($competition, $this->teamUuid($season->getClubId(), $teamN));
         self::getContainer()->get(EntityManagerInterface::class)->flush();
 

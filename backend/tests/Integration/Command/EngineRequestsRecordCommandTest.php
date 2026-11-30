@@ -838,6 +838,8 @@ final class EngineRequestsRecordCommandTest extends KernelTestCase
         $this->scopeGucToClub(self::ER_CLUB);
         $team = $this->erEm()->getRepository(Team::class)->find(self::ER_TEAM_U17);
         self::assertInstanceOf(Team::class, $team);
+        // Ses lignes de plan, posées par `ensureLines`, partent d'abord : la clé (team_id, club_id) refuse sinon.
+        $this->erEm()->getConnection()->executeStatement('DELETE FROM plan_team WHERE team_id = ?', [self::ER_TEAM_U17]);
         $this->erEm()->remove($team);
         $this->erEm()->flush();
     }

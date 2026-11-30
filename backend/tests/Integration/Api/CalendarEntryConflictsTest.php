@@ -23,6 +23,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -43,6 +44,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class CalendarEntryConflictsTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -289,6 +291,7 @@ final class CalendarEntryConflictsTest extends WebTestCase
         // Fenêtre lun 05-04 → dim 05-10 ; incident venue X le mercredi 05-06.
         $entry = $this->closureWithIncident($club, $season, self::VENUE_X, '2026-05-04', '2026-05-10', '2026-05-06', '2026-05-06');
         $planId = $this->planIdOf($entry); // provisionne le plan de la période
+        $this->ensureVenueRow(self::VENUE_X, $club->getId(), $season->getId());
         // Masque : le samedi (jour 6) est décoché à la main.
         $override = (new PlanVenue)
             ->setClubId($club->getId())->setSeasonId($season->getId())
@@ -357,6 +360,8 @@ final class CalendarEntryConflictsTest extends WebTestCase
 
     private function slot(Club $club, Season $season, Schedule $schedule, string $venueId, int $dayOfWeek, string $teamId): void
     {
+        $this->ensureTeamRow($teamId, $club->getId(), $season->getId());
+        $this->ensureVenueRow($venueId, $club->getId(), $season->getId());
         $slot = new ScheduleSlotTemplate;
         $slot->setClubId($club->getId());
         $slot->setSeasonId($season->getId());

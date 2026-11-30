@@ -35,6 +35,7 @@ use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -80,6 +81,7 @@ final class SlotPlacementVerdictTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -387,6 +389,7 @@ final class SlotPlacementVerdictTest extends WebTestCase
             ->setDayOfWeek(4)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '20:00'))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($other, withPlanLines: true);
         $this->em->persist($other);
         $this->em->flush();
         $before = $this->countSlots($ctx['scheduleId']);
@@ -480,19 +483,23 @@ final class SlotPlacementVerdictTest extends WebTestCase
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '20:00'))
             ->setDurationMinutes(self::WINDOW_DURATION)
             ->setCapacity(1);
+        $this->ensureReferencedStructureOf($window, withPlanLines: true);
         $this->em->persist($window);
         $this->em->flush();
 
         $sport = (new Sport)->setName('Basketball')->setSlug('bball-' . strtolower($suffix))->setIsActive(true);
+        $this->ensureReferencedStructureOf($sport, withPlanLines: true);
         $this->em->persist($sport);
         $this->em->flush();
         $category = (new SportCategory)->setClubId($clubId)->setSportId($sport->getId())->setName('U13')->setIsCustom(false)->setSortOrder(0);
+        $this->ensureReferencedStructureOf($category, withPlanLines: true);
         $this->em->persist($category);
         $this->em->flush();
 
         $tier = $this->em->getRepository(PriorityTier::class)->find(1);
         if (!$tier instanceof PriorityTier) {
             $tier = (new PriorityTier)->setId(1)->setLabel('S')->setName('Senior')->setColor('#FF0000')->setOrToolsWeight(100)->setDefaultMinSessions(2);
+            $this->ensureReferencedStructureOf($tier, withPlanLines: true);
             $this->em->persist($tier);
             $this->em->flush();
         }
@@ -530,6 +537,7 @@ final class SlotPlacementVerdictTest extends WebTestCase
             ->setDayOfWeek($day)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startHi))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
 

@@ -39,6 +39,7 @@ trait CreatesCompetitionsTrait
 
         $registry = static::getContainer()->get(CompetitionRegistry::class);
         $competition = $registry->create($clubId, $seasonId, $name, $type);
+        $this->ensureDecorTeam($em, $teamId, $clubId, $seasonId);
         $registry->engage($competition, $teamId);
         if (null !== $shape) {
             $shape($competition, $registry);
@@ -90,9 +91,30 @@ trait CreatesCompetitionsTrait
         // seule, `scopeGucToClub`) ; la compétition d'office n'y serait pas lisible.
         $friendlies = static::getContainer()->get(FriendlyCompetitions::class);
         $id = $friendlies->ensureDefault($clubId, $seasonId);
+        $this->ensureDecorTeam(static::getContainer()->get(EntityManagerInterface::class), $teamId, $clubId, $seasonId);
         $friendlies->engageIn(new Competition()->setId($id)->setClubId($clubId)->setSeasonId($seasonId)->setCompetitionType(CompetitionType::FRIENDLY), $teamId);
 
         return $id;
+    }
+
+    /**
+     * L'équipe que l'engagement désigne existe en base (clé `(team_id, club_id) → team`, lot 6 PR 3) : une équipe
+     * persistée est écrite, une équipe forgée par le décor naît ici, dans le club et la saison donnés, sous le club
+     * posé par l'appelant.
+     */
+    private function ensureDecorTeam(EntityManagerInterface $em, string $teamId, string $clubId, string $seasonId): void
+    {
+        if ($em->getUnitOfWork()->tryGetById($teamId, Team::class) instanceof Team) {
+            $em->flush();
+
+            return;
+        }
+        $em->getConnection()->executeStatement(
+            'INSERT INTO team (id, version, created_at, updated_at, club_id, season_id, sport_category_id, priority_tier_id, name, is_active)'
+            . ' SELECT ?, 1, now(), now(), ?, ?, \'33333333-3333-3333-3333-333333333333\', 1, \'Équipe du décor\', true'
+            . ' WHERE NOT EXISTS (SELECT 1 FROM team WHERE id = ?)',
+            [$teamId, $clubId, $seasonId, $teamId],
+        );
     }
 
     /** @return array{0: string, 1: string} */

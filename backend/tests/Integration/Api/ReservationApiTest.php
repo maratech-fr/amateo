@@ -25,6 +25,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -38,6 +39,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ReservationApiTest extends WebTestCase
 {
     use CreatesPeriodPlanTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const VENUE = '22222222-2222-4222-8222-222222222222';
@@ -476,6 +478,10 @@ final class ReservationApiTest extends WebTestCase
         $this->em->persist($this->season);
         $this->em->flush();
         SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        // L'équipe et le gymnase que les réservations du décor désignent.
+        $this->ensureTeamRow('11111111-1111-4111-8111-111111111111', $this->club->getId(), $this->season->getId());
+        $this->ensureVenueRow(self::VENUE, $this->club->getId(), $this->season->getId());
+        $container->get(PlanComposition::class)->ensureLines($this->season->getId());
 
         $this->token = $container->get(JWTTokenManagerInterface::class)->create($this->user);
     }
@@ -504,10 +510,15 @@ final class ReservationApiTest extends WebTestCase
         $season->setClubId($other->getId())->setName('2025-2026');
         $season->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        // L'équipe et le gymnase de l'autre club, les siens (une ligne ne désigne jamais l'objet d'un autre club).
+        $otherTeamId = $this->makeUuid();
+        $otherVenueId = $this->makeUuid();
+        $this->ensureTeamRow($otherTeamId, $other->getId(), $season->getId());
+        $this->ensureVenueRow($otherVenueId, $other->getId(), $season->getId());
         $reservation = (new Reservation)
             ->setClubId($other->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
-            ->setTeamId('11111111-1111-4111-8111-111111111111')
-            ->setVenueId(self::VENUE)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(90);
+            ->setTeamId($otherTeamId)
+            ->setVenueId($otherVenueId)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(90);
         $this->em->persist($reservation);
         $this->em->flush();
         SeasonPlanOf::id(self::getContainer(), $season->getId());
@@ -574,10 +585,12 @@ final class ReservationApiTest extends WebTestCase
      */
     private function mask(string $schedulePlanId, array $dayOverrides): void
     {
-        $override = (new PlanVenue)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($schedulePlanId)->setVenueId(self::VENUE)
-            ->setDayOverrides($dayOverrides);
+        // Le gymnase existe : le plan né a déjà sa ligne, le masque s'y pose.
+        $override = $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $schedulePlanId, 'venueId' => self::VENUE])
+            ?? (new PlanVenue)
+                ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+                ->setSchedulePlanId($schedulePlanId)->setVenueId(self::VENUE);
+        $override->setDayOverrides($dayOverrides);
         $this->em->persist($override);
         $this->em->flush();
     }

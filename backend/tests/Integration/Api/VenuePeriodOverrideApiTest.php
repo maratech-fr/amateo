@@ -27,6 +27,7 @@ use App\Service\SchedulePlanProvisioner;
 use App\Tests\Api\PeriodSettingUpsertTest;
 use App\Tests\ComposesPlanVenuesTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -60,6 +61,7 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
 {
     use ComposesPlanVenuesTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -154,8 +156,11 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
         // le HARD existant sans en créer un second). La discrimination HARD vs non-HARD reste
         // testée à la case visée : seul le lockLevel épargne le SOFT, pas son équipe.
         $soft = $this->slotTemplate($slot, LockLevel::SOFT, '22222222-2222-4222-8222-222222222222');
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
+        $this->ensureReferencedStructureOf($hard);
         $this->em->persist($hard);
+        $this->ensureReferencedStructureOf($soft);
         $this->em->persist($soft);
         $this->em->flush();
         $reservationId = $reservation->getId();
@@ -189,6 +194,7 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
             ->setTeamId('22222222-2222-4222-8222-222222222222')
             ->setVenueId($this->venueA->getId())
             ->setDayOfWeek($slot->getDayOfWeek())->setStartTime($slot->getStartTime())->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($seasonPin);
         $this->em->persist($seasonPin);
         $this->em->flush();
         $seasonPinId = $seasonPin->getId();
@@ -397,7 +403,9 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
             ->setVenueId($this->venueA->getId())
             ->setDayOfWeek($slot->getDayOfWeek())->setStartTime($slot->getStartTime())->setDurationMinutes(90);
         $hard = $this->slotTemplate($slot, LockLevel::HARD);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
+        $this->ensureReferencedStructureOf($hard);
         $this->em->persist($hard);
         $this->em->flush();
         $reservationId = $reservation->getId();
@@ -432,6 +440,7 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
             ->setSchedulePlanId($this->planId)->setVenueId($this->venueA->getId())
             ->setDayOfWeek(4)->setStartTime(new DateTimeImmutable('20:30'))
             ->setDurationMinutes(60)->setCapacity(1);
+        $this->ensureReferencedStructureOf($manual);
         $this->em->persist($manual);
         $this->em->flush();
 
@@ -597,7 +606,9 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
             ->setVenueId($this->venueA->getId())
             ->setDayOfWeek($slot->getDayOfWeek())->setStartTime($slot->getStartTime())->setDurationMinutes(90);
         $hard = $this->slotTemplate($slot, LockLevel::HARD);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
+        $this->ensureReferencedStructureOf($hard);
         $this->em->persist($hard);
         $this->em->flush();
         $reservationId = $reservation->getId();
@@ -799,6 +810,7 @@ final class VenuePeriodOverrideApiTest extends WebTestCase
         $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venue->getId())->setDayOfWeek($dayOfWeek)
             ->setStartTime(new DateTimeImmutable($startTime))->setDurationMinutes(90)->setCapacity(1);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
 
         return $slot;

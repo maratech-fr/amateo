@@ -39,6 +39,7 @@ use App\Structure\FamilyCatalog;
 use App\Structure\Level;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\Security\PeriodCopyBirthTest;
 use App\Tests\StoresTravelRuleTrait;
@@ -77,6 +78,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use StoresTravelRuleTrait;
     use TenantGucTrait;
 
@@ -210,7 +212,9 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]])->setIsActive(true);
         $seasonLink = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlanId)->setTeamAId(self::TEAM_ID)
             ->setTeamBId('99999999-9999-4999-8999-999999999999')->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
+        $this->ensureReferencedStructureOf($seasonRule);
         $this->em->persist($seasonRule);
+        $this->ensureReferencedStructureOf($seasonLink);
         $this->em->persist($seasonLink);
         $this->em->flush();
         $sourceEntry = $this->adaptedPeriod($user, 'Barros (origine des copies)', '2026-03-02', '2026-03-15');
@@ -222,6 +226,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $connection->executeStatement('UPDATE "constraint" SET is_active = false, config = ? WHERE schedule_plan_id = ? AND copied_from_id = ?', ['{"forbiddenDays":[6,7]}', $sourcePlanId, $seasonRule->getId()]);
         $ownRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($sourcePlanId)->setName('Pas le lundi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [1]])->setIsActive(true);
+        $this->ensureReferencedStructureOf($ownRule);
         $this->em->persist($ownRule);
         $this->em->flush();
         $targetEntry = $this->adaptedPeriod($user, 'Barros (origine des copies, après)', '2026-03-30', '2026-04-05');
@@ -348,6 +353,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
                 ->setDurationMinutes(90)
                 ->setLockLevel(LockLevel::HARD)
                 ->setLockOrigin($slot[2]);
+            $this->ensureReferencedStructureOf($tpl);
             $this->em->persist($tpl);
         }
         $this->em->flush();
@@ -368,7 +374,11 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $clubId = $club->getId();
         $seasonId = $season->getId();
 
-        $this->em->persist((new PlanTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setParticipating(false));
+        // L'équipe existe (clé `(team_id, club_id)`) : si la porte lui a déjà posé sa ligne dans ce plan, elle se décoche.
+        $this->ensureTeamRowInPlans(self::TEAM_ID, $clubId, $seasonId);
+        $line = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => self::TEAM_ID])
+            ?? (new PlanTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID);
+        $this->em->persist($line->setParticipating(false));
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
         self::getContainer()->get(PlanComposition::class)->ensureLines($seasonId);
         self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueId]->setParticipating(false);
@@ -383,6 +393,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         // Bulle, PR 3a : une règle et une passerelle rangées dans le plan source (familles de niveau plan).
         $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setName('Pas le vendredi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]));
+        $this->ensureTeamRow('99999999-9999-4999-8999-999999999999', $clubId, $seasonId);
         $this->em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamAId(self::TEAM_ID)
             ->setTeamBId('99999999-9999-4999-8999-999999999999')->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
         $this->em->flush();
@@ -410,6 +421,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
             ->setDurationMinutes(90)
             ->setCapacity(1)
             ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         $this->em->flush();
 

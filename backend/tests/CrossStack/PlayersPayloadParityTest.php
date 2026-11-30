@@ -17,6 +17,7 @@ use App\Plans\PlanComposition;
 use App\Service\MatchConflictDetector;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -45,6 +46,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class PlayersPayloadParityTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -179,6 +181,7 @@ final class PlayersPayloadParityTest extends KernelTestCase
     private function membership(Club $club, Season $season, Team $team, bool $active, ?string $personId = null): string
     {
         $personId ??= $this->uuid();
+        $this->ensureCoachRow($personId, $club->getId(), $season->getId());
         $membership = new CoachPlayerMembership;
         $membership->setClubId($club->getId());
         $membership->setSeasonId($season->getId());
@@ -192,6 +195,7 @@ final class PlayersPayloadParityTest extends KernelTestCase
 
     private function teamCoach(Club $club, Season $season, Team $team, string $personId): void
     {
+        $this->ensureCoachRow($personId, $club->getId(), $season->getId());
         $link = new TeamCoach;
         $link->setClubId($club->getId());
         $link->setSeasonId($season->getId());
