@@ -1572,6 +1572,11 @@ jobs:
           # à jour. Sans ce gate, un identifiant forgé rattacherait une ligne à l'objet d'un autre club en passant le
           # Lot Gate : la RLS ne vérifie que le club de la ligne écrite.
           FILES="$FILES tests/Security/StructureReferenceTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 3) — une route d'écriture qui reçoit l'équipe,
+          # le gymnase ou le coach d'un autre club, ou un objet inconnu, répond le même 4xx dans les deux cas, jamais
+          # 500, sans rien écrire. Sans ce gate, une route laisserait remonter la violation de clé (500, détail SQL) et
+          # distinguerait « n'existe pas » de « n'est pas à vous » en passant le Lot Gate.
+          FILES="$FILES tests/Security/StructureReferenceWriteRouteTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la
