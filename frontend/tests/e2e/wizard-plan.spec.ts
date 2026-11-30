@@ -1,0 +1,254 @@
+import { expect, test, type Page } from "./fixtures";
+import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHolidayFreeMonday, forceTheme, frMonthLabel, isoLocal, loginSeededClub, settleVeil, sweepCalendarEntriesTitled } from "./support";
+
+/**
+ * **Promesse (lot 6, PR 1, ligne 1 du plan) : le Wizard d'une période règle ses équipes, ses gymnases et ses règles,
+ * et la génération en tient compte.** Relevé de l'ACTUEL, posé avant que les PR suivantes du lot ne fondent les écrans
+ * de période dans le Wizard unique : la PR 8a le rejoue, sélecteurs adaptés mécaniquement (ligne 28 du plan).
+ *
+ * Parcours : des vacances d'une semaine (hors vacances scolaires, calculée depuis aujourd'hui) et leur plan, posés par
+ * l'API ; le gestionnaire entre par le cockpit (« Ajuster »), DÉCOCHE une équipe cochée d'office, DÉSACTIVE le gymnase
+ * qui porte le plus de créneaux de la période, DÉCOCHE la règle de club obligatoire « pas le samedi » d'un groupe
+ * (copiée du planning de saison en vigueur à la naissance), puis génère.
+ *
+ * Ce que la génération doit montrer (lu par l'API sur la version produite, qui doit aboutir) :
+ *  - aucune séance pour l'équipe décochée, aucune dans le gymnase désactivé ;
+ *  - une équipe du groupe s'entraîne le samedi : le décor lui pose une règle de la période « au moins une séance le
+ *    samedi » et deux créneaux du samedi ; la règle décochée, si elle partait, rendrait la demande impossible (refus au
+ *    Récap ou échec du moteur) ;
+ *  - témoin anti-vide : la version porte des séances, d'autres équipes, dans d'autres gymnases.
+ *
+ * Décor : la naissance copie les règles de la version EN VIGUEUR du planning de saison (`PlanBirth`), pas son état
+ * vivant — une règle ajoutée par le test au planning de saison ne serait pas copiée ; on prend donc une règle du club
+ * seedé. L'équipe décochée n'a aucune réservation dans la période (une équipe décochée garde aujourd'hui la séance de sa
+ * réservation, relevé de `backend/tests/Integration/Plans/SidelinedTeamPinsTest.php`, qui garde le même filtre au
+ * niveau de la demande au moteur, à côté d'`Integration/ScheduleConstraintBuilderOverlayTest`). Tout est retiré en
+ * `finally` : la règle de la période, puis l'entrée de calendrier (plan, grille et versions en cascade).
+ */
+
+const TITLE_PREFIX = "Vacances Wizard e2e";
+const TITLE = `${TITLE_PREFIX} ${Date.now()}`;
+/** Samedi, en jour ISO (lundi = 1), comme le portent créneaux et règles. */
+const SATURDAY = 6;
+
+type Row = Record<string, unknown>;
+
+/** Toutes les lignes d'une collection, page après page (une collection paginée rend 30 lignes par page). */
+async function collectAll(page: Page, path: string): Promise<Row[]> {
+  const rows: Row[] = [];
+  const separator = path.includes("?") ? "&" : "?";
+  for (let pageNumber = 1; pageNumber <= 50; pageNumber += 1) {
+    const res = await page.request.get(`${path}${separator}page=${pageNumber}`);
+    expect(res.ok(), `lecture de ${path} (HTTP ${res.status()})`).toBeTruthy();
+    const body = await res.json();
+    if (Array.isArray(body)) {
+      return body as Row[];
+    }
+    rows.push(...((body.member ?? body["hydra:member"] ?? []) as Row[]));
+    const view = (body.view ?? body["hydra:view"]) as Row | undefined;
+    if (undefined === view || undefined === (view.next ?? view["hydra:next"])) {
+      return rows;
+    }
+  }
+  throw new Error(`${path} : plus de 50 pages, lecture abandonnée`);
+}
+
+async function nameOf(page: Page, path: string): Promise<string> {
+  const res = await page.request.get(path);
+  expect(res.ok(), `lecture de ${path} (HTTP ${res.status()})`).toBeTruthy();
+  return (await res.json()).name as string;
+}
+
+/** Amène le calendrier du cockpit sur un mois donné (il s'ouvre sur le mois courant). */
+async function goToMonth(page: Page, label: string): Promise<void> {
+  const monthHeading = page.getByRole("heading", {
+    level: 2,
+    name: /^(janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre) \d{4}$/i,
+  });
+  for (let i = 0; i < 18; i += 1) {
+    await expect(monthHeading).toBeVisible({ timeout: 20_000 });
+    const current = (await monthHeading.textContent())?.trim();
+    if (label === current) {
+      return;
+    }
+    await page.getByRole("button", { name: "Mois suivant" }).click();
+    await expect.poll(async () => (await monthHeading.textContent().catch(() => current))?.trim(), { timeout: 20_000 }).not.toBe(current);
+  }
+  await expect(monthHeading).toHaveText(label, { timeout: 10_000 });
+}
+
+/** Attend la réponse réussie de l'écriture que le geste déclenche. */
+function writeTo(page: Page, pathPrefix: string): Promise<unknown> {
+  return page.waitForResponse(
+    (r) => ["POST", "PUT", "PATCH"].includes(r.request().method()) && new URL(r.url()).pathname.startsWith(pathPrefix) && r.ok(),
+    { timeout: 20_000 },
+  );
+}
+
+test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, et la génération en tient compte", async ({ page }) => {
+  test.setTimeout(600_000);
+  await forceTheme(page, "light");
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await loginSeededClub(page);
+  // « Ajuster » une période sans version exige un planning de saison validé (DayDialog, `adjustLocked`).
+  await ensureValidated(page);
+  // Les vacances d'un run tué avant son `finally` occuperaient la même semaine : on les retire d'abord.
+  await sweepCalendarEntriesTitled(page, TITLE_PREFIX);
+
+  let entryId = "";
+  let ruleId = "";
+  try {
+    // --- Décor (API) : des vacances d'une semaine et leur plan ; la naissance copie les règles du planning de saison. ---
+    const monday = await firstHolidayFreeMonday(page, 1);
+    const friday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 4);
+    const entry = await page.request.post("/api/calendar_entries", {
+      headers: { "Content-Type": "application/json" },
+      data: { kind: "period", periodType: "holiday", title: TITLE, startDate: isoLocal(monday), endDate: isoLocal(friday) },
+    });
+    expect(entry.ok(), `création des vacances (HTTP ${entry.status()})`).toBeTruthy();
+    entryId = (await entry.json()).id as string;
+    const plan = await page.request.post("/api/schedule_plans", { headers: { "Content-Type": "application/json" }, data: { calendarEntryId: entryId } });
+    expect(plan.ok(), `naissance du plan des vacances (HTTP ${plan.status()})`).toBeTruthy();
+    const planId = (await plan.json()).id as string;
+
+    // La règle à décocher : une copie de règle de club, obligatoire, cochée d'office, qui interdit le samedi à un groupe.
+    const weekendRule = (await collectAll(page, `/api/constraint_period_overrides?schedulePlanId=${planId}`)).find((c) => {
+      const config = (c.config ?? {}) as { forbiddenDays?: number[]; targetTag?: string };
+      return true === c.isActive && "CLUB" === c.scope && "DAY" === c.family && "HARD" === c.ruleType && (config.forbiddenDays ?? []).includes(SATURDAY) && "string" === typeof config.targetTag;
+    });
+    if (undefined === weekendRule) {
+      throw new Error("décor non tenu : aucune règle de club obligatoire « pas le samedi » d'un groupe, copiée et cochée dans la période");
+    }
+    const ruleName = weekendRule.name as string;
+    const ruleTag = ((weekendRule.config ?? {}) as { targetTag: string }).targetTag;
+    const tagId = (await collectAll(page, "/api/team_tags")).find((t) => t.name === ruleTag)?.id;
+    const groupTeamIds = new Set((await collectAll(page, "/api/team_tag_assignments")).filter((a) => a.tagId === tagId).map((a) => a.teamId as string));
+
+    // Les équipes : la route ne sert que les lignes qui diffèrent du planning de saison — sans ligne, l'équipe est cochée.
+    const reservedTeamIds = new Set((await collectAll(page, `/api/reservations?schedulePlanId=${planId}`)).map((r) => r.teamId as string));
+    const unticked = new Set((await collectAll(page, `/api/team_period_overrides?schedulePlanId=${planId}`)).filter((l) => false === l.isActive).map((l) => l.teamId as string));
+    const ticked = (await collectAll(page, "/api/teams")).map((t) => t.id as string).filter((id) => !unticked.has(id));
+    // L'équipe à décocher : cochée d'office, sans réservation dans la période (une réservation la garderait, voir docblock).
+    const sidelinedId = ticked.find((id) => !reservedTeamIds.has(id));
+    // L'équipe témoin de la règle : cochée, du groupe que la règle vise ; elle reçoit une règle de la période
+    // « au moins une séance le samedi », que seule la règle décochée contredit.
+    const heldId = ticked.find((id) => id !== sidelinedId && groupTeamIds.has(id));
+    if (undefined === sidelinedId || undefined === heldId) {
+      throw new Error(`décor non tenu : ${ticked.length} équipe(s) cochée(s) d'office — il en faut une sans réservation à décocher et une du groupe « ${ruleTag} »`);
+    }
+    const sidelinedName = await nameOf(page, `/api/teams/${sidelinedId}`);
+    const heldName = await nameOf(page, `/api/teams/${heldId}`);
+
+    // Les gymnases : on désactive celui qui porte le plus de créneaux de la période ; le suivant reçoit deux créneaux
+    // du samedi (18:00 et 20:00, compatibles avec les règles d'horaire des groupes jeunes et seniors).
+    const slotsByVenue = new Map<string, number>();
+    for (const slot of await collectAll(page, `/api/venue_training_slots?schedulePlanId=${planId}`)) {
+      slotsByVenue.set(slot.venueId as string, (slotsByVenue.get(slot.venueId as string) ?? 0) + 1);
+    }
+    const byLoad = [...slotsByVenue.entries()].sort((a, b) => b[1] - a[1]);
+    if (byLoad.length < 2) {
+      throw new Error(`décor non tenu : ${byLoad.length} gymnase(s) avec des créneaux dans la période — il en faut un à désactiver et un qui reste`);
+    }
+    const disabledVenueId = byLoad[0][0];
+    const disabledVenueName = await nameOf(page, `/api/venues/${disabledVenueId}`);
+    for (const startTime of ["18:00", "20:00"]) {
+      const slot = await page.request.post("/api/venue_training_slots", {
+        headers: { "Content-Type": "application/json" },
+        data: { venueId: byLoad[1][0], dayOfWeek: SATURDAY, startTime, durationMinutes: 90, capacity: 1, schedulePlanId: planId },
+      });
+      expect(slot.ok(), `créneau du samedi ${startTime} dans la période (HTTP ${slot.status()})`).toBeTruthy();
+    }
+    const held = await page.request.post("/api/constraints", {
+      headers: { "Content-Type": "application/json" },
+      data: { name: `${heldName} · au moins un samedi (e2e)`, scope: "TEAM", scopeTargetId: heldId, family: "DAY", ruleType: "HARD", config: { forcedDays: [SATURDAY] }, isActive: true, calendarEntryId: entryId },
+    });
+    expect(held.ok(), `règle de la période pour ${heldName} (HTTP ${held.status()})`).toBeTruthy();
+    ruleId = (await held.json()).id as string;
+
+    // --- Parcours gestionnaire : cockpit → jour des vacances → « Ajuster » → Wizard de la période. ---
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: /Tous les plannings/ })).toBeVisible({ timeout: 30_000 });
+    await settleVeil(page);
+    await goToMonth(page, frMonthLabel(monday));
+    const dayCell = calendarDayCell(page, TITLE).first();
+    await expect(dayCell, "une case-jour des vacances doit être cliquable").toBeVisible({ timeout: 30_000 });
+    await dayCell.click();
+    const dialog = dayDialog(page);
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Ajuster" }).click();
+    await expect(page).toHaveURL(/\/wizard/, { timeout: 15_000 });
+    await settleVeil(page);
+    const rail = page.locator("nav");
+
+    // Équipes : décocher une équipe cochée d'office.
+    await rail.getByRole("button", { name: /Équipes/ }).click();
+    await settleVeil(page);
+    const teamBox = page.getByRole("checkbox", { name: `${sidelinedName} active cette période` });
+    await expect(teamBox, "témoin : l'équipe choisie est cochée d'office").toBeChecked({ timeout: 20_000 });
+    const teamWritten = writeTo(page, "/api/team_period_overrides");
+    await teamBox.click(); // case contrôlée : elle bascule au retour du serveur
+    await teamWritten;
+    await expect(teamBox).not.toBeChecked();
+
+    // Gymnases : choisir le gymnase le plus chargé, le désactiver.
+    await rail.getByRole("button", { name: /Gymnases/ }).click();
+    await settleVeil(page);
+    await page.getByRole("button", { name: /^Gymnase / }).click();
+    await page.getByRole("listbox").getByRole("option", { name: new RegExp(`^${escapeRegExp(disabledVenueName)}`) }).first().click();
+    const venuePanel = page.getByRole("region", { name: `Gymnase ${disabledVenueName}` });
+    const venueWritten = writeTo(page, "/api/venue_period_overrides");
+    await venuePanel.getByRole("button", { name: "Désactiver" }).click();
+    await venueWritten;
+    await expect(venuePanel.getByRole("button", { name: "Réactiver" }), "le gymnase est désactivé pour la période").toBeVisible({ timeout: 15_000 });
+
+    // Contraintes : la règle copiée du planning de saison est cochée d'office ; la décocher.
+    await rail.getByRole("button", { name: /Contraintes/ }).click();
+    await settleVeil(page);
+    await page.getByRole("button", { name: "Jours", exact: true }).click();
+    const ruleBox = page.getByRole("checkbox", { name: `${ruleName} appliquée cette période` });
+    await expect(ruleBox, "témoin : la règle de club est copiée et cochée d'office").toBeChecked({ timeout: 20_000 });
+    const ruleWritten = writeTo(page, "/api/constraint_period_overrides");
+    await ruleBox.click();
+    await ruleWritten;
+    await expect(ruleBox).not.toBeChecked();
+
+    // Génération : lancer, retenir la version créée, attendre qu'elle aboutisse.
+    await rail.getByRole("button", { name: /Génération/ }).click();
+    await settleVeil(page);
+    const generate = page.getByRole("button", { name: /^Générer le planning de période/ });
+    await expect(generate, "rien ne bloque la génération au Récap (la règle décochée n'y compte plus)").toBeEnabled({ timeout: 30_000 });
+    const [createdResponse] = await Promise.all([
+      page.waitForResponse((r) => "POST" === r.request().method() && "/api/schedules" === new URL(r.url()).pathname, { timeout: 30_000 }),
+      generate.click(),
+    ]);
+    expect(createdResponse.ok(), `création de la version (HTTP ${createdResponse.status()})`).toBeTruthy();
+    const versionId = (await createdResponse.json()).id as string;
+    await expect
+      .poll(
+        async () => {
+          const r = await page.request.get(`/api/schedules/${versionId}`);
+          return r.ok() ? ((await r.json()).status as string) : `HTTP ${r.status()}`;
+        },
+        { message: "la génération de la période aboutit (la règle décochée n'est pas partie)", timeout: 420_000, intervals: [1000, 2000, 5000] },
+      )
+      .toBe("COMPLETED");
+
+    // --- Ce que la version produite dit des trois réglages. ---
+    const sessions = (await collectAll(page, `/api/schedule_slot_templates?scheduleId=${versionId}`)).filter((s) => "string" === typeof s.teamId);
+    const otherTeams = new Set(sessions.map((s) => s.teamId as string).filter((id) => id !== sidelinedId));
+    const otherVenues = new Set(sessions.map((s) => s.venueId as string).filter((id) => id !== disabledVenueId));
+    expect(otherTeams.size, "témoin : la version place d'autres équipes").toBeGreaterThan(0);
+    expect(otherVenues.size, "témoin : la version place des séances dans d'autres gymnases").toBeGreaterThan(0);
+    expect(sessions.filter((s) => s.teamId === sidelinedId), `aucune séance pour ${sidelinedName}, décochée`).toEqual([]);
+    expect(sessions.filter((s) => s.venueId === disabledVenueId), `aucune séance au gymnase ${disabledVenueName}, désactivé`).toEqual([]);
+    expect(sessions.filter((s) => s.teamId === heldId && SATURDAY === s.dayOfWeek).length, `${heldName} s'entraîne le samedi : « ${ruleName} », décochée, n'est pas partie`).toBeGreaterThan(0);
+  } finally {
+    if ("" !== ruleId) {
+      await page.request.delete(`/api/constraints/${ruleId}`);
+    }
+    if ("" !== entryId) {
+      await page.request.delete(`/api/calendar_entries/${entryId}`);
+    }
+  }
+});
