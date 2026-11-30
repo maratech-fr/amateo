@@ -1,7 +1,9 @@
 # ADR-0006 — Personne, rôle et lieu au club : l'identité vit une fois, au club ; la saison ne porte que le rôle
 
-- **Status**: accepted — Date: 2026-11-22 (lot conception, lot 3). Les moitiés « personne » et « lieu » sont en place ;
-  les temps de trajet entre deux lieux, sur le même patron, aussi.
+- **Status**: accepted, **remplacé en partie par [ADR-0010](adr-0010-season-in-its-bubble.md)** — Date: 2026-11-22
+  (lot conception, lot 3). La moitié « personne » (décisions 1 à 5) est renversée : l'identité vit de nouveau sur la
+  ligne `coach` de la saison, `person` et `PersonDirectory` n'existent plus. La moitié « lieu » et les trajets
+  (décisions 6 et 7) restent vraies jusqu'à leur renversement par l'ADR-0010.
 
 ## Contexte
 

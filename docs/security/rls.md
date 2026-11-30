@@ -84,21 +84,20 @@ fermer le jour où une migration les sème.
 de `plan_id`/`tier_id`) refuse une ligne dont l'offre porte des paliers et qui n'en nomme aucun — une contrainte
 `CHECK` ne lit pas une autre table. Découverte et Bêta n'ont pas de palier, leur ligne a `tier_id` nul.
 
-## `person` — le motif normal, plus une clé étrangère composée
+## L'identité d'un coach — sur la ligne `coach`, sous la RLS de `coach`
 
-`person` (la fiche d'identité d'un coach, ADR-0006 ; `Version20261122140000`) suit le motif normal :
-`ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`) et
-`readonly_tenant` (`amateo_read`, comme `coach` avant elle). Sa particularité est la clé qui la désigne :
-`coach (person_id, club_id)` → `person (id, club_id)`, `ON DELETE RESTRICT`, posée à la main (invisible de
-Doctrine, `migration-diff` propose de la DROPper : ne jamais committer ce DROP), adossée à
-`UNIQUE (id, club_id)`. **Pourquoi composée** : une vérification de clé étrangère ignore la RLS, donc une
-clé simple `person_id → person(id)` laisserait un coach du club A désigner la fiche du club B. Gardé par
-`tests/Security/PersonPlaceTenantIsolationTest.php` (SQL brut sur `amateo_app`, step bloquant).
+Depuis l'ADR-0010 (`Version20261215120000`, réversible), la table `person` n'existe plus : nom, mail, téléphone et genre
+d'un coach vivent sur sa ligne `coach`, qui garde sa RLS (motif normal) et sa clé `UNIQUE (id, club_id)`. Plus de clé
+`person_id` à composer. La lecture SQL des adresses des coachs (`CoachRepository::emailsOfClub`) porte le club en
+clause explicite, sous RLS. La migration refuse de s'appliquer si un coach n'a pas sa fiche dans son club ; son retour
+recrée `person` avec le même patron (RLS `ENABLE` + `FORCE`, clé composée `ON DELETE RESTRICT`), gardé par
+`tests/Integration/Migration/Lot4MigrationChainTest.php`. Gardé : `tests/Security/PersonPlaceTenantIsolationTest.php`
+(SQL brut sur `amateo_app`, step bloquant).
 
 ## `place` — le motif normal, plus une clé étrangère composée
 
 `place` (le lieu d'un gymnase au club : adresse et position, ADR-0006 ; `Version20261125120000`) suit le même
-motif que `person` : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`)
+motif normal : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`)
 et `readonly_tenant` (`amateo_read`, comme `venue` avant elle). La clé qui la désigne est COMPOSÉE :
 `venue (place_id, club_id)` → `place (id, club_id)` (`fk_venue_place_club`), `ON DELETE RESTRICT`, posée à la
 main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`), adossée à
