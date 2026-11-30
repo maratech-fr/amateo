@@ -61,7 +61,7 @@ final class PurgeSeasonsCommand extends Command
         // SA4 : la grâce post-pivot protège le cron AUTOMATIQUE d'une purge sans préavis ;
         // un geste HUMAIN explicite (action support confirmée nominativement) ne doit pas
         // être un no-op silencieux pendant 30 jours chaque été (revue SA4, finding 1).
-        $this->addOption('no-grace', null, InputOption::VALUE_NONE, 'Skip the 30-day post-pivot grace window (explicit support gesture).');
+        $this->addOption('no-grace', null, InputOption::VALUE_NONE, 'Skip the 30-day post-pivot grace window (explicit support gesture): old seasons are purged and the quitted season loses its contacts (phones, e-mails, addresses) right away.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
