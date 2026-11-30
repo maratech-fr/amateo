@@ -113,18 +113,14 @@ services:
 - **Identity of a coach lives on its season row `coach`** (first/last name, e-mail, phone, gender; ADR-0010) — no
   `person` table, no foreign key to compose. `Coach::identity()` returns a `PersonIdentity`; the raw read of the
   coaches' e-mails, `CoachRepository::emailsOfClub`, carries the club in an explicit clause, under RLS. Guarded by
-  `PersonPlaceTenantIsolationTest` (blocking gate step); detail: `docs/security/rls.md` § « L'identité d'un coach ».
-- **Address and position of a venue live on `place`, read through `PlaceDirectory`.** `place` is a plain tenant table (`Entity/Place.php`, `TenantOwnedInterface`, filter + RLS);
-  `venue.place_id` is a COMPOSITE foreign key `(place_id, club_id)` → `place (id, club_id)`, so a venue can never
-  point at another club's place. A place is shared by the venues of several seasons. Every read goes through
-  `App\Structure\PlaceDirectory`, bounded by the club; the raw SQL on `place` / `venue` (sweep, travel recompute)
-  carries the club in an explicit clause. Guarded by `PersonPlaceTenantIsolationTest`; detail:
-  `docs/security/rls.md` § `place`.
-- **The travel time between two places lives on `place_travel_time`.** Same pattern: a plain tenant table
-  (`Entity/PlaceTravelTime.php`, filter + RLS) with two COMPOSITE foreign keys `(place_a_id, club_id)` /
-  `(place_b_id, club_id)` → `place (id, club_id)`, so a travel time can never link the places of two clubs. Served
-  per season by `PlaceTravelTimeRepository::forSeason` (raw SQL with club and season in an explicit clause).
-  Guarded by `PersonPlaceTenantIsolationTest`; detail: `docs/security/rls.md` § `place_travel_time`.
+  `CoachIdentityTenantIsolationTest` (blocking gate step); detail: `docs/security/rls.md` § « L'identité d'un coach ».
+- **Address and position of a venue live on its season row `venue`** (`address`, `latitude`, `longitude`; ADR-0010) —
+  no `place` table, no key to compose. They are copied to the next season, then independent.
+- **The travel time of a season lives on `venue_travel_time`**, between two venues of that season. A plain tenant
+  table (`Entity/VenueTravelTime.php`, filter + RLS) with two COMPOSITE foreign keys `(venue_a_id, club_id)` /
+  `(venue_b_id, club_id)` → `venue (id, club_id)`, so a travel time can never link the venues of two clubs. Served
+  per season by `VenueTravelTimeRepository::forSeason` (club and season in an explicit clause). Guarded by
+  `VenueTravelTimeTenantIsolationTest` (blocking gate step); detail: `docs/security/rls.md` § `venue_travel_time`.
 - **The teams of a plan live on `plan_team`.** A plain tenant table (`Entity/PlanTeam.php`, filter + RLS) with a
   COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, so a line can never point at
   another club's plan; no key to `team` (the lines are written only by `PlanComposition::ensureLines`). The exception
