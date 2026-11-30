@@ -136,7 +136,7 @@ export function DeleteConfirm({
           {placedFixtures > 0 ? (
             <p className="mt-3 text-foreground">
               <strong>
-                {placedFixtures} {placedFixtures > 1 ? "matchs placés" : "match placé"} dans ce gymnase {placedFixtures > 1 ? "redeviendront" : "redeviendra"} «&nbsp;à placer&nbsp;».
+                {placedFixtures} {placedFixtures > 1 ? "matchs prévus" : "match prévu"} dans ce gymnase {placedFixtures > 1 ? "redeviendront" : "redeviendra"} «&nbsp;à placer&nbsp;».
               </strong>
               {declaredFixtures > 0 ? (
                 <>

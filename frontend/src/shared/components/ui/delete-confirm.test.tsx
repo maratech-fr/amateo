@@ -96,7 +96,7 @@ describe("DeleteConfirm", () => {
 
     expect(screen.getByText(/12 créneaux de disponibilité/)).toBeInTheDocument();
     // P4-270 — les matchs placés redeviennent « à placer », dont le sous-ensemble déclaré.
-    expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
+    expect(screen.getByText(/5 matchs prévus dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();
   });
 
@@ -110,7 +110,7 @@ describe("DeleteConfirm", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText(/1 match placé dans ce gymnase redeviendra/)).toBeInTheDocument();
+    expect(screen.getByText(/1 match prévu dans ce gymnase redeviendra/)).toBeInTheDocument();
     expect(screen.getByText(/Dont 1 déjà déclaré,/)).toBeInTheDocument();
   });
 
@@ -124,7 +124,7 @@ describe("DeleteConfirm", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText(/3 matchs placés dans ce gymnase redeviendront/)).toBeInTheDocument();
+    expect(screen.getByText(/3 matchs prévus dans ce gymnase redeviendront/)).toBeInTheDocument();
     expect(screen.queryByText(/déclaré/)).not.toBeInTheDocument();
   });
 
@@ -146,7 +146,7 @@ describe("DeleteConfirm", () => {
       />,
     );
     // La phrase dédiée est là…
-    expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
+    expect(screen.getByText(/5 matchs prévus dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();
     // …et la puce cascade des mêmes matchs a DISPARU (pas de redite).
     expect(screen.queryByText(/qui perdront leur salle/)).not.toBeInTheDocument();
