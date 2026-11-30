@@ -19,7 +19,7 @@
 |------------|---------|-------------|-------|-------------------|-----------|
 | Compte gestionnaire | User : email, prénom/nom, hash | contrat | activité + 24 mois (préavis à 23) — **comptes `is_demo` hors rétention** (P4-304 : une horloge simulée souvent passée les ferait paraître inactifs dès leur création) | `app:users:purge-inactive` (cron horaire) — anonymisation | `InactiveUsersRetentionTest` |
 | Compte jamais vérifié | User non vérifié + token | contrat (précontractuel) | 7 jours | `app:users:purge-unverified` (cron) | — |
-| Données du club | Identité d'un coach sur sa ligne de saison `coach` (prénom, nom, email/tél, **genre** — donnée ordinaire, PAS une catégorie particulière art. 9), lieu d'un gymnase (`place`, adresse et position — donnée d'établissement), équipes, plannings, contraintes | contrat (via le club) | saison courante + N-1 ; un lieu dont le dernier gymnase a disparu, reste au club jusqu'au prochain balayage (remise à zéro ou purge de rétention) | `app:seasons:purge` (cron, grâce 30 j post-bascule) puis `UnusedIdentitySweeper` ; suppression manuelle par le club (cascade, auditée) | `AccountErasureTest` (d), `PurgeCompletenessTest` |
+| Données du club | Identité d'un coach sur sa ligne de saison `coach` (prénom, nom, email/tél, **genre** — donnée ordinaire, PAS une catégorie particulière art. 9), adresse et position d'un gymnase sur sa ligne de saison `venue` (donnée d'établissement), équipes, plannings, contraintes | contrat (via le club) | saison courante + N-1 ; l'adresse d'un gymnase part avec sa ligne de saison | `app:seasons:purge` (cron, grâce 30 j post-bascule) ; suppression manuelle par le club (cascade, auditée) | `AccountErasureTest` (d), `PurgeCompletenessTest` |
 | Effacement de compte | anonymisation immédiate + purge du club resté sans gestionnaire | obligation légale (art. 17) | grâce 30 j (annulable, revalidée) | `DELETE /api/me` → `app:clubs:purge-erased` — **l'identité publique FFBB du club survit** | `AccountErasureTest` |
 | Compte sans club (P4-301) | `User.orphanNoticeSentAt` — un compte ORPHELIN (zéro adhésion active/pending, zéro demande de création de club encore vivante — prédicat unique `OrphanAccountNotifier::isOrphan`) | obligation légale (art. 17 — « garder un utilisateur relié à aucun club n'a aucun intérêt », décision fondateur 2026-10-04) | préavis par email puis grâce 30 j (annulable par toute réactivation d'accès, jamais par une simple connexion) ; comptes démo exclus | déclencheurs immédiats (désactivation/refus d'adhésion/refus de création/purge de club) best-effort via `OrphanAccountNotifier` + cron quotidien `app:users:purge-orphaned` (couvre aussi le stock au déploiement : mail PUIS 30 j, jamais supprimé sans mail) → anonymisation par `AccountErasureService` (même routine que `DELETE /api/me`) | `OrphanAccountLifecycleTest` |
 | Portabilité | export JSON compte / workspace club — **périmètre DÉRIVÉ** des entités `TenantOwnedInterface`, plus recopié (D-01) | obligation légale (art. 20) | à la demande (10/h par user) | `GET /api/me/export`, `GET /api/club/export` (management) | `RgpdExportTest` + **`RgpdExportCompletenessTest`** |
@@ -153,25 +153,19 @@ Le nom, le mail, le téléphone et le genre d'un coach vivent sur sa ligne `coac
   - Preuve : `Security/PersonErasureLeavesNoTraceTest` (bloquant) et la feature
     `effacer-une-personne-efface-tout.feature` (suite Behat `effacement-personne`).
 
-### Le lieu d'un gymnase (`place`)
+### L'adresse d'un gymnase (`venue`)
 
-L'adresse et la position d'un gymnase vivent sur `place`, une fois, au club (ADR-0006) ; la ligne `venue` n'est
-que l'usage du lieu dans une saison. C'est une donnée d'établissement, pas une donnée de personne ; elle suit
-pourtant la même vie :
+L'adresse et la position d'un gymnase vivent sur sa ligne de saison `venue` (ADR-0010), et ses temps de trajet
+dans `venue_travel_time`, une ligne par saison entre deux gymnases. C'est une donnée d'établissement, pas une
+donnée de personne ; elle suit la vie de la saison :
 
-- **Conservation** : supprimer un gymnase garde son lieu (« Charger » une version d'avant le ramène dessus,
-  adresse comprise). `UnusedIdentitySweeper::sweep($clubId)` supprime les lieux sans aucun `venue`, à
-  trois appelants (`ResetSeasonController`, `ResetClubSeasonCommand`, `PurgeSeasonsCommand`) ;
-  sa lecture SQL porte le club en clause explicite. Un lieu balayé ne se retrouve pas : « Charger » ne crée ni ne supprime
-  aucun gymnase (`PlanStates::restore`) : une version qui le désignait n'en recrée pas.
-- **Effacement du club** : `Place` est de niveau club (`FamilyCatalog::purgedWithClub()`), `ErasedClubPurger` le
-  compte comme toute ligne effacée ; le gymnase d'une saison disparue part avant son lieu (clé `RESTRICT`),
-  par la même purge des lignes de saison orphelines que pour les coachs. Gardé par
-  `PurgeCompletenessTest` (lieu sans gymnase compris).
-- **Export** : `place` sort dans l'export des données du club (dérivée de `TenantOwnedInterface`, jamais exclue) —
-  gardé par `RgpdExportCompletenessTest::testThePlaceIsExported`.
-- **Correction partagée** : corriger l'adresse dans une saison la corrige pour toutes les saisons qui désignent le
-  lieu, une saison passée archivée comprise (limite écrite, `docs/architecture/adr-0006-person-role-place-at-club.md`).
+- **Conservation** : la purge d'une saison (remise à zéro, `app:seasons:purge`) emporte ses gymnases, adresse et
+  temps de trajet compris ; « Dissocier » de la salle fédérale vide adresse, position et temps du gymnase dans sa
+  saison. Aucun balayage à part : rien n'est partagé entre saisons.
+- **Effacement du club** : `Venue` et `VenueTravelTime` sont de niveau saison (`#[Family(Level::SEASON)]`), purgés avec les
+  lignes de saison orphelines comme les coachs ; gardé par `PurgeCompletenessTest`.
+- **Export** : `venue` et `venue_travel_time` sortent dans l'export des données du club (dérivées de
+  `TenantOwnedInterface`, jamais exclues) — gardé par `RgpdExportCompletenessTest::testTheVenueAndItsTravelTimesAreExported`.
 
 ## 3. Mécanismes clés (pointeurs code)
 

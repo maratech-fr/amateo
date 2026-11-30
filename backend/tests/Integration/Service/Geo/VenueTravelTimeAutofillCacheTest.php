@@ -10,7 +10,6 @@ use App\Enum\SeasonStatus;
 use App\Service\Geo\IgnRoutingClient;
 use App\Service\Geo\TravelTimeCache;
 use App\Service\Geo\VenueTravelTimeAutofillService;
-use App\Structure\PlaceDirectory;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -23,7 +22,7 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 /**
  * C4, cache-first : un trajet entre deux gymnases calculé par l'autofill de la matrice entre dans le
- * cache de trajets du club (indexé par coordonnées, lues sur le lieu de chaque gymnase), si bien qu'un
+ * cache de trajets du club (indexé par coordonnées, lues sur chaque gymnase), si bien qu'un
  * second calcul de la même paire ne repart jamais vers IGN.
  *
  * Garde VIVANTE de la règle qu'amorçait le seed one-shot de `Version20260920120000` (le cache connaît
@@ -48,7 +47,6 @@ final class VenueTravelTimeAutofillCacheTest extends WebTestCase
             $this->em,
             new IgnRoutingClient($http, new MockClock),
             self::getContainer()->get(TravelTimeCache::class),
-            self::getContainer()->get(PlaceDirectory::class),
         );
 
         self::assertSame(1, $autofill->autofill($clubId, $seasonId)['filled'], 'témoin : la paire est calculée');
@@ -59,7 +57,7 @@ final class VenueTravelTimeAutofillCacheTest extends WebTestCase
         // La paire est rangée par identifiant de gymnase (tiré au hasard) : le sens du trajet mis en cache suit.
         $driving = $cache->lookup($clubId, IgnRoutingClient::PROFILE_CAR, 45.10, 4.10, 45.20, 4.20)
             ?? $cache->lookup($clubId, IgnRoutingClient::PROFILE_CAR, 45.20, 4.20, 45.10, 4.10);
-        self::assertNotNull($driving, 'la conduite de la paire est dans le cache du club, aux coordonnées des lieux');
+        self::assertNotNull($driving, 'la conduite de la paire est dans le cache du club, aux coordonnées des gymnases');
 
         $autofill->autofill($clubId, $seasonId);
         self::assertSame($asked, $http->getRequestsCount(), 'le second calcul se sert du cache, sans un appel IGN de plus');
@@ -87,7 +85,7 @@ final class VenueTravelTimeAutofillCacheTest extends WebTestCase
 
         foreach ([['Gymnase A', '45.1000000', '4.1000000'], ['Gymnase B', '45.2000000', '4.2000000']] as [$name, $lat, $lon]) {
             $venue = $this->newVenue($club->getId(), $season->getId(), $name);
-            $venue->placeGivenAtCreation()?->setLatitude($lat)->setLongitude($lon);
+            $venue->setLatitude($lat)->setLongitude($lon);
         }
         $this->em->flush();
         $this->em->clear();

@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace App\Service\Geo;
 
-use App\Entity\Place;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\VenueTravelTimeSource;
-use App\Structure\PlaceDirectory;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -53,8 +51,6 @@ final class VenueTravelTimeAutofillService
         // Cache-first (C4) : optionnel (défaut null) pour ne pas casser les sites de test ;
         // en prod, le conteneur l'autowire.
         private readonly ?TravelTimeCache $travelCache = null,
-        // Position des gymnases, lue sur leur lieu au club ; optionnel pour les mêmes sites de test.
-        private readonly ?PlaceDirectory $placeDirectory = null,
     ) {}
 
     /**
@@ -67,7 +63,7 @@ final class VenueTravelTimeAutofillService
      */
     public function autofill(string $clubId, string $seasonId, ?callable $onProgress = null, ?float $budgetSeconds = null): array
     {
-        // Les temps vivent au club : le calcul vise une saison NOMMÉE, qui peut ne pas être celle
+        // Le calcul vise une saison NOMMÉE, qui peut ne pas être celle
         // qu'une requête en cours a posée sur le `season_filter` (il épinglerait la lecture des
         // gymnases à cette autre saison). Chaque lecture nomme club et saison ; filtre de club et RLS
         // restent posés. Pas de réactivation (patron SeasonTransitionService).
@@ -140,12 +136,12 @@ final class VenueTravelTimeAutofillService
             $row = $existing[$key] ?? null;
 
             if ($pair['drivingNeeded'] && null !== $drivingValue) {
-                $row ??= $this->newRow($clubId, $a, $b);
+                $row ??= $this->newRow($clubId, $seasonId, $a, $b);
                 $row->setDrivingMinutes($drivingValue)->setDrivingSource(VenueTravelTimeSource::AUTO);
                 $wrote = true;
             }
             if ($pair['walkingNeeded'] && null !== $walkingValue) {
-                $row ??= $this->newRow($clubId, $a, $b);
+                $row ??= $this->newRow($clubId, $seasonId, $a, $b);
                 $row->setWalkingMinutes($walkingValue)->setWalkingSource(VenueTravelTimeSource::AUTO);
                 $wrote = true;
             }
@@ -300,10 +296,10 @@ final class VenueTravelTimeAutofillService
             $a = $pair['a'];
             $b = $pair['b'];
             $key = $a->getId() . '|' . $b->getId();
-            $startLat = (float) $this->placeOf($a)->getLatitude();
-            $startLon = (float) $this->placeOf($a)->getLongitude();
-            $endLat = (float) $this->placeOf($b)->getLatitude();
-            $endLon = (float) $this->placeOf($b)->getLongitude();
+            $startLat = (float) $a->getLatitude();
+            $startLon = (float) $a->getLongitude();
+            $endLat = (float) $b->getLatitude();
+            $endLon = (float) $b->getLongitude();
 
             if ($pair['drivingNeeded']) {
                 $jobs[] = ['key' => $key . '|' . IgnRoutingClient::PROFILE_CAR, 'profile' => IgnRoutingClient::PROFILE_CAR, 'startLat' => $startLat, 'startLon' => $startLon, 'endLat' => $endLat, 'endLon' => $endLon];
@@ -317,13 +313,13 @@ final class VenueTravelTimeAutofillService
     }
 
     /**
-     * Les temps au club servis pour la saison (les deux lieux y ont un gymnase), nommés par ses gymnases.
+     * Les temps de la saison, par couple de gymnases.
      *
-     * @return array<string, PlaceTravelTime> keyed by "venueAId|venueBId"
+     * @return array<string, VenueTravelTime> keyed by "venueAId|venueBId"
      */
     private function existingByCouple(string $clubId, string $seasonId): array
     {
-        $repository = $this->entityManager->getRepository(PlaceTravelTime::class);
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
         $map = [];
         foreach ($repository->forSeason($clubId, $seasonId) as $served) {
             $map[$served['venueAId'] . '|' . $served['venueBId']] = $served['row'];
@@ -332,21 +328,14 @@ final class VenueTravelTimeAutofillService
         return $map;
     }
 
-    /** Un temps neuf au club, entre les lieux des deux gymnases. */
-    private function newRow(string $clubId, Venue $a, Venue $b): PlaceTravelTime
+    /** Un temps neuf de la saison, entre les deux gymnases. */
+    private function newRow(string $clubId, string $seasonId, Venue $a, Venue $b): VenueTravelTime
     {
-        return PlaceTravelTime::between($clubId, $a->getPlaceId(), $b->getPlaceId());
+        return VenueTravelTime::between($clubId, $seasonId, $a->getId(), $b->getId());
     }
 
     private function isGeolocated(Venue $venue): bool
     {
-        $place = $this->placeOf($venue);
-
-        return null !== $place->getLatitude() && null !== $place->getLongitude();
-    }
-
-    private function placeOf(Venue $venue): Place
-    {
-        return ($this->placeDirectory ?? new PlaceDirectory($this->entityManager))->of($venue);
+        return null !== $venue->getLatitude() && null !== $venue->getLongitude();
     }
 }

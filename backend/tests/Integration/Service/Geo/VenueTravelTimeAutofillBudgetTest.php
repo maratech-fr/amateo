@@ -114,7 +114,7 @@ final class VenueTravelTimeAutofillBudgetTest extends WebTestCase
 
         for ($i = 0; $i < $count; ++$i) {
             $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase ' . $i);
-            $this->placeOf($venue)->setLatitude(\sprintf('45.%06d', 700000 + $i))->setLongitude(\sprintf('4.%06d', 800000 + $i));
+            $this->managedVenue($venue)->setLatitude(\sprintf('45.%06d', 700000 + $i))->setLongitude(\sprintf('4.%06d', 800000 + $i));
             $this->em->persist($venue);
         }
         $this->em->flush();

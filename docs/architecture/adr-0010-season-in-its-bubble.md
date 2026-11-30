@@ -1,8 +1,8 @@
 # ADR-0010 — La saison dans sa bulle : la personne et le lieu appartiennent à la saison
 
-- **Status**: accepted, réalisé en partie (la personne) — Date: 2026-11-29 (décision fondateur 2026-11-29).
-  Le lieu et les trajets (décision 4) ne sont pas encore réalisés : ils suivent la personne, sur le même patron.
-  Remplace en partie l'[ADR-0006](adr-0006-person-role-place-at-club.md) (sa moitié « personne »).
+- **Status**: accepted, réalisé en partie (personne, lieu et trajets) — Date: 2026-11-29 (décision fondateur 2026-11-29).
+  Reste à réaliser : la saison quittée ne garde que les noms (décision 6). Remplace l'[ADR-0006](adr-0006-person-role-place-at-club.md)
+  en entier.
 
 ## Contexte
 
@@ -23,10 +23,15 @@ naissance.
    2026-2027 et 2027-2028 : deux lignes, chacune avec son nom et son téléphone ; corriger l'une ne touche pas l'autre
    (`SeasonTransitionService::copyCoaches`).
 3. **Supprimer un coach supprime son identité de la saison**, et « Charger » une version d'avant ne la ramène pas.
-   Plus de fiche orpheline à balayer : `UnusedIdentitySweeper` ne garde que la moitié « lieu ».
-4. **Le lieu et les trajets appartiennent aussi à la saison** (adresse et position sur le gymnase, temps de trajet
-   par saison entre deux gymnases, recopiés à la saison suivante) ; `place`, `place_travel_time` et `PlaceDirectory`
-   disparaissent. Décidé, **pas encore réalisé** : tant que ce n'est pas livré, l'ADR-0006 reste vrai pour le lieu.
+   Plus de fiche orpheline à balayer : `UnusedIdentitySweeper` n'existe plus.
+4. **Le lieu et les trajets appartiennent aussi à la saison** : `venue` porte `address`, `latitude` et `longitude`
+   (`Entity/Venue.php`) ; le temps de trajet vit par saison entre deux gymnases (`Entity/VenueTravelTime.php`, couple
+   rangé `venue_a_id < venue_b_id`, deux clés composées vers `venue (id, club_id)`, RLS). « Préparer la saison
+   suivante » recopie adresse, position et temps (`SeasonTransitionService::copyVenues`, `copyTravelTimes`), puis plus
+   aucun lien. Exemple : Nord–Sud 12 min en 2026-2027, corrigé à 15 en 2027-2028, reste 12 en 2026-2027. « Dissocier »
+   un gymnase de sa salle fédérale vide numéro fédéral, adresse, position et temps dans sa saison, sans rien créer ;
+   le recalcul qui suit un déplacement ne vise que sa saison ; supprimer un gymnase annonce et emporte ses temps ; un
+   gymnase recréé repart sans adresse ni temps. `place`, `place_travel_time` et `PlaceDirectory` n'existent plus.
 5. **Effacer une personne désigne chacune de ses lignes de coach** (`PersonEraser::erase(clubId, coachIds)`,
    `app:people:erase --coach` répété). Une ligne du même nom non désignée n'est jamais effacée (elle peut être celle
    d'une homonyme) : la commande la nomme par identifiant, aussi en `--dry-run`. Une ligne inconnue ou d'un autre
@@ -43,9 +48,13 @@ naissance.
   désigne alors chaque ligne.
 - **Le nom reste dans les demandes figées des versions déjà générées** (c'est le nom de la ligne, par identifiant) ;
   le mail et le téléphone n'y ont jamais figuré. L'effacement le remplace comme avant (`PersonEraser::PLACEHOLDER`).
-- **Migration réversible** (`Version20261215120000`) : elle s'annule si un coach n'a pas sa fiche dans son club ; le
-  retour rejoue la conversion du lot 3 (une fiche par ligne de coach, RLS et clé composée au même patron) mais ne
-  reconstruit pas le partage d'une fiche entre deux saisons.
+- **Migrations réversibles** : `Version20261215120000` (personne) s'annule si un coach n'a pas sa fiche dans son club ;
+  le retour rejoue la conversion du lot 3 (une fiche par ligne de coach, RLS et clé composée au même patron) mais ne
+  reconstruit pas le partage d'une fiche entre deux saisons. `Version20261216120000` (lieu et trajets) : un lieu par
+  gymnase, sans fusion (un lieu partagé devient deux), un temps entre lieux par temps de saison ; le partage d'un lieu
+  entre saisons et un lieu sans gymnase ne se reconstruisent pas.
+- **Corriger une adresse ne vaut que dans sa saison** : une saison déjà préparée garde l'ancienne ; un lieu sans
+  gymnase (et ses temps) disparaît à la conversion.
 - **L'export de portabilité du club garde les contacts** (la ligne `coach` sort dans l'export des données du club,
   décision fondateur) ; aucun autre export ne les porte.
 

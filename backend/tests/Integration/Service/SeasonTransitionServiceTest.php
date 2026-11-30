@@ -163,19 +163,26 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         // L'intensité côté entraînement suit la recopie (non-défaut : prouve le set).
         self::assertSame(RuleIntensity::HARD, $newTeamLink->getTrainingIntensity());
 
-        // Lot 3, PR 5 — le temps de trajet vit au club, entre deux lieux : la saison suivante n'en reçoit
-        // AUCUNE copie, elle lit la même ligne, puisque ses gymnases copiés sont aux mêmes lieux ; minutes ET
-        // source MANUAL intactes.
-        $travels = $this->em->getConnection()->fetchAllAssociative(
-            'SELECT place_a_id::text AS place_a_id, place_b_id::text AS place_b_id, driving_minutes, driving_source FROM place_travel_time WHERE club_id = ?',
-            [$club->getId()],
+        // Lot 6, PR 7b — le temps de trajet vit dans sa saison, entre deux gymnases : la saison suivante reçoit sa
+        // copie, entre les gymnases COPIÉS (jamais un id de N), rangée plus petit identifiant d'abord ; minutes ET source
+        // MANUAL intactes. La ligne de la saison en cours reste, à l'identique.
+        $travelsOf = fn (string $seasonId): array => $this->em->getConnection()->fetchAllAssociative(
+            'SELECT venue_a_id::text AS venue_a_id, venue_b_id::text AS venue_b_id, driving_minutes, driving_source FROM venue_travel_time WHERE club_id = ? AND season_id = ?',
+            [$club->getId(), $seasonId],
         );
-        $newPlaces = [$newVenues[0]->getPlaceId(), $newVenues[1]->getPlaceId()];
-        sort($newPlaces, \SORT_STRING);
+        $newVenueIds = [$newVenues[0]->getId(), $newVenues[1]->getId()];
+        sort($newVenueIds, \SORT_STRING);
         self::assertSame(
-            [['place_a_id' => $newPlaces[0], 'place_b_id' => $newPlaces[1], 'driving_minutes' => 22, 'driving_source' => 'MANUAL']],
-            $travels,
-            'une seule ligne au club, entre les lieux que les gymnases copiés partagent, sans recopie',
+            [['venue_a_id' => $newVenueIds[0], 'venue_b_id' => $newVenueIds[1], 'driving_minutes' => 22, 'driving_source' => 'MANUAL']],
+            $travelsOf($target->getId()),
+            'la saison suivante a sa ligne, entre les gymnases copiés, minutes et source recopiées',
+        );
+        $sourceVenueIds = [$refs['venueA']->getId(), $refs['venueB']->getId()];
+        sort($sourceVenueIds, \SORT_STRING);
+        self::assertSame(
+            [['venue_a_id' => $sourceVenueIds[0], 'venue_b_id' => $sourceVenueIds[1], 'driving_minutes' => 22, 'driving_source' => 'MANUAL']],
+            $travelsOf($season->getId()),
+            'la ligne de la saison en cours reste, à l\'identique',
         );
 
         // Team: name untouched (lot 9, PR 6 : le gymnase imposé ne vit plus sur l'équipe ; sa règle « impose ce gymnase »
@@ -674,12 +681,12 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $this->em->flush();
         $venueB = $this->venue($club, $season, 'Gym B');
 
-        // Un temps de trajet A↔B saisi à la main, au club entre les deux lieux (lot 3, PR 5) : la saison N+1
-        // doit le lire tel quel, sans copie (sinon régression muette).
-        [$loP, $hiP] = strcmp($venueA->getPlaceId(), $venueB->getPlaceId()) > 0 ? [$venueB->getPlaceId(), $venueA->getPlaceId()] : [$venueA->getPlaceId(), $venueB->getPlaceId()];
+        // Un temps de trajet A↔B de la saison, saisi à la main (lot 6, PR 7b) : la saison N+1 doit en recevoir la copie,
+        // entre les gymnases copiés (sinon régression muette).
+        [$loV, $hiV] = strcmp($venueA->getId(), $venueB->getId()) > 0 ? [$venueB->getId(), $venueA->getId()] : [$venueA->getId(), $venueB->getId()];
         $this->em->getConnection()->executeStatement(
-            'INSERT INTO place_travel_time (id, version, created_at, updated_at, club_id, place_a_id, place_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, 22, \'MANUAL\')',
-            [Uuid::v4()->toRfc4122(), $club->getId(), $loP, $hiP],
+            'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, ?, 22, \'MANUAL\')',
+            [Uuid::v4()->toRfc4122(), $club->getId(), $season->getId(), $loV, $hiV],
         );
 
         $slot = new VenueTrainingSlot;

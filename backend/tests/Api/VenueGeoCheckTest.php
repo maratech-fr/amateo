@@ -110,7 +110,7 @@ final class VenueGeoCheckTest extends WebTestCase
     {
         $this->scopeGucToClub($club->getId());
         $venue = $this->newVenue($club->getId(), $season->getId(), $name)->setExternalRef($externalRef);
-        $this->placeOf($venue)->setLatitude($latitude)->setLongitude($longitude);
+        $this->managedVenue($venue)->setLatitude($latitude)->setLongitude($longitude);
         $this->em->persist($venue);
         $this->em->flush();
 

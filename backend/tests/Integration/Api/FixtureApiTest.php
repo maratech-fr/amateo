@@ -10,7 +10,6 @@ use App\Entity\ClubUser;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
 use App\Entity\OpponentVenueLink;
-use App\Entity\Place;
 use App\Entity\PublicHoliday;
 use App\Entity\Season;
 use App\Entity\Sport;
@@ -1208,9 +1207,7 @@ final class FixtureApiTest extends WebTestCase
         if (null !== $this->em->find(Venue::class, self::VENUE_ID)) {
             return;
         }
-        $place = (new Place)->setClubId($this->club->getId());
-        $this->em->persist($place);
-        $venue = new Venue($place);
+        $venue = new Venue;
         $venue->setId(self::VENUE_ID);
         $venue->setClubId($this->club->getId());
         $venue->setSeasonId($this->season->getId());

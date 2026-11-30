@@ -35,7 +35,7 @@ disent l'ancienne règle sont réécrits en conséquence.
 ## 1. Les principes
 
 1. **La structure du club est « équipes + gymnases + coachs et salariés ».** Elle appartient à la
-   saison ; l'identité d'une personne et d'un lieu appartient au club.
+   saison, adresse du gymnase et identité des coachs comprises (ADR-0010).
 2. **Les règles, les contraintes et la grille des créneaux appartiennent au plan.** Le socle est un
    plan comme les autres.
 3. **Le socle est froid, et chaque planning vit dans sa bulle** (fondateur, 2026-11-28). Travailler
@@ -61,7 +61,7 @@ jamais qui l'a écrit (§6) ; sur les matchs, Amateo avertit et le gestionnaire 
 ```mermaid
 flowchart TB
   P["PLATEFORME<br/>référentiels communs · offres · pack sport et fédération"]
-  C["CLUB<br/>comptes et droits · abonnement · personnes · lieux et trajets"]
+  C["CLUB<br/>comptes et droits · abonnement"]
   S["SAISON<br/>calendrier<br/>structure : équipes, gymnases, coachs et salariés<br/>matchs : compétitions, rencontres"]
   PL["PLAN<br/>composition · règles et contraintes · grille des créneaux · réservations et verrous"]
   V["VERSION<br/>l'état complet du plan à une génération · les séances placées"]
@@ -71,7 +71,7 @@ flowchart TB
 | Niveau | Ce qu'il porte | Durée de vie |
 |---|---|---|
 | **Plateforme** | Vacances scolaires, jours fériés, offres ; pack sport (catégories, niveaux, fédération) | Permanent |
-| **Club** | Comptes et droits d'accès ; l'abonnement de chaque saison ; **personnes** (nom, contact) ; **lieux** (adresse, coordonnées) et temps de trajet entre eux | Traverse les saisons |
+| **Club** | Comptes et droits d'accès ; l'abonnement de chaque saison | Traverse les saisons |
 | **Saison** | L'année sportive ; le calendrier (fermetures, vacances) ; la **structure** ; les **matchs** | Une année |
 | **Plan** | Sa **participation** (quelles équipes et quels gymnases sont cochés) ; ses **séances** par équipe ; ses **règles** ; sa **grille** ; ses **réservations**. Jamais la structure, coach principal compris | Tant que le plan existe |
 | **Version** | Une **copie complète de l'état du plan** au moment de la génération, et les séances placées | Tant qu'on la garde |
@@ -82,7 +82,7 @@ flowchart TB
 |---|---|---|---|
 | Nom, e-mail, téléphone d'une personne | Sur le coach, recopiés chaque saison | Sur la ligne du coach de la saison, recopiés à « Préparer la saison suivante », sans lien ensuite (ADR-0010 ; la fiche au club de l'ADR-0006 est renversée) | Libre |
 | Rôle coach, rôle salarié | Le coach est la personne ; salarié = une case | **Rôle**, à la saison, sur la même ligne | Libre, statut salarié compris |
-| Adresse, coordonnées d'un lieu | Sur le gymnase, recopiés chaque saison | **Lieu**, au club | Libre |
+| Adresse, coordonnées d'un gymnase | Sur le gymnase, recopiés chaque saison | Sur le gymnase de la saison, recopiés à « Préparer la saison suivante », sans lien ensuite (ADR-0010) | Libre |
 | Nom, couleur d'un gymnase | Gymnase de saison | Gymnase de saison | Libre |
 | Nom d'une équipe | Équipe de saison ; part au moteur et entre dans l'empreinte | Équipe de saison | **Libre** |
 | Catégorie, niveau, genre, rang de priorité d'une équipe | Équipe de saison | Équipe de saison | Froid (le niveau est protégé si l'équipe est engagée en compétition) |
@@ -93,7 +93,7 @@ flowchart TB
 | Règles et contraintes (indisponibilités comprises) | Saison, surchargées par exception en période | **Plan**, pour tous | Froid |
 | Réservations, verrous, mutualisations | Plan (socle = « pas de plan ») | **Plan**, pour tous | Froid |
 | Passerelles entre équipes | Saison | **Plan** : une règle du socle (§12) | Froid |
-| Temps de trajet entre deux lieux | Saison, recopié chaque année | **Club** (§13) | Libre |
+| Temps de trajet entre deux gymnases | Saison, recopié chaque année | Saison, recopié à « Préparer la saison suivante », sans lien ensuite (ADR-0010, §13) | Libre |
 | Règle de trajet (cran, battement) | Saison | **Plan** (§13) | Froid |
 | Occupations de gymnase (information) | Saison, copie par plan | Plan | Libre |
 | Séances placées, diagnostics | Version | Version | — |
@@ -344,8 +344,8 @@ souhait).
 
 ## 13. Le gymnase, le lieu et les trajets
 
-Décidé avec le fondateur le 2026-11-20. Rappel de ce qui précède : le lieu vit au club, le gymnase
-de la saison est l'usage qu'on en fait cette année (§2, §3) ; la grille et les occupations
+Décidé avec le fondateur le 2026-11-20. Rappel de ce qui précède : le gymnase vit dans sa saison, adresse comprise
+(ADR-0010, qui renverse le lieu au club décidé alors) ; la grille et les occupations
 appartiennent au plan ; les ouvertures aux matchs appartiennent au module matchs (§18) ; supprimer
 un gymnase est une suppression forte (§14).
 
@@ -354,12 +354,11 @@ un gymnase est une suppression forte (§14).
    sur le gymnase pour le socle (`Venue.php:74`) et dans une ligne d'exception pour une période.
 2. **Libre et froid sur un gymnase** : le nom, la couleur et l'adresse sont libres ; « divisible en
    deux » est froid, parce qu'il change le nombre d'équipes qu'on peut y placer.
-3. **Les temps de trajet** : le temps entre deux lieux est un fait, il vit au club, une fois, et
-   n'est plus recopié chaque saison ; c'est une information libre (le corriger ne périme aucun
+3. **Les temps de trajet** : le temps entre deux gymnases est un fait de la saison, recopié à la
+   saison suivante puis indépendant (ADR-0010) ; c'est une information libre (le corriger ne périme aucun
    planning, la génération suivante prend la nouvelle valeur). La règle de trajet (obligatoire,
    préférée ou inactive, battement toléré) est un choix : elle appartient au plan, comme les autres
-   règles. Aujourd'hui le barème est rangé par saison (`VenueTravelTime.php:57-83`) alors que le
-   trajet calculé est déjà rangé au club (`ClubTravelCache.php`, en-tête). Limite assumée : avec
+   règles. Le trajet calculé, lui, reste rangé au club (`ClubTravelCache.php`, en-tête). Limite assumée : avec
    une règle « obligatoire », un planning déjà validé peut ne plus la respecter après une
    correction de temps, sans signalement.
 
@@ -539,7 +538,7 @@ restaurés.
 
 | Quoi | Ce qui se passe |
 |---|---|
-| Personnes (lignes de coach), lieux, temps de trajet | Recopiés dans la nouvelle saison, sans lien ensuite (ADR-0010) ; le lieu et les trajets suivent en PR 7b |
+| Personnes (lignes de coach), lieux, temps de trajet | Recopiés dans la nouvelle saison, sans lien ensuite (ADR-0010) |
 | Équipes, rôles de coach et de salarié, gymnases de saison, adjoints | Recopiés dans la nouvelle saison |
 | Réglages du socle en vigueur (composition, règles dont les passerelles, grille, réservations) | Recopiés comme état de travail du nouveau socle |
 | Entente entre clubs d'une équipe, mutualisations du socle | **Non**, voulu (fondateur, 2026-11-19) : rien ne garantit qu'une entente dure la saison suivante. Comportement actuel conservé |

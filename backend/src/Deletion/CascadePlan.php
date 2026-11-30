@@ -20,6 +20,7 @@ use App\Entity\TeamMatchHabit;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
+use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintScope;
 use App\Plans\PlanComposition;
 
@@ -105,6 +106,10 @@ final class CascadePlan
             // Lot 4, PR 3b — les lignes du gymnase dans chaque plan partent toutes ; la fenêtre n'annonce que ses
             // réglages de période, les lignes de période qui diffèrent du défaut (la case du planning de saison n'en est pas un).
             new DeleteByFieldStep(PlanVenue::class, 'venueId', new ImpactLabel('venue_period_override', 'réglage de période', 'réglages de période'), countedWhen: PlanComposition::VENUE_PERIOD_SETTING_DQL),
+            // Les temps de trajet du gymnase, dans sa saison, partent avec lui (couple rangé : le gymnase peut
+            // tenir l'une ou l'autre colonne, comme une passerelle).
+            new DeleteByFieldStep(VenueTravelTime::class, 'venueAId', new ImpactLabel('venue_travel_time_a', 'barème de trajet', 'barèmes de trajet')),
+            new DeleteByFieldStep(VenueTravelTime::class, 'venueBId', new ImpactLabel('venue_travel_time_b', 'barème de trajet', 'barèmes de trajet')),
             new DeleteByFieldStep(Reservation::class, 'venueId', new ImpactLabel('venue_reservation', 'réservation d\'équipe', 'réservations d\'équipe')),
             new DeleteByFieldStep(ScheduleSlotTemplate::class, 'venueId', new ImpactLabel('venue_slot_template', 'séance placée dans vos plannings', 'séances placées dans vos plannings')),
             new DeleteByFieldStep(ScheduleDiagnostic::class, 'venueId', null),

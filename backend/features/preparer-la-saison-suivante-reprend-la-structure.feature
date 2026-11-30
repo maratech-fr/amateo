@@ -7,10 +7,10 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
   Le coach d'une saison porte son nom, son e-mail et son téléphone : la saison suivante les recopie,
   puis aucune saison ne touche plus l'autre. Corriger un coach dans une saison ne le corrige pas dans
   l'autre, et le retirer d'une saison ne le retire pas de l'autre.
-  Les gymnases des deux saisons sont aux mêmes lieux : corriger l'adresse d'un gymnase dans une
-  saison la corrige dans l'autre, mais le dissocier de sa salle fédérale ne vaut que pour sa saison.
-  Le temps de trajet entre deux gymnases est celui de leurs lieux : le corriger dans une saison le
-  corrige dans l'autre.
+  Le gymnase d'une saison porte son adresse et sa position, et le temps de trajet entre deux gymnases
+  est celui de leur saison : la saison suivante les recopie, puis aucune saison ne touche plus l'autre.
+  Corriger une adresse ou un temps de trajet dans une saison ne le corrige pas dans l'autre, et
+  dissocier un gymnase de sa salle fédérale ne vide que le gymnase de sa saison.
   La saison suivante reprend aussi les réservations, les passerelles, les règles de bien-être, les
   séances de chaque équipe et les cases « participe » du planning de saison ; ni les groupes mutualisés ni l'entente ne la suivent. Elle part du
   planning de saison en vigueur : une modification qui attend la validation ne la suit pas. Un club
@@ -72,19 +72,19 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Alors « Dominique » garde son ancien e-mail dans la saison suivante
     Quand je supprime le coach « Camille » de la saison suivante
     Alors « Camille » entraîne toujours ses équipes dans la saison en cours, avec son nom et son e-mail
-    # L'adresse et la position d'un gymnase vivent une fois, au club : son lieu.
-    # Le gymnase d'une saison est l'usage de ce lieu cette saison-là.
-    Et les 3 gymnases de la saison suivante sont aux mêmes lieux
+    # L'adresse et la position d'un gymnase vivent sur sa ligne de la saison : la saison suivante les recopie,
+    # puis une correction ne vaut que dans la saison où on la fait.
+    Et les 3 gymnases de la saison suivante portent l'adresse et la position de ceux de la saison en cours
     Quand je corrige l'adresse du « Gymnase Nord » dans la saison suivante
-    Alors le « Gymnase Nord » de la saison en cours a cette adresse
-    # Le temps de trajet entre deux lieux vit une fois, au club : il vaut pour toutes les saisons, sans recopie.
-    Et le temps de trajet entre le « Gymnase Nord » et le « Gymnase Sud » est le même dans les deux saisons
+    Alors le « Gymnase Nord » de la saison en cours garde son ancienne adresse
+    # Le temps de trajet entre deux gymnases est celui de leur saison : recopié, puis indépendant.
+    Et le temps de trajet Nord–Sud de la saison suivante vaut 12 minutes en voiture, comme en saison en cours
     Quand je le corrige à 15 minutes en voiture dans la saison suivante
-    Alors il vaut 15 minutes en voiture dans la saison en cours
-    # Dissocier ne vaut que pour la saison où on le fait : le gymnase y passe sur un lieu neuf, sans adresse.
+    Alors il vaut toujours 12 minutes en voiture dans la saison en cours
+    # Dissocier vide le gymnase de sa saison, sans rien créer : celui de l'autre saison garde tout.
     Quand je dissocie le « Gymnase Nord » de sa salle fédérale dans la saison suivante
-    Alors le « Gymnase Nord » de la saison en cours garde son adresse et ses temps de trajet
-    Et le « Gymnase Nord » de la saison suivante n'a plus d'adresse, sur un lieu distinct de celui de la saison en cours
+    Alors le « Gymnase Nord » de la saison suivante n'a plus ni adresse, ni position, ni temps de trajet
+    Et le « Gymnase Nord » de la saison en cours garde son adresse et ses temps de trajet
 
   Plan du scénario: La saison suivante part du planning en vigueur, jamais d'une modification qui attend la validation
     Étant donné un petit club dont l'offre complète règle aussi la saison suivante
