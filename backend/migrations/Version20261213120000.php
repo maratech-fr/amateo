@@ -16,7 +16,7 @@ use Doctrine\Migrations\AbstractMigration;
  *  2. `UNIQUE (id, club_id)` sur `team`, `venue`, `coach` et `"constraint"`, la cible des clés composées ;
  *  3. une clé `fk_<table>_<colonne>_club : (colonne, club_id) → cible (id, club_id)` par colonne déclarée
  *     (`#[RefersTo]`, une seule cible, DELETE ou CLEAR) : NO ACTION, non différable — la base refuse, la suppression
- *     (`CascadePlan`) efface ; les deux cascades vers un coach d'avant le lot restent ;
+ *     (`CascadePlan`) efface ; seules `coach_wish_token.coach_id` et `conflict_mail_receipt.coach_id`, qui partaient déjà avec leur coach, gardent ON DELETE CASCADE, leur clé composée remplaçant leur clé simple (`down` rend les clés simples) ;
  *  4. un index sur chaque colonne qui n'en avait pas.
  *
  * Exclues (écart E2 du plan) : `scope_target_id` de `constraint` et `match_constraint` (une colonne, trois cibles),
@@ -84,6 +84,16 @@ final class Version20261213120000 extends AbstractMigration
         'idx_conflict_mail_receipt_coach_id' => ['conflict_mail_receipt', 'coach_id'],
     ];
 
+    /**
+     * Les deux clés simples en cascade vers un coach d'avant le lot : leur clé composée les remplace, en cascade.
+     *
+     * @var array<string, string> nom de la clé => table
+     */
+    private const array SIMPLE_COACH_CASCADES = [
+        'fk_coach_wish_token_coach' => 'coach_wish_token',
+        'fk_conflict_mail_receipt_coach' => 'conflict_mail_receipt',
+    ];
+
     private static function keyName(string $table, string $column): string
     {
         return \sprintf('fk_%s_%s_club', $table, $column);
@@ -128,9 +138,14 @@ final class Version20261213120000 extends AbstractMigration
             $this->addSql(\sprintf('ALTER TABLE "%s" ADD CONSTRAINT %s UNIQUE (id, club_id)', $table, $name));
         }
 
-        // 3. Les clés, sans effacement.
+        // 3. Les clés, sans effacement ; les deux colonnes qui partaient déjà avec leur coach gardent la cascade, portée
+        //    par la clé composée qui remplace leur clé simple.
+        foreach (self::SIMPLE_COACH_CASCADES as $name => $table) {
+            $this->addSql(\sprintf('ALTER TABLE %s DROP CONSTRAINT %s', $table, $name));
+        }
         foreach (self::COLUMNS as [$table, $column, $target]) {
-            $this->addSql(\sprintf('ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, club_id) REFERENCES "%s" (id, club_id)', $table, self::keyName($table, $column), $column, $target));
+            $cascade = 'coach_id' === $column && \in_array($table, self::SIMPLE_COACH_CASCADES, true) ? ' ON DELETE CASCADE' : '';
+            $this->addSql(\sprintf('ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s, club_id) REFERENCES "%s" (id, club_id)%s', $table, self::keyName($table, $column), $column, $target, $cascade));
         }
 
         // 4. Les index manquants.
@@ -149,6 +164,9 @@ final class Version20261213120000 extends AbstractMigration
         }
         foreach (self::TARGETS as $table => $name) {
             $this->addSql(\sprintf('ALTER TABLE "%s" DROP CONSTRAINT %s', $table, $name));
+        }
+        foreach (self::SIMPLE_COACH_CASCADES as $name => $table) {
+            $this->addSql(\sprintf('ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (coach_id) REFERENCES coach (id) ON DELETE CASCADE', $table, $name));
         }
     }
 }
