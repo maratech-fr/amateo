@@ -1030,9 +1030,11 @@ final class DeletionImpactParityTest extends KernelTestCase
     public function testDeletingAVenueAnnouncesAndDeletesItsTravelTimes(): void
     {
         [$club, $season] = $this->seed();
-        $venue = $this->venue($club, $season, 'Coubertin');
-        $other = $this->venue($club, $season, 'Debarros');
-        $third = $this->venue($club, $season, 'Gerland');
+        // Identifiants rangés : le gymnase supprimé tient la colonne B du premier couple et la colonne A du second.
+        $suffix = substr(bin2hex(random_bytes(6)), 0, 12);
+        $other = $this->persisted($this->newVenue($club->getId(), $season->getId(), 'Debarros', '00000000-0000-4000-8000-' . $suffix));
+        $venue = $this->persisted($this->newVenue($club->getId(), $season->getId(), 'Coubertin', '80000000-0000-4000-8000-' . $suffix));
+        $third = $this->persisted($this->newVenue($club->getId(), $season->getId(), 'Gerland', 'ffffffff-0000-4000-8000-' . $suffix));
 
         $ofTheVenue = $this->travelTime($club, $venue, $other);
         $alsoOfTheVenue = $this->travelTime($club, $third, $venue);
@@ -1452,6 +1454,13 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
+        $this->em->flush();
+
+        return $venue;
+    }
+
+    private function persisted(Venue $venue): Venue
+    {
         $this->em->flush();
 
         return $venue;
