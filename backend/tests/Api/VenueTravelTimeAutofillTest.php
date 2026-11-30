@@ -6,10 +6,10 @@ namespace App\Tests\Api;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\SeasonStatus;
 use App\Enum\VenueTravelTimeSource;
 use App\Service\Geo\IgnRoutingClient;
@@ -56,7 +56,7 @@ final class VenueTravelTimeAutofillTest extends WebTestCase
 
         // Une valeur MANUAL POSÉE d'avance sur la voiture du couple A–B, walking laissé nul.
         [$lo, $hi] = $this->normalize($a->getId(), $b->getId());
-        $manual = PlaceTravelTime::between($club->getId(), $a->getPlaceId(), $b->getPlaceId())
+        $manual = VenueTravelTime::between($club->getId(), $a->getSeasonId(), $a->getId(), $b->getId())
             ->setDrivingMinutes(15)->setDrivingSource(VenueTravelTimeSource::MANUAL);
         $this->em->persist($manual);
         $this->em->flush();
@@ -234,16 +234,16 @@ final class VenueTravelTimeAutofillTest extends WebTestCase
         return strcasecmp($x, $y) > 0 ? [$y, $x] : [$x, $y];
     }
 
-    private function travelRow(Club $club, string $lo, string $hi): PlaceTravelTime
+    private function travelRow(Club $club, string $lo, string $hi): VenueTravelTime
     {
         $row = $this->travelRowOrNull($club, $lo, $hi);
-        self::assertInstanceOf(PlaceTravelTime::class, $row);
+        self::assertInstanceOf(VenueTravelTime::class, $row);
 
         return $row;
     }
 
-    /** Le temps au club entre les lieux des deux gymnases (lot 3, PR 5). */
-    private function travelRowOrNull(Club $club, string $lo, string $hi): ?PlaceTravelTime
+    /** Le temps de la saison entre les deux gymnases. */
+    private function travelRowOrNull(Club $club, string $lo, string $hi): ?VenueTravelTime
     {
         $this->scopeGucToClub($club->getId());
         $this->em->clear();
@@ -251,16 +251,16 @@ final class VenueTravelTimeAutofillTest extends WebTestCase
         $venueB = $this->em->find(Venue::class, $hi);
         self::assertInstanceOf(Venue::class, $venueA);
         self::assertInstanceOf(Venue::class, $venueB);
-        $couple = PlaceTravelTime::between($club->getId(), $venueA->getPlaceId(), $venueB->getPlaceId());
+        $couple = VenueTravelTime::between($club->getId(), $venueA->getSeasonId(), $venueA->getId(), $venueB->getId());
 
-        return $this->em->getRepository(PlaceTravelTime::class)->findOneBy(['placeAId' => $couple->getPlaceAId(), 'placeBId' => $couple->getPlaceBId()]);
+        return $this->em->getRepository(VenueTravelTime::class)->findOneBy(['venueAId' => $couple->getVenueAId(), 'venueBId' => $couple->getVenueBId()]);
     }
 
     private function geoVenue(Club $club, Season $season, string $name, ?string $latitude, ?string $longitude): Venue
     {
         $this->scopeGucToClub($club->getId());
         $venue = $this->newVenue($club->getId(), $season->getId(), $name);
-        $this->placeOf($venue)->setLatitude($latitude)->setLongitude($longitude);
+        $this->managedVenue($venue)->setLatitude($latitude)->setLongitude($longitude);
         $this->em->persist($venue);
         $this->em->flush();
 

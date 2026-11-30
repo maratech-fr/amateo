@@ -7,7 +7,6 @@ namespace App\Tests\Integration\Plans;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Constraint;
-use App\Entity\Place;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\Season;
@@ -292,9 +291,7 @@ final class PlanStatesTest extends KernelTestCase
     {
         $clubId = $this->club->getId();
         $seasonId = $this->season->getId();
-        $place = (new Place)->setClubId($clubId);
-        $this->em->persist($place);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($seasonId)->setName('Gymnase Nord')->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName('Gymnase Nord')->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
         $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($this->soclePlanId)

@@ -5,19 +5,16 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Entity\Coach;
-use App\Entity\Place;
 use App\Entity\Venue;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Le décor des tests crée un coach comme l'application le fait depuis la PR 7a du lot 6 : une ligne de coach de la
- * saison qui porte son identité (nom, mail, téléphone, genre) ; et un gymnase comme depuis la PR 4 du lot 3 : un lieu
- * au club (adresse, position), puis le gymnase de la saison qui le pointe. Une seule maison pour ces gestes, que les
- * tests reprennent au lieu de poser l'adresse sur `Venue`.
+ * saison qui porte son identité (nom, mail, téléphone, genre) ; et un gymnase comme depuis la PR 7b : une ligne de
+ * gymnase de la saison qui porte son adresse et sa position. Une seule maison pour ces gestes.
  *
- * Noyau démarré (`KernelTestCase`, `WebTestCase`) : les objets sont confiés à l'EntityManager (persist, sans flush),
- * le lieu avant le gymnase, pour que la clé étrangère composée `(place_id, club_id)` le trouve au flush de
- * l'appelant. Sans noyau (test unitaire) : les objets restent en mémoire.
+ * Noyau démarré (`KernelTestCase`, `WebTestCase`) : les objets sont confiés à l'EntityManager (persist, sans flush).
+ * Sans noyau (test unitaire) : les objets restent en mémoire.
  */
 trait CreatesPeopleAndPlacesTrait
 {
@@ -32,35 +29,29 @@ trait CreatesPeopleAndPlacesTrait
         return $coach;
     }
 
-    /**
-     * Un gymnase de saison comme l'application le crée depuis la PR 4 du lot 3 : un lieu neuf au club
-     * (adresse et position, vides ici), puis le gymnase de la saison qui en est l'usage.
-     */
+    /** Un gymnase de saison, sans adresse ni position. */
     private function newVenue(string $clubId, string $seasonId, string $name, ?string $id = null): Venue
     {
-        $place = (new Place)->setClubId($clubId);
-        $venue = new Venue($place)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
         // L'identifiant choisi se pose avant que l'EntityManager ne prenne le gymnase en charge (un test qui range des couples en dépend).
         if (null !== $id) {
             $venue->setId($id);
         }
 
         if (static::$booted) {
-            $em = static::getContainer()->get(EntityManagerInterface::class);
-            $em->persist($place);
-            $em->persist($venue);
+            static::getContainer()->get(EntityManagerInterface::class)->persist($venue);
         }
 
         return $venue;
     }
 
-    /** Le lieu dont un gymnase est l'usage, relu en base (le test qui le modifie le flush lui-même). */
-    private function placeOf(Venue $venue): Place
+    /** La ligne du gymnase, relue en base (le test qui la modifie la flush lui-même). */
+    private function managedVenue(Venue $venue): Venue
     {
-        $place = static::getContainer()->get(EntityManagerInterface::class)->find(Place::class, $venue->getPlaceId());
-        \assert($place instanceof Place, 'le gymnase pointe un lieu qui existe');
+        $managed = static::getContainer()->get(EntityManagerInterface::class)->find(Venue::class, $venue->getId());
+        \assert($managed instanceof Venue, 'la ligne du gymnase existe');
 
-        return $place;
+        return $managed;
     }
 
     /** La ligne du coach, relue en base (le test qui la modifie la flush lui-même). */

@@ -125,6 +125,10 @@ final class TravelTimeConversionMigrationTest extends KernelTestCase
     private function restorePreConversionSchema(): void
     {
         $this->admin->executeStatement('DROP TABLE IF EXISTS place_travel_time CASCADE');
+        // Les lieux du lot 3 (`Version20261125120000`), que la conversion lit : retirés depuis par le lot 6, PR 7b.
+        $this->admin->executeStatement('CREATE TABLE IF NOT EXISTS place (id UUID NOT NULL, version INT DEFAULT 1 NOT NULL, created_at TIMESTAMP(0) WITH TIME ZONE NOT NULL, updated_at TIMESTAMP(0) WITH TIME ZONE NOT NULL, club_id UUID NOT NULL, address VARCHAR(255) DEFAULT NULL, latitude NUMERIC(10, 7) DEFAULT NULL, longitude NUMERIC(10, 7) DEFAULT NULL, PRIMARY KEY (id))');
+        $this->admin->executeStatement('CREATE UNIQUE INDEX IF NOT EXISTS uniq_place_id_club ON place (id, club_id)');
+        $this->admin->executeStatement('ALTER TABLE venue ADD COLUMN IF NOT EXISTS place_id UUID DEFAULT NULL');
         $this->admin->executeStatement(
             'CREATE TABLE IF NOT EXISTS venue_travel_time (id UUID NOT NULL, version INT DEFAULT 1 NOT NULL, created_at TIMESTAMP(0) WITH TIME ZONE NOT NULL, '
             . 'updated_at TIMESTAMP(0) WITH TIME ZONE NOT NULL, club_id UUID NOT NULL, season_id UUID NOT NULL, venue_a_id UUID NOT NULL, venue_b_id UUID NOT NULL, '

@@ -6,7 +6,6 @@ namespace App\Tests\CrossStack;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
-use App\Entity\Place;
 use App\Entity\PlanTeam;
 use App\Entity\Team;
 use App\Entity\Venue;
@@ -119,7 +118,7 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
      */
     private function buildPayload(): array
     {
-        $venue = new Venue((new Place)->setClubId(self::CLUB_ID))
+        $venue = new Venue()
             ->setId('venue-1')
             ->setClubId(self::CLUB_ID)
             ->setSeasonId(self::SEASON_ID)

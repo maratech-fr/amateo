@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Plans;
 
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
-use App\Entity\Place;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -153,9 +152,7 @@ final class SidelinedTeamPinsTest extends KernelTestCase
 
     private function venue(string $name): Venue
     {
-        $place = (new Place)->setClubId($this->club->getId());
-        $this->em->persist($place);
-        $venue = new Venue($place);
+        $venue = new Venue;
         $venue->setClubId($this->club->getId());
         $venue->setSeasonId($this->season->getId());
         $venue->setName($name);

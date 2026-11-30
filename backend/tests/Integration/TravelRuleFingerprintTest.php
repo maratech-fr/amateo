@@ -6,10 +6,10 @@ namespace App\Tests\Integration;
 
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
-use App\Entity\PlaceTravelTime;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
+use App\Entity\VenueTravelTime;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\RuleIntensity;
@@ -117,8 +117,8 @@ final class TravelRuleFingerprintTest extends KernelTestCase
         self::assertNotSame([], $this->request()['venueTravelTimes'] ?? [], 'témoin : le premier temps saisi part bien au moteur');
         self::assertSame($before, $this->fingerprint(), 'saisir le premier temps de trajet ne périme rien : il est libre');
 
-        $travel = $this->em->find(PlaceTravelTime::class, $travel->getId());
-        self::assertInstanceOf(PlaceTravelTime::class, $travel);
+        $travel = $this->em->find(VenueTravelTime::class, $travel->getId());
+        self::assertInstanceOf(VenueTravelTime::class, $travel);
         $travel->setDrivingMinutes(25);
         $this->em->flush();
         self::assertSame($before, $this->fingerprint(), 'le corriger ne périme rien non plus');
@@ -178,10 +178,10 @@ final class TravelRuleFingerprintTest extends KernelTestCase
     }
 
     /** Le temps de trajet entre les deux gymnases du décor, saisi à la main. */
-    private function addTravelTime(int $minutes): PlaceTravelTime
+    private function addTravelTime(int $minutes): VenueTravelTime
     {
-        $travel = (new PlaceTravelTime)->setClubId($this->clubId)
-            ->setPlaces($this->venues[0]->getPlaceId(), $this->venues[1]->getPlaceId())
+        $travel = (new VenueTravelTime)->setClubId($this->clubId)->setSeasonId($this->venues[0]->getSeasonId())
+            ->setVenues($this->venues[0]->getId(), $this->venues[1]->getId())
             ->setDrivingMinutes($minutes)->setDrivingSource(VenueTravelTimeSource::MANUAL);
         $this->em->persist($travel);
 

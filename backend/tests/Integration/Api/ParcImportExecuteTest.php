@@ -7,7 +7,6 @@ namespace App\Tests\Integration\Api;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Place;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
 use App\Entity\Season;
@@ -190,10 +189,8 @@ final class ParcImportExecuteTest extends WebTestCase
 
         $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'Palais Neuf']);
         self::assertInstanceOf(Venue::class, $venue);
-        // Lot 3, PR 4 : le gymnase créé est l'usage d'un lieu neuf du club, sans adresse (le fichier n'en porte pas).
-        $place = $this->em->find(Place::class, $venue->getPlaceId());
-        self::assertInstanceOf(Place::class, $place, 'le gymnase dérivé reçoit son lieu');
-        self::assertSame([$this->club->getId(), null, null, null], [$place->getClubId(), $place->getAddress(), $place->getLatitude(), $place->getLongitude()], 'un lieu du club, sans adresse ni position');
+        // Le gymnase créé n'a ni adresse ni position (le fichier n'en porte pas).
+        self::assertSame([$this->club->getId(), null, null, null], [$venue->getClubId(), $venue->getAddress(), $venue->getLatitude(), $venue->getLongitude()], 'un gymnase du club, sans adresse ni position');
         $slot = $this->em->getRepository(VenueTrainingSlot::class)->findOneBy(['clubId' => $this->club->getId(), 'venueId' => $venue->getId()]);
         self::assertInstanceOf(VenueTrainingSlot::class, $slot);
         self::assertSame(75, $slot->getDurationMinutes(), 'la durée de la case est transportée au créneau');

@@ -196,6 +196,12 @@ final class VenueTravelTimeApiTest extends WebTestCase
         self::assertSame(12, $this->responseData()['drivingMinutes'] ?? null, 'la valeur n\'a pas bougé');
     }
 
+    protected function setUp(): void
+    {
+        $this->client = self::createClient();
+        $this->em = self::getContainer()->get(EntityManagerInterface::class);
+    }
+
     private function uuid(): string
     {
         $bytes = random_bytes(16);
@@ -203,12 +209,6 @@ final class VenueTravelTimeApiTest extends WebTestCase
         $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
 
         return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
-    }
-
-    protected function setUp(): void
-    {
-        $this->client = self::createClient();
-        $this->em = self::getContainer()->get(EntityManagerInterface::class);
     }
 
     /** Une saison de plus du club, décalée de `$offset` ans de la saison en cours (−1 : archivée, +1 : la suivante). */
