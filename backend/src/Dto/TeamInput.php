@@ -47,9 +47,6 @@ class TeamInput
     #[Groups(['write'])]
     public ?int $maxSessionsPerDay = null;
 
-    #[Groups(['write'])]
-    public ?bool $isActive = null;
-
     #[Assert\Choice(callback: [TeamLevel::class, 'values'])]
     #[Groups(['write'])]
     public ?string $level = null;

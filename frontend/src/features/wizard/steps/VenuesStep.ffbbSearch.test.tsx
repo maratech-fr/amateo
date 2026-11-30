@@ -82,7 +82,6 @@ vi.mock("../queries", () => ({
         name: body.name,
         color: body.color ?? "#3498DB",
         canSplit: body.canSplit ?? false,
-        isActive: true,
         externalRef: body.externalRef ?? null,
         address: body.address ?? null,
         latitude: body.latitude ?? null,

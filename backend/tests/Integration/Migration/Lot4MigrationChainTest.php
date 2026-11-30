@@ -131,8 +131,20 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * l'une d'elles (forme : `ForeignKeyMatchesDeclarationTest`) ; s'annule sur une ligne qui désigne un objet absent
      * ou d'un autre club, en nommant table et colonne (testTheForeignKeysMigrationIsCancelledOnARowOutsideItsClub). Les
      * demandes des références restent identiques (testTheMigratedDecorGivesTheReferenceRequest).
+     *
+     * Lot 6, PR 4 « le planning de saison a ses coches », réversible (annexe de la v4, point 6) : s'annule si une équipe
+     * ou un gymnase a `is_active` faux (la mesure 1 du §6 en attend zéro) ; une ligne `plan_venue` par gymnase au
+     * planning de saison, cochée, à l'identifiant calculé (`PlanVenue::socleLineId`, md5 de « plan_venue|<plan>|<gymnase> ») ;
+     * les copies des versions du planning de saison reçoivent la même ligne au même identifiant et perdent la clé
+     * `isActive` de leurs gymnases (`Lot6CopiesConversionTest`) ; s'annule si le compte diffère. Les colonnes `is_active`
+     * restent, ni lues ni écrites ; leur suppression est la PR 10. Les demandes des références restent identiques
+     * (testTheMigratedDecorGivesTheReferenceRequest) ; testTheSocleVenueConversionGivesEveryVenueItsCheckedLine,
+     * testTheSocleVenueConversionIsCancelledOnAnInactiveTeamOrVenue, testTheSocleVenueConversionGoesDownAndUpAgain.
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION];
+
+    /** Lot 6, PR 4 : la ligne de gymnase du planning de saison. */
+    private const string SOCLE_VENUE_LINES_MIGRATION = 'DoctrineMigrations\Version20261214120000';
 
     /** Lot 9, PR 6 : le jour de match et le gymnase imposé quittent l'équipe. */
     private const string TEAM_FIELDS_MIGRATION = 'DoctrineMigrations\Version20261212120000';
@@ -591,8 +603,9 @@ final class Lot4MigrationChainTest extends KernelTestCase
             default => [$nord => [true, true, null], $sud => [false, false, [6 => 'OPEN']]],
         };
         self::assertSame($expected, $this->venueLinesOf($admin, $periodPlan), 'chaque réglage de gymnase devient sa ligne, champ par champ');
-        self::assertSame([], $this->venueLinesOf($admin, $seasonPlan), 'aucune ligne de gymnase au plan de saison');
-        self::assertSame(2, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_venue WHERE season_id = ?', [self::DECOR_SEASON]), 'une ligne par (plan de période, gymnase), ni plus ni moins');
+        // Lot 6, PR 4 : la chaîne joue aussi la ligne de gymnase du planning de saison, cochée, au défaut.
+        self::assertSame([$nord => [true, false, null], $sud => [true, false, null]], $this->venueLinesOf($admin, $seasonPlan), 'au planning de saison, une ligne cochée par gymnase (lot 6, PR 4)');
+        self::assertSame(4, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_venue WHERE season_id = ?', [self::DECOR_SEASON]), 'une ligne par (plan, gymnase), planning de saison compris, ni plus ni moins');
         self::assertSame(0, (int) $admin->fetchOne(
             'SELECT COUNT(*) FROM plan_venue l JOIN schedule_plan p ON p.id = l.schedule_plan_id WHERE l.club_id <> p.club_id OR l.season_id <> p.season_id',
         ), 'chaque ligne porte le club et la saison de son plan');
@@ -1175,6 +1188,99 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame($target, $admin->fetchOne('SELECT team_id FROM team_coach WHERE id = ?', [self::DECOR_TEAM_COACH]), 'la ligne fautive reste, visible');
     }
 
+    /**
+     * Lot 6, PR 4 (ligne 14 du plan) : chaque gymnase de la saison reçoit sa ligne au planning de saison, cochée, sans
+     * fermeture levée ni masque, à l'identifiant calculé ; les lignes des plans de période ne bougent pas ; une ligne
+     * par (plan, gymnase), ni plus ni moins. La demande reste celle de la référence (cas 11 et 12 de
+     * testTheMigratedDecorGivesTheReferenceRequest).
+     */
+    #[TestWith(['socle-11-socle-complet'])]
+    #[TestWith(['periode-12-vacances-reglages'])]
+    public function testTheSocleVenueConversionGivesEveryVenueItsCheckedLine(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::FOREIGN_KEYS_MIGRATION);
+        self::assertSame(0, $code, 'les migrations d\'avant la PR 4 se jouent sur le décor : ' . $output);
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = ?', [self::DECOR_SEASON, 'SEASON']);
+        $periodLinesBefore = $admin->fetchAllAssociative('SELECT id, schedule_plan_id, venue_id, participates, closure_lifted, day_overrides FROM plan_venue WHERE schedule_plan_id <> ? ORDER BY id', [$seasonPlan]);
+        self::assertSame([], $this->venueLinesOf($admin, $seasonPlan), 'témoin : avant la PR 4, aucune ligne de gymnase au planning de saison');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'la conversion se joue : ' . $output);
+
+        self::assertContains(self::SOCLE_VENUE_LINES_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration est enregistrée');
+        $venues = array_map(strval(...), $admin->fetchFirstColumn('SELECT id FROM venue WHERE season_id = ? ORDER BY id', [self::DECOR_SEASON]));
+        self::assertSame(array_values(self::DECOR_VENUES), $venues, 'témoin : les deux gymnases du décor');
+        self::assertSame(array_fill_keys($venues, [true, false, null]), $this->venueLinesOf($admin, $seasonPlan), 'une ligne cochée par gymnase au planning de saison, au défaut');
+        foreach ($venues as $venueId) {
+            $hash = md5('plan_venue|' . $seasonPlan . '|' . $venueId);
+            $expected = \sprintf('%s-%s-%s-%s-%s', substr($hash, 0, 8), substr($hash, 8, 4), substr($hash, 12, 4), substr($hash, 16, 4), substr($hash, 20, 12));
+            self::assertSame($expected, $admin->fetchOne('SELECT id FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$seasonPlan, $venueId]), 'l\'identifiant de la ligne est calculé, le même qu\'en PHP');
+        }
+        self::assertSame($periodLinesBefore, $admin->fetchAllAssociative('SELECT id, schedule_plan_id, venue_id, participates, closure_lifted, day_overrides FROM plan_venue WHERE schedule_plan_id <> ? ORDER BY id', [$seasonPlan]), 'les lignes des plans de période ne bougent pas');
+        $plans = (int) $admin->fetchOne('SELECT COUNT(*) FROM schedule_plan WHERE season_id = ?', [self::DECOR_SEASON]);
+        self::assertSame(\count($venues) * $plans, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_venue WHERE season_id = ?', [self::DECOR_SEASON]), 'une ligne par (plan, gymnase), planning de saison compris, ni plus ni moins');
+        self::assertSame(0, (int) $admin->fetchOne(
+            'SELECT COUNT(*) FROM plan_venue l JOIN schedule_plan p ON p.id = l.schedule_plan_id WHERE l.club_id <> p.club_id OR l.season_id <> p.season_id',
+        ), 'chaque ligne porte le club et la saison de son plan');
+        self::assertTrue($this->columnExists($admin, 'team', 'is_active'), 'la colonne is_active de l\'équipe reste (sa suppression est la PR 10)');
+        self::assertTrue($this->columnExists($admin, 'venue', 'is_active'), 'celle du gymnase aussi');
+    }
+
+    /**
+     * Lot 6, PR 4, décors faussés (ligne 14 du plan), joués après la PR 3 : une équipe ou un gymnase a `is_active` faux
+     * (la mesure 1 du §6 en attend zéro : aucun écran ne le bascule). La conversion s'annule : elle n'est pas
+     * enregistrée, aucune ligne de gymnase n'est posée au planning de saison, la valeur fautive reste visible.
+     */
+    #[TestWith(['socle-11-socle-complet', 'team'])]
+    #[TestWith(['socle-11-socle-complet', 'venue'])]
+    public function testTheSocleVenueConversionIsCancelledOnAnInactiveTeamOrVenue(string $decor, string $table): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::FOREIGN_KEYS_MIGRATION);
+        self::assertSame(0, $code, 'les migrations d\'avant la PR 4 se jouent sur le décor : ' . $output);
+        $target = 'team' === $table ? self::DECOR_TEAMS['SM1'] : self::DECOR_VENUES['Gymnase Sud'];
+        self::assertSame(1, $admin->executeStatement(\sprintf('UPDATE %s SET is_active = false WHERE id = ?', $table), [$target]), \sprintf('témoin : un objet de %s désactivé', $table));
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = ?', [self::DECOR_SEASON, 'SEASON']);
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, \sprintf('la conversion refuse un objet de %s inactif : %s', $table, $output));
+        self::assertNotContains(self::SOCLE_VENUE_LINES_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
+        self::assertSame([], $this->venueLinesOf($admin, $seasonPlan), 'aucune ligne de gymnase n\'est posée au planning de saison');
+        self::assertFalse((bool) $admin->fetchOne(\sprintf('SELECT is_active FROM %s WHERE id = ?', $table), [$target]), 'la valeur fautive reste, visible');
+    }
+
+    /**
+     * Lot 6, PR 4 (annexe de la v4, point 6 : la PR 4 reste réversible) : le retour retire les lignes de gymnase du
+     * planning de saison et laisse celles des périodes ; l'aller les remet, à l'identique.
+     */
+    #[TestWith(['periode-12-vacances-reglages'])]
+    public function testTheSocleVenueConversionGoesDownAndUpAgain(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+        $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = ?', [self::DECOR_SEASON, 'SEASON']);
+        $all = 'SELECT id, schedule_plan_id, venue_id, participates, closure_lifted, day_overrides FROM plan_venue ORDER BY id';
+        $up = $admin->fetchAllAssociative($all);
+        self::assertNotSame([], $this->venueLinesOf($admin, $seasonPlan), 'témoin : après l\'aller, le planning de saison a ses lignes de gymnase');
+        $periodLines = array_values(array_filter($up, static fn (array $row): bool => $row['schedule_plan_id'] !== $seasonPlan));
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrationsUpTo(self::FOREIGN_KEYS_MIGRATION);
+        self::assertSame(0, $code, 'le retour se joue : ' . $output);
+        self::assertNotContains(self::SOCLE_VENUE_LINES_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'le retour désenregistre la migration');
+        self::assertSame([], $this->venueLinesOf($admin, $seasonPlan), 'le retour retire les lignes de gymnase du planning de saison');
+        self::assertSame($periodLines, $admin->fetchAllAssociative($all), 'et laisse celles des périodes');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
+        self::assertSame($up, $admin->fetchAllAssociative($all), 'l\'aller remet les lignes à l\'identique');
+    }
+
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */
     protected function setUp(): void
     {
@@ -1229,6 +1335,13 @@ final class Lot4MigrationChainTest extends KernelTestCase
         $server->executeStatement(\sprintf('DROP DATABASE IF EXISTS %s WITH (FORCE)', self::caseName()));
         $server->close();
         parent::tearDown();
+    }
+
+    /** Une migration jouée est figée dans son noyau : chaque passe se joue dans un noyau neuf, sur la même base. */
+    private function ensureKernelShutdownAndBoot(): void
+    {
+        self::ensureKernelShutdown();
+        self::bootKernel();
     }
 
     /**

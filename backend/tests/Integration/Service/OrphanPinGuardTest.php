@@ -415,6 +415,10 @@ final class OrphanPinGuardTest extends WebTestCase
         // Contre-épreuve du cas précédent : même overlay, épinglage qui retombe bien.
         $this->em->persist($this->slotTemplate(2, '18:00', LockLevel::HARD));
         $this->em->flush();
+        // Lot 6, PR 4 : un planning où aucune équipe ne participe est bloqué. L'équipe du décor, créée après la naissance
+        // des vacances, y arrive décochée (bulle) : le gestionnaire la coche, sans quoi le refus serait celui-là.
+        self::getContainer()->get(PlanComposition::class)->lineOf($this->planId, '11111111-1111-4111-8111-111111111111')->setParticipating(true);
+        $this->em->flush();
         $overlayId = $this->overlay->getId();
 
         $this->client->request('POST', '/api/schedules/' . $overlayId . '/generate', [], [], $this->headers());

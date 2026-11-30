@@ -10,8 +10,8 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
   saison la corrige dans l'autre, mais le dissocier de sa salle fédérale ne vaut que pour sa saison.
   Le temps de trajet entre deux gymnases est celui de leurs lieux : le corriger dans une saison le
   corrige dans l'autre.
-  La saison suivante reprend aussi les réservations, les passerelles, les règles de bien-être et les
-  séances de chaque équipe ; ni les groupes mutualisés ni l'entente ne la suivent. Elle part du
+  La saison suivante reprend aussi les réservations, les passerelles, les règles de bien-être, les
+  séances de chaque équipe et les cases « participe » du planning de saison ; ni les groupes mutualisés ni l'entente ne la suivent. Elle part du
   planning de saison en vigueur : une modification qui attend la validation ne la suit pas. Un club
   qui n'a jamais validé son planning de saison part de son état de travail.
 
@@ -29,6 +29,7 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Et les « U13F1 » passés à 2 séances par semaine
     Et les « U17F1 » et les « U15F1 » mutualisés
     Et les « SM1 » en entente avec « Club voisin »
+    Et « Loisir » et le « Gymnase Sud » décochés du planning de saison
     Quand je prépare la saison suivante
     # Règles : les cinq règles semées à l'inscription du club, plus celle qui impose un gymnase.
     # Le planning de saison n'a jamais été validé : la saison suivante part de l'état de travail.
@@ -46,6 +47,7 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Et les « U13F1 » ont 2 séances par semaine dans la saison suivante
     Et ni le groupe mutualisé ni l'entente ne suivent la saison suivante
     Et la grille reprise est celle du planning de saison de la saison suivante
+    Et « Loisir » et le « Gymnase Sud » restent décochés dans le planning de saison de la saison suivante
     # Chaque saison a sa compétition d'office « Amicaux » : née à l'inscription du club, et à la préparation de la suivante.
     Et chaque saison du club a sa compétition « Amicaux », une seule
     Et la règle de la saison suivante impose le « Gymnase Nord » de la saison suivante, pas celui de la saison en cours

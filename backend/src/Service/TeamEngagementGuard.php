@@ -31,8 +31,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  * déjà les rencontres.
  *
  * Ce qui reste LIBRE, et doit le rester : le `priorityTierId` / `tierOrder` (la
- * perception que le club a de son équipe — ça bouge) et `isActive` (qui sert aux
- * plannings de période, pas au périmètre de la saison).
+ * perception que le club a de son équipe — ça bouge) et sa case « participe » (qui sert aux
+ * plannings, pas au périmètre de la saison).
  *
  * `isEngaged()` et `engagedTeamIds()` répondent à la MÊME question — l'une pour la
  * garde d'écriture, l'autre pour le contrat de lecture qui l'affiche. Deux façons de

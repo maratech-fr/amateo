@@ -144,6 +144,14 @@ Raison du nombre : chaque PR se relit en une séance ; trois portent une convers
 - Naissance d'une période (question 1) : coche, séances et plafond lus sur le planning de saison en vigueur.
 - Tests : lignes 14 à 20. `/security-review` : **oui** (routes neuves, données lues par la génération).
 
+**Livrée le 2026-11-30 (PR 4), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **Migration réversible** (`Version20261214120000`, et non irréversible comme ci-dessus) : les deux colonnes `is_active` restent jusqu'à la PR 10, sans plus aucun lecteur ni écrivain de comportement.
+- (b) **Un gymnase naît de sa coche en vigueur, comme une équipe** : une période qui naît lit sur le planning de saison en vigueur la coche de chaque gymnase, en plus de la coche, des séances et du plafond de chaque équipe ; « Préparer la saison suivante » reprend les deux coches.
+- (c) **Le filtre `isActive` de la mutualisation est retiré** : `SharedTrainingBlockStateProcessorTest::testAnInactiveTeamIsRejected` l'est avec lui.
+- (d) **« Aucune équipe ne participe à ce planning » et « Aucun gymnase ne participe… » bloquent pour tout plan**, planning de saison compris (Récap et trois guichets, `GenerationBlockersGuard`) ; référence de demande 26 ; `Lot6CopiesConversionTest` est bloquant (`ci.yml` et `blocking-tests.md`).
+- (e) **Limite** : un gymnase sans ligne de plan est lu coché par `PlanComposition::uncheckedOf` et `noneChecked`, ce qui contredit la doctrine « une ligne manque, on lève » du docblock de `PlanComposition` ; repris aux restes de classe A de l'annexe 2.
+- (f) **Le filtre 4 de `buildForSocle`** (équipe décochée) n'a aucun effet visible seul : la défense est gardée.
+
 ### PR 5 · « Une déclaration par objet » (aucun comportement ne change)
 - `shared/structure/teams.ts`, `venues.ts`, `coaches.ts` ; les neuf types et les trois ponts supprimés ; imports adaptés. Tests : ligne 21. `/security-review` : non.
 
@@ -897,5 +905,6 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - L1:740, L1:742 — messages de bord (démo avant le 1er mai ; club sans équipe, règle de groupe par l'API).
 - L8:146 — console démo : « aujourd'hui » sur l'horloge réelle.
 - L8:302, L8:303 — baisser un palier sous le nombre d'équipes sans avertissement ; « Charger » au-dessus du palier sans prévenir.
+- PR 4 — `PlanComposition::uncheckedOf` et `noneChecked` lisent un gymnase sans ligne coché : les aligner sur la doctrine du docblock (une ligne manque, on lève), ou écrire la limite dans le docblock, avec les décors sans lignes.
 - Documents à recaler (déjà levés dans le code) : `lot-conception-decoupage.md:404` (« §7.2 ») ; P4-618 (5) ; L9:215 ; consigne c du lot 2 ; bulle `TouchedPlans`.
 Hors lot (gardés ailleurs) : L2:397 (lot 10, `ImportGate`) ; L8:98 (geste de mise en production) ; L9:270-271 (mesures faites le 2026-11-29).

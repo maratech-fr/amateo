@@ -7,7 +7,8 @@ Fonctionnalité: Chaque planning vit dans sa bulle
   revoir. Une doléance reçue avant la modification du planning de saison le dit. Le retravailler ne détruit rien : le planning validé
   reste en vigueur tant qu'une copie de travail n'est pas validée, et l'écran dit quand des
   modifications attendent la validation. Tant qu'aucun planning de saison n'a été validé, on ne peut pas
-  générer un planning de période : il n'y a pas de base sur laquelle l'adapter.
+  générer un planning de période : il n'y a pas de base sur laquelle l'adapter. Chaque planning a ses cases
+  « participe » : aucune n'en commande une autre.
 
   Plan du scénario: Valider une règle ajoutée au planning de saison ne supprime aucun planning de période et ne vaut que pour une période née ensuite
     Étant donné un petit club dont le planning de saison est en vigueur
@@ -59,6 +60,24 @@ Fonctionnalité: Chaque planning vit dans sa bulle
       | objet                                                  |
       | l'équipe « Loisir 2 »                                  |
       | le gymnase « Est », ouvert dans la grille des vacances |
+
+  Plan du scénario: Une case ne commande aucune autre : décocher puis valider dans le planning de saison ne touche aucune période, et l'inverse
+    Les vacances de février, nées avant, gardent leur case et leur version, et ne sont pas à revoir ; décocher dans les vacances ne touche pas le planning de saison.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et des vacances de février préparées avec une version, où <objet> est coché
+    Quand je décoche <objet> du planning de saison et valide
+    Alors sa case reste cochée dans les vacances de février
+    Et les vacances de février subsistent, avec leur version
+    Et les vacances de février n'affichent pas « à revoir »
+    Quand je recoche <objet> du planning de saison et valide
+    Alors les vacances de février n'affichent pas « à revoir »
+    Quand je décoche <autre> des vacances de février
+    Alors sa case reste cochée dans le planning de saison
+
+    Exemples:
+      | objet           | autre            |
+      | « U17M1 »       | « SM1 »          |
+      | « Gymnase Sud » | « Gymnase Nord » |
 
   Plan du scénario: Ni un nom, ni un verrou ne s'annoncent à la validation ; une séance déplacée s'annonce pour information
     Une séance déplacée figure dans la liste, sans être du froid ; un verrou et un nom n'y figurent pas. Déplacer

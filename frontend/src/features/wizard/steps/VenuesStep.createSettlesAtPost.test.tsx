@@ -76,7 +76,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const GYM_ONE: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null };
+const GYM_ONE: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null };
 
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);

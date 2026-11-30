@@ -6,11 +6,13 @@ Fonctionnalité: Charger une version ramène son état
   n'est créé ni supprimé ; leurs noms et ce qui vit hors du planning ne changent pas. Sur un petit club
   réaliste (palier 60 s).
 
-  Scénario: Charger la version 1 remet la grille, les réservations, les règles et les séances par équipe
+  Scénario: Charger la version 1 remet la grille, les réservations, les règles, les séances par équipe et les cases du planning
     Étant donné un planning de saison en version 2
+    Et « U17F1 » et le « Gymnase Sud » décochés du planning de saison après la version 2
     Quand je charge la version 1
     Alors la grille, les réservations et les règles sont celles de la version 1
     Et chaque équipe a les séances de la version 1
+    Et « U17F1 » et le « Gymnase Sud » sont de nouveau cochés dans le planning de saison
 
   Scénario: Charger la version 1 remet tout le froid du planning de saison, sans toucher aux noms ni à ce qui vit hors du planning
     Étant donné un planning de saison généré avec une passerelle, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal et un coach-joueur

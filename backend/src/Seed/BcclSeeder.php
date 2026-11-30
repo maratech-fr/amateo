@@ -430,7 +430,6 @@ final class BcclSeeder
                 $venue->setSeasonId($season->getId());
                 $venue->setName($vd['name']);
                 $venue->setSource('fixture');
-                $venue->setIsActive(true);
                 $manager->persist($venue);
             }
             // Identity colour + divisibility + ancre FFBB (seeded, re-applied on re-run).
@@ -694,7 +693,6 @@ final class BcclSeeder
                 $team->setLevel($teamData['level']);
                 $team->setGender($teamData['gender']);
                 $team->setTierOrder($tierOrder);
-                $team->setIsActive(true);
                 $manager->persist($team);
                 $teams[$teamData['name']] = $team;
                 $createdSessions[$team->getId()] = ['sessionsPerWeek' => $teamData['sessionsPerWeek']];

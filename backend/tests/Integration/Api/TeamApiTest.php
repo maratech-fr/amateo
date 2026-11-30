@@ -89,7 +89,8 @@ final class TeamApiTest extends WebTestCase
         self::assertSame('U11 Boys', $data['name']);
         self::assertSame('M', $data['gender']);
         self::assertSame(2, $data['sessionsPerWeek']);
-        self::assertTrue($data['isActive']);
+        // Lot 6, PR 4 (contrat §5) : la participation vit sur la ligne du plan, `isActive` n'est plus servi.
+        self::assertArrayNotHasKey('isActive', $data);
     }
 
     public function testTierOrderIsWritableOnCreate(): void
@@ -244,7 +245,13 @@ final class TeamApiTest extends WebTestCase
         self::assertSame('Updated Name', $data['name']);
         self::assertSame('F', $data['gender']);
         self::assertSame(3, $data['sessionsPerWeek']);
-        self::assertFalse($data['isActive']);
+        // Lot 6, PR 4 (contrat §5) : `isActive` envoyé est ignoré — ni servi, ni écrit ; l'équipe participe toujours au
+        // planning de saison (sa case est la ligne du plan, `PlanLinesApiTest`).
+        self::assertArrayNotHasKey('isActive', $data);
+        self::assertTrue((bool) $this->em->getConnection()->fetchOne(
+            'SELECT l.participates FROM plan_team l JOIN schedule_plan p ON p.id = l.schedule_plan_id WHERE l.team_id = ? AND p.type = \'SEASON\'',
+            [$team->getId()],
+        ), 'isActive envoyé ne décoche pas l\'équipe du planning de saison');
     }
 
     public function testDeleteTeam(): void

@@ -54,7 +54,6 @@ const venueOf = (over: Partial<Venue> = {}): Venue => ({
   name: "Alpha",
   color: "#3498DB",
   canSplit: false,
-  isActive: true,
   externalRef: null,
   address: null,
   latitude: null,

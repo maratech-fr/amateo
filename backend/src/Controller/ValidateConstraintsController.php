@@ -442,10 +442,8 @@ final class ValidateConstraintsController extends AbstractController
         $repository = $this->entityManager->getRepository(Reservation::class);
 
         if (null === $calendarEntryId) {
-            return $repository->findBy(
-                ['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $this->soclePlan->idOf($seasonId)],
-                ['id' => 'ASC'],
-            );
+            // Lot 6, PR 4 : celles d'un gymnase décoché du planning de saison ne partent pas au solveur.
+            return $this->generationBlockersGuard->socleReservationsInPayload($clubId, $seasonId, $this->soclePlan->idOf($seasonId));
         }
 
         // P2-14 : le plan et ses gymnases désactivés viennent de la SÉLECTION déjà

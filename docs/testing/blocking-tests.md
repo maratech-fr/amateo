@@ -426,8 +426,10 @@ brouillon et régénéré, période sur place et comblée, placement club entier
 groupe sous leurs trois formes avec le jour de match enregistré d'une équipe sans habitude, règle de
 groupe datée d'un plan de période, temps de trajet, puis ce que le lot 4 range dans le plan [socle complet,
 plan de vacances et plan de fermeture réglés, verdict `/validate-assignments` d'un déplacement dans le socle
-et dans une période, puis le filet des matchs du lot 7 : deux équipes dans une division, amicaux, suivi fédéral, coupes, puis le filet du lot 5 : socle de la saison suivante née par le vrai geste depuis un socle complet en vigueur, placement avec une équipe créée après la validation, puis le filet du lot 9 : socle au trajet obligatoire réglé, à la passerelle obligatoire et à la règle éteinte, la même règle éteinte cochée dans un plan de vacances, placement aux règles de match à bornes ouvertes]. Chute attendue si une règle de groupe vise d'autres équipes, si le jour de match émis
-change ou si un réglage de période n'entre plus dans la demande ; le Lot Gate ne joue que cette suite) ·
+et dans une période, puis le filet des matchs du lot 7 : deux équipes dans une division, amicaux, suivi fédéral, coupes, puis le filet du lot 5 : socle de la saison suivante née par le vrai geste depuis un socle complet en vigueur, placement avec une équipe créée après la validation, puis le filet du lot 9 : socle au trajet obligatoire réglé, à la passerelle obligatoire et à la règle éteinte, la même règle éteinte cochée dans un plan de vacances, placement aux règles de match à bornes ouvertes, puis le
+lot 6 : socle régénéré où une équipe et un gymnase sont décochés du planning de saison, référence 26]. Chute attendue si une règle de groupe vise d'autres équipes, si le jour de match émis
+change, si un réglage de période n'entre plus dans la demande ou si une case décochée du planning de saison laisse
+partir l'objet ou ce qui le nomme ; le Lot Gate ne joue que cette suite) ·
 `Integration/EngineRequestKeySourcesTest` (axes *constraint semantics* + *generation pipeline*, lot
 conception 5 PR 2 — chaque clé des demandes de référence 11, 12, 13 et 5 a une source écrite dans le
 test, libre, froide ou à chaud : une clé libre ne change pas l'empreinte et son champ n'est pas déclaré
@@ -552,6 +554,13 @@ route d'écriture / colonne [réservation, coach d'équipe, créneau, occupation
 mutualisé, habitude de match] : l'équipe, le gymnase ou le coach d'un autre club et un objet inconnu reçoivent le même
 4xx, jamais 500, et rien n'est écrit ; témoin, la même écriture vers les objets du club passe. Chute attendue si une
 route laisse remonter la violation de clé ou distingue « n'existe pas » de « n'est pas à vous ») ·
+`Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
+de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
+de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la
+clé `isActive` quitte ses gymnases ; après la conversion, le planning de saison n'annonce aucune modification en
+attente [version validée, version de travail, copie portant un gymnase supprimé depuis], « Charger » une version
+d'avant ne lève pas, la comparaison avec une version née après est vide. Chute attendue si la conversion oublie les
+copies, change l'identifiant ou garde `isActive`) ·
 `Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
 chaque lecture d'une règle ou d'une passerelle dans `backend/src` dit quel plan elle lit : par une méthode déclarée
 de `ConstraintRepository` ou de `TeamLinkRepository`, chacune nommant le plan ou ne lisant que des règles datées, ou

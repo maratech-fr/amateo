@@ -543,6 +543,10 @@ final class ValidateConstraintsTest extends WebTestCase
     public function testPermanentConstraintsNamingADisabledVenueAreWarnedAndDropped(): void
     {
         $venueId = $this->venue('Barros');
+        // Lot 6, PR 4 : un planning où aucune équipe ou aucun gymnase ne participe est bloqué, période comprise ; le
+        // décor garde donc une équipe et un second gymnase cochés, hors du sujet de ce test.
+        $this->venue('Gymnase témoin');
+        $this->team(sessionsPerWeek: 1);
         // Deux HARD TIME sur CE gymnase, contradictoires entre elles : si le filtre
         // disparaissait, le conflit ressortirait en 422 — l'assertion n'est pas vacante.
         // Posées avant la naissance de la période : la fermeture les applique (défaut de sa nature).
@@ -580,6 +584,8 @@ final class ValidateConstraintsTest extends WebTestCase
     public function testDatedConstraintNamingADisabledVenueIsWarnedAndDropped(): void
     {
         $venueId = $this->venue('Barros');
+        // Lot 6, PR 4 : un second gymnase coché, pour que la période ne soit pas bloquée faute de gymnase.
+        $this->venue('Gymnase témoin');
         // L'équipe existe avant la naissance de la période : la fermeture la coche.
         $teamId = $this->team(sessionsPerWeek: 1);
         $entry = $this->period(CalendarEntryPeriodType::CLOSURE);

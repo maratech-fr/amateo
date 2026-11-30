@@ -130,7 +130,7 @@ export function useCampaignSettings({
     }
     return map;
   }, [teamCoachesQuery.data]);
-  const teams = (teamsQuery.data ?? []).filter((t) => t.isActive && (coachCountByTeam.get(t.id) ?? 0) > 0);
+  const teams = (teamsQuery.data ?? []).filter((t) => (coachCountByTeam.get(t.id) ?? 0) > 0);
 
   // Défaut : les semaines À VENIR seulement — cocher d'office une semaine révolue partait
   // solliciter les coachs pour du passé.
@@ -188,7 +188,7 @@ export function useCampaignSettings({
     const shown = new Set(teams.map((t) => t.id));
     const strays = (teamsQuery.data ?? []).filter((t) => !shown.has(t.id) && teamIds.has(t.id));
     const known = new Set([...shown, ...strays.map((t) => t.id)]);
-    const ghosts = [...teamIds].filter((id) => !known.has(id)).map((id) => ({ id, name: "Équipe supprimée", isActive: false, priorityTierId: Number.MAX_SAFE_INTEGER, tierOrder: 0 }) as Team);
+    const ghosts = [...teamIds].filter((id) => !known.has(id)).map((id) => ({ id, name: "Équipe supprimée", priorityTierId: Number.MAX_SAFE_INTEGER, tierOrder: 0 }) as Team);
 
     return 0 === strays.length && 0 === ghosts.length ? teams : [...teams, ...strays, ...ghosts];
   }, [teams, teamsQuery.data, teamIds]);

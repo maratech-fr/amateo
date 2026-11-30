@@ -273,14 +273,13 @@ final class ParcImportExecutor
                 ->setSeasonId($seasonId)
                 ->setName($nom)
                 ->setSource('manual')
-                ->setIsActive(true)
                 ->setCanSplit($this->venueCanSplit($derived, $nom));
             $this->entityManager->persist($venue);
             $this->entityManager->flush();
             $this->venueByName[$this->normalizer->normalize($nom)] = $venue->getId();
             ++$recap['crees'];
         }
-        // Lot 4, PR 3b — chaque gymnase créé reçoit sa ligne dans chaque plan de période de la saison.
+        // Lot 4, PR 3b — chaque gymnase créé reçoit sa ligne dans chaque plan de la saison.
         if ($recap['crees'] > 0) {
             $this->planComposition->ensureLines($seasonId);
         }
@@ -352,7 +351,6 @@ final class ParcImportExecutor
                 ->setSportCategoryId($this->categoryIdForCreatedTeam($entry, $club))
                 ->setPriorityTierId($tierId)
                 ->setName($nom)
-                ->setIsActive(true)
                 ->setGender($gender)
                 ->setIsCtc($isCtc)
                 ->setCtcPartner($ctcPartner);
@@ -1558,10 +1556,9 @@ final class ParcImportExecutor
     private function activeTeamPool(): array
     {
         $pool = [];
+        // Toutes les équipes de la saison : la participation vit sur la ligne d'un plan (lot 6, PR 4).
         foreach ($this->entityManager->getRepository(Team::class)->findAll() as $team) {
-            if ($team->getIsActive()) {
-                $pool[] = ['id' => $team->getId(), 'nom' => $team->getName()];
-            }
+            $pool[] = ['id' => $team->getId(), 'nom' => $team->getName()];
         }
 
         return $pool;

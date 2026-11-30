@@ -13,6 +13,7 @@ use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\MatchConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\Team;
@@ -65,7 +66,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *     coaches: array<string, string>,
  *     teams: array<string, string>,
  *     counts: array{venueTrainingSlots: int, teamCoaches: int, coachPlayerMemberships: int, constraints: int},
- *     socleValues: array<string, array{sessionsPerWeek: int, maxSessionsPerDay: int}>,
+ *     socleValues: array<string, array{sessionsPerWeek: int, maxSessionsPerDay: int, participates: bool}>,
+ *     socleVenueValues: array<string, bool>,
  * }
  */
 final class SeasonTransitionService
@@ -77,6 +79,7 @@ final class SeasonTransitionService
      */
     public const array ROUTINES = [
         Venue::class => 'copyVenues',
+        PlanVenue::class => 'copyVenueLines',
         VenueTrainingSlot::class => 'copyTrainingSlots',
         VenueOccupancy::class => 'copyOccupancies',
         VenueMatchWindow::class => 'copyMatchWindows',
@@ -270,6 +273,7 @@ final class SeasonTransitionService
             'teams' => [],
             'counts' => ['venueTrainingSlots' => 0, 'teamCoaches' => 0, 'coachPlayerMemberships' => 0, 'constraints' => 0],
             'socleValues' => [],
+            'socleVenueValues' => [],
         ];
         foreach (self::ROUTINES as $routine) {
             $this->{$routine}($run);
@@ -299,7 +303,7 @@ final class SeasonTransitionService
         // Nothing stores them, and the closed catalogue has no custom tag.
 
         $this->entityManager->flush();
-        $this->planComposition->ensureLines($target->getId(), $run['socleValues']);
+        $this->planComposition->ensureLines($target->getId(), $run['socleValues'], socleVenueValues: $run['socleVenueValues']);
 
         return $target;
     }
@@ -340,9 +344,24 @@ final class SeasonTransitionService
             // P4-187a — les alias de salle confirmés sont une convention permanente
             // du gymnase (comme son nom) : ils suivent la copie N+1.
             $copy->setExternalLabels($venue->getExternalLabels());
-            $copy->setIsActive($venue->getIsActive());
             $this->entityManager->persist($copy);
             $run['venues'][$venue->getId()] = $copy->getId();
+        }
+    }
+
+    /**
+     * Lot 6, PR 4 — la case de chaque gymnase au planning de saison de la source, reprise sur la ligne du planning de
+     * saison de la nouvelle saison (posée à la fin, par la seule porte).
+     *
+     * @param Run $run
+     */
+    private function copyVenueLines(array &$run): void
+    {
+        foreach ($this->sourceRows($run, PlanVenue::class) as $line) {
+            $venueId = $run['venues'][$line->getVenueId()] ?? null;
+            if (null !== $venueId) {
+                $run['socleVenueValues'][$venueId] = $line->isParticipating();
+            }
         }
     }
 
@@ -456,15 +475,14 @@ final class SeasonTransitionService
             $copy->setGender($team->getGender());
             $copy->setSize($team->getSize());
             $copy->setMinSessionsOverride($team->getMinSessionsOverride());
-            $copy->setIsActive($team->getIsActive());
             $this->entityManager->persist($copy);
             $run['teams'][$team->getId()] = $copy->getId();
         }
     }
 
     /**
-     * Lot 4, PR 3a — les séances et le plafond de chaque équipe : sa ligne au socle de la source, reprise sur la ligne
-     * du socle de la nouvelle saison (posée à la fin, par la seule porte).
+     * Lot 4, PR 3a — les séances et le plafond de chaque équipe, et sa case (lot 6, PR 4) : sa ligne au socle de la
+     * source, reprise sur la ligne du socle de la nouvelle saison (posée à la fin, par la seule porte).
      *
      * @param Run $run
      */
@@ -473,7 +491,7 @@ final class SeasonTransitionService
         foreach ($this->sourceRows($run, PlanTeam::class) as $line) {
             $teamId = $run['teams'][$line->getTeamId()] ?? null;
             if (null !== $teamId) {
-                $run['socleValues'][$teamId] = ['sessionsPerWeek' => $line->getSessionsPerWeek(), 'maxSessionsPerDay' => $line->getMaxSessionsPerDay()];
+                $run['socleValues'][$teamId] = ['sessionsPerWeek' => $line->getSessionsPerWeek(), 'maxSessionsPerDay' => $line->getMaxSessionsPerDay(), 'participates' => $line->isParticipating()];
             }
         }
     }

@@ -131,7 +131,9 @@ final class DeletionImpactParityTest extends KernelTestCase
     {
         // Février porte en plus une réservation de l'équipe au gymnase : une ligne de plus pour l'une et l'autre.
         yield 'équipe' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
-        yield 'gymnase' => ['venue', ['season' => [2, 0, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
+        // Lot 6, PR 4 : le gymnase a désormais sa participation cochée au planning de saison, comptée dans ses lignes comme
+        // celle de l'équipe ; seule, elle ne touche toujours aucun planning (Pâques, où il n'est que décoché, n'y est pas).
+        yield 'gymnase' => ['venue', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'loaded'];
         yield 'coach' => ['coach', ['season' => [2, 0, false], 'christmas' => [1, 0, true], 'february' => [1, 0, false]], 'loaded'];
         // Février sans version pointée ni chargée : une version terminée ancienne (2 séances), une plus récente (1) — la récente compte.
         yield 'équipe, février sans version chargée' => ['team', ['season' => [2, 1, false], 'christmas' => [1, 1, true], 'february' => [1, 2, false]], 'latest'];
@@ -439,21 +441,21 @@ final class DeletionImpactParityTest extends KernelTestCase
         $this->venueLine($plans['winter'], $doomed->getId())->setDayOverrides([3 => 'CLOSED']);
         $this->venueLine($plans['holiday'], $other->getId())->setParticipating(false);
         $this->em->flush();
-        self::assertSame(4, $this->venueLineCountOf($doomed->getId()), 'témoin : une ligne par période, aucune au plan de saison');
+        self::assertSame(5, $this->venueLineCountOf($doomed->getId()), 'témoin : une ligne par période, et (lot 6, PR 4) une au planning de saison, cochée');
 
         $impact = self::getContainer()->get(DeletionImpactCounter::class)->forVenue($doomed);
         $announced = [];
         foreach ($impact->lines as $line) {
             $announced[$line['key']] = $line['count'];
         }
-        self::assertSame(3, $announced['venue_period_override'] ?? 0, 'seuls les réglages qui diffèrent du défaut sont annoncés : « 3 réglages de période »');
+        self::assertSame(3, $announced['venue_period_override'] ?? 0, 'seuls les réglages qui diffèrent du défaut sont annoncés : « 3 réglages de période » — ni la ligne laissée au défaut, ni celle du planning de saison');
 
         self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfVenue($doomed);
         $this->em->flush();
         $this->em->clear();
 
-        self::assertSame(0, $this->venueLineCountOf($doomed->getId()), 'toutes ses lignes partent, celle laissée au défaut comprise');
-        self::assertSame(4, $this->venueLineCountOf($other->getId()), 'les lignes d\'un autre gymnase restent');
+        self::assertSame(0, $this->venueLineCountOf($doomed->getId()), 'toutes ses lignes partent, celle laissée au défaut et celle du planning de saison comprises');
+        self::assertSame(5, $this->venueLineCountOf($other->getId()), 'les lignes d\'un autre gymnase restent');
     }
 
     /**

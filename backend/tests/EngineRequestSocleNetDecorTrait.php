@@ -266,6 +266,11 @@ trait EngineRequestSocleNetDecorTrait
                 if ('team' === $table && isset($pending['venue'])) {
                     continue;
                 }
+                // Lot 6, PR 4 : les lignes de gymnase du planning de saison sont numérotées en dernier, sinon tous les
+                // identifiants fixés après elles se décalent.
+                if ('plan_venue' === $table && \count($pending) > 1) {
+                    continue;
+                }
                 $keys = [];
                 foreach ($rows as $id => $content) {
                     preg_match_all('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/', $content, $found);
