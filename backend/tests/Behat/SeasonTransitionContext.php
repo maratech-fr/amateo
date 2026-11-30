@@ -236,7 +236,7 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Le geste « Associer à sa salle FFBB » de l'étape Gymnases : numéro fédéral, adresse et position (`VenuesStep.tsx::confirmAssociate`). */
+    /** Le geste « Associer à sa salle FFBB » de l'étape Gymnases : numéro fédéral, adresse et position (`VenueIdentityEditor.tsx::confirmAssociate`). */
     #[Given('/^le « (?P<venue>[^»]+) » est relié à sa salle fédérale, avec son adresse et sa position$/u')]
     public function leGymnaseEstRelieASaSalle(string $venue): void
     {
@@ -622,7 +622,7 @@ final class SeasonTransitionContext extends BaseContext
         }
     }
 
-    /** Le geste « Dissocier de sa salle FFBB » de l'étape Gymnases (`VenuesStep.tsx::confirmDissociate`), dans la saison suivante. */
+    /** Le geste « Dissocier de sa salle FFBB » de l'étape Gymnases (`VenueIdentityEditor.tsx::confirmDissociate`), dans la saison suivante. */
     #[When('/^je dissocie le « (?P<venue>[^»]+) » de sa salle fédérale dans la saison suivante$/u')]
     public function jeDissocieLeGymnase(string $venue): void
     {

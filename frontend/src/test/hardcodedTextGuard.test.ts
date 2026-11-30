@@ -130,6 +130,10 @@ const MIGRATED_FILES = [
   "features/wizard/steps/TeamLinksModal.tsx",
   // PR F (P4-279) — migré en même temps que la PR qui pose les toasts trajets ; la migration ne recule jamais.
   "features/wizard/steps/VenuesStep.tsx",
+  // Lot 6, PR 6 — l'éditeur d'équipes et l'identité d'un gymnase sortent de ces deux étapes vers
+  // « Structure du club » : leurs textes restent policés là où ils vivent désormais.
+  "features/structure/TeamsEditor.tsx",
+  "features/structure/VenueIdentityEditor.tsx",
   // Associer une salle FFBB (retours du 31/10) : nés migrés, textes dans WIZARD_TEXTS.
   "features/wizard/steps/AssociateSalleModal.tsx",
   "features/wizard/steps/SalleResultRow.tsx",

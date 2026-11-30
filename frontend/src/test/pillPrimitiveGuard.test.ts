@@ -34,7 +34,7 @@ interface Exemption {
 
 const EXEMPTIONS: Exemption[] = [
   { path: "features/admin/", reason: "console superadmin — hors périmètre des écrans de l'app club (même exemption de périmètre que pageHeaderGuard/deleteConfirmGuard)" },
-  { path: "features/wizard/steps/CoachesStep.tsx", reason: "pastilles de LIAISON coach/joueur ↔ équipe (certaines avec un bouton « Retirer ») — hors contrat StatusPill, geste réversible : exemptées nominativement, exactement comme dans deleteConfirmGuard (N2)" },
+  { path: "features/structure/PeopleEditor.tsx", reason: "pastilles de LIAISON coach/joueur ↔ équipe (certaines avec un bouton « Retirer ») — hors contrat StatusPill, geste réversible : exemptées nominativement, exactement comme dans deleteConfirmGuard (N2)" },
   { path: "features/planning/DriftBanner.tsx", reason: "bouton-bascule (`<button>` à fond de survol `hover:bg-warning/20`) — un contrôle interactif, pas une pastille d'état" },
 ];
 
