@@ -125,11 +125,23 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * sections 7 et 8 du décor reçoivent l'habitude de SM1 par `complements.sql` (« -- @complete <section> ») : le plan
      * exige 0 équipe avec un jour de match sans habitude (mesure 1, §6), et la migration s'annule sinon ; le décor est mis
      * à ce niveau. Leur demande reste identique, `matchDay` 6 tiré de l'habitude.
+     *
+     * Lot 6, PR 3 « les clés étrangères », réversible : `UNIQUE (id, club_id)` sur `team`, `venue`, `coach`,
+     * `constraint` ; une clé composée `(colonne, club_id) → cible (id, club_id)`, NO ACTION, par colonne déclarée vers
+     * l'une d'elles (forme : `ForeignKeyMatchesDeclarationTest`) ; s'annule sur une ligne qui désigne un objet absent
+     * ou d'un autre club, en nommant table et colonne (testTheForeignKeysMigrationIsCancelledOnARowOutsideItsClub). Les
+     * demandes des références restent identiques (testTheMigratedDecorGivesTheReferenceRequest).
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION];
 
     /** Lot 9, PR 6 : le jour de match et le gymnase imposé quittent l'équipe. */
     private const string TEAM_FIELDS_MIGRATION = 'DoctrineMigrations\Version20261212120000';
+
+    /** Lot 6, PR 3 : les clés étrangères vers équipe, gymnase, coach et contrainte. */
+    private const string FOREIGN_KEYS_MIGRATION = 'DoctrineMigrations\Version20261213120000';
+
+    /** Un coach d'équipe du décor 11 (`decor-avant.sql`) : coach 1 de l'équipe U13 F. */
+    private const string DECOR_TEAM_COACH = '7c0a0000-0000-4000-8000-000000000001';
 
     /** Chantier « bulle », PR 2 : la marque « à revoir ». */
     private const string STRUCTURE_MARK_MIGRATION = 'DoctrineMigrations\Version20261209120000';
@@ -506,7 +518,11 @@ final class Lot4MigrationChainTest extends KernelTestCase
             . ' AND c.confrelid = \'public.schedule_plan\'::regclass AND c.confdeltype = \'c\''
             . ' AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)) = ARRAY[\'club_id\', \'schedule_plan_id\']',
         ), 'une clé composée (plan, club) vers le plan, en cascade : une ligne ne désigne jamais le plan d\'un autre club');
-        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_constraint c WHERE c.contype = \'f\' AND c.conrelid = \'public.plan_team\'::regclass AND c.confrelid = \'public.team\'::regclass'), 'pas de clé vers l\'équipe : « Charger » efface puis réinsère les équipes (E6)');
+        self::assertSame(1, (int) $admin->fetchOne(
+            'SELECT COUNT(*) FROM pg_constraint c WHERE c.contype = \'f\' AND c.conrelid = \'public.plan_team\'::regclass'
+            . ' AND c.confrelid = \'public.team\'::regclass AND c.confdeltype = \'a\''
+            . ' AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)) = ARRAY[\'club_id\', \'team_id\']',
+        ), 'lot 6, PR 3 : une clé composée (équipe, club) vers l\'équipe, sans effacement — « Charger » ne supprime plus aucune équipe (PlanStates::UPDATED_ONLY), l\'écart E6 du lot 4 est levé');
         self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_class WHERE oid = \'public.plan_team\'::regclass AND relrowsecurity AND relforcerowsecurity'), 'la RLS est active et forcée');
     }
 
@@ -595,7 +611,11 @@ final class Lot4MigrationChainTest extends KernelTestCase
             . ' AND c.confrelid = \'public.schedule_plan\'::regclass AND c.confdeltype = \'c\''
             . ' AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)) = ARRAY[\'club_id\', \'schedule_plan_id\']',
         ), 'une clé composée (plan, club) vers le plan, en cascade : une ligne ne désigne jamais le plan d\'un autre club');
-        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_constraint c WHERE c.contype = \'f\' AND c.conrelid = \'public.plan_venue\'::regclass AND c.confrelid = \'public.venue\'::regclass'), 'pas de clé vers le gymnase : « Charger » efface puis réinsère les gymnases (E6)');
+        self::assertSame(1, (int) $admin->fetchOne(
+            'SELECT COUNT(*) FROM pg_constraint c WHERE c.contype = \'f\' AND c.conrelid = \'public.plan_venue\'::regclass'
+            . ' AND c.confrelid = \'public.venue\'::regclass AND c.confdeltype = \'a\''
+            . ' AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)) = ARRAY[\'club_id\', \'venue_id\']',
+        ), 'lot 6, PR 3 : une clé composée (gymnase, club) vers le gymnase, sans effacement — « Charger » ne supprime plus aucun gymnase (PlanStates::UPDATED_ONLY), l\'écart E6 du lot 4 est levé');
         self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_class WHERE oid = \'public.plan_venue\'::regclass AND relrowsecurity AND relforcerowsecurity'), 'la RLS est active et forcée');
     }
 
@@ -1086,6 +1106,40 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertTrue($this->columnExists($admin, 'team', 'match_day'), 'le jour de match reste en colonne');
         self::assertTrue($this->columnExists($admin, 'team', 'forced_venue_id'), 'le gymnase imposé reste en colonne');
         self::assertSame(6, (int) $admin->fetchOne('SELECT match_day FROM team WHERE id = ?', [self::DECOR_TEAMS['SM1']]), 'la valeur reste, visible');
+    }
+
+    /**
+     * Lot 6, PR 3, décors faussés (ligne 12 du plan), joués après la migration du lot 9 PR 6 : un coach d'équipe désigne
+     * une équipe qui n'existe pas, ou l'équipe d'un autre club (la mesure 2 du §6 en attend zéro). La migration des clés
+     * s'annule : elle n'est pas enregistrée, aucune clé vers une équipe n'est posée, sa sortie nomme la table et la
+     * colonne fautives, et la ligne reste, visible.
+     */
+    #[TestWith(['socle-11-socle-complet', 'une équipe qui n\'existe pas'])]
+    #[TestWith(['socle-11-socle-complet', 'l\'équipe d\'un autre club'])]
+    public function testTheForeignKeysMigrationIsCancelledOnARowOutsideItsClub(string $decor, string $fault): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::TEAM_FIELDS_MIGRATION);
+        self::assertSame(0, $code, 'les migrations d\'avant la PR 3 se jouent sur le décor : ' . $output);
+
+        $target = 'dead0000-0000-4000-8000-000000000001';
+        if ('l\'équipe d\'un autre club' === $fault) {
+            $admin->executeStatement(
+                'INSERT INTO team SELECT * FROM json_populate_record(NULL::team, (SELECT (row_to_json(t)::jsonb || jsonb_build_object(\'id\', ?::text, \'club_id\', ?::text))::json FROM team t WHERE t.id = ?))',
+                [$target, 'c10b0000-0000-4000-8000-0000000000b2', self::DECOR_TEAMS['U13 F']],
+            );
+            self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM team WHERE id = ? AND club_id <> ?', [$target, self::DECOR_CLUB]), 'témoin : l\'équipe visée existe, dans un autre club');
+        }
+        self::assertSame(1, $admin->executeStatement('UPDATE team_coach SET team_id = ? WHERE id = ?', [$target, self::DECOR_TEAM_COACH]), \sprintf('témoin : un coach d\'équipe du club du décor désigne %s', $fault));
+
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, \sprintf('la migration des clés refuse un coach d\'équipe qui désigne %s : %s', $fault, $output));
+        self::assertStringContainsString('team_coach', $output, 'le refus nomme la table');
+        self::assertStringContainsString('team_id', $output, 'et la colonne');
+        self::assertNotContains(self::FOREIGN_KEYS_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_constraint WHERE contype = \'f\' AND confrelid = \'public.team\'::regclass'), 'aucune clé vers une équipe n\'est posée');
+        self::assertSame($target, $admin->fetchOne('SELECT team_id FROM team_coach WHERE id = ?', [self::DECOR_TEAM_COACH]), 'la ligne fautive reste, visible');
     }
 
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */

@@ -144,7 +144,8 @@ final class CompetitionEngagementMigrationTest extends KernelTestCase
      * Après la conversion, la structure est celle du contrat : six colonnes parties, plus aucune unicité sur le nom,
      * un engagement par (compétition, équipe), une clé (compétition, club) en cascade vers la compétition, une clé
      * (compétition, équipe, club) du match vers l'engagement qui interdit de supprimer un engagement porté par un
-     * match, aucune clé vers l'équipe (E3), la RLS active et forcée.
+     * match, la RLS active et forcée. Vers l'équipe : aucune clé jusqu'au lot 6 (E3 du lot 7) ; la migration jouée
+     * jusqu'à la tête, la PR 3 du lot 6 y pose la clé composée (équipe, club), sans effacement.
      */
     public function testTheConversionLeavesTheContractStructure(): void
     {
@@ -168,7 +169,7 @@ final class CompetitionEngagementMigrationTest extends KernelTestCase
         ), 'un engagement par couple (compétition, équipe)');
         self::assertSame(1, $this->foreignKeys($admin, 'engagement', 'competition', ['club_id', 'competition_id'], 'c'), 'une clé composée (compétition, club) vers la compétition, en cascade : un engagement ne désigne jamais la compétition d\'un autre club');
         self::assertSame(1, $this->foreignKeys($admin, 'fixture', 'engagement', ['club_id', 'competition_id', 'team_id'], 'r'), 'une clé composée (compétition, équipe, club) du match vers l\'engagement, ON DELETE RESTRICT');
-        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_constraint c WHERE c.contype = \'f\' AND c.conrelid = \'public.engagement\'::regclass AND c.confrelid = \'public.team\'::regclass'), 'aucune clé vers l\'équipe (E3)');
+        self::assertSame(1, $this->foreignKeys($admin, 'engagement', 'team', ['club_id', 'team_id'], 'a'), 'lot 6, PR 3 : une clé composée (équipe, club) vers l\'équipe, sans effacement — l\'écart E3 du lot 7 est levé');
         self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_class WHERE oid = \'public.engagement\'::regclass AND relrowsecurity AND relforcerowsecurity'), 'la RLS est active et forcée');
     }
 

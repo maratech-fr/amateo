@@ -528,6 +528,19 @@ placement des matchs, conflits de personnes, demande et règles d'une période, 
 plans, les sept lectures du pointeur] ne lisent ni le pointeur du socle ni une famille froide hors d'elle ; les
 familles se lisent sur les déclarations `#[Family]`, chaque forme est éprouvée sur un extrait positif et une forme
 propre passe. Chute attendue si un lecteur nommé relit le pointeur ou une famille froide en direct) ·
+`Architecture/ForeignKeyMatchesDeclarationTest` (axe *tenant isolation*, lot conception 6 PR 3 — le schéma réel
+contre les déclarations `#[RefersTo]`, dans les deux sens : chaque colonne déclarée vers une équipe, un gymnase, un
+coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé `fk_<table>_<colonne>_club`
+`(colonne, club_id) → cible (id, club_id)`, NO ACTION, non différable ; toute clé vers ces quatre cibles répond à une
+telle colonne, et aucune n'efface, sauf les deux cascades vers un coach antérieures au lot, nommées ; les quatre cibles
+portent l'unicité `(id, club_id)`. Exclues, écart E2 du plan : colonnes à plusieurs cibles, KEEP, CUSTOM, la table
+inerte `plan_constraint`. Chute attendue si une colonne déclarée perd sa clé, si une clé efface ou si une clé ne
+répond à aucune déclaration) ·
+`Security/StructureReferenceTenantIsolationTest` (axe *tenant isolation*, test d'abus, lot conception 6 PR 3 — en SQL
+brut sur la connexion de l'application, sous RLS : une ligne du club A qui désigne l'équipe, le gymnase ou le coach
+du club B, ou un objet absent, est refusée par la base [SQLSTATE 23503], à l'écriture comme à la mise à jour ; la même
+ligne vers l'objet du club A passe. La RLS ne vérifie que le club de la ligne écrite : seule la clé composée avec le
+club ferme ce chemin. Chute attendue si une clé redevient simple ou disparaît) ·
 `Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
 chaque lecture d'une règle ou d'une passerelle dans `backend/src` dit quel plan elle lit : par une méthode déclarée
 de `ConstraintRepository` ou de `TeamLinkRepository`, chacune nommant le plan ou ne lisant que des règles datées, ou
