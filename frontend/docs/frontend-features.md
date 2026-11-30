@@ -39,7 +39,7 @@ Le planning est une semaine type (**lundi→dimanche** — `lib/grid.ts:312` fil
 ### 6.3 Tri des équipes drag & drop (mode « Trier » du wizard)
 
 La priorisation des équipes (S/A/B/C/D) vit dans l'étape Équipes du wizard
-(`TeamsStep`, bouton « Trier » / « Terminer le tri ») :
+(`TeamsStep` monte `features/structure/TeamsEditor` ; bouton « Trier » / « Terminer le tri ») :
 
 - @dnd-kit (`useSortable` + zones droppables par tier) — **drag & drop inter-tier** :
   une équipe peut être déposée dans un autre tier, flèches haut/bas en fallback clavier/a11y
@@ -47,6 +47,8 @@ La priorisation des équipes (S/A/B/C/D) vit dans l'étape Équipes du wizard
 - Sauvegarde **en bulk atomique** à la fin du tri : `POST /api/teams/reorder` avec
   `{ items: [{ id, priorityTierId, tierOrder }] }` (une transaction — remplace les N
   `PUT /api/teams/{id}` concurrents qui perdaient des mises à jour sur le lock optimiste)
+
+**Structure du club (`/structure`, lot conception 6 PR 6).** `features/structure/` est la maison unique des trois éditeurs (`TeamsEditor`, `VenueIdentityEditor` — l'identité d'un gymnase, sans sa grille —, `PeopleEditor`) : la page `StructurePage` les monte dans trois onglets (`?onglet=equipes|gymnases|personnes`), les étapes Équipes, Gymnases et Coachs du Wizard du planning de saison les montent aussi (`structure="edit"` ; la grille d'un gymnase se branche par `planColumns`). Seul le Wizard offre le « Trier » par glisser-déposer ; sur `/structure` l'ordre se règle aux flèches ↑↓ et au tri par colonne, masqué sous 992 px de largeur d'éditeur (`@container`). Coach : champ Téléphone enregistré au blur, e-mail facultatif ; téléphone et e-mail s'affichent sur la carte (icônes), lus par le gestionnaire et le Membre, écrits par le gestionnaire seul ; vider un champ efface le contact. `StructurePage.test.tsx` garde qu'un échec de lecture se dit au lieu d'afficher une liste vide.
 
 ### 6.4 Diagnostics en langage gestionnaire
 

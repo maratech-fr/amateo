@@ -52,10 +52,10 @@ const CTC_SURFACES = [
   // y vit comme partout ailleurs (le picto de LIEN `Link2` réservé aux mutualisations n'y a plus sa place).
   "features/wizard/parcImport/ParcImportModal.tsx",
   // Wizard — saisie et récap du parc d'équipes.
-  "features/wizard/steps/TeamsStep.tsx",
+  "features/structure/TeamsEditor.tsx",
   "features/wizard/steps/PeriodTeams.tsx",
   "features/wizard/steps/RecapStep.tsx",
-  "features/wizard/steps/CoachesStep.tsx",
+  "features/structure/PeopleEditor.tsx",
   "features/wizard/steps/SharedTrainingBlockPanel.tsx",
   "features/wizard/steps/SlotReservationModal.tsx",
   // Planning — tuiles et lignes où le gestionnaire scanne ses équipes.

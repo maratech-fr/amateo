@@ -39,6 +39,9 @@ const READ_STATE_PAGES = [
   "features/club/ClubPage.tsx",
   "features/release-notes/ReleaseNotesPage.tsx",
   "features/mailbox/MailboxPage.tsx",
+  // Lot 6, PR 6 (ligne 23 du plan) — « Structure du club » : une liste d'équipes, de gymnases ou de personnes qui
+  // n'a pas pu se lire ne s'affiche jamais comme un club vide.
+  "features/structure/StructurePage.tsx",
   // Zone matchs — déjà migrée (UXS-05/08), gardée ici contre une régression.
   "features/matches/ImportPage.tsx",
   "features/matches/ConfigurationPage.tsx",
