@@ -151,7 +151,7 @@ describe("resourceKeysForSlot", () => {
 
 // P4-268 — le planning affiche le coach COURANT de l'équipe sur une séance générée sans coach
 // (le solveur ne pose pas `slot.coachId`) : c'est le repli `teamCoach`. Un coach ajouté/lié tard via
-// « Modifier les données du club » doit donc s'y refléter dès que le cache `["team_coaches"]` est
+// « Modifier les données du club » doit donc s'y refléter dès que le cache `teamCoachesKey` est
 // invalidé (garde d'invalidation : `coachLinkInvalidation.test.tsx`).
 describe("slotCoachId — coach propre du créneau, sinon coach courant de l'équipe", () => {
   it("prend le coach du créneau quand il est posé", () => {
