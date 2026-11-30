@@ -61,7 +61,6 @@ const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
   level: null,
   sessionsPerWeek: 3,
   maxSessionsPerDay: 1,
-  isActive: true,
   ...over,
 });
 const TEAMS: Team[] = [team({ id: "t1", name: "SM1" }), team({ id: "t2", name: "SM2" })];

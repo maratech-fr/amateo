@@ -505,7 +505,7 @@ function VenuesEditor() {
 
   const confirmAssociate = ({ salle, venue }: { salle: FfbbSalle; venue: Venue }) =>
     update.mutate(
-      { id: venue.id, body: { name: venue.name, color: venue.color, canSplit: venue.canSplit, isActive: venue.isActive, externalRef: salle.externalRef, address: venue.address || salle.address, latitude: salle.latitude, longitude: salle.longitude } },
+      { id: venue.id, body: { name: venue.name, color: venue.color, canSplit: venue.canSplit, externalRef: salle.externalRef, address: venue.address || salle.address, latitude: salle.latitude, longitude: salle.longitude } },
       { onSuccess: () => toast.success(WIZARD_TEXTS.salleLinkedToVenue(salle.name, venue.name), { replaces: `venue-anchor-${venue.id}`, action: { label: WIZARD_TEXTS.undoAction, onClick: () => restoreAnchor(venue) } }) },
     );
 

@@ -95,7 +95,7 @@ vi.mock("./api", async (orig) => ({
 beforeEach(() => {
   useWizardStore.setState({ stepId: "teams", mode: "season", calendarEntryId: null });
   useNavTransition.setState({ token: 0 }); // NR voile : aucune transition en cours entre deux tests
-  vi.mocked(api.listTeams).mockResolvedValue([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true, maxSessionsPerDay: 1 }]);
+  vi.mocked(api.listTeams).mockResolvedValue([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, maxSessionsPerDay: 1 }]);
   deleteEntryMutateAsync.mockClear();
   periodPlanId = "plan-x";
   schedulesData = [];
@@ -264,7 +264,7 @@ describe("Wizard (integration)", () => {
       // le socle validé les créneaux sont en lecture seule et ce chemin d'édition est fermé (P4-268,
       // gardé par le describe « mode saison, socle validé » plus bas).
       socleChosen = null;
-      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null }]);
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
 
@@ -276,7 +276,7 @@ describe("Wizard (integration)", () => {
     });
 
     it("un slot inconnu (id supprimé) → atterrissage propre sur l'étape, sans éditeur ni écran cassé", async () => {
-      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null }]);
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=ghost" });
 
@@ -313,14 +313,14 @@ describe("Wizard (integration)", () => {
 
     describe("retour nommé (règle C)", () => {
       it("apparaît SEULEMENT quand on est arrivé par un lien (from=), et nomme l'origine", async () => {
-        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1&from=reservation" });
         expect(await screen.findByRole("button", { name: /Retour à la réservation/ })).toBeInTheDocument();
       });
 
       it("ABSENT quand on ouvre l'étape sans lien (aucun from=)", async () => {
-        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
         await screen.findByText(/Ajoutez vos gymnases/);
@@ -329,7 +329,7 @@ describe("Wizard (integration)", () => {
 
       it("ÉPHÉMÈRE : disparaît dès qu'on repart (changement d'étape)", async () => {
         const user = userEvent.setup();
-        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         // maxIndex haut → toutes les étapes du rail sont cliquables (club établi de toute façon).
         useWizardStore.setState({ maxIndex: 5, deepLinkOrigin: null });
@@ -360,7 +360,7 @@ describe("Wizard (integration)", () => {
     it("NR : Équipes/Gymnases/Coachs remplis, Contraintes SANS contrainte reste « terminée »", async () => {
       // Choix légitime : un club réel sans aucune contrainte déclarée. Une fois le reste rempli,
       // l'étape doit pouvoir se cocher — le fix ne casse pas le cas nominal.
-      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true, externalRef: null }]);
+      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, externalRef: null }]);
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       vi.mocked(api.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
       renderWithProviders(<WizardPage />, { route: "/wizard" });
@@ -390,7 +390,7 @@ describe("Wizard (integration)", () => {
 describe("mode saison, socle validé (lot 5)", () => {
   it("le bandeau dit que le planning validé reste en vigueur, et ni Contraintes ni Génération ne sont verrouillées", async () => {
     // Club complet : le récap ne bloque pas la génération, seul un verrou du socle la fermerait.
-    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true, externalRef: null }]);
+    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, externalRef: null }]);
     vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
     vi.mocked(api.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
@@ -412,7 +412,7 @@ describe("mode saison, socle validé (lot 5)", () => {
   it("étape Gymnases : SANS socle validé, la grille reste ÉDITABLE (barre de pose + cellules cliquables)", async () => {
     socleChosen = null;
     useWizardStore.setState({ stepId: "venues" });
-    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: false, isActive: true, externalRef: null }]);
+    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: false, externalRef: null }]);
     vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
