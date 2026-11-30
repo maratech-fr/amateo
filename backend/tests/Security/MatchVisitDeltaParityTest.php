@@ -25,6 +25,7 @@ use App\Matches\CompetitionRegistry;
 use App\Service\SeasonResolver;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
@@ -65,6 +66,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
 {
     use CreatesCompetitionsTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use StagesFixturesTrait;
     use TenantGucTrait;
 
@@ -670,6 +672,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
         $this->em->flush();
 
         foreach ($teamIds as $teamId) {
+            $this->ensureTeamRow($teamId, $season->getClubId(), $season->getId());
             $link = new TeamCoach;
             $link->setClubId($season->getClubId());
             $link->setSeasonId($season->getId());

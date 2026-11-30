@@ -7,6 +7,7 @@ namespace App\Tests\CrossStack;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\PlanTeam;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
@@ -117,11 +118,13 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Un membre ABSENT du roster émis (équipe en pause pour la période) est filtré ; un bloc réduit
-     * à <2 membres actifs est ABANDONNÉ. Ici la « pause » est simulée par un membre dont le teamId
-     * n'est pas dans le roster club+saison — c'est EXACTEMENT le prédicat que serializeSharedBlocks
-     * teste (`isset($rosterIds[teamId])`), déclenché en production par une équipe désactivée pour
-     * la période (PlanSelection::deactivatedTeamIds retirant l'équipe du roster).
+     * Un membre ABSENT du roster émis (équipe décochée pour la période) est filtré ; un bloc réduit
+     * à <2 membres actifs est ABANDONNÉ. La « pause » est le geste réel : l'équipe existe, sa ligne
+     * du plan de période est décochée (`plan_team.participates` faux), et la demande de la période ne
+     * l'émet pas — c'est le prédicat que serializeSharedBlocks teste (`isset($rosterIds[teamId])`).
+     *
+     * Lot 6, PR 3 : l'ancien décor simulait la pause par un membre désignant une équipe qui n'existe
+     * pas, état que la base refuse désormais (clé `(team_id, club_id)` de `shared_training_block_team`).
      */
     public function testMemberOutOfRosterIsFilteredAndSubTwoBlockIsDropped(): void
     {
@@ -129,18 +132,23 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $t1 = $this->team($club, $season, 2);
         $t2 = $this->team($club, $season, 2);
         $t3 = $this->team($club, $season, 2);
+        $paused = $this->team($club, $season, 2);
         $this->em->flush();
 
-        // Un teamId hors roster (aucune équipe émise ne le porte) → filtré à l'émission.
-        $absentTeamId = $this->uuid();
+        $entry = $this->holidayPeriod($club, $season);
+        $planId = $this->planIdOf($entry);
+        $pausedLine = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => $paused->getId()]);
+        self::assertInstanceOf(PlanTeam::class, $pausedLine, 'témoin : l\'équipe en pause a sa ligne dans la période');
+        $pausedLine->setParticipating(false);
+        $this->em->flush();
 
         // Bloc à 3 membres dont un hors roster → 2 restent, il survit filtré.
-        $survivor = $this->blockOfIds($club, $season, null, [$t1->getId(), $t2->getId(), $absentTeamId], 1);
+        $survivor = $this->blockOfIds($club, $season, $planId, [$t1->getId(), $t2->getId(), $paused->getId()], 1);
         // Bloc à 2 membres dont un hors roster → 1 reste, il est abandonné (le moteur exige ≥ 2).
-        $this->blockOfIds($club, $season, null, [$t3->getId(), $absentTeamId], 1);
+        $this->blockOfIds($club, $season, $planId, [$t3->getId(), $paused->getId()], 1);
         $this->em->flush();
 
-        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
+        $payload = $this->builder->buildForPlan($planId);
 
         self::assertSame(
             [[

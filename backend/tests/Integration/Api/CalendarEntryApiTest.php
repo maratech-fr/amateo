@@ -20,6 +20,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -39,6 +40,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class CalendarEntryApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -409,6 +411,8 @@ final class CalendarEntryApiTest extends WebTestCase
         // lot D-b : la cascade retrouve l'overlay PAR son plan (schedulePlanId) — plus de
         // pointeur inverse à poser sur l'entrée.
 
+        $this->ensureTeamRow('44444444-4444-4444-8444-444444444444', $club->getId(), $season->getId());
+        $this->ensureVenueRow('55555555-5555-4555-8555-555555555555', $club->getId(), $season->getId());
         $slot = new ScheduleSlotTemplate;
         $slot->setClubId($club->getId());
         $slot->setSeasonId($season->getId());

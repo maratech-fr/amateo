@@ -51,6 +51,7 @@ use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Integration\Api\ConflictCoachMailApiTest;
 use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
@@ -81,6 +82,7 @@ final class MatchTenantIsolationTest extends WebTestCase
     use ChoosesPlanVersionTrait;
     use CreatesCompetitionsTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use StagesFixturesTrait;
     use TenantGucTrait;
 
@@ -1694,8 +1696,8 @@ final class MatchTenantIsolationTest extends WebTestCase
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
-        $fixture->setTeamId('11111111-1111-4111-8111-111111111111');
-        $fixture->setCompetitionId($this->friendlyCompetitionIdFor('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setTeamId($teamId = $this->clubTeamId('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $club->getId(), $season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable('2026-10-04'));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel($opponent);
@@ -1711,8 +1713,8 @@ final class MatchTenantIsolationTest extends WebTestCase
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
-        $fixture->setTeamId('11111111-1111-4111-8111-111111111111');
-        $fixture->setCompetitionId($this->friendlyCompetitionIdFor('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setTeamId($teamId = $this->clubTeamId('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $club->getId(), $season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable('2026-10-04'));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adversaire');
@@ -1731,7 +1733,7 @@ final class MatchTenantIsolationTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
 
         // Un championnat de la fédération (lot 7, PR 6b) : ses matchs sont suivis, « validé ligue » compris.
-        return $this->fbiCompetitionFor('11111111-1111-4111-8111-111111111111', $name, CompetitionType::CHAMPIONSHIP);
+        return $this->fbiCompetitionFor($this->clubTeamId('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()), $name, CompetitionType::CHAMPIONSHIP);
     }
 
     /** Un engagement écrit en SQL brut, sous la RLS du club posé : seule la base peut alors refuser. */
@@ -1795,8 +1797,8 @@ final class MatchTenantIsolationTest extends WebTestCase
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
-        $fixture->setTeamId('11111111-1111-4111-8111-111111111111');
-        $fixture->setCompetitionId($this->friendlyCompetitionIdFor('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setTeamId($teamId = $this->clubTeamId('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $club->getId(), $season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable('2026-10-04'));
         $fixture->setHomeAway(FixtureHomeAway::AWAY);
         $fixture->setOpponentLabel('Adversaire sans empreinte');
@@ -1862,6 +1864,7 @@ final class MatchTenantIsolationTest extends WebTestCase
     private function persistHomeFixtureAtVenue(Club $club, Season $season, string $teamId, string $kickoff, string $venueId): string
     {
         $this->scopeGucToClub($club->getId());
+        $teamId = $this->clubTeamId($teamId, $club->getId(), $season->getId());
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());

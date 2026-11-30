@@ -31,6 +31,7 @@ use App\Service\PeriodPlanTranscriber;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -65,6 +66,7 @@ final class PeriodCopyBirthTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -305,6 +307,7 @@ final class PeriodCopyBirthTest extends WebTestCase
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90)
             ->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 
@@ -338,6 +341,7 @@ final class PeriodCopyBirthTest extends WebTestCase
         $reservation->setDayOfWeek($day);
         $reservation->setStartTime(new DateTimeImmutable($start));
         $reservation->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
     }
 
@@ -464,6 +468,7 @@ final class PeriodCopyBirthTest extends WebTestCase
         $sport->setName('Basketball');
         $sport->setSlug('copy-' . $uid);
         $sport->setIsActive(true);
+        $this->ensureReferencedStructureOf($sport);
         $this->em->persist($sport);
         $this->em->flush();
 
@@ -473,6 +478,7 @@ final class PeriodCopyBirthTest extends WebTestCase
         $category->setName('U11');
         $category->setIsCustom(false);
         $category->setSortOrder(0);
+        $this->ensureReferencedStructureOf($category);
         $this->em->persist($category);
 
         $tier = $this->em->getRepository(PriorityTier::class)->find(1);
@@ -484,6 +490,7 @@ final class PeriodCopyBirthTest extends WebTestCase
             $tier->setColor('#FF0000');
             $tier->setOrToolsWeight(100);
             $tier->setDefaultMinSessions(2);
+            $this->ensureReferencedStructureOf($tier);
             $this->em->persist($tier);
         }
         $this->em->flush();

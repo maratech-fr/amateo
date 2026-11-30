@@ -30,6 +30,7 @@ use App\Service\ConflictRadarLoader;
 use App\Service\SeasonResolver;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -49,6 +50,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
 {
     use ComposesPlanConstraintsTrait;
     use CreatesCompetitionsTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -253,6 +255,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $link->setTeamId($teamId);
         $link->setCoachId($coachId);
         $link->setRole(TeamCoachRole::MAIN);
+        $this->ensureReferencedStructureOf($link, withPlanLines: true);
         $this->em->persist($link);
         $this->em->flush();
     }
@@ -270,6 +273,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $slot->setDayOfWeek(5);
         $slot->setStartTime(new DateTimeImmutable('20:00'));
         $slot->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
     }
@@ -305,6 +309,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adv');
         $fixture->setKickoffTime(DateTimeImmutable::createFromFormat('!H:i', '20:30') ?: null);
+        $this->ensureReferencedStructureOf($fixture);
         $this->em->persist($fixture);
         $this->em->flush();
 
@@ -339,6 +344,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
             $member->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($teamId);
+            $this->ensureReferencedStructureOf($member, withPlanLines: true);
             $this->em->persist($member);
         }
         $this->em->flush();

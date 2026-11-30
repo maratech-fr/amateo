@@ -21,6 +21,7 @@ use App\Plans\PlanComposition;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\ConfirmsStrongDeletionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -37,6 +38,7 @@ final class TeamApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use ConfirmsStrongDeletionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -277,6 +279,7 @@ final class TeamApiTest extends WebTestCase
         $otherTeam->setPriorityTierId($this->priorityTier->getId());
         $otherTeam->setName('Other Club Team');
         $otherTeam->setIsActive(true);
+        $this->ensureReferencedStructureOf($otherTeam);
         $this->em->persist($otherTeam);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($otherTeam->getSeasonId(), [$otherTeam->getId() => ['sessionsPerWeek' => 2]]);
@@ -492,6 +495,7 @@ final class TeamApiTest extends WebTestCase
         $schedule = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('Chargée')->setStatus(ScheduleStatus::COMPLETED);
         $this->linkSeededSchedule($schedule);
         $this->em->flush();
+        $this->ensureVenueRow($this->club->getId(), $this->club->getId(), $this->season->getId());
         foreach (['10:00', '18:00'] as $start) {
             $this->em->persist((new ScheduleSlotTemplate)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setScheduleId($schedule->getId())
                 ->setTeamId($team->getId())->setVenueId($this->club->getId())->setDayOfWeek(1)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90));
@@ -619,6 +623,8 @@ final class TeamApiTest extends WebTestCase
         $clubUser->setRole('admin');
         $clubUser->setIsActive(true);
 
+        $this->ensureReferencedStructureOf($clubUser);
+
         $this->em->persist($clubUser);
         $this->em->flush();
     }
@@ -648,6 +654,8 @@ final class TeamApiTest extends WebTestCase
         $sport->setSlug('basketball-' . uniqid());
         $sport->setIsActive(true);
 
+        $this->ensureReferencedStructureOf($sport);
+
         $this->em->persist($sport);
         $this->em->flush();
 
@@ -663,6 +671,8 @@ final class TeamApiTest extends WebTestCase
         $category->setName('U11');
         $category->setIsCustom(false);
         $category->setSortOrder(0);
+
+        $this->ensureReferencedStructureOf($category);
 
         $this->em->persist($category);
         $this->em->flush();
@@ -684,6 +694,8 @@ final class TeamApiTest extends WebTestCase
         $tier->setColor('#FF0000');
         $tier->setOrToolsWeight(100);
         $tier->setDefaultMinSessions(2);
+
+        $this->ensureReferencedStructureOf($tier);
 
         $this->em->persist($tier);
         $this->em->flush();

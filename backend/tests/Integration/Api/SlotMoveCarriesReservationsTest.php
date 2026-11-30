@@ -12,6 +12,7 @@ use App\Entity\User;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\SeasonStatus;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -37,6 +38,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class SlotMoveCarriesReservationsTest extends WebTestCase
 {
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -127,11 +129,13 @@ final class SlotMoveCarriesReservationsTest extends WebTestCase
         $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venue->getId())->setDayOfWeek($dayOfWeek)
             ->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(1);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
 
         $reservation = (new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setTeamId('11111111-1111-4111-8111-111111111111')->setVenueId($venue->getId())
             ->setDayOfWeek($dayOfWeek)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
         $this->em->flush();
 

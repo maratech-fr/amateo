@@ -272,6 +272,8 @@ final class VenueAliasIdentityContext extends BaseContext
             $this->clubId,
             $venues,
         ), admin: true);
+        $this->purgeRowsReferencing('venue', \sprintf('SELECT id FROM venue WHERE club_id=\'%s\' AND name IN (%s)', $this->clubId, $venues));
+        $this->purgeRowsReferencing('team', \sprintf('SELECT id FROM team WHERE club_id=\'%s\' AND name=\'%s\'', $this->clubId, self::TEAM_NAME));
         $this->dbalExec(\sprintf('DELETE FROM venue WHERE club_id=\'%s\' AND name IN (%s)', $this->clubId, $venues), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM team WHERE club_id=\'%s\' AND name=\'%s\'', $this->clubId, self::TEAM_NAME), admin: true);
     }

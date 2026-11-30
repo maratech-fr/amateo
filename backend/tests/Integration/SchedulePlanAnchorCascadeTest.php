@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration;
 
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -31,6 +32,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('phase1')]
 final class SchedulePlanAnchorCascadeTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private Connection $connection;
@@ -141,7 +143,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
                 'INSERT INTO plan_venue (id, version, created_at, updated_at, club_id, season_id,
                     schedule_plan_id, venue_id, participates)
                  VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, false)',
-                [$id, $clubId, $seasonId, $planId, $this->uuid()],
+                [$id, $clubId, $seasonId, $planId, $this->newVenueRowId($clubId, $seasonId)],
             );
 
             return $id;
@@ -152,7 +154,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
                 'INSERT INTO plan_team (id, version, created_at, updated_at, club_id, season_id,
                     team_id, participates, sessions_per_week, max_sessions_per_day, schedule_plan_id)
                  VALUES (?, 1, NOW(), NOW(), ?, ?, ?, true, 2, 1, ?)',
-                [$id, $clubId, $seasonId, $this->uuid(), $planId],
+                [$id, $clubId, $seasonId, $this->newTeamRowId($clubId, $seasonId), $planId],
             );
 
             return $id;
@@ -174,7 +176,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
                 'INSERT INTO reservation (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id,
                     team_id, venue_id, day_of_week, start_time, duration_minutes)
                  VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, ?, 1, ?, 90)',
-                [$id, $clubId, $seasonId, $planId, $this->uuid(), $this->uuid(), '18:00:00'],
+                [$id, $clubId, $seasonId, $planId, $this->newTeamRowId($clubId, $seasonId), $this->newVenueRowId($clubId, $seasonId), '18:00:00'],
             );
 
             return $id;
@@ -184,7 +186,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
             'INSERT INTO venue_training_slot (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id,
                 venue_id, day_of_week, start_time, duration_minutes, capacity)
              VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, 1, ?, 120, 1)',
-            [$id, $clubId, $seasonId, $planId, $this->uuid(), '18:00:00'],
+            [$id, $clubId, $seasonId, $planId, $this->newVenueRowId($clubId, $seasonId), '18:00:00'],
         );
 
         return $id;

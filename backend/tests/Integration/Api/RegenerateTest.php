@@ -15,6 +15,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -34,6 +35,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class RegenerateTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -251,6 +253,7 @@ final class RegenerateTest extends WebTestCase
             ->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)
             ->setLockLevel($lock);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 

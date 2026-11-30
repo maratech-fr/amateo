@@ -40,6 +40,7 @@ use App\Service\PeriodConstraintSelector;
 use App\Service\ScheduleConstraintBuilder;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\CrossStack\CoachWishUnavailabilityGateTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -63,6 +64,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
 {
     use ComposesPlanConstraintsTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
 
     use TenantGucTrait;
@@ -384,6 +386,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $facility->setRuleType(RuleIntensity::HARD);
         $facility->setScopeTargetId($off->getId());
         $facility->setCalendarEntryId($entry->getId());
+        $this->ensureReferencedStructureOf($facility, withPlanLines: true);
         $this->em->persist($facility);
         $this->venueMode($club, $season, $entry, $off->getId(), VenuePeriodMode::DISABLED);
         $this->em->flush();
@@ -560,6 +563,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
             ->setCalendarEntryId($entry->getId())->setWeekStart(new DateTimeImmutable('2026-05-04'))
             ->setTeamId($team->getId())->setCoachId($coach->getId())->setSlotsWanted(1)
             ->setUnavailableDays([5])->setStaffUnavailability([['coachId' => $coach->getId(), 'days' => [4]]]);
+        $this->ensureReferencedStructureOf($wish, withPlanLines: true);
         $this->em->persist($wish);
         $this->em->flush();
 
@@ -744,6 +748,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $seasonB->setStartDate(new DateTimeImmutable('2026-09-01'));
         $seasonB->setEndDate(new DateTimeImmutable('2027-06-30'));
         $seasonB->setStatus(SeasonStatus::ACTIVE);
+        $this->ensureReferencedStructureOf($seasonB, withPlanLines: true);
         $this->em->persist($seasonB);
         $this->em->flush();
         SeasonPlanOf::id(self::getContainer(), $seasonB->getId());
@@ -797,6 +802,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setFamily(ConstraintFamily::TIME);
         $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['targetTag' => 'FEMININE']);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
         $this->em->flush();
         $entry = $this->holidayPeriod($club, $season);
@@ -909,6 +915,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setFamily(ConstraintFamily::TIME);
         $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['minStartTime' => '20:00']);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
     }
 
@@ -1013,6 +1020,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $slot->setDurationMinutes(90);
         $slot->setCapacity(1);
         $slot->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
     }
 
@@ -1042,6 +1050,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Salle fermée');
         $constraint->setConfig(['type' => 'venue_closed']);
+        $this->ensureReferencedStructureOf($constraint, withPlanLines: true);
         $this->em->persist($constraint);
 
         return $constraint;
@@ -1077,6 +1086,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Salle fermée');
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
+        $this->ensureReferencedStructureOf($constraint, withPlanLines: true);
         $this->em->persist($constraint);
     }
 
@@ -1091,6 +1101,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $slot->setDayOfWeek(1);
         $slot->setStartTime(new DateTimeImmutable('18:00'));
         $slot->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
     }
 
@@ -1108,6 +1119,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
             ->setDurationMinutes(90)
             ->setLockLevel($lock)
             ->setLockOrigin($origin);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
     }
 
@@ -1123,6 +1135,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
             ->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation, withPlanLines: true);
         $this->em->persist($reservation);
     }
 
@@ -1151,6 +1164,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
         $c->setRuleType(RuleIntensity::HARD);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
         self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
@@ -1178,6 +1192,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c->setFamily(ConstraintScope::FACILITY === $scope ? ConstraintFamily::FACILITY : ConstraintFamily::TIME);
         $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig([]);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
         self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
@@ -1206,6 +1221,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $dated->setFamily(ConstraintFamily::FACILITY);
         $dated->setRuleType(RuleIntensity::HARD);
         $dated->setCalendarEntryId($entry->getId());
+        $this->ensureReferencedStructureOf($dated, withPlanLines: true);
         $this->em->persist($dated);
 
         return $entry;

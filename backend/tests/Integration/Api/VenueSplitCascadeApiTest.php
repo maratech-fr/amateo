@@ -18,6 +18,7 @@ use App\State\Processor\VenueStateProcessor;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -44,6 +45,7 @@ final class VenueSplitCascadeApiTest extends WebTestCase
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -178,6 +180,7 @@ final class VenueSplitCascadeApiTest extends WebTestCase
             ->setCapacity($capacity)
             ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $slot->setGroupLabel($groupLabel);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -195,6 +198,7 @@ final class VenueSplitCascadeApiTest extends WebTestCase
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90)
             ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
         $this->em->flush();
     }
@@ -261,6 +265,8 @@ final class VenueSplitCascadeApiTest extends WebTestCase
         $clubUser->setUserId($user->getId());
         $clubUser->setRole('admin');
         $clubUser->setIsActive(true);
+
+        $this->ensureReferencedStructureOf($clubUser);
 
         $this->em->persist($clubUser);
         $this->em->flush();

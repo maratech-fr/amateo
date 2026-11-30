@@ -22,6 +22,7 @@ use App\Service\ManualEditService;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\ScheduleResultImporter;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -49,6 +50,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class LockOriginProvenanceTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -257,6 +259,9 @@ final class LockOriginProvenanceTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        // L'équipe et le gymnase que les réservations et les séances du décor désignent.
+        $this->ensureTeamRow(self::TEAM, $club->getId(), $season->getId());
+        $this->ensureVenueRow(self::VENUE, $club->getId(), $season->getId());
 
         return [$club, $season];
     }

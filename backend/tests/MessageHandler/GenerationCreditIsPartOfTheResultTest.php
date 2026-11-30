@@ -22,6 +22,7 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\SeasonResolver;
 use App\Tests\BuildsServiceWithDoublesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -67,6 +68,7 @@ use Throwable;
 final class GenerationCreditIsPartOfTheResultTest extends KernelTestCase
 {
     use BuildsServiceWithDoublesTrait;
+    use CreatesReferencedStructureTrait;
     use SubscribesClub;
     use TenantGucTrait;
 
@@ -289,6 +291,7 @@ final class GenerationCreditIsPartOfTheResultTest extends KernelTestCase
         $sentinel->setStartTime(new DateTimeImmutable('19:30'));
         $sentinel->setDurationMinutes(90);
         $sentinel->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($sentinel, withPlanLines: true);
         $this->em->persist($sentinel);
         $this->em->flush();
         $this->em->clear();

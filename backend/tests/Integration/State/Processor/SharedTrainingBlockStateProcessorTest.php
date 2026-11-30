@@ -25,6 +25,7 @@ use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use App\Service\SoloReservationBudget;
 use App\State\Processor\SharedTrainingBlockStateProcessor;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -47,6 +48,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 #[Group('integration')]
 final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -265,6 +267,7 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
             ->setDayOfWeek($dayOfWeek)
             ->setStartTime(new DateTimeImmutable($startTime))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
     }
 

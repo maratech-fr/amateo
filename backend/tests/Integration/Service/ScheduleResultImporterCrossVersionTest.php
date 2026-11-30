@@ -14,6 +14,7 @@ use App\Enum\SeasonStatus;
 use App\Service\ScheduleResultImporter;
 use App\Service\SlotIdScoper;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -31,6 +32,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class ScheduleResultImporterCrossVersionTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const ENGINE_ID = '11111111-1111-4111-8111-111111111111'; // an engine placement-global id
@@ -141,6 +143,7 @@ final class ScheduleResultImporterCrossVersionTest extends KernelTestCase
             ->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)
             ->setLockLevel($lock);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 

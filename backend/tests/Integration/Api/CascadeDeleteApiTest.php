@@ -43,7 +43,9 @@ use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
+use App\Tests\Security\StructureReferenceTenantIsolationTest;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -69,6 +71,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     use ComposesPlanConstraintsTrait;
     use CreatesCompetitionsTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use StagesFixturesTrait;
     use TenantGucTrait;
 
@@ -244,21 +247,26 @@ final class CascadeDeleteApiTest extends WebTestCase
         self::assertNotNull($this->em->getRepository(ScheduleSlotTemplate::class)->find($periodPin), 'celui de la période reste : sa grille, elle, n\'a pas bougé');
     }
 
+    /**
+     * Supprimer une équipe n'efface rien d'un autre club : la réservation d'un autre club, sur la même case, survit.
+     *
+     * Lot 6, PR 3 : l'ancien décor donnait à l'autre club une réservation portant l'identifiant de l'équipe de CE club —
+     * un état que la base refuse désormais (clé composée `(team_id, club_id)`, prouvé par
+     * {@see StructureReferenceTenantIsolationTest::testARowNeverDesignatesTheTeamOfAnotherClub}). Le
+     * cas garde sa promesse sur un état possible : l'autre club a sa propre équipe et sa réservation, même jour, même
+     * heure, et la cascade ne la touche pas.
+     */
     public function testCascadeNeverCrossesClub(): void
     {
-        // Delete a team in THIS club; the other club gets a reservation carrying
-        // the SAME teamId value — so if the cascade scoped by teamId alone (no
-        // clubId / no RLS) it WOULD wrongly delete it. Surviving proves the
-        // club boundary is actually enforced, not incidentally by unique UUIDs.
         $team = $this->persistTeam('Doomed');
-        $this->persistReservation($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
+        $ownReservation = $this->persistReservation($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
 
         [$otherClub, $otherSeason] = $this->createOtherClub();
         $this->scopeGucToClub($otherClub->getId());
         $otherReservation = $this->persist((new Reservation)
             ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $otherSeason->getId()))
-            ->setTeamId($team->getId()) // same teamId, different club
-            ->setVenueId('22222222-2222-4222-8222-222222222222')
+            ->setTeamId($this->newTeamRowId($otherClub->getId(), $otherSeason->getId()))
+            ->setVenueId($this->newVenueRowId($otherClub->getId(), $otherSeason->getId()))
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(120));
 
         $this->scopeGucToClub($this->club->getId());
@@ -266,8 +274,9 @@ final class CascadeDeleteApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
+        self::assertNull($this->em->getRepository(Reservation::class)->find($ownReservation), 'témoin : la réservation de l\'équipe supprimée part avec elle');
         $this->scopeGucToClub($otherClub->getId());
-        self::assertNotNull($this->em->getRepository(Reservation::class)->find($otherReservation), 'another club reservation with the same teamId must survive');
+        self::assertNotNull($this->em->getRepository(Reservation::class)->find($otherReservation), 'la réservation de l\'autre club, sur la même case, survit');
     }
 
     /**
@@ -529,6 +538,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     /** @return string the persisted entity id */
     private function persist(object $entity): string
     {
+        $this->ensureReferencedStructureOf($entity);
         $this->em->persist($entity);
         $this->em->flush();
 
