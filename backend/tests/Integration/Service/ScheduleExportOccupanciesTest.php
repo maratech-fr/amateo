@@ -35,6 +35,7 @@ use App\Service\SpreadsheetGenerator;
 use App\Storage\LogoStorage;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -76,6 +77,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -268,18 +270,6 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         self::assertStringContainsString('Ménage', $with, 'la case porte le motif');
     }
 
-    /** Une occupation dont le gymnase n'existe plus (dormante, version chargée sans lui) est absente de l'export. */
-    public function testADormantOccupancyIsAbsent(): void
-    {
-        $version = $this->seasonVersion();
-        $venue = $this->makeVenue('Alpha');
-        $this->placeSession($version, $venue, 4, '18:00');
-        $this->occupancy($venue, 2, '14:00', 135, 'École');
-        $this->occupancyOnVenueId('00000000-0000-4000-8000-0000000d0e11', 2, '14:00', 135, 'Dormante');
-
-        self::assertSame(['École'], $this->labels($this->provider->load($version, null, true)));
-    }
-
     /** Abus : un motif en balise sort échappé dans le PDF, jamais comme balise vivante. */
     public function testAScriptLabelIsEscapedInThePdf(): void
     {
@@ -460,7 +450,9 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $placed->setClubId($this->club->getId());
         $placed->setSeasonId($this->season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $teamId = $this->uuid();
+        $this->ensureTeamRow($teamId, $this->club->getId(), $this->season->getId());
+        $placed->setTeamId($teamId);
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek($day);
         $placed->setStartTime(new DateTimeImmutable($start));

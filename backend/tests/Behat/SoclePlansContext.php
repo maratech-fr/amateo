@@ -277,7 +277,8 @@ final class SoclePlansContext extends BaseContext
                 $this->seasonId,
                 $this->collecteEntryId,
                 $start,
-                $this->uuid(),
+                // Une équipe du club : la doléance désigne une équipe qui existe (clé `(team_id, club_id)`).
+                $this->dbalScalar(\sprintf('SELECT id AS behatval FROM team WHERE club_id=\'%s\' AND season_id=\'%s\' ORDER BY id LIMIT 1', $this->clubId, $this->seasonId), admin: true),
             ),
             admin: true,
         );

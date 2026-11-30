@@ -15,6 +15,7 @@ use App\Service\PeriodPlanAlertResolver;
 use App\Service\PeriodPlanAutoValidator;
 use App\Service\PeriodPlanSweepReport;
 use App\Service\SchedulePlanProvisioner;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\PeriodPlanAutoValidationDecorTrait;
 use App\Tests\StartsFreshBrowserSession;
 use DateTimeImmutable;
@@ -54,6 +55,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 #[Group('integration')]
 final class PeriodPlanAutoValidationTest extends WebTestCase
 {
+    use CreatesReferencedStructureTrait;
     use PeriodPlanAutoValidationDecorTrait;
     use StartsFreshBrowserSession;
 
@@ -466,7 +468,7 @@ final class PeriodPlanAutoValidationTest extends WebTestCase
 
         $this->scopeGucToClub($club->getId());
         $fixtureId = $this->uuid();
-        $teamId = $this->uuid();
+        $teamId = $this->newTeamRowId($club->getId(), $season->getId());
         $this->em->getConnection()->executeStatement(
             'INSERT INTO fixture (id, version, created_at, updated_at, club_id, season_id, team_id, competition_id, match_date, home_away, opponent_label, status, venue_id, kickoff_time) '
             . 'VALUES (:id, 1, now(), now(), :club, :season, :team, :competition, \'2026-12-27\', \'HOME\', \'Adversaire\', \'PLACED\', :venue, \'15:00\')',

@@ -27,6 +27,7 @@ use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -53,6 +54,7 @@ final class ValidateScheduleTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -93,7 +95,9 @@ final class ValidateScheduleTest extends WebTestCase
         // Une tentative de génération par version (comme la prod : une ligne par attempt).
         $m1 = new SolverMetric($v1->getId(), $club->getId(), 'COMPLETED', 1200, null, null, null, 9000, 'v1', null, 'SEASON', 12, 3);
         $m2 = new SolverMetric($v2->getId(), $club->getId(), 'COMPLETED', 900, null, null, null, 9100, 'v1', null, 'SEASON', 12, 3);
+        $this->ensureReferencedStructureOf($m1);
         $this->em->persist($m1);
+        $this->ensureReferencedStructureOf($m2);
         $this->em->persist($m2);
         $this->em->flush();
 
@@ -330,6 +334,7 @@ final class ValidateScheduleTest extends WebTestCase
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Toussaint')
             ->setStartDate(new DateTimeImmutable('+1 month'))->setEndDate(new DateTimeImmutable('+1 month +7 days'));
+        $this->ensureReferencedStructureOf($future);
         $this->em->persist($future);
         $this->em->flush();
         $overlay = $this->createSchedule($season, ScheduleStatus::COMPLETED, $future->getId());
@@ -340,6 +345,7 @@ final class ValidateScheduleTest extends WebTestCase
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances en cours')
             ->setStartDate(new DateTimeImmutable('-2 days'))->setEndDate(new DateTimeImmutable('+5 days'));
+        $this->ensureReferencedStructureOf($started);
         $this->em->persist($started);
         $this->em->flush();
 
@@ -502,9 +508,11 @@ final class ValidateScheduleTest extends WebTestCase
         $campaign = (new CoachWishCampaign)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setCalendarEntryId($motherId)->setDeadline(new DateTimeImmutable('+1 year'))
             ->setWeeks(['2099-01-05'])->setTeamIds([]);
+        $this->ensureReferencedStructureOf($campaign);
         $this->em->persist($campaign);
 
         $token = (new CoachWishToken)->setCampaignId($campaign->getId())->setCoachId($coach->getId())->setClubId($club->getId());
+        $this->ensureReferencedStructureOf($token);
         $this->em->persist($token);
 
         for ($i = 0; $i < $wishCount; ++$i) {
@@ -512,6 +520,7 @@ final class ValidateScheduleTest extends WebTestCase
                 ->setWeekStart(new DateTimeImmutable('2099-01-05 00:00:00'))->setCoachId($coach->getId())->setSlotsWanted(2);
             $wish->setClubId($club->getId());
             $wish->setSeasonId($season->getId());
+            $this->ensureReferencedStructureOf($wish);
             $this->em->persist($wish);
         }
 
@@ -519,6 +528,7 @@ final class ValidateScheduleTest extends WebTestCase
             ->setCoachId($coach->getId())->setPartnerTeamIds([$this->uuid()])->setSharedSlots(1);
         $mut->setClubId($club->getId());
         $mut->setSeasonId($season->getId());
+        $this->ensureReferencedStructureOf($mut);
         $this->em->persist($mut);
 
         $this->em->flush();
@@ -568,6 +578,7 @@ final class ValidateScheduleTest extends WebTestCase
         $slot->setDurationMinutes(90);
         $slot->setCapacity(1);
         $slot->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
 
         return $slot->getId();

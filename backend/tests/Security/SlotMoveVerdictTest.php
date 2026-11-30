@@ -41,6 +41,7 @@ use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -88,6 +89,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -799,6 +801,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
         $older = (new Schedule)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Ancienne')->setStatus(ScheduleStatus::COMPLETED);
         $this->linkSeededSchedule($older);
         $this->em->flush();
+        $this->ensureTeamRowInPlans(self::CONFLICTING_TEAM_ID, $ctx['clubId'], $ctx['seasonId']);
         $foreign = (new ScheduleSlotTemplate)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setScheduleId($older->getId())
             ->setTeamId(self::CONFLICTING_TEAM_ID)->setVenueId($ctx['venue2'])->setDayOfWeek(4)
             ->setStartTime(new DateTimeImmutable('20:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD)->setLockOrigin(LockOrigin::MANUAL);
@@ -875,6 +878,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
      */
     private function seedOccupant(array $ctx, int $day, string $startHi, string $venueId, int $durationMinutes = 90, LockLevel $lock = LockLevel::NONE): ScheduleSlotTemplate
     {
+        $this->ensureTeamRowInPlans('77777777-7777-4777-8777-777777777777', $ctx['clubId'], $ctx['seasonId']);
         $occupant = (new ScheduleSlotTemplate)
             ->setClubId($ctx['clubId'])
             ->setSeasonId($ctx['seasonId'])
@@ -906,6 +910,9 @@ final class SlotMoveVerdictTest extends KernelTestCase
     private function seedGroupOccupant(array $ctx, int $day, string $startHi, string $venueId): array
     {
         $teamIds = ['88888888-8888-4888-8888-888888888881', '88888888-8888-4888-8888-888888888882'];
+        foreach ($teamIds as $teamId) {
+            $this->ensureTeamRowInPlans($teamId, $ctx['clubId'], $ctx['seasonId']);
+        }
 
         $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setCommonSessions(1);
         $this->em->persist($block);

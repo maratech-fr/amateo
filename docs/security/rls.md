@@ -127,8 +127,7 @@ amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`). 
 posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
 `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE` (une ligne part avec son plan).
 Une clé simple laisserait une ligne du club A désigner le plan du club B (une vérification de clé étrangère ignore la
-RLS). **Aucune clé vers `team`** : « Charger » efface puis réinsère les équipes ; la suppression d'une équipe passe par
-la cascade applicative (`CascadePlan`). Gardé par `tests/Security/PlanCompositionTenantIsolationTest.php` (step
+RLS). Sa clé vers `team` est posée par le lot 6 (§ ci-dessous, « Les clés vers l'équipe, le gymnase et le coach »), sans effacement : la suppression d'une équipe passe par la cascade applicative (`CascadePlan`), qui efface la ligne d'abord. Gardé par `tests/Security/PlanCompositionTenantIsolationTest.php` (step
 bloquant).
 
 ## `plan_venue` — les gymnases d'un plan de période, une clé composée vers le plan
@@ -137,9 +136,8 @@ bloquant).
 fermeture levé, masque de jours ; `Version20261129120000`) suit le même motif : `ENABLE` + `FORCE`, `tenant_isolation
 FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`). Sa clé vers le plan est
 COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
-`(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`. **Aucune clé vers `venue`** :
-« Charger » efface puis réinsère les gymnases ; la suppression d'un gymnase passe par la cascade applicative
-(`CascadePlan`). La route `/api/venue_period_overrides` refuse de la même façon (422, identique pour un gymnase
+`(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`. Sa clé vers `venue` est posée par le lot 6 (§ ci-dessous), sans effacement : la suppression d'un gymnase passe par la
+cascade applicative (`CascadePlan`), qui efface la ligne d'abord. La route `/api/venue_period_overrides` refuse de la même façon (422, identique pour un gymnase
 inexistant et un gymnase d'un autre club) un couple sans ligne dans le club. Gardé par
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant). La table remplace `venue_period_override`
 (supprimée).
@@ -181,10 +179,28 @@ suit le motif normal : `ENABLE` + `FORCE`, `tenant_isolation FOR ALL TO amateo_a
 `readonly_tenant` (`amateo_read`). Ses clés sont COMPOSÉES avec le club, posées à la main (invisibles de Doctrine :
 ne jamais committer le DROP que propose `migration-diff`) : `(competition_id, club_id)` → `competition (id, club_id)`
 `ON DELETE CASCADE`, et, dans l'autre sens, `fixture (competition_id, team_id, club_id)` → `engagement
-(competition_id, team_id, club_id)` `ON DELETE RESTRICT` (`fixture.competition_id` est NOT NULL : tout match a une compétition, « Amicaux » d'office à défaut ; `Version20261204120000`). **Aucune clé
-vers `team`** : la suppression d'une équipe passe par sa cascade applicative (`CascadePlan::forTeam`, étape
-`TeamEngagementStep`). Aucune donnée libre. Gardé par `tests/Security/MatchTenantIsolationTest.php`
+(competition_id, team_id, club_id)` `ON DELETE RESTRICT` (`fixture.competition_id` est NOT NULL : tout match a une compétition, « Amicaux » d'office à défaut ; `Version20261204120000`). Sa clé vers
+`team` est posée par le lot 6 (§ ci-dessous), sans effacement : la suppression d'une équipe passe par sa cascade applicative (`CascadePlan::forTeam`, étape
+`TeamEngagementStep`), qui efface l'engagement d'abord. Aucune donnée libre. Gardé par `tests/Security/MatchTenantIsolationTest.php`
 (`testTheBaseRefusesAnEngagementOrAMatchOnAnotherClubsCompetition`), `RlsIsolationTest` et `PurgeCompletenessTest`.
+
+## Les clés vers l'équipe, le gymnase et le coach — la troisième couche, composée avec le club
+
+Une vérification de clé étrangère ignore la RLS : la politique ne regarde que le `club_id` de la ligne ÉCRITE, pas celui
+de la ligne désignée. Une clé simple `team_id → team(id)` laisserait donc une ligne du club A désigner l'équipe du club B
+(ou une équipe absente). Chaque colonne déclarée `#[RefersTo]` vers `Team`, `Venue` ou `Coach` (une seule cible,
+`DELETE` ou `CLEAR`) porte donc une clé `fk_<table>_<colonne>_club` `(colonne, club_id)` → cible `(id, club_id)`,
+`NO ACTION`, non différable, adossée à `UNIQUE (id, club_id)` posée sur `team`, `venue`, `coach` et `"constraint"`
+(`Version20261213120000`, réversible, posée à la main : ne jamais committer le DROP que propose `migration-diff`).
+La base refuse (SQLSTATE 23503) ; la suppression d'un objet efface d'abord ses lignes par `CascadePlan`, jamais la base.
+**Seules exceptions à l'absence d'effacement** : `coach_wish_token.coach_id` et `conflict_mail_receipt.coach_id`
+partaient déjà avec leur coach, leur clé composée est en `ON DELETE CASCADE` et remplace leur clé simple. **Exclues** :
+`scope_target_id` de `constraint` et `match_constraint` (trois cibles pour une colonne), `fixture.venue_id` (`CUSTOM`),
+`team_match_habit.venue_id` et `copied_from_id` (`KEEP`), `plan_constraint` (inerte). La migration s'annule, en nommant
+table et colonne, sur une ligne orpheline ou d'un autre club. Gardé par `tests/Integration/ForeignKeyMatchesDeclarationTest.php`
+(le schéma réel contre les déclarations, dans les deux sens), `tests/Security/StructureReferenceTenantIsolationTest.php`
+(SQL brut sur `amateo_app`) et `tests/Security/StructureReferenceWriteRouteTest.php` (une route d'écriture refuse l'objet
+inconnu ou d'un autre club par la même 4xx, jamais 500), tous bloquants.
 
 ## `fixture_federal_tracking` — le suivi fédéral d'un match, une clé composée avec le club
 

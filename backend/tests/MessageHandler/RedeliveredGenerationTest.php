@@ -19,6 +19,7 @@ use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Tests\BuildsServiceWithDoublesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -48,6 +49,7 @@ use Symfony\Component\Mercure\HubInterface;
 final class RedeliveredGenerationTest extends KernelTestCase
 {
     use BuildsServiceWithDoublesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string SENTINEL_TEAM = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
@@ -96,6 +98,7 @@ final class RedeliveredGenerationTest extends KernelTestCase
         $sentinel->setStartTime(new DateTimeImmutable('19:30'));
         $sentinel->setDurationMinutes(90);
         $sentinel->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($sentinel);
         $em->persist($sentinel);
         $em->flush();
         $sentinelId = $sentinel->getId();

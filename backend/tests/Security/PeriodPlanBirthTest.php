@@ -31,6 +31,7 @@ use App\Plans\SoclePlan;
 use App\Service\ClosureSegmentation;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -67,6 +68,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class PeriodPlanBirthTest extends WebTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -1329,6 +1331,7 @@ final class PeriodPlanBirthTest extends WebTestCase
             ->setCommonSessions($commonSessions);
         $this->em->persist($block);
         foreach ($teamIds as $teamId) {
+            $this->ensureTeamRow($teamId, $club->getId(), $season->getId());
             $member = (new SharedTrainingBlockTeam)
                 ->setClubId($club->getId())
                 ->setSeasonId($season->getId())

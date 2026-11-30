@@ -27,6 +27,7 @@ use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Integration\ReservationPinsNotDoubledTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -65,6 +66,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 final class DedupeSnapshotPinsCommandTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -471,6 +473,8 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
         $this->em->flush();
 
         // La réservation durable dont le template HARD/RESERVATION est né à l'import.
+        $this->ensureTeamRow(self::TEAM_ID, $club->getId(), $season->getId());
+        $this->ensureVenueRow(self::VENUE_ID, $club->getId(), $season->getId());
         $reservation = (new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setTeamId(self::TEAM_ID)->setVenueId(self::VENUE_ID)
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90);

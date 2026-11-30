@@ -12,6 +12,7 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Enum\SchedulePlanType;
 use App\Enum\SeasonStatus;
 use App\Service\OverlayManager;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -27,6 +28,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class OverlayManagerBlockPurgeTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -68,7 +70,7 @@ final class OverlayManagerBlockPurgeTest extends KernelTestCase
         $block = (new SharedTrainingBlock)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))->setCommonSessions(1);
         $this->em->persist($block);
-        foreach ([$this->uuid(), $this->uuid()] as $teamId) {
+        foreach ([$this->newTeamRowId($club->getId(), $season->getId()), $this->newTeamRowId($club->getId(), $season->getId())] as $teamId) {
             $this->em->persist((new SharedTrainingBlockTeam)->setClubId($club->getId())->setSeasonId($season->getId())
                 ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))->setBlockId($block->getId())->setTeamId($teamId));
         }

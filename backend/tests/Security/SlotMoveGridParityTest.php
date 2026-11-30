@@ -36,6 +36,7 @@ use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -80,6 +81,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -360,6 +362,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startHi))
             ->setDurationMinutes($durationMinutes)
             ->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($occupant, withPlanLines: true);
         $this->em->persist($occupant);
         $this->em->flush();
 
@@ -408,6 +411,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setDayOfWeek(2)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '18:00'))
             ->setDurationMinutes($sourceDuration);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -486,6 +490,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setDayOfWeek(2)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '18:00'))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -524,6 +529,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setDurationMinutes($durationMinutes)
             ->setCapacity(1)
             ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $seasonId));
+        $this->ensureReferencedStructureOf($window, withPlanLines: true);
         $this->em->persist($window);
         $this->em->flush();
     }
@@ -531,15 +537,18 @@ final class SlotMoveGridParityTest extends KernelTestCase
     private function seedTeam(string $clubId, string $seasonId, string $suffix): Team
     {
         $sport = (new Sport)->setName('Basketball')->setSlug('bball-' . $suffix)->setIsActive(true);
+        $this->ensureReferencedStructureOf($sport, withPlanLines: true);
         $this->em->persist($sport);
         $this->em->flush();
         $category = (new SportCategory)->setClubId($clubId)->setSportId($sport->getId())->setName('U13')->setIsCustom(false)->setSortOrder(0);
+        $this->ensureReferencedStructureOf($category, withPlanLines: true);
         $this->em->persist($category);
         $this->em->flush();
 
         $tier = $this->em->getRepository(PriorityTier::class)->find(1);
         if (!$tier instanceof PriorityTier) {
             $tier = (new PriorityTier)->setId(1)->setLabel('S')->setName('Senior')->setColor('#FF0000')->setOrToolsWeight(100)->setDefaultMinSessions(2);
+            $this->ensureReferencedStructureOf($tier, withPlanLines: true);
             $this->em->persist($tier);
             $this->em->flush();
         }

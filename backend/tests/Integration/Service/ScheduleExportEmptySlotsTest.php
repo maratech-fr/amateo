@@ -31,6 +31,7 @@ use App\Plans\PlanComposition;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -52,6 +53,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -118,7 +120,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
             $placed->setClubId($club->getId());
             $placed->setSeasonId($season->getId());
             $placed->setScheduleId($version->getId());
-            $placed->setTeamId($this->uuid());
+            $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
             $placed->setVenueId($venue->getId());
             $placed->setDayOfWeek(4);
             $placed->setStartTime(new DateTimeImmutable('20:00'));
@@ -165,7 +167,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $placed->setClubId($club->getId());
         $placed->setSeasonId($season->getId());
         $placed->setScheduleId($seasonVersion->getId());
-        $placed->setTeamId($this->uuid());
+        $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
         $placed->setVenueId($venueA->getId());
         $placed->setDayOfWeek(3);
         $placed->setStartTime(new DateTimeImmutable('18:00'));
@@ -218,8 +220,8 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $this->em->flush();
 
         // Un bloc NOMMÉ + deux séances de groupe LIÉES, co-localisées sur la case.
-        $t1 = $this->uuid();
-        $t2 = $this->uuid();
+        $t1 = $this->newTeamRowId($club->getId(), $season->getId());
+        $t2 = $this->newTeamRowId($club->getId(), $season->getId());
         $block = new SharedTrainingBlock;
         $block->setClubId($club->getId());
         $block->setSeasonId($season->getId());
@@ -300,7 +302,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $placed->setClubId($club->getId());
         $placed->setSeasonId($season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek(3);
         $placed->setStartTime(new DateTimeImmutable('17:15'));
@@ -575,7 +577,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $placed->setClubId($club->getId());
         $placed->setSeasonId($season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek($day);
         $placed->setStartTime(new DateTimeImmutable($start));
@@ -666,6 +668,8 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        // Une saison naît avec son planning de saison : les lignes des équipes du décor s'y posent.
+        self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($season->getId());
 
         return [$club, $season];
     }

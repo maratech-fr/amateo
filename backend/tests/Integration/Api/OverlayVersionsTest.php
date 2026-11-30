@@ -19,6 +19,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,6 +41,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class OverlayVersionsTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -196,6 +198,8 @@ final class OverlayVersionsTest extends WebTestCase
         $entry = $this->period($club, $season, 'P');
         $version = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
         $this->hardLock($version, 'aaaaaaaa-0000-4000-8000-000000000001', 1, '18:00', LockLevel::HARD);
+        $this->ensureTeamRow('aaaaaaaa-0000-4000-8000-000000000002', $club->getId(), $season->getId());
+        $this->ensureVenueRow('aaaaaaaa-0000-4000-8000-00000000000f', $club->getId(), $season->getId());
         $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($season->getId())->setScheduleId($version->getId())
             ->setTeamId('aaaaaaaa-0000-4000-8000-000000000002')->setVenueId('aaaaaaaa-0000-4000-8000-00000000000f')->setDayOfWeek(2)
             ->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD)->setLockOrigin(LockOrigin::RESERVATION));
@@ -248,11 +252,12 @@ final class OverlayVersionsTest extends WebTestCase
             ->setSeasonId($schedule->getSeasonId())
             ->setScheduleId($schedule->getId())
             ->setTeamId($teamId)
-            ->setVenueId('cccccccc-0000-4000-8000-00000000000c')
+            ->setVenueId($this->clubVenueId('cccccccc-0000-4000-8000-00000000000c', $schedule->getClubId(), $schedule->getSeasonId()))
             ->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90)
             ->setLockLevel($lock);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 

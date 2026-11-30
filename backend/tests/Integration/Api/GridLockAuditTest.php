@@ -20,6 +20,7 @@ use App\Service\ClubGenerationLock;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -77,6 +78,7 @@ final class GridLockAuditTest extends WebTestCase
     use ChoosesPlanVersionTrait;
     use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -444,6 +446,7 @@ final class GridLockAuditTest extends WebTestCase
             ->setStartTime($startTime)
             ->setDurationMinutes(90)
             ->setLockLevel($lockLevel);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         $this->em->flush();
 

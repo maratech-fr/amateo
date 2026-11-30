@@ -40,6 +40,7 @@ use App\Service\SolverMetricsMapper;
 use App\Service\SolverMetricsRecorder;
 use App\Service\TenantConnectionContext;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -86,6 +87,7 @@ use Symfony\Component\Mercure\HubInterface;
 final class ReservationPinsNotDoubledTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -184,6 +186,8 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $base = $this->baseSchedule($club, $season);
         $this->importedPin($base, LockOrigin::MANUAL);
         $this->em->flush();
+        // Le coach que le verrou va nommer existe déjà quand l'empreinte de départ se prend : seul le verrou change.
+        $this->ensureCoachRow('99999999-9999-4999-8999-999999999999', $club->getId(), $season->getId());
 
         $this->purgeCache($club, $season);
         $before = $this->provisioner->structureHashOfPlan($this->seasonPlanIdOf($season));
@@ -414,6 +418,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $free = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName('SM2')
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $free->setId(self::FREE_TEAM_ID);
+        $this->ensureReferencedStructureOf($free);
         $this->em->persist($free);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($free->getSeasonId());
@@ -490,6 +495,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
             ->setDurationMinutes(self::DURATION)
             ->setLockLevel(LockLevel::HARD)
             ->setLockOrigin($origin);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 
@@ -504,6 +510,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
             ->setDayOfWeek(self::DAY)
             ->setStartTime(new DateTimeImmutable(self::START))
             ->setDurationMinutes(self::DURATION);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
     }
 

@@ -60,6 +60,7 @@ use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ComposesPlanVenuesTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\RealForeignKeysTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
@@ -103,6 +104,7 @@ final class DeletionImpactParityTest extends KernelTestCase
     use ComposesPlanVenuesTrait;
     use CreatesCompetitionsTrait;
     use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use RealForeignKeysTrait;
     use StagesFixturesTrait;
     use TenantGucTrait;
@@ -305,6 +307,7 @@ final class DeletionImpactParityTest extends KernelTestCase
 
         $slot = (new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setVenueId($venue->getId())->setDayOfWeek(1)->setStartTime($at)->setDurationMinutes(90)->setCapacity(1);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         // Les DEUX faces d'un même épinglage : la réservation ET le verrou HARD qu'elle a
         // matérialisé. C'est le second que l'écran n'annonçait pas.
@@ -325,6 +328,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $solverPick = (new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScheduleId($schedule->getId())->setTeamId('44444444-4444-4444-8444-444444444444')->setVenueId($venue->getId())
             ->setDayOfWeek(1)->setStartTime($at)->setDurationMinutes(90)->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($solverPick);
         $this->em->persist($solverPick);
         // Une réservation d'une PÉRIODE au même triplet : le socle ne doit JAMAIS l'emporter
         // (invariant fondateur n°1 — une période ne modifie pas le planning principal, et
@@ -332,11 +336,13 @@ final class DeletionImpactParityTest extends KernelTestCase
         $periodPlan = (new SchedulePlan)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setType(SchedulePlanType::CLOSURE)->setName('Reprise')
             ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-02-28'));
+        $this->ensureReferencedStructureOf($periodPlan);
         $this->em->persist($periodPlan);
         $this->em->flush();
         $periodReservation = (new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek(1)->setStartTime($at)->setDurationMinutes(90)
             ->setSchedulePlanId($periodPlan->getId());
+        $this->ensureReferencedStructureOf($periodReservation);
         $this->em->persist($periodReservation);
         $this->em->flush();
 
@@ -521,6 +527,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         sort($ids);
         $link = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setTeamAId($ids[0])->setTeamBId($ids[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
         foreach ([$teamRule, $clubRule, $link] as $row) {
+            $this->ensureReferencedStructureOf($row);
             $this->em->persist($row);
         }
         $this->em->flush();
@@ -568,6 +575,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $unavailability = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setName('Alex indisponible le vendredi')
             ->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId())->setFamily(ConstraintFamily::COACH_AVAILABILITY)
             ->setRuleType(RuleIntensity::HARD)->setConfig(['unavailableDays' => [5]])->setIsActive(true);
+        $this->ensureReferencedStructureOf($unavailability);
         $this->em->persist($unavailability);
         $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())->setKind(CalendarEntryKind::PERIOD)
             ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances de février')->setStartDate(new DateTimeImmutable('2026-02-14'))->setEndDate(new DateTimeImmutable('2026-03-01'));
@@ -734,6 +742,7 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setScheduleId($schedule->getId())->setTeamId($team->getId())->setVenueId($venue->getId())
             ->setDayOfWeek(1)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)
             ->setCoachId($coach->getId());
+        $this->ensureReferencedStructureOf($placed);
         $this->em->persist($placed);
         $this->em->flush();
 
@@ -776,13 +785,16 @@ final class DeletionImpactParityTest extends KernelTestCase
         $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Pâques')
             ->setStartDate(new DateTimeImmutable('2026-04-06'))->setEndDate(new DateTimeImmutable('2026-04-19'));
+        $this->ensureReferencedStructureOf($gone);
         $this->em->persist($gone);
+        $this->ensureReferencedStructureOf($stays);
         $this->em->persist($stays);
         $this->em->persist($entry);
         $this->em->flush();
         $wish = (new CoachWish)->setClubId($club->getId())->setSeasonId($season->getId())->setCalendarEntryId($entry->getId())
             ->setWeekStart(new DateTimeImmutable('2026-04-06'))->setTeamId($team->getId())->setSlotsWanted(1)
             ->setStaffUnavailability([['coachId' => $gone->getId(), 'days' => [4]], ['coachId' => $stays->getId(), 'days' => [2]]]);
+        $this->ensureReferencedStructureOf($wish);
         $this->em->persist($wish);
         $this->em->flush();
 
@@ -812,11 +824,13 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId())
             ->setRuleType(RuleIntensity::PREFERRED)->setDaysOfWeek([6])
             ->setKickoffMin(new DateTimeImmutable('14:00'))->setKickoffMax(new DateTimeImmutable('16:00'));
+        $this->ensureReferencedStructureOf($unavailability);
         $this->em->persist($unavailability);
         // Une règle de CLUB (③) : elle ne doit PAS partir avec un coach.
         $clubRule = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([6])
             ->setKickoffMax(new DateTimeImmutable('21:00'));
+        $this->ensureReferencedStructureOf($clubRule);
         $this->em->persist($clubRule);
         $this->em->flush();
 
@@ -851,11 +865,13 @@ final class DeletionImpactParityTest extends KernelTestCase
         $ban = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setVenueId($venue->getId())
             ->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([]);
+        $this->ensureReferencedStructureOf($ban);
         $this->em->persist($ban);
         // Une règle de CLUB (③) : elle ne doit PARTIR par aucune des deux étapes.
         $clubRule = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([6])
             ->setKickoffMax(new DateTimeImmutable('21:00'));
+        $this->ensureReferencedStructureOf($clubRule);
         $this->em->persist($clubRule);
         $this->em->flush();
 
@@ -883,10 +899,12 @@ final class DeletionImpactParityTest extends KernelTestCase
         $ban = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())->setVenueId($venue->getId())
             ->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([]);
+        $this->ensureReferencedStructureOf($ban);
         $this->em->persist($ban);
         $clubRule = (new MatchConstraint)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setScope(ConstraintScope::CLUB)->setRuleType(RuleIntensity::HARD)->setDaysOfWeek([6])
             ->setKickoffMax(new DateTimeImmutable('21:00'));
+        $this->ensureReferencedStructureOf($clubRule);
         $this->em->persist($clubRule);
         $this->em->flush();
 
@@ -926,11 +944,13 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setName('Coubertin · au moins une séance')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['minAtVenueId' => $venue->getId(), 'minAtVenueCount' => 1])->setIsActive(true);
+        $this->ensureReferencedStructureOf($aimed);
         $this->em->persist($aimed);
         $this->em->flush();
         $periodPlan = (new SchedulePlan)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setType(SchedulePlanType::CLOSURE)->setName('Reprise')
             ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-02-28'));
+        $this->ensureReferencedStructureOf($periodPlan);
         $this->em->persist($periodPlan);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
@@ -976,6 +996,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $named = $this->venueRule($club, $season, $team, $venue);
         $nextSeason = (new Season)->setClubId($club->getId())->setName('2026-2027')
             ->setStartDate(new DateTimeImmutable('2026-09-01'))->setEndDate(new DateTimeImmutable('2027-06-30'))->setStatus(SeasonStatus::ACTIVE);
+        $this->ensureReferencedStructureOf($nextSeason);
         $this->em->persist($nextSeason);
         $this->em->flush();
         $nextSeasonRule = $this->venueRule($club, $nextSeason, $team, $venue);
@@ -1055,12 +1076,14 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setMatchDate(new DateTimeImmutable('2026-01-10'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv')
             ->setVenueId($ghostVenueId)->setKickoffTime(new DateTimeImmutable('15:30'));
         $this->stageFixture($orphan, FixtureStatus::SUBMITTED);
+        $this->ensureReferencedStructureOf($orphan);
         $this->em->persist($orphan);
         // Témoin : un match posé sur un VRAI gymnase — le prédicat ne doit pas le voir.
         $sound = (new Fixture)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamId($team->getId())->setCompetitionId($this->fbiCompetitionIdOf($team, $club))
             ->setMatchDate(new DateTimeImmutable('2026-01-17'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv2')
             ->setVenueId($realVenue->getId())->setKickoffTime(new DateTimeImmutable('16:00'));
         $this->stageFixture($sound, FixtureStatus::PLACED);
+        $this->ensureReferencedStructureOf($sound);
         $this->em->persist($sound);
         $this->em->flush();
 
@@ -1103,6 +1126,7 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setMatchDate(new DateTimeImmutable('2026-01-10'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv')
             ->setVenueId($venue->getId())->setKickoffTime(new DateTimeImmutable('15:30'));
         $this->stageFixture($fixture, FixtureStatus::SUBMITTED);
+        $this->ensureReferencedStructureOf($fixture);
         $this->em->persist($fixture);
         $this->em->flush();
 
@@ -1152,6 +1176,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         ];
         $witness = $home($other, '+10 days', FixtureStatus::PLACED);
         foreach ([...array_values($designating), $witness] as $fixture) {
+            $this->ensureReferencedStructureOf($fixture);
             $this->em->persist($fixture);
         }
         $this->em->flush();
@@ -1207,6 +1232,7 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setMatchDate(new DateTimeImmutable('2026-01-17'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv2')
             ->setVenueId('33333333-3333-4333-8333-333333333333')->setKickoffTime(new DateTimeImmutable('16:00'));
         $this->stageFixture($orphan, FixtureStatus::SUBMITTED);
+        $this->ensureReferencedStructureOf($orphan);
         $this->em->persist($orphan);
         $this->em->flush();
 
@@ -1467,6 +1493,7 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setName($team->getName() . ' · ' . $venue->getName())->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setConfig(['forcedVenueId' => $venue->getId()])->setIsActive(true);
+        $this->ensureReferencedStructureOf($rule);
         $this->em->persist($rule);
         $this->em->flush();
 
@@ -1479,6 +1506,7 @@ final class DeletionImpactParityTest extends KernelTestCase
         $reservation = (new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($at))->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
 
         return $reservation->getId();

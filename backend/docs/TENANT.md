@@ -109,6 +109,7 @@ services:
 ## Security Considerations
 
 - Defence in depth is real now: Doctrine filter (layer 2) **and** RLS (layer 3). Keep `TenantIsolationTest`, `TenantJwtIsolationTest` and `RlsIsolationTest` green — they are the blocking guards.
+- **A row never designates another club's team, venue or coach (third layer, lot 6).** A foreign-key check ignores RLS, so every `#[RefersTo]` column toward `Team`, `Venue` or `Coach` carries a COMPOSITE key `(column, club_id)` → target `(id, club_id)` (`Version20261213120000`; the target side is `UNIQUE (id, club_id)`, also on `constraint`). The base refuses the row (SQLSTATE 23503); a write route must answer 4xx first — e.g. `TeamCoachStateProcessor` resolves the team and the coach under the club filters (422 « Équipe inconnue… »). Guarded by `ForeignKeyMatchesDeclarationTest`, `StructureReferenceTenantIsolationTest`, `StructureReferenceWriteRouteTest` (blocking); detail: `docs/security/rls.md` § « Les clés vers l'équipe, le gymnase et le coach ».
 - **Identity of a coach lives on `person`, read through `PersonDirectory`.** `person` is a plain tenant
   table (club-scoped filter + RLS, `Entity/Person.php`, `TenantOwnedInterface`); `coach.person_id` is a
   COMPOSITE foreign key `(person_id, club_id)` → `person (id, club_id)` so a coach can never point at another

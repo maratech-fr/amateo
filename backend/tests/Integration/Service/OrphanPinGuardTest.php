@@ -475,6 +475,8 @@ final class OrphanPinGuardTest extends WebTestCase
 
     private function slotTemplate(int $dayOfWeek, string $startTime, LockLevel $lockLevel): ScheduleSlotTemplate
     {
+        $this->ensureFileTeam();
+
         return (new ScheduleSlotTemplate)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setScheduleId($this->overlay->getId())
@@ -486,6 +488,8 @@ final class OrphanPinGuardTest extends WebTestCase
 
     private function reservation(int $dayOfWeek, string $startTime): Reservation
     {
+        $this->ensureFileTeam();
+
         return (new Reservation)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSchedulePlanId($this->planId)
@@ -543,6 +547,14 @@ final class OrphanPinGuardTest extends WebTestCase
         $this->em->flush();
 
         return $entry->getId();
+    }
+
+    /** L'équipe que les épinglages désignent existe (clé `(team_id, club_id)`) : posée par `seedTeam` si le cas ne l'a pas nommée. */
+    private function ensureFileTeam(): void
+    {
+        if (!$this->em->find(Team::class, '11111111-1111-4111-8111-111111111111') instanceof Team) {
+            $this->seedTeam('Équipe du décor');
+        }
     }
 
     /** L'équipe portée par les épinglages de ce fichier (teamId hardcodé) — pour que le message la NOMME. */

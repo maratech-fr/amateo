@@ -19,6 +19,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\ScheduleDiagnosticsRecorder;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -39,6 +40,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class PeriodDiagnosticNamesItsCopyTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string TEAM_ID = '22222222-2222-4222-8222-222222222222';
@@ -98,6 +100,7 @@ final class PeriodDiagnosticNamesItsCopyTest extends KernelTestCase
         $rule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Pas le dimanche')->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)
             ->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]])->setIsActive(true);
+        $this->ensureReferencedStructureOf($rule);
         $this->em->persist($rule);
         $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Fermeture de février')
@@ -118,6 +121,7 @@ final class PeriodDiagnosticNamesItsCopyTest extends KernelTestCase
     /** Le moteur cite la règle par l'identifiant émis (celui d'origine), suffixé par équipe comme la demande l'a envoyé. */
     private function recordACauseOn(Schedule $schedule, string $emittedRuleId): void
     {
+        $this->ensureTeamRow(self::TEAM_ID, $schedule->getClubId(), $schedule->getSeasonId());
         self::getContainer()->get(ScheduleDiagnosticsRecorder::class)->record($schedule, ['diagnostics' => [[
             'type' => 'session_below_effective_min',
             'severity' => 'WARNING',
