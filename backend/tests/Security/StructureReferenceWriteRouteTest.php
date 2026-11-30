@@ -23,7 +23,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * « n'est pas à vous »), différent de 500 ; le nombre de lignes de la table ne bouge pas.
  *
  * Jumeau cité : {@see StructureReferenceTenantIsolationTest} (la base refuse, en SQL brut) — ici la réponse de l'API.
+ *
+ * Bloquant (step `Blocking suite` de `ci.yml`, `docs/testing/blocking-tests.md`).
  */
+#[Group('phase1')]
 #[Group('integration')]
 final class StructureReferenceWriteRouteTest extends WebTestCase
 {
