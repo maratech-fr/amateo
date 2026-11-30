@@ -35,6 +35,7 @@ const season = (overrides: Partial<MeSeason>): MeSeason => ({
   endDate: "2026-07-15",
   isCurrent: true,
   isReadonly: false,
+  contactsCleared: false,
   ...overrides,
 });
 

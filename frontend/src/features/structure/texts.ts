@@ -14,4 +14,5 @@ export const STRUCTURE_TEXTS = {
   peopleLoadError: "Les coachs n'ont pas pu être chargés.",
   coachPhoneLabel: "Téléphone",
   coachPhonePlaceholder: "téléphone (optionnel)",
+  quittedSeasonNotice: "Saison terminée : les téléphones, les e-mails et les adresses ne sont plus conservés.",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;
