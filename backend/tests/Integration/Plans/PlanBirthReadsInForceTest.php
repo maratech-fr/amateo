@@ -36,10 +36,11 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * ceux de la version validée, jamais ceux de l'état de travail. Ensuite la période vit seule : sa case se coche
  * librement et aucune validation du planning de saison ne la réécrit.
  *
- * Cinq cas : décochée et validée, l'équipe naît décochée ; elle s'y coche ensuite librement ; décochée sans valider,
+ * Sept cas : décochée et validée, l'équipe naît décochée ; elle s'y coche ensuite librement ; décochée sans valider,
  * elle naît cochée ; ses séances changées sans valider, elle naît aux séances en vigueur ; la transcription d'une
  * période ne donne aucune séance à une équipe décochée en vigueur, même quand la version en vigueur, validée sans
- * régénérer, porte encore ses séances.
+ * régénérer, porte encore ses séances ; et, même règle pour un gymnase (décision 2026-11-30), décoché et validé il naît
+ * décoché, décoché sans valider il naît coché.
  *
  * Décor : SM1 et SF1 (rang 1, cochées par nature dans des vacances), deux séances chacune ; le Gymnase Nord ouvert du
  * lundi au jeudi à 18:00 ; un planning de saison en vigueur dont la version porte deux séances par équipe. « Valider »
@@ -110,6 +111,29 @@ final class PlanBirthReadsInForceTest extends KernelTestCase
         $holiday = $this->holidayPlan('2026-04-13');
 
         self::assertSame(['SM1' => true, 'SF1' => true], $this->participation($holiday), 'la décoche non validée ne vaut pas pour la période qui naît');
+    }
+
+    /** Même règle pour un gymnase : décoché du planning de saison puis validé, il naît décoché dans des vacances créées ensuite. */
+    public function testAVenueUncheckedAndValidatedIsBornUnchecked(): void
+    {
+        $this->venueLine($this->seasonPlanId, $this->nord->getId())->setParticipating(false);
+        $this->em->flush();
+        $this->validate();
+
+        $holiday = $this->holidayPlan('2026-04-13');
+
+        self::assertFalse($this->venueLine($holiday, $this->nord->getId())->isParticipating(), 'le Gymnase Nord, décoché en vigueur, naît décoché');
+    }
+
+    /** Décoché sans valider : le gymnase naît coché, comme au planning de saison en vigueur. */
+    public function testAVenueUncheckedWithoutValidatingIsBornChecked(): void
+    {
+        $this->venueLine($this->seasonPlanId, $this->nord->getId())->setParticipating(false);
+        $this->em->flush();
+
+        $holiday = $this->holidayPlan('2026-04-13');
+
+        self::assertTrue($this->venueLine($holiday, $this->nord->getId())->isParticipating(), 'la décoche non validée du Gymnase Nord ne vaut pas pour la période qui naît');
     }
 
     /** Séances et plafond changés sans valider : la période naît aux valeurs en vigueur. */
