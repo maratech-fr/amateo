@@ -19,7 +19,6 @@ use App\Matches\CompetitionRegistry;
 use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
-use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
 use App\Tests\SeasonPlanOf;
@@ -51,7 +50,6 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class FfbbPairingAuthorizationTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
-    use ConfirmsStrongDeletionTrait;
     use CreatesCompetitionsTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
@@ -150,11 +148,9 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         self::assertSame(FfbbHttpClientStub::POULE_CLUBS, self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->ffbbPouleOpponents);
 
         // Périmètre engagé (§7.1): pairing creates a Competition, NEVER a
-        // Fixture — the team carries no match and stays deletable.
-        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()) . $this->confirmQueryFor($this->client, 'teams', $team->getId(), ['HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA]), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA,
-        ]);
-        self::assertResponseStatusCodeSame(204, 'pairing must not engage the team (no fixture created)');
+        // Fixture — the team carries no match and is not engaged. Depuis le lot 6 (PR 2), une
+        // suppression confirmée passe même engagée : la preuve est le verdict servi `isEngaged`.
+        $this->assertNotEngaged($team, $tokenA, 'pairing must not engage the team (no fixture created)');
     }
 
     public function testConfirmACupNameInfersCupTypeAndClearsMatchdays(): void
@@ -338,11 +334,8 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         self::assertSame('PNM', $reloaded->getName(), 'the FBI code (the resolver key) is kept');
         self::assertCount(1, self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($team->getId()), 'no twin competition created');
 
-        // Périmètre engagé (§7.1): still no fixture → the team stays deletable.
-        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()) . $this->confirmQueryFor($this->client, 'teams', $team->getId(), ['HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA]), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA,
-        ]);
-        self::assertResponseStatusCodeSame(204, 'writing refs on an xlsx competition never engages the team');
+        // Périmètre engagé (§7.1): still no fixture → the team is not engaged.
+        $this->assertNotEngaged($team, $tokenA, 'writing refs on an xlsx competition never engages the team');
     }
 
     public function testConfirmIgnoresACompetitionIdOfAnotherTeam(): void
@@ -449,6 +442,14 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
     {
         $this->client = self::createClient();
         $this->em = self::getContainer()->get(EntityManagerInterface::class);
+    }
+
+    /** Le verdict d'engagement servi au client (`isEngaged`, même porte que la garde du niveau figé). */
+    private function assertNotEngaged(Team $team, string $token, string $why): void
+    {
+        $this->client->request('GET', \sprintf('/api/teams/%s', $team->getId()), [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $token]);
+        self::assertResponseIsSuccessful();
+        self::assertFalse(json_decode((string) $this->client->getResponse()->getContent(), true)['isEngaged'] ?? null, $why);
     }
 
     private function setTeamLevel(Team $team, TeamLevel $level): void
