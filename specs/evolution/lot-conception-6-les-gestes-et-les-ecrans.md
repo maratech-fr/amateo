@@ -128,6 +128,13 @@ Raison du nombre : chaque PR se relit en une séance ; trois portent une convers
 - Code : ordre d'insertion et de purge corrigé là où la base refuse ; le décor de la référence née de la bascule de saison ne renumérote plus par mise à jour de clé primaire (`backend/tests/EngineRequestSocleNetDecorTrait.php:53`).
 - Tests : lignes 10 à 13. `/security-review` : **oui** (isolation).
 
+**Livrée le 2026-11-30 (PR 3), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **Ligne 12 à trois cas par cible, plus la mise à jour** : aucune colonne à cible unique ne désigne une contrainte (`scope_target_id` a trois cibles ; `plan_constraint`, inerte, est exclue), donc `StructureReferenceTenantIsolationTest` éprouve l'équipe, le gymnase et le coach (l'objet d'un autre club, l'objet absent, la même ligne vers le club passe) et le re-pointage d'une ligne existante ; `constraint` reçoit tout de même `UNIQUE (id, club_id)` (la cible est prête), gardée par `ForeignKeyMatchesDeclarationTest`. La migration qui s'annule est éprouvée dans `Lot4MigrationChainTest`, avec l'aller-retour.
+- (b) **Cascade composée vers le coach** : `coach_wish_token.coach_id` et `conflict_mail_receipt.coach_id` partaient déjà avec leur coach ; leur clé simple est remplacée par une clé composée en `ON DELETE CASCADE`, les vingt-huit autres sont sans effacement (NO ACTION, non différable). `down` rend les clés simples. Le constat laissé ouvert « non annoncés dans la fenêtre de suppression » (L1:417) reste à la PR « Restes ».
+- (c) **La sonde des routes d'écriture est bloquante** : `StructureReferenceWriteRouteTest` (une même 4xx pour l'objet inconnu et celui d'un autre club, jamais 500, rien d'écrit) rejoint le step `Blocking suite` et `blocking-tests.md`, avec les deux autres tests de la PR. Elle a révélé une route qui laissait remonter la violation : `POST /api/team_coaches` répond désormais 422 pour une équipe ou un coach inconnu ou d'un autre club (`TeamCoachStateProcessor`, `findOneBy` sous les filtres du club).
+- (d) **Décors corrigés en créant les vrais parents** : les tests qui écrivaient un enfant sans parent créent l'équipe, le gymnase ou le coach (`CreatesReferencedStructureTrait`) ; les contextes Behat qui effaçaient un parent en SQL brut purgent d'abord ses enfants (`BaseContext::purgeRowsReferencing`). `ScheduleExportOccupanciesTest::testADormantOccupancyIsAbsent` est retiré : l'état (une occupation d'un gymnase absent) est désormais refusé par la base.
+- (e) **Colonnes exclues** (écart E2) : `scope_target_id` de `constraint` et `match_constraint` (une colonne, trois cibles) ; `fixture.venue_id` (CUSTOM : la suppression du gymnase dépointe le match, qui garde sa ligne) et `team_match_habit.venue_id` (KEEP : la suppression d'un gymnase ne touche pas l'habitude) ; `copied_from_id` (KEEP : une copie survit à son origine) ; `plan_constraint`.
+
 ### PR 4 · « Le planning de saison a ses coches »
 - Migration irréversible, dans cet ordre : s'annule si une équipe ou un gymnase a `is_active` faux ; une ligne `plan_venue` par gymnase au planning de saison, cochée, à identifiant calculé ; les copies des versions du planning de saison reçoivent la même ligne au même identifiant ; s'annule si le compte diffère ; les deux colonnes `is_active` supprimées.
 - Code : `PlanVenue::socleLineId`, `PlanComposition` (`ensureLines`, `venuesOf`), `Venue` (froid : `canSplit` seul), les lecteurs de `isActive` du §2 lisent la ligne du plan visé, Récap et les trois guichets, reprise à la saison suivante.
@@ -190,7 +197,7 @@ App\Deletion\FixtureVenueLossStep   // CascadePlan::forVenue ; clé 'venue_fixtu
 // pour chaque colonne #[RefersTo(X, OnDelete::DELETE|CLEAR)] à une seule cible, X ∈ {Team, Venue, Coach, Constraint} :
 //   fk_<table>_<colonne>_club FOREIGN KEY (<colonne>, club_id) REFERENCES <x> (id, club_id)   -- NO ACTION, non différable
 // table sans club_id : clé simple ; les deux cascades existantes vers coach restent
-App\Tests\Architecture\ForeignKeyMatchesDeclarationTest   // schéma ⇄ #[RefersTo], dans les deux sens
+App\Tests\Integration\ForeignKeyMatchesDeclarationTest   // schéma ⇄ #[RefersTo], dans les deux sens
 
 // PR 4
 // plan_venue : une ligne par (plan, gymnase), planning de saison compris ; team.is_active et venue.is_active supprimées
@@ -294,8 +301,8 @@ PersonEraser::erase(string $clubId, string $personId, ?string $actorId = null): 
 | 8 | 2 | Abus : jeton d'un autre objet ; objet d'un autre club (404 identique) ; Membre 403 ; saison archivée 409 | `tests/Security/StrongDeletionAbuseTest.php`, quatre cas |
 | 9 | 2 | L'annonce égale ce qui part, matchs compris ; à l'écran, la corbeille d'une équipe engagée est active, son niveau reste grisé, confirmer est impossible sans « supprimer » | `DeletionImpactParityTest` (bloquant) étendu ; `delete-confirm.test.tsx`, deux cas ; `TeamsStep.test.tsx`, un cas |
 | 10 | 3 | Demande identique | Références à l'octet (bloquant) |
-| 11 | 3 | Chaque colonne déclarée à une cible a sa clé, le club dans la clé, sans effacement ; une clé sans déclaration rougit | `tests/Architecture/ForeignKeyMatchesDeclarationTest.php` ; **ajouté au step `Blocking suite` et à `blocking-tests.md`** |
-| 12 | 3 | Abus : une ligne qui désigne l'équipe, le gymnase, le coach ou la contrainte d'un autre club est refusée par la base ; la migration s'annule sur une ligne orpheline | `tests/Security/StructureReferenceTenantIsolationTest.php`, quatre cas ; **bloquant, même PR** ; chaîne, un cas faussé |
+| 11 | 3 | Chaque colonne déclarée à une cible a sa clé, le club dans la clé, sans effacement ; une clé sans déclaration rougit | `tests/Integration/ForeignKeyMatchesDeclarationTest.php` ; **ajouté au step `Blocking suite` et à `blocking-tests.md`** |
+| 12 | 3 | Abus : une ligne qui désigne l'équipe, le gymnase, le coach ou la contrainte d'un autre club est refusée par la base ; la migration s'annule sur une ligne orpheline | `tests/Security/StructureReferenceTenantIsolationTest.php`, quatre cas (équipe, gymnase, coach, re-pointage) ; **bloquant, même PR** ; chaîne, un cas faussé ; sonde des routes d'écriture `StructureReferenceWriteRouteTest`, bloquante aussi |
 | 13 | 3 | Supprimer, remettre la saison à zéro, charger, préparer la saison suivante, effacer une personne, purger : inchangés | `supprimer-emporte-ce-qui-en-depend.feature`, `charger-une-version-ramene-son-etat.feature`, `preparer-la-saison-suivante-reprend-la-structure.feature`, `effacer-une-personne-efface-tout.feature`, `PurgeCompletenessTest`, `DeletionImpactParityTest` : verts sans modification |
 | 14 | 4 | Demande identique tant que tout participe ; chaque gymnase a sa ligne cochée ; la conversion s'annule sur un `is_active` faux | Références à l'octet ; chaîne, comptes et un cas faussé |
 | 15 | 4 | Après conversion, le planning de saison n'annonce aucune modification en attente | `tests/Integration/Migration/Lot6CopiesConversionTest.php`, trois cas (validé avant ; version de travail d'avant ; copie portant un gymnase supprimé depuis) ; **ajouté au step `Blocking suite` et à `blocking-tests.md`** |
@@ -849,6 +856,11 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 ## Restes de classe A entrant dans le lot (relevé du 2026-11-29 ; plans dans `specs/evolution/`)
 - L1:442 — `SeasonStateProcessor`, `SeasonInput`, `input:` de `SeasonResource` morts (`SeasonResource.php:26`).
 - L3:147 — `DeleteByFieldStep::$clubScoped` sans appelant à faux (`DeleteByFieldStep.php:26`, `:62`).
+- PR 3 — `PlanBirth.php:432` : `EXISTS (venue)` devenu code mort (la clé refuse un gymnase absent).
+- PR 3 — `ScheduleExportDataProvider.php:286` : branche devenue défensive (l'état qu'elle traite est refusé par la base).
+- PR 3 — `BaseContext::purgeRowsReferencing` recopie la liste des colonnes de la migration `Version20261213120000` : à lire du catalogue `#[RefersTo]` plutôt.
+- PR 3 (antérieur) — `ConstraintStateProcessor.php:130`, `:187` écrivent `scopeTargetId` sans vérifier que la cible est du club.
+- PR 3 (antérieur, à confirmer voulu) — `FixtureStateProcessor.php:158`, `:247` acceptent tout `venueId` pour un match à l'extérieur.
 - L1:417 — `ConflictMailReceipt.coachId` et `CoachWishToken.coachId` partent en cascade sans être annoncés dans la fenêtre de suppression.
 - PR 2 — défauts visuels mineurs de la fenêtre de suppression : bouton destructif désactivé peu lisible ; niveau grisé d'une équipe engagée peu distinct ; boutons de défilement qui recouvrent des actions.
 - L3:159-161 — `PersonDirectory` optionnel dans cinq classes (sans objet après 7a : à vérifier qu'il disparaît).

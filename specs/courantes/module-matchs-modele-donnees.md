@@ -35,7 +35,9 @@ vigueur, il n'a rien à comparer.
   `ffbbPouleOpponents`, `expectedMatchdays`. Lu et écrit par `App\Matches\CompetitionRegistry`, qui tient
   « pas deux compétitions de même nom pour une même équipe » (comparaison sur le nom normalisé). Un match
   de compétition exige l'engagement de son équipe (clé `fixture (competition_id, team_id, club_id)` et
-  refus 422 applicatif, sauf pour une compétition amicale, où l'engagement est créé au passage). L'API des compétitions sert
+  refus 422 applicatif, sauf pour une compétition amicale, où l'engagement est créé au passage ; la clé composée
+  `engagement (team_id, club_id)` → `team (id, club_id)` refuse une équipe absente ou d'un autre club, sans effacement : la
+  suppression d'une équipe efface ses engagements d'abord, `TeamEngagementStep`). L'API des compétitions sert
   `engagements[]`.
 - **`Fixture`** (table `fixture`) : `teamId`, `competitionId` obligatoire (colonne NOT NULL ; une compétition absente, nulle ou vide à la création range le match dans « Amicaux », en modification seule la chaîne vide le fait) ; l'amical = match d'une compétition `FRIENDLY`, `matchDate`,
   `homeAway`, `opponentLabel`, `opponentOrganismeCode`/`opponentTeamKey` (résolus serveur),
