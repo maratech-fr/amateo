@@ -241,7 +241,8 @@ final class TeamCapContext extends BaseContext
         }
     }
 
-    #[When('/^je tente de supprimer l\'équipe (?P<team>\S+)$/u')]
+    /** Lot 6, PR 2 : sans le jeton de l'annonce, la suppression d'une équipe qui a un match est refusée. */
+    #[When('/^je tente de supprimer l\'équipe (?P<team>\S+) sans confirmer$/u')]
     public function jeTenteDeSupprimer(string $team): void
     {
         $this->lastResponse = $this->apiDelete(\sprintf('teams/%s', $this->smallClubTeamIds[$team]), $this->smallClubToken);

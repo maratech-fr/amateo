@@ -271,14 +271,13 @@ final class CascadeDeleteApiTest extends WebTestCase
     }
 
     /**
-     * PR4 « fermetures à la source » (décision fondateur 2026-10-22) — supprimer un gymnase qui
-     * porte au moins une rencontre est INTERDIT : « geste fort, très lourd de sens, aucun cas ne
-     * le justifie ». Le DELETE est refusé (422 nommé) et n'écrit RIEN — le gymnase, le match et
-     * les créneaux restent intacts. Inverse P2-52, où la suppression dépointait le match en
-     * « à placer » (venue_lost) ; le match à domicile sans salle est désormais rendu impossible
-     * à la source.
+     * CE TEST A CHANGÉ DE SENS (lot 6, PR 2 ; ADR-0008, décision 4) : un gymnase qui porte une rencontre se supprime en
+     * confirmant l'annonce (jeton de `deletion-impact`). Par l'API, en une requête : le gymnase et son créneau partent, le
+     * match reste, « à placer », sans salle. Chemin API de
+     * `Integration/Service/DeletionImpactParityTest::testAVenueCarryingMatchesAnnouncesThemAllAndItsDeletionUnplacesThemAll`
+     * (le détail de l'état du match et des comptes y vit) ; le refus sans jeton : `Api/StrongDeletionTest`.
      */
-    public function testDeletingAVenueCarryingAMatchIsRefusedAndWritesNothing(): void
+    public function testDeletingAVenueCarryingAMatchUnplacesItThroughTheApi(): void
     {
         $venue = $this->persistVenue('Gymnase Matéo');
         $slotId = $this->persist((new VenueTrainingSlot)
@@ -287,16 +286,19 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setDurationMinutes(90)->setCapacity(1));
         $fixtureId = $this->persistHomeFixture($venue->getId(), FixtureStatus::PLACED);
 
-        $this->client->request('DELETE', '/api/venues/' . $venue->getId(), [], [], $this->headers());
-        self::assertResponseStatusCodeSame(422, (string) $this->client->getResponse()->getContent());
+        $this->client->request('GET', '/api/venues/' . $venue->getId() . '/deletion-impact', [], [], $this->headers());
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? null;
+        self::assertIsString($token, 'l\'annonce sert le jeton de sa confirmation');
+        $this->client->request('DELETE', '/api/venues/' . $venue->getId() . '?confirm=' . rawurlencode($token), [], [], $this->headers());
+        self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
 
         $this->em->clear();
-        self::assertNotNull($this->em->getRepository(Venue::class)->find($venue->getId()), 'le gymnase refusé n\'est pas supprimé');
+        self::assertNull($this->em->getRepository(Venue::class)->find($venue->getId()), 'le gymnase est supprimé');
+        self::assertNull($this->em->getRepository(VenueTrainingSlot::class)->find($slotId), 'son créneau part avec lui');
         $fixture = $this->em->getRepository(Fixture::class)->find($fixtureId);
-        self::assertNotNull($fixture, 'le match survit');
-        self::assertSame($venue->getId(), $fixture->getVenueId(), 'le match garde sa salle : zéro écriture');
-        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture, $this->em), 'le match n\'est PAS repassé « à placer »');
-        self::assertNotNull($this->em->getRepository(VenueTrainingSlot::class)->find($slotId), 'le créneau du gymnase est intact');
+        self::assertNotNull($fixture, 'le match survit à son gymnase');
+        self::assertNull($fixture->getVenueId(), 'il ne garde pas la salle supprimée');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em), 'il redevient « à placer »');
     }
 
     /**
