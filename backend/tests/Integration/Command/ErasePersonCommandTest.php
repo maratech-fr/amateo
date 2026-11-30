@@ -159,6 +159,27 @@ final class ErasePersonCommandTest extends KernelTestCase
     }
 
     /**
+     * Lot 6, PR 7a (décision de l'orchestrateur) : l'essai à blanc nomme, par identifiant seulement, la ligne du même nom
+     * que le support n'a pas désignée — il voit l'homonyme AVANT d'effacer, comme l'effacement réel la nomme après.
+     */
+    public function testADryRunNamesTheUndesignatedLineOfTheSameNameByItsIdentifier(): void
+    {
+        $this->seedErasureDecor();
+
+        $tester = $this->runErase(['--club' => $this->decor['club'], '--coach' => [$this->decor['coach']], '--dry-run' => true]);
+
+        self::assertSame(0, $tester->getStatusCode(), 'la ligne désignée est trouvée : code 0');
+        $output = $tester->getDisplay();
+        self::assertStringContainsString($this->decor['coachPast'], $output, 'l\'essai à blanc nomme la ligne du même nom non désignée');
+        foreach ($this->erasedPersonNeedles() as $needle) {
+            self::assertStringNotContainsString($needle, $output, 'par son identifiant seulement');
+        }
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'rien n\'est effacé à blanc');
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['coachPast']), 'ni la ligne nommée');
+    }
+
+    /**
      * Une génération ou un placement de matchs en cours dans le club (son verrou tenu) refuse
      * l'effacement : code 1, rien ne bouge, sinon le run en cours réécrirait son nom après la
      * validation. Jumeau, les verrous tenus pendant l'écriture et rendus :
