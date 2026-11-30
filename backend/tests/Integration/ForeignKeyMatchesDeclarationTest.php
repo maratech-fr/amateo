@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Tests\Architecture;
+namespace App\Tests\Integration;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;

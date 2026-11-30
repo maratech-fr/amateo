@@ -528,7 +528,7 @@ placement des matchs, conflits de personnes, demande et règles d'une période, 
 plans, les sept lectures du pointeur] ne lisent ni le pointeur du socle ni une famille froide hors d'elle ; les
 familles se lisent sur les déclarations `#[Family]`, chaque forme est éprouvée sur un extrait positif et une forme
 propre passe. Chute attendue si un lecteur nommé relit le pointeur ou une famille froide en direct) ·
-`Architecture/ForeignKeyMatchesDeclarationTest` (axe *tenant isolation*, lot conception 6 PR 3 — le schéma réel
+`Integration/ForeignKeyMatchesDeclarationTest` (axe *tenant isolation*, lot conception 6 PR 3 — le schéma réel
 contre les déclarations `#[RefersTo]`, dans les deux sens : chaque colonne déclarée vers une équipe, un gymnase, un
 coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé `fk_<table>_<colonne>_club`
 `(colonne, club_id) → cible (id, club_id)`, NO ACTION, non différable ; toute clé vers ces quatre cibles répond à une

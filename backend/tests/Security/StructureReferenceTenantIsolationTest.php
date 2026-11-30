@@ -8,7 +8,7 @@ use App\Entity\Club;
 use App\Entity\Coach;
 use App\Entity\Team;
 use App\Entity\Venue;
-use App\Tests\Architecture\ForeignKeyMatchesDeclarationTest;
+use App\Tests\Integration\ForeignKeyMatchesDeclarationTest;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use Doctrine\DBAL\Connection;
