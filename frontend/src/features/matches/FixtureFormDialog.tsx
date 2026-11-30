@@ -6,7 +6,8 @@ import { Modal } from "@/shared/components/ui/modal";
 import { Select } from "@/shared/components/ui/select";
 import { TeamSelect } from "@/shared/components/ui/team-select";
 
-import type { Competition, Fixture, HomeAway, PriorityTier, Team } from "./api";
+import type { Competition, Fixture, HomeAway, PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { engagementsOf } from "./api/competitions";
 import { useCreateFixture, useUpdateFixture } from "./queries";
 import { MATCHES_TEXTS } from "./texts";

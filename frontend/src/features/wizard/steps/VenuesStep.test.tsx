@@ -8,7 +8,7 @@ import { toast } from "@/shared/stores/toastStore";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * PR F (P4-279) — PROMESSE : tant que l'écran « Gymnases » (VenuesStep) est ouvert, il écoute le
@@ -50,22 +50,14 @@ vi.mock("@/shared/lib/travelStream", async () => {
 });
 
 vi.mock("../queries", () => ({
-  useWizardVenues: () => ({ data: h.venues.data, isSuccess: true }),
-  // NEO a câblé l'import du parc par IA dans VenuesStep (prompt pré-rempli du périmètre) : ces deux
-  // lectures voisines doivent exister dans le mock, sinon VenuesStep plante au rendu (hooks undefined).
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useVenueOccupancies: () => ({ data: [] }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
-  useCreateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   // P4-279 — le hook dédié du PUT géo (toast au niveau hook) ; stubé ici, prouvé par
   // `queries.venueGeoToast.test.tsx`. Présent pour que VenuesStep reste montable après NEO.
   useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteVenue: () => ({ mutate: vi.fn() }),
   useCreateSlot: () => ({ mutate: vi.fn() }),
   useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSlot: () => ({ mutate: vi.fn() }),
@@ -73,6 +65,23 @@ vi.mock("../queries", () => ({
   useFfbbSalles: () => ({ data: { salles: [] } }),
   useFfbbSallesProches: () => ({ data: { salles: [] } }),
   useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  // NEO a câblé l'import du parc par IA dans VenuesStep (prompt pré-rempli du périmètre) : ces deux
+  // lectures voisines doivent exister dans le mock, sinon VenuesStep plante au rendu (hooks undefined).
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: h.venues.data, isSuccess: true }),
+  useCreateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteVenue: () => ({ mutate: vi.fn() }),
 }));
 
 vi.mock("@/features/matches/queries", () => ({ useVenueMatchWindows: () => ({ data: h.matchWindows.data }) }));
@@ -103,7 +112,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null });
+const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] });
 
 const TERMINAL_VM: StreamState = { connected: true, latest: { scope: "VENUE_MATRIX", done: 10, total: 10, terminal: true, verdict: { filled: 10, unresolved: [] } } };
 const PROGRESS_VM: StreamState = { connected: true, latest: { scope: "VENUE_MATRIX", done: 3, total: 10, terminal: false, verdict: null } };

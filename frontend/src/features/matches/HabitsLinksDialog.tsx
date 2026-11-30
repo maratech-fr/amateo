@@ -1,7 +1,8 @@
 import { Button } from "@/shared/components/ui/button";
 import { Modal } from "@/shared/components/ui/modal";
 
-import type { PriorityTier, Team } from "./api";
+import type { PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { TeamLinksSection } from "./TeamLinksSection";
 
 interface HabitsLinksDialogProps {

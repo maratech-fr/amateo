@@ -1,4 +1,5 @@
-import type { Team, TeamPeriodOverride } from "../api";
+import type { TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 
 /**
  * P2-27 PR B — helpers PURS de la saisie de mutualisation au wizard (N équipes ensemble,

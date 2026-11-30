@@ -21,7 +21,7 @@ import { useWeekAdapt } from "./lib/useWeekAdapt";
 import { WeekPickerDialog } from "./WeekPickerDialog";
 import { PeriodPlanAlertCard } from "./PeriodPlanAlertCard";
 import { StructureChangedCard } from "./StructureChangedCard";
-import { useVenues } from "@/features/matches/queries";
+import { useVenues } from "@/shared/structure/venues";
 import { staleByClosureMessage } from "@/features/planning/lib/staleByClosure";
 import { WindowAlreadyPlannedNotice } from "./WindowAlreadyPlannedNotice";
 import { CoachWishesHub } from "@/features/coach-wishes/CoachWishesHub";

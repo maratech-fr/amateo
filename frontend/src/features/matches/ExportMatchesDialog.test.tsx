@@ -34,8 +34,8 @@ vi.mock("@/shared/lib/download", async (importOriginal) => ({
 }));
 
 const teams = [
-  { id: "team-13", name: "U13 M1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
-  { id: "team-15", name: "U15 F", sportCategoryId: "c", priorityTierId: 1, tierOrder: 1, gender: null, level: null, sessionsPerWeek: 2, isActive: true, isCtc: true, ctcPartner: "Les Lions" },
+  { id: "team-13", name: "U13 M1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true, maxSessionsPerDay: 1 },
+  { id: "team-15", name: "U15 F", sportCategoryId: "c", priorityTierId: 1, tierOrder: 1, gender: null, level: null, sessionsPerWeek: 2, isActive: true, isCtc: true, ctcPartner: "Les Lions", maxSessionsPerDay: 1 },
 ];
 
 const tiers = [{ id: 1, label: "S", name: "Fanion", color: null }];

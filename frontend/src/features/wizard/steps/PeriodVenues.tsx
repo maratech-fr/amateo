@@ -23,7 +23,8 @@ import type { Closure } from "@/features/cockpit/api";
 
 import { useCanManage } from "@/shared/session/queries";
 
-import type { Venue, VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { DAYS, hhmm } from "../lib/days";
 import { closuresByVenue, closurePeriodLabel } from "../lib/venueClosures";
 import { computeDayMaskToggle, manualClosedWeekdays } from "../lib/venueDays";
@@ -44,7 +45,6 @@ import {
   useUpdatePeriodSlot,
   useVenueOccupancies,
   useVenuePeriodOverrides,
-  useWizardVenues,
 } from "../queries";
 import { WEEK } from "../lib/weekGrid";
 import { CapacitySelect, DurationSelect, SharedSlotHint, SlotEndField } from "./slotFields";
@@ -87,7 +87,7 @@ export function PeriodVenues({ calendarEntryId }: { calendarEntryId: string }) {
 }
 
 function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId: string; schedulePlanId: string }) {
-  const { data: venues = [] } = useWizardVenues();
+  const { data: venues = [] } = useVenues();
   const periodSlotsQuery = usePeriodSlots(schedulePlanId);
   // Les occupations de la grille de la période (sa copie, prise à la naissance du plan).
   const occupanciesQuery = useVenueOccupancies(schedulePlanId);

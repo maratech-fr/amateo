@@ -3,8 +3,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/shared/api/client";
 import { errorMessage } from "@/shared/lib/errorMessage";
 import { toast } from "@/shared/stores/toastStore";
-
-import { invalidateEverywhere } from "../queries";
+import { coachesKey } from "@/shared/structure/coaches";
+import { teamsKey } from "@/shared/structure/teams";
+import { venuesKey } from "@/shared/structure/venues";
 
 /**
  * Chantier G PR3 — les deux hooks de données de l'import du parc. Le front n'invente aucune règle :
@@ -207,9 +208,9 @@ export function useImportParc(clubId: string) {
   return useMutation({
     mutationFn: (selection: ParcImportSelection) => api.post(`clubs/${clubId}/parc-import`, { json: selection }).json<ParcImportResult>(),
     onSuccess: () => {
-      void invalidateEverywhere(queryClient, "teams");
-      void invalidateEverywhere(queryClient, "venues");
-      void invalidateEverywhere(queryClient, "coaches");
+      void queryClient.invalidateQueries({ queryKey: teamsKey });
+      void queryClient.invalidateQueries({ queryKey: venuesKey });
+      void queryClient.invalidateQueries({ queryKey: coachesKey });
       // E8 (essai fondateur 30/10) — un import crée aussi des séances communes, des réservations et des
       // créneaux de gymnases : les rafraîchir PARTOUT, sans quoi ils n'apparaissent qu'au prochain geste.
       void queryClient.invalidateQueries({ queryKey: ["wizard", "shared_training_blocks"] });

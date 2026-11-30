@@ -8,6 +8,8 @@ import { errorMessage } from "@/shared/lib/errorMessage";
 import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { useMe } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
+import { teamsKey } from "@/shared/structure/teams";
+import { venuesKey } from "@/shared/structure/venues";
 
 import type { CreateFixtureInput, Fixture, PlaceFixtureInput } from "./api";
 import * as matchesApi from "./api";
@@ -348,21 +350,12 @@ export function useReopenFbiCorrection() {
   });
 }
 
-// Reference data (names + envelope axes). Long-lived within a session.
-export function useTeams() {
-  return useQuery({ queryKey: ["teams"], queryFn: matchesApi.getTeams, staleTime: 300_000 });
-}
-
 export function usePriorityTiers() {
   return useQuery({ queryKey: ["priority_tiers"], queryFn: matchesApi.getPriorityTiers, staleTime: 300_000 });
 }
 
-export function useVenues() {
-  return useQuery({ queryKey: ["venues"], queryFn: matchesApi.getVenues, staleTime: 300_000 });
-}
-
 /** E2 — la clé de l'inventaire agrégé des libellés de salle FBI/FFBB. Séparée de
- * `["venues"]` : c'est une AGRÉGATION (compteurs + suggestion), pas la liste des
+ * la liste des gymnases : c'est une AGRÉGATION (compteurs + suggestion), pas la liste des
  * gymnases ; l'attache/le retrait/l'import l'invalident explicitement. */
 export const VENUE_LABEL_INVENTORY_KEY = ["venue-label-inventory"] as const;
 
@@ -379,14 +372,6 @@ export function useVenueLabelInventory() {
 
 export function useCategories() {
   return useQuery({ queryKey: ["categories"], queryFn: matchesApi.getCategories, staleTime: 300_000 });
-}
-
-export function useCoaches() {
-  return useQuery({ queryKey: ["coaches"], queryFn: matchesApi.getCoaches, staleTime: 300_000 });
-}
-
-export function useTeamCoaches() {
-  return useQuery({ queryKey: ["team_coaches"], queryFn: matchesApi.getTeamCoaches, staleTime: 300_000 });
 }
 
 export function useSportCategoryDurations() {
@@ -414,12 +399,12 @@ export function useUpdateSportCategoryDuration() {
 function invalidateFixtures(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({ queryKey: ["fixtures"] });
   // Un match créé ou supprimé change l'ENGAGEMENT de son équipe (elle est engagée dès
-  // qu'elle porte un match), et `isEngaged` ne voyage que dans ["wizard","teams"] —
+  // qu'elle porte un match), et `isEngaged` voyage dans la liste des équipes —
   // que rien d'autre n'invalide. Sans ça, l'écran des équipes garde jusqu'à 30 s des
   // lignes déverrouillées juste après l'import FBI, c'est-à-dire au moment PRÉCIS où
   // l'engagement naît : il offrirait « Supprimer » sur une équipe que le serveur
   // refuse — le geste qui finit en 409 que ce champ existe pour ne jamais proposer.
-  void queryClient.invalidateQueries({ queryKey: ["wizard", "teams"] });
+  void queryClient.invalidateQueries({ queryKey: teamsKey });
 }
 
 export function useCreateFixture() {
@@ -768,7 +753,7 @@ export function useConfirmFfbbPairings() {
       void queryClient.invalidateQueries({ queryKey: ["ffbb", "engagements"] });
       // Un alignement de niveau écrit sur l'équipe : rafraîchir la liste des équipes
       // (et donc les pastilles d'alignement recalculées à la prochaine ouverture).
-      void queryClient.invalidateQueries({ queryKey: ["teams"] });
+      void queryClient.invalidateQueries({ queryKey: teamsKey });
       toast.success("Appariements enregistrés");
     },
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
@@ -861,7 +846,7 @@ function useRefreshAfterSweep(data: { swept: number } | undefined, sisterKey: re
 /**
  * P4-187b — rattache un libellé de salle FBI/FFBB à un gymnase. Invalide
  * `["fixtures"]` (le `suggestedVenueId` et le `venueId` backfillé y vivent, la file
- * de traitement et le radar se recalculent) ET `["venues"]` (le gymnase gagne un
+ * de traitement et le radar se recalculent) ET les gymnases (le gymnase gagne un
  * `externalLabels`). Le toast de succès (« N rattachés ») est composé par
  * l'appelant, qui seul connaît le nom du gymnase ; ici on ne fait que l'invalidation
  * et le 422 nommé du serveur (`errorMessage` → toast, affiché tel quel).
@@ -872,7 +857,7 @@ export function useAttachVenueLabel() {
     mutationFn: (input: matchesApi.AttachVenueLabelInput) => matchesApi.attachVenueLabel(input),
     onSuccess: () => {
       invalidateFixtures(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ["venues"] });
+      void queryClient.invalidateQueries({ queryKey: venuesKey });
       void queryClient.invalidateQueries({ queryKey: VENUE_LABEL_INVENTORY_KEY });
     },
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
@@ -883,10 +868,10 @@ export function useAttachVenueLabel() {
  * P4-196 — retire un alias de salle FBI/FFBB d'un gymnase. Invalidation en
  * `onSettled` (PAS `onSuccess`) : après un 404 « gymnase supprimé entre-temps », la
  * liste des gymnases (staleTime 300 s) doit quand même se recaler. On invalide
- * directement `["venues"]` (le gymnase perd un `externalLabels`) ET `["fixtures"]`
+ * directement les gymnases (le gymnase perd un `externalLabels`) ET `["fixtures"]`
  * (le `suggestedVenueId` est DÉRIVÉ des alias à la lecture — sans ça Importer
  * pourrait re-proposer la salle dont on vient de retirer le libellé) — jamais le
- * helper `invalidateFixtures`, dont le volet `["wizard","teams"]` n'a rien à faire
+ * helper `invalidateFixtures`, dont le volet équipes n'a rien à faire
  * ici. Toast de succès ; le message serveur (409 saison archivée…) est affiché tel quel.
  */
 export function useDetachVenueLabel() {
@@ -895,7 +880,7 @@ export function useDetachVenueLabel() {
     mutationFn: (input: matchesApi.DetachVenueLabelInput) => matchesApi.detachVenueLabel(input),
     onSuccess: () => toast.success("Libellé retiré."),
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["venues"] });
+      void queryClient.invalidateQueries({ queryKey: venuesKey });
       void queryClient.invalidateQueries({ queryKey: ["fixtures"] });
       void queryClient.invalidateQueries({ queryKey: VENUE_LABEL_INVENTORY_KEY });
     },

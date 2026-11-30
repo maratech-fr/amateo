@@ -1,4 +1,5 @@
-import type { Team, TeamPeriodOverride, TeamPeriodOverridePayload } from "../api";
+import type { TeamPeriodOverride, TeamPeriodOverridePayload } from "../api";
+import type { Team } from "@/shared/structure/teams";
 
 /**
  * Corps de la surcharge de période d'une équipe — constructeur UNIQUE côté écran.

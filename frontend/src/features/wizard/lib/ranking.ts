@@ -2,7 +2,9 @@ import { coachFullName } from "@/shared/lib/coachName";
 import { type CoachGender, coachPlayerWord, salariedWord } from "@/shared/lib/coachWording";
 import { compareTeamsByRank, groupTeamsByTier } from "@/shared/lib/teamTiers";
 
-import type { Coach, PriorityTier, Team } from "../api";
+import type { PriorityTier } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
 
 export interface RankedTeam {
   team: Team;

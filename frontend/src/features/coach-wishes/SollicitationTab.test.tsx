@@ -18,21 +18,27 @@ import { COACH_WISHES_MANAGER_TEXTS } from "./texts/manager";
 
 // Équipes/coachs de la campagne pour le sélecteur d'équipe (ResourceFilter) et l'envoi d'email.
 vi.mock("@/features/wizard/queries", () => ({
-  useWizardTeams: () => ({
+  usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useTeamCoaches: () => ({
+    data: [
+      { id: "tc1", teamId: "t1", coachId: "c1", role: "MAIN" },
+      { id: "tc2", teamId: "t2", coachId: "c2", role: "MAIN" },
+    ],
+  }),
+  useUpdateCoach: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({
     data: [
       { id: "t1", name: "SM1", isActive: true, priorityTierId: 3, tierOrder: 0 },
       { id: "t2", name: "U13", isActive: true, priorityTierId: 3, tierOrder: 1 },
       { id: "t3", name: "U11", isActive: true, priorityTierId: 1, tierOrder: 0 },
     ],
   }),
-  useWizardTeamCoaches: () => ({
-    data: [
-      { id: "tc1", teamId: "t1", coachId: "c1", role: "MAIN" },
-      { id: "tc2", teamId: "t2", coachId: "c2", role: "MAIN" },
-    ],
-  }),
-  usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
-  useUpdateCoach: () => ({ mutate: vi.fn() }),
 }));
 
 const sendMut = vi.fn();

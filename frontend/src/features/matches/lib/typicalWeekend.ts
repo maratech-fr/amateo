@@ -1,4 +1,5 @@
-import type { MatchWeek, Team, TeamMatchHabit } from "../api";
+import type { MatchWeek, TeamMatchHabit } from "../api";
+import type { Team } from "@/shared/structure/teams";
 
 /**
  * P1-4 PR E2 — the « week-end type » view (founder reframing of « semaine

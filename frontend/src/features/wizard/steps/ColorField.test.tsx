@@ -1,10 +1,10 @@
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { ColorField } from "./VenuesStep";
 
-const venue = (color: string | null): Venue => ({ id: "v1", name: "A", color, canSplit: false, isActive: true }) as Venue;
+const venue = (color: string | null): Venue => ({ id: "v1", name: "A", color, canSplit: false, isActive: true, externalLabels: [] }) as Venue;
 
 describe("ColorField — debounced colour write", () => {
   beforeEach(() => vi.useFakeTimers());

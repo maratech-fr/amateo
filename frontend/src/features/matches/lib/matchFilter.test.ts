@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { CoachPlayerMembership, TeamCoach } from "@/features/planning/api";
+import type { CoachPlayerMembership, TeamCoach } from "@/shared/structure/coaches";
 
 import type { Conflict, Fixture } from "../api";
 import { applyMatchFilter, coachRoleLabel, conflictTeamIds, expandCoachTeams } from "./matchFilter";
@@ -29,9 +29,9 @@ function fixture(over: Partial<Fixture> & Pick<Fixture, "id" | "teamId">): Fixtu
 }
 
 const teamCoaches: TeamCoach[] = [
-  { id: "tc1", teamId: "sm1", coachId: "thomas", role: "ASSISTANT" },
-  { id: "tc2", teamId: "u15m1", coachId: "thomas", role: "MAIN" },
-  { id: "tc3", teamId: "u13", coachId: "jean", role: "MAIN" },
+  { id: "tc1", teamId: "sm1", coachId: "thomas", role: "ASSISTANT", wishRecipient: false },
+  { id: "tc2", teamId: "u15m1", coachId: "thomas", role: "MAIN", wishRecipient: false },
+  { id: "tc3", teamId: "u13", coachId: "jean", role: "MAIN", wishRecipient: false },
 ];
 const coachPlayers: CoachPlayerMembership[] = [{ id: "cp1", teamId: "u18", coachId: "thomas", isActive: true }, { id: "cp2", teamId: "u20", coachId: "thomas", isActive: false }];
 
@@ -46,7 +46,7 @@ describe("expandCoachTeams", () => {
   });
 
   it("garde le MEILLEUR rôle quand un coach cumule (principal > assistant > joueur)", () => {
-    const also: TeamCoach[] = [...teamCoaches, { id: "tc4", teamId: "u18", coachId: "thomas", role: "ASSISTANT" }];
+    const also: TeamCoach[] = [...teamCoaches, { id: "tc4", teamId: "u18", coachId: "thomas", role: "ASSISTANT", wishRecipient: false }];
     const roles = expandCoachTeams(["thomas"], also, coachPlayers);
     // u18 est joueur (coachPlayers) ET assistant (teamCoaches) → assistant l'emporte.
     expect(roles.get("u18")?.role).toBe("assistant");

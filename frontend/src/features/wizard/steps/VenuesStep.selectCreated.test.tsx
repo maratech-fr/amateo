@@ -7,7 +7,7 @@ import { renderWithProviders } from "@/test/utils";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * P4-339 — PROMESSE : après l'ajout d'un gymnase, l'écran « Gymnases » sélectionne le gymnase
@@ -24,7 +24,7 @@ import type { Venue } from "../api";
  * `onSuccess`) : le correctif peut s'appuyer sur l'un ou l'autre, le test exerce les deux.
  */
 
-const CREATED: Venue = { id: "v2", name: "Beta", color: "#E74C3C", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null };
+const CREATED: Venue = { id: "v2", name: "Beta", color: "#E74C3C", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] };
 
 const h = vi.hoisted(() => ({
   venues: { data: [] as Venue[] },
@@ -36,16 +36,33 @@ vi.mock("@/shared/lib/travelStream", () => ({
 }));
 
 vi.mock("../queries", () => ({
-  useWizardVenues: () => ({ data: h.venues.data, isSuccess: true }),
-  // NEO a câblé l'import du parc par IA dans VenuesStep (prompt pré-rempli du périmètre) : ces deux
-  // lectures voisines doivent exister dans le mock, sinon VenuesStep plante au rendu (hooks undefined).
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useVenueOccupancies: () => ({ data: [] }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
+  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateSlot: () => ({ mutate: vi.fn() }),
+  useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteSlot: () => ({ mutate: vi.fn() }),
+  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
+  useFfbbSalles: () => ({ data: { salles: [] } }),
+  useFfbbSallesProches: () => ({ data: { salles: [] } }),
+  useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  // NEO a câblé l'import du parc par IA dans VenuesStep (prompt pré-rempli du périmètre) : ces deux
+  // lectures voisines doivent exister dans le mock, sinon VenuesStep plante au rendu (hooks undefined).
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: h.venues.data, isSuccess: true }),
   // La création : `mutate` mémorise le gymnase créé (exposé par `data`) ET invoque `onSuccess`
   // avec lui (ce que fait l'API réelle) — la liste des gymnases, elle, N'A PAS encore re-fetché.
   useCreateVenue: () => ({
@@ -57,15 +74,7 @@ vi.mock("../queries", () => ({
     isPending: false,
   }),
   useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteVenue: () => ({ mutate: vi.fn() }),
-  useCreateSlot: () => ({ mutate: vi.fn() }),
-  useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteSlot: () => ({ mutate: vi.fn() }),
-  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
-  useFfbbSalles: () => ({ data: { salles: [] } }),
-  useFfbbSallesProches: () => ({ data: { salles: [] } }),
-  useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
 }));
 
 vi.mock("@/features/matches/queries", () => ({ useVenueMatchWindows: () => ({ data: [] }) }));
@@ -89,7 +98,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null });
+const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] });
 
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);

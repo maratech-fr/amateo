@@ -8,7 +8,8 @@ import { WizardFooterContext } from "../lib/footerSlot";
 
 import type { TeamLink } from "@/features/matches/api";
 
-import type { SharedTrainingBlock, Team } from "../api";
+import type { SharedTrainingBlock } from "../api";
+import type { Team } from "@/shared/structure/teams";
 // D4 — TeamsStep est MIGRÉ : les assertions de texte visent les CLÉS centralisées, jamais une
 // phrase recopiée (charte § Sélecteurs front). Module créé par NEO (option A : ROUGE tant qu'absent).
 import { TEAMS_TEXTS } from "../texts/teams";
@@ -65,22 +66,11 @@ const DEFAULT_DELETION_IMPACT = {
 const deletionImpact = { value: DEFAULT_DELETION_IMPACT };
 
 vi.mock("../queries", () => ({
-  useWizardTeams: () => ({ data: teamsState.data ?? [team] }),
-  // NEO a câblé l'import du parc par IA dans TeamsStep (prompt pré-rempli du périmètre) : ces deux
-  // lectures voisines doivent exister dans le mock, sinon TeamsStep plante au rendu (hooks undefined).
-  useWizardVenues: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useSportCategories: () => ({ data: CATEGORIES }),
   usePriorityTiers: () => ({ data: PRIORITY_TIERS }),
-  useCreateTeam: () => ({ mutate: createMut, isPending: false }),
-  useUpdateTeam: () => ({ mutate: updateMut }),
-  useDeleteTeam: () => ({ mutate: deleteMut }),
-  useReorderTeams: () => ({ mutate: reorderMut, isPending: reorderPending.value }),
   // P4-44 — le récap peut retirer une réservation orpheline (seul écran capable de la montrer).
   useDeleteReservation: () => ({ mutate: vi.fn(), isPending: false }),
   useReservations: () => ({ data: [{ id: "r1", teamId: "t1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 90, calendarEntryId: null }] }),
-  useWizardTeamCoaches: () => ({ data: [] }),
-  useWizardCoachPlayers: () => ({ data: [] }),
   // P2-51 / D13 — la modale Liens rend la section « Mutualisation » via SharedTrainingBlockPanel ;
   // la sous-ligne « Mutualisée avec … » lit ces blocs.
   useSharedTrainingBlocks: () => ({ data: sharedBlocksState.data }),
@@ -91,6 +81,26 @@ vi.mock("../queries", () => ({
   // P3-16 — l'impact d'une suppression est calculé par le SERVEUR : le mock rend une
   // réponse résolue et vide, l'écran n'en dérive plus aucun compte.
   useDeletionImpact: () => ({ data: deletionImpact.value, isPending: false, isError: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+  useTeamCoaches: () => ({ data: [] }),
+  useCoachPlayers: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: teamsState.data ?? [team] }),
+  useCreateTeam: () => ({ mutate: createMut, isPending: false }),
+  useUpdateTeam: () => ({ mutate: updateMut }),
+  useDeleteTeam: () => ({ mutate: deleteMut }),
+  useReorderTeams: () => ({ mutate: reorderMut, isPending: reorderPending.value }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  // NEO a câblé l'import du parc par IA dans TeamsStep (prompt pré-rempli du périmètre) : cette
+  // lecture et celle des coachs doivent exister dans le mock, sinon TeamsStep plante au rendu (hooks undefined).
+  useVenues: () => ({ data: [] }),
 }));
 
 // P2-45 — les passerelles sont SERVIES par le module matchs. La modale Liens rend la section

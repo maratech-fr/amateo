@@ -1,25 +1,6 @@
 import { api } from "@/shared/api/client";
 import { collection, collectionAll } from "@/shared/api/collection";
-import type { CoachGender } from "@/shared/lib/coachWording";
 import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
-import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
-
-/** Team reference row — carries the axes the league envelope maps on. */
-export interface Team {
-  id: string;
-  name: string;
-  sportCategoryId: string;
-  level: TeamLevel | null;
-  gender: Gender | null;
-  // Priority tier (S/A/B/C/D) — used to group teams in selectors, same
-  // découpage as the wizard's teams step.
-  priorityTierId: number;
-  tierOrder: number;
-  /** Équipe « en entente (CTC) » — repère visuel porté devant le nom (exposé par TeamResource). */
-  isCtc?: boolean;
-  /** Le/les partenaire(s) de l'entente, texte libre ; null hors entente. */
-  ctcPartner?: string | null;
-}
 
 export interface PriorityTier {
   id: number;
@@ -55,29 +36,10 @@ export interface SportCategoryDurationInput {
   warmupMinutes: number | null;
 }
 
-export interface Coach {
-  id: string;
-  firstName: string;
-  lastName: string;
-  /** P4-311 — genre pour l'accord du rôle en vue coach (`coachWording`). */
-  gender: CoachGender;
-}
-
-/** Lien équipe⇄entraîneur avec son rôle — sert à savoir si un coach n'est qu'ADJOINT (ALIGN-19). */
-export interface TeamCoach {
-  id: string;
-  teamId: string;
-  coachId: string;
-  role: "MAIN" | "ASSISTANT";
-}
-
-export const getTeams = (): Promise<Team[]> => collectionAll<Team>("teams");
 // Tiers are a tiny fixed set (S/A/B/C/D) and their id is numeric, so use the
 // unpaginated `collection` (collectionAll constrains T to a string id).
 export const getPriorityTiers = (): Promise<PriorityTier[]> => collection<PriorityTier>("priority_tiers");
 export const getCategories = (): Promise<Category[]> => collectionAll<Category>("sport_categories");
-export const getCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
-export const getTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
 
 export const getSportCategoryDurations = (): Promise<SportCategoryDuration[]> => collectionAll<SportCategoryDuration>("sport_categories");
 

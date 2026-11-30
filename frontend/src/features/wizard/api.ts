@@ -3,44 +3,14 @@ import { HTTPError } from "ky";
 import { api } from "@/shared/api/client";
 import { collection, collectionAll } from "@/shared/api/collection";
 import type { DeletionImpact } from "@/shared/api/deletionImpact";
-import type { CoachGender } from "@/shared/lib/coachWording";
 import type { ToReplaceEntry } from "@/features/planning/lib/toReplaceReason";
-import { sortByName } from "@/shared/lib/nameOrder";
 import type { ActiveRuleIntensity, RuleIntensity } from "@/shared/lib/ruleIntensity";
+import type { CoachPlayerMembership, TeamCoach, TeamCoachRole } from "@/shared/structure/coaches";
 // P4-148 — `Gender`/`TeamLevel` (l'identité FFBB d'une équipe) sont descendus dans shared/lib/ ;
 // on les ré-exporte ici pour ne pas casser les ~consommateurs qui les lisent depuis ce module.
 import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
 
 export type { Gender, TeamLevel };
-
-export interface Team {
-  id: string;
-  name: string;
-  sportCategoryId: string;
-  priorityTierId: number;
-  tierOrder: number;
-  gender: Gender | null;
-  level: TeamLevel | null;
-  sessionsPerWeek: number;
-  /** Séances max le même jour pour cette équipe (1 à 4, 1 par défaut) — valeur de SAISON, lue par
-   *  le Récap, les gestes et le système. En période, la surcharge du plan peut la remplacer. */
-  maxSessionsPerDay: number;
-  /** Équipe « en entente (CTC) » — repère visuel interne, aucun effet moteur (exposé par TeamResource). */
-  isCtc?: boolean;
-  /** Le/les partenaire(s) de l'entente, texte libre opaque ; null hors entente. */
-  ctcPartner?: string | null;
-  /**
-   * L'équipe joue déjà en compétition — vrai dès qu'elle porte AU MOINS UN match, quel
-   * qu'en soit le statut : la correspondance faite par l'import FBI suffit, la
-   * fédération la connaît. Donc ni suppression ni changement de niveau. Son nom, son
-   * rang, sa participation à un planning et ses créneaux restent libres.
-   *
-   * Vient du serveur — celui-là même qui refuse ces écritures. Le recalculer ici
-   * ferait un second endroit qui répond « engagée ? », et il finirait par répondre
-   * autre chose que le serveur : l'écran offrirait un geste toujours refusé.
-   */
-  isEngaged?: boolean;
-}
 
 export interface SportCategory {
   id: string;
@@ -55,29 +25,8 @@ export interface PriorityTier {
   color: string | null;
 }
 
-export interface TeamPayload {
-  name: string;
-  sportCategoryId?: string;
-  priorityTierId?: number;
-  tierOrder?: number;
-  gender?: Gender | null;
-  level?: TeamLevel | null;
-  sessionsPerWeek?: number;
-  maxSessionsPerDay?: number;
-  isCtc?: boolean;
-  ctcPartner?: string | null;
-}
-
-export const listTeams = (): Promise<Team[]> => collectionAll<Team>("teams");
 export const listSportCategories = (): Promise<SportCategory[]> => collection<SportCategory>("sport_categories");
 export const listPriorityTiers = (): Promise<PriorityTier[]> => collection<PriorityTier>("priority_tiers");
-
-export const createTeam = (body: TeamPayload): Promise<Team> => api.post("teams", { json: body }).json();
-export const updateTeam = (id: string, body: TeamPayload): Promise<Team> => api.put(`teams/${id}`, { json: body }).json();
-/** Bulk reorder in one transaction (atomic) — avoids N concurrent PUTs racing on the optimistic-lock version. */
-export const reorderTeams = (items: { id: string; priorityTierId: number; tierOrder: number }[]): Promise<unknown> =>
-  api.post("teams/reorder", { json: { items } }).json();
-export const deleteTeam = (id: string, confirm?: string): Promise<void> => api.delete(`teams/${id}`, confirmOption(confirm)).then(() => undefined);
 
 // --- FFBB team import (P3-7) : deposit an FBI export, pick the lines, import them ---
 
@@ -155,20 +104,6 @@ export const importTeams = (clubId: string, seasonId: string, file: File, rows: 
 
 // --- Venues + availability slots (W2) ---
 
-export interface Venue {
-  id: string;
-  name: string;
-  color: string | null;
-  canSplit: boolean;
-  /** Numéro fédéral FFBB (ancre P2-20/P2-21) — null pour un gymnase saisi à la main. */
-  externalRef?: string | null;
-  /** P2-53 RMM-8 — adresse saisie (géocodée en lat/long via GET /api/geocode). null tant que non renseignée. */
-  address?: string | null;
-  /** GPS posé par une salle FFBB (P2-20) OU par le géocodage d'une adresse (P2-53). Chaînes numériques. */
-  latitude?: string | null;
-  longitude?: string | null;
-}
-
 export interface VenueTrainingSlot {
   id: string;
   venueId: string;
@@ -181,26 +116,6 @@ export interface VenueTrainingSlot {
   groupLabel?: string | null;
   /** null = créneau de SAISON ; set = créneau de la grille que ce plan de période possède (#8). */
   schedulePlanId?: string | null;
-}
-
-export interface VenuePayload {
-  name: string;
-  color?: string | null;
-  canSplit?: boolean;
-  // Ancrage FFBB (P2-20) : posés quand le gymnase est créé depuis une
-  // suggestion de salle — numéro fédéral + GPS, colonnes déjà en base.
-  externalRef?: string | null;
-  latitude?: string | null;
-  longitude?: string | null;
-  /** P2-53 RMM-8 — adresse saisie, posée par le géocodage de `VenuesStep`. null = inchangée (PUT partiel). */
-  address?: string | null;
-  /**
-   * v2 cohérence canSplit — confirme une transition « terrain divisible » true→false alors que
-   * des créneaux du gymnase accueillent 2 équipes ou plus. Sans elle, le backend refuse (422) ;
-   * avec elle, il ramène ces créneaux à 1 et vide leurs réservations. Posée par la modale de
-   * confirmation de `VenuesStep` uniquement.
-   */
-  confirmSplitCascade?: boolean;
 }
 
 /** Une salle FFBB de la commune (P2-20) — mapping serveur, jamais le hit brut. */
@@ -263,27 +178,15 @@ export interface VenueGeoAlert {
 /** Les gymnases du club+saison dont la position paraît incohérente (tableau vide = rien à signaler). */
 export const geoCheckVenues = (): Promise<VenueGeoAlert[]> => api.get("venues/geo-check").json<VenueGeoAlert[]>();
 
-export const listVenues = async (): Promise<Venue[]> => sortByName(await collectionAll<Venue>("venues"));
 export const listVenueSlots = (): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots");
 /** #8 — la grille que la période POSSÈDE (copie du modèle de saison, plus rien d'additif). */
 export const listPeriodSlots = (schedulePlanId: string): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots", { schedulePlanId });
-export const createVenue = (body: VenuePayload): Promise<Venue> => api.post("venues", { json: { source: "manual", ...body } }).json();
-export const updateVenue = (id: string, body: VenuePayload): Promise<Venue> => api.put(`venues/${id}`, { json: { source: "manual", ...body } }).json();
-export const deleteVenue = (id: string, confirm?: string): Promise<void> => api.delete(`venues/${id}`, confirmOption(confirm)).then(() => undefined);
 
 /**
  * Les entités qu'une suppression peut viser. Le TYPE de l'impact (`DeletionImpact`)
  * vit dans `@/shared/api/deletionImpact` (P4-123) ; le geste reste ici.
  */
 export type DeletableKind = "venue" | "team" | "coach" | "slot";
-
-/**
- * Lot 6, PR 2 — le jeton de l'annonce vue (`DeletionImpact.confirmToken`), que le serveur exige pour une suppression
- * forte d'équipe, de gymnase ou de coach (`?confirm=`). Absent, la suppression part sans lui.
- */
-function confirmOption(confirm: string | undefined): { searchParams: { confirm: string } } | undefined {
-  return undefined === confirm || "" === confirm ? undefined : { searchParams: { confirm } };
-}
 
 const DELETION_IMPACT_PATH: Record<DeletableKind, string> = { venue: "venues", team: "teams", coach: "coaches", slot: "venue_training_slots" };
 
@@ -593,65 +496,9 @@ export const listTeamSoloBudgets = (schedulePlanId: string | null): Promise<Team
 
 // --- Coaches + links (W3) ---
 
-export type TeamCoachRole = "MAIN" | "ASSISTANT";
-
-export interface Coach {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string | null;
-  isEmployee: boolean;
-  isActive: boolean;
-  /** P4-51 — plafond de jours au club par semaine. null = pas de plafond. PRÉFÉRÉ côté
-   *  solveur : il regroupe quand il peut, ne sacrifie jamais une séance, et le récap
-   *  nomme le dépassement quand il n'y arrive pas. */
-  maxDaysOverride: number | null;
-  /** P2-53 RMM-8 — le coach a un véhicule. Détermine le barème de trajet appliqué à ses
-   *  enchaînements (voiture s'il est véhiculé, à vélo sinon). Défaut false. */
-  isVehicled: boolean;
-  /** P4-311 — genre pour l'accord des libellés (`coachWording`). Défaut UNSPECIFIED. */
-  gender: CoachGender;
-}
-
-export interface TeamCoach {
-  id: string;
-  teamId: string;
-  coachId: string;
-  role: TeamCoachRole;
-  /** Le coach principal choisi pour recevoir le lien de collecte de l'équipe. */
-  wishRecipient: boolean;
-}
-
-export interface CoachPlayerMembership {
-  id: string;
-  teamId: string;
-  coachId: string;
-  isActive: boolean;
-}
-
-export interface CoachPayload {
-  firstName: string;
-  lastName?: string | null;
-  email?: string | null;
-  isEmployee?: boolean;
-  isActive?: boolean;
-  maxDaysOverride?: number | null;
-  /** P2-53 RMM-8 — statut véhiculé (PUT partiel : null = inchangé côté serveur). */
-  isVehicled?: boolean | null;
-  /** P4-311 — genre (PUT partiel : null = inchangé côté serveur). */
-  gender?: CoachGender | null;
-}
-
-export const listCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
-export const createCoach = (body: CoachPayload): Promise<Coach> => api.post("coaches", { json: body }).json();
-export const updateCoach = (id: string, body: CoachPayload): Promise<Coach> => api.put(`coaches/${id}`, { json: body }).json();
-export const deleteCoach = (id: string, confirm?: string): Promise<void> => api.delete(`coaches/${id}`, confirmOption(confirm)).then(() => undefined);
-
-export const listTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
 export const createTeamCoach = (body: { teamId: string; coachId: string; role: TeamCoachRole }): Promise<TeamCoach> => api.post("team_coaches", { json: body }).json();
 export const deleteTeamCoach = (id: string): Promise<void> => api.delete(`team_coaches/${id}`).then(() => undefined);
 
-export const listCoachPlayers = (): Promise<CoachPlayerMembership[]> => collectionAll<CoachPlayerMembership>("coach_player_memberships");
 export const createCoachPlayer = (body: { teamId: string; coachId: string; isActive: boolean }): Promise<CoachPlayerMembership> =>
   api.post("coach_player_memberships", { json: body }).json();
 export const deleteCoachPlayer = (id: string): Promise<void> => api.delete(`coach_player_memberships/${id}`).then(() => undefined);

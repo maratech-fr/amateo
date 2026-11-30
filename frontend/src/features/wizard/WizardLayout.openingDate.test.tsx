@@ -21,17 +21,20 @@ vi.mock("@/features/matches/queries", async (orig) => ({
 }));
 vi.mock("./api", async (orig) => ({
   ...(await orig<typeof import("./api")>()),
-  listTeams: vi.fn(() => Promise.resolve([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null }])),
   listSportCategories: vi.fn(() => Promise.resolve([{ id: "cat1", name: "U11", sortOrder: 0 }])),
   listPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Elite", color: null }])),
-  listVenues: vi.fn(() => Promise.resolve([{ id: "v1", name: "Gymnase Alpha", color: "#3498DB", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null }])),
   listVenueSlots: vi.fn(() => Promise.resolve([])),
-  listCoaches: vi.fn(() => Promise.resolve([{ id: "c1", firstName: "A", lastName: "B", gender: "UNSPECIFIED" }])),
-  listTeamCoaches: vi.fn(() => Promise.resolve([])),
-  listCoachPlayers: vi.fn(() => Promise.resolve([])),
   listConstraints: vi.fn(() => Promise.resolve([])),
   listImplicitRuleSettings: vi.fn(() => Promise.resolve([])),
   validateConstraints: vi.fn(() => Promise.resolve({ valid: true, errors: {}, conflicts: [] })),
+}));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listTeams: vi.fn(() => Promise.resolve([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null }])),
+  listVenues: vi.fn(() => Promise.resolve([{ id: "v1", name: "Gymnase Alpha", color: "#3498DB", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null }])),
+  listCoaches: vi.fn(() => Promise.resolve([{ id: "c1", firstName: "A", lastName: "B", gender: "UNSPECIFIED" }])),
+  listTeamCoaches: vi.fn(() => Promise.resolve([])),
+  listCoachPlayers: vi.fn(() => Promise.resolve([])),
 }));
 
 import { useWizardStore } from "./store";

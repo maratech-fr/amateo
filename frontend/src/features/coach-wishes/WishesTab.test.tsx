@@ -46,11 +46,17 @@ vi.mock("@/shared/session/queries", () => ({
   useCanManage: () => session.canManage,
 }));
 vi.mock("@/features/wizard/queries", () => ({
-  useWizardTeams: () => ({ data: teamsState.data }),
-  useWizardCoaches: () => ({ data: coachesState.data }),
-  useWizardTeamCoaches: () => ({ data: teamCoachesState.data }),
-  useWizardCoachPlayers: () => ({ data: coachPlayersState.data }),
   usePriorityTiers: () => ({ data: tiersState.data }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: coachesState.data }),
+  useTeamCoaches: () => ({ data: teamCoachesState.data }),
+  useCoachPlayers: () => ({ data: coachPlayersState.data }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: teamsState.data }),
 }));
 
 const wishesState: { data: unknown[] } = { data: [] };

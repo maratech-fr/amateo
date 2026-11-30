@@ -1,7 +1,8 @@
 import type { Closure } from "@/features/cockpit/api";
 import { cn } from "@/shared/lib/utils";
 
-import type { Venue, VenueTrainingSlot } from "../api";
+import type { VenueTrainingSlot } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { fmtMinutes as fmt, hhmm, toMinutes as startMinutes } from "../lib/days";
 import { closureForSlot, closureLabel } from "../lib/venueClosures";
 import { END_MIN, gridTemplateColumns, ROW_H, START_MIN, STEP, WEEK } from "../lib/weekGrid";

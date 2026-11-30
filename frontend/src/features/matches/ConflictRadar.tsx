@@ -8,7 +8,10 @@ import { SegmentedControl } from "@/shared/components/ui/segmented-control";
 import { isManagementRole } from "@/shared/lib/roles";
 import { useMe } from "@/shared/session/queries";
 
-import type { Coach, Conflict, Team, Venue } from "./api";
+import type { Conflict } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ConflictSeverityGroups } from "./ConflictLine";
 import { ConflictResolutionControl } from "./ConflictResolutionControl";
 import { isFocusableConflict } from "./lib/conflictFocus";

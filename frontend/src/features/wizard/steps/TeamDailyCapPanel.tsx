@@ -5,10 +5,10 @@ import { ReadOnlyFieldset } from "@/shared/components/ui/read-only-fieldset";
 import { Select } from "@/shared/components/ui/select";
 import { useCanManage } from "@/shared/session/queries";
 
-import type { Team } from "../api";
+import { type Team, useUpdateTeam } from "@/shared/structure/teams";
 import { effectiveMaxPerDay, periodOverrideBody } from "../lib/periodOverride";
 import { payload } from "../lib/teamPayload";
-import { useCreateTeamPeriodOverride, useDeleteTeamPeriodOverride, useTeamPeriodOverrides, useUpdateTeam, useUpdateTeamPeriodOverride } from "../queries";
+import { useCreateTeamPeriodOverride, useDeleteTeamPeriodOverride, useTeamPeriodOverrides, useUpdateTeamPeriodOverride } from "../queries";
 import { TEAMS_TEXTS } from "../texts/teams";
 
 const DAILY_CAP_VALUES = [1, 2, 3, 4] as const;

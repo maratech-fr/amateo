@@ -219,15 +219,6 @@ export function useValidateImpact(scheduleId: string | null) {
   });
 }
 
-// Reference data (names + grouping). Long-lived — rarely changes within a session.
-export function useTeams() {
-  return useQuery({ queryKey: ["teams"], queryFn: planningApi.getTeams, staleTime: 300_000 });
-}
-
-export function useVenues() {
-  return useQuery({ queryKey: ["venues"], queryFn: planningApi.getVenues, staleTime: 300_000 });
-}
-
 /** Cf. `getTrainingSlots` : la couche de la version affichée, jamais celle de la saison par défaut. */
 export function useTrainingSlots(schedulePlanId: string | null) {
   return useQuery({
@@ -249,10 +240,6 @@ export function useVenueOccupancies(schedulePlanId: string | null) {
   });
 }
 
-export function useCoaches() {
-  return useQuery({ queryKey: ["coaches"], queryFn: planningApi.getCoaches, staleTime: 300_000 });
-}
-
 /** Club constraints — the slot wrap (F1) composes the applicable ones client-side. */
 export function useConstraints() {
   return useQuery({ queryKey: ["constraints"], queryFn: planningApi.getConstraints, staleTime: 300_000 });
@@ -260,14 +247,6 @@ export function useConstraints() {
 
 export function useCategories() {
   return useQuery({ queryKey: ["categories"], queryFn: planningApi.getCategories, staleTime: 300_000 });
-}
-
-export function useTeamCoaches() {
-  return useQuery({ queryKey: ["team_coaches"], queryFn: planningApi.getTeamCoaches, staleTime: 300_000 });
-}
-
-export function useCoachPlayers() {
-  return useQuery({ queryKey: ["coach_player_memberships"], queryFn: planningApi.getCoachPlayers, staleTime: 300_000 });
 }
 
 /**
@@ -755,7 +734,9 @@ export function useLoadVersion() {
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
       void queryClient.invalidateQueries({ queryKey: ["wizard"] });
       void queryClient.invalidateQueries({ queryKey: ["pending-changes"] });
-      for (const key of ["teams", "venues", "coaches", "categories", "priority_tiers"]) {
+      // Équipes, gymnases, coachs et leurs liens : la même clé pour tous les écrans (`shared/structure/`).
+      void queryClient.invalidateQueries({ queryKey: ["structure"] });
+      for (const key of ["categories", "priority_tiers"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     },

@@ -1,7 +1,10 @@
 import { useContext, useEffect, useRef } from "react";
 import { UNSAFE_DataRouterContext, useLocation, useSearchParams } from "react-router";
 
-import type { Coach, Competition, Fixture, Team, Venue } from "../api";
+import type { Competition, Fixture } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { useMatchesStore } from "../store";
 import { DEFAULT_KINDS, normalizeKinds, revealPlan } from "./consultFilter";
 import {

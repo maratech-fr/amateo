@@ -10,7 +10,8 @@ import { renderWithProviders } from "@/test/utils";
 
 import type { TeamLink } from "@/features/matches/api";
 
-import type { PriorityTier, SharedTrainingBlock, Team } from "../api";
+import type { PriorityTier, SharedTrainingBlock } from "../api";
+import type { Team } from "@/shared/structure/teams";
 
 // `loading`/`failed` : l'état de la lecture, indépendant des données, pour éprouver le choix de l'onglet d'ouverture.
 const blocksState: { data: SharedTrainingBlock[]; loading: boolean; failed: boolean } = { data: [], loading: false, failed: false };
@@ -37,6 +38,9 @@ vi.mock("../queries", () => ({
   useCreateSharedTrainingBlock: () => ({ mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
   useUpdateSharedTrainingBlock: () => ({ mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
   useDeleteSharedTrainingBlock: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
   // D4 — l'onglet Entente écrit l'entente de l'équipe d'ouverture (case + partenaire) par ce PUT.
   useUpdateTeam: () => ({ mutate: updateMut }),
 }));

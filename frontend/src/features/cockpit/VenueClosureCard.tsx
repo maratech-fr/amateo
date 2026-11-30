@@ -2,7 +2,8 @@ import { CalendarOff, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { useVenueClosures } from "@/features/matches/queries";
-import { useSchedules, useVenues } from "@/features/planning/queries";
+import { useSchedules } from "@/features/planning/queries";
+import { useVenues } from "@/shared/structure/venues";
 import { Button } from "@/shared/components/ui/button";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";

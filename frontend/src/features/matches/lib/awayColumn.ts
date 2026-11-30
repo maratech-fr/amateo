@@ -1,7 +1,8 @@
 import { compareNamesFr } from "@/shared/lib/nameOrder";
 import { formatMinutes } from "@/shared/lib/time";
 
-import type { AwayTravel, Fixture, Team, TeamMatchHabit } from "../api";
+import type { AwayTravel, Fixture, TeamMatchHabit } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { awayHour, awayTimeline } from "./awayKickoff";
 import { timeToMinutes } from "./envelope";
 import type { WeekendCell } from "./weekendGrid";

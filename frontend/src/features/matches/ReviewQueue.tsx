@@ -12,7 +12,9 @@ import { compareTeamsByRank } from "@/shared/lib/teamTiers";
 import { useCanManage } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { AttachVenueLabelInput, Competition, Fixture, ResolveDeviationInput, Team, Venue } from "./api";
+import type { AttachVenueLabelInput, Competition, Fixture, ResolveDeviationInput } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { DEFAULT_KINDS, normalizeKinds, revealPlan } from "./lib/consultFilter";
 import { applyConsultToParams } from "./lib/urlState";
 import { useAttachVenueLabel, useCompetitions, useResolveFixtureDeviation, useReviewFixtures } from "./queries";

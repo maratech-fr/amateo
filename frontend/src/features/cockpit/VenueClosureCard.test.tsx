@@ -58,11 +58,17 @@ vi.mock("./queries", () => ({
 }));
 vi.mock("@/features/matches/queries", () => ({
   useVenueClosures: () => ({ data: venueClosuresData }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
   useVenues: () => ({ data: [{ id: "v-mistral", name: "Mistral", color: null }] }),
 }));
 vi.mock("@/features/planning/queries", () => ({
-  useVenues: () => ({ data: [{ id: "v-mistral", name: "Mistral", color: null, canSplit: false, isActive: true }] }),
   useSchedules: () => ({ data: schedulesData }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v-mistral", name: "Mistral", color: null, canSplit: false, isActive: true }] }),
 }));
 // Chantier Membre : `useCanManage` piloté par cas (gestionnaire par défaut).
 const session = vi.hoisted(() => ({ canManage: true }));

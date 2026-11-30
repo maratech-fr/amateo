@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { PriorityTier, SharedBlockSession, SharedTrainingBlock, Team, TeamPeriodOverride } from "../api";
+import type { PriorityTier, SharedBlockSession, SharedTrainingBlock, TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { sharedGroupLabel } from "../lib/sharedTraining";
 
 const stbCreate = vi.fn();

@@ -4,11 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Closure } from "@/features/cockpit/api";
 
-import type { Venue, VenueTrainingSlot } from "../api";
+import type { VenueTrainingSlot } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { WEEK } from "../lib/weekGrid";
 import { ReservationGrid } from "./ReservationGrid";
 
-const venue: Venue = { id: "v1", name: "Gymnase A", color: "#00aa00", canSplit: false, isActive: true } as Venue;
+const venue: Venue = { id: "v1", name: "Gymnase A", color: "#00aa00", canSplit: false, isActive: true, externalLabels: [] } as Venue;
 
 const sunday: VenueTrainingSlot = { id: "s7", venueId: "v1", dayOfWeek: 7, startTime: "20:00:00", durationMinutes: 90, capacity: 2 } as VenueTrainingSlot;
 const monday: VenueTrainingSlot = { id: "s1", venueId: "v1", dayOfWeek: 1, startTime: "20:00:00", durationMinutes: 90, capacity: 2 } as VenueTrainingSlot;

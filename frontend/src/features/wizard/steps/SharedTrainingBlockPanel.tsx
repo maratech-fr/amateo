@@ -16,7 +16,8 @@ import { groupTeamsByTier } from "@/shared/lib/teamTiers";
 import { formatMinutes, parseTime } from "@/shared/lib/time";
 import { cn } from "@/shared/lib/utils";
 
-import type { PriorityTier, SharedTrainingBlock, Team } from "../api";
+import type { PriorityTier, SharedTrainingBlock } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { filterCandidates, sharedGroupLabel } from "../lib/sharedTraining";
 import { blockCommonSessionOptions, blockMembershipCount, blocksInScope } from "../lib/sharedTrainingBlock";
 import { useCreateSharedTrainingBlock, useDeleteSharedTrainingBlock, useSharedTrainingBlocks, useTeamPeriodOverrides, useUpdateSharedTrainingBlock } from "../queries";

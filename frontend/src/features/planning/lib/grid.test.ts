@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { Coach, Slot, Team, Venue } from "../api";
+import type { Slot } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { availableResourceGroups, availableResources, buildGrid, computeTimeBounds, concernedSlots, formatMinutes, type Lookups, NO_COACH, parseTimeToMinutes, resourceKeysForSlot, slotCoachId, toHourMinute } from "./grid";
 
 function slot(over: Partial<Slot>): Slot {
@@ -22,16 +25,16 @@ function slot(over: Partial<Slot>): Slot {
 
 const lookups: Lookups = {
   teams: new Map<string, Team>([
-    ["t1", { id: "t1", name: "U11", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-    ["t2", { id: "t2", name: "U13", sportCategoryId: "cat1", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+    ["t1", { id: "t1", name: "U11", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+    ["t2", { id: "t2", name: "U13", sportCategoryId: "cat1", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
   ]),
   venues: new Map<string, Venue>([
-    ["v1", { id: "v1", name: "Alpha", color: "#ff0000" }],
-    ["v2", { id: "v2", name: "Beta", color: null }],
+    ["v1", { id: "v1", name: "Alpha", color: "#ff0000", canSplit: false, externalLabels: [] }],
+    ["v2", { id: "v2", name: "Beta", color: null, canSplit: false, externalLabels: [] }],
   ]),
   coaches: new Map<string, Coach>([
-    ["c1", { id: "c1", firstName: "Jean", lastName: "Paul", gender: "UNSPECIFIED" }],
-    ["c9", { id: "c9", firstName: "Team", lastName: "Coach", gender: "UNSPECIFIED" }],
+    ["c1", { id: "c1", firstName: "Jean", lastName: "Paul", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
+    ["c9", { id: "c9", firstName: "Team", lastName: "Coach", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
   ]),
   teamCoach: new Map<string, string>(),
   teamPlayerCoaches: new Map<string, string[]>(),
@@ -60,8 +63,8 @@ describe("tous les coachs de l'équipe (décision fondateur)", () => {
   const withTwoCoaches: Lookups = {
     ...lookups,
     coaches: new Map<string, Coach>([
-      ["cb", { id: "cb", firstName: "Bruno", lastName: "B", gender: "UNSPECIFIED" }],
-      ["ce", { id: "ce", firstName: "Elsa", lastName: "E", gender: "UNSPECIFIED" }],
+      ["cb", { id: "cb", firstName: "Bruno", lastName: "B", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
+      ["ce", { id: "ce", firstName: "Elsa", lastName: "E", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
     ]),
     teamMainCoaches: new Map([["t1", ["cb", "ce"]]]),
   };
@@ -87,8 +90,8 @@ describe("tous les coachs de l'équipe (décision fondateur)", () => {
     const fullNames: Lookups = {
       ...withTwoCoaches,
       coaches: new Map<string, Coach>([
-        ["cb", { id: "cb", firstName: "Bruno", lastName: "Bernard", gender: "UNSPECIFIED" }],
-        ["ce", { id: "ce", firstName: "Elsa", lastName: "Etienne", gender: "UNSPECIFIED" }],
+        ["cb", { id: "cb", firstName: "Bruno", lastName: "Bernard", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
+        ["ce", { id: "ce", firstName: "Elsa", lastName: "Etienne", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }],
       ]),
     };
     const cellOf = (coachId: string | null, view: "gymnase" | "equipe" | "coach" = "gymnase", at: Lookups = fullNames) => buildGrid([slot({ coachId })], view, at).cells[0];
@@ -148,7 +151,7 @@ describe("resourceKeysForSlot", () => {
 
 // P4-268 — le planning affiche le coach COURANT de l'équipe sur une séance générée sans coach
 // (le solveur ne pose pas `slot.coachId`) : c'est le repli `teamCoach`. Un coach ajouté/lié tard via
-// « Modifier les données du club » doit donc s'y refléter dès que le cache `["team_coaches"]` est
+// « Modifier les données du club » doit donc s'y refléter dès que le cache `teamCoachesKey` est
 // invalidé (garde d'invalidation : `coachLinkInvalidation.test.tsx`).
 describe("slotCoachId — coach propre du créneau, sinon coach courant de l'équipe", () => {
   it("prend le coach du créneau quand il est posé", () => {
@@ -341,7 +344,7 @@ describe("buildGrid — nom du coach en deux moitiés sur la sous-ligne (D5, lot
 });
 
 describe("buildGrid — libellé de groupe / fusion (P2-17 D4)", () => {
-  const u15: Team = { id: "t3", name: "U15", sportCategoryId: "cat1", priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 2 };
+  const u15: Team = { id: "t3", name: "U15", sportCategoryId: "cat1", priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 };
   const withLabels = (entries: [string, string][], teams?: Map<string, Team>): Lookups => ({
     ...lookups,
     teams: teams ?? lookups.teams,
@@ -476,8 +479,8 @@ describe("availableResources", () => {
     const ranked: Lookups = {
       ...lookups,
       teams: new Map<string, Team>([
-        ["t1", { id: "t1", name: "Alpha", sportCategoryId: "c", priorityTierId: 5, tierOrder: 0, sessionsPerWeek: 2 }], // D
-        ["t2", { id: "t2", name: "Zoulou", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }], // S (fanion)
+        ["t1", { id: "t1", name: "Alpha", sportCategoryId: "c", priorityTierId: 5, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }], // D
+        ["t2", { id: "t2", name: "Zoulou", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }], // S (fanion)
       ]),
     };
     const slots = [slot({ teamId: "t1" }), slot({ teamId: "t2" })];

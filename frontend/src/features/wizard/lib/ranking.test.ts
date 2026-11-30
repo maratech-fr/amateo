@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Coach, PriorityTier, Team } from "../api";
+import type { PriorityTier } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
 import { coachMeta, groupedCoaches, orderedCoaches, orderedTeams, teamsOfTier } from "./ranking";
 
 function team(over: Partial<Team>): Team {
