@@ -151,10 +151,13 @@ final class CoachWishCampaignApiTest extends WebTestCase
         $this->addLink($this->teamA, $julie, TeamCoachRole::MAIN, '+1 day');
         $this->backdateLinkOf($this->coachA);
         $body = $this->post($this->payload(['teamIds' => [$this->teamA->getId()]]));
+        $tokensOf = fn (): int => (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM coach_wish_token WHERE coach_id = ?', [$this->coachA->getId()]);
+        self::assertSame(1, $tokensOf(), 'témoin : le coach destinataire a son jeton de doléance');
 
         $this->client->request('DELETE', '/api/coaches/' . $this->coachA->getId() . $this->confirmQueryFor($this->client, 'coaches', $this->coachA->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
+        self::assertSame(0, $tokensOf(), 'lot 6, PR 3 : le jeton du coach supprimé part avec lui (clé composée en cascade)');
         self::assertSame([$this->teamA->getId()], $this->coachRow($body['id'], $julie)['teamIds'] ?? null);
     }
 
