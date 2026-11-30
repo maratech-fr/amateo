@@ -64,9 +64,10 @@ beforeEach(() => {
 // --- Mutations : payload réellement passé + clés invalidées en onSuccess ---
 
 describe("wizard queries — mutations, payloads & invalidations", () => {
-  it("useCreateTeam invalide LES DEUX maisons (D-25) : ['wizard','teams'] ET ['teams']", async () => {
+  it("useCreateTeam invalide la clé unique des équipes, lue par le Wizard, Planning et Matchs (D-25)", async () => {
     // Le bug historique : le wizard n'invalidait que sa propre clé, Planning/Matchs lisaient
-    // ['teams'] et restaient périmés 5 min. La double invalidation est le correctif — on la garde.
+    // ['teams'] et restaient périmés 5 min. Il n'y a plus qu'une clé (garde :
+    // `src/test/structureSingleReadGuard.test.ts`) ; l'écriture doit l'invalider.
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useCreateTeam(), { wrapper: wrapperFor(client) });
@@ -76,10 +77,9 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(structureApi.createTeam).toHaveBeenCalledWith({ name: "U11 Filles" });
     expect(spy).toHaveBeenCalledWith({ queryKey: teamsKey });
-    expect(spy).toHaveBeenCalledWith({ queryKey: teamsKey });
   });
 
-  it("useDeleteVenue invalide venues PARTOUT plus la grille de créneaux ['wizard','venue_slots']", async () => {
+  it("useDeleteVenue invalide la clé unique des gymnases plus la grille de créneaux ['wizard','venue_slots']", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useDeleteVenue(), { wrapper: wrapperFor(client) });
@@ -89,13 +89,12 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(structureApi.deleteVenue).toHaveBeenCalledWith("v1", undefined);
     expect(spy).toHaveBeenCalledWith({ queryKey: venuesKey });
-    expect(spy).toHaveBeenCalledWith({ queryKey: venuesKey });
     // Supprimer un gymnase emporte ses créneaux : sans cette invalidation l'écran garderait
     // des créneaux orphelins d'un gymnase disparu.
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "venue_slots"] });
   });
 
-  it("useDeleteCoach invalide coaches PARTOUT plus team_coaches et coach_players", async () => {
+  it("useDeleteCoach invalide la clé unique des coachs plus celles des liens d'équipe et de joueur", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useDeleteCoach(), { wrapper: wrapperFor(client) });
@@ -104,7 +103,6 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(structureApi.deleteCoach).toHaveBeenCalledWith("co1", undefined);
-    expect(spy).toHaveBeenCalledWith({ queryKey: coachesKey });
     expect(spy).toHaveBeenCalledWith({ queryKey: coachesKey });
     // Les liens qui référencent le coach supprimé (rôles d'équipe, mémberships joueur) doivent
     // aussi être rafraîchis, sinon ils pointent vers un coach fantôme.
