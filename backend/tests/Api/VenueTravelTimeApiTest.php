@@ -98,6 +98,27 @@ final class VenueTravelTimeApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(422, 'un gymnase d\'un autre club est invisible → 422');
     }
 
+    /**
+     * Lot 6, PR 7b : un temps de trajet relie deux gymnases de la MÊME saison ; un couple dont l'un est le gymnase d'une
+     * autre saison du club est refusé (422), quelle que soit la saison demandée, et rien n'est écrit.
+     */
+    public function testVenuesOfTwoSeasonsAreRefused(): void
+    {
+        [$club, $user, $current] = $this->createClubUser('a');
+        $next = $this->addSeason($club, 1);
+        $a = $this->createVenue($club, $current, 'Coubertin');
+        $nextB = $this->createVenue($club, $next, 'Debarros');
+
+        foreach ([$current, $next] as $season) {
+            $this->client->request('POST', '/api/venue_travel_times', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json', 'HTTP_X-Season-Id' => $season->getId()], json_encode([
+                'venueAId' => $a->getId(), 'venueBId' => $nextB->getId(), 'drivingMinutes' => 10,
+            ], \JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(422, \sprintf('deux gymnases de deux saisons ne se relient pas (saison demandée : %s)', $season->getName()));
+        }
+        $this->scopeGucToClub($club->getId());
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE club_id = ?', [$club->getId()]), 'rien n\'est écrit');
+    }
+
     public function testOutOfBoundsMinutesAreRefused(): void
     {
         [$club, $user, $season] = $this->createClubUser('a');
