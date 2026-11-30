@@ -85,7 +85,11 @@ final class QuittedSeasonContactsTest extends KernelTestCase
         self::assertCount(1, $audits, 'une trace d\'audit, une seule');
         self::assertSame('Season', $audits[0]['entity_type']);
         self::assertSame($quitted, $audits[0]['entity_id']);
-        self::assertSame(['seasonId' => $quitted, 'coaches' => 2, 'venues' => 1], json_decode((string) $audits[0]['details'], true), 'identifiants et comptes : Paul et Léa avaient un contact, Sam aucun ; le Gymnase Nord seul une adresse');
+        // `details` est un jsonb : Postgres range les clés à sa façon, l'ordre ne fait pas partie de la promesse.
+        $details = json_decode((string) $audits[0]['details'], true);
+        self::assertIsArray($details);
+        ksort($details);
+        self::assertSame(['coaches' => 2, 'seasonId' => $quitted, 'venues' => 1], $details, 'identifiants et comptes : Paul et Léa avaient un contact, Sam aucun ; le Gymnase Nord seul une adresse');
         foreach (['Paul', 'Martin', 'Léa', 'paul.', '06', 'rue du Nord', 'Gymnase'] as $leak) {
             self::assertStringNotContainsString($leak, (string) $audits[0]['details'], 'la trace ne porte ni un nom, ni un contact, ni une adresse');
         }

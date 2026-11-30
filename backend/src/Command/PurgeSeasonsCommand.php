@@ -11,6 +11,7 @@ use App\Service\AuditTrail;
 use App\Service\SeasonDataPurger;
 use App\Service\SeasonResolver;
 use App\Service\TenantConnectionContext;
+use App\Structure\QuittedSeasonContacts;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Clock\ClockInterface;
@@ -47,6 +48,7 @@ final class PurgeSeasonsCommand extends Command
         private readonly SeasonDataPurger $seasonDataPurger,
         private readonly AuditTrail $auditTrail,
         private readonly ClockInterface $clock,
+        private readonly QuittedSeasonContacts $quittedSeasonContacts,
     ) {
         parent::__construct();
     }
@@ -139,6 +141,27 @@ final class PurgeSeasonsCommand extends Command
                 $this->auditTrail->record(AuditAction::SEASON_PURGED, null, $clubId, 'Season', $season->getId());
             }
             ++$purged;
+        }
+
+        // ADR-0010 : la saison quittée (N-1) ne garde que les noms, après la même grâce. Une seule fois par saison :
+        // `contactsClearedAt` posé au premier passage réel, même sans rien à vider ; jamais en --dry-run.
+        foreach ($seasons as $season) {
+            if (SeasonResolver::seasonYear($season->getStartDate()) !== $currentYear - 1
+                || \array_key_exists(QuittedSeasonContacts::CLEARED_AT, $season->getTransitionData())) {
+                continue;
+            }
+            $counts = $this->quittedSeasonContacts->clear($clubId, $season->getId(), $dryRun);
+            $io->writeln(\sprintf('  %s clear contacts of season %s (club %s): %d coach(es), %d venue(s)', $dryRun ? '<comment>would</comment>' : '<info>✓</info>', $season->getId(), $clubId, $counts['coaches'], $counts['venues']));
+            if ($dryRun) {
+                continue;
+            }
+            $season->setTransitionData(array_merge($season->getTransitionData(), [QuittedSeasonContacts::CLEARED_AT => $today->format(\DATE_ATOM)]));
+            $this->entityManager->flush();
+            $this->auditTrail->record(AuditAction::SEASON_CONTACTS_CLEARED, null, $clubId, 'Season', $season->getId(), [
+                'seasonId' => $season->getId(),
+                'coaches' => $counts['coaches'],
+                'venues' => $counts['venues'],
+            ]);
         }
 
         return $purged;

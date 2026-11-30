@@ -44,4 +44,7 @@ enum AuditAction: string
     // Lot conception 3 — l'effacement d'une personne (RGPD, art. 17) par la commande de support
     // `app:people:erase`. Détails = identifiant de la fiche, identifiants des rôles retirés, comptes.
     case PERSON_ERASED = 'person.erased';
+    // Lot conception 6 — la tâche de nuit vide la saison quittée de ses contacts (téléphones, e-mails, adresses).
+    // Détails = identifiant de la saison et comptes, jamais un nom ni une adresse.
+    case SEASON_CONTACTS_CLEARED = 'season.contacts_cleared';
 }
