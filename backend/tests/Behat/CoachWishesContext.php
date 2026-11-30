@@ -333,7 +333,7 @@ final class CoachWishesContext extends BaseContext
             $this->apiDelete(\sprintf('calendar_entries/%s', $this->entryId), $this->token);
         }
         if ('' !== $this->coachId) {
-            $this->apiDelete(\sprintf('coaches/%s', $this->coachId), $this->token);
+            $this->apiDeleteConfirmed('coaches', $this->coachId, $this->token);
         }
     }
 

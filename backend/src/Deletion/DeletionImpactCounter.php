@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Deletion;
 
+use App\Entity\Club;
 use App\Entity\Coach;
 use App\Entity\Competition;
 use App\Entity\FederalTracking;
@@ -13,10 +14,12 @@ use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CompetitionSource;
 use App\Enum\FederalState;
-use App\Enum\PlacementStatus;
+use App\Service\ClubDay;
 use App\Service\DisablesTenantFilters;
-use App\Service\TeamEngagementGuard;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\QueryBuilder;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * P3-16 — compte ce qu'une suppression emporterait, **sans rien modifier**.
@@ -25,6 +28,11 @@ use Doctrine\ORM\EntityManagerInterface;
  * même qu'`EntityCascadeDeleter` exécute. C'est tout l'objet du lot : avant, l'écran comptait
  * depuis son cache react-query et annonçait 2 ou 3 familles quand la cascade en emportait
  * dix — un gestionnaire confirmait une destruction qu'on ne lui avait jamais montrée.
+ *
+ * Lot 6, PR 2 (la suppression forte) — aucune suppression d'équipe, de gymnase ou de coach n'est refusée d'office :
+ * celle qui emporte quelque chose est `strong` et ne passe qu'avec le `confirmToken` de l'annonce
+ * ({@see StructureDeletionGate}). Le jeton est l'empreinte signée de l'annonce ET de l'objet : deux lectures sans
+ * changement servent le même ; un match qui arrive, une séance qui part le change ; il ne confirme jamais un autre objet.
  *
  * Filtres Doctrine désactivés comme dans le deleter (ils aliasent le nom de table, invalide
  * pour le mot réservé `constraint`) : la borne club+saison explicite de chaque étape EST la
@@ -43,104 +51,93 @@ final readonly class DeletionImpactCounter
 
     public function __construct(
         private EntityManagerInterface $entityManager,
-        private TeamEngagementGuard $teamEngagementGuard,
         private TouchedPlans $touchedPlans,
+        private ClubDay $clubDay,
+        #[Autowire(param: 'kernel.secret')]
+        private string $secret,
     ) {}
 
     public function forTeam(Team $team): DeletionImpact
     {
-        $target = new DeletionTarget($team->getId(), $team->getClubId(), $team->getSeasonId());
-        // Le périmètre engagé refuse la suppression AVANT tout cascade
-        // (`TeamStateProcessor::cascadeBeforeDelete`) : on l'annonce plutôt que de laisser
-        // l'écran proposer un geste qui rendra 409.
-        $engaged = $this->teamEngagementGuard->isEngaged($team->getId());
-
-        return $this->build(
-            CascadePlan::forTeam(),
-            $target,
-            blocked: $engaged,
-            reason: $engaged ? 'Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération. Elle ne peut plus être supprimée.' : null,
-            kind: 'team',
-            placedFixtures: 0,
-            declaredFixtures: 0,
-        );
+        return $this->build(CascadePlan::forTeam(), new DeletionTarget($team->getId(), $team->getClubId(), $team->getSeasonId()), 'team');
     }
 
     public function forVenue(Venue $venue): DeletionImpact
     {
-        $target = new DeletionTarget($venue->getId(), $venue->getClubId(), $venue->getSeasonId());
-        // PR4 « fermetures à la source » (décision fondateur 2026-10-22) — un gymnase qui porte au
-        // moins un match est INDÉLÉBILE (le serveur le refusera, `VenueStateProcessor`) : on
-        // l'annonce ici, même raison lisible, pour que l'écran grise le bouton plutôt que d'offrir
-        // un geste qui finira en 422.
-        $placedFixtures = $this->placedFixturesOnVenue($target);
-        $blocked = $placedFixtures > 0;
-
-        return $this->build(
-            CascadePlan::forVenue(),
-            $target,
-            blocked: $blocked,
-            reason: $blocked ? 'Ce gymnase accueille des matchs : le supprimer les laisserait sans salle. Retirez-les d\'abord, puis supprimez le gymnase.' : null,
-            kind: 'venue',
-            placedFixtures: $placedFixtures,
-            declaredFixtures: $this->declaredFixturesOnVenue($target),
-        );
+        return $this->build(CascadePlan::forVenue(), new DeletionTarget($venue->getId(), $venue->getClubId(), $venue->getSeasonId()), 'venue');
     }
 
     public function forCoach(Coach $coach): DeletionImpact
     {
-        $target = new DeletionTarget($coach->getId(), $coach->getClubId(), $coach->getSeasonId());
-
-        return $this->build(
-            CascadePlan::forCoach(),
-            $target,
-            blocked: false,
-            reason: null,
-            // Une séance ne meurt pas avec son coach, elle le perd (`ClearFieldStep`) : ses
-            // plannings sont touchés quand même.
-            kind: 'coach',
-            placedFixtures: 0,
-            declaredFixtures: 0,
-        );
+        // Une séance ne meurt pas avec son coach, elle le perd (`ClearFieldStep`) : ses plannings sont touchés quand même.
+        return $this->build(CascadePlan::forCoach(), new DeletionTarget($coach->getId(), $coach->getClubId(), $coach->getSeasonId()), 'coach');
     }
 
     /**
      * Le CRÉNEAU de disponibilité. Deux différences avec les trois entités saison-scopées :
      * sa cible porte le triplet et la couche (ses enfants ne citent jamais son id), et il n'a
      * ni séance « en vigueur » propre ni match — le verrou HARD qu'il emporte est déjà une
-     * ligne d'impact à part entière, la nommer deux fois n'aiderait personne.
+     * ligne d'impact à part entière, la nommer deux fois n'aiderait personne. Sa suppression
+     * n'est pas forte : la confirmation simple reste la sienne.
      */
     public function forSlot(VenueTrainingSlot $slot): DeletionImpact
     {
         $this->disableTenantFilters($this->entityManager);
         $target = SlotDeletionTarget::of($slot);
+        $lines = $this->linesOf(CascadePlan::forSlot(), $target);
 
-        /** @var list<array{key: string, count: int, one: string, many: string}> $lines */
-        $lines = [];
-        foreach (CascadePlan::forSlot() as $step) {
-            $label = $step->label();
-            if (null === $label) {
-                continue;
-            }
-            $count = $step->count($this->entityManager, $target);
-            if (0 === $count) {
-                continue;
-            }
-            $lines[] = ['key' => $label->key, 'count' => $count, 'one' => $label->one, 'many' => $label->many];
-        }
-
-        return new DeletionImpact(blocked: false, reason: null, lines: $lines, plans: [], placedFixtures: 0, declaredFixtures: 0);
+        return new DeletionImpact(
+            blocked: false,
+            reason: null,
+            lines: $lines,
+            plans: [],
+            placedFixtures: 0,
+            declaredFixtures: 0,
+            confirmToken: $this->fingerprint('slot', $target->id, [$lines]),
+        );
     }
 
     /**
      * @param list<CascadeStep>      $steps
      * @param 'team'|'venue'|'coach' $kind
      */
-    private function build(array $steps, DeletionTarget $target, bool $blocked, ?string $reason, string $kind, int $placedFixtures, int $declaredFixtures): DeletionImpact
+    private function build(array $steps, DeletionTarget $target, string $kind): DeletionImpact
     {
         $this->disableTenantFilters($this->entityManager);
 
-        /** @var list<array{key: string, count: int, one: string, many: string}> $lines */
+        $lines = $this->linesOf($steps, $target);
+        $plans = $this->touchedPlans->of($steps, $target, $kind);
+        // Le compte de la ligne « match » du gymnase : tout match qui le désigne, celui-là même que la cascade dépointe.
+        $placedFixtures = 0;
+        foreach ($lines as $line) {
+            if (FixtureVenueLossStep::KEY === $line['key']) {
+                $placedFixtures = $line['count'];
+            }
+        }
+        $declaredFixtures = $placedFixtures > 0 ? $this->declaredFixturesOnVenue($target) : 0;
+        $playedFixtures = $placedFixtures > 0 ? $this->playedFixturesOnVenue($target) : 0;
+        $strong = [] !== $lines || [] !== $plans || $placedFixtures > 0;
+
+        return new DeletionImpact(
+            blocked: false,
+            reason: null,
+            lines: $lines,
+            plans: $plans,
+            placedFixtures: $placedFixtures,
+            declaredFixtures: $declaredFixtures,
+            playedFixtures: $playedFixtures,
+            strong: $strong,
+            confirmToken: $this->fingerprint($kind, $target->id, [$lines, $plans, $placedFixtures, $declaredFixtures, $playedFixtures, $strong]),
+        );
+    }
+
+    /**
+     * @param list<CascadeStep> $steps
+     *
+     * @return list<array{key: string, count: int, one: string, many: string}>
+     */
+    private function linesOf(array $steps, DeletionTarget $target): array
+    {
         $lines = [];
         foreach ($steps as $step) {
             $label = $step->label();
@@ -154,52 +151,57 @@ final readonly class DeletionImpactCounter
             $lines[] = ['key' => $label->key, 'count' => $count, 'one' => $label->one, 'many' => $label->many];
         }
 
-        return new DeletionImpact($blocked, $reason, $lines, $this->touchedPlans->of($steps, $target, $kind), $placedFixtures, $declaredFixtures);
+        return $lines;
     }
 
     /**
-     * P4-270 — les matchs DÉJÀ PLACÉS dans ce gymnase (stade placé, saisi ou validé : ceux
-     * qui portent une salle). Depuis PR4 « fermetures à la source » un seul suffit à RENDRE LE
-     * GYMNASE INDÉLÉBILE ({@see self::forVenue} : `blocked`), un match à domicile sans salle étant
-     * rendu impossible. Sur-ensemble de `declaredFixtures`. Même patron que
-     * {@see self::declaredFixturesOnVenue} : borne club+saison explicite, filtres Doctrine
-     * désactivés dans ce compteur (RLS double en base).
+     * L'empreinte signée (secret de l'application) de l'annonce pour cet objet : le type et l'id en font partie, pour
+     * que le jeton d'un objet ne confirme jamais un autre dont l'annonce serait identique.
+     *
+     * @param list<mixed> $announcement
      */
-    private function placedFixturesOnVenue(DeletionTarget $target): int
+    private function fingerprint(string $kind, string $id, array $announcement): string
     {
-        return (int) $this->entityManager->createQueryBuilder()
-            ->select('COUNT(e.id)')
-            ->from(Fixture::class, 'e')
-            ->where('e.venueId = :venueId')
-            ->andWhere('e.clubId = :clubId')
-            ->andWhere('e.seasonId = :seasonId')
-            ->andWhere('(e.placement = :placed OR ' . self::ENTERED_IN_FBI . ')')
-            ->setParameter('venueId', $target->id)
-            ->setParameter('clubId', $target->clubId)
-            ->setParameter('seasonId', $target->seasonId)
-            ->setParameter('placed', PlacementStatus::PLACED)
+        return hash_hmac('sha256', json_encode([$kind, $id, $announcement], \JSON_THROW_ON_ERROR), $this->secret);
+    }
+
+    /** Les matchs déjà déposés à la fédération (saisis ou validés) qui perdront cette salle. */
+    private function declaredFixturesOnVenue(DeletionTarget $target): int
+    {
+        return (int) $this->fixturesOnVenue($target)
+            ->andWhere(self::ENTERED_IN_FBI)
             ->setParameter('entered', [FederalState::SUBMITTED, FederalState::VALIDATED])
             ->setParameter('fbi', CompetitionSource::FBI)
             ->getQuery()
             ->getSingleScalarResult();
     }
 
-    /** DOC-2 — les matchs déjà déposés à la fédération qui perdront cette salle. */
-    private function declaredFixturesOnVenue(DeletionTarget $target): int
+    /** Les matchs de cette salle dont la date est passée au jour du club. */
+    private function playedFixturesOnVenue(DeletionTarget $target): int
     {
-        return (int) $this->entityManager->createQueryBuilder()
+        $club = $this->entityManager->find(Club::class, $target->clubId);
+        if (!$club instanceof Club) {
+            return 0;
+        }
+
+        return (int) $this->fixturesOnVenue($target)
+            ->andWhere('e.matchDate < :today')
+            ->setParameter('today', $this->clubDay->todayFor($club), Types::DATE_IMMUTABLE)
+            ->getQuery()
+            ->getSingleScalarResult();
+    }
+
+    /** Le compte des matchs qui désignent ce gymnase, borné club+saison (filtres Doctrine coupés, RLS double en base). */
+    private function fixturesOnVenue(DeletionTarget $target): QueryBuilder
+    {
+        return $this->entityManager->createQueryBuilder()
             ->select('COUNT(e.id)')
             ->from(Fixture::class, 'e')
             ->where('e.venueId = :venueId')
             ->andWhere('e.clubId = :clubId')
             ->andWhere('e.seasonId = :seasonId')
-            ->andWhere(self::ENTERED_IN_FBI)
             ->setParameter('venueId', $target->id)
             ->setParameter('clubId', $target->clubId)
-            ->setParameter('seasonId', $target->seasonId)
-            ->setParameter('entered', [FederalState::SUBMITTED, FederalState::VALIDATED])
-            ->setParameter('fbi', CompetitionSource::FBI)
-            ->getQuery()
-            ->getSingleScalarResult();
+            ->setParameter('seasonId', $target->seasonId);
     }
 }

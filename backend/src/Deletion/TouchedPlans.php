@@ -16,9 +16,10 @@ use Doctrine\ORM\EntityManagerInterface;
  * décision 3) : maison unique, lue par l'annonce ({@see DeletionImpactCounter}, `DeletionImpact::$plans`) et par la
  * suppression ({@see EntityCascadeDeleter}, qui marque « à revoir » ceux qui ne sont pas terminés).
  *
- * Un planning est touché s'il porte au moins une ligne de l'objet, sauf une ligne de participation décochée : une
- * séance (dans n'importe laquelle de ses versions), une participation cochée, une règle ou une coche de règle que la
- * cascade emporte, une passerelle, un créneau de grille, une réservation. Pour chacun :
+ * Un planning est touché s'il porte au moins une ligne de l'objet autre que sa propre participation (lot 6, PR 2 :
+ * cochée ou non, elle seule ne touche aucun planning ni ne rend la suppression forte) : une séance (dans n'importe
+ * laquelle de ses versions), une règle ou une coche de règle que la cascade emporte, une passerelle, un créneau de
+ * grille, une réservation. Pour chacun :
  *   - `sessions` : les séances de l'objet dans sa version en vigueur, à défaut sa version chargée, à défaut sa version
  *     terminée la plus récente ;
  *   - `settings` : ses autres lignes (participation cochée, règle ou coche de règle, passerelle, créneau de grille,
@@ -88,12 +89,20 @@ final readonly class TouchedPlans
         };
         $perPlan = static fn (string $table, string $where): string => 'SELECT schedule_plan_id AS plan, COUNT(*) AS n FROM ' . $table
             . ' WHERE club_id = :club AND season_id = :season AND ' . $where . ' GROUP BY schedule_plan_id';
+        // La participation cochée de l'objet lui-même (`plan_team`, `plan_venue`) se compte dans `settings`, mais elle seule
+        // ne touche aucun planning (lot 6, PR 2) : elle est comptée à part.
+        /** @var array<string, int> $participation */
+        $participation = [];
+        $participationTable = ['team' => 'plan_team', 'venue' => 'plan_venue'][$kind] ?? null;
+        if (null !== $participationTable) {
+            foreach ($connection->fetchAllAssociative($perPlan($participationTable, $column . ' = :id AND participates'), $scope) as $row) {
+                $participation[(string) $row['plan']] = (int) $row['n'];
+            }
+        }
         if ('team' === $kind) {
-            $add($connection->fetchAllAssociative($perPlan('plan_team', 'team_id = :id AND participates'), $scope));
             $add($connection->fetchAllAssociative($perPlan('reservation', 'team_id = :id'), $scope));
         }
         if ('venue' === $kind) {
-            $add($connection->fetchAllAssociative($perPlan('plan_venue', 'venue_id = :id AND participates'), $scope));
             $add($connection->fetchAllAssociative($perPlan('reservation', 'venue_id = :id'), $scope));
             $add($connection->fetchAllAssociative($perPlan('venue_training_slot', 'venue_id = :id'), $scope));
         }
@@ -126,7 +135,7 @@ final readonly class TouchedPlans
             if (0 === $planSessions && 0 === $planSettings && !isset($inSomeVersion[$planId])) {
                 continue;
             }
-            $touched[] = ['planId' => $planId, 'name' => (string) $plan['name'], 'finished' => (bool) $plan['finished'], 'sessions' => $planSessions, 'settings' => $planSettings];
+            $touched[] = ['planId' => $planId, 'name' => (string) $plan['name'], 'finished' => (bool) $plan['finished'], 'sessions' => $planSessions, 'settings' => $planSettings + ($participation[$planId] ?? 0)];
         }
 
         return $touched;

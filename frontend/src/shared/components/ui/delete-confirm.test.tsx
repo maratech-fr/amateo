@@ -5,7 +5,45 @@ import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirm } from "./delete-confirm";
 
 describe("DeleteConfirm", () => {
-  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, ...over });
+  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", ...over });
+
+  /**
+   * Lot 6, PR 2 (ligne 9 du plan) — une suppression FORTE (le serveur dit `strong`) ne se confirme qu'après avoir écrit
+   * « supprimer » ; la confirmation renvoie le jeton de l'annonce affichée, que le serveur exige
+   * (jumeau serveur : `backend/tests/Api/StrongDeletionTest.php`).
+   */
+  it("une suppression forte n'est confirmable qu'une fois « supprimer » écrit, et confirme avec le jeton de l'annonce", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    render(
+      <DeleteConfirm
+        open
+        entityName="SM1"
+        impact={impact({ strong: true, confirmToken: "jeton-sm1", lines: [{ key: "team_fixture", count: 3, one: "match", many: "matchs" }] })}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const confirm = screen.getByRole("button", { name: "Supprimer" });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByRole("textbox"), "supprime");
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByRole("textbox"), "r");
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith("jeton-sm1");
+  });
+
+  /** Lot 6, PR 2 (détail tranché 2) — une suppression qui n'emporte rien se confirme d'un clic, sans mot à écrire. */
+  it("une suppression simple n'a pas de mot à écrire : confirmer est permis d'emblée", async () => {
+    const onConfirm = vi.fn();
+    render(<DeleteConfirm open entityName="Lou" impact={impact({ strong: false, confirmToken: "jeton-lou" })} onConfirm={onConfirm} onCancel={vi.fn()} />);
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
 
   /**
    * Bulle, PR 2 (ligne 9 du plan, ADR-0008 décision 4) — avant une suppression, la fenêtre liste CHAQUE planning touché
@@ -58,7 +96,7 @@ describe("DeleteConfirm", () => {
 
     expect(screen.getByText(/12 créneaux de disponibilité/)).toBeInTheDocument();
     // P4-270 — les matchs placés redeviennent « à placer », dont le sous-ensemble déclaré.
-    expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
+    expect(screen.getByText(/5 matchs prévus dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();
   });
 
@@ -72,7 +110,7 @@ describe("DeleteConfirm", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText(/1 match placé dans ce gymnase redeviendra/)).toBeInTheDocument();
+    expect(screen.getByText(/1 match prévu dans ce gymnase redeviendra/)).toBeInTheDocument();
     expect(screen.getByText(/Dont 1 déjà déclaré,/)).toBeInTheDocument();
   });
 
@@ -86,7 +124,7 @@ describe("DeleteConfirm", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText(/3 matchs placés dans ce gymnase redeviendront/)).toBeInTheDocument();
+    expect(screen.getByText(/3 matchs prévus dans ce gymnase redeviendront/)).toBeInTheDocument();
     expect(screen.queryByText(/déclaré/)).not.toBeInTheDocument();
   });
 
@@ -108,7 +146,7 @@ describe("DeleteConfirm", () => {
       />,
     );
     // La phrase dédiée est là…
-    expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
+    expect(screen.getByText(/5 matchs prévus dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();
     // …et la puce cascade des mêmes matchs a DISPARU (pas de redite).
     expect(screen.queryByText(/qui perdront leur salle/)).not.toBeInTheDocument();

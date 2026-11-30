@@ -115,6 +115,14 @@ Raison du nombre : chaque PR se relit en une séance ; trois portent une convers
 - Documents : `CLAUDE.md` §7.1 (« périmètre engagé » : le niveau reste figé, la suppression devient forte).
 - Tests : lignes 3 à 9. `/security-review` : **oui, courte** (purge de données).
 
+**Livrée le 2026-11-30 (PR 2), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **La participation seule ne rend pas une suppression forte** : la ligne `plan_team` / `plan_venue` de l'objet ne compte ni dans `strong` ni dans les plannings touchés (`TouchedPlans`) ; un objet dont rien d'autre ne dépend se supprime d'une confirmation simple, sans mot à écrire.
+- (b) Le texte de la fenêtre dit « N matchs **prévus** dans ce gymnase redeviendront « à placer » » (et non « placés » : l'annonce compte aussi les matchs importés non placés), puis « Dont N déjà joués » et le conseil de décocher le gymnase dans les plannings (`delete-confirm-texts.ts`).
+- (c) Le focus initial de la fenêtre va au champ « supprimer » (`ConfirmDialog`, `confirmPhrase`).
+- (d) Les tests d'engagement (`EngagedTeamGuardTest`) sont passés sur le **niveau figé** : c'est lui qui prouve qu'une équipe est engagée, la suppression n'étant plus refusée ; `DeletionImpactParityTest` compte tout match qui désigne le gymnase, joués compris. `StrongDeletionTest`, `DeletionTakesClubLocksTest` et `StrongDeletionAbuseTest` sont neufs et non bloquants.
+- (e) **Renvoyé à la PR « Restes »** : L1:417 (`ConflictMailReceipt.coachId` et `CoachWishToken.coachId` partent toujours en cascade sans être annoncés) ; trois défauts visuels mineurs relevés au contrôle visuel — le bouton destructif désactivé est peu lisible, le niveau grisé d'une équipe engagée se distingue peu, les boutons de défilement recouvrent des actions.
+- (f) **Limite écrite** : la docblock de `backend/src/Service/FixtureVenueLossMarker.php` dit encore que la suppression d'un gymnase ne dépointe pas ; le fichier est interdit à cette PR, à corriger dans la PR qui y touchera.
+
 ### PR 3 · « Les clés étrangères »
 - Migration réversible : s'annule sur une ligne orpheline ou d'un autre club en nommant table et colonne ; index manquants ; `UNIQUE (id, club_id)` sur les quatre cibles ; clés sans effacement, non différables.
 - Code : ordre d'insertion et de purge corrigé là où la base refuse ; le décor de la référence née de la bascule de saison ne renumérote plus par mise à jour de clé primaire (`backend/tests/EngineRequestSocleNetDecorTrait.php:53`).
@@ -842,6 +850,7 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - L1:442 — `SeasonStateProcessor`, `SeasonInput`, `input:` de `SeasonResource` morts (`SeasonResource.php:26`).
 - L3:147 — `DeleteByFieldStep::$clubScoped` sans appelant à faux (`DeleteByFieldStep.php:26`, `:62`).
 - L1:417 — `ConflictMailReceipt.coachId` et `CoachWishToken.coachId` partent en cascade sans être annoncés dans la fenêtre de suppression.
+- PR 2 — défauts visuels mineurs de la fenêtre de suppression : bouton destructif désactivé peu lisible ; niveau grisé d'une équipe engagée peu distinct ; boutons de défilement qui recouvrent des actions.
 - L3:159-161 — `PersonDirectory` optionnel dans cinq classes (sans objet après 7a : à vérifier qu'il disparaît).
 - L5:262 — `NoNullPlanBranchTest` scrute encore `StructureAnchor` disparu.
 - L5:308 — front mort `OverlaysExistError` (`api.ts:1141`, `queries.ts:696`).

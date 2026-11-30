@@ -1124,42 +1124,85 @@ final class DeletionImpactParityTest extends KernelTestCase
     }
 
     /**
-     * PR4 « fermetures à la source » (décision fondateur 2026-10-22) — un match à domicile sans
-     * gymnase est rendu IMPOSSIBLE à la source : supprimer un gymnase porteur de matchs est
-     * désormais REFUSÉ. Il ne reste donc QU'UNE gâchette qui dépointe un match en venue_lost — la
-     * VALIDATION d'un planning (pointeur pendouillant laissé par une exploration). Ce test prouve
-     * les deux faces du revirement de P2-52 :
-     *   (A) le compteur d'impact BLOQUE la suppression d'un gymnase qui porte un match, en
-     *       servant au front une raison lisible (le front grise le bouton) ;
-     *   (B) la gâchette de VALIDATION, elle, atteint toujours venue_lost — l'état final complet
-     *       (« à placer », raison venue_lost, heure conservée) est détaillé par son test jumeau
-     *       {@see self::testValidationImpactAnnouncesTheOrphanAndValidationUnplacesExactlyIt}.
+     * Lot 6, PR 2 (ligne 9 du plan ; ADR-0008, décision 4 ; annexe de la v4, point 8) — un gymnase qui accueille des
+     * matchs se supprime : la suppression n'est plus refusée, elle est FORTE. L'annonce compte TOUT match qui désigne le
+     * gymnase — placé à venir, saisi dans FBI, joué et validé par la ligue, importé non placé mais rattaché à la salle —
+     * dans la ligne `venue_fixture` comme dans `placedFixtures` (les deux comptes alignés), dit combien sont à re-soumettre
+     * (`declaredFixtures`) et combien sont déjà joués au jour du club (`playedFixtures`). La cascade dépointe EXACTEMENT
+     * ceux-là, par `FixtureVenueLossMarker` : aucun ne disparaît, tous redeviennent « à placer », salle perdue, date et
+     * heure gardées, suivi fédéral « à saisir ». Témoin : le match d'un autre gymnase n'est ni compté ni touché. La
+     * validation reste aussi une gâchette du dépointage (B), détaillée par son jumeau
+     * {@see self::testValidationImpactAnnouncesTheOrphanAndValidationUnplacesExactlyIt}.
      */
-    public function testAVenueCarryingAMatchIsBlockedAndValidationStaysTheOnlyUnplacer(): void
+    public function testAVenueCarryingMatchesAnnouncesThemAllAndItsDeletionUnplacesThemAll(): void
     {
         [$club, $season] = $this->seed();
         $team = $this->team($club, $season);
+        $venue = $this->venue($club, $season, 'Matéo');
+        $other = $this->venue($club, $season, 'Debarros');
+        $today = new DateTimeImmutable('today');
+        $home = fn (Venue $at, string $date, FixtureStatus $stage): Fixture => $this->stageFixture((new Fixture)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamId($team->getId())->setCompetitionId($this->fbiCompetitionIdOf($team, $club))
+            ->setMatchDate($today->modify($date))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv ' . uniqid('', true))
+            ->setVenueId($at->getId())->setKickoffTime(new DateTimeImmutable('15:30')), $stage);
+        $designating = [
+            'placé, à venir' => $home($venue, '+10 days', FixtureStatus::PLACED),
+            'saisi dans FBI, à venir' => $home($venue, '+17 days', FixtureStatus::SUBMITTED),
+            'joué et validé par la ligue' => $home($venue, '-10 days', FixtureStatus::VALIDATED),
+            'importé non placé, rattaché à la salle' => $home($venue, '+24 days', FixtureStatus::UNPLACED),
+        ];
+        $witness = $home($other, '+10 days', FixtureStatus::PLACED);
+        foreach ([...array_values($designating), $witness] as $fixture) {
+            $this->em->persist($fixture);
+        }
+        $this->em->flush();
 
-        // (A) un gymnase qui porte un match : sa suppression est refusée, avec une raison lisible.
+        $impact = self::getContainer()->get(DeletionImpactCounter::class)->forVenue($venue);
+        $announced = [];
+        foreach ($impact->lines as $line) {
+            $announced[$line['key']] = $line['count'];
+        }
+        self::assertSame(4, $announced['venue_fixture'] ?? null, 'la ligne « match » compte tout match qui désigne le gymnase, importé non placé compris');
+        self::assertFalse($impact->blocked, 'un gymnase qui accueille des matchs n\'est plus refusé');
+        self::assertNull($impact->reason);
+        self::assertTrue($impact->strong, 'sa suppression est forte : elle se confirme');
+        self::assertSame(4, $impact->placedFixtures, 'les deux comptes sont alignés sur tout match qui désigne le gymnase');
+        self::assertSame(2, $impact->declaredFixtures, 'saisi et validé : deux à re-soumettre');
+        self::assertSame(1, $impact->playedFixtures, 'un seul est déjà joué au jour du club');
+
+        self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfVenue($venue);
+        $this->em->flush();
+        $this->em->clear();
+
+        foreach ($designating as $what => $fixture) {
+            $reloaded = $this->em->getRepository(Fixture::class)->find($fixture->getId());
+            self::assertNotNull($reloaded, $what . ' : aucun match ne disparaît avec son gymnase');
+            self::assertNull($reloaded->getVenueId(), $what . ' : il ne garde pas la salle supprimée');
+            self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($reloaded), $what . ' : il redevient « à placer », suivi fédéral « à saisir »');
+            self::assertSame(FixtureUnplacedReason::VENUE_LOST, $reloaded->getUnplacedReason(), $what . ' : salle perdue');
+            self::assertSame('15:30', $reloaded->getKickoffTime()?->format('H:i'), $what . ' : l\'heure reste en repère');
+            self::assertSame($fixture->getMatchDate()->format('Y-m-d'), $reloaded->getMatchDate()->format('Y-m-d'), $what . ' : la date aussi');
+        }
+        $untouched = $this->em->getRepository(Fixture::class)->find($witness->getId());
+        self::assertNotNull($untouched);
+        self::assertSame($other->getId(), $untouched->getVenueId(), 'le match d\'un autre gymnase garde sa salle');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($untouched));
+    }
+
+    /**
+     * La VALIDATION d'un planning reste une gâchette du dépointage en venue_lost (pointeur pendouillant laissé par une
+     * exploration) : seul l'orphelin est dépointé, jamais le match d'un gymnase réel.
+     */
+    public function testValidationStillUnplacesTheOrphanOnly(): void
+    {
+        [$club, $season] = $this->seed();
+        $team = $this->team($club, $season);
         $venue = $this->venue($club, $season, 'Matéo');
         $this->em->persist($this->stageFixture((new Fixture)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamId($team->getId())->setCompetitionId($this->fbiCompetitionIdOf($team, $club))
             ->setMatchDate(new DateTimeImmutable('2026-01-10'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv')
             ->setVenueId($venue->getId())->setKickoffTime(new DateTimeImmutable('15:30')), FixtureStatus::SUBMITTED));
         $this->em->flush();
 
-        $impact = self::getContainer()->get(DeletionImpactCounter::class)->forVenue($venue);
-        self::assertTrue($impact->blocked, 'un gymnase qui porte un match ne peut plus être supprimé');
-        self::assertNotNull($impact->reason, 'le refus porte une raison lisible pour le front');
-        self::assertStringContainsStringIgnoringCase('match', $impact->reason, 'la raison nomme les matchs');
-        self::assertSame(1, $impact->placedFixtures, 'le front sait combien de matchs rendent le gymnase indélébile');
-        self::assertSame(1, $impact->declaredFixtures, 'le match saisi dans FBI (lu dans son suivi fédéral) est annoncé à ressaisir');
-        $announced = [];
-        foreach ($impact->lines as $line) {
-            $announced[$line['key']] = $line['count'];
-        }
-        self::assertArrayNotHasKey('venue_fixture', $announced, 'plus de dépointage annoncé : le pas a quitté le plan du gymnase');
-
-        // (B) la VALIDATION reste la seule gâchette qui dépointe réellement un match en venue_lost.
+        // (B) la VALIDATION dépointe un match en venue_lost.
         $orphan = (new Fixture)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamId($team->getId())->setCompetitionId($this->fbiCompetitionIdOf($team, $club))
             ->setMatchDate(new DateTimeImmutable('2026-01-17'))->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adv2')
             ->setVenueId('33333333-3333-4333-8333-333333333333')->setKickoffTime(new DateTimeImmutable('16:00'));

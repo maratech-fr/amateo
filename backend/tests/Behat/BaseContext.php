@@ -219,6 +219,29 @@ abstract class BaseContext implements Context
     }
 
     /**
+     * Le geste de la fenêtre de suppression d'une équipe, d'un gymnase ou d'un coach (lot 6, PR 2) : lire l'annonce
+     * (`GET /api/{route}/{id}/deletion-impact`), puis supprimer en renvoyant son jeton (`?confirm=`). Une annonce qui ne
+     * sert aucun jeton laisse supprimer sans lui ; `$requireToken` en fait un échec (l'étape « en confirmant »).
+     *
+     * @param 'teams'|'venues'|'coaches' $route
+     *
+     * @return array{status: int, json: array<mixed>}
+     */
+    protected function apiDeleteConfirmed(string $route, string $id, string $token, bool $requireToken = false): array
+    {
+        $impact = $this->apiGet(\sprintf('%s/%s/deletion-impact', $route, $id), $token);
+        $confirm = $impact['json']['confirmToken'] ?? null;
+        if (\is_string($confirm) && '' !== $confirm) {
+            return $this->apiDelete(\sprintf('%s/%s?confirm=%s', $route, $id, rawurlencode($confirm)), $token);
+        }
+        if ($requireToken) {
+            throw new RuntimeException(\sprintf('l\'annonce de suppression de %s/%s ne sert aucun jeton de confirmation (HTTP %d) : %s', $route, $id, $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+
+        return $this->apiDelete(\sprintf('%s/%s', $route, $id), $token);
+    }
+
+    /**
      * Lecture publique SANS jeton — le chemin non authentifié (page publique de
      * vœux). Aucun en-tête Authorization n'est posé : le token dans l'URL EST
      * l'identité, jamais le JWT.

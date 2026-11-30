@@ -22,6 +22,7 @@ use App\Enum\SchedulePlanType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
@@ -41,6 +42,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('phase1')]
 final class CoachWishCampaignApiTest extends WebTestCase
 {
+    use ConfirmsStrongDeletionTrait;
     use CreatesPeopleAndPlacesTrait {
         newCoach as private newPersonCoach;
     }
@@ -150,7 +152,7 @@ final class CoachWishCampaignApiTest extends WebTestCase
         $this->backdateLinkOf($this->coachA);
         $body = $this->post($this->payload(['teamIds' => [$this->teamA->getId()]]));
 
-        $this->client->request('DELETE', '/api/coaches/' . $this->coachA->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/coaches/' . $this->coachA->getId() . $this->confirmQueryFor($this->client, 'coaches', $this->coachA->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         self::assertSame([$this->teamA->getId()], $this->coachRow($body['id'], $julie)['teamIds'] ?? null);
@@ -525,7 +527,7 @@ final class CoachWishCampaignApiTest extends WebTestCase
     /** Le geste réel du gestionnaire : la suppression par l'API, cascade comprise. */
     private function deleteTeam(Team $team): void
     {
-        $this->client->request('DELETE', '/api/teams/' . $team->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/teams/' . $team->getId() . $this->confirmQueryFor($this->client, 'teams', $team->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
     }
 

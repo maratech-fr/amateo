@@ -1106,7 +1106,7 @@ final class ConflictTruthContext extends BaseContext
             }
         }
         if ('' !== $this->inForceAdjointCoachId) {
-            $this->apiDelete(\sprintf('coaches/%s', $this->inForceAdjointCoachId), $this->token);
+            $this->apiDeleteConfirmed('coaches', $this->inForceAdjointCoachId, $this->token);
         }
         if ('' !== $this->inForceReplacingLinkId && '' !== $this->inForceOriginalLink) {
             [$linkId, $teamId, $coachId, $seasonId, $createdAt] = explode('|', $this->inForceOriginalLink);
@@ -1154,17 +1154,17 @@ final class ConflictTruthContext extends BaseContext
         }
         foreach ([$this->teamId, $this->sisterTeamId, $this->coachedTeamId, $this->playedTeamId] as $teamId) {
             if ('' !== $teamId) {
-                $this->apiDelete(\sprintf('teams/%s', $teamId), $this->token);
+                $this->apiDeleteConfirmed('teams', $teamId, $this->token);
             }
         }
         foreach ([$this->coachId, $this->personCoachId, $this->matchAdjointCoachId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('coaches/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('coaches', $id, $this->token);
             }
         }
         foreach ([$this->venueId, $this->secondVenueId] as $venueId) {
             if ('' !== $venueId) {
-                $this->apiDelete(\sprintf('venues/%s', $venueId), $this->token);
+                $this->apiDeleteConfirmed('venues', $venueId, $this->token);
             }
         }
 

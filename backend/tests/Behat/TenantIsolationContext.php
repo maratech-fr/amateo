@@ -300,7 +300,7 @@ final class TenantIsolationContext extends BaseContext
     public function nettoyer(): void
     {
         if ('' !== $this->teamA && '' !== $this->tokenA) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamA), $this->tokenA);
+            $this->apiDeleteConfirmed('teams', $this->teamA, $this->tokenA);
         }
 
         // Occupations : celle de l'autre club par son propre jeton, puis toutes celles posées par le
@@ -310,7 +310,7 @@ final class TenantIsolationContext extends BaseContext
         }
         $this->retireOccupationsPosees($this->tokenA);
         if ('' !== $this->venueB) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueB), $this->tokenB);
+            $this->apiDeleteConfirmed('venues', $this->venueB, $this->tokenB);
             $this->dbalExec(\sprintf('DELETE FROM venue WHERE id=\'%s\'', $this->venueB), admin: true);
         }
         if ('' !== $this->clubIdB) {

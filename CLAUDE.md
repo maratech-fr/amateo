@@ -276,8 +276,8 @@ angle de test est voulu (`docs/testing/tests-par-parcours.md` §1).
 tenant isolation · generation pipeline (controller→messenger→engine→import→Mercure) ·
 **constraint semantics** (une contrainte saisie doit être honorée par le solveur — smoke
 sémantique, pas juste COMPLETED) · planning lifecycle (plan SEASON pointé = calendrier ;
-valider/retravailler + verrous — ADR-0002, ADR-0007) · **périmètre engagé** (équipe en compétition : ni
-suppression ni changement de niveau) · backend↔engine contract (CONTRACT_VERSION) ·
+valider/retravailler + verrous — ADR-0002, ADR-0007) · **périmètre engagé** (équipe en compétition : niveau
+figé ; sa suppression est forte, elle ne passe qu'en confirmant l'annonce de ce qui part) · backend↔engine contract (CONTRACT_VERSION) ·
 auth & memberships.
 
 ## 8. Documentation rules

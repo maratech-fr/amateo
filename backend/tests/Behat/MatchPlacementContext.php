@@ -1591,7 +1591,7 @@ final class MatchPlacementContext extends BaseContext
         }
         foreach ([$this->coachId, $this->secondCoachId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('coaches/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('coaches', $id, $this->token);
             }
         }
         if ('' !== $this->habitIdealId) {
@@ -1611,11 +1611,11 @@ final class MatchPlacementContext extends BaseContext
         }
         foreach ([$this->teamId, $this->secondTeamId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('teams/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('teams', $id, $this->token);
             }
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
 
         foreach ($this->sundayWindows as $window) {

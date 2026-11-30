@@ -555,11 +555,11 @@ final class TrainingBlockContext extends BaseContext
         }
         foreach ([$this->teamA, $this->teamB] as $teamId) {
             if ('' !== $teamId) {
-                $this->apiDelete(\sprintf('teams/%s', $teamId), $this->token);
+                $this->apiDeleteConfirmed('teams', $teamId, $this->token);
             }
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
 
         // Décor du scénario « plan de période » : la suppression de la période cascade son plan,

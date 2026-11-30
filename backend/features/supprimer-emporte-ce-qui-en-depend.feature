@@ -8,7 +8,38 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
   le club, son gestionnaire et la saison elle-même. Supprimer ne supprime aucun planning : avant,
   la fenêtre liste chaque planning touché, terminés compris ; après, le planning de saison et les
   plannings en cours ou à venir disent « La structure du club a changé : ce planning est à revoir. »,
-  jusqu'à « J'ai vu » ou une régénération réussie.
+  jusqu'à « J'ai vu » ou une régénération réussie. Une suppression qui emporte quelque chose ne passe
+  qu'en confirmant ce que la fenêtre a annoncé ; sans confirmation, rien n'est écrit. Une équipe qui
+  joue en compétition se supprime ainsi, ses matchs et son engagement avec elle ; un gymnase qui
+  accueille des matchs aussi : ils redeviennent « à placer », aucun ne disparaît.
+
+  Scénario: Une équipe engagée en compétition se supprime en confirmant, ses matchs et son engagement avec elle
+    Étant donné « SM1 » engagée en championnat avec 3 matchs, dont 1 placé
+    Alors la suppression de « SM1 » annonce 3 matchs et 1 engagement en compétition
+    Quand je supprime « SM1 » sans confirmer
+    Alors c'est refusé et « SM1 » garde ses 3 matchs
+    Quand je supprime « SM1 » en confirmant
+    Alors « SM1 », ses matchs et son engagement n'existent plus
+    # La fédération connaît toujours ces matchs : le même fichier ne les recrée pas, il dit que leur division n'a plus d'équipe.
+    Quand je réimporte le même fichier FBI
+    Alors l'import annonce la division de « SM1 » sans correspondance, et ne recrée aucun de ses matchs
+
+  Plan du scénario: Un gymnase qui accueille des matchs se supprime en confirmant, et ses matchs redeviennent « à placer »
+    Joué ou non, déjà saisi dans FBI ou non : aucun match ne disparaît, aucun ne garde la salle supprimée.
+    Étant donné au « Gymnase Nord » un match <état> et 2 séances dans le planning de saison
+    Alors la suppression du « Gymnase Nord » annonce le planning de saison et <annonce>
+    Quand je supprime le « Gymnase Nord » en confirmant
+    Alors ce match est « à placer », sans gymnase, à sa date et son heure
+    Et son suivi dans FBI est « à saisir »
+    Et le planning de saison affiche « La structure du club a changé : ce planning est à revoir. »
+    Quand je réimporte le même fichier FBI
+    Alors aucun écart de salle n'est levé pour ce match
+
+    Exemples:
+      | état                        | annonce                  |
+      | placé, à venir              | 1 match à placer         |
+      | saisi dans FBI, à venir     | 1 match à re-soumettre   |
+      | joué et validé par la ligue | 1 match dont 1 déjà joué |
 
   Plan du scénario: Supprimer un objet de la structure annonce chaque planning touché, puis les plannings en cours sont à revoir
     Une période terminée est listée, jamais marquée. « J'ai vu » éteint le message ; une régénération réussie aussi.

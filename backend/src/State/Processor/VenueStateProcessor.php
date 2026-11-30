@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\VenueResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\VenueInput;
-use App\Entity\Fixture;
 use App\Entity\Place;
 use App\Entity\PlaceTravelTime;
 use App\Entity\Venue;
@@ -52,6 +53,8 @@ class VenueStateProcessor extends AbstractStateProcessor
         ManagementAccessGuard $managementAccessGuard,
         private readonly PlaceDirectory $placeDirectory,
         private readonly PlanComposition $planComposition,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -85,18 +88,20 @@ class VenueStateProcessor extends AbstractStateProcessor
         return Venue::class;
     }
 
+    /** Lot 6, PR 2 — la suppression tient les deux verrous du club, de la cascade à l'écriture ({@see StructureDeletionGate}). */
+    protected function processDelete(array $uriVariables, ?string $clubId): void
+    {
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
+    }
+
+    /**
+     * Lot 6, PR 2 — un gymnase qui accueille des matchs se supprime en confirmant l'annonce (jeton) : la cascade
+     * dépointe tous ses matchs, qui redeviennent « à placer » (`FixtureVenueLossStep`).
+     */
     protected function cascadeBeforeDelete(object $entity): void
     {
         if ($entity instanceof Venue) {
-            // PR4 « fermetures à la source » (décision fondateur 2026-10-22) — un match à domicile
-            // sans gymnase est un état IMPOSSIBLE : supprimer un gymnase qui porte au moins une
-            // rencontre est REFUSÉ (422), AVANT toute purge, zéro écriture. Le filtre tenant scope
-            // déjà le comptage sur le club de ce gymnase (un gymnase d'un autre club est invisible,
-            // 404 avant d'arriver ici). La VALIDATION d'un planning reste la seule gâchette qui
-            // dépointe un match (`FixtureVenueLossMarker`).
-            if ($this->entityManager->getRepository(Fixture::class)->count(['venueId' => $entity->getId()]) > 0) {
-                $this->refuse('Ce gymnase accueille des matchs : le supprimer les laisserait sans salle. Retirez-les d\'abord, puis supprimez le gymnase.');
-            }
+            $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forVenue($entity));
             $this->cascadeDeleter?->purgeChildrenOfVenue($entity);
         }
     }

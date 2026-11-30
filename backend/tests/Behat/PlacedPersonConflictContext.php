@@ -249,7 +249,7 @@ final class PlacedPersonConflictContext extends BaseContext
             $this->apiDelete(\sprintf('team_coaches/%s', $this->adjointLinkId), $this->token);
         }
         if ('' !== $this->adjointId) {
-            $this->apiDelete(\sprintf('coaches/%s', $this->adjointId), $this->token);
+            $this->apiDeleteConfirmed('coaches', $this->adjointId, $this->token);
         }
         foreach ([$this->linkAId, $this->linkBId] as $linkId) {
             if ('' !== $linkId) {
@@ -257,16 +257,16 @@ final class PlacedPersonConflictContext extends BaseContext
             }
         }
         if ('' !== $this->coachId) {
-            $this->apiDelete(\sprintf('coaches/%s', $this->coachId), $this->token);
+            $this->apiDeleteConfirmed('coaches', $this->coachId, $this->token);
         }
         foreach ([$this->teamAId, $this->teamBId] as $teamId) {
             if ('' !== $teamId) {
-                $this->apiDelete(\sprintf('teams/%s', $teamId), $this->token);
+                $this->apiDeleteConfirmed('teams', $teamId, $this->token);
             }
         }
         foreach ([$this->venue1Id, $this->venue2Id] as $venueId) {
             if ('' !== $venueId) {
-                $this->apiDelete(\sprintf('venues/%s', $venueId), $this->token);
+                $this->apiDeleteConfirmed('venues', $venueId, $this->token);
             }
         }
     }

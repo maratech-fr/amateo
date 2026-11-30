@@ -18,7 +18,7 @@ final readonly class DeletionImpact
      * @param list<TouchedPlan> $plans
      */
     public function __construct(
-        /** Le serveur REFUSERA le geste (périmètre engagé) : l'écran ne doit pas l'offrir. */
+        /** Le serveur REFUSERA le geste : l'écran ne doit pas l'offrir. Depuis le lot 6 (PR 2), aucune suppression d'équipe, de gymnase ou de coach n'est refusée d'office : toujours faux. */
         public bool $blocked,
         public ?string $reason,
         public array $lines,
@@ -29,20 +29,44 @@ final readonly class DeletionImpact
          */
         public array $plans,
         /**
-         * P4-270 — les matchs DÉJÀ PLACÉS dans ce gymnase (statut PLACED/SUBMITTED/VALIDATED, donc
-         * ceux qui portent une salle) qui, à sa disparition, REDEVIENNENT « à placer »
-         * (`FixtureVenueLossMarker` : venueId null, statut UNPLACED, raison `venue_lost`). Le geste
-         * n'est PAS refusé — un gymnase qui ferme, ça arrive, et le match reste récupérable — mais
-         * c'est annoncé. `declaredFixtures` en est le SOUS-ENSEMBLE déjà déposé à la fédération.
+         * Les matchs qui désignent ce gymnase, quel que soit leur stade (importé non placé compris) : à sa disparition
+         * ils redeviennent tous « à placer » ({@see FixtureVenueLossStep}). Le même compte que la ligne `venue_fixture`.
          * Zéro hors suppression de gymnase.
          */
         public int $placedFixtures,
-        /**
-         * DOC-2 — les matchs DÉJÀ DÉCLARÉS à la fédération (`SUBMITTED`/`VALIDATED`) qui vont
-         * perdre leur salle. Le geste n'est PAS refusé (un gymnase qui ferme, ça arrive, et le
-         * match redevient « à placer » donc récupérable) : il est ANNONCÉ, parce qu'il faudra
-         * le re-soumettre. Sous-ensemble de `placedFixtures`. Zéro hors suppression de gymnase.
-         */
+        /** Parmi eux, ceux DÉJÀ DÉCLARÉS à la fédération (saisis ou validés) : à re-soumettre. Zéro hors gymnase. */
         public int $declaredFixtures,
+        /** Parmi eux, ceux dont la date est passée au jour du club. Zéro hors gymnase. */
+        public int $playedFixtures = 0,
+        /**
+         * Lot 6, PR 2 — la suppression emporte quelque chose (une ligne, un planning touché ou un match) : elle ne passe
+         * qu'avec {@see self::$confirmToken}.
+         */
+        public bool $strong = false,
+        /**
+         * L'empreinte de CETTE annonce, pour CET objet : elle change dès que l'annonce change (un match arrive, une séance
+         * part). Renvoyée par `DELETE …?confirm=`, elle prouve que la liste confirmée est celle qui part.
+         */
+        public string $confirmToken = '',
     ) {}
+
+    /**
+     * La forme servie par `GET …/deletion-impact`, et rendue avec le refus `impact_to_confirm`.
+     *
+     * @return array{blocked: bool, reason: ?string, lines: list<ImpactLine>, plans: list<TouchedPlan>, placedFixtures: int, declaredFixtures: int, playedFixtures: int, strong: bool, confirmToken: string}
+     */
+    public function toArray(): array
+    {
+        return [
+            'blocked' => $this->blocked,
+            'reason' => $this->reason,
+            'lines' => $this->lines,
+            'plans' => $this->plans,
+            'placedFixtures' => $this->placedFixtures,
+            'declaredFixtures' => $this->declaredFixtures,
+            'playedFixtures' => $this->playedFixtures,
+            'strong' => $this->strong,
+            'confirmToken' => $this->confirmToken,
+        ];
+    }
 }

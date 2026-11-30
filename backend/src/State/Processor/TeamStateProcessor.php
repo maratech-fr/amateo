@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\TeamResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\TeamInput;
 use App\Entity\Club;
 use App\Entity\PlanTeam;
@@ -43,6 +45,8 @@ class TeamStateProcessor extends AbstractStateProcessor
         private readonly TeamEngagementGuard $teamEngagementGuard,
         private readonly PlanEntitlements $planEntitlements,
         private readonly PlanComposition $planComposition,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -52,15 +56,18 @@ class TeamStateProcessor extends AbstractStateProcessor
         return Team::class;
     }
 
+    /** Lot 6, PR 2 — la suppression tient les deux verrous du club, de la cascade à l'écriture ({@see StructureDeletionGate}). */
+    protected function processDelete(array $uriVariables, ?string $clubId): void
+    {
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
+    }
+
     /**
-     * Une équipe ENGAGÉE (elle joue déjà) n'est pas supprimable : ses matchs sont connus
-     * de la fédération, et `purgeChildrenOfTeam` les emporterait avec elle.
+     * Lot 6, PR 2 — une équipe engagée en compétition se supprime, ses matchs et son engagement avec elle, mais
+     * seulement en confirmant l'annonce (jeton) ; son niveau, lui, reste figé ({@see self::updateEntityFromInput}).
      *
-     * Le refus vit dans ce hook parce qu'il est le dernier point AVANT la cascade et le
-     * `remove()` — le placer après ne refuserait rien, les matchs seraient déjà détruits.
-     * Et le parent a déjà chargé l'entité ET vérifié le tenant : surcharger
-     * `processDelete` pour re-chercher l'équipe y ajouterait une troisième variante
-     * maison du même contrôle d'appartenance.
+     * Le contrôle vit dans ce hook parce qu'il est le dernier point AVANT la cascade et le `remove()` — le placer après
+     * ne refuserait rien, les matchs seraient déjà détruits. Le parent a déjà chargé l'entité ET vérifié le tenant.
      */
     protected function cascadeBeforeDelete(object $entity): void
     {
@@ -68,11 +75,7 @@ class TeamStateProcessor extends AbstractStateProcessor
             return;
         }
 
-        $this->teamEngagementGuard->assertNotEngaged(
-            $entity->getId(),
-            'Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération. Elle ne peut plus être supprimée.',
-        );
-
+        $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forTeam($entity));
         $this->cascadeDeleter?->purgeChildrenOfTeam($entity);
     }
 
