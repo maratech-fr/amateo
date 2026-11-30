@@ -7,7 +7,6 @@ namespace App\Service;
 use App\Controller\ConflictCoachMailController;
 use App\Controller\FixtureConflictsController;
 use App\Entity\Coach;
-use App\Structure\PersonDirectory;
 use App\Structure\PersonIdentity;
 use DateTimeImmutable;
 
@@ -32,7 +31,6 @@ final class ConflictCoachMailing
     public const array MAILED_FAMILIES = ['MATCH_MATCH', 'MATCH_TRAINING', 'MATCH_COACH_UNAVAILABLE'];
 
     public function __construct(
-        private readonly PersonDirectory $personDirectory = new PersonDirectory,
     ) {}
 
     /** Une adresse que l'envoi accepte (le filet de forme, la saisie fait foi). */
@@ -210,7 +208,7 @@ final class ConflictCoachMailing
                 continue;
             }
             $cleared[] = $coachId;
-            if (self::hasValidAddress($this->personDirectory->of($coachesById[$coachId]))) {
+            if (self::hasValidAddress($coachesById[$coachId]->identity())) {
                 ++$pending;
             }
         }
@@ -220,7 +218,7 @@ final class ConflictCoachMailing
         // ce qui partira vraiment (nouveau ou modifié, ou tout renvoyé).
         $listed = 0;
         foreach (array_keys($byCoach) as $coachId) {
-            if (self::hasValidAddress($this->personDirectory->of($coachesById[$coachId]))) {
+            if (self::hasValidAddress($coachesById[$coachId]->identity())) {
                 ++$listed;
             }
         }

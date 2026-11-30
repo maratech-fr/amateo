@@ -10,7 +10,6 @@ use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
 use App\Service\OrphanedFixtureFinder;
 use App\Service\SchedulePlanProvisioner;
-use App\Structure\PersonDirectory;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -31,7 +30,6 @@ final readonly class ValidationImpact
         private PendingChanges $pendingChanges,
         private InForceCoherence $inForceCoherence,
         private OrphanedFixtureFinder $orphanedFixtureFinder,
-        private PersonDirectory $personDirectory,
     ) {}
 
     /**
@@ -181,8 +179,8 @@ final readonly class ValidationImpact
         }
         $coaches = [] === $holderOf ? [] : $this->entityManager->getRepository(Coach::class)->findBy(['id' => array_values(array_unique($holderOf))]);
         $names = [];
-        foreach ($this->personDirectory->forCoaches($coaches) as $coachId => $identity) {
-            $names[(string) $coachId] = $identity->fullName();
+        foreach ($coaches as $coach) {
+            $names[$coach->getId()] = $coach->identity()->fullName();
         }
 
         $coachChanges = [];

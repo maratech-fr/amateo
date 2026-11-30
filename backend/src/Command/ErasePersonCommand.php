@@ -7,7 +7,9 @@ namespace App\Command;
 use App\Service\TenantConnectionContext;
 use App\Structure\PersonEraser;
 use App\Structure\PersonErasureBlockedException;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\ORM\EntityManagerInterface;
+use InvalidArgumentException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -16,20 +18,20 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
- * Action de support : effacer une personne du club (RGPD, art. 17), désignée par l'identifiant de
- * l'UN de ses rôles coach, quelle qu'en soit la saison. Aucune route, aucun écran.
+ * Action de support : effacer une personne du club (RGPD, art. 17), désignée par chacune de ses lignes de coach (une
+ * par saison où elle entraîne, `--coach` répété). Aucune route, aucun écran.
  *
- * La recherche du rôle se fait sous le contexte du club désigné (RLS) ET avec le club en clause :
- * un coach d'un autre club, ou inconnu, est « introuvable » (code 1) et rien ne bouge. La sortie
- * ne parle qu'en identifiants et en comptes, jamais en nom ni en adresse ; la trace d'audit est
- * posée par {@see PersonEraser}, sans acteur (une commande de support n'a pas d'utilisateur connecté).
- * Une génération ou un placement de matchs en cours dans le club refuse l'effacement (code 1, rien
- * ne bouge). `--club <uuid> --sweep-files` rejoue la suppression des PDF stockés du club après un
- * arrêt entre la validation et les fichiers.
+ * La recherche des lignes se fait sous le contexte du club désigné (RLS) ET avec le club en clause : une ligne d'un
+ * autre club, ou inconnue, parmi les désignées rend « introuvable » (code 1) et rien ne bouge. Une ligne du même nom
+ * qui n'est pas désignée n'est jamais effacée (elle peut être celle d'une homonyme) : la sortie la nomme par son
+ * identifiant. La sortie ne parle qu'en identifiants et en comptes, jamais en nom ni en adresse ; la trace d'audit est
+ * posée par {@see PersonEraser}, sans acteur (une commande de support n'a pas d'utilisateur connecté). Une génération
+ * ou un placement de matchs en cours dans le club refuse l'effacement (code 1, rien ne bouge). `--club <uuid>
+ * --sweep-files` rejoue la suppression des PDF stockés du club après un arrêt entre la validation et les fichiers.
  */
 #[AsCommand(
     name: 'app:people:erase',
-    description: 'Erase a person of a club (right to erasure), designated by one of their coach roles: every season, every trace. Support action.',
+    description: 'Erase a person of a club (right to erasure), designated by each of their coach lines (one per season): every trace. Support action.',
 )]
 final class ErasePersonCommand extends Command
 {
@@ -46,7 +48,7 @@ final class ErasePersonCommand extends Command
     protected function configure(): void
     {
         $this->addOption('club', null, InputOption::VALUE_REQUIRED, 'Club id (required).');
-        $this->addOption('coach', null, InputOption::VALUE_REQUIRED, 'Id of any coach role of the person, in any season (required).');
+        $this->addOption('coach', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Id of a coach line of the person, one per season (required, repeat the option for each line).');
         $this->addOption('dry-run', null, InputOption::VALUE_NONE, 'Count what would be erased without erasing anything.');
         $this->addOption('sweep-files', null, InputOption::VALUE_NONE, 'Without --coach: delete the stored PDF renders of every schedule of the club (resume after a stop between the erasure commit and the file deletion).');
     }
@@ -55,9 +57,10 @@ final class ErasePersonCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
         $clubId = $input->getOption('club');
-        $coachId = $input->getOption('coach');
+        /** @var list<mixed> $coachOption */
+        $coachOption = (array) $input->getOption('coach');
         if (true === $input->getOption('sweep-files')) {
-            if (!\is_string($clubId) || 1 !== preg_match(self::UUID, $clubId) || null !== $coachId) {
+            if (!\is_string($clubId) || 1 !== preg_match(self::UUID, $clubId) || [] !== $coachOption) {
                 $io->error('--sweep-files takes --club <uuid> and no --coach.');
 
                 return Command::FAILURE;
@@ -73,41 +76,54 @@ final class ErasePersonCommand extends Command
                 $this->entityManager->clear();
             }
         }
-        if (!\is_string($clubId) || 1 !== preg_match(self::UUID, $clubId) || !\is_string($coachId) || 1 !== preg_match(self::UUID, $coachId)) {
-            $io->error('--club <uuid> and --coach <uuid> are required.');
+        $coachIds = [];
+        foreach ($coachOption as $coachId) {
+            if (!\is_string($coachId) || 1 !== preg_match(self::UUID, $coachId)) {
+                $coachIds = [];
+
+                break;
+            }
+            $coachIds[$coachId] = true;
+        }
+        $coachIds = array_map(strval(...), array_keys($coachIds));
+        if (!\is_string($clubId) || 1 !== preg_match(self::UUID, $clubId) || [] === $coachIds) {
+            $io->error('--club <uuid> and at least one --coach <uuid> are required.');
 
             return Command::FAILURE;
         }
 
         try {
             $this->tenantConnectionContext->setClubId($clubId);
-            $personId = $this->entityManager->getConnection()->fetchOne(
-                'SELECT person_id FROM coach WHERE id = ? AND club_id = ?',
-                [$coachId, $clubId],
+            $found = $this->entityManager->getConnection()->fetchFirstColumn(
+                'SELECT id FROM coach WHERE club_id = ? AND id IN (?)',
+                [$clubId, $coachIds],
+                [1 => ArrayParameterType::STRING],
             );
-            if (!\is_string($personId)) {
-                $io->error(\sprintf('Coach %s not found in club %s.', $coachId, $clubId));
+            if (\count($found) !== \count($coachIds)) {
+                $io->error(\sprintf('Coach line(s) %s not found in club %s: nothing erased.', implode(', ', array_diff($coachIds, array_map(strval(...), $found))), $clubId));
 
                 return Command::FAILURE;
             }
 
             if (true === $input->getOption('dry-run')) {
-                $roles = $this->personEraser->coachIdsOf($clubId, $personId);
-                $io->success(\sprintf('[dry-run] Person %s of club %s would be erased: %d coach role(s) (%s).', $personId, $clubId, \count($roles), implode(', ', $roles)));
+                $io->success(\sprintf('[dry-run] %d coach line(s) of club %s would be erased (%s).', \count($coachIds), $clubId, implode(', ', $coachIds)));
 
                 return Command::SUCCESS;
             }
 
             try {
-                $result = $this->personEraser->erase($clubId, $personId);
+                $result = $this->personEraser->erase($clubId, $coachIds);
             } catch (PersonErasureBlockedException $blocked) {
                 $io->error($blocked->getMessage() . ' Nothing erased: retry once the generation or placement is over.');
 
                 return Command::FAILURE;
+            } catch (InvalidArgumentException $notFound) {
+                $io->error($notFound->getMessage() . ' Nothing erased.');
+
+                return Command::FAILURE;
             }
             $io->success(\sprintf(
-                'Person %s of club %s erased: %d coach role(s) removed (%s), %d wish comment(s) cleared, %d version(s), %d feedback(s) and %d mailbox message(s) rewritten.',
-                $personId,
+                'Club %s: %d coach line(s) erased (%s), %d wish comment(s) cleared, %d version(s), %d feedback(s) and %d mailbox message(s) rewritten.',
                 $clubId,
                 \count($result['removedCoachIds']),
                 implode(', ', $result['removedCoachIds']),
@@ -116,6 +132,12 @@ final class ErasePersonCommand extends Command
                 $result['rewrittenFeedbacks'],
                 $result['rewrittenMailboxMessages'],
             ));
+            if ([] !== $result['sameNameCoachIds']) {
+                $io->warning(\sprintf(
+                    'Not erased, same name but not designated (may be a namesake): %s. Re-run with these lines if they are the same person.',
+                    implode(', ', $result['sameNameCoachIds']),
+                ));
+            }
 
             return Command::SUCCESS;
         } finally {

@@ -18,7 +18,6 @@ use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForce;
-use App\Structure\PersonDirectory;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -69,7 +68,6 @@ final class PlacedSessionPersonConflictDetector
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly PeriodConstraintSelector $periodConstraintSelector,
         private readonly CoachDoubleBookingDetector $coachDoubleBookingDetector,
-        private readonly PersonDirectory $personDirectory,
         private readonly InForce $inForce,
     ) {}
 
@@ -416,7 +414,7 @@ final class PlacedSessionPersonConflictDetector
         $names = [];
         $vehicled = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy($scope) as $coach) {
-            $names[$coach->getId()] = $this->personDirectory->of($coach)->fullName();
+            $names[$coach->getId()] = $coach->identity()->fullName();
             $vehicled[$coach->getId()] = $coach->isVehicled();
         }
 
@@ -573,7 +571,7 @@ final class PlacedSessionPersonConflictDetector
 
         $coach = [];
         foreach ([] === $personIds ? [] : $this->entityManager->getRepository(Coach::class)->findBy(['id' => $personIds]) as $entity) {
-            $coach[$entity->getId()] = $this->personDirectory->of($entity)->fullName();
+            $coach[$entity->getId()] = $entity->identity()->fullName();
         }
         // Les séances viennent du socle de la saison : leurs équipes et gymnases sont ceux de la saison, lus par la porte.
         $team = [];

@@ -57,7 +57,7 @@ final class ResetSeasonController extends AbstractController
         // Wipe the season's contents but KEEP the Season row (the club keeps
         // its current season, only re-emptied).
         $deleted = $this->seasonDataPurger->purge($clubId, $seasonId, deleteSeasonRow: false);
-        // Les fiches de personne que plus aucun rôle ne désigne partent avec la saison remise à zéro.
+        // Les lieux que plus aucun gymnase ne désigne partent avec la saison remise à zéro.
         $this->unusedIdentitySweeper->sweep($clubId);
         $this->auditTrail->record(AuditAction::SEASON_RESET, $user instanceof User ? $user->getId() : null, $clubId, 'Season', $seasonId, ['rowsDeleted' => $deleted]);
 

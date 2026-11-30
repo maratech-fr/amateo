@@ -7,7 +7,6 @@ namespace App\Structure;
 use App\Entity\ClubMailboxMessage;
 use App\Entity\Coach;
 use App\Entity\Feedback;
-use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\Season;
@@ -32,8 +31,8 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
 use Throwable;
 
 /**
- * Efface une personne du club (RGPD, art. 17) : tout ce qui vient d'elle quitte la base, dans toutes
- * les saisons du club, lecture seule comprise. Ses séances restent, sans coach ; la collecte ouverte
+ * Efface une personne du club (RGPD, art. 17), désignée par ses lignes de coach (une par saison) : tout ce qui
+ * vient d'elle quitte la base, saisons en lecture seule comprises. Ses séances restent, sans coach ; la collecte ouverte
  * passe au coach suivant ; ce qui ne vient pas d'elle reste lisible.
  *
  * **Une seule règle de remplacement**, par {@see self::PLACEHOLDER} :
@@ -46,7 +45,7 @@ use Throwable;
  *  - dans les diagnostics et les signalements, le nom EXACT de chacune de ses règles, relevé par
  *    identifiant avant la cascade (« Indispo Camille mardi » ne porte pas son nom composé). Une règle
  *    d'équipe ou de club nommée à la main avec son prénom n'est pas à elle : elle reste.
- * Une homonyme exacte du même club garde donc sa fiche, son rôle, ses règles et sa ligne dans les
+ * Une homonyme exacte du même club, ligne non désignée, garde donc sa ligne, ses règles et sa place dans les
  * demandes ; un autre club n'est jamais lu (club en clause explicite, et RLS sous le contexte du club).
  * Une erreur du moteur d'expressions lève : la transaction est annulée, jamais un texte vidé.
  *
@@ -82,26 +81,23 @@ final class PersonEraser
     ) {}
 
     /**
-     * Les rôles coach de la fiche, dans le club, toutes saisons. Vide si la fiche n'est pas de ce club.
+     * Efface les lignes de coach désignées (une par saison où elle entraîne). Une ligne du club du même nom qui n'est
+     * pas désignée n'est jamais effacée (elle peut être celle d'une homonyme) : elle est rendue par son identifiant.
      *
-     * @return list<string>
-     */
-    public function coachIdsOf(string $clubId, string $personId): array
-    {
-        return $this->asClub($clubId, fn (): array => array_map(
-            static fn (Coach $coach): string => $coach->getId(),
-            $this->coachesOf($clubId, $personId),
-        ));
-    }
-
-    /**
-     * @throws InvalidArgumentException      la fiche n'existe pas dans ce club
+     * @param list<string> $coachIds
+     *
+     * @throws InvalidArgumentException      aucune ligne désignée, ou l'une n'existe pas dans ce club : rien n'est écrit
      * @throws PersonErasureBlockedException une génération ou un placement de matchs est en cours dans le club
      *
-     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int}
+     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>}
      */
-    public function erase(string $clubId, string $personId): array
+    public function erase(string $clubId, array $coachIds): array
     {
+        $coachIds = array_values(array_unique($coachIds));
+        if ([] === $coachIds) {
+            throw new InvalidArgumentException('Aucune ligne de coach désignée.');
+        }
+
         $generationToken = $this->generationLock->acquire($clubId, self::LOCK_TTL_SECONDS);
         if (null === $generationToken) {
             throw new PersonErasureBlockedException(\sprintf('A schedule generation is in progress in club %s.', $clubId));
@@ -115,11 +111,15 @@ final class PersonEraser
                 throw new PersonErasureBlockedException(\sprintf('A match placement is in progress in club %s.', $clubId));
             }
 
-            return $this->asClub($clubId, function () use ($clubId, $personId): array {
+            return $this->asClub($clubId, function () use ($clubId, $coachIds): array {
                 $this->disableTenantFilters($this->entityManager);
-                $person = $this->entityManager->find(Person::class, $personId);
-                if (!$person instanceof Person || $person->getClubId() !== $clubId) {
-                    throw new InvalidArgumentException(\sprintf('Aucune fiche %s dans le club %s.', $personId, $clubId));
+                /** @var list<Coach> $coaches */
+                $coaches = $this->entityManager->createQuery('SELECT c FROM App\Entity\Coach c WHERE c.clubId = :c AND c.id IN (:ids) ORDER BY c.id')
+                    ->setParameter('c', $clubId)
+                    ->setParameter('ids', $coachIds)
+                    ->getResult();
+                if (\count($coaches) !== \count($coachIds)) {
+                    throw new InvalidArgumentException(\sprintf('Une ligne de coach désignée est introuvable dans le club %s.', $clubId));
                 }
 
                 // Transaction tenue à la main, pas `wrapInTransaction` : un échec annule et vide l'unité
@@ -128,7 +128,7 @@ final class PersonEraser
                 $connection->beginTransaction();
 
                 try {
-                    $result = $this->eraseInTransaction($clubId, $person);
+                    $result = $this->eraseInTransaction($clubId, $coaches);
                     $this->entityManager->flush();
                     $connection->commit();
                 } catch (Throwable $failure) {
@@ -181,14 +181,28 @@ final class PersonEraser
         $this->scheduleCache->invalidateTags([ScheduleConstraintBuilder::cacheTag($clubId)]);
     }
 
-    /** @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, scheduleIds: list<string>} */
-    private function eraseInTransaction(string $clubId, Person $person): array
+    /**
+     * @param list<Coach> $coaches les lignes désignées, toutes du club
+     *
+     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>, scheduleIds: list<string>}
+     */
+    private function eraseInTransaction(string $clubId, array $coaches): array
     {
-        $coaches = $this->coachesOf($clubId, $person->getId());
         $coachIds = array_map(static fn (Coach $coach): string => $coach->getId(), $coaches);
         $byId = array_fill_keys($coachIds, true);
-        $namePattern = $this->namePattern($person->getFirstName(), $person->getLastName());
-        $email = $person->getEmail();
+        // Ses noms et ses adresses, lus sur ses lignes avant leur suppression (une ligne corrigée dans une saison
+        // peut porter un autre nom ou une autre adresse que celle d'une autre saison).
+        $names = [];
+        $emails = [];
+        foreach ($coaches as $coach) {
+            $names[$coach->getFirstName() . "\0" . $coach->getLastName()] = [$coach->getFirstName(), $coach->getLastName()];
+            if (null !== $coach->getEmail()) {
+                $emails[] = $coach->getEmail();
+            }
+        }
+        $names = array_values($names);
+        $namePattern = $this->namePattern($names);
+        $sameNameCoachIds = $this->sameNameCoachIds($clubId, $names, $byId);
         // Ses règles, relevées par identifiant AVANT que la cascade ne les supprime : les diagnostics
         // et signalements qui restent en citent l'identifiant et le nom.
         $herRules = $this->rulesOf($clubId, $coachIds);
@@ -211,9 +225,6 @@ final class PersonEraser
             $this->tokenSync->syncSeason($clubId, (string) $seasonId);
         }
 
-        // 8. La fiche, plus désignée par aucun rôle.
-        $this->entityManager->remove($person);
-        $this->entityManager->flush();
         $ruleNames = $this->ruleNamesToReplace($herRules, $namePattern);
 
         // 4. Demandes figées (empreinte réalignée) ; 7. PDF stockés : adresses remises à vide.
@@ -283,9 +294,9 @@ final class PersonEraser
 
         // 6. La boîte d'un club de démonstration : ce qui lui est adressé part, le reste perd son nom.
         $rewrittenMailboxMessages = 0;
-        $htmlPattern = $this->namePattern(htmlspecialchars($person->getFirstName()), htmlspecialchars($person->getLastName()));
+        $htmlPattern = $this->namePattern(array_map(static fn (array $name): array => [htmlspecialchars($name[0]), htmlspecialchars($name[1])], $names));
         foreach ($this->entityManager->getRepository(ClubMailboxMessage::class)->findBy(['clubId' => $clubId]) as $message) {
-            if (null !== $email && $this->isAddressedTo($message->getToAddress(), $email)) {
+            if ($this->isAddressedToAny($message->getToAddress(), $emails)) {
                 $this->entityManager->remove($message);
                 continue;
             }
@@ -305,24 +316,43 @@ final class PersonEraser
             'rewrittenSchedules' => $rewrittenSchedules,
             'rewrittenFeedbacks' => $rewrittenFeedbacks,
             'rewrittenMailboxMessages' => $rewrittenMailboxMessages,
+            'sameNameCoachIds' => $sameNameCoachIds,
         ];
         // 8. Trace d'audit : identifiants et comptes, jamais un nom ni une adresse. Acteur non tracé
         // (null) : la commande de support n'a pas d'utilisateur connecté.
-        $this->auditTrail->record(AuditAction::PERSON_ERASED, null, $clubId, 'Person', $person->getId(), ['personId' => $person->getId()] + $result);
+        $this->auditTrail->record(AuditAction::PERSON_ERASED, null, $clubId, 'Coach', $coachIds[0] ?? null, $result);
 
         return $result + ['scheduleIds' => $scheduleIds];
     }
 
-    /** @return list<Coach> */
-    private function coachesOf(string $clubId, string $personId): array
+    /**
+     * Les lignes de coach du club, toutes saisons, au prénom et au nom exacts de l'une des lignes désignées, sans
+     * être désignées : jamais effacées (une homonyme), rendues par leur identifiant.
+     *
+     * @param list<array{0: string, 1: string}> $names
+     * @param array<string, true>               $designated
+     *
+     * @return list<string>
+     */
+    private function sameNameCoachIds(string $clubId, array $names, array $designated): array
     {
-        /** @var list<Coach> $coaches */
-        $coaches = $this->entityManager->createQuery('SELECT c FROM App\Entity\Coach c WHERE c.clubId = :c AND c.personId = :p ORDER BY c.id')
-            ->setParameter('c', $clubId)
-            ->setParameter('p', $personId)
-            ->getResult();
+        $ids = [];
+        foreach ($names as [$firstName, $lastName]) {
+            /** @var list<string> $found */
+            $found = $this->entityManager->getConnection()->fetchFirstColumn(
+                'SELECT id FROM coach WHERE club_id = ? AND first_name = ? AND last_name = ?',
+                [$clubId, $firstName, $lastName],
+            );
+            foreach ($found as $id) {
+                if (!isset($designated[(string) $id])) {
+                    $ids[(string) $id] = true;
+                }
+            }
+        }
+        $ids = array_map(strval(...), array_keys($ids));
+        sort($ids);
 
-        return $coaches;
+        return $ids;
     }
 
     /**
@@ -452,19 +482,29 @@ final class PersonEraser
     }
 
     /**
-     * Le motif du nom composé « prénom nom », mot entier (ni lettre, ni chiffre, ni trait d'union
-     * autour), casse ignorée. Null pour un nom d'un seul mot : jamais remplacé par texte.
+     * Le motif de ses noms composés « prénom nom » (un par graphie relevée sur ses lignes), mot entier (ni lettre, ni
+     * chiffre, ni trait d'union autour), casse ignorée. Un nom d'un seul mot n'y entre pas : jamais remplacé par
+     * texte ; null si aucun n'y entre.
+     *
+     * @param list<array{0: string, 1: string}> $names
      */
-    private function namePattern(string $firstName, string $lastName): ?string
+    private function namePattern(array $names): ?string
     {
-        $firstName = trim($firstName);
-        $lastName = trim($lastName);
-        if ('' === $firstName || '' === $lastName) {
+        $alternatives = [];
+        foreach ($names as [$firstName, $lastName]) {
+            $firstName = trim($firstName);
+            $lastName = trim($lastName);
+            if ('' === $firstName || '' === $lastName) {
+                continue;
+            }
+            $words = preg_split('/\s+/u', $firstName . ' ' . $lastName, -1, \PREG_SPLIT_NO_EMPTY) ?: [];
+            $alternatives[] = implode('\s+', array_map(static fn (string $word): string => preg_quote($word, '/'), $words));
+        }
+        if ([] === $alternatives) {
             return null;
         }
-        $words = preg_split('/\s+/u', $firstName . ' ' . $lastName, -1, \PREG_SPLIT_NO_EMPTY) ?: [];
 
-        return '/(?<![\p{L}\p{N}_-])' . implode('\s+', array_map(static fn (string $word): string => preg_quote($word, '/'), $words)) . '(?![\p{L}\p{N}_-])/iu';
+        return '/(?<![\p{L}\p{N}_-])(?:' . implode('|', array_unique($alternatives)) . ')(?![\p{L}\p{N}_-])/iu';
     }
 
     /**
@@ -491,12 +531,18 @@ final class PersonEraser
         return $data;
     }
 
-    /** Destinataires joints par « , » ; l'adresse comparée sans la casse. */
-    private function isAddressedTo(string $toAddress, string $email): bool
+    /**
+     * Destinataires joints par « , » ; chaque adresse comparée sans la casse.
+     *
+     * @param list<string> $emails
+     */
+    private function isAddressedToAny(string $toAddress, array $emails): bool
     {
         foreach (explode(',', $toAddress) as $recipient) {
-            if (0 === strcasecmp(trim($recipient), trim($email))) {
-                return true;
+            foreach ($emails as $email) {
+                if (0 === strcasecmp(trim($recipient), trim($email))) {
+                    return true;
+                }
             }
         }
 
