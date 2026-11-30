@@ -29,7 +29,7 @@ export interface DeletionImpactPlan {
 }
 
 export interface DeletionImpact {
-  /** Le serveur REFUSERA le geste (équipe engagée) : ne pas l'offrir. */
+  /** Le serveur REFUSERA le geste : ne pas l'offrir. Depuis le lot 6 (PR 2), toujours faux pour une équipe, un gymnase ou un coach. */
   blocked: boolean;
   reason: string | null;
   lines: DeletionImpactLine[];
@@ -39,10 +39,16 @@ export interface DeletionImpact {
    */
   plans: DeletionImpactPlan[];
   /**
-   * P4-270 : matchs déjà PLACÉS dans ce gymnase (PLACED/SUBMITTED/VALIDATED) qui redeviendront
-   * « à placer » à sa disparition. `declaredFixtures` en est le sous-ensemble.
+   * Les matchs qui désignent ce gymnase, quel que soit leur stade : tous redeviendront « à placer » à sa disparition.
+   * `declaredFixtures` et `playedFixtures` en sont des sous-ensembles. Zéro hors gymnase.
    */
   placedFixtures: number;
-  /** DOC-2 : matchs déjà déclarés à la fédération qui perdront leur salle (sous-ensemble de placedFixtures). */
+  /** Parmi eux, ceux déjà déclarés à la fédération, à re-soumettre. */
   declaredFixtures: number;
+  /** Parmi eux, ceux dont la date est passée. */
+  playedFixtures: number;
+  /** Lot 6, PR 2 : la suppression emporte quelque chose — la fenêtre demande d'écrire « supprimer », le serveur exige `confirmToken`. */
+  strong: boolean;
+  /** L'empreinte de cette annonce, renvoyée à la suppression (`?confirm=`). */
+  confirmToken: string;
 }

@@ -118,7 +118,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setType('unplaced')->setSeverity(ScheduleDiagnosticSeverity::WARNING)->setTeamId($team->getId())
             ->setMessage('SM1 non placée')->setSuggestions([]));
 
-        $this->client->request('DELETE', '/api/teams/' . $team->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/teams/' . $team->getId() . $this->confirmQuery('teams', $team->getId()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -262,7 +262,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(120));
 
         $this->scopeGucToClub($this->club->getId());
-        $this->client->request('DELETE', '/api/teams/' . $team->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/teams/' . $team->getId() . $this->confirmQuery('teams', $team->getId()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -315,7 +315,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setDurationMinutes(90)->setCapacity(1));
         $reservationId = $this->persistReservation('11111111-1111-4111-8111-111111111111', $venue->getId(), 2, '19:00');
 
-        $this->client->request('DELETE', '/api/venues/' . $venue->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venues/' . $venue->getId() . $this->confirmQuery('venues', $venue->getId()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -407,6 +407,15 @@ final class CascadeDeleteApiTest extends WebTestCase
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ];
+    }
+
+    /** Lot 6, PR 2 — le jeton de l'annonce lue (`GET …/deletion-impact`), en `?confirm=` de la suppression. */
+    private function confirmQuery(string $route, string $id): string
+    {
+        $this->client->request('GET', \sprintf('/api/%s/%s/deletion-impact', $route, $id), [], [], $this->headers());
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? '';
+
+        return '?confirm=' . rawurlencode(\is_string($token) ? $token : '');
     }
 
     private function persistTeam(string $name): Team

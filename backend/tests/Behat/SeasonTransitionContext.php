@@ -490,7 +490,8 @@ final class SeasonTransitionContext extends BaseContext
     public function jeSupprimeLeCoachDeLaSaisonSuivante(string $coach): void
     {
         $nextCoach = $this->coachOfSeason($coach, $this->nextSeasonId);
-        $deleted = $this->apiDelete(\sprintf('coaches/%s', $nextCoach['id']), $this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId]);
+        $confirm = $this->apiGet(\sprintf('coaches/%s/deletion-impact', $nextCoach['id']), $this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId])['json']['confirmToken'] ?? '';
+        $deleted = $this->apiDelete(\sprintf('coaches/%s?confirm=%s', $nextCoach['id'], rawurlencode(\is_string($confirm) ? $confirm : '')), $this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId]);
         if (204 !== $deleted['status']) {
             throw new RuntimeException(\sprintf('supprimer %s de la saison suivante a répondu %d (204 attendu) : %s', $coach, $deleted['status'], json_encode($deleted['json'], \JSON_UNESCAPED_UNICODE)));
         }

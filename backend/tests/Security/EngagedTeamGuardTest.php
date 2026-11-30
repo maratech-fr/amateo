@@ -153,16 +153,12 @@ final class EngagedTeamGuardTest extends WebTestCase
      */
     public function testAFriendlyFromTheFfbbApiChannelNoLongerEngagesTheTeam(): void
     {
-        $client = $this->client;
         $team = $this->createTeam('U15 amical FFBB');
         $fixture = $this->fixture($team, FixtureStatus::UNPLACED, nature: CompetitionType::FRIENDLY);
         $this->scopeGucToClub($this->club->getId());
         $fixture->setFfbbRencontreId('renc-api-1');
         $this->em->flush();
-        $client->loginUser($this->user);
-
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
+        $this->deleteTeamConfirmed($team);
 
         self::assertResponseStatusCodeSame(204, 'un amical de la fédération n\'engage plus l\'équipe');
         $this->em->clear();
@@ -202,7 +198,7 @@ final class EngagedTeamGuardTest extends WebTestCase
         self::assertResponseIsSuccessful('une équipe qui n\'a que des amicaux change de niveau');
         self::assertFalse(json_decode((string) $this->client->getResponse()->getContent(), true)['isEngaged'], 'elle n\'est pas servie engagée');
 
-        $this->request('DELETE', \sprintf('/api/teams/%s', $team->getId()));
+        $this->deleteTeamConfirmed($team);
         self::assertResponseStatusCodeSame(204, 'une équipe qui n\'a que des amicaux se supprime');
 
         $connection = $this->em->getConnection();
@@ -347,12 +343,9 @@ final class EngagedTeamGuardTest extends WebTestCase
     {
         // La garde ne bloque QUE ce qui joue : une équipe sans aucune rencontre reste
         // une ligne de travail ordinaire (un club qui range ses équipes avant la saison).
-        $client = $this->client;
         $team = $this->createTeam('U13 sans match');
-        $client->loginUser($this->user);
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-        ]);
+        $this->deleteTeamConfirmed($team);
 
         self::assertResponseStatusCodeSame(204);
     }
@@ -547,11 +540,8 @@ final class EngagedTeamGuardTest extends WebTestCase
         ]);
         self::assertResponseStatusCodeSame(204, 'supprimer un match d\'une équipe engagée passe — ce n\'est pas le DELETE d\'équipe');
 
-        // Stateless firewall: loginUser only arms ONE request — the second rides a real JWT.
-        $token = self::getContainer()->get('lexik_jwt_authentication.jwt_manager')->create($this->user);
-        $client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $token,
-        ]);
+        // Stateless firewall: loginUser only arms ONE request — the next ones ride a real JWT.
+        $this->deleteTeamConfirmed($team);
         self::assertResponseStatusCodeSame(204, 'sans plus aucun match, l\'équipe redevient supprimable');
     }
 
@@ -607,7 +597,7 @@ final class EngagedTeamGuardTest extends WebTestCase
         $survivor = $connection->fetchAssociative('SELECT venue_id, status, unplaced_reason FROM fixture WHERE id = ?', [$fixture->getId()]);
         self::assertIsArray($survivor, 'le match ne disparaît pas avec son gymnase');
         self::assertSame([null, 'UNPLACED', FixtureUnplacedReason::VENUE_LOST->value], [$survivor['venue_id'], $survivor['status'], $survivor['unplaced_reason']], 'il redevient « à placer », salle perdue');
-        self::assertSame('TO_ENTER', $connection->fetchOne('SELECT state FROM federal_tracking WHERE fixture_id = ?', [$fixture->getId()]), 'saisi dans FBI, il est de nouveau « à saisir »');
+        self::assertSame('TO_ENTER', $connection->fetchOne('SELECT state FROM fixture_federal_tracking WHERE fixture_id = ?', [$fixture->getId()]), 'saisi dans FBI, il est de nouveau « à saisir »');
 
         $this->request('PUT', \sprintf('/api/teams/%s', $team->getId()), [
             'name' => 'U18 dont la salle est convoitée',
@@ -851,6 +841,14 @@ final class EngagedTeamGuardTest extends WebTestCase
             'HTTP_X_SEASON_ID' => $this->season->getId(),
             'CONTENT_TYPE' => 'application/json',
         ], null === $body ? null : json_encode($body, \JSON_THROW_ON_ERROR));
+    }
+
+    /** Le geste de la fenêtre (lot 6, PR 2) : l'annonce lue, puis la suppression confirmée par son jeton. */
+    private function deleteTeamConfirmed(Team $team): void
+    {
+        $this->request('GET', \sprintf('/api/teams/%s/deletion-impact', $team->getId()));
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? '';
+        $this->request('DELETE', \sprintf('/api/teams/%s?confirm=%s', $team->getId(), rawurlencode(\is_string($token) ? $token : '')));
     }
 
     /**

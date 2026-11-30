@@ -986,7 +986,7 @@ final class DeletionCascadeContext extends BaseContext
     #[Then('son suivi dans FBI est « à saisir »')]
     public function sonSuiviEstASaisir(): void
     {
-        $state = $this->dbalScalar(\sprintf('SELECT COALESCE((SELECT state FROM federal_tracking WHERE fixture_id=\'%s\'), \'TO_ENTER\') AS behatval', $this->doomedFixtureId), admin: true);
+        $state = $this->dbalScalar(\sprintf('SELECT COALESCE((SELECT state FROM fixture_federal_tracking WHERE fixture_id=\'%s\'), \'TO_ENTER\') AS behatval', $this->doomedFixtureId), admin: true);
         if ('TO_ENTER' !== $state) {
             throw new RuntimeException(\sprintf('le suivi FBI du match dépointé est « %s » (« à saisir » attendu)', $state));
         }

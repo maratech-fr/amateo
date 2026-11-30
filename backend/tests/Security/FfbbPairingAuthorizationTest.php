@@ -19,6 +19,7 @@ use App\Matches\CompetitionRegistry;
 use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
 use App\Tests\SeasonPlanOf;
@@ -50,6 +51,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class FfbbPairingAuthorizationTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ConfirmsStrongDeletionTrait;
     use CreatesCompetitionsTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
@@ -149,7 +151,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
 
         // Périmètre engagé (§7.1): pairing creates a Competition, NEVER a
         // Fixture — the team carries no match and stays deletable.
-        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
+        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()) . $this->confirmQueryFor($this->client, 'teams', $team->getId(), ['HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA]), [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA,
         ]);
         self::assertResponseStatusCodeSame(204, 'pairing must not engage the team (no fixture created)');
@@ -337,7 +339,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         self::assertCount(1, self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($team->getId()), 'no twin competition created');
 
         // Périmètre engagé (§7.1): still no fixture → the team stays deletable.
-        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
+        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()) . $this->confirmQueryFor($this->client, 'teams', $team->getId(), ['HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA]), [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA,
         ]);
         self::assertResponseStatusCodeSame(204, 'writing refs on an xlsx competition never engages the team');

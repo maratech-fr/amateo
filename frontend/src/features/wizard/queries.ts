@@ -100,7 +100,8 @@ export function useUpdateTeam() {
 export function useDeleteTeam() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteTeam(id),
+    // Lot 6, PR 2 — `confirm` : le jeton de l'annonce vue, exigé par le serveur pour une suppression forte.
+    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteTeam(id, confirm),
     onSuccess: () => invalidateEverywhere(queryClient, "teams"),
   });
 }
@@ -290,7 +291,7 @@ export function useDeletionImpact(kind: wizardApi.DeletableKind, id: string | nu
 export function useDeleteVenue() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteVenue(id),
+    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteVenue(id, confirm),
     onSuccess: () => {
       void invalidateEverywhere(queryClient, "venues");
       void invalidateVenueGeoCheck(queryClient);
@@ -762,7 +763,7 @@ export function useUpdateCoach() {
 export function useDeleteCoach() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteCoach(id),
+    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteCoach(id, confirm),
     onSuccess: () => {
       void invalidateEverywhere(queryClient, "coaches");
       void invalidateTeamCoaches(queryClient);

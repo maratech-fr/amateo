@@ -211,11 +211,11 @@ final class FbiErrorLedgerContext extends BaseContext
         }
         foreach ([$this->teamAId, $this->teamBId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('teams/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('teams', $id, $this->token);
             }
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
 
         if ($this->pointerSetBySelf && '' !== $this->clubId) {

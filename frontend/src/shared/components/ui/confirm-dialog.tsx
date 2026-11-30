@@ -103,7 +103,7 @@ export function ConfirmDialog({
           {undefined === confirmPhrase ? null : (
             <div className="mt-4">
               <label htmlFor={phraseInputId} className="block text-sm text-muted-foreground">
-                Tapez «&nbsp;{confirmPhrase}&nbsp;» pour confirmer
+                Écrivez «&nbsp;{confirmPhrase}&nbsp;» pour confirmer.
               </label>
               <input
                 id={phraseInputId}

@@ -374,7 +374,7 @@ final class ConflictResolutionContext extends BaseContext
             }
         }
         if ('' !== $this->teamId) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $this->teamId, $this->token);
         }
         if ('' !== $this->cupCategoryId) {
             $this->dbalExec(\sprintf('DELETE FROM club_league_window WHERE category=\'%s\'', self::CUP_CATEGORY_NAME), admin: true);

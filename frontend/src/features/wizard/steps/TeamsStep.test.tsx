@@ -193,7 +193,7 @@ describe("TeamsStep", () => {
     expect(deleteMut).not.toHaveBeenCalled();
 
     await user.click(within(dialog).getByRole("button", { name: "Supprimer" }));
-    expect(deleteMut).toHaveBeenCalledWith("t1");
+    expect(deleteMut).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }));
   });
 
   /** La ligne de l'équipe — le formulaire d'ajout porte les mêmes libellés. */

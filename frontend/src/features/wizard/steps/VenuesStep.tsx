@@ -1001,9 +1001,9 @@ function VenuesEditor() {
         impactLoading={venueImpact.isPending && null !== pendingDeleteVenue}
         impactFailed={venueImpact.isError}
         onCancel={() => setPendingDeleteVenue(null)}
-        onConfirm={() => {
+        onConfirm={(confirm) => {
           if (pendingDeleteVenue) {
-            delVenue.mutate(pendingDeleteVenue.id);
+            delVenue.mutate({ id: pendingDeleteVenue.id, confirm });
           }
           setPendingDeleteVenue(null);
         }}

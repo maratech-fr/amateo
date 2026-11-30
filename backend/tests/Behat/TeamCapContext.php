@@ -264,7 +264,7 @@ final class TeamCapContext extends BaseContext
         if (null === $teamId) {
             throw new RuntimeException('aucune équipe ajoutée à supprimer');
         }
-        $deleted = $this->apiDelete(\sprintf('teams/%s', $teamId), $this->smallClubToken);
+        $deleted = $this->apiDeleteConfirmed('teams', $teamId, $this->smallClubToken);
         if (204 !== $deleted['status']) {
             throw new RuntimeException(\sprintf('une équipe sans match se supprime : DELETE a répondu %d (204 attendu) — %s', $deleted['status'], $this->encoded($deleted['json'])));
         }

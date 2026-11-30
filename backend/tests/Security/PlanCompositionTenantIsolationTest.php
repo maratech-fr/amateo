@@ -17,6 +17,7 @@ use App\Service\SchedulePlanProvisioner;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
 use App\Tests\ComposesPlanVenuesTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\Integration\Migration\Lot4MigrationChainTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
@@ -72,8 +73,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class PlanCompositionTenantIsolationTest extends WebTestCase
 {
     use ComposesPlanConstraintsTrait;
+
     use ComposesPlanTeamsTrait;
     use ComposesPlanVenuesTrait;
+    use ConfirmsStrongDeletionTrait;
     use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
@@ -187,7 +190,7 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
      */
     public function testADeletionInOneClubNeverMarksAPlanOfAnother(): void
     {
-        $this->client->request('DELETE', '/api/teams/' . $this->a['team'], [], [], $this->headers($this->a));
+        $this->client->request('DELETE', '/api/teams/' . $this->a['team'] . $this->confirmQueryFor($this->client, 'teams', $this->a['team'], $this->headers($this->a)), [], [], $this->headers($this->a));
         self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
 
         self::assertSame(1, $this->markedPlansOf($this->a, [$this->seasonPlanOf($this->a)]), 'témoin : le planning de saison du club A est « à revoir »');
