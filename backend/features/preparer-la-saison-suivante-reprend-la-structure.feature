@@ -4,8 +4,9 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
   ses coachs et leurs affectations, ses gymnases et leurs créneaux, ses règles. Une règle qui
   nomme un gymnase nomme celui de la nouvelle saison, jamais l'ancien. Le geste ne se rejoue
   pas : la saison suivante existe déjà, on la désigne. Et la saison en cours n'est pas touchée.
-  Les coachs des deux saisons sont les mêmes personnes : corriger le téléphone d'un coach dans
-  une saison le corrige dans l'autre, mais le retirer d'une saison ne le retire pas de l'autre.
+  Le coach d'une saison porte son nom, son e-mail et son téléphone : la saison suivante les recopie,
+  puis aucune saison ne touche plus l'autre. Corriger un coach dans une saison ne le corrige pas dans
+  l'autre, et le retirer d'une saison ne le retire pas de l'autre.
   Les gymnases des deux saisons sont aux mêmes lieux : corriger l'adresse d'un gymnase dans une
   saison la corrige dans l'autre, mais le dissocier de sa salle fédérale ne vaut que pour sa saison.
   Le temps de trajet entre deux gymnases est celui de leurs lieux : le corriger dans une saison le
@@ -30,13 +31,15 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Et les « U17F1 » et les « U15F1 » mutualisés
     Et les « SM1 » en entente avec « Club voisin »
     Et « Loisir » et le « Gymnase Sud » décochés du planning de saison
+    Et la coach « Mannon », sans équipe
+    Et chaque coach du club joignable par mail et par téléphone
     Quand je prépare la saison suivante
     # Règles : les cinq règles semées à l'inscription du club, plus celle qui impose un gymnase.
     # Le planning de saison n'a jamais été validé : la saison suivante part de l'état de travail.
     Alors la saison suivante reprend la structure de la saison en cours :
       | ce qui est repris         | nombre |
       | équipes                   | 11     |
-      | coachs                    | 4      |
+      | coachs                    | 5      |
       | affectations de coach     | 5      |
       | gymnases                  | 3      |
       | créneaux de gymnase       | 36     |
@@ -58,13 +61,17 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Quand je prépare la saison suivante une seconde fois
     Alors c'est refusé : « La saison suivante existe déjà. », et la saison suivante déjà préparée est désignée
     Et le club n'a que deux saisons
-    # Le nom, le mail et le téléphone d'un coach vivent une fois, au club : sa fiche de personne.
-    # Le coach d'une saison est le rôle de cette personne cette saison-là.
-    Et les 4 coachs de la saison suivante sont les mêmes personnes que ceux de la saison en cours
-    Quand je corrige le téléphone de « Camille » dans la saison suivante
-    Alors « Camille » a ce téléphone dans la saison en cours
+    # Chaque saison a sa ligne de coach, avec son nom, son e-mail et son téléphone : la saison suivante
+    # les recopie, puis une correction ne vaut que dans la saison où on la fait, dans un sens comme dans l'autre.
+    Et les 5 coachs de la saison suivante portent le nom, l'e-mail et le téléphone de ceux de la saison en cours
+    Quand je corrige l'e-mail de « Camille » dans la saison suivante
+    Alors « Camille » garde son ancien e-mail dans la saison en cours
+    Quand je corrige le prénom de « Mannon » en « Manon » dans la saison suivante
+    Alors « Mannon » garde son prénom dans la saison en cours
+    Quand je corrige l'e-mail de « Dominique » dans la saison en cours
+    Alors « Dominique » garde son ancien e-mail dans la saison suivante
     Quand je supprime le coach « Camille » de la saison suivante
-    Alors « Camille » entraîne toujours ses équipes dans la saison en cours
+    Alors « Camille » entraîne toujours ses équipes dans la saison en cours, avec son nom et son e-mail
     # L'adresse et la position d'un gymnase vivent une fois, au club : son lieu.
     # Le gymnase d'une saison est l'usage de ce lieu cette saison-là.
     Et les 3 gymnases de la saison suivante sont aux mêmes lieux

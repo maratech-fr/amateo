@@ -140,8 +140,22 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * restent, ni lues ni écrites ; leur suppression est la PR 10. Les demandes des références restent identiques
      * (testTheMigratedDecorGivesTheReferenceRequest) ; testTheSocleVenueConversionGivesEveryVenueItsCheckedLine,
      * testTheSocleVenueConversionIsCancelledOnAnInactiveTeamOrVenue, testTheSocleVenueConversionGoesDownAndUpAgain.
+     *
+     * Lot 6, PR 7a « la personne appartient à la saison », réversible (avenant, A6) : `coach` reprend prénom, nom,
+     * e-mail, téléphone et genre depuis sa fiche (jointure sur `person_id` et le club) ; s'annule si un coach n'a pas sa
+     * fiche ; la clé `fk_coach_person_club`, l'unicité `uniq_coach_season_person`, la colonne `person_id` et la table
+     * `person` partent. Le retour rejoue la conversion du lot 3 : une fiche par coach, sans fusion. Les clés de la PR 3
+     * vers `coach` restent (testTheForeignKeysMigrationGoesDownAndUpAgain) ; les demandes des références restent
+     * identiques (testTheMigratedDecorGivesTheReferenceRequest) ; testTheCoachIdentityConversionGoesDownAndUpAgain,
+     * testTheCoachIdentityConversionIsCancelledOnACoachWithoutItsRecord.
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION, self::COACH_IDENTITY_MIGRATION];
+
+    /** Lot 6, PR 7a : le nom, l'e-mail, le téléphone et le genre reviennent sur la ligne du coach ; `person` disparaît. */
+    private const string COACH_IDENTITY_MIGRATION = 'DoctrineMigrations\Version20261215120000';
+
+    /** Les cinq colonnes d'identité, de `person` (avant) puis de `coach` (après). */
+    private const array IDENTITY_COLUMNS = ['first_name', 'last_name', 'email', 'phone', 'gender'];
 
     /** Lot 6, PR 4 : la ligne de gymnase du planning de saison. */
     private const string SOCLE_VENUE_LINES_MIGRATION = 'DoctrineMigrations\Version20261214120000';
@@ -1281,6 +1295,92 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame($up, $admin->fetchAllAssociative($all), 'l\'aller remet les lignes à l\'identique');
     }
 
+    /**
+     * Lot 6, PR 7a (ligne 45 du plan, avenant A6 : réversible) : après les migrations du lot 3 puis celle-ci, chaque coach
+     * porte le prénom, le nom, l'e-mail, le téléphone et le genre de sa fiche ; une fiche partagée par deux saisons (le
+     * coach repris par « Préparer la saison suivante » du lot 3) donne la même identité à ses deux lignes. La fiche, sa
+     * clé et son unicité partent ; les clés de la PR 3 vers `coach` restent. Le retour rend une fiche par coach, sans
+     * fusion, à la même identité ; l'aller se rejoue à l'identique.
+     */
+    #[TestWith(['socle-11-socle-complet'])]
+    public function testTheCoachIdentityConversionGoesDownAndUpAgain(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::SOCLE_VENUE_LINES_MIGRATION);
+        self::assertSame(0, $code, 'les migrations d\'avant la PR 7a se jouent sur le décor : ' . $output);
+        $coaches = array_map(strval(...), $admin->fetchFirstColumn('SELECT id FROM coach WHERE club_id = ? ORDER BY id', [self::DECOR_CLUB]));
+        self::assertGreaterThanOrEqual(2, \count($coaches), 'témoin : le décor porte plusieurs coachs');
+        // Une identité complète (contacts, genre non par défaut) et une fiche partagée par une seconde ligne, d'une autre saison.
+        self::assertSame(1, $admin->executeStatement(
+            'UPDATE person SET email = ?, phone = ?, gender = ? WHERE id = (SELECT person_id FROM coach WHERE id = ?)',
+            ['alix.entraineur@club.fr', '0601020304', 'FEMALE', $coaches[0]],
+        ), 'témoin : la fiche du premier coach reçoit e-mail, téléphone et genre');
+        $sharing = 'c0ac0000-0000-4000-8000-0000000000a7';
+        $admin->executeStatement(
+            'INSERT INTO coach SELECT * FROM json_populate_record(NULL::coach, (SELECT (row_to_json(c)::jsonb || jsonb_build_object(\'id\', ?::text, \'season_id\', ?::text))::json FROM coach c WHERE c.id = ?))',
+            [$sharing, '5ea50000-0000-4000-8000-0000000000a7', $coaches[0]],
+        );
+        $before = $this->identityOfEachCoach($admin, 'person');
+        self::assertSame($before[$coaches[0]], $before[$sharing], 'témoin : deux lignes de coach de deux saisons partagent une fiche');
+        self::assertSame(['Alix', 'Entraîneur', 'alix.entraineur@club.fr', '0601020304', 'FEMALE'], $before[$coaches[0]], 'témoin : l\'identité complète, lue sur la fiche');
+        $keysBefore = $this->foreignKeysShape($admin);
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'l\'aller se joue : ' . $output);
+
+        self::assertContains(self::COACH_IDENTITY_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration est enregistrée');
+        $up = $this->identityOfEachCoach($admin, 'coach');
+        self::assertSame($before, $up, 'chaque coach porte, sur sa ligne, l\'identité qu\'il avait sur sa fiche ; les deux lignes de la fiche partagée aussi');
+        self::assertFalse($this->tableExists($admin, 'person'), 'la table des fiches part');
+        self::assertFalse($this->columnExists($admin, 'coach', 'person_id'), 'la colonne qui désignait la fiche part');
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM pg_constraint WHERE conname IN (\'fk_coach_person_club\', \'uniq_coach_season_person\')'), 'la clé vers la fiche et l\'unicité (saison, fiche) partent');
+        self::assertSame($keysBefore, $this->foreignKeysShape($admin), 'les clés composées de la PR 3 vers équipe, gymnase et coach restent, à l\'identique');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrationsUpTo(self::SOCLE_VENUE_LINES_MIGRATION);
+        self::assertSame(0, $code, 'le retour se joue : ' . $output);
+        self::assertNotContains(self::COACH_IDENTITY_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'le retour désenregistre la migration');
+        self::assertSame($before, $this->identityOfEachCoach($admin, 'person'), 'le retour rend à chaque coach une fiche à son identité');
+        self::assertSame(\count($before), (int) $admin->fetchOne('SELECT COUNT(DISTINCT person_id) FROM coach'), 'une fiche par coach, sans fusion : la fiche partagée devient deux');
+        self::assertSame(\count($before), (int) $admin->fetchOne('SELECT COUNT(*) FROM person'), 'et aucune fiche sans coach');
+        self::assertFalse($this->columnExists($admin, 'coach', 'first_name'), 'l\'identité quitte de nouveau la ligne du coach');
+        self::assertSame($keysBefore, $this->foreignKeysShape($admin), 'les clés de la PR 3 restent au retour');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
+        self::assertSame($up, $this->identityOfEachCoach($admin, 'coach'), 'l\'aller rejoué redonne la même identité à chaque coach');
+    }
+
+    /**
+     * Lot 6, PR 7a, décor faussé (ligne 45 du plan) : un coach dont la fiche manque (la clé `fk_coach_person_club` mise
+     * de côté le temps du faux). La conversion s'annule : elle n'est pas enregistrée, la table des fiches, la colonne
+     * `person_id` et le coach restent ; aucune colonne d'identité n'est posée sur `coach`.
+     */
+    #[TestWith(['socle-11-socle-complet'])]
+    public function testTheCoachIdentityConversionIsCancelledOnACoachWithoutItsRecord(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        [$code, $output] = $this->runMigrationsUpTo(self::SOCLE_VENUE_LINES_MIGRATION);
+        self::assertSame(0, $code, 'les migrations d\'avant la PR 7a se jouent sur le décor : ' . $output);
+        $coach = (string) $admin->fetchOne('SELECT id FROM coach WHERE club_id = ? ORDER BY id LIMIT 1', [self::DECOR_CLUB]);
+        $admin->executeStatement('SET session_replication_role = replica');
+        $admin->executeStatement('DELETE FROM person WHERE id = (SELECT person_id FROM coach WHERE id = ?)', [$coach]);
+        $admin->executeStatement('SET session_replication_role = DEFAULT');
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM coach c JOIN person p ON p.id = c.person_id WHERE c.id = ?', [$coach]), 'témoin : le coach n\'a plus sa fiche');
+
+        $this->ensureKernelShutdownAndBoot();
+        [$code, $output] = $this->runMigrations();
+
+        self::assertNotSame(0, $code, 'la conversion refuse un coach sans sa fiche : ' . $output);
+        self::assertNotContains(self::COACH_IDENTITY_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration n\'est pas enregistrée');
+        self::assertTrue($this->tableExists($admin, 'person'), 'la table des fiches reste');
+        self::assertTrue($this->columnExists($admin, 'coach', 'person_id'), 'la colonne qui désigne la fiche reste');
+        self::assertFalse($this->columnExists($admin, 'coach', 'first_name'), 'aucune colonne d\'identité n\'est posée sur le coach');
+        self::assertSame(1, (int) $admin->fetchOne('SELECT COUNT(*) FROM coach WHERE id = ?', [$coach]), 'le coach fautif reste, visible');
+    }
+
     /** La base du cas (copie du modèle et décor de sa référence), puis le noyau branché sur elle. */
     protected function setUp(): void
     {
@@ -1485,6 +1585,32 @@ final class Lot4MigrationChainTest extends KernelTestCase
         }
 
         return $plans;
+    }
+
+    /**
+     * L'identité de chaque coach du décor, lue sur sa fiche (`person`, avant la PR 7a) ou sur sa ligne (`coach`, après).
+     *
+     * @param 'coach'|'person' $source
+     *
+     * @return array<string, list<mixed>> identifiant du coach => [prénom, nom, e-mail, téléphone, genre]
+     */
+    private function identityOfEachCoach(Connection $admin, string $source): array
+    {
+        $columns = implode(', ', array_map(static fn (string $column): string => ('person' === $source ? 'p.' : 'c.') . $column, self::IDENTITY_COLUMNS));
+        $sql = 'person' === $source
+            ? \sprintf('SELECT c.id, %s FROM coach c JOIN person p ON p.id = c.person_id AND p.club_id = c.club_id ORDER BY c.id', $columns)
+            : \sprintf('SELECT c.id, %s FROM coach c ORDER BY c.id', $columns);
+        $identities = [];
+        foreach ($admin->fetchAllAssociative($sql) as $row) {
+            $identities[(string) $row['id']] = array_values(array_intersect_key($row, array_flip(self::IDENTITY_COLUMNS)));
+        }
+
+        return $identities;
+    }
+
+    private function tableExists(Connection $admin, string $table): bool
+    {
+        return 1 === (int) $admin->fetchOne('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \'public\' AND table_name = ?', [$table]);
     }
 
     private function columnExists(Connection $admin, string $table, string $column): bool

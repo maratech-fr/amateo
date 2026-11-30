@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Behat;
 
+use App\Tests\PersonTraceSweep;
 use Behat\Gherkin\Node\TableNode;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
@@ -36,6 +37,10 @@ use RuntimeException;
  * équipe, aucun gymnase, aucun coach, aucune catégorie ne naît ni ne part. Les séances de la version 1 — réservée,
  * libre, de groupe — retrouvent ce qui les tient. Même témoin : avant le chargement, chaque famille diffère. Les cas
  * nombreux (références disparues, autres plans, équipe engagée) sont prouvés par `Integration/Plans/LoadVersionTest`.
+ *
+ * Lot 6, PR 7a (ligne 43 du plan) : un coach supprimé n'est pas ramené par « Charger » une version d'avant, ni sa ligne,
+ * ni son nom, son e-mail ou son téléphone, ni ses liens de coach principal ; dans le planning de saison (un solve) comme
+ * dans des vacances (socle validé, vacances transcrites, sans second solve).
  */
 final class LoadVersionContext extends BaseContext
 {
@@ -66,6 +71,12 @@ final class LoadVersionContext extends BaseContext
 
     /** @var array<string, string> séances de la version 1 par sorte (réservée, libre, de groupe), juste avant le chargement */
     private array $versionOneSessions = [];
+
+    /** @var array{firstName: string, lastName: string, email: string, phone: string} l'identité de Camille, propre au scénario (lot 6, PR 7a) */
+    private array $camilleIdentity = ['firstName' => '', 'lastName' => '', 'email' => '', 'phone' => ''];
+
+    /** La version d'avant la suppression de Camille, que le scénario « charge ». */
+    private string $versionBeforeId = '';
 
     #[Given('un planning de saison en version 2')]
     public function unPlanningDeSaisonEnVersion2(): void
@@ -262,6 +273,99 @@ final class LoadVersionContext extends BaseContext
     public function chaqueEquipeALesSeancesDeLaVersion1(): void
     {
         $this->assertFamiliesAreThoseOfVersionOne(['séances par équipe']);
+    }
+
+    /**
+     * Lot 6, PR 7a (ligne 43 du plan) : Camille, du petit club, reçoit un nom de famille, un e-mail et un téléphone propres
+     * au scénario (le geste de l'étape Coachs, `PUT /api/coaches/{id}`), cherchés dans toute la base après « Charger ».
+     */
+    #[Given('/^un petit club dont « Camille », joignable par mail et par téléphone, entraîne « SM1 » et « U13M1 »$/u')]
+    public function unPetitClubDontCamilleJoignable(): void
+    {
+        $this->buildSmallClub();
+        $this->camilleIdentity = [
+            'firstName' => 'Camille',
+            'lastName' => 'Durand-' . ucfirst(strtr(strtolower(substr($this->smallClubAra, -8)), '0123456789', 'ghijklmnop')),
+            'email' => 'camille.' . strtolower($this->smallClubAra) . '@smoke.fr',
+            'phone' => '06' . substr(str_pad((string) crc32($this->smallClubAra), 8, '0', \STR_PAD_LEFT), 0, 8),
+        ];
+        $this->expectStatus($this->apiPut(\sprintf('coaches/%s', $this->smallClubCoachIds['Camille']), $this->camilleIdentity, $this->smallClubToken), [200], 'la saisie du nom, de l\'e-mail et du téléphone de Camille');
+        if ('2' !== $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM team_coach WHERE coach_id = \'%s\' AND role = \'MAIN\' AND team_id IN (\'%s\', \'%s\')', $this->smallClubCoachIds['Camille'], $this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['U13M1']), admin: true)) {
+            throw new RuntimeException('décor : Camille devrait être la coach principale de SM1 et de U13M1');
+        }
+    }
+
+    /**
+     * La version d'avant : pour le planning de saison, une génération (un solve) ; pour les vacances de février, le socle
+     * généré et validé, puis les vacances nées et transcrites du socle (une version, sans solve).
+     */
+    #[Given('/^(?P<plan>le planning de saison|les vacances de février) a une version où « Camille » entraîne$/u')]
+    public function unPlanningAUneVersionOuCamilleEntraine(string $plan): void
+    {
+        if ('le planning de saison' === $plan) {
+            $this->versionBeforeId = $this->generateSmallClubSeason();
+        } else {
+            $this->generateAndValidateSmallClubSocle();
+            $start = $this->smallClubFutureMonday(28, 5);
+            $entry = $this->apiPost('calendar_entries', [
+                'kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances de février',
+                'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+            ], $this->smallClubToken);
+            $this->versionBeforeId = $this->transcribeSmallClubSocleToPlan($this->openSmallClubPeriodPlan($this->createdId($entry, 'les vacances de février')));
+        }
+        $named = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id = \'%s\' AND coach_id = \'%s\'', $this->versionBeforeId, $this->smallClubCoachIds['Camille']), admin: true);
+        if ('0' === $named) {
+            throw new RuntimeException(\sprintf('décor : la version de %s ne nomme Camille sur aucune séance', $plan));
+        }
+    }
+
+    /** Le geste de la fenêtre de suppression (annonce lue, confirmation par son jeton), puis « Charger » (`POST /api/schedules/{id}/load`). */
+    #[When('/^je supprime le coach « Camille » puis charge la version d\'avant de (?P<plan>le planning de saison|les vacances de février)$/u')]
+    public function jeSupprimeCamillePuisChargeLaVersionDAvant(string $plan): void
+    {
+        foreach ($this->camilleIdentity as $field => $value) {
+            if ('firstName' !== $field && '' === $this->dbalScalar(PersonTraceSweep::sql([$value]), admin: true)) {
+                throw new RuntimeException(\sprintf('témoin : avant la suppression, le balayage ne trouve pas le %s de Camille', $field));
+            }
+        }
+        $deleted = $this->apiDeleteConfirmed('coaches', $this->smallClubCoachIds['Camille'], $this->smallClubToken);
+        $this->expectStatus($deleted, [204], 'la suppression de Camille');
+        $loaded = $this->apiPost(\sprintf('schedules/%s/load', $this->versionBeforeId), [], $this->smallClubToken);
+        $this->expectStatus($loaded, [200], \sprintf('« Charger » la version d\'avant de %s', $plan));
+    }
+
+    /**
+     * « Charger » ne recrée jamais un coach : ni sa ligne (identifiant, prénom), ni son nom, son e-mail ou son téléphone
+     * ailleurs dans la base (balayage de toutes les colonnes par la connexion d'administration, {@see PersonTraceSweep} ;
+     * le nom reste seulement dans les demandes figées des versions, que seul l'effacement réécrit) ; ses liens de coach
+     * principal ne reviennent pas.
+     */
+    #[Then('/^« Camille » n\'existe pas et « SM1 » et « U13M1 » n\'ont pas de coach principal$/u')]
+    public function camilleNExistePasEtSesEquipesNOntPasDeCoachPrincipal(): void
+    {
+        $club = $this->smallClubId;
+        if ('0' !== $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM coach WHERE club_id = \'%s\' AND id = \'%s\'', $club, $this->smallClubCoachIds['Camille']), admin: true)) {
+            throw new RuntimeException('« Charger » a ramené la ligne de Camille');
+        }
+        $listed = $this->apiGet('coaches', $this->smallClubToken);
+        foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $coach) {
+            if (\is_array($coach) && 'Camille' === ($coach['firstName'] ?? null)) {
+                throw new RuntimeException(\sprintf('après « Charger », l\'écran liste encore un coach Camille : %s', json_encode($coach, \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+        $contacts = $this->dbalScalar(PersonTraceSweep::sql([$this->camilleIdentity['email'], $this->camilleIdentity['phone']]), admin: true);
+        if ('' !== $contacts) {
+            throw new RuntimeException(\sprintf('après la suppression de Camille et « Charger », son e-mail ou son téléphone reste dans : %s', $contacts));
+        }
+        $found = $this->dbalScalar(PersonTraceSweep::sql([$this->camilleIdentity['lastName']]), admin: true);
+        $left = array_diff('' === $found ? [] : explode(', ', $found), ['schedule.snapshot_data', 'schedule.payload_graft']);
+        if ([] !== $left) {
+            throw new RuntimeException(\sprintf('après la suppression de Camille et « Charger », son nom reste hors des demandes figées, dans : %s', implode(', ', $left)));
+        }
+        $main = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM team_coach WHERE club_id = \'%s\' AND role = \'MAIN\' AND team_id IN (\'%s\', \'%s\')', $club, $this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['U13M1']), admin: true);
+        if ('0' !== $main) {
+            throw new RuntimeException(\sprintf('après « Charger », SM1 et U13M1 ont %s lien(s) de coach principal (attendu 0)', $main));
+        }
     }
 
     #[AfterScenario]

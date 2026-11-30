@@ -12,7 +12,6 @@ use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\Constraint;
 use App\Entity\Feedback;
-use App\Entity\Person;
 use App\Entity\Place;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
@@ -54,8 +53,8 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  * {@see PersonEraserTest},
  * {@see ErasePersonCommandTest}). Il pose, par le relevé du §2 du plan
  * (`specs/evolution/lot-conception-3-personnes-et-lieux.md`), chaque endroit où vit ce qui vient de
- * « Camille Durand » : sa fiche, ses rôles dans la saison en cours ET la saison passée (archivée,
- * lecture seule), ses séances, son indisponibilité, la demande figée et la photo d'une version, deux
+ * « Camille Durand » : ses deux lignes de coach, saison en cours ET saison passée (archivée, lecture
+ * seule), chacune avec son nom, son e-mail et son téléphone (lot 6, PR 7a), ses séances, son indisponibilité, la demande figée et la photo d'une version, deux
  * diagnostics (l'un porte son identifiant, l'autre, d'une autre équipe, la cite seulement), sa doléance
  * commentée, le lien de la collecte ouverte, deux signalements (planning nommé ; génération en échec,
  * composé par le vrai {@see FeedbackContextEnricher}), deux messages de la boîte d'un club de
@@ -105,8 +104,8 @@ trait PersonErasureDecorTrait
         $clubB = $this->erasureClub('B ' . $uid, false);
         $year = SeasonResolver::seasonYear(new DateTimeImmutable('today'));
         $seasonB = $this->erasureSeason($clubB, $year, SeasonStatus::ACTIVE);
-        $homonym = $this->newCoach($clubB->getId(), $seasonB->getId(), self::ERASED_FIRST_NAME, $this->decor['lastName']);
-        $this->personOfDecorCoach($homonym)->setEmail('camille.durand.' . $uid . '@club-b.fr')->setPhone('0699999999');
+        $homonym = $this->newCoach($clubB->getId(), $seasonB->getId(), self::ERASED_FIRST_NAME, $this->decor['lastName'])
+            ->setEmail('camille.durand.' . $uid . '@club-b.fr')->setPhone('0699999999');
         $em->flush();
         $scheduleB = $this->erasureSchedule($clubB, $seasonB, ScheduleStatus::COMPLETED);
         $this->decor['pdfB'] = $this->storePdf($scheduleB, $seasonB);
@@ -116,7 +115,7 @@ trait PersonErasureDecorTrait
         $em->flush();
         $this->decor += [
             'clubB' => $clubB->getId(), 'seasonB' => $seasonB->getId(), 'homonymCoach' => $homonym->getId(),
-            'homonymPerson' => $homonym->getPersonId(), 'scheduleB' => $scheduleB->getId(), 'feedbackB' => $feedbackB->getId(),
+            'scheduleB' => $scheduleB->getId(), 'feedbackB' => $feedbackB->getId(),
         ];
 
         // Club A.
@@ -124,12 +123,12 @@ trait PersonErasureDecorTrait
         $previous = $this->erasureSeason($club, $year - 1, SeasonStatus::ARCHIVED);
         $current = $this->erasureSeason($club, $year, SeasonStatus::ACTIVE);
 
-        $camille = $this->newCoach($club->getId(), $current->getId(), self::ERASED_FIRST_NAME, $this->decor['lastName']);
+        // Lot 6, PR 7a : une ligne de coach par saison, chacune avec son nom, son e-mail et son téléphone.
+        $camille = $this->newCoach($club->getId(), $current->getId(), self::ERASED_FIRST_NAME, $this->decor['lastName'])
+            ->setEmail($this->decor['email'])->setPhone($this->decor['phone']);
         $dominique = $this->newCoach($club->getId(), $current->getId(), 'Dominique', 'Martin');
-        $em->flush();
-        $camillePerson = $this->personOfDecorCoach($camille)->setEmail($this->decor['email'])->setPhone($this->decor['phone']);
-        $camillePast = new Coach($camillePerson)->setClubId($club->getId())->setSeasonId($previous->getId());
-        $em->persist($camillePast);
+        $camillePast = $this->newCoach($club->getId(), $previous->getId(), self::ERASED_FIRST_NAME, $this->decor['lastName'])
+            ->setEmail($this->decor['email'])->setPhone($this->decor['phone']);
         $em->flush();
 
         // Saison en cours : U13M1 (Camille seule), U15M1 (Camille puis Dominique, deux principaux), SM1 (Dominique).
@@ -221,8 +220,8 @@ trait PersonErasureDecorTrait
 
         $this->decor += [
             'club' => $club->getId(), 'current' => $current->getId(), 'previous' => $previous->getId(),
-            'person' => $camille->getPersonId(), 'coach' => $camille->getId(), 'coachPast' => $camillePast->getId(),
-            'dominique' => $dominique->getId(), 'dominiquePerson' => $dominique->getPersonId(),
+            'coach' => $camille->getId(), 'coachPast' => $camillePast->getId(),
+            'dominique' => $dominique->getId(),
             'u13' => $u13->getId(), 'u15' => $u15->getId(), 'sm1' => $sm1->getId(), 'pastTeam' => $pastTeam->getId(),
             'rule' => $rule->getId(), 'v1' => $v1->getId(), 'v0' => $v0->getId(), 'failed' => $failed->getId(),
             'ownDiagnostic' => $own->getId(), 'citedDiagnostic' => $cited->getId(),
@@ -398,12 +397,14 @@ trait PersonErasureDecorTrait
         return $path;
     }
 
-    private function personOfDecorCoach(Coach $coach): Person
+    /**
+     * Ses deux lignes de coach, saison en cours et saison passée : ce que le support désigne pour l'effacer en entier.
+     *
+     * @return list<string>
+     */
+    private function erasedCoachLines(): array
     {
-        $person = $coach->personGivenAtCreation();
-        \assert($person instanceof Person);
-
-        return $person;
+        return [$this->decor['coach'], $this->decor['coachPast']];
     }
 
     private function uuid(): string

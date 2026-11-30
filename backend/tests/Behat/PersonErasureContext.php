@@ -15,7 +15,9 @@ use RuntimeException;
  * Promesse : effacer une personne (RGPD, article 17 ; commande de support `app:people:erase`,
  * lot conception 3, PR 3) efface tout ce qui vient d'elle. Après l'effacement, plus aucune colonne de
  * la base ne contient son nom, son mail, son téléphone ni le commentaire de sa doléance ; ses séances
- * restent, sans coach ; la collecte ouverte désigne le coach suivant.
+ * restent, sans coach ; la collecte ouverte désigne le coach suivant. Lot 6, PR 7a : la commande désigne
+ * chaque ligne de coach, une par saison (la saison suivante préparée en recopie une) ; une ligne du même nom
+ * non désignée est nommée par son identifiant dans la sortie, jamais effacée.
  *
  * Décor fait par les VRAIS gestes, sur un petit club inscrit par l'API ({@see SmallClubFixtureTrait}) :
  * saisie des coachs, de l'indisponibilité, génération du socle, collecte envoyée et réponse publique
@@ -34,7 +36,15 @@ use RuntimeException;
  */
 final class PersonErasureContext extends BaseContext
 {
+    use SeasonCalendarDayTrait;
     use SmallClubFixtureTrait;
+
+    /** La ligne de coach de la saison suivante préparée, et la sortie de la commande d'effacement (lot 6, PR 7a). */
+    private string $nextSeasonCoachId = '';
+
+    private string $nextSeasonId = '';
+
+    private string $eraseOutput = '';
 
     private string $scheduleId = '';
 
@@ -186,14 +196,43 @@ final class PersonErasureContext extends BaseContext
     }
 
     /**
-     * Le geste du support. Avant lui, le balayage est prouvé sur le décor : il doit trouver la personne
-     * dans sa fiche, la demande figée, le signalement et sa doléance (et la boîte, en démonstration).
+     * Lot 6, PR 7a : la saison suivante préparée (`POST /api/seasons/{id}/transition`, offre complète réglée par le geste
+     * support `app:clubs:set-plan`) donne à la coach une seconde ligne, sa copie. La préparation n'ouvre qu'au 1er mai :
+     * l'horloge de dev se fige le 15 mai le temps du geste, puis se relâche (la collecte et l'effacement vivent au jour réel).
      */
-    #[When('/^le support efface la personne « (?P<coach>[^»]+) »$/u')]
-    public function leSupportEffaceLaPersonne(string $coach): void
+    #[Given('/^« (?P<coach>[^»]+) » coach de la saison en cours et de la saison suivante préparée$/u')]
+    public function coachDeLaSaisonEnCoursEtDeLaSuivante(string $coach): void
+    {
+        $this->runConsole(['php', 'bin/console', 'app:clubs:set-plan', '--club=' . $this->smallClubId, '--plan=complete', '--tier=palier-1', '--paid-season=next']);
+        $currentSeasonId = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM season WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
+        $this->pinDevClock($this->seasonDay('15 mai de la saison en cours'), $this->smallClubToken);
+
+        try {
+            $prepared = $this->apiPost(\sprintf('seasons/%s/transition', $currentSeasonId), [], $this->smallClubToken);
+        } finally {
+            $this->releaseDevClock($this->smallClubToken);
+        }
+        $seasonId = $prepared['json']['seasonId'] ?? null;
+        if (201 !== $prepared['status'] || !\is_string($seasonId)) {
+            throw new RuntimeException(\sprintf('préparer la saison suivante a répondu %d (201 attendu) : %s', $prepared['status'], json_encode($prepared['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->nextSeasonId = $seasonId;
+        $next = $this->coachOfSeason(explode(' ', $coach, 2)[0], $seasonId);
+        $this->nextSeasonCoachId = (string) $next['id'];
+        if ($this->nextSeasonCoachId === $this->smallClubCoachIds[$coach]) {
+            throw new RuntimeException('témoin : la saison suivante devrait porter une ligne de coach à elle');
+        }
+    }
+
+    /**
+     * Le geste du support, toutes ses lignes désignées. Avant lui, le balayage est prouvé sur le décor : il doit trouver
+     * la personne sur sa ligne de coach, la demande figée, le signalement et sa doléance (et la boîte, en démonstration).
+     */
+    #[When('/^le support efface « (?P<coach>[^»]+) » en désignant ses deux lignes$/u')]
+    public function leSupportEffaceSesDeuxLignes(string $coach): void
     {
         $before = explode(', ', $this->traces());
-        $expected = ['person.last_name', 'person.email', 'person.phone', 'coach_wish.comment', 'schedule.snapshot_data', 'feedback.context'];
+        $expected = ['coach.last_name', 'coach.email', 'coach.phone', 'coach_wish.comment', 'schedule.snapshot_data', 'feedback.context'];
         if ($this->demo) {
             $expected[] = 'club_mailbox_message.body_text';
         }
@@ -205,8 +244,49 @@ final class PersonErasureContext extends BaseContext
         if (0 === $this->copiesCitingErasedCoach()) {
             throw new RuntimeException(\sprintf('décor : avant l\'effacement, aucune copie de version ne cite le rôle de %s', $coach));
         }
+        if ('' === $this->nextSeasonCoachId) {
+            throw new RuntimeException('décor : la saison suivante n\'est pas préparée');
+        }
 
-        $this->runConsole(['php', 'bin/console', 'app:people:erase', '--club=' . $this->smallClubId, '--coach=' . $this->smallClubCoachIds[$coach]]);
+        $this->eraseOutput = $this->runConsole(['php', 'bin/console', 'app:people:erase', '--club=' . $this->smallClubId, '--coach=' . $this->smallClubCoachIds[$coach], '--coach=' . $this->nextSeasonCoachId]);
+    }
+
+    #[When('/^le support efface « (?P<coach>[^»]+) » en ne désignant que sa ligne de la saison en cours$/u')]
+    public function leSupportEffaceSaLigneDeLaSaisonEnCours(string $coach): void
+    {
+        $this->erasedCoachId = $this->smallClubCoachIds[$coach];
+        $this->eraseOutput = $this->runConsole(['php', 'bin/console', 'app:people:erase', '--club=' . $this->smallClubId, '--coach=' . $this->erasedCoachId]);
+    }
+
+    /** La sortie de la commande nomme, par son identifiant, la ligne du même nom qu'on ne lui a pas désignée ; elle reste en base. */
+    #[Then('la commande nomme sa ligne de la saison suivante, sans l\'effacer')]
+    public function laCommandeNommeLAutreLigneSansLEffacer(): void
+    {
+        if (!str_contains($this->eraseOutput, $this->nextSeasonCoachId)) {
+            throw new RuntimeException(\sprintf('la sortie de la commande ne nomme pas la ligne %s de la saison suivante : %s', $this->nextSeasonCoachId, $this->eraseOutput));
+        }
+        if ('1' !== $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM coach WHERE id=\'%s\'', $this->nextSeasonCoachId), admin: true)) {
+            throw new RuntimeException(\sprintf('la ligne %s de la saison suivante, non désignée, a été effacée', $this->nextSeasonCoachId));
+        }
+    }
+
+    #[Then('/^« (?P<coach>[^»]+) » n\'a plus de ligne dans la saison en cours$/u')]
+    public function nAPlusDeLigneDansLaSaisonEnCours(string $coach): void
+    {
+        if ('0' !== $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM coach WHERE id=\'%s\'', $this->smallClubCoachIds[$coach]), admin: true)) {
+            throw new RuntimeException(\sprintf('la ligne désignée de %s, saison en cours, est encore en base', $coach));
+        }
+    }
+
+    /** Lue comme l'écran la lit : `GET /api/coaches` dans la saison suivante. */
+    #[Then('/^dans la saison suivante, « (?P<coach>[^»]+) » garde son nom, son mail et son téléphone$/u')]
+    public function gardeSonIdentiteDansLaSaisonSuivante(string $coach): void
+    {
+        $next = $this->coachOfSeason(explode(' ', $coach, 2)[0], $this->nextSeasonId);
+        $kept = [$next['lastName'] ?? null, $next['email'] ?? null, $next['phone'] ?? null];
+        if ([$this->lastName, $this->email, $this->phone] !== $kept) {
+            throw new RuntimeException(\sprintf('dans la saison suivante, %s porte %s (attendu son nom, son mail et son téléphone)', $coach, json_encode($kept, \JSON_UNESCAPED_UNICODE)));
+        }
     }
 
     #[Then('plus aucune colonne de la base ne contient son nom, son mail, son téléphone ni son commentaire')]
@@ -270,7 +350,25 @@ final class PersonErasureContext extends BaseContext
     #[AfterScenario]
     public function nettoyer(): void
     {
+        $this->releaseDevClock($this->smallClubToken);
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Le coach d'une saison, lu comme l'écran le lit : `GET /api/coaches` dans cette saison (`X-Season-Id`).
+     *
+     * @return array<mixed>
+     */
+    private function coachOfSeason(string $firstName, string $seasonId): array
+    {
+        $listed = $this->apiGet('coaches', $this->smallClubToken, ['X-Season-Id' => $seasonId]);
+        foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $member) {
+            if (\is_array($member) && ($member['firstName'] ?? null) === $firstName && \is_string($member['id'] ?? null)) {
+                return $member;
+            }
+        }
+
+        throw new RuntimeException(\sprintf('aucun coach « %s » dans la saison %s (HTTP %d)', $firstName, $seasonId, $listed['status']));
     }
 
     /** Les copies d'état des versions du club qui citent l'identifiant du rôle effacé (connexion d'administration). */
