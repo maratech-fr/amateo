@@ -37,7 +37,10 @@ import { useStepValidation } from "./lib/useStepValidation";
 import { matchVenueIds } from "@/features/matches/lib/matchAccess";
 import { useVenueMatchWindows } from "@/features/matches/queries";
 
-import { useVenueSlots, useWizardCoaches, useWizardTeams, useWizardVenues } from "./queries";
+import { useVenueSlots } from "./queries";
+import { useCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { CoachesStep } from "./steps/CoachesStep";
 import { ConstraintsStep } from "./steps/ConstraintsStep";
 import { GenerateStep } from "./steps/GenerateStep";
@@ -251,10 +254,10 @@ export function WizardPage() {
   // On first entry of a guided wizard, land on the first incomplete step (no
   // team → Équipes, …); when everything is filled, land on Récap — the last
   // stop before generating the main plan.
-  const teams = useWizardTeams();
-  const venues = useWizardVenues();
+  const teams = useTeams();
+  const venues = useVenues();
   const slots = useVenueSlots();
-  const coaches = useWizardCoaches();
+  const coaches = useCoaches();
   // P1-4 PR B — même exemption « fenêtre match » que le gate (useStepValidation)
   // et le bandeau (VenuesStep) : la règle vit à TROIS sites, ils bougent ensemble.
   // Un échec de lecture ne bloque pas le positionnement (settled, pas success) :

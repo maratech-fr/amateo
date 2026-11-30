@@ -24,7 +24,10 @@ import { WELLBEING_RULES } from "../lib/implicitRules";
 import { WizardStepLink } from "../WizardStepLink";
 
 import { SectionCountTitle, SummaryRow, TeamTierAccordion } from "./StructureSummary";
-import { useActiveTeams, useActiveVenues, useGridSlots, usePriorityTiers, useReservations, useSharedTrainingBlocks, useWizardCoachPlayers, useWizardCoaches, useWizardConstraints, useWizardTeamCoaches, useWizardTeams, useWizardTeamTags, useWizardVenues } from "../queries";
+import { useActiveTeams, useActiveVenues, useGridSlots, usePriorityTiers, useReservations, useSharedTrainingBlocks, useWizardConstraints, useWizardTeamTags } from "../queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { sharedGroupLabel } from "../lib/sharedTraining";
 import { WIZARD_TEXTS } from "../texts";
 import { useWizardStore } from "../store";
@@ -166,9 +169,9 @@ export function RecapStep() {
   // ACTIFS ; les équipes en pause restent visibles, BARRÉES, dans le détail dépliable —
   // le récap sert à vérifier ce qu'on va générer, y compris ce qu'on a mis en pause.
   // (Le `planId` vient de l'ancre plus bas ; l'ordre des hooks impose de la lire d'abord.)
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
+  const { data: coaches = [] } = useCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
   const periodEntryId = useWizardStore((s) => (s.mode === "period" ? s.calendarEntryId : null));
   const periodAnchorEarly = usePeriodAnchor(periodEntryId);
   const layerPlanId = "period" === periodAnchorEarly.state ? periodAnchorEarly.planId : null;
@@ -184,8 +187,8 @@ export function RecapStep() {
   const { data: entryConflicts } = useEntryConflicts(periodEntryId);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
-  const { data: allTeams = [] } = useWizardTeams();
-  const { data: allVenues = [] } = useWizardVenues();
+  const { data: allTeams = [] } = useTeams();
+  const { data: allVenues = [] } = useVenues();
   const { data: slots = [] } = useGridSlots(layerPlanId);
   // P2-59 — union GENÈSES (datées de l'entrée) ∪ FAITS (datés de la mère), miroir de
   // `CalendarEntry::datedConstraintSourceIds()`. Read-only ici (le récap n'édite pas) : on ne

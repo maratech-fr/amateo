@@ -11,7 +11,9 @@ import { frDateWeekdayNoYear } from "@/shared/lib/date";
 import { todayISO } from "@/shared/lib/clock";
 import { cn } from "@/shared/lib/utils";
 
-import type { Competition, FbiCorrection, Fixture, Team, Venue } from "./api";
+import type { Competition, FbiCorrection, Fixture } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { deadlineDisplay } from "./lib/deadlineLabel";
 import { FIELD_LABEL, seenInFbiLabel } from "./lib/fbiCorrectionLabel";
 

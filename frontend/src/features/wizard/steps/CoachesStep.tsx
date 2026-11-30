@@ -14,21 +14,16 @@ import { capitalizeWord, COACH_GENDER_OPTIONS, playerWord, salariedWord, vehicle
 import { stripDiacritics } from "@/shared/lib/utils";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 
-import type { Coach, CoachPlayerMembership, PriorityTier, Team, TeamCoach, TeamCoachRole } from "../api";
+import type { PriorityTier } from "../api";
+import { type Coach, type CoachPlayerMembership, type TeamCoach, type TeamCoachRole, useCoaches, useCoachPlayers, useCreateCoach, useDeleteCoach, useTeamCoaches, useUpdateCoach } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
 import {
-  useCreateCoach,
   useCreateCoachPlayer,
   useCreateTeamCoach,
-  useDeleteCoach,
   useDeletionImpact,
   useDeleteCoachPlayer,
   useDeleteTeamCoach,
   usePriorityTiers,
-  useUpdateCoach,
-  useWizardCoachPlayers,
-  useWizardCoaches,
-  useWizardTeamCoaches,
-  useWizardTeams,
 } from "../queries";
 import { type CoachGroup, coachGroupOf, groupedCoaches } from "../lib/ranking";
 import { useWizardStore } from "../store";
@@ -317,11 +312,11 @@ export function CoachesStep() {
 }
 
 function CoachesEditor() {
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: teams = [] } = useWizardTeams();
+  const { data: coaches = [] } = useCoaches();
+  const { data: teams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
   // P4-269 — le radar « personne à deux endroits » du planning EN VIGUEUR : compléter le modèle
   // sans régénérer (lier un coach/joueur) peut créer un vrai conflit sur des séances déjà placées.
   // L'encart rafraîchit après chaque mutation de lien (clé invalidée par les mutations).

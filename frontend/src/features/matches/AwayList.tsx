@@ -8,7 +8,8 @@ import { CtcMark } from "@/shared/components/ui/ctc-mark";
 import { OpponentLogo } from "@/shared/components/ui/opponent-logo";
 import { frDateWeekdayNoYear } from "@/shared/lib/date";
 
-import type { Fixture, Team, TeamMatchHabit } from "./api";
+import type { Fixture, TeamMatchHabit } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { AwayTravelChip } from "./AwayTravelChip";
 import { compareAway } from "./lib/awayColumn";
 import { awayHour } from "./lib/awayKickoff";

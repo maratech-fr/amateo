@@ -3,7 +3,10 @@ import type { GridResourceGroup } from "@/features/planning/lib/grid";
 import { SegmentedControl } from "@/shared/components/ui/segmented-control";
 import { groupTeamsByTier, tierGroupLabel } from "@/shared/lib/teamTiers";
 
-import type { Coach, PriorityTier, Team, Venue } from "./api";
+import type { PriorityTier } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import type { MatchFilterMode } from "./lib/matchFilter";
 
 /**

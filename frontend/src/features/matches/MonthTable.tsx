@@ -2,7 +2,10 @@ import { Filter } from "lucide-react";
 
 import { EmptyState } from "@/shared/components/ui/empty-hint";
 
-import type { Coach, Conflict, Fixture, Team, Venue } from "./api";
+import type { Conflict, Fixture } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { MatchRowsTable } from "./MatchRowsTable";
 
 interface MatchRowsGroup {

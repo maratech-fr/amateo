@@ -6,7 +6,7 @@ import { Modal } from "@/shared/components/ui/modal";
 import { frDateShort, frDateWeekdayNoYear } from "@/shared/lib/date";
 import { useWorkingSeason } from "@/shared/session/queries";
 
-import type { Venue } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { useCreateVenueMatchWindow } from "./queries";
 import { MATCHES_TEXTS } from "./texts";
 

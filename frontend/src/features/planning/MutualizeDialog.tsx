@@ -13,7 +13,8 @@ import { dayLabelLong } from "@/shared/lib/days";
 import { type TierLike } from "@/shared/lib/teamTiers";
 import { formatMinutes, parseTime } from "@/shared/lib/time";
 
-import type { MutualizeBody, Slot, Team } from "./api";
+import type { MutualizeBody, Slot } from "./api";
+import type { Team } from "@/shared/structure/teams";
 
 const LABEL_MAX = 40;
 

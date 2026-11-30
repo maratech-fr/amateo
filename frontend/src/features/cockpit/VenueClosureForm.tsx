@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useVenues } from "@/features/planning/queries";
+import { useVenues } from "@/shared/structure/venues";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { VenueSelect } from "@/shared/components/ui/venue-select";

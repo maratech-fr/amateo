@@ -23,7 +23,9 @@ import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { useCanManage } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { Team, TeamPeriodOverride } from "../api";
+import type { TeamPeriodOverride } from "../api";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { effectiveMaxPerDay, periodOverrideBody } from "../lib/periodOverride";
 import { mutualisedTeammateLabel } from "../lib/sharedTraining";
 import {
@@ -35,8 +37,6 @@ import {
   useTeamPeriodOverrides,
   useUpdateTeamPeriodOverride,
   useWizardConstraints,
-  useWizardTeams,
-  useWizardVenues,
 } from "../queries";
 import { SectionCountTitle } from "./StructureSummary";
 import { PeriodAnchorGate } from "./PeriodAnchorGate";
@@ -66,7 +66,7 @@ export function PeriodTeams({ calendarEntryId }: { calendarEntryId: string }) {
 }
 
 function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId: string; schedulePlanId: string }) {
-  const { data: teams = [] } = useWizardTeams();
+  const { data: teams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
   // Le TYPE de période : une fermeture garde tout le club (structure verrouillée). Lu comme PeriodConstraints le fait.
   const { data: entry } = useCalendarEntry(calendarEntryId);
@@ -99,7 +99,7 @@ function PeriodTeamsPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId
       .map((c) => [c.scopeTargetId as string, c.id]),
   );
   // Bulle, PR 3b — le repère dit la photo que la règle porte (jour de la demande, créneaux gardés), lue telle que servie.
-  const { data: venues = [] } = useWizardVenues();
+  const { data: venues = [] } = useVenues();
   const seasonSlotsLabelOf = (teamId: string): string => {
     const rule = datedConstraints.find((c) => c.id === seasonSlotConstraintOf.get(teamId));
     return seasonSlotsPhrase(rule?.config ?? {}, (venueId) => venues.find((v) => v.id === venueId)?.name);

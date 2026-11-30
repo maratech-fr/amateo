@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { usePublicHolidays } from "@/features/cockpit/queries";
-import { useCoachPlayers, useTeamCoaches } from "@/features/planning/queries";
+import { type Coach, useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { Button } from "@/shared/components/ui/button";
 import { EmptyState } from "@/shared/components/ui/empty-hint";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
@@ -18,7 +20,7 @@ import { useCredits } from "@/shared/credits/useCredits";
 import { useMe, useWorkingSeason } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { Category, Coach, Competition, Conflict, Fixture, PlaceMatchesResult, PlacementRunResult, Team, Venue } from "./api";
+import type { Category, Competition, Conflict, Fixture, PlaceMatchesResult, PlacementRunResult } from "./api";
 import { engagementsOf } from "./api/competitions";
 import { CalendarControls } from "./CalendarControls";
 import { ExportMatchesDialog } from "./ExportMatchesDialog";
@@ -51,7 +53,6 @@ import { PhaseTable } from "./PhaseTable";
 import {
   useCategories,
   useCloseFbiCorrection,
-  useCoaches,
   useCompetitions,
   useConflicts,
   useFbiCorrections,
@@ -66,10 +67,8 @@ import {
   useSportCategoryDurations,
   useSubmitFixture,
   useTeamMatchHabits,
-  useTeams,
   useVenueClosures,
   useVenueMatchWindows,
-  useVenues,
 } from "./queries";
 import { useMatchesStore } from "./store";
 import { MATCHES_TEXTS } from "./texts";

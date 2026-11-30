@@ -4,7 +4,10 @@ import { Button } from "@/shared/components/ui/button";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { coachFullName } from "@/shared/lib/coachName";
 
-import type { Coach, Conflict, Team, Venue } from "./api";
+import type { Conflict } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { buildConflictSideLines } from "./lib/conflictSideLines";
 
 /**

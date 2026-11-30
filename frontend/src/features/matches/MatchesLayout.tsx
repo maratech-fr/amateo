@@ -9,7 +9,8 @@ import { frDateSlashed } from "@/shared/lib/date";
 import { cn } from "@/shared/lib/utils";
 import { useSocleValidated } from "@/shared/lib/socle";
 
-import type { Competition, Team } from "./api";
+import type { Competition } from "./api";
+import { type Team, teamsKey } from "@/shared/structure/teams";
 import { openConflictCount } from "./lib/conflictResolution";
 import { composeActiveFilters, composeDisplayedRange } from "./lib/feedbackContext";
 import { listPhases } from "./lib/phaseView";
@@ -84,7 +85,7 @@ export function MatchesLayout() {
   // Le libellé de phase se LIT dans le cache react-query (peuplé par le Calendrier) sans relancer
   // de requête ni s'y abonner — un repère de contexte best-effort : cache vide → plage de phase omise.
   const queryClient = useQueryClient();
-  const phases = listPhases(queryClient.getQueryData<Competition[]>(["competitions"]) ?? [], queryClient.getQueryData<Team[]>(["teams"]) ?? []);
+  const phases = listPhases(queryClient.getQueryData<Competition[]>(["competitions"]) ?? [], queryClient.getQueryData<Team[]>(teamsKey) ?? []);
   const activePhaseId = phases.some((p) => p.competitionId === consultPhaseId) ? consultPhaseId : (phases[0]?.competitionId ?? null);
   const phaseLabel = phases.find((p) => p.competitionId === activePhaseId)?.label ?? null;
   const activeFilters = composeActiveFilters({ filterMode, filterIds, consultKinds, consultFamilies, consultAway });

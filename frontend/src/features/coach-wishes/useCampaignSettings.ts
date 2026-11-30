@@ -1,10 +1,12 @@
 import { type Dispatch, type SetStateAction, useMemo, useState } from "react";
 
 import type { CalendarEntry } from "@/features/cockpit/api";
-import type { PriorityTier, Team } from "@/features/wizard/api";
+import type { PriorityTier } from "@/features/wizard/api";
+import { useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
 import { addDays, isActionableWeek, todayISO } from "@/features/cockpit/lib/date";
 import { useCalendarEntries, useSchedulePlans } from "@/features/cockpit/queries";
-import { usePriorityTiers, useWizardTeamCoaches, useWizardTeams } from "@/features/wizard/queries";
+import { usePriorityTiers } from "@/features/wizard/queries";
 import { useCreateCoachWishCampaign, useUpdateCoachWishCampaign } from "./campaignQueries";
 import { planDerivedWeeks } from "./campaignWeeks";
 
@@ -67,8 +69,8 @@ export function useCampaignSettings({
   existing: CoachWishCampaign | null;
   onCreated: () => void;
 }): CampaignSettings {
-  const teamsQuery = useWizardTeams();
-  const teamCoachesQuery = useWizardTeamCoaches();
+  const teamsQuery = useTeams();
+  const teamCoachesQuery = useTeamCoaches();
   const { data: tiers = [] } = usePriorityTiers();
   const createCampaign = useCreateCoachWishCampaign();
   const updateCampaign = useUpdateCoachWishCampaign();
