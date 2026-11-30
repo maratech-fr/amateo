@@ -6,10 +6,14 @@ namespace App\Tests\Integration;
 
 use App\Entity\Schedule;
 use App\Entity\TeamCoach;
+use App\Enum\ConstraintFamily;
+use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForceCoherence;
+use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
 use App\Plans\SoclePlan;
 use App\Service\EngineClient;
@@ -65,7 +69,10 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  *      à leur place actuelle ;
  *  23 à 25. le filet du lot 9 (`EngineRequestRulesNetDecorTrait`) : le socle au trajet obligatoire réglé, à la
  *      passerelle obligatoire et à la contrainte permanente éteinte ; le même club dans un plan de vacances où la
- *      règle éteinte est cochée ; le placement aux règles de match à bornes ouvertes. Témoins lus en base.
+ *      règle éteinte est cochée ; le placement aux règles de match à bornes ouvertes. Témoins lus en base ;
+ *  26. le socle complet régénéré depuis sa version chargée, une équipe (U15 M) et un gymnase (Sud) décochés du
+ *      planning de saison (lot 6, PR 4) : les sept filtres de la demande d'une période s'y appliquent. Témoins lus
+ *      dans la demande (cas nombreux : `CrossStack/SocleParticipationPayloadParityTest`).
  *
  * Jumeau de conversion : {@see Lot4MigrationChainTest} compare aux MÊMES fichiers les demandes composées
  * sur ce décor écrit en SQL dans le schéma d'avant le lot 4, une fois toutes les migrations jouées.
@@ -551,6 +558,50 @@ final class EngineRequestReferenceTest extends KernelTestCase
         $this->assertSnapshotMatchesPlanStructure($run['schedule']);
     }
 
+    /**
+     * Lot 6, PR 4 (lignes 14 et 18 du plan) : le socle complet, régénéré depuis sa version chargée, où le gestionnaire a
+     * décoché U15 M et le Gymnase Sud du planning de saison. La demande perd l'équipe, la règle qui la vise, sa
+     * passerelle avec U13 F et le groupe qu'elle formait avec SM1 (un membre seul ne fait plus groupe) ; elle perd le
+     * gymnase, ses créneaux, la séance verrouillée et la réservation qu'il porte, et la règle qui le nomme ; les règles,
+     * la séance verrouillée et le gymnase des autres restent.
+     */
+    public function testSocleWithATeamAndAVenueUnchecked(): void
+    {
+        $this->seedEngineRequestCompleteSocle();
+        $this->erConstraint(61, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::FACILITY, RuleIntensity::PREFERRED, ['forbiddenVenueId' => self::ER_VENUE_SUD]);
+        $this->seedSocleVersion(self::ER_SOCLE_V1, ScheduleStatus::COMPLETED, [
+            [1, self::ER_TEAM_SM1, self::ER_VENUE_NORD, 3, '18:00', LockLevel::HARD],
+            [2, self::ER_TEAM_U13, self::ER_VENUE_SUD, 4, '19:30', LockLevel::HARD],
+        ]);
+        $this->loadSocle(self::ER_SOCLE_V1);
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->lineOf($this->erSeasonPlanId(), self::ER_TEAM_U15)->setParticipating(false);
+        $venueLines = $composition->venuesOf($this->erSeasonPlanId());
+        self::assertArrayHasKey(self::ER_VENUE_SUD, $venueLines, 'le Gymnase Sud a sa ligne au planning de saison');
+        $venueLines[self::ER_VENUE_SUD]->setParticipating(false);
+        $this->erEm()->flush();
+        $this->seedSocleVersion(self::ER_SOCLE_V2, ScheduleStatus::PENDING);
+
+        $run = $this->runGeneration(self::ER_SOCLE_V2, sourceScheduleId: self::ER_SOCLE_V1);
+
+        $body = $run['body'];
+        self::assertSame([self::ER_TEAM_U13, self::ER_TEAM_SM1], array_column($this->listOf($body, 'teams'), 'id'), 'U15 M, décochée, sort du roster');
+        self::assertSame([self::ER_VENUE_NORD], array_column($this->listOf($body, 'venues'), 'id'), 'le Gymnase Sud, décoché, sort de la demande avec ses créneaux');
+        self::assertSame([], $this->blockRows($body), 'le groupe U15 M + SM1 n\'a plus qu\'un membre coché : il ne part pas');
+        self::assertSame([], $this->listOf($body, 'teamLinks'), 'la passerelle U13 F – U15 M perd U15 M : elle ne part pas');
+        $rules = $this->listOf($body, 'constraints');
+        self::assertSame([], array_values(array_filter($rules, static fn (array $row): bool => self::ER_TEAM_U15 === ($row['scopeTargetId'] ?? null))), 'aucune règle ne vise U15 M');
+        self::assertSame([], array_values(array_filter($rules, static fn (array $row): bool => \in_array(self::ER_VENUE_SUD, \is_array($row['config'] ?? null) ? $row['config'] : [], true))), 'aucune règle ne nomme le Gymnase Sud');
+        self::assertContains(self::erId('c057', 1), array_column($rules, 'id'), 'la règle de U13 F part');
+        self::assertContains(self::erId('c057', 3), array_column($rules, 'id'), 'la règle de SM1 qui nomme le Gymnase Nord part');
+        $pins = array_map(static fn (array $slot): string => $slot['teamId'] . '|' . $slot['venueId'], $this->listOf($body, 'slotTemplates'));
+        self::assertContains(self::ER_TEAM_SM1 . '|' . self::ER_VENUE_NORD, $pins, 'la séance verrouillée de SM1 au Gymnase Nord part');
+        self::assertSame([], array_values(array_filter($pins, static fn (string $pin): bool => str_ends_with($pin, '|' . self::ER_VENUE_SUD))), 'ni la séance verrouillée ni la réservation du Gymnase Sud ne partent');
+        $this->assertReference('socle-26-equipe-et-gymnase-decoches', $body);
+        $this->assertGenerationCoherence($body, $run['schedule'], ['previousAssignments']);
+        $this->assertSnapshotMatchesPlanStructure($run['schedule']);
+    }
+
     /** Le placement des matchs quand les règles de match ont des bornes ouvertes (sans début, sans fin, ni l'un ni l'autre). */
     public function testPlacementWithOpenBoundMatchRules(): void
     {
@@ -699,5 +750,17 @@ final class EngineRequestReferenceTest extends KernelTestCase
             static fn (array $block): array => [$block['id'] ?? null, $block['teamIds'] ?? null],
             array_values(array_filter(\is_array($body['sharedBlocks'] ?? null) ? $body['sharedBlocks'] : [], \is_array(...))),
         );
+    }
+
+    /**
+     * Les lignes d'une liste de la demande (celles qui sont des tableaux).
+     *
+     * @param array<string, mixed> $body
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function listOf(array $body, string $key): array
+    {
+        return array_values(array_filter(\is_array($body[$key] ?? null) ? $body[$key] : [], \is_array(...)));
     }
 }

@@ -39,6 +39,7 @@ use RuntimeException;
  */
 final class LoadVersionContext extends BaseContext
 {
+    use PlanCheckboxTrait;
     use SmallClubFixtureTrait;
 
     /** Les quatre familles comparées, dans l'ordre des messages. */
@@ -99,6 +100,32 @@ final class LoadVersionContext extends BaseContext
             if ($now[$family] === $this->versionOneState[$family]) {
                 throw new RuntimeException(\sprintf('témoin : %s de la version 2 devrait différer de la version 1 (« %s »)', $family, $now[$family]));
             }
+        }
+    }
+
+    /**
+     * Lot 6, PR 4 (ligne 20 du plan) : après la version 2, le gestionnaire décoche une équipe et un gymnase du planning
+     * de saison (`PUT /api/plan_teams|plan_venues/{id}`). Témoin : les deux cases sont décochées en base.
+     */
+    #[Given('/^« (?P<team>[^»]+) » et le « (?P<venue>[^»]+) » décochés du planning de saison après la version 2$/u')]
+    public function uneEquipeEtUnGymnaseDecochesApresLaVersion2(string $team, string $venue): void
+    {
+        $plan = $this->seasonPlanOf($this->smallClubSeason());
+        $this->checkInPlan($plan, 'team', $this->smallClubTeamIds[$team], false, $this->smallClubToken);
+        $this->checkInPlan($plan, 'venue', $this->smallClubVenueIds[$venue], false, $this->smallClubToken);
+        if (['false', 'false'] !== [$this->caseIn($plan, 'team', $this->smallClubTeamIds[$team]), $this->caseIn($plan, 'venue', $this->smallClubVenueIds[$venue])]) {
+            throw new RuntimeException('témoin : les deux cases devraient être décochées avant le chargement');
+        }
+    }
+
+    /** « Charger » la version 1 ramène ses coches : l'équipe et le gymnase cochés à sa génération le sont de nouveau. */
+    #[Then('/^« (?P<team>[^»]+) » et le « (?P<venue>[^»]+) » sont de nouveau cochés dans le planning de saison$/u')]
+    public function lEquipeEtLeGymnaseSontDeNouveauCoches(string $team, string $venue): void
+    {
+        $plan = $this->seasonPlanOf($this->smallClubSeason());
+        $cases = [$this->caseIn($plan, 'team', $this->smallClubTeamIds[$team]), $this->caseIn($plan, 'venue', $this->smallClubVenueIds[$venue])];
+        if (['true', 'true'] !== $cases) {
+            throw new RuntimeException(\sprintf('« Charger » la version 1 devrait ramener les deux cases cochées ; équipe, gymnase : %s', json_encode($cases)));
         }
     }
 
@@ -241,6 +268,11 @@ final class LoadVersionContext extends BaseContext
     public function nettoyer(): void
     {
         $this->teardownSmallClub();
+    }
+
+    private function smallClubSeason(): string
+    {
+        return $this->dbalScalar(\sprintf('SELECT id AS behatval FROM season WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
     }
 
     /** @param list<string> $families */

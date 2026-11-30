@@ -19,7 +19,7 @@ use Doctrine\ORM\Mapping as ORM;
  * adresse et sa position vivent sur le lieu au club ({@see Place}) que `placeId` désigne, et se lisent
  * par {@see PlaceDirectory}, jamais ici. Un lieu a au plus un gymnase par saison (`uniq_venue_season_place`).
  */
-#[Family(Level::SEASON, cold: ['canSplit', 'isActive'], ofSocle: true, copiedToNextSeason: true)]
+#[Family(Level::SEASON, cold: ['canSplit'], ofSocle: true, copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: VenueRepository::class)]
 #[ORM\Table(name: 'venue')]
 #[ORM\Index(name: 'idx_venue_club_season', columns: ['club_id', 'season_id'])]
@@ -87,6 +87,7 @@ class Venue implements TenantOwnedInterface
     #[ORM\Column(type: 'json', options: ['default' => '[]'])]
     private array $externalLabels = [];
 
+    // Ni lue ni écrite depuis le lot 6, PR 4 : la participation vit sur la ligne du plan ; la colonne part en PR 10.
     #[ORM\Column(type: 'boolean')]
     private bool $isActive = true;
 

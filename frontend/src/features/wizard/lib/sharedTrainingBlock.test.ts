@@ -11,7 +11,6 @@ const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
   level: null,
   sessionsPerWeek: 2,
   maxSessionsPerDay: 1,
-  isActive: true,
   ...over,
 });
 

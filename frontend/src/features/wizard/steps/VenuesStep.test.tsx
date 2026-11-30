@@ -103,7 +103,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null });
+const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null });
 
 const TERMINAL_VM: StreamState = { connected: true, latest: { scope: "VENUE_MATRIX", done: 10, total: 10, terminal: true, verdict: { filled: 10, unresolved: [] } } };
 const PROGRESS_VM: StreamState = { connected: true, latest: { scope: "VENUE_MATRIX", done: 3, total: 10, terminal: false, verdict: null } };

@@ -63,7 +63,7 @@ final readonly class GenerationBlockersGuard
 
             if ($this->schedulePlanProvisioner->isSeasonSchedule($schedule)) {
                 $payload = $this->scheduleConstraintBuilder->buildForPlan($schedule->getSchedulePlanId());
-                $reservations = $repository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $schedule->getSchedulePlanId()], ['id' => 'ASC']);
+                $reservations = $this->socleReservationsInPayload($clubId, $seasonId, (string) $schedule->getSchedulePlanId());
                 $constraints = $this->constraintRepository->findPermanentByClubSeason($clubId, $seasonId);
             } else {
                 $planId = (string) $schedule->getSchedulePlanId();
@@ -125,6 +125,8 @@ final readonly class GenerationBlockersGuard
         };
 
         return [
+            // Lot 6, PR 4 — un planning où aucune équipe, ou aucun gymnase, ne participe est voué à l'échec.
+            ...$this->noneCheckedBlockers($schedulePlanId),
             ...$this->venueMinimumSaturation($payload)['blockers'],
             // ALIGN-09 — le gate prévient pour un risque, bloque pour une certitude.
             ...$this->preventionWarnings->detectBlockers($payload, $constraintOrigins, $wording),
@@ -135,6 +137,22 @@ final readonly class GenerationBlockersGuard
             // Une équipe ne s'entraîne qu'une fois par jour : la saison bloque, jamais une période ni le comblement.
             ...($forPeriod ? [] : $this->secondSessionSameDayDetector->detect($reservations)['blockers']),
         ];
+    }
+
+    /**
+     * Les réservations du planning de saison qui partent au solveur : celles d'un gymnase décoché restent, en sommeil, hors
+     * de la demande (lot 6, PR 4 ; comme en période). Maison unique, lue aussi par le Récap.
+     *
+     * @return list<Reservation>
+     */
+    public function socleReservationsInPayload(string $clubId, string $seasonId, string $soclePlanId): array
+    {
+        $disabledVenueIds = $this->planComposition->uncheckedOf($soclePlanId)['venues'];
+
+        return array_values(array_filter(
+            $this->entityManager->getRepository(Reservation::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
+            static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()]),
+        ));
     }
 
     /**
@@ -184,6 +202,21 @@ final readonly class GenerationBlockersGuard
         }
 
         return $result;
+    }
+
+    /**
+     * Aucune équipe, ou aucun gymnase, coché dans le plan alors qu'il en a : le motif du Récap.
+     *
+     * @return list<string>
+     */
+    private function noneCheckedBlockers(string $schedulePlanId): array
+    {
+        $none = $this->planComposition->noneChecked($schedulePlanId);
+
+        return [
+            ...($none['teams'] ? ['Aucune équipe ne participe à ce planning : cochez-en au moins une.'] : []),
+            ...($none['venues'] ? ['Aucun gymnase ne participe à ce planning : cochez-en au moins un.'] : []),
+        ];
     }
 
     /**

@@ -8,6 +8,7 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\PlanTeam;
+use App\Entity\PlanVenue;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Sport;
@@ -234,7 +235,7 @@ final class PlanCompositionTest extends WebTestCase
     /**
      * Chantier « bulle », PR 1 (ligne 2 du plan) : le gestionnaire crée un gymnase alors qu'une fermeture et des
      * vacances ont déjà leur plan. Il a sa ligne dans chaque plan de période déjà né, décochée, sans fermeture levée ni
-     * masque ; aucune au plan de saison.
+     * masque. Lot 6, PR 4 : il a aussi sa ligne au planning de saison, cochée, à l'identifiant calculé.
      */
     public function testAVenueCreatedAfterAPeriodsBirthArrivesUntickedInIt(): void
     {
@@ -249,8 +250,9 @@ final class PlanCompositionTest extends WebTestCase
         $expected = ['participates' => false, 'closureLifted' => false, 'dayOverrides' => null];
         self::assertSame($expected, $this->venueLineRow($closure, $venueId), 'la fermeture, née avant, reçoit la ligne du gymnase, décochée');
         self::assertSame($expected, $this->venueLineRow($holiday, $venueId), 'les vacances aussi');
-        self::assertNull($this->venueLineRow($this->seasonPlan(), $venueId), 'aucune ligne au plan de saison');
-        self::assertSame(2, $this->venueLineCountOf($venueId), 'une ligne par plan de période, ni plus ni moins');
+        self::assertSame(['participates' => true, 'closureLifted' => false, 'dayOverrides' => null], $this->venueLineRow($this->seasonPlan(), $venueId), 'lot 6, PR 4 : au planning de saison, sa ligne naît cochée');
+        self::assertSame(PlanVenue::socleLineId($this->seasonPlan(), $venueId), $this->em->getConnection()->fetchOne('SELECT id FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$this->seasonPlan(), $venueId]), 'à l\'identifiant calculé, le même que la conversion');
+        self::assertSame(3, $this->venueLineCountOf($venueId), 'une ligne par plan, planning de saison compris, ni plus ni moins');
     }
 
     /**
@@ -266,7 +268,7 @@ final class PlanCompositionTest extends WebTestCase
         $this->venueLine($holiday, $nord->getId())->setParticipating(false)->setClosureLifted(true)->setDayOverrides([3 => 'CLOSED']);
         $this->em->flush();
         $before = $this->allVenueLines();
-        self::assertCount(1, $before, 'témoin : les vacances ont la ligne du Gymnase Nord');
+        self::assertCount(2, $before, 'témoin : les vacances et le planning de saison (lot 6, PR 4) ont la ligne du Gymnase Nord');
 
         $this->layVenueLines($this->season->getId());
         self::assertSame($before, $this->allVenueLines(), 'la porte rappelée ne change rien, ligne pour ligne');
@@ -276,7 +278,7 @@ final class PlanCompositionTest extends WebTestCase
         $this->layVenueLines($this->season->getId());
         $after = $this->allVenueLines();
         self::assertSame($before, array_intersect_key($after, $before), 'la ligne du Gymnase Nord reste identique');
-        self::assertCount(2, $after, 'le Gymnase Sud, créé depuis, reçoit sa ligne');
+        self::assertCount(4, $after, 'le Gymnase Sud, créé depuis, reçoit ses deux lignes');
         self::assertSame(['participates' => false, 'closureLifted' => false, 'dayOverrides' => null], $this->venueLineRow($holiday, $sud->getId()), 'créé après la naissance des vacances : décoché');
     }
 

@@ -18610,6 +18610,516 @@
                 "summary": "Liveness probe"
             }
         },
+        "/api/plan_teams": {
+            "get": {
+                "operationId": "api_plan_teams_get_collection",
+                "tags": [
+                    "PlanTeam"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanTeam collection",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "type": "object",
+                                    "description": "PlanTeam.jsonld collection.",
+                                    "allOf": [
+                                        {
+                                            "$ref": "#/components/schemas/HydraCollectionBaseSchemaNoPagination"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "member"
+                                            ],
+                                            "properties": {
+                                                "member": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/PlanTeam.jsonld"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanTeam"
+                                    }
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanTeam.html"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "summary": "Retrieves the collection of PlanTeam resources.",
+                "description": "Retrieves the collection of PlanTeam resources.",
+                "parameters": []
+            }
+        },
+        "/api/plan_teams/{id}": {
+            "get": {
+                "operationId": "api_plan_teams_id_get",
+                "tags": [
+                    "PlanTeam"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanTeam resource",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeam.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeam"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeam.html"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Retrieves a PlanTeam resource.",
+                "description": "Retrieves a PlanTeam resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanTeam identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ]
+            },
+            "put": {
+                "operationId": "api_plan_teams_id_put",
+                "tags": [
+                    "PlanTeam"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanTeam resource updated",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeam.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeam"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeam.html"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "400": {
+                        "description": "Invalid input",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "422": {
+                        "description": "An error occurred",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Replaces the PlanTeam resource.",
+                "description": "Replaces the PlanTeam resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanTeam identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ],
+                "requestBody": {
+                    "description": "The updated PlanTeam resource",
+                    "content": {
+                        "application/ld+json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanTeam.PlanTeamInput"
+                            }
+                        },
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanTeam.PlanTeamInput"
+                            }
+                        },
+                        "text/html": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanTeam.PlanTeamInput"
+                            }
+                        }
+                    },
+                    "required": true
+                }
+            }
+        },
+        "/api/plan_venues": {
+            "get": {
+                "operationId": "api_plan_venues_get_collection",
+                "tags": [
+                    "PlanVenue"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanVenue collection",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "type": "object",
+                                    "description": "PlanVenue.jsonld collection.",
+                                    "allOf": [
+                                        {
+                                            "$ref": "#/components/schemas/HydraCollectionBaseSchemaNoPagination"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "member"
+                                            ],
+                                            "properties": {
+                                                "member": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/PlanVenue.jsonld"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanVenue"
+                                    }
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanVenue.html"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "summary": "Retrieves the collection of PlanVenue resources.",
+                "description": "Retrieves the collection of PlanVenue resources.",
+                "parameters": []
+            }
+        },
+        "/api/plan_venues/{id}": {
+            "get": {
+                "operationId": "api_plan_venues_id_get",
+                "tags": [
+                    "PlanVenue"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanVenue resource",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.html"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Retrieves a PlanVenue resource.",
+                "description": "Retrieves a PlanVenue resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanVenue identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ]
+            },
+            "put": {
+                "operationId": "api_plan_venues_id_put",
+                "tags": [
+                    "PlanVenue"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanVenue resource updated",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.html"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "400": {
+                        "description": "Invalid input",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "422": {
+                        "description": "An error occurred",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Replaces the PlanVenue resource.",
+                "description": "Replaces the PlanVenue resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanVenue identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ],
+                "requestBody": {
+                    "description": "The updated PlanVenue resource",
+                    "content": {
+                        "application/ld+json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanVenue.PlanVenueInput"
+                            }
+                        },
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanVenue.PlanVenueInput"
+                            }
+                        },
+                        "text/html": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanVenue.PlanVenueInput"
+                            }
+                        }
+                    },
+                    "required": true
+                }
+            }
+        },
         "/api/training/placed-conflicts": {
             "get": {
                 "operationId": "getTrainingPlacedConflicts",
@@ -33967,6 +34477,298 @@
                 ],
                 "description": "Une R\u00c8GLE DE MATCH du club, \u00e9ditable par le gestionnaire (section Club de l'\u00e9cran\ndes contraintes de match). CRUD r\u00e9serv\u00e9 au gestionnaire. `daysOfWeek` = jours ISO\ncouverts ; `kickoffMin`/`kickoffMax` bornent le coup d'envoi (HH:MM), chacune\nfacultative. `scope` CLUB en \u2462 (TEAM/COACH \u00e0 venir)."
             },
+            "PlanTeam": {
+                "type": "object",
+                "description": "La case d'une \u00e9quipe dans un planning, planning de saison compris : la ligne de l'\u00e9quipe dans ce plan (participe,\ns\u00e9ances par semaine, s\u00e9ances par jour). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ; une ligne\ns'\u00e9crit en partie (un champ absent garde sa valeur). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "properties": {
+                    "id": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "schedulePlanId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "teamId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "participates": {
+                        "default": true,
+                        "type": "boolean"
+                    },
+                    "sessionsPerWeek": {
+                        "default": 0,
+                        "type": "integer"
+                    },
+                    "maxSessionsPerDay": {
+                        "default": 1,
+                        "type": "integer"
+                    },
+                    "source": {
+                        "description": "L'origine de la ligne quand un geste nomm\u00e9 l'a pos\u00e9e (\u00ab mutualisation \u00bb) ; null sinon. Affich\u00e9e, jamais d\u00e9cisive.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "PlanTeam.PlanTeamInput": {
+                "type": "object",
+                "description": "La case d'une \u00e9quipe dans un planning, planning de saison compris : la ligne de l'\u00e9quipe dans ce plan (participe,\ns\u00e9ances par semaine, s\u00e9ances par jour). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ; une ligne\ns'\u00e9crit en partie (un champ absent garde sa valeur). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "properties": {
+                    "participates": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ]
+                    },
+                    "sessionsPerWeek": {
+                        "minimum": 1,
+                        "maximum": 7,
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "maxSessionsPerDay": {
+                        "minimum": 1,
+                        "maximum": 4,
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "PlanTeam.html": {
+                "type": "object",
+                "description": "La case d'une \u00e9quipe dans un planning, planning de saison compris : la ligne de l'\u00e9quipe dans ce plan (participe,\ns\u00e9ances par semaine, s\u00e9ances par jour). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ; une ligne\ns'\u00e9crit en partie (un champ absent garde sa valeur). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "properties": {
+                    "id": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "schedulePlanId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "teamId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "participates": {
+                        "default": true,
+                        "type": "boolean"
+                    },
+                    "sessionsPerWeek": {
+                        "default": 0,
+                        "type": "integer"
+                    },
+                    "maxSessionsPerDay": {
+                        "default": 1,
+                        "type": "integer"
+                    },
+                    "source": {
+                        "description": "L'origine de la ligne quand un geste nomm\u00e9 l'a pos\u00e9e (\u00ab mutualisation \u00bb) ; null sinon. Affich\u00e9e, jamais d\u00e9cisive.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "PlanTeam.jsonld": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/HydraItemBaseSchema"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "schedulePlanId": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "teamId": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "participates": {
+                                "default": true,
+                                "type": "boolean"
+                            },
+                            "sessionsPerWeek": {
+                                "default": 0,
+                                "type": "integer"
+                            },
+                            "maxSessionsPerDay": {
+                                "default": 1,
+                                "type": "integer"
+                            },
+                            "source": {
+                                "description": "L'origine de la ligne quand un geste nomm\u00e9 l'a pos\u00e9e (\u00ab mutualisation \u00bb) ; null sinon. Affich\u00e9e, jamais d\u00e9cisive.",
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    }
+                ],
+                "description": "La case d'une \u00e9quipe dans un planning, planning de saison compris : la ligne de l'\u00e9quipe dans ce plan (participe,\ns\u00e9ances par semaine, s\u00e9ances par jour). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ; une ligne\ns'\u00e9crit en partie (un champ absent garde sa valeur). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
+            },
+            "PlanVenue": {
+                "type": "object",
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "properties": {
+                    "id": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "schedulePlanId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "venueId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "participates": {
+                        "default": true,
+                        "type": "boolean"
+                    },
+                    "closureLifted": {
+                        "default": false,
+                        "type": "boolean"
+                    },
+                    "dayOverrides": {
+                        "description": "Masque de jours d'une p\u00e9riode : jour ISO (1..7) \u2192 OPEN|CLOSED ; null sans masque.",
+                        "type": [
+                            "array",
+                            "null"
+                        ],
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "PlanVenue.PlanVenueInput": {
+                "type": "object",
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "properties": {
+                    "participates": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ]
+                    },
+                    "closureLifted": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ]
+                    },
+                    "dayOverrides": {
+                        "description": "Masque SPARSE envoy\u00e9 : jour ISO (1..7) \u2192 OPEN|CLOSED ; entr\u00e9e brute, valid\u00e9e par {@see self::validateMask}.",
+                        "type": [
+                            "array",
+                            "null"
+                        ],
+                        "items": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
+                    }
+                }
+            },
+            "PlanVenue.html": {
+                "type": "object",
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "properties": {
+                    "id": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "schedulePlanId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "venueId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "participates": {
+                        "default": true,
+                        "type": "boolean"
+                    },
+                    "closureLifted": {
+                        "default": false,
+                        "type": "boolean"
+                    },
+                    "dayOverrides": {
+                        "description": "Masque de jours d'une p\u00e9riode : jour ISO (1..7) \u2192 OPEN|CLOSED ; null sans masque.",
+                        "type": [
+                            "array",
+                            "null"
+                        ],
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "PlanVenue.jsonld": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/HydraItemBaseSchema"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "schedulePlanId": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "venueId": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "participates": {
+                                "default": true,
+                                "type": "boolean"
+                            },
+                            "closureLifted": {
+                                "default": false,
+                                "type": "boolean"
+                            },
+                            "dayOverrides": {
+                                "description": "Masque de jours d'une p\u00e9riode : jour ISO (1..7) \u2192 OPEN|CLOSED ; null sans masque.",
+                                "type": [
+                                    "array",
+                                    "null"
+                                ],
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                ],
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
+            },
             "PriorityTier": {
                 "type": "object",
                 "properties": {
@@ -37201,7 +38003,7 @@
                         ]
                     },
                     "isEngaged": {
-                        "description": "Cette \u00e9quipe joue-t-elle d\u00e9j\u00e0 en comp\u00e9tition ? Vrai d\u00e8s qu'elle porte AU MOINS UN\nmatch, quel qu'en soit le statut : la correspondance faite par l'import FBI entre\nune rencontre et cette \u00e9quipe suffit \u2014 la f\u00e9d\u00e9ration la conna\u00eet. Elle ne peut alors\nplus \u00eatre supprim\u00e9e ni changer de `level`. Son nom, son tier, son `isActive` et ses\ncr\u00e9neaux restent libres.",
+                        "description": "Cette \u00e9quipe joue-t-elle d\u00e9j\u00e0 en comp\u00e9tition ? Vrai d\u00e8s qu'elle porte AU MOINS UN\nmatch, quel qu'en soit le statut : la correspondance faite par l'import FBI entre\nune rencontre et cette \u00e9quipe suffit \u2014 la f\u00e9d\u00e9ration la conna\u00eet. Elle ne peut alors\nplus \u00eatre supprim\u00e9e ni changer de `level`. Son nom, son tier, sa participation \u00e0 un planning et ses\ncr\u00e9neaux restent libres.",
                         "default": false,
                         "type": "boolean"
                     },
@@ -37218,10 +38020,6 @@
                             "integer",
                             "null"
                         ]
-                    },
-                    "isActive": {
-                        "default": false,
-                        "type": "boolean"
                     },
                     "isCtc": {
                         "description": "\u00c9quipe d\u00e9clar\u00e9e \u00ab en entente (CTC) \u00bb \u2014 rep\u00e8re interne, aucun effet moteur.",
@@ -37304,12 +38102,6 @@
                         "description": "S\u00e9ances au plus le m\u00eame jour. Absent au PUT = on garde la valeur ; absent au POST = 1.",
                         "type": [
                             "integer",
-                            "null"
-                        ]
-                    },
-                    "isActive": {
-                        "type": [
-                            "boolean",
                             "null"
                         ]
                     },
@@ -37411,7 +38203,7 @@
                         ]
                     },
                     "isEngaged": {
-                        "description": "Cette \u00e9quipe joue-t-elle d\u00e9j\u00e0 en comp\u00e9tition ? Vrai d\u00e8s qu'elle porte AU MOINS UN\nmatch, quel qu'en soit le statut : la correspondance faite par l'import FBI entre\nune rencontre et cette \u00e9quipe suffit \u2014 la f\u00e9d\u00e9ration la conna\u00eet. Elle ne peut alors\nplus \u00eatre supprim\u00e9e ni changer de `level`. Son nom, son tier, son `isActive` et ses\ncr\u00e9neaux restent libres.",
+                        "description": "Cette \u00e9quipe joue-t-elle d\u00e9j\u00e0 en comp\u00e9tition ? Vrai d\u00e8s qu'elle porte AU MOINS UN\nmatch, quel qu'en soit le statut : la correspondance faite par l'import FBI entre\nune rencontre et cette \u00e9quipe suffit \u2014 la f\u00e9d\u00e9ration la conna\u00eet. Elle ne peut alors\nplus \u00eatre supprim\u00e9e ni changer de `level`. Son nom, son tier, sa participation \u00e0 un planning et ses\ncr\u00e9neaux restent libres.",
                         "default": false,
                         "type": "boolean"
                     },
@@ -37428,10 +38220,6 @@
                             "integer",
                             "null"
                         ]
-                    },
-                    "isActive": {
-                        "default": false,
-                        "type": "boolean"
                     },
                     "isCtc": {
                         "description": "\u00c9quipe d\u00e9clar\u00e9e \u00ab en entente (CTC) \u00bb \u2014 rep\u00e8re interne, aucun effet moteur.",
@@ -37518,7 +38306,7 @@
                                 ]
                             },
                             "isEngaged": {
-                                "description": "Cette \u00e9quipe joue-t-elle d\u00e9j\u00e0 en comp\u00e9tition ? Vrai d\u00e8s qu'elle porte AU MOINS UN\nmatch, quel qu'en soit le statut : la correspondance faite par l'import FBI entre\nune rencontre et cette \u00e9quipe suffit \u2014 la f\u00e9d\u00e9ration la conna\u00eet. Elle ne peut alors\nplus \u00eatre supprim\u00e9e ni changer de `level`. Son nom, son tier, son `isActive` et ses\ncr\u00e9neaux restent libres.",
+                                "description": "Cette \u00e9quipe joue-t-elle d\u00e9j\u00e0 en comp\u00e9tition ? Vrai d\u00e8s qu'elle porte AU MOINS UN\nmatch, quel qu'en soit le statut : la correspondance faite par l'import FBI entre\nune rencontre et cette \u00e9quipe suffit \u2014 la f\u00e9d\u00e9ration la conna\u00eet. Elle ne peut alors\nplus \u00eatre supprim\u00e9e ni changer de `level`. Son nom, son tier, sa participation \u00e0 un planning et ses\ncr\u00e9neaux restent libres.",
                                 "default": false,
                                 "type": "boolean"
                             },
@@ -37535,10 +38323,6 @@
                                     "integer",
                                     "null"
                                 ]
-                            },
-                            "isActive": {
-                                "default": false,
-                                "type": "boolean"
                             },
                             "isCtc": {
                                 "description": "\u00c9quipe d\u00e9clar\u00e9e \u00ab en entente (CTC) \u00bb \u2014 rep\u00e8re interne, aucun effet moteur.",
@@ -38821,10 +39605,6 @@
                             "type": "string"
                         }
                     },
-                    "isActive": {
-                        "default": false,
-                        "type": "boolean"
-                    },
                     "canSplit": {
                         "description": "Divisible court \u2014 a slot here can host 2 teams (per-slot capacity).",
                         "default": false,
@@ -38888,12 +39668,6 @@
                         "maxLength": 180,
                         "type": [
                             "string",
-                            "null"
-                        ]
-                    },
-                    "isActive": {
-                        "type": [
-                            "boolean",
                             "null"
                         ]
                     },
@@ -38975,10 +39749,6 @@
                             "type": "string"
                         }
                     },
-                    "isActive": {
-                        "default": false,
-                        "type": "boolean"
-                    },
                     "canSplit": {
                         "description": "Divisible court \u2014 a slot here can host 2 teams (per-slot capacity).",
                         "default": false,
@@ -39055,10 +39825,6 @@
                                 "items": {
                                     "type": "string"
                                 }
-                            },
-                            "isActive": {
-                                "default": false,
-                                "type": "boolean"
                             },
                             "canSplit": {
                                 "description": "Divisible court \u2014 a slot here can host 2 teams (per-slot capacity).",
@@ -40549,6 +41315,14 @@
         {
             "name": "MatchConstraint",
             "description": "Une R\u00c8GLE DE MATCH du club, \u00e9ditable par le gestionnaire (section Club de l'\u00e9cran\ndes contraintes de match). CRUD r\u00e9serv\u00e9 au gestionnaire. `daysOfWeek` = jours ISO\ncouverts ; `kickoffMin`/`kickoffMax` bornent le coup d'envoi (HH:MM), chacune\nfacultative. `scope` CLUB en \u2462 (TEAM/COACH \u00e0 venir)."
+        },
+        {
+            "name": "PlanTeam",
+            "description": "La case d'une \u00e9quipe dans un planning, planning de saison compris : la ligne de l'\u00e9quipe dans ce plan (participe,\ns\u00e9ances par semaine, s\u00e9ances par jour). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ; une ligne\ns'\u00e9crit en partie (un champ absent garde sa valeur). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
+        },
+        {
+            "name": "PlanVenue",
+            "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
         },
         {
             "name": "PriorityTier",

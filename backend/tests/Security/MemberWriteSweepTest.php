@@ -136,6 +136,8 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/team_period_overrides' => ['/api/team_period_overrides', '{"schedulePlanId":"{period_plan}","teamId":"{team2}"}', 403],
         'PUT /api/team_period_overrides/{id}' => ['/api/team_period_overrides/{team_period_override}', '@get', 403],
         'DELETE /api/team_period_overrides/{id}' => ['/api/team_period_overrides/{team_period_override}', null, 403],
+        'PUT /api/plan_teams/{id}' => ['/api/plan_teams/{plan_team}', '{"participates":false}', 403],
+        'PUT /api/plan_venues/{id}' => ['/api/plan_venues/{plan_venue}', '{"participates":false}', 403],
         'POST /api/coaches' => ['/api/coaches', '{"firstName":"Membre","isEmployee":true}', 403],
         'PUT /api/coaches/{id}' => ['/api/coaches/{coach}', '{"firstName":"Membre","isEmployee":true}', 403],
         'DELETE /api/coaches/{id}' => ['/api/coaches/{coach}', null, 403],

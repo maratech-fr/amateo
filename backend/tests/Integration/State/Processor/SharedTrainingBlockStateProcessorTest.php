@@ -42,7 +42,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
  *    ses séances EFFECTIVES — y compris le cas qui piège, un override de période qui RÉDUIT ;
  *  - la multi-appartenance ENTRE blocs est permise tant que Σ tient ;
  *  - un bloc au MÊME ensemble d'équipes dans la même portée est refusé ;
- *  - une équipe inconnue / inactive est refusée.
+ *  - une équipe inconnue est refusée (lot 6, PR 4 : `isActive` n'est plus lu, la participation vit sur la ligne du plan).
  * Plus le chemin heureux (le bloc + ses membres sont écrits, teamIds triés en sortie).
  */
 #[Group('integration')]
@@ -145,19 +145,6 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
         $this->expectException(ValidationException::class);
         $this->expectExceptionMessage('Une équipe du bloc est inconnue de cette saison.');
         $this->post($this->input([$t1->getId(), $this->uuid()], 1, null), $club, $season);
-    }
-
-    public function testAnInactiveTeamIsRejected(): void
-    {
-        [$club, $season] = $this->seed();
-        $t1 = $this->team($club, $season, 2);
-        $t2 = $this->team($club, $season, 2);
-        $t2->setIsActive(false);
-        $this->em->flush();
-
-        $this->expectException(ValidationException::class);
-        $this->expectExceptionMessage('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
-        $this->post($this->input([$t1->getId(), $t2->getId()], 1, null), $club, $season);
     }
 
     // ── P2-60 : porte 2 — un bloc ne fait pas déborder des réservations INDIVIDUELLES existantes ──

@@ -24,7 +24,7 @@ import type { Venue } from "../api";
  * `onSuccess`) : le correctif peut s'appuyer sur l'un ou l'autre, le test exerce les deux.
  */
 
-const CREATED: Venue = { id: "v2", name: "Beta", color: "#E74C3C", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null };
+const CREATED: Venue = { id: "v2", name: "Beta", color: "#E74C3C", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null };
 
 const h = vi.hoisted(() => ({
   venues: { data: [] as Venue[] },
@@ -89,7 +89,7 @@ vi.mock("../store", () => ({
 
 import { VenuesStep } from "./VenuesStep";
 
-const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null });
+const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null });
 
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);

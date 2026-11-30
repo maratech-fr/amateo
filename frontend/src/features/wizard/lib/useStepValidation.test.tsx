@@ -59,11 +59,10 @@ const team = (id: string, name: string, sessionsPerWeek: number): Team => ({
   gender: null,
   level: null,
   sessionsPerWeek,
-  isActive: true,
   maxSessionsPerDay: 1,
 });
 
-const venue = (id: string, name: string, canSplit: boolean): Venue => ({ id, name, color: null, canSplit, isActive: true });
+const venue = (id: string, name: string, canSplit: boolean): Venue => ({ id, name, color: null, canSplit });
 
 const slot = (venueId: string, dayOfWeek: number, startTime: string, capacity: number): VenueTrainingSlot => ({
   id: `${venueId}-${dayOfWeek}-${startTime}`,

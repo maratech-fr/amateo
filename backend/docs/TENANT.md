@@ -134,10 +134,11 @@ services:
   another club's plan; no key to `team` (the lines are written only by `PlanComposition::ensureLines`). The exception
   route `/api/team_period_overrides` refuses another club's team or plan without writing anything. Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_team`.
-- **The venues of a period plan live on `plan_venue`.** Same pattern: a plain tenant table (`Entity/PlanVenue.php`,
+- **The venues of a plan live on `plan_venue`** (the season plan included since lot 6, PR 4). Same pattern: a plain tenant table (`Entity/PlanVenue.php`,
   filter + RLS), COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, no key to `venue`
   (lines written only by `PlanComposition::ensureLines`). The exception route `/api/venue_period_overrides` refuses
-  another club's venue or plan without writing anything (same 422 as an unknown venue). Guarded by
+  another club's venue or plan without writing anything (same 422 as an unknown venue); `/api/plan_teams` and
+  `/api/plan_venues` (any plan, `?schedulePlanId=` required) are club-scoped by the same filter and RLS. Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_venue`.
 - **The rules and the team links live in their plan.** `constraint` and `team_link` carry a NOT NULL `schedule_plan_id`
   with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; no API

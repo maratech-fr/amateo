@@ -584,7 +584,6 @@ function TeamsEditor() {
       gender: gender || null,
       level: level || null,
       sessionsPerWeek: Number(sessions),
-      isActive: true,
     });
     setName("");
     // Return focus to the name field so the next team can be typed straight away.

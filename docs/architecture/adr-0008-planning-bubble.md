@@ -92,6 +92,20 @@ Une base d'avant la PR 3b se convertit par `app:plans:convert-period-rules` (apr
 `app:plans:capture-version-states`) ; tant qu'elle n'a pas tourné, lire les règles d'un plan qui porte encore une ligne
 `plan_constraint`, ou émettre une règle « garder ses créneaux » sans photo, lève en nommant la commande.
 
+Décision 1, livrée pour le planning de saison (lot 6, PR 4) : le planning de saison porte lui aussi une ligne par équipe
+(`plan_team`) et par gymnase (`plan_venue`, à l'identifiant calculé `PlanVenue::socleLineId`, le même dans la ligne
+vivante et dans la copie de chaque version) ; `Team.isActive` et `Venue.isActive` n'ont plus ni lecteur ni écrivain
+(les colonnes restent jusqu'à la PR 10 du lot 6). Les routes `GET`/`PUT /api/plan_teams` et `/api/plan_venues`
+servent la case de tout plan (`?schedulePlanId=` obligatoire) et n'écrivent aucune autre ligne ; `/api/teams` et
+`/api/venues` ne servent plus `isActive` (le champ reçu est ignoré). La demande du planning de saison
+(`ScheduleConstraintBuilder::buildForSocle`) applique les mêmes filtres que celle d'une période ; la réservation et la
+séance verrouillée d'une équipe décochée sont gardées. Naissance d'une période : la coche, les séances et le plafond
+de chaque équipe, et la coche de chaque gymnase, sont lus sur le planning de saison en vigueur
+(`PlanComposition::ensureLines`) ; « Préparer la saison suivante » reprend les coches. Un plan où aucune équipe, ou
+aucun gymnase, ne participe est refusé 422 au Récap et aux trois guichets de génération
+(`GenerationBlockersGuard`), planning de saison compris. Limite : un gymnase sans ligne est lu coché par
+`PlanComposition::uncheckedOf` et `noneChecked`.
+
 ## Conséquences
 
 - Changer de coach principal ou valider un planning de saison ne coûte plus aucun planning de période : le coût devient un

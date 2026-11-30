@@ -10,7 +10,7 @@ Valider le planning valide aussi un périmètre : les équipes qui font de la co
 filtrer sur le statut serait inerte au moment précis où la garde doit mordre). Sur une équipe
 engagée : changement de `Team.level` par le **PUT générique** → **409, sans
 exception sur ce chemin** (le niveau est repris par la copie d'état d'une version) ;
-nom/créneaux/gymnase/`isActive`/`priorityTierId` restent libres. **La suppression n'est plus
+nom/créneaux/gymnase/`priorityTierId` restent libres. **La suppression n'est plus
 refusée** (lot 6, PR 2, ADR-0008 décision 4) : une équipe engagée se supprime, ses matchs et son
 engagement avec elle, mais seulement en confirmant l'annonce de la suppression (jeton
 `?confirm=`, voir § ci-dessous) ; son niveau reste figé. La règle du niveau vit à un seul endroit

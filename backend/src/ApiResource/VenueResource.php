@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\ApiResource;
 
-use ApiPlatform\Doctrine\Orm\Filter\BooleanFilter;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
@@ -31,7 +30,6 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Put,
     new Delete,
 ], input: VenueInput::class, paginationEnabled: true, paginationItemsPerPage: 30, provider: VenueStateProvider::class, processor: VenueStateProcessor::class)]
-#[ApiFilter(BooleanFilter::class, properties: ['isActive'])]
 #[ApiFilter(SearchFilter::class, properties: ['seasonId' => 'exact'])]
 #[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class VenueResource
@@ -80,9 +78,6 @@ class VenueResource
     #[Groups(['read'])]
     public array $externalLabels = [];
 
-    #[Groups(['read'])]
-    public bool $isActive = false;
-
     /** Divisible court — a slot here can host 2 teams (per-slot capacity). */
     #[Groups(['read'])]
     public bool $canSplit = false;
@@ -102,7 +97,6 @@ class VenueResource
         $dto->source = $entity->getSource();
         $dto->externalRef = $entity->getExternalRef();
         $dto->externalLabels = $entity->getExternalLabels();
-        $dto->isActive = $entity->getIsActive();
         $dto->canSplit = $entity->getCanSplit();
 
         return $dto;

@@ -18,14 +18,34 @@ use RuntimeException;
  * scénario, on crée une version puis on lance la génération (rail asynchrone
  * réel : Messenger → worker → moteur → import), et on attend le statut terminal.
  * Le pointeur du socle est TOUJOURS restauré en fin de scénario, succès ou échec.
+ *
+ * Lot 6, PR 4 (ligne 16 du plan) : sur le petit club de {@see SmallClubFixtureTrait} (palier 60 s), décocher une équipe
+ * ou un gymnase du planning de saison (`PUT /api/plan_teams|plan_venues/{id}`, {@see PlanCheckboxTrait}) puis générer :
+ * l'équipe n'a aucune séance, garde son match ; le gymnase ne reçoit aucune séance et ne part pas au moteur ; chaque
+ * autre équipe a toutes ses séances ; recocher puis régénérer les ramène. Lecture : pointage SQL de la version générée
+ * et de sa demande figée (`snapshot_data`).
  */
 final class SeasonGenerationContext extends BaseContext
 {
+    use PlanCheckboxTrait;
+    use SmallClubFixtureTrait;
+
     private const string USER_EMAIL = 'dev-bccl@amateo.local';
 
     private const int POLL_INTERVAL_SECONDS = 1;
 
     private const int TIMEOUT_SECONDS = 650;
+
+    /** Le match de l'équipe décochée, à l'extérieur, samedi prochain. */
+    private string $fixtureId = '';
+
+    private string $fixtureDate = '';
+
+    /** L'objet décoché du planning de saison : `team|<id>` ou `venue|<id>`. */
+    private string $uncheckedObject = '';
+
+    /** La dernière version de saison générée du petit club. */
+    private string $lastVersionId = '';
 
     private string $token = '';
 
@@ -131,6 +151,158 @@ final class SeasonGenerationContext extends BaseContext
                 \sprintf('UPDATE schedule_plan SET chosen_schedule_id=\'%s\' WHERE club_id=\'%s\' AND type=\'SEASON\'', $target, $this->clubId),
                 admin: true,
             );
+        }
+    }
+
+    #[Given('/^un petit club dont le planning de saison est en vigueur, et un match de « (?P<team>[^»]+) » samedi$/u')]
+    public function unPetitClubEnVigueurEtUnMatchSamedi(string $team): void
+    {
+        $this->buildSmallClub();
+        $this->generateAndValidateSmallClubSocle();
+        $this->fixtureDate = date('Y-m-d', (int) strtotime('next saturday +7 days'));
+        $competition = $this->smallClubStringField($this->apiPost('competitions', [
+            'teamId' => $this->smallClubTeamIds[$team], 'name' => 'Championnat', 'competitionType' => 'CHAMPIONSHIP',
+        ], $this->smallClubToken)['json'], 'id');
+        $this->fixtureId = $this->smallClubStringField($this->apiPost('fixtures', [
+            'teamId' => $this->smallClubTeamIds[$team], 'matchDate' => $this->fixtureDate, 'homeAway' => 'AWAY',
+            'opponentLabel' => 'Adversaire du samedi', 'competitionId' => $competition,
+        ], $this->smallClubToken)['json'], 'id');
+    }
+
+    /** Le geste de la case, dans le Wizard du planning de saison : la ligne de l'objet passe à « ne participe pas ». */
+    #[Given('/^je décoche (?P<kind>l\'équipe|le gymnase) « (?P<name>[^»]+) » du planning de saison$/u')]
+    public function jeDecocheDuPlanningDeSaison(string $kind, string $name): void
+    {
+        $this->uncheckedObject = $this->smallClubObject($kind, $name);
+        [$table, $id] = explode('|', $this->uncheckedObject);
+        $this->checkInPlan($this->smallClubSeasonPlan(), $table, $id, false, $this->smallClubToken);
+    }
+
+    #[When('je génère le planning de saison du petit club')]
+    public function jeGenereLePlanningDeSaisonDuPetitClub(): void
+    {
+        $this->lastVersionId = $this->generateSmallClubSeason();
+    }
+
+    #[When('/^je recoche (?P<kind>l\'équipe|le gymnase) « (?P<name>[^»]+) » et régénère$/u')]
+    public function jeRecocheEtRegenere(string $kind, string $name): void
+    {
+        [$table, $id] = explode('|', $this->smallClubObject($kind, $name));
+        $this->checkInPlan($this->smallClubSeasonPlan(), $table, $id, true, $this->smallClubToken);
+        $this->lastVersionId = $this->generateSmallClubSeason();
+    }
+
+    #[Then('/^« (?P<team>[^»]+) » n\'a aucune séance$/u')]
+    public function lEquipeNAAucuneSeance(string $team): void
+    {
+        $this->assertTheVersionIsNotEmpty();
+        $own = $this->sessionsOfTeam($this->smallClubTeamIds[$team]);
+        if (0 !== $own) {
+            throw new RuntimeException(\sprintf('décochée du planning de saison, %s reçoit %d séance(s)', $team, $own));
+        }
+    }
+
+    #[Then('/^« (?P<team>[^»]+) » a ses (?P<sessions>\d+) séances$/u')]
+    public function lEquipeASesSeances(string $team, string $sessions): void
+    {
+        $own = $this->sessionsOfTeam($this->smallClubTeamIds[$team]);
+        if ((int) $sessions !== $own) {
+            throw new RuntimeException(\sprintf('recochée, %s devrait avoir ses %s séances ; elle en a %d', $team, $sessions, $own));
+        }
+    }
+
+    #[Then('/^aucune séance n\'est au « (?P<venue>[^»]+) », qui ne part pas au moteur$/u')]
+    public function aucuneSeanceAuGymnase(string $venue): void
+    {
+        $this->assertTheVersionIsNotEmpty();
+        $venueId = $this->smallClubVenueIds[$venue];
+        $own = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND venue_id=\'%s\'', $this->lastVersionId, $venueId), admin: true);
+        if ('0' !== $own) {
+            throw new RuntimeException(\sprintf('décoché du planning de saison, le %s reçoit %s séance(s)', $venue, $own));
+        }
+        if ($this->venueWasSent($venueId)) {
+            throw new RuntimeException(\sprintf('décoché du planning de saison, le %s part au moteur avec la demande', $venue));
+        }
+    }
+
+    #[Then('/^le « (?P<venue>[^»]+) » repart au moteur$/u')]
+    public function leGymnaseRepartAuMoteur(string $venue): void
+    {
+        if (!$this->venueWasSent($this->smallClubVenueIds[$venue])) {
+            throw new RuntimeException(\sprintf('recoché, le %s devrait repartir au moteur avec la demande', $venue));
+        }
+    }
+
+    /** Chaque équipe cochée (toutes sauf celle décochée) a autant de séances que sa ligne du planning de saison en demande. */
+    #[Then('chaque autre équipe a toutes ses séances')]
+    public function chaqueAutreEquipeATouteSesSeances(): void
+    {
+        [$table, $unchecked] = explode('|', $this->uncheckedObject);
+        $plan = $this->smallClubSeasonPlan();
+        $short = [];
+        foreach ($this->smallClubTeamIds as $name => $teamId) {
+            if ('team' === $table && $teamId === $unchecked) {
+                continue;
+            }
+            $wanted = (int) $this->dbalScalar(\sprintf('SELECT sessions_per_week AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $plan, $teamId), admin: true);
+            $got = $this->sessionsOfTeam($teamId);
+            if ($got !== $wanted) {
+                $short[] = \sprintf('%s : %d sur %d', $name, $got, $wanted);
+            }
+        }
+        if ([] !== $short) {
+            throw new RuntimeException('chaque autre équipe devrait avoir toutes ses séances ; ' . implode(', ', $short));
+        }
+    }
+
+    #[Then('/^« (?P<team>[^»]+) » garde son match de samedi$/u')]
+    public function lEquipeGardeSonMatch(string $team): void
+    {
+        $kept = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM fixture WHERE id=\'%s\' AND team_id=\'%s\' AND match_date::date=\'%s\'', $this->fixtureId, $this->smallClubTeamIds[$team], $this->fixtureDate),
+            admin: true,
+        );
+        if ('1' !== $kept) {
+            throw new RuntimeException(\sprintf('%s, décochée du planning de saison, devrait garder son match du %s', $team, $this->fixtureDate));
+        }
+    }
+
+    #[AfterScenario]
+    public function nettoyerLePetitClub(): void
+    {
+        $this->teardownSmallClub();
+    }
+
+    /** `team|<id>` ou `venue|<id>` : l'objet du petit club nommé par l'étape. */
+    private function smallClubObject(string $kind, string $name): string
+    {
+        return 'l\'équipe' === $kind ? 'team|' . $this->smallClubTeamIds[$name] : 'venue|' . $this->smallClubVenueIds[$name];
+    }
+
+    private function smallClubSeasonPlan(): string
+    {
+        return $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
+    }
+
+    private function sessionsOfTeam(string $teamId): int
+    {
+        return (int) $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->lastVersionId, $teamId), admin: true);
+    }
+
+    /** Le gymnase figure-t-il dans la demande figée de la dernière version (sa liste `venues`) ? */
+    private function venueWasSent(string $venueId): bool
+    {
+        return '1' === $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'venues\') v WHERE s.id=\'%s\' AND v->>\'id\'=\'%s\'', $this->lastVersionId, $venueId),
+            admin: true,
+        );
+    }
+
+    /** Témoin : la version a des séances — sans lui, « aucune séance » serait vrai d'un planning vide. */
+    private function assertTheVersionIsNotEmpty(): void
+    {
+        if ('0' === $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'', $this->lastVersionId), admin: true)) {
+            throw new RuntimeException('la version générée est vide : le verdict ne prouverait rien');
         }
     }
 

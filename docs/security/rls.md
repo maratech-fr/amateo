@@ -130,10 +130,10 @@ Une clé simple laisserait une ligne du club A désigner le plan du club B (une 
 RLS). Sa clé vers `team` est posée par le lot 6 (§ ci-dessous, « Les clés vers l'équipe, le gymnase et le coach »), sans effacement : la suppression d'une équipe passe par la cascade applicative (`CascadePlan`), qui efface la ligne d'abord. Gardé par `tests/Security/PlanCompositionTenantIsolationTest.php` (step
 bloquant).
 
-## `plan_venue` — les gymnases d'un plan de période, une clé composée vers le plan
+## `plan_venue` — les gymnases d'un plan, une clé composée vers le plan
 
-`plan_venue` (une ligne par (plan de période, gymnase), aucune pour le plan de saison : participation, effet de
-fermeture levé, masque de jours ; `Version20261129120000`) suit le même motif : `ENABLE` + `FORCE`, `tenant_isolation
+`plan_venue` (une ligne par (plan, gymnase), le plan de saison compris depuis `Version20261214120000` : participation, et pour une période effet de
+fermeture levé et masque de jours ; `Version20261129120000`) suit le même motif : `ENABLE` + `FORCE`, `tenant_isolation
 FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`). Sa clé vers le plan est
 COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
 `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`. Sa clé vers `venue` est posée par le lot 6 (§ ci-dessous), sans effacement : la suppression d'un gymnase passe par la
