@@ -768,7 +768,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
   );
 
   return (
-    <div>
+    <div className="@container">
       {/* No inner "Équipes" heading: the sticky wizard header already shows
           "Étape 1/6 · Équipes" (WizardLayout). Keep the contextual description. */}
       <p className="mb-2 text-sm text-muted-foreground">
@@ -954,7 +954,10 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
                   {TEAMS_TEXTS.engagedListRest}
                 </p>
               )}
-              <div className="flex flex-wrap items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
+              {/* Les en-têtes ne valent que si la ligne tient sur une rangée : sous ce palier (mesuré
+                  sur la largeur de l'éditeur, Wizard avec son rail compris), les lignes passent sur deux
+                  rangées et les en-têtes se masquent ; chaque champ garde son nom accessible. */}
+              <div className="hidden items-center gap-2 px-2 text-xs font-medium text-muted-foreground @min-[62rem]:flex">
                 {/* Le « # » est la position dans l'ordre par RANG : en liste plate il se
                     lirait 7, 3, 14, 1… soit comme un défaut d'affichage (revue #347). Il
                     sort avec les sections ; le badge, lui, garde le rang sur chaque ligne. */}
