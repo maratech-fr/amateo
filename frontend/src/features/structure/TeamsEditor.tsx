@@ -57,6 +57,9 @@ const LEVEL_VALUES: (TeamLevel | "")[] = ["", "ELITE", "NATIONAL", "REGIONAL", "
  * le planning validé reste en vigueur, la modification attend la validation.
  */
 
+/** L'intitulé visible d'un champ du formulaire d'ajout, posé au-dessus de lui. */
+const CAPTION_CLASS = "px-1 text-xs font-medium text-muted-foreground";
+
 /** A team is "competitive" unless it plays at a loisir level (or has none set). */
 const isCompetitive = (level: TeamLevel | null): boolean =>
   null !== level && "LOISIR_ADULTE" !== level && "LOISIR_JEUNE" !== level;
@@ -829,79 +832,96 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
               neuf saisissait sa première équipe à l'aveugle. Il nomme donc les champs DU
               FORMULAIRE, dont les colonnes diffèrent de celles de la liste (rang ici,
               numéro et suppression là-bas). */}
-          <div aria-hidden="true" className="mb-1 flex flex-wrap items-end gap-2 px-3 text-xs font-medium text-muted-foreground">
-            <span className={TEAM_COLUMNS.name}>{TEAMS_TEXTS.colName}</span>
-            <span className={TEAM_COLUMNS.category}>{TEAMS_TEXTS.colCategory}</span>
-            <span className={TEAM_COLUMNS.gender}>{TEAMS_TEXTS.colGender}</span>
-            <span className={TEAM_COLUMNS.level}>{TEAMS_TEXTS.colLevel}</span>
-            <span className={TEAM_COLUMNS.sessions}>{TEAMS_TEXTS.colSessions}</span>
-            <span className={TEAM_COLUMNS.tier}>{TEAMS_TEXTS.colRank}</span>
-            <span className="ml-auto w-8" />
-          </div>
+          {/* Chaque champ porte son intitulé au-dessus de lui (masqué aux lecteurs d'écran, qui lisent
+              l'`aria-label`) : un en-tête de colonnes séparé se désaligne dès que la ligne passe à la
+              ligne. Deux groupes : nom, catégorie, genre ; puis niveau, séances, rang et le bouton, à
+              droite — sur une tablette, le second passe sous le premier, le bouton jamais seul. */}
           <form onSubmit={addTeam} className="mb-6 flex flex-wrap items-end gap-2 rounded-lg border border-border bg-card p-3 text-sm">
-            <Input
-              ref={nameRef}
-              aria-label={TEAMS_TEXTS.colName}
-              aria-invalid={nameError}
-              aria-describedby={nameError ? "team-name-error" : undefined}
-              placeholder={TEAMS_TEXTS.colName}
-              compact
-              className={cn(TEAM_COLUMNS.name, nameError ? "border-destructive focus-visible:ring-destructive" : "")}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (nameError) {
-                  setNameError(false);
-                }
-              }}
-            />
-            <Select
-              aria-label={TEAMS_TEXTS.colCategory}
-              aria-invalid={catError}
-              aria-describedby={catError ? "team-cat-error" : undefined}
-              compact
-              className={cn(TEAM_COLUMNS.category, catError ? "border-destructive focus-visible:ring-destructive" : "")}
-              value={effectiveCat}
-              onChange={(e) => {
-                setCatId(e.target.value);
-                setCatError(false);
-              }}
-            >
-              <option value="">{TEAMS_TEXTS.categoryPlaceholderOption}</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-            <Select aria-label={TEAMS_TEXTS.colGender} compact className={TEAM_COLUMNS.gender} value={gender} onChange={(e) => setGender(e.target.value as Gender | "")}>
-              {GENDER_VALUES.map((g) => (
-                <option key={g} value={g}>
-                  {TEAMS_TEXTS.genderLabel(g)}
-                </option>
-              ))}
-            </Select>
-            <Select aria-label={TEAMS_TEXTS.colLevel} compact className={TEAM_COLUMNS.level} value={level} onChange={(e) => setLevel(e.target.value as TeamLevel | "")}>
-              {LEVEL_VALUES.map((l) => (
-                <option key={l} value={l}>
-                  {TEAMS_TEXTS.levelLabel(l)}
-                </option>
-              ))}
-            </Select>
-            <Input aria-label={TEAMS_TEXTS.colSessionsAria} type="number" min={1} compact className={TEAM_COLUMNS.sessions} value={sessions} onChange={(e) => setSessions(e.target.value)} />
-            <Select aria-label={TEAMS_TEXTS.colRank} compact className={TEAM_COLUMNS.tier} value={tierId} onChange={(e) => setTierId(Number(e.target.value))}>
-              {tiers.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {tierGroupLabel(t)}
-                </option>
-              ))}
-            </Select>
-            {/* Désarmé tant que les catégories chargent : un submit précoce
-                enverrait sportCategoryId undefined → 422 (course vue en e2e). */}
-            <Button type="submit" size="sm" className="ml-auto" disabled={create.isPending || categoriesLoading}>
-              <Plus className="size-3.5" />
-              {TEAMS_TEXTS.addTeam}
-            </Button>
+            <div className="flex min-w-0 flex-[1_1_28rem] items-end gap-2">
+              <div className={cn("flex flex-col gap-0.5", TEAM_COLUMNS.name)}>
+                <span aria-hidden="true" className={CAPTION_CLASS}>{TEAMS_TEXTS.colName}</span>
+                <Input
+                  ref={nameRef}
+                  aria-label={TEAMS_TEXTS.colName}
+                  aria-invalid={nameError}
+                  aria-describedby={nameError ? "team-name-error" : undefined}
+                  placeholder={TEAMS_TEXTS.colName}
+                  compact
+                  className={nameError ? "border-destructive focus-visible:ring-destructive" : ""}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (nameError) {
+                      setNameError(false);
+                    }
+                  }}
+                />
+              </div>
+              <div className={cn("flex shrink-0 flex-col gap-0.5", TEAM_COLUMNS.category)}>
+                <span aria-hidden="true" className={CAPTION_CLASS}>{TEAMS_TEXTS.colCategory}</span>
+                <Select
+                  aria-label={TEAMS_TEXTS.colCategory}
+                  aria-invalid={catError}
+                  aria-describedby={catError ? "team-cat-error" : undefined}
+                  compact
+                  className={catError ? "border-destructive focus-visible:ring-destructive" : ""}
+                  value={effectiveCat}
+                  onChange={(e) => {
+                    setCatId(e.target.value);
+                    setCatError(false);
+                  }}
+                >
+                  <option value="">{TEAMS_TEXTS.categoryPlaceholderOption}</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className={cn("flex shrink-0 flex-col gap-0.5", TEAM_COLUMNS.gender)}>
+                <span aria-hidden="true" className={CAPTION_CLASS}>{TEAMS_TEXTS.colGender}</span>
+                <Select aria-label={TEAMS_TEXTS.colGender} compact value={gender} onChange={(e) => setGender(e.target.value as Gender | "")}>
+                  {GENDER_VALUES.map((g) => (
+                    <option key={g} value={g}>
+                      {TEAMS_TEXTS.genderLabel(g)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+            <div className="flex flex-[1_1_auto] flex-wrap items-end gap-2">
+              <div className={cn("flex flex-col gap-0.5", TEAM_COLUMNS.level)}>
+                <span aria-hidden="true" className={CAPTION_CLASS}>{TEAMS_TEXTS.colLevel}</span>
+                <Select aria-label={TEAMS_TEXTS.colLevel} compact value={level} onChange={(e) => setLevel(e.target.value as TeamLevel | "")}>
+                  {LEVEL_VALUES.map((l) => (
+                    <option key={l} value={l}>
+                      {TEAMS_TEXTS.levelLabel(l)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className={cn("flex flex-col gap-0.5", TEAM_COLUMNS.sessions)}>
+                <span aria-hidden="true" className={CAPTION_CLASS}>{TEAMS_TEXTS.colSessions}</span>
+                <Input aria-label={TEAMS_TEXTS.colSessionsAria} type="number" min={1} compact value={sessions} onChange={(e) => setSessions(e.target.value)} />
+              </div>
+              <div className={cn("flex flex-col gap-0.5", TEAM_COLUMNS.tier)}>
+                <span aria-hidden="true" className={CAPTION_CLASS}>{TEAMS_TEXTS.colRank}</span>
+                <Select aria-label={TEAMS_TEXTS.colRank} compact value={tierId} onChange={(e) => setTierId(Number(e.target.value))}>
+                  {tiers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {tierGroupLabel(t)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              {/* Désarmé tant que les catégories chargent : un submit précoce
+                  enverrait sportCategoryId undefined → 422 (course vue en e2e). */}
+              <Button type="submit" size="sm" className="ml-auto" disabled={create.isPending || categoriesLoading}>
+                <Plus className="size-3.5" />
+                {TEAMS_TEXTS.addTeam}
+              </Button>
+            </div>
           </form>
           </ManagerOnly>
           )}
@@ -934,7 +954,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
                   {TEAMS_TEXTS.engagedListRest}
                 </p>
               )}
-              <div className="flex items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
                 {/* Le « # » est la position dans l'ordre par RANG : en liste plate il se
                     lirait 7, 3, 14, 1… soit comme un défaut d'affichage (revue #347). Il
                     sort avec les sections ; le badge, lui, garde le rang sur chaque ligne. */}

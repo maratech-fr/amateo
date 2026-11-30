@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Mail, Pencil, Phone, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { StatusPill } from "@/shared/components/ui/badge";
@@ -129,17 +129,19 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
   return (
     <div data-coach-id={coach.id} className="rounded-lg border border-border bg-card p-3">
       {editing ? (
+        // Deux rangées : l'identité et les contacts, puis les réglages — aucun champ n'y coupe sa valeur.
+        <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Input
             aria-label="Prénom"
-            className="w-32"
+            className="w-36"
             value={first}
             onChange={(e) => setFirst(e.target.value)}
             onBlur={() => first.trim() && first !== coach.firstName && update.mutate({ id: coach.id, body: payload(coach, { firstName: first.trim() }) })}
           />
           <Input
             aria-label="Nom"
-            className="w-32"
+            className="w-48"
             value={last}
             onChange={(e) => setLast(e.target.value)}
             onBlur={() => last !== coach.lastName && update.mutate({ id: coach.id, body: payload(coach, { lastName: last }) })}
@@ -149,7 +151,7 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
             type="email"
             aria-label="Email"
             placeholder="email (optionnel)"
-            className="w-52"
+            className="min-w-56 max-w-md flex-1 basis-64"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             onBlur={() => email.trim() !== (coach.email ?? "") && update.mutate({ id: coach.id, body: payload(coach, { email: email.trim() || null }) })}
@@ -163,11 +165,14 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
             onChange={(e) => setPhone(e.target.value)}
             onBlur={() => phone.trim() !== (coach.phone ?? "") && update.mutate({ id: coach.id, body: payload(coach, { phone: phone.trim() || null }) })}
           />
+          <div className="ml-auto">{actions}</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           {/* P4-311 — genre pour accorder les libellés désignant la personne. Saisie
               gestionnaire seule ; défaut « Non précisé » (double forme). */}
           <Select
             aria-label="Genre"
-            wrapperClassName="w-36"
+            wrapperClassName="w-52"
             value={coach.gender}
             onChange={(e) => update.mutate({ id: coach.id, body: payload(coach, { gender: e.target.value as Coach["gender"] }) })}
           >
@@ -225,7 +230,7 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
             />
             j/sem
           </label>
-          <div className="ml-auto">{actions}</div>
+        </div>
         </div>
       ) : (
         // Read-only: everything on a single line — name, salarié, team links, actions.
@@ -233,8 +238,19 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
           <span className="whitespace-nowrap text-sm font-medium">{`${coach.firstName} ${coach.lastName}`.trim()}</span>
           {/* Lot 6, PR 6 — les contacts se lisent sur la carte, par le gestionnaire comme par le Membre ;
               seul le gestionnaire les modifie (en édition). */}
-          {coach.phone ? <span className="whitespace-nowrap text-xs text-muted-foreground">{coach.phone}</span> : null}
-          {coach.email ? <span className="whitespace-nowrap text-xs text-muted-foreground">{coach.email}</span> : null}
+          {/* Ils se tronquent (le titre garde la valeur entière) plutôt que de pousser les gestes hors de la carte. */}
+          {coach.phone ? (
+            <span className="flex min-w-0 max-w-40 shrink items-center gap-1 text-xs text-muted-foreground" title={coach.phone}>
+              <Phone aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">{coach.phone}</span>
+            </span>
+          ) : null}
+          {coach.email ? (
+            <span className="flex min-w-0 max-w-64 shrink items-center gap-1 text-xs text-muted-foreground" title={coach.email}>
+              <Mail aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">{coach.email}</span>
+            </span>
+          ) : null}
           {coach.isEmployee ? (
             <StatusPill variant="accent-solid" className="shrink-0">
               {capitalizeWord(salariedWord(coach.gender))}
