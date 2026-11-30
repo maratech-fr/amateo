@@ -232,7 +232,7 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
     /** @param array{clubId: string, seasonId: string} $ctx */
     private function makeCoachUnavailableFrom(array $ctx, string $firstName, string $from): void
     {
-        $coach = $this->em->createQuery('SELECT c FROM App\Entity\Coach c JOIN App\Entity\Person p WITH p.id = c.personId WHERE c.seasonId = :season AND p.firstName = :first')->setParameters(['season' => $ctx['seasonId'], 'first' => $firstName])->getOneOrNullResult();
+        $coach = $this->em->createQuery('SELECT c FROM App\Entity\Coach c WHERE c.seasonId = :season AND c.firstName = :first')->setParameters(['season' => $ctx['seasonId'], 'first' => $firstName])->getOneOrNullResult();
         self::assertInstanceOf(Coach::class, $coach);
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));

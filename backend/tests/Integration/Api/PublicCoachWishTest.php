@@ -813,7 +813,7 @@ final class PublicCoachWishTest extends WebTestCase
     private function staffMember(string $firstName, TeamCoachRole $role, ?string $email): Coach
     {
         $coach = $this->unlinkedCoach($firstName);
-        $this->personOf($coach)->setEmail($email);
+        $this->managedCoach($coach)->setEmail($email);
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             // Date explicite : la colonne est à la seconde, le lien du setUp et celui-ci tomberaient à égalité.
             ->setTeamId($this->team->getId())->setCoachId($coach->getId())->setRole($role)->setCreatedAt(new DateTimeImmutable('+1 day')));

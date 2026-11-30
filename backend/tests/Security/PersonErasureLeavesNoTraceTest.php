@@ -7,7 +7,6 @@ namespace App\Tests\Security;
 use App\Entity\Coach;
 use App\Entity\Constraint;
 use App\Entity\Feedback;
-use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\SchedulePlan;
@@ -33,7 +32,8 @@ use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 /**
- * Après l'effacement d'une personne (RGPD art. 17, lot conception 3, PR 3), aucune colonne de la base
+ * Après l'effacement d'une personne (RGPD art. 17, lot conception 3, PR 3), toutes ses lignes de coach désignées
+ * (une par saison ; lot 6 PR 7a : chacune porte son nom, son e-mail et son téléphone), aucune colonne de la base
  * vue par son club ne contient plus son nom, son mail, son téléphone ni le commentaire de sa doléance,
  * et « Charger » une version d'avant l'effacement ne la ramène pas (abus) ; l'homonyme d'un autre club
  * n'est pas touchée.
@@ -59,7 +59,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
     {
         $this->seedErasureDecor(demo: true);
         $before = explode(', ', $this->tracesSeenByClub($this->decor['club'], $this->erasedPersonNeedles()));
-        foreach (['person.last_name', 'person.email', 'person.phone', 'coach_wish.comment', 'constraint.name', 'schedule.snapshot_data',
+        foreach (['coach.last_name', 'coach.email', 'coach.phone', 'coach_wish.comment', 'constraint.name', 'schedule.snapshot_data',
             'schedule_diagnostic.message', 'feedback.context', 'club_mailbox_message.body_text',
             'club_mailbox_message.subject', 'club_mailbox_message.to_address'] as $column) {
             self::assertContains($column, $before, 'témoin : le balayage trouve sa trace dans ' . $column . ' avant l\'effacement');
@@ -69,12 +69,12 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         $this->em->clear();
 
         $this->scopeGucToClub($this->decor['club']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
 
         self::assertSame('', $this->tracesSeenByClub($this->decor['club'], $this->erasedPersonNeedles()), 'aucune colonne du club ne garde son nom, son mail, son téléphone ni son commentaire');
         $other = explode(', ', $this->tracesSeenByClub($this->decor['clubB'], [$this->decor['fullName'], $this->decor['lastName']]));
-        self::assertContains('person.last_name', $other, 'la fiche de l\'homonyme d\'un autre club reste');
+        self::assertContains('coach.last_name', $other, 'la ligne de coach de l\'homonyme d\'un autre club reste, avec son nom');
         self::assertContains('feedback.context', $other, 'le signalement d\'un autre club qui la cite reste tel quel');
     }
 
@@ -91,7 +91,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         self::assertSame(1, $this->copiesCiting([$this->decor['dominique']]), 'témoin : la copie de la saison en cours cite Dominique');
 
         $this->scopeGucToClub($this->decor['club']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
 
         self::assertSame(0, $this->copiesCiting($herRoles), 'aucune copie ne garde l\'identifiant de l\'un de ses rôles');
@@ -126,7 +126,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         self::assertSame(1, (int) $connection->fetchOne($copies, [$plan->getId(), $this->decor['rule']]), 'témoin : la fermeture porte la copie de son indisponibilité');
         self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM schedule_state WHERE schedule_id = ? AND data::text LIKE ?', [$version->getId(), '%' . $this->decor['coach'] . '%']), 'témoin : la copie de la version de février la cite');
 
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
 
         $this->scopeGucToClub($this->decor['club']);
@@ -140,7 +140,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
     {
         $this->seedErasureDecor();
         $this->scopeGucToClub($this->decor['club']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
 
         $this->scopeGucToClub($this->decor['club']);
@@ -152,7 +152,6 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
 
         $this->scopeGucToClub($this->decor['club']);
         self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'son rôle ne revient pas');
-        self::assertNull($this->em->find(Person::class, $this->decor['person']), 'sa fiche ne revient pas');
         self::assertSame([], $this->em->getRepository(TeamCoach::class)->findBy(['coachId' => $this->decor['coach']]), 'ni ses liens d\'équipe');
         self::assertSame([], $this->em->getRepository(Constraint::class)->findBy(['scopeTargetId' => $this->decor['coach']]), 'ni ses règles');
         self::assertNotNull($this->em->find(Coach::class, $this->decor['dominique']), 'témoin : le reste de la version revient');
@@ -228,7 +227,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         $this->em->clear();
 
         $this->scopeGucToClub($this->decor['club']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
 
         self::assertSame('', $this->tracesSeenByClub($this->decor['club'], $herNames), 'aucune colonne du club ne garde le nom de ses règles, même sans son nom composé');
@@ -260,7 +259,7 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         $fullName = 'Hélène ' . $lastName;
         $helene = $this->newCoach($this->decor['club'], $this->decor['current'], 'Hélène', $lastName);
         $this->em->flush();
-        $personId = $helene->getPersonId();
+        $heleneId = $helene->getId();
 
         $diagnostic = $this->em->find(ScheduleDiagnostic::class, $this->decor['citedDiagnostic']);
         self::assertInstanceOf(ScheduleDiagnostic::class, $diagnostic);
@@ -273,16 +272,45 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
         $this->em->clear();
 
         $before = explode(', ', $this->tracesSeenByClub($this->decor['club'], [$fullName, $lastName]));
-        foreach (['person.last_name', 'schedule_diagnostic.message', 'schedule_diagnostic.causes', 'schedule_diagnostic.suggestions', 'feedback.context'] as $column) {
+        foreach (['coach.last_name', 'schedule_diagnostic.message', 'schedule_diagnostic.causes', 'schedule_diagnostic.suggestions', 'feedback.context'] as $column) {
             self::assertContains($column, $before, 'témoin : le balayage trouve le nom accentué dans ' . $column . ' avant l\'effacement');
         }
         $this->em->clear();
 
         $this->scopeGucToClub($this->decor['club']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $personId);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], [$heleneId]);
         $this->em->clear();
 
         self::assertSame('', $this->tracesSeenByClub($this->decor['club'], [$fullName, $lastName]), 'aucune colonne du club, json comprise, ne garde le nom accentué');
+    }
+
+    /**
+     * Lot 6, PR 7a (RGPD) : ses deux lignes portent deux graphies de son nom (le prénom corrigé dans une seule saison,
+     * « Camile » puis « Camille »). Désignées toutes deux, aucune graphie ne survit dans un texte libre du club : le nom
+     * de chaque ligne désignée est remplacé, pas seulement celui de la première.
+     */
+    public function testEveryNameSpellingOfTheDesignatedLinesLeavesNoTrace(): void
+    {
+        $this->seedErasureDecor();
+        $this->scopeGucToClub($this->decor['club']);
+        $pastSpelling = 'Camile ' . $this->decor['lastName'];
+        $past = $this->em->find(Coach::class, $this->decor['coachPast']);
+        self::assertInstanceOf(Coach::class, $past);
+        $past->setFirstName('Camile');
+        $diagnostic = $this->em->find(ScheduleDiagnostic::class, $this->decor['citedDiagnostic']);
+        self::assertInstanceOf(ScheduleDiagnostic::class, $diagnostic);
+        $diagnostic->setMessage('SM1 : créneau partagé avec ' . $pastSpelling . ' puis avec ' . $this->decor['fullName']);
+        $this->em->flush();
+        $this->em->clear();
+        $before = explode(', ', $this->tracesSeenByClub($this->decor['club'], [$pastSpelling, $this->decor['fullName']]));
+        self::assertContains('schedule_diagnostic.message', $before, 'témoin : le balayage trouve les deux graphies avant l\'effacement');
+
+        $this->scopeGucToClub($this->decor['club']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
+        $this->em->clear();
+
+        self::assertSame('', $this->tracesSeenByClub($this->decor['club'], [$pastSpelling]), 'la graphie de sa ligne de la saison passée ne survit nulle part');
+        self::assertSame('', $this->tracesSeenByClub($this->decor['club'], [$this->decor['fullName']]), 'celle de sa ligne de la saison en cours non plus');
     }
 
     protected function setUp(): void

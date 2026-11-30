@@ -4,26 +4,24 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
+use App\Enum\CoachGender;
 use App\Repository\CoachRepository;
 use App\Structure\Family;
 use App\Structure\Level;
-use App\Structure\OnDelete;
-use App\Structure\PersonDirectory;
-use App\Structure\RefersTo;
+use App\Structure\PersonIdentity;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
 /**
- * Le rôle coach d'une personne du club pour une saison : options de planning (plafond de jours,
- * salarié, véhiculé, actif). L'identité (nom, mail, téléphone, genre) vit sur la fiche
- * {@see Person} que `personId` désigne, et se lit par {@see PersonDirectory}, jamais ici.
- * Une personne a au plus un rôle coach par saison (`uniq_coach_season_person`).
+ * Un coach d'une saison : son identité (prénom, nom, mail, téléphone, genre) et ses options de planning
+ * (plafond de jours, salarié, véhiculé, actif). La personne appartient à la saison : « Préparer la saison
+ * suivante » recopie la ligne, aucun lien ne relie deux saisons ; supprimer le coach supprime son identité
+ * de la saison.
  */
 #[Family(Level::SEASON, cold: [], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: CoachRepository::class)]
 #[ORM\Table(name: 'coach')]
 #[ORM\Index(name: 'idx_coach_club_season', columns: ['club_id', 'season_id'])]
-#[ORM\UniqueConstraint(name: 'uniq_coach_season_person', columns: ['season_id', 'person_id'])]
 #[ORM\HasLifecycleCallbacks]
 class Coach implements TenantOwnedInterface
 {
@@ -47,19 +45,22 @@ class Coach implements TenantOwnedInterface
     #[ORM\Column(type: 'guid')]
     private string $seasonId;
 
-    /**
-     * La fiche de la personne. Clé étrangère composée `(person_id, club_id)` → `person (id, club_id)`,
-     * posée à la main en migration (invisible de Doctrine), `ON DELETE RESTRICT`.
-     */
-    #[ORM\Column(type: 'guid')]
-    #[RefersTo(Person::class, OnDelete::CUSTOM, 'une fiche pointée par un rôle ne s\'efface pas (ON DELETE RESTRICT) : le rôle part d\'abord, la fiche sans rôle est balayée par UnusedIdentitySweeper')]
-    private string $personId;
+    #[ORM\Column(type: 'string', length: 120)]
+    private string $firstName = '';
 
-    /**
-     * La fiche passée à la création, tant que ce coach n'a pas été relu de la base (non mappée) :
-     * {@see PersonDirectory} la lit sans requête. Un coach chargé par Doctrine ne la porte pas.
-     */
-    private ?Person $person = null;
+    /** Vide si le coach n'a été saisi que par son prénom. */
+    #[ORM\Column(type: 'string', length: 120)]
+    private string $lastName = '';
+
+    #[ORM\Column(type: 'string', length: 180, nullable: true)]
+    private ?string $email = null;
+
+    #[ORM\Column(type: 'string', length: 40, nullable: true)]
+    private ?string $phone = null;
+
+    /** Genre pour accorder les libellés désignant la personne ; jamais envoyé au moteur. */
+    #[ORM\Column(length: 12, enumType: CoachGender::class, options: ['default' => 'UNSPECIFIED'])]
+    private CoachGender $gender = CoachGender::UNSPECIFIED;
 
     #[ORM\Column(type: 'smallint', nullable: true)]
     private ?int $maxDaysOverride = null;
@@ -78,14 +79,12 @@ class Coach implements TenantOwnedInterface
     #[ORM\Column(type: 'boolean', options: ['default' => false])]
     private bool $isVehicled = false;
 
-    public function __construct(Person $person)
+    public function __construct()
     {
         $this->id = $this->newUuid();
         $now = new DateTimeImmutable;
         $this->createdAt = $now;
         $this->updatedAt = $now;
-        $this->personId = $person->getId();
-        $this->person = $person;
     }
 
     public function getId(): string
@@ -159,19 +158,76 @@ class Coach implements TenantOwnedInterface
         return $this;
     }
 
-    public function getPersonId(): string
+    public function getFirstName(): string
     {
-        return $this->personId;
+        return $this->firstName;
     }
 
-    /**
-     * La fiche passée au constructeur, ou null si ce coach a été relu de la base.
-     *
-     * @internal lue par {@see PersonDirectory} seulement — tout autre lecteur passe par lui
-     */
-    public function personGivenAtCreation(): ?Person
+    public function setFirstName(string $firstName): self
     {
-        return $this->person;
+        $this->firstName = $firstName;
+
+        return $this;
+    }
+
+    public function getLastName(): string
+    {
+        return $this->lastName;
+    }
+
+    public function setLastName(string $lastName): self
+    {
+        $this->lastName = $lastName;
+
+        return $this;
+    }
+
+    public function getEmail(): ?string
+    {
+        return $this->email;
+    }
+
+    public function setEmail(?string $email): self
+    {
+        $this->email = $email;
+
+        return $this;
+    }
+
+    public function getPhone(): ?string
+    {
+        return $this->phone;
+    }
+
+    public function setPhone(?string $phone): self
+    {
+        $this->phone = $phone;
+
+        return $this;
+    }
+
+    public function getGender(): CoachGender
+    {
+        return $this->gender;
+    }
+
+    public function setGender(CoachGender $gender): self
+    {
+        $this->gender = $gender;
+
+        return $this;
+    }
+
+    /** L'identité de ce coach dans sa saison. */
+    public function identity(): PersonIdentity
+    {
+        return new PersonIdentity(
+            firstName: $this->firstName,
+            lastName: $this->lastName,
+            email: $this->email,
+            phone: $this->phone,
+            gender: $this->gender,
+        );
     }
 
     public function getMaxDaysOverride(): ?int

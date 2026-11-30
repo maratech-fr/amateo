@@ -9,14 +9,11 @@ use App\Deletion\DeletionImpactCounter;
 use App\Deletion\StructureDeletionGate;
 use App\Dto\CoachInput;
 use App\Entity\Coach;
-use App\Entity\Person;
 use App\Enum\CoachGender;
 use App\Service\CoachWishCampaignTokenSync;
 use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
-use App\Structure\PersonDirectory;
-use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\Request;
@@ -34,7 +31,6 @@ class CoachStateProcessor extends AbstractStateProcessor
         SeasonAccessGuard $seasonAccessGuard,
         ManagementAccessGuard $managementAccessGuard,
         private readonly CoachWishCampaignTokenSync $tokenSync,
-        private readonly PersonDirectory $personDirectory,
         private readonly StructureDeletionGate $deletionGate,
         private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
@@ -77,19 +73,10 @@ class CoachStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): Coach
     {
-        // L'identité va sur une fiche de personne neuve, au club de la requête (le coach reçoit le
-        // même club dans processPost) ; la fiche est persistée avant le coach qui la pointe.
-        $person = new Person;
-        $clubId = $this->requestStack->getCurrentRequest()?->attributes->get('_club_id');
-        if (\is_string($clubId)) {
-            $person->setClubId($clubId);
-        }
+        $entity = new Coach;
         // last_name is NOT NULL in the schema; a coach may have only a first name.
-        $this->writeIdentity($person, $input);
-        $person->setLastName($input->lastName ?? '');
-        $this->entityManager->persist($person);
-
-        $entity = new Coach($person);
+        $this->writeIdentity($entity, $input);
+        $entity->setLastName($input->lastName ?? '');
         if (null !== $input->maxDaysOverride) {
             // P4-51 — 0 = « retirer le plafond ». Le PUT étant partiel (null = inchangé),
             // null ne peut pas porter le retrait : sans ce cas, un champ vidé à l'écran
@@ -115,16 +102,10 @@ class CoachStateProcessor extends AbstractStateProcessor
      */
     protected function updateEntityFromInput(object $entity, object $input): void
     {
-        // L'identité s'écrit sur la fiche de la personne (elle vaut pour toutes ses saisons) ; la
-        // ligne du coach est touchée pour que sa version change avec elle (If-Match de l'écran).
-        $person = $this->personDirectory->personOf($entity);
-        $before = $this->personDirectory->of($entity);
-        $this->writeIdentity($person, $input);
+        // L'identité s'écrit sur la ligne du coach : elle ne vaut que pour sa saison.
+        $this->writeIdentity($entity, $input);
         if (null !== $input->lastName) {
-            $person->setLastName($input->lastName);
-        }
-        if (!$before->equals($this->personDirectory->of($entity))) {
-            $entity->setUpdatedAt(new DateTimeImmutable);
+            $entity->setLastName($input->lastName);
         }
         if (null !== $input->maxDaysOverride) {
             // P4-51 — 0 = « retirer le plafond ». Le PUT étant partiel (null = inchangé),
@@ -148,27 +129,27 @@ class CoachStateProcessor extends AbstractStateProcessor
      */
     protected function mapEntityToOutput(object $entity): CoachResource
     {
-        return CoachResource::fromEntity($entity, $this->personDirectory->of($entity));
+        return CoachResource::fromEntity($entity);
     }
 
     /**
      * Prénom et genre : null = inchangé. Mail et téléphone : absents du corps = inchangés, envoyés à
      * null ou vides = effacés (le gestionnaire vide le champ à l'écran). Le nom de famille, l'appelant le décide.
      */
-    private function writeIdentity(Person $person, CoachInput $input): void
+    private function writeIdentity(Coach $coach, CoachInput $input): void
     {
         $sent = $this->sentFields();
         if (null !== $input->firstName) {
-            $person->setFirstName($input->firstName);
+            $coach->setFirstName($input->firstName);
         }
         if (null !== $input->email || \array_key_exists('email', $sent)) {
-            $person->setEmail($this->blankToNull($input->email));
+            $coach->setEmail($this->blankToNull($input->email));
         }
         if (null !== $input->phone || \array_key_exists('phone', $sent)) {
-            $person->setPhone($this->blankToNull($input->phone));
+            $coach->setPhone($this->blankToNull($input->phone));
         }
         if (null !== $input->gender) {
-            $person->setGender(CoachGender::from($input->gender));
+            $coach->setGender(CoachGender::from($input->gender));
         }
     }
 

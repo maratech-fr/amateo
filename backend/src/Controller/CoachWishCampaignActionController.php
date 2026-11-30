@@ -17,7 +17,6 @@ use App\Repository\CoachWishTokenRepository;
 use App\Service\CoachWishCampaignPresenter;
 use App\Service\CoachWishMailBuilder;
 use App\Service\CoachWishSeasonGuard;
-use App\Structure\PersonDirectory;
 use App\Structure\PersonIdentity;
 use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
@@ -68,7 +67,6 @@ final class CoachWishCampaignActionController extends AbstractController
         private readonly ClockInterface $clock,
         private readonly CoachWishSeasonGuard $seasonGuard,
         private readonly RateLimiterFactory $coachWishSendLimiter,
-        private readonly PersonDirectory $personDirectory,
     ) {}
 
     public function __invoke(string $id): JsonResponse
@@ -208,7 +206,7 @@ final class CoachWishCampaignActionController extends AbstractController
             if (!$coach instanceof Coach) {
                 continue;
             }
-            $person = $this->personDirectory->of($coach);
+            $person = $coach->identity();
             $email = $person->email;
             if (null === $email || false === filter_var($email, \FILTER_VALIDATE_EMAIL)) {
                 continue; // pas d'email exploitable → badge « pas d'email » côté écran.

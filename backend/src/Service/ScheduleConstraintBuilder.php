@@ -36,7 +36,6 @@ use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Repository\PlaceTravelTimeRepository;
 use App\Repository\VenueTrainingSlotRepository;
-use App\Structure\PersonDirectory;
 use App\Support\SchemaEpoch;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -153,7 +152,6 @@ final class ScheduleConstraintBuilder
         #[Autowire(lazy: true)]
         private readonly ?SchedulePlanProvisioner $schedulePlanProvisioner = null,
         // L'identité des coachs (prénom, nom) se lit par la porte unique, mode léger compris.
-        private readonly PersonDirectory $personDirectory = new PersonDirectory,
         // Lot 4 : le plan de saison, qui porte les lignes du socle. Nullable pour le mode léger sans DB.
         private readonly ?SoclePlan $soclePlan = null,
         // Lot 4, PR 3a : les équipes d'un plan (séances, plafond par jour), lues sur ses lignes. Nullable pour le mode
@@ -1678,7 +1676,7 @@ final class ScheduleConstraintBuilder
     /** @return array<string, mixed> */
     private function serializeCoach(Coach $coach): array
     {
-        $person = $this->personDirectory->of($coach);
+        $person = $coach->identity();
 
         return [
             'id' => $coach->getId(),

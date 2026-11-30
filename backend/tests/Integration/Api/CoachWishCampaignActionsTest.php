@@ -481,7 +481,7 @@ final class CoachWishCampaignActionsTest extends WebTestCase
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
         $this->withEmail = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
-        $this->personOf($this->withEmail)->setEmail('maxime@test.com');
+        $this->managedCoach($this->withEmail)->setEmail('maxime@test.com');
         $this->noEmail = $this->newCoach($this->club->getId(), $this->season->getId(), 'Mara', 'Petit');
         $this->em->persist($this->withEmail);
         $this->em->persist($this->noEmail);

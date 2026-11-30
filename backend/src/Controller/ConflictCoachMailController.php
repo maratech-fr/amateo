@@ -22,7 +22,6 @@ use App\Service\ConflictCoachMailing;
 use App\Service\ConflictFeedAssembler;
 use App\Service\ConflictMailingLock;
 use App\Service\SeasonResolver;
-use App\Structure\PersonDirectory;
 use App\Support\FrenchNameOrder;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -83,7 +82,6 @@ final class ConflictCoachMailController extends AbstractController implements Se
         private readonly ClockInterface $clock,
         private readonly ClubDay $clubDay,
         private readonly RateLimiterFactory $conflictMailSendLimiter,
-        private readonly PersonDirectory $personDirectory,
     ) {}
 
     /** Écriture de COLLECTION : la saison du header (ou courante) gouverne. */
@@ -316,7 +314,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
         /** @var array<string, array<string, string>> $sentLists coach → empreinte → digest de ce qui lui est parti */
         $sentLists = [];
         foreach ($toSend as ['coach' => $coach, 'kind' => $kind]) {
-            $to = (string) $this->personDirectory->of($coach)->email;
+            $to = (string) $coach->identity()->email;
             try {
                 if ('conflicts' === $kind) {
                     $list = $plan['byCoach'][$coach->getId()];
@@ -399,7 +397,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
      */
     private function previewRow(Coach $coach, string $kind, int $conflictCount, bool $receiptKnown, int $newCount, int $changedCount, int $alreadySentCount, ?DateTimeImmutable $lastSentAt): array
     {
-        $person = $this->personDirectory->of($coach);
+        $person = $coach->identity();
         $valid = ConflictCoachMailing::hasValidAddress($person);
 
         return $this->person($coach) + [
@@ -425,7 +423,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
      */
     private function route(Coach $coach, string $kind, array &$toSend, array &$skipped): void
     {
-        if (ConflictCoachMailing::hasValidAddress($this->personDirectory->of($coach))) {
+        if (ConflictCoachMailing::hasValidAddress($coach->identity())) {
             $toSend[] = ['coach' => $coach, 'kind' => $kind];
 
             return;
@@ -462,7 +460,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
     /** @return array{coachId: string, firstName: string, lastName: string} */
     private function person(Coach $coach): array
     {
-        $person = $this->personDirectory->of($coach);
+        $person = $coach->identity();
 
         return ['coachId' => $coach->getId(), 'firstName' => $person->firstName, 'lastName' => $person->lastName];
     }

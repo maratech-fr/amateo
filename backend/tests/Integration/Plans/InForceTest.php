@@ -6,7 +6,6 @@ namespace App\Tests\Integration\Plans;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
-use App\Entity\Person;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
@@ -114,9 +113,7 @@ final class InForceTest extends KernelTestCase
     {
         $this->validateSocleNow();
         $em = $this->erEm();
-        $coachC = (new Person)->setClubId(self::ER_CLUB)->setFirstName('Cyd')->setLastName('Nouveau');
-        $em->persist($coachC);
-        $em->persist(new Coach($coachC)->setId(self::erId('c0ac', 3))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
+        $em->persist(new Coach()->setFirstName('Cyd')->setLastName('Nouveau')->setId(self::erId('c0ac', 3))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
         $em->flush();
         $connection = $em->getConnection();
         $connection->executeStatement('UPDATE team_coach SET coach_id = ? WHERE id = ?', [self::erId('c0ac', 3), self::erId('7c0a', 1)]);

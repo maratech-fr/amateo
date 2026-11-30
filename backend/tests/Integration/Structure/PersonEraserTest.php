@@ -13,7 +13,6 @@ use App\Entity\CoachWishToken;
 use App\Entity\Constraint;
 use App\Entity\Feedback;
 use App\Entity\ImplicitRuleSetting;
-use App\Entity\Person;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\ScheduleSlotTemplate;
@@ -47,8 +46,9 @@ use Throwable;
 
 /**
  * Effacer une personne (lot conception 3, PR 3, `PersonEraser`) retire ce qui vient d'elle de chaque
- * endroit du relevé, une règle à la fois, et laisse lisible ce qui ne vient pas d'elle : ses rôles
- * quittent toutes les saisons (lecture seule comprise, décision 5), ses séances restent sans coach, la
+ * endroit du relevé, une règle à la fois, et laisse lisible ce qui ne vient pas d'elle : ses lignes de coach
+ * désignées (lot 6, PR 7a : une par saison, chacune avec son identité) quittent leur saison (lecture seule
+ * comprise, décision 5) et une ligne du même nom non désignée reste, nommée ; ses séances restent sans coach, la
  * collecte ouverte passe au coach suivant, sa doléance perd son commentaire, les demandes figées et
  * les signalements gardent leur contenu avec « Personne supprimée » à la place de son nom (empreinte
  * réalignée), les PDF stockés du club sont supprimés et leur adresse remise à vide.
@@ -195,7 +195,7 @@ final class PersonEraserTest extends KernelTestCase
         self::assertSame($expected, $removed, 'ses deux rôles, saison en cours et saison passée, sont retirés');
         self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'plus de rôle dans la saison en cours');
         self::assertNull($this->em->find(Coach::class, $this->decor['coachPast']), 'plus de rôle dans la saison passée, archivée');
-        self::assertNull($this->em->find(Person::class, $this->decor['person']), 'sa fiche est supprimée');
+        self::assertSame([], $result['sameNameCoachIds'], 'ses deux lignes désignées : aucune ligne du même nom n\'est laissée');
         self::assertSame([], $this->em->getRepository(TeamCoach::class)->findBy(['coachId' => $expected]), 'plus aucun lien d\'équipe');
         self::assertNull($this->em->find(Constraint::class, $this->decor['rule']), 'son indisponibilité part');
 
@@ -205,7 +205,30 @@ final class PersonEraserTest extends KernelTestCase
             $expectedCoach = \in_array($sessionsBefore[$id], $expected, true) ? null : $sessionsBefore[$id];
             self::assertSame($expectedCoach, $coachId, 'une séance de la personne effacée reste sans coach, les autres gardent le leur');
         }
-        self::assertNotNull($this->em->find(Person::class, $this->decor['dominiquePerson']), 'la fiche d\'un autre coach reste');
+        self::assertSame('Dominique', $this->em->find(Coach::class, $this->decor['dominique'])?->getFirstName(), 'la ligne d\'un autre coach reste, avec son nom');
+    }
+
+    /**
+     * Lot 6, PR 7a (A10.6) : seule sa ligne de la saison en cours est désignée. Elle part ; sa ligne de la saison passée,
+     * du même nom, n'est jamais effacée (elle peut être celle d'une homonyme) : elle garde nom, e-mail et téléphone, et
+     * l'effacement la rend par son identifiant (`sameNameCoachIds`), que la commande nomme.
+     */
+    public function testAnUndesignatedLineOfTheSameNameIsKeptWithItsIdentityAndNamed(): void
+    {
+        $this->seedErasureDecor();
+        $this->scopeGucToClub($this->decor['club']);
+
+        $result = self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], [$this->decor['coach']]);
+        $this->em->clear();
+        $this->scopeGucToClub($this->decor['club']);
+
+        self::assertSame([$this->decor['coach']], $result['removedCoachIds'], 'seule la ligne désignée est retirée');
+        self::assertSame([$this->decor['coachPast']], $result['sameNameCoachIds'], 'la ligne du même nom non désignée est nommée par son identifiant');
+        self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'la ligne désignée part');
+        $kept = $this->em->find(Coach::class, $this->decor['coachPast']);
+        self::assertInstanceOf(Coach::class, $kept, 'la ligne non désignée reste');
+        self::assertSame([self::ERASED_FIRST_NAME, $this->decor['lastName'], $this->decor['email'], $this->decor['phone']], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'avec son nom, son e-mail et son téléphone');
+        self::assertCount(1, $this->em->getRepository(TeamCoach::class)->findBy(['coachId' => $this->decor['coachPast']]), 'et son lien d\'équipe de la saison passée');
     }
 
     /** Étapes 1 et 3 : la doléance qu'elle a écrite reste, sans son commentaire ; la collecte ouverte désigne le coach suivant. */
@@ -280,16 +303,16 @@ final class PersonEraserTest extends KernelTestCase
         $payload = $this->freshEngineRequest($this->decor['club'], $this->decor['current']);
         $later->setSnapshotData($payload)->setSnapshotHash(ScheduleConstraintBuilder::structureHash($payload));
         $this->em->flush();
-        [$twinId, $twinPerson] = [$twin->getId(), $twin->getPersonId()];
+        $twinId = $twin->getId();
         $this->em->clear();
         self::assertNotNull($this->entryById($payload['coaches'] ?? [], $twinId), 'témoin : sa ligne est dans la demande figée');
 
-        $this->erase();
+        $result = $this->erase();
 
-        $person = $this->em->find(Person::class, $twinPerson);
-        self::assertInstanceOf(Person::class, $person, 'la fiche de l\'homonyme du même club reste');
-        self::assertSame([self::ERASED_FIRST_NAME, $this->decor['lastName']], [$person->getFirstName(), $person->getLastName()], 'avec son nom');
-        self::assertNotNull($this->em->find(Coach::class, $twinId), 'et son rôle');
+        $kept = $this->em->find(Coach::class, $twinId);
+        self::assertInstanceOf(Coach::class, $kept, 'la ligne de l\'homonyme du même club reste');
+        self::assertSame([self::ERASED_FIRST_NAME, $this->decor['lastName']], [$kept->getFirstName(), $kept->getLastName()], 'avec son nom');
+        self::assertSame([$twinId], $result['sameNameCoachIds'], 'l\'effacement la nomme par son identifiant, sans l\'effacer');
         $entry = $this->entryById($this->em->find(Schedule::class, $this->decor['v1'])?->getSnapshotData()['coaches'] ?? [], $twinId);
         self::assertSame([self::ERASED_FIRST_NAME, $this->decor['lastName']], [$entry['firstName'] ?? null, $entry['lastName'] ?? null], 'sa ligne de la demande figée garde son nom');
     }
@@ -315,13 +338,13 @@ final class PersonEraserTest extends KernelTestCase
             ->setMessage('SM1 : Paul Martin arrive après le début');
         $this->em->persist($diagnostic);
         $this->em->flush();
-        [$paulPerson, $diagnosticId] = [$paul->getPersonId(), $diagnostic->getId()];
+        [$paulId, $diagnosticId] = [$paul->getId(), $diagnostic->getId()];
         $this->em->clear();
 
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $paulPerson);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], [$paulId]);
         $this->em->clear();
 
-        self::assertNull($this->em->find(Person::class, $paulPerson), 'témoin : la fiche de « Paul » est effacée');
+        self::assertNull($this->em->find(Coach::class, $paulId), 'témoin : la ligne de « Paul » est effacée');
         self::assertSame('SM1 : Paul Martin arrive après le début', $this->em->find(ScheduleDiagnostic::class, $diagnosticId)?->getMessage(), 'le nom d\'une autre personne qui contient « Paul » n\'est jamais réécrit');
     }
 
@@ -418,7 +441,7 @@ final class PersonEraserTest extends KernelTestCase
         $this->seedErasureDecor(demo: true);
         $this->scopeGucToClub($this->decor['club']);
         $anne = $this->newCoach($this->decor['club'], $this->decor['current'], 'Anne', 'O\'Neil');
-        $this->personOfDecorCoach($anne)->setEmail('anne.oneil.' . $this->decor['uid'] . '@exemple.fr');
+        $anne->setEmail('anne.oneil.' . $this->decor['uid'] . '@exemple.fr');
         $this->em->flush();
         $toHer = (new ClubMailboxMessage)->setClubId($this->decor['club'])->setSimulatedDate(new DateTimeImmutable('today'))
             ->setFromAddress('collecte@exemple.fr')->setToAddress($this->decor['managerEmail'] . ', ANNE.ONEIL.' . strtoupper($this->decor['uid']) . '@EXEMPLE.FR')
@@ -429,10 +452,10 @@ final class PersonEraserTest extends KernelTestCase
         $this->em->persist($toHer);
         $this->em->persist($digest);
         $this->em->flush();
-        [$person, $toHerId, $digestId] = [$anne->getPersonId(), $toHer->getId(), $digest->getId()];
+        [$anneId, $toHerId, $digestId] = [$anne->getId(), $toHer->getId(), $digest->getId()];
         $this->em->clear();
 
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $person);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], [$anneId]);
         $this->em->clear();
         $this->scopeGucToClub($this->decor['club']);
 
@@ -480,10 +503,10 @@ final class PersonEraserTest extends KernelTestCase
         foreach (array_keys($messages) as $message) {
             $ids[$message] = $this->erasureDiagnostic($this->em->find(Club::class, $this->decor['club']) ?? throw new LogicException('club'), $this->em->find(Season::class, $this->decor['current']) ?? throw new LogicException('saison'), $v1, $message, teamId: $this->decor['sm1'])->getId();
         }
-        $person = $paul->getPersonId();
+        $paulId = $paul->getId();
         $this->em->clear();
 
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $person);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], [$paulId]);
         $this->em->clear();
         $this->scopeGucToClub($this->decor['club']);
 
@@ -503,44 +526,49 @@ final class PersonEraserTest extends KernelTestCase
         $this->seedErasureDecor();
 
         $this->scopeGucToClub($this->decor['clubB']);
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         self::assertSame($this->decor['clubB'], $this->currentGuc(), 'le contexte du club B est rendu après l\'effacement');
         $this->em->clear();
         $this->scopeGucToClub($this->decor['club']);
-        self::assertNull($this->em->find(Person::class, $this->decor['person']), 'la personne du club A est effacée');
+        self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'la personne du club A est effacée');
         $this->scopeGucToClub($this->decor['clubB']);
-        self::assertNotNull($this->em->find(Person::class, $this->decor['homonymPerson']), 'l\'homonyme du club B reste');
+        self::assertNotNull($this->em->find(Coach::class, $this->decor['homonymCoach']), 'l\'homonyme du club B reste');
 
         $this->scopeGucToClub($this->decor['club']);
         $other = $this->newCoach($this->decor['club'], $this->decor['current'], 'Lou', 'Bernard');
         $this->em->flush();
-        $otherPerson = $other->getPersonId();
+        $otherId = $other->getId();
         $this->em->clear();
         $this->clearGuc();
-        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $otherPerson);
+        self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], [$otherId]);
         self::assertSame('', $this->currentGuc(), 'appelé sans contexte, il le rend vide');
     }
 
     /**
-     * Isolation entre clubs (abus) : la fiche d'un autre club ne s'efface pas au nom de ce club, même
-     * appelé depuis le contexte de cet autre club ; rien ne bouge. Deux couches tiennent chacune seule :
-     * le contexte du club nommé (RLS) et la clause de club sur la fiche.
+     * Isolation entre clubs (abus) : la ligne de coach d'un autre club ne s'efface pas au nom de ce club, même
+     * appelé depuis le contexte de cet autre club, ni seule ni désignée avec une ligne du club ; rien ne bouge. Deux
+     * couches tiennent chacune seule : le contexte du club nommé (RLS) et la clause de club sur chaque ligne.
      */
-    public function testAPersonOfAnotherClubCannotBeErasedThroughThisClub(): void
+    public function testACoachLineOfAnotherClubCannotBeErasedThroughThisClub(): void
     {
         $this->seedErasureDecor();
-        $this->scopeGucToClub($this->decor['clubB']);
 
-        try {
-            self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['homonymPerson']);
-            self::fail('la fiche d\'un autre club est introuvable');
-        } catch (InvalidArgumentException) {
+        foreach (['seule' => [$this->decor['homonymCoach']], 'avec une ligne du club' => [$this->decor['coach'], $this->decor['homonymCoach']]] as $case => $lines) {
+            $this->scopeGucToClub($this->decor['clubB']);
+
+            try {
+                self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $lines);
+                self::fail('la ligne d\'un autre club est introuvable (' . $case . ')');
+            } catch (InvalidArgumentException) {
+            }
+            $this->em->clear();
+
+            $this->scopeGucToClub($this->decor['clubB']);
+            self::assertNotNull($this->em->find(Coach::class, $this->decor['homonymCoach']), 'la ligne du club B reste (' . $case . ')');
+            $this->scopeGucToClub($this->decor['club']);
+            self::assertNotNull($this->em->find(Coach::class, $this->decor['coach']), 'la ligne du club A désignée avec elle reste aussi (' . $case . ')');
+            $this->em->clear();
         }
-        $this->em->clear();
-
-        $this->scopeGucToClub($this->decor['clubB']);
-        self::assertNotNull($this->em->find(Person::class, $this->decor['homonymPerson']), 'la fiche du club B reste');
-        self::assertNotNull($this->em->find(Coach::class, $this->decor['homonymCoach']), 'et son rôle');
     }
 
     /**
@@ -566,7 +594,7 @@ final class PersonEraserTest extends KernelTestCase
         $this->scopeGucToClub($this->decor['clubB']);
 
         try {
-            self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+            self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
             self::fail('la panne simulée remonte');
         } catch (RuntimeException $failure) {
             self::assertSame('panne simulée à l\'écriture des signalements', $failure->getMessage());
@@ -577,15 +605,14 @@ final class PersonEraserTest extends KernelTestCase
         self::assertSame($this->decor['clubB'], $this->currentGuc(), 'le GUC revient à sa valeur d\'avant');
         $this->scopeGucToClub($this->decor['club']);
         $connection = $this->em->getConnection();
-        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM person WHERE id = ?', [$this->decor['person']]), 'sa fiche reste');
-        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM coach WHERE person_id = ?', [$this->decor['person']]), 'ses deux rôles restent');
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM coach WHERE id IN (?, ?) AND email = ?', [...$this->erasedCoachLines(), $this->decor['email']]), 'ses deux lignes restent, avec son e-mail');
         self::assertSame($this->decor['comment'], $connection->fetchOne('SELECT comment FROM coach_wish WHERE id = ?', [$this->decor['wish']]), 'le commentaire de sa doléance reste');
         self::assertFileExists($this->decor['pdfV1'], 'le PDF reste sur le disque');
     }
 
     /**
      * Une erreur du moteur d'expressions pendant le remplacement du nom (ici la limite de retour
-     * arrière épuisée, forcée après le retrait de sa fiche) ne vide pas le texte en silence : elle
+     * arrière épuisée, forcée après le retrait de ses lignes de coach) ne vide pas le texte en silence : elle
      * remonte et la transaction est annulée, le diagnostic qui la cite garde son texte.
      */
     public function testAPatternFailureWhileReplacingHerNameAbortsTheErasureInsteadOfBlankingTheText(): void
@@ -597,7 +624,7 @@ final class PersonEraserTest extends KernelTestCase
             public function onFlush(OnFlushEventArgs $args): void
             {
                 foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityDeletions() as $entity) {
-                    $this->personRemoved = $this->personRemoved || $entity instanceof Person;
+                    $this->personRemoved = $this->personRemoved || $entity instanceof Coach;
                 }
             }
 
@@ -615,7 +642,7 @@ final class PersonEraserTest extends KernelTestCase
         $thrown = null;
 
         try {
-            self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+            self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         } catch (Throwable $failure) {
             $thrown = $failure;
         } finally {
@@ -628,7 +655,7 @@ final class PersonEraserTest extends KernelTestCase
         $this->em->clear();
         $this->scopeGucToClub($this->decor['club']);
         $connection = $this->em->getConnection();
-        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM person WHERE id = ?', [$this->decor['person']]), 'la transaction est annulée : sa fiche reste');
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM coach WHERE id IN (?, ?)', $this->erasedCoachLines()), 'la transaction est annulée : ses deux lignes restent');
         self::assertSame('SM1 : créneau partagé avec ' . $this->decor['fullName'] . ' (U13M1)', $connection->fetchOne('SELECT message FROM schedule_diagnostic WHERE id = ?', [$this->decor['citedDiagnostic']]), 'le diagnostic qui la cite garde son texte, jamais vidé');
         self::assertFileExists($this->decor['pdfV1'], 'le PDF reste sur le disque');
     }
@@ -669,7 +696,7 @@ final class PersonEraserTest extends KernelTestCase
             $this->scopeGucToClub($clubId);
 
             try {
-                self::getContainer()->get(PersonEraser::class)->erase($clubId, $this->decor['person']);
+                self::getContainer()->get(PersonEraser::class)->erase($clubId, $this->erasedCoachLines());
                 self::fail('la panne simulée remonte');
             } catch (RuntimeException $failure) {
                 self::assertSame('panne simulée pendant l\'effacement', $failure->getMessage());
@@ -684,7 +711,7 @@ final class PersonEraserTest extends KernelTestCase
             $this->erase();
             self::assertNotSame([], $probe->seen, 'témoin : l\'effacement a écrit');
             self::assertSame(array_fill(0, \count($probe->seen), [true, true]), $probe->seen, 'à chaque écriture, les deux verrous du club sont tenus');
-            self::assertNull($this->em->find(Person::class, $this->decor['person']), 'témoin : sa fiche est effacée');
+            self::assertNull($this->em->find(Coach::class, $this->decor['coach']), 'témoin : sa ligne est effacée');
             self::assertFalse($generationLock->isGenerating($clubId), 'après un succès, le verrou de génération est rendu');
             self::assertFalse($placementLock->isHeld($clubId), 'après un succès, le verrou de placement est rendu');
         } finally {
@@ -704,11 +731,15 @@ final class PersonEraserTest extends KernelTestCase
         parent::tearDown();
     }
 
-    /** @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int} */
+    /**
+     * Le support désigne ses deux lignes de coach, saison en cours et saison passée.
+     *
+     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>}
+     */
     private function erase(): array
     {
         $this->scopeGucToClub($this->decor['club']);
-        $result = self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->decor['person']);
+        $result = self::getContainer()->get(PersonEraser::class)->erase($this->decor['club'], $this->erasedCoachLines());
         $this->em->clear();
         $this->scopeGucToClub($this->decor['club']);
 

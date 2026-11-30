@@ -80,8 +80,8 @@ flowchart TB
 
 | Information | Aujourd'hui | Cible | Sorte |
 |---|---|---|---|
-| Nom, e-mail, téléphone d'une personne | Sur le coach, recopiés chaque saison | **Personne**, au club | Libre |
-| Rôle coach, rôle salarié | Le coach est la personne ; salarié = une case | **Rôle** d'une personne, à la saison | Libre, statut salarié compris |
+| Nom, e-mail, téléphone d'une personne | Sur le coach, recopiés chaque saison | Sur la ligne du coach de la saison, recopiés à « Préparer la saison suivante », sans lien ensuite (ADR-0010 ; la fiche au club de l'ADR-0006 est renversée) | Libre |
+| Rôle coach, rôle salarié | Le coach est la personne ; salarié = une case | **Rôle**, à la saison, sur la même ligne | Libre, statut salarié compris |
 | Adresse, coordonnées d'un lieu | Sur le gymnase, recopiés chaque saison | **Lieu**, au club | Libre |
 | Nom, couleur d'un gymnase | Gymnase de saison | Gymnase de saison | Libre |
 | Nom d'une équipe | Équipe de saison ; part au moteur et entre dans l'empreinte | Équipe de saison | **Libre** |
@@ -539,7 +539,7 @@ restaurés.
 
 | Quoi | Ce qui se passe |
 |---|---|
-| Personnes, lieux, temps de trajet entre lieux | Restent : ils sont au club |
+| Personnes (lignes de coach), lieux, temps de trajet | Recopiés dans la nouvelle saison, sans lien ensuite (ADR-0010) ; le lieu et les trajets suivent en PR 7b |
 | Équipes, rôles de coach et de salarié, gymnases de saison, adjoints | Recopiés dans la nouvelle saison |
 | Réglages du socle en vigueur (composition, règles dont les passerelles, grille, réservations) | Recopiés comme état de travail du nouveau socle |
 | Entente entre clubs d'une équipe, mutualisations du socle | **Non**, voulu (fondateur, 2026-11-19) : rien ne garantit qu'une entente dure la saison suivante. Comportement actuel conservé |
@@ -829,7 +829,7 @@ On ne construit pas un second sport. On range pour qu'un autre sport puisse repr
 | Générique (réutilisable tel quel) | Pack sport et fédération (basket, FFBB aujourd'hui) |
 |---|---|
 | Club, comptes, droits | Catégories d'âge, niveaux d'équipe |
-| Personnes, lieux | Durées de match et d'échauffement |
+| Personnes, lieux (de saison, ADR-0010) | Durées de match et d'échauffement |
 | Saison, calendrier | Source des compétitions (FBI), suivi fédéral |
 | Plans, versions, validation | Fenêtres de ligue, règles fédérales |
 | Solveur d'entraînement (une équipe, un lieu, un jour, une heure) | Format du code du club, annuaire des adversaires |
@@ -941,7 +941,7 @@ contraintes et les trois journaux de rappel.
 | ADR-0002 (pattern Plan) | **Remplacé** par un nouvel ADR : socle froid, état de travail et version en vigueur, composition portée par le plan, type de plan avec sa fiche de comportements, retravailler ne détruit rien, valider un socle ne détruit aucun autre planning (ADR-0007, puis ADR-0008 : chaque planning vit dans sa bulle) |
 | ADR-0003 (placement des matchs) | Maintenu ; un ADR à part pour le modèle de la compétition |
 | ADR-0004 (un plan de période naît en copie du socle) | Maintenu : la copie se fait depuis le socle **en vigueur** ; son point « un socle changé détruit la copie » est remplacé par l'ADR-0008 |
-| ADR nouveaux | Personne et rôles ; froid et libre ; déclaration unique des familles ; clés étrangères ; frontière du sport |
+| ADR nouveaux | Personne et rôles (renversé en partie par l'ADR-0010 : la saison dans sa bulle) ; froid et libre ; déclaration unique des familles ; clés étrangères ; frontière du sport |
 
 Règles écrites dans `CLAUDE.md` que les décisions du 2026-11-19 et du 2026-11-20 changent, à
 reprendre quand chaque domaine est refondu :

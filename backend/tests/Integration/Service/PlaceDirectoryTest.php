@@ -24,8 +24,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  *
  * Second angle, nommé, de l'axe *tenant isolation* : la base garde déjà la frontière (RLS de `place`
  * et clé composée `(place_id, club_id)`, {@see PersonPlaceTenantIsolationTest}) ; ici, la vérification
- * applicative de `PlaceDirectory::of`, que la clé composée rend inatteignable par une écriture. Jumeau
- * sur la fiche de personne : {@see PersonDirectoryTest}.
+ * applicative de `PlaceDirectory::of`, que la clé composée rend inatteignable par une écriture.
  */
 #[Group('integration')]
 final class PlaceDirectoryTest extends KernelTestCase

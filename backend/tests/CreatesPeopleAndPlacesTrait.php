@@ -5,34 +5,28 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Entity\Coach;
-use App\Entity\Person;
 use App\Entity\Place;
 use App\Entity\Venue;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Le décor des tests crée un coach comme l'application le fait depuis la PR 2b du lot 3 : une fiche
- * de personne au club (nom, mail, téléphone, genre), puis le rôle coach de la saison qui la pointe ;
- * et un gymnase comme depuis la PR 4 : un lieu au club (adresse, position), puis le gymnase de la
- * saison qui le pointe. Une seule maison pour ces gestes, que les tests reprennent au lieu de poser
- * l'identité sur `Coach` ou l'adresse sur `Venue`.
+ * Le décor des tests crée un coach comme l'application le fait depuis la PR 7a du lot 6 : une ligne de coach de la
+ * saison qui porte son identité (nom, mail, téléphone, genre) ; et un gymnase comme depuis la PR 4 du lot 3 : un lieu
+ * au club (adresse, position), puis le gymnase de la saison qui le pointe. Une seule maison pour ces gestes, que les
+ * tests reprennent au lieu de poser l'adresse sur `Venue`.
  *
- * Noyau démarré (`KernelTestCase`, `WebTestCase`) : la fiche et le coach sont confiés à
- * l'EntityManager (persist, sans flush), la fiche d'abord, pour que la clé étrangère composée
- * `(person_id, club_id)` la trouve au flush de l'appelant. Sans noyau (test unitaire) : les deux
- * objets restent en mémoire.
+ * Noyau démarré (`KernelTestCase`, `WebTestCase`) : les objets sont confiés à l'EntityManager (persist, sans flush),
+ * le lieu avant le gymnase, pour que la clé étrangère composée `(place_id, club_id)` le trouve au flush de
+ * l'appelant. Sans noyau (test unitaire) : les objets restent en mémoire.
  */
 trait CreatesPeopleAndPlacesTrait
 {
     private function newCoach(string $clubId, string $seasonId, string $firstName = 'Test', string $lastName = 'Coach'): Coach
     {
-        $person = (new Person)->setClubId($clubId)->setFirstName($firstName)->setLastName($lastName);
-        $coach = new Coach($person)->setClubId($clubId)->setSeasonId($seasonId);
+        $coach = new Coach()->setClubId($clubId)->setSeasonId($seasonId)->setFirstName($firstName)->setLastName($lastName);
 
         if (static::$booted) {
-            $em = static::getContainer()->get(EntityManagerInterface::class);
-            $em->persist($person);
-            $em->persist($coach);
+            static::getContainer()->get(EntityManagerInterface::class)->persist($coach);
         }
 
         return $coach;
@@ -65,12 +59,12 @@ trait CreatesPeopleAndPlacesTrait
         return $place;
     }
 
-    /** La fiche que pointe un coach, relue en base (le test qui la modifie la flush lui-même). */
-    private function personOf(Coach $coach): Person
+    /** La ligne du coach, relue en base (le test qui la modifie la flush lui-même). */
+    private function managedCoach(Coach $coach): Coach
     {
-        $person = static::getContainer()->get(EntityManagerInterface::class)->find(Person::class, $coach->getPersonId());
-        \assert($person instanceof Person, 'le coach pointe une fiche qui existe');
+        $managed = static::getContainer()->get(EntityManagerInterface::class)->find(Coach::class, $coach->getId());
+        \assert($managed instanceof Coach, 'la ligne du coach existe');
 
-        return $person;
+        return $managed;
     }
 }
