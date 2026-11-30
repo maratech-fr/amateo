@@ -45,6 +45,7 @@ use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\SeasonPlanOf;
+use App\Tests\Security\StructureReferenceTenantIsolationTest;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -251,7 +252,7 @@ final class CascadeDeleteApiTest extends WebTestCase
      *
      * Lot 6, PR 3 : l'ancien décor donnait à l'autre club une réservation portant l'identifiant de l'équipe de CE club —
      * un état que la base refuse désormais (clé composée `(team_id, club_id)`, prouvé par
-     * {@see \App\Tests\Security\StructureReferenceTenantIsolationTest::testARowNeverDesignatesTheTeamOfAnotherClub}). Le
+     * {@see StructureReferenceTenantIsolationTest::testARowNeverDesignatesTheTeamOfAnotherClub}). Le
      * cas garde sa promesse sur un état possible : l'autre club a sa propre équipe et sa réservation, même jour, même
      * heure, et la cascade ne la touche pas.
      */
