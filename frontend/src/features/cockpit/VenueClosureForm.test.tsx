@@ -55,9 +55,15 @@ const allVenues = [
 ];
 let venuesData: typeof allVenues | undefined = allVenues;
 vi.mock("@/features/planning/queries", () => ({
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
   useVenues: () => ({ data: venuesData }),
 }));
 vi.mock("@/features/matches/queries", () => ({
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
   useVenues: () => ({ data: venuesData }),
 }));
 // Saison 15/7 → 14/7 (comme la saison seedée), ancrée en 2998-2999 pour ne jamais périmer.

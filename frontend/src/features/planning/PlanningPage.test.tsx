@@ -12,7 +12,8 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
-import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTeams, getTrainingSlots, getVenues, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reopenSchedule, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reopenSchedule, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
 import type { Schedule } from "./api";
 import { PlanningPage } from "./PlanningPage";
@@ -153,8 +154,6 @@ vi.mock("./api", () => {
       { id: "diag-unused-slot-venue-1-2-19:00", scheduleId: SID, type: "unused_slot", severity: "WARNING", teamId: null, venueId: "venue-1", coachId: null, dayOfWeek: null, startTime: null, ruleKey: null, message: "Créneau disponible non utilisé : Gymnase Alpha (mardi de 19:00 à 20:30).", suggestions: [], causes: [], openCandidates: null },
     ]),
   ),
-  getTeams: vi.fn(() => Promise.resolve([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }])),
-  getVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" }])),
   // ts-1 matches slot-1 (filled) ; ts-2 is a defined-but-unfilled window → "vide".
   getTrainingSlots: vi.fn(() =>
     Promise.resolve([
@@ -162,13 +161,10 @@ vi.mock("./api", () => {
       { id: "ts-2", venueId: "venue-1", dayOfWeek: 2, startTime: "19:00:00", durationMinutes: 90, capacity: 1 },
     ]),
   ),
-  getCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont" }])),
   // P4-269 — par défaut aucun conflit « personne à deux endroits » (le bandeau ne rend rien) ;
   // le cas dédié le surcharge.
   getPlacedConflicts: vi.fn(() => Promise.resolve({ clubId: "club-1", seasonId: "s1", seasonPlanChosen: true, conflicts: [] })),
   getCategories: vi.fn(() => Promise.resolve([{ id: "cat-1", name: "U11" }])),
-  getTeamCoaches: vi.fn(() => Promise.resolve([{ id: "tc-1", teamId: "team-1", coachId: "coach-1", role: "MAIN" }])),
-  getCoachPlayers: vi.fn(() => Promise.resolve([])),
   lockSlot: vi.fn(),
   moveSlot: vi.fn(),
   placeSlot: vi.fn(),
@@ -196,6 +192,13 @@ vi.mock("./api", () => {
   moveGroup: vi.fn(() => Promise.resolve({ valid: true, compromises: [] })),
   };
 });
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: vi.fn(() => Promise.resolve([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }])),
+  listVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }])),
+  listCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }])),
+  listTeamCoaches: vi.fn(() => Promise.resolve([{ id: "tc-1", teamId: "team-1", coachId: "coach-1", role: "MAIN", wishRecipient: false }])),
+  listCoachPlayers: vi.fn(() => Promise.resolve([])),
+}));
 
 const navigate = vi.fn();
 vi.mock("react-router", async (orig) => ({ ...(await orig<typeof import("react-router")>()), useNavigate: () => navigate }));
@@ -331,7 +334,7 @@ beforeEach(() => {
   vi.mocked(getSlots).mockResolvedValue([
     { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE", lockOrigin: null, sharedTrainingBlockId: null },
   ]);
-  vi.mocked(getVenues).mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" }]);
+  vi.mocked(listVenues).mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]);
   vi.mocked(getTrainingSlots).mockResolvedValue([
     { id: "ts-1", venueId: "venue-1", dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, capacity: 1 },
     { id: "ts-2", venueId: "venue-1", dayOfWeek: 2, startTime: "19:00:00", durationMinutes: 90, capacity: 1 },
@@ -793,9 +796,9 @@ describe("PlanningPage (integration)", () => {
     plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null }];
     // DEUX gymnases : sans un gymnase qui RESTE, la grille est vide et l'assertion
     // négative passerait pour la mauvaise raison (rien ne s'affiche).
-    vi.mocked(getVenues).mockResolvedValue([
-      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" },
-      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa" },
+    vi.mocked(listVenues).mockResolvedValue([
+      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] },
+      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa", canSplit: false, externalLabels: [] },
     ]);
     vi.mocked(getTrainingSlots).mockResolvedValue([
       { id: "ts-1", venueId: "venue-1", dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, capacity: 1 },
@@ -1358,9 +1361,9 @@ describe("PlanningPage (integration)", () => {
     it("un déplacement REFUSÉ surligne le créneau de l'équipe en conflit (conflictingTeamId)", async () => {
       const user = userEvent.setup();
       // Deux équipes placées : l'une est déplacée, l'autre (team-2) est nommée par le verdict.
-      vi.mocked(getTeams).mockResolvedValue([
-        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      vi.mocked(listTeams).mockResolvedValue([
+        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
       ]);
       vi.mocked(getSlots).mockResolvedValue([
         { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE", lockOrigin: null, sharedTrainingBlockId: null },
@@ -1490,8 +1493,8 @@ describe("PlanningPage (integration)", () => {
   // P2-30 PR B — mode cible click-click, éviction (D6), bandeau dérive (placement), undo.
   describe("P2-30 : mode cible, éviction, dérive, undo", () => {
     const twoTeams = [
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ];
     // Source (slot-1, lundi 18:00) + occupant (slot-2, U13, mercredi 18:00) — cible d'éviction.
     const twoSlots = [
@@ -1523,7 +1526,7 @@ describe("PlanningPage (integration)", () => {
 
     it("clic sur une case OCCUPÉE → modale (essai dryRun), puis move RÉEL AVEC evictSlotId à la confirmation SEULEMENT", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // Essai accepté puis move réel accepté (mêmes valeurs — l'essai a `dryRun`, le réel non).
       vi.mocked(moveSlot).mockResolvedValue({ valid: true, dryRun: true, compromises: [], evicted: evictedBlock });
@@ -1547,7 +1550,7 @@ describe("PlanningPage (integration)", () => {
 
     it("après éviction, le raccourci REMET l'évincée sur la case libérée par la source (placeSlot)", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockResolvedValue({ valid: true, compromises: [], evicted: evictedBlock });
       vi.mocked(placeSlot).mockResolvedValue({ valid: true, slotId: "new", compromises: [] });
@@ -1566,7 +1569,7 @@ describe("PlanningPage (integration)", () => {
     // lit (fiche, toast) est une question de placement, prouvée par capture, pas ici.
     it("cible verrouillée concurremment → 422 target_locked pendant l'essai : modale fermée, aucun move réel, mode cible ARMÉ", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // La cible n'était pas verrouillée en cache (donc cliquable) mais l'est côté serveur : le
       // verrou (D3) est tranché AVANT le moteur, donc l'ESSAI lui-même échoue.
@@ -1623,7 +1626,7 @@ describe("PlanningPage (integration)", () => {
     it("bandeau dérive → arme le PLACEMENT → clic case vide → placeSlot pour l'équipe", async () => {
       const user = userEvent.setup();
       // U11 attend 2 séances, n'en a qu'une (slot-1) → dérive de 1.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(placeSlot).mockResolvedValue({ valid: true, slotId: "n", compromises: [] });
       renderWithProviders(<PlanningPage />);
 
@@ -1644,7 +1647,7 @@ describe("PlanningPage (integration)", () => {
       ]);
       plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
       // U11 attend 2 séances, n'en a qu'une (slot-1) → 1 à replacer : le prédicat SERVI de la dérive.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(fillSchedule).mockResolvedValue({ id: "sched-fill" });
       usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
       renderWithProviders(<PlanningPage />);
@@ -1659,7 +1662,7 @@ describe("PlanningPage (integration)", () => {
     it("P2-44 : « Combler automatiquement » n'apparaît PAS sur le socle (saison), même à la dérive", async () => {
       // Socle par défaut (SEASON) : U11 attend 2, n'en a qu'une → le bandeau dérive s'affiche, mais
       // le comblement est un geste de PÉRIODE — jamais offert sur la saison (qui se régénère).
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       renderWithProviders(<PlanningPage />);
 
       await screen.findByRole("region", { name: /séances à replacer/i });
@@ -1672,7 +1675,7 @@ describe("PlanningPage (integration)", () => {
       ]);
       plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
       // U11 attend 1 séance et l'a (slot-1 par défaut) → aucune à replacer → rien à combler.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }]);
       usePlanningStore.setState({ selectedScheduleId: SID });
       renderWithProviders(<PlanningPage />);
 
@@ -1686,7 +1689,7 @@ describe("PlanningPage (integration)", () => {
       vi.mocked(listSchedules).mockResolvedValue([
         { id: SID, name: "Planning A", status: "FAILED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" },
       ]);
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(getSlots).mockResolvedValue([]);
       renderWithProviders(<PlanningPage />);
 
@@ -1712,7 +1715,7 @@ describe("PlanningPage (integration)", () => {
 
     it("undo d'une éviction : move inverse PUIS replacement ; échec partiel = message honnête", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // 1er move = ESSAI (dryRun, porte `evicted`) ; 2e = move réel d'éviction ; 3e = inverse (undo).
       vi.mocked(moveSlot)
@@ -1805,7 +1808,7 @@ describe("PlanningPage (integration)", () => {
     it("changer de version ANNULE le placement d'une équipe à la dérive", async () => {
       const user = userEvent.setup();
       // U11 attend 2 séances, n'en a qu'une → dérive : le bandeau « séances à replacer » l'affiche.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(listSchedules).mockResolvedValue([
         { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" },
         { id: OTHER, name: "Planning B", status: "COMPLETED", score: 9100, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" },
@@ -1823,7 +1826,7 @@ describe("PlanningPage (integration)", () => {
 
     it("changer de vue ANNULE le placement d'une équipe à la dérive", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       renderWithProviders(<PlanningPage />);
       const banner = await screen.findByRole("region", { name: /séances à replacer/i });
       await user.click(within(banner).getByRole("button"));
@@ -1841,8 +1844,8 @@ describe("PlanningPage (integration)", () => {
   // reste réservé à une vraie panne réseau/5xx du backend.
   describe("P4-119 : abandon client ≠ moteur indisponible (message honnête)", () => {
     const twoTeams = [
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ];
     const twoSlots = [
       { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE" as const, lockOrigin: null, sharedTrainingBlockId: null },
@@ -1862,7 +1865,7 @@ describe("PlanningPage (integration)", () => {
 
     it("essai (case occupée) INTERROMPU côté client → la modale NOMME l'interruption, jamais « indisponible »", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockRejectedValueOnce(new EngineVerificationInterruptedError());
       renderWithProviders(<PlanningPage />);
@@ -1893,7 +1896,7 @@ describe("PlanningPage (integration)", () => {
 
     it("placement d'une équipe à la dérive INTERROMPU côté client → toast « interrompue », jamais « indisponible »", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(placeSlot).mockRejectedValueOnce(new EngineVerificationInterruptedError());
       renderWithProviders(<PlanningPage />);
       const banner = await screen.findByRole("region", { name: /séances à replacer/i });
@@ -1909,8 +1912,8 @@ describe("PlanningPage (integration)", () => {
   // affichés après un geste ÉCRIT accepté (toast suffixé + bandeau dismissible).
   describe("P2-32 : compromis nommés + essai (dry-run)", () => {
     const twoTeams = [
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ];
     const twoSlots = [
       { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE" as const, lockOrigin: null, sharedTrainingBlockId: null },
@@ -1935,7 +1938,7 @@ describe("PlanningPage (integration)", () => {
 
     it("clic occupé → la modale s'ouvre en VÉRIFICATION pendant l'essai (pas de bouton confirmer)", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       let resolveDry: (v: unknown) => void = () => {};
       vi.mocked(moveSlot).mockReturnValueOnce(new Promise((r) => (resolveDry = r)) as never);
@@ -1953,7 +1956,7 @@ describe("PlanningPage (integration)", () => {
 
     it("clic occupé → essai accepté LISTE les compromis → confirmer déclenche le move RÉEL sans dryRun", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot)
         .mockResolvedValueOnce({ valid: true, dryRun: true, compromises: brokenGained, evicted: evictedBlock })
@@ -1982,7 +1985,7 @@ describe("PlanningPage (integration)", () => {
 
     it("essai accepté SANS compromis → la modale le dit (« Aucun compromis détecté. »)", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockResolvedValue({ valid: true, dryRun: true, compromises: [], evicted: evictedBlock });
       renderWithProviders(<PlanningPage />);
@@ -1995,7 +1998,7 @@ describe("PlanningPage (integration)", () => {
 
     it("essai REFUSÉ (200 valid:false) → modale de refus SANS bouton confirmer, mode cible ARMÉ", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockResolvedValueOnce({
         valid: false,
@@ -2021,7 +2024,7 @@ describe("PlanningPage (integration)", () => {
 
     it("timeout moteur pendant l'essai → la modale RESTE ouverte et NOMME l'échec (pas un numéro nu), avec Réessayer", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // Le moteur a été trop lent : le geste était peut-être légal, mais le backend a abandonné.
       vi.mocked(moveSlot).mockRejectedValueOnce(new EngineTimeoutError("Le moteur n'a pas répondu à temps — réessayez."));
@@ -2040,7 +2043,7 @@ describe("PlanningPage (integration)", () => {
 
     it("Réessayer depuis l'état d'échec REJOUE l'essai sur la MÊME cible → verdict rendu", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // 1er essai : timeout ; 2e essai (Réessayer) : accepté.
       vi.mocked(moveSlot)
@@ -2119,9 +2122,9 @@ describe("PlanningPage (integration)", () => {
   // lentille (surbrillance de la grille par origine de verrou).
   describe("verrous lisibles : panneau + lentille", () => {
     beforeEach(() => {
-      vi.mocked(getTeams).mockResolvedValue([
-        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      vi.mocked(listTeams).mockResolvedValue([
+        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
       ]);
       // Un verrou MANUEL, une RÉSERVATION : seul le MANUEL doit compter et peupler le panneau.
       vi.mocked(getSlots).mockResolvedValue([
@@ -2659,9 +2662,9 @@ describe("PlanningPage — écran de génération dès qu'une version EN PORTÉE
    * parce qu'elle n'aurait de toute façon jamais eu de quoi s'afficher).
    */
   function twoTeamsOneUnplaced(): void {
-    vi.mocked(getTeams).mockResolvedValue([
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    vi.mocked(listTeams).mockResolvedValue([
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(getSlots).mockResolvedValue([
       { id: "slot-1", scheduleId: "ov-1", teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE", lockOrigin: null, sharedTrainingBlockId: null },
@@ -2708,8 +2711,8 @@ describe("PlanningPage — écran de génération dès qu'une version EN PORTÉE
 // carte estompée. Vue par défaut = « gymnase » → WeekGrid (cf. beforeEach global).
 describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   const twoTeams = [
-    { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-    { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+    { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
   ];
   const twoSlots = [
     { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE" as const, lockOrigin: null, sharedTrainingBlockId: null },
@@ -2737,7 +2740,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   //     estompe les autres. (chemin highlightViolations)
   it("un déplacement refusé marque le créneau en conflit et estompe les autres", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(moveSlot).mockRejectedValue(new MoveRejectedError([{ rule: "coach_double_booking", message: "le coach a déjà les U13 ici.", conflictingTeamId: "team-2" }]));
     const { container } = renderWithProviders(<PlanningPage />);
@@ -2754,7 +2757,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   //     (chemin clearHighlight, via le bloc de rendu de rejet)
   it("changer de créneau sélectionné après un rejet efface le surlignage", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(moveSlot).mockRejectedValue(new MoveRejectedError([{ rule: "coach_double_booking", message: "conflit.", conflictingTeamId: "team-2" }]));
     const { container } = renderWithProviders(<PlanningPage />);
@@ -2777,9 +2780,9 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 3 — un PLACEMENT refusé (équipe à la dérive) surligne le conflit. (chemin highlightViolations)
   it("un placement refusé surligne le créneau en conflit", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue([
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    vi.mocked(listTeams).mockResolvedValue([
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(placeSlot).mockRejectedValue(new MoveRejectedError([{ rule: "coach_double_booking", message: "conflit.", conflictingTeamId: "team-2" }]));
@@ -2802,7 +2805,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 4 — un ESSAI à blanc (dry-run d'éviction) REFUSÉ surligne le conflit. (chemin highlightViolations)
   it("un essai à blanc refusé surligne le créneau en conflit", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(moveSlot).mockResolvedValueOnce({ valid: false, dryRun: true, violations: [{ rule: "coach_double_booking", message: "le coach a déjà les U13.", conflictingTeamId: "team-2" }], compromises: [] });
     const { container } = renderWithProviders(<PlanningPage />);
@@ -2820,9 +2823,9 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 5 — un PLACEMENT réussi APRÈS un surlignage l'efface. (chemin clearHighlight, doPlace onSuccess)
   it("un placement réussi après un surlignage l'efface", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue([
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    vi.mocked(listTeams).mockResolvedValue([
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     // 1er placement refusé (pose le surlignage), 2e accepté (l'efface).
@@ -2849,7 +2852,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 6 — cliquer un diagnostic marque/estompe la grille (câblage page ↔ panneau). (chemin highlightSlots)
   it("cliquer un diagnostic marque la grille et estompe le reste", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     // Un warning rattaché à team-1 : cliqué, il surligne les créneaux de team-1 (slot-1).
     vi.mocked(getDiagnostics).mockResolvedValue([
@@ -2873,7 +2876,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   //     (chemin clearHighlight, doMoveGroup onSuccess)
   it("un déplacement de groupe réussi efface le surlignage", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     sharedBlocksState.blocks = [soloBlock]; // slot-1 devient une séance de bloc (déplaçable en groupe)
     vi.mocked(getDiagnostics).mockResolvedValue([
@@ -3004,9 +3007,9 @@ describe("PlanningPage — retirer une séance placée (F4)", () => {
     useToastStore.setState({ toasts: [] });
     // Isoler des fuites inter-describe non couvertes par le beforeEach global : un test « groupe »
     // laisse `sharedBlocksState` peuplé (slot-1 deviendrait une séance de bloc → « Retirer le
-    // groupe »), et un test move réécrit `getTeams`. On repose les défauts « séance simple ».
+    // groupe »), et un test move réécrit `listTeams`. On repose les défauts « séance simple ».
     sharedBlocksState.blocks = [];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }]);
     // Défaut : un essai (dryRun) renvoie les conséquences, un retrait réel la séance partie. Les
     // cas surchargent via mockImplementation/mockRejectedValue.
     vi.mocked(removeSlot).mockImplementation((_id: string, opts?: { dryRun?: boolean }) =>
@@ -3182,10 +3185,10 @@ describe("PlanningPage — le dialogue de validation nomme ce qui manque", () =>
 
   beforeEach(() => {
     vi.mocked(listSchedules).mockResolvedValue(workVersion);
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
-    vi.mocked(getVenues).mockResolvedValue([
-      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" },
-      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa" },
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
+    vi.mocked(listVenues).mockResolvedValue([
+      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] },
+      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa", canSplit: false, externalLabels: [] },
     ]);
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
   });
@@ -3219,7 +3222,7 @@ describe("PlanningPage — le dialogue de validation nomme ce qui manque", () =>
   });
 
   it("TÉMOIN : une équipe qui a toutes ses séances n'est pas citée, même avec une alerte", async () => {
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }]);
     vi.mocked(getDiagnostics).mockResolvedValue([blocked("venue-1")]);
 
     const dialog = await openDialog();
@@ -3289,7 +3292,7 @@ describe("PlanningPage — « Combler automatiquement » porte le solde de créd
       { id: SID, name: "Reprise été V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
     plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
     vi.mocked(fillSchedule).mockResolvedValue({ id: "sched-fill" });
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
     renderWithProviders(<PlanningPage />);
@@ -3365,7 +3368,7 @@ describe("PlanningPage — comblement refusé par un blocage", () => {
       { id: SID, name: "Reprise été V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
     plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
     useToastStore.setState({ toasts: [] });
     renderWithProviders(<PlanningPage />);
@@ -3563,7 +3566,7 @@ describe("PlanningPage — version chargée", () => {
   // LoadedVersionIsTheOnlyEditableTest::testFillingAPeriodVersionOtherThanTheSourceIsRefused.
   const periodAdrift = () => {
     plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
     vi.mocked(fillSchedule).mockClear();
     vi.mocked(fillSchedule).mockResolvedValue({ id: "sched-fill" });
     return [

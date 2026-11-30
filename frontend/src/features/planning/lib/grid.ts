@@ -1,7 +1,10 @@
 import { playerWord } from "@/shared/lib/coachWording";
 import { compareTeamsByRank, groupTeamsByTier, tierGroupLabel, type TierLike } from "@/shared/lib/teamTiers";
 
-import type { Coach, LockOrigin, Slot, Team, Venue } from "../api";
+import type { LockOrigin, Slot } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import type { ViewMode } from "../store";
 
 /**

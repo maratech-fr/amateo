@@ -6,10 +6,11 @@ import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { groupTeamsByTier, tierGroupLabel } from "@/shared/lib/teamTiers";
 import { cn } from "@/shared/lib/utils";
 
-import type { Team } from "../api";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
 import { coachMeta, orderedCoaches } from "../lib/ranking";
 import { coachTeamNames } from "../lib/summary";
-import { usePriorityTiers, useWizardCoachPlayers, useWizardCoaches, useWizardTeamCoaches, useWizardTeams } from "../queries";
+import { usePriorityTiers } from "../queries";
 
 /** One item per row — shared by the recap and the period read-only views. */
 export function SummaryRow({ label, meta, action, className }: { label: ReactNode; meta?: ReactNode; action?: ReactNode; className?: string }) {
@@ -76,10 +77,10 @@ function LockedBanner({ title }: { title: string }) {
 // ---------------------------------------------------------------------------
 
 export function ReadonlyCoaches() {
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
-  const { data: teams = [] } = useWizardTeams();
+  const { data: coaches = [] } = useCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
+  const { data: teams = [] } = useTeams();
 
   const coachPlayerIds = new Set(coachPlayers.filter((cp) => cp.isActive).map((cp) => cp.coachId));
   const teamName = new Map(teams.map((t) => [t.id, t.name]));

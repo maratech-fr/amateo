@@ -6,7 +6,8 @@ import { toast } from "@/shared/stores/toastStore";
 import { listboxTrigger, pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
-import type { ImportAnalysisDivision, ImportFbiAnalysis, ImportFbiResult, ImportHomeWithoutVenue, ImportVenueRow, LeagueValidationOutlook, PriorityTier, Team, VenueLabelInventoryRow } from "./api";
+import type { ImportAnalysisDivision, ImportFbiAnalysis, ImportFbiResult, ImportHomeWithoutVenue, ImportVenueRow, LeagueValidationOutlook, PriorityTier, VenueLabelInventoryRow } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { ImportFbiDialog } from "./ImportFbiDialog";
 import { MATCHES_TEXTS } from "./texts";
 
@@ -58,8 +59,8 @@ vi.mock("@/shared/session/queries", () => ({
 }));
 
 const teams: Team[] = [
-  { id: "team-1", name: "SM1", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-  { id: "team-2", name: "SF3", sportCategoryId: "cat2", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
+  { id: "team-1", name: "SM1", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+  { id: "team-2", name: "SF3", sportCategoryId: "cat2", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
 ];
 const tiers: PriorityTier[] = [
   { id: 1, label: "S", name: "Fanion", color: null },

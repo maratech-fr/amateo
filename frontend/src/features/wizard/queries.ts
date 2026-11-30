@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { errorMessage } from "@/shared/lib/errorMessage";
@@ -6,70 +6,17 @@ import { generateCreatedVersion } from "@/features/planning/lib/generateCreatedV
 import { readState, type ReadState } from "@/shared/lib/readState";
 import { useCanManage } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
+import { updateVenue } from "@/shared/structure/api";
+import { coachPlayersKey, teamCoachesKey, type TeamCoachRole } from "@/shared/structure/coaches";
+import { type Team, teamsKey, useTeams } from "@/shared/structure/teams";
+import { type Venue, type VenuePayload, venuesKey, useVenues } from "@/shared/structure/venues";
 import { isScheduleStreamConnected, useScheduleStream } from "@/features/planning/lib/scheduleStream";
 
 import { activeTeams, pausedTeamIds } from "./lib/activeLayer";
 import { WIZARD_TEXTS } from "./texts";
 
-import type { CoachPayload, ConstraintPayload, SlotPayload, Team, TeamCoachRole, TeamImportOverride, TeamPayload, Venue, VenuePayload, VenueTravelTimePayload } from "./api";
+import type { ConstraintPayload, SlotPayload, TeamImportOverride, VenueTravelTimePayload } from "./api";
 import * as wizardApi from "./api";
-
-/**
- * Invalide une famille de référence pour TOUS les écrans, pas seulement le wizard (D-25).
- *
- * ⚑ Le wizard écrit sous `["wizard", …]` et n'invalidait que cette clé — mais Planning et
- * Matchs lisent les MÊMES ressources sous `["teams"]`/`["venues"]`/`["coaches"]`, avec un
- * `staleTime` de cinq minutes. Conséquence mesurée : après avoir ajouté un gymnase dans
- * l'assistant, l'écran Matchs ne le proposait pas pendant cinq minutes, et une équipe
- * renommée y gardait son ancien nom. Rien ne le signalait — le cache faisait son travail.
- *
- * ⚠ Reste ouvert (D-25 volet a) : `planning` et `matches` déclarent la même clé avec des
- * `queryFn` DIFFÉRENTES. Ça marche aujourd'hui parce que les deux appellent le même endpoint ;
- * le jour où l'une ajoute un filtre, l'écran monté en second recevra silencieusement les
- * données de l'autre.
- */
-export const invalidateEverywhere = (queryClient: QueryClient, family: "teams" | "venues" | "coaches"): Promise<void> =>
-  Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["wizard", family] }),
-    queryClient.invalidateQueries({ queryKey: [family] }),
-  ]).then(() => undefined);
-
-/**
- * Le LIEN équipe→coach vit sous DEUX clés : le wizard écrit/lit `["wizard", "team_coaches"]`,
- * mais Planning et Matchs lisent `["team_coaches"]` (`planning/queries.ts`, `staleTime` 5 min) pour
- * bâtir le repli `lookups.teamCoach` (`planning/lib/grid.ts` — le coach de l'équipe posé sur une
- * séance générée sans coach). N'invalider que la clé wizard laissait le planning afficher un coach
- * ajouté/lié tardivement avec cinq minutes de retard — exactement le geste « coach déclaré tard »
- * que « Modifier les données du club » sert. Même famille de piège que `invalidateEverywhere` (D-25),
- * mais un LIEN, hors de son périmètre teams/venues/coaches.
- */
-const invalidateTeamCoaches = (queryClient: ReturnType<typeof useQueryClient>): Promise<void> =>
-  Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["wizard", "team_coaches"] }),
-    queryClient.invalidateQueries({ queryKey: ["team_coaches"] }),
-    // P4-269 — un lien coach modifie le radar « personne à deux endroits » du planning en
-    // vigueur : l'encart de l'étape Coachs se rafraîchit dans la foulée.
-    queryClient.invalidateQueries({ queryKey: ["training", "placed-conflicts"] }),
-  ]).then(() => undefined);
-
-/**
- * Le lien coach-JOUEUR : même dédoublement de clé que `invalidateTeamCoaches`. Le wizard écrit
- * `["wizard", "coach_players"]` ; Planning lit `["coach_player_memberships"]` (nom DIFFÉRENT) pour
- * `lookups.teamPlayerCoaches` (vue coach). Un joueur-coach déclaré au wizard n'apparaissait donc sur
- * le planning qu'après la fenêtre de péremption.
- */
-const invalidateCoachPlayers = (queryClient: ReturnType<typeof useQueryClient>): Promise<void> =>
-  Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["wizard", "coach_players"] }),
-    queryClient.invalidateQueries({ queryKey: ["coach_player_memberships"] }),
-    // P4-269 — un lien joueur (« joue aussi dans ») compte comme une présence : même
-    // rafraîchissement du radar « personne à deux endroits ».
-    queryClient.invalidateQueries({ queryKey: ["training", "placed-conflicts"] }),
-  ]).then(() => undefined);
-
-export function useWizardTeams() {
-  return useQuery({ queryKey: ["wizard", "teams"], queryFn: wizardApi.listTeams, staleTime: 30_000 });
-}
 
 export function useSportCategories() {
   return useQuery({ queryKey: ["sport_categories"], queryFn: wizardApi.listSportCategories, staleTime: 300_000 });
@@ -77,42 +24,6 @@ export function useSportCategories() {
 
 export function usePriorityTiers() {
   return useQuery({ queryKey: ["priority_tiers"], queryFn: wizardApi.listPriorityTiers, staleTime: 300_000 });
-}
-
-// Per-entity save: every create/update/delete persists immediately, then the list
-// is invalidated. "Suivant" only validates + navigates — nothing to flush.
-export function useCreateTeam() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: TeamPayload) => wizardApi.createTeam(body),
-    onSuccess: () => invalidateEverywhere(queryClient, "teams"),
-  });
-}
-
-export function useUpdateTeam() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: TeamPayload }) => wizardApi.updateTeam(id, body),
-    onSuccess: () => invalidateEverywhere(queryClient, "teams"),
-  });
-}
-
-export function useDeleteTeam() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    // Lot 6, PR 2 — `confirm` : le jeton de l'annonce vue, exigé par le serveur pour une suppression forte.
-    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteTeam(id, confirm),
-    onSuccess: () => invalidateEverywhere(queryClient, "teams"),
-  });
-}
-
-/** Atomic bulk reorder for the sort UI (one transaction, no per-team version races). */
-export function useReorderTeams() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (items: { id: string; priorityTierId: number; tierOrder: number }[]) => wizardApi.reorderTeams(items),
-    onSuccess: () => invalidateEverywhere(queryClient, "teams"),
-  });
 }
 
 // --- FFBB team import (P3-7) ---
@@ -126,7 +37,7 @@ export function useAnalyzeTeamsImport() {
 }
 
 /**
- * Import des lignes cochées. Au succès on invalide `teams` PARTOUT (D-25) ET
+ * Import des lignes cochées. Au succès on invalide les équipes ET
  * `["sport_categories"]` : l'import fait naître les catégories sportives absentes, sans quoi le
  * sélecteur de catégorie du formulaire d'ajout ignorerait les nouvelles.
  */
@@ -136,17 +47,13 @@ export function useImportTeams() {
     mutationFn: ({ clubId, seasonId, file, rows, overrides }: { clubId: string; seasonId: string; file: File; rows: number[]; overrides: TeamImportOverride[] }) =>
       wizardApi.importTeams(clubId, seasonId, file, rows, overrides),
     onSuccess: () => {
-      void invalidateEverywhere(queryClient, "teams");
+      void queryClient.invalidateQueries({ queryKey: teamsKey });
       void queryClient.invalidateQueries({ queryKey: ["sport_categories"] });
     },
   });
 }
 
 // --- Venues + slots (W2) ---
-
-export function useWizardVenues() {
-  return useQuery({ queryKey: ["wizard", "venues"], queryFn: wizardApi.listVenues, staleTime: 30_000 });
-}
 
 export function useVenueSlots() {
   return useQuery({ queryKey: ["wizard", "venue_slots"], queryFn: wizardApi.listVenueSlots, staleTime: 30_000 });
@@ -226,29 +133,6 @@ export function useVenueGeoCheck() {
   return useQuery({ queryKey: VENUE_GEO_CHECK_KEY, queryFn: wizardApi.geoCheckVenues, staleTime: Infinity, retry: false, enabled: canManage });
 }
 
-export function useCreateVenue() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: VenuePayload) => wizardApi.createVenue(body),
-    // L'ajout est acquis au POST : la promesse d'invalidation n'est PAS renvoyée, sinon le rappel de
-    // `VenuesStep` (vide le champ, referme l'accordéon) n'arriverait qu'après le refetch, et effacerait
-    // le gymnase suivant déjà en cours de saisie.
-    onSuccess: () => {
-      void invalidateEverywhere(queryClient, "venues");
-      void invalidateVenueGeoCheck(queryClient);
-    },
-  });
-}
-
-export function useUpdateVenue() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: VenuePayload }) => wizardApi.updateVenue(id, body),
-    // Les temps de trajet aussi : Dissocier efface ceux du gymnase.
-    onSuccess: () => Promise.all([invalidateEverywhere(queryClient, "venues"), invalidateVenueGeoCheck(queryClient), queryClient.invalidateQueries({ queryKey: TRAVEL_TIMES_KEY })]).then(() => undefined),
-  });
-}
-
 /**
  * P4-279 — géolocaliser un gymnase à l'étape « Gymnases » : même PUT partiel que `useUpdateVenue`
  * (mêmes invalidations), mais AU SUCCÈS un toast « Position enregistrée » confirme l'écriture.
@@ -262,10 +146,10 @@ export function useUpdateVenue() {
 export function useLocateVenue() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: VenuePayload }) => wizardApi.updateVenue(id, body),
+    mutationFn: ({ id, body }: { id: string; body: VenuePayload }) => updateVenue(id, body),
     onSuccess: () => {
       toast.success(WIZARD_TEXTS.venuePositionSaved);
-      return Promise.all([invalidateEverywhere(queryClient, "venues"), invalidateVenueGeoCheck(queryClient)]).then(() => undefined);
+      return Promise.all([queryClient.invalidateQueries({ queryKey: venuesKey }), invalidateVenueGeoCheck(queryClient)]).then(() => undefined);
     },
   });
 }
@@ -285,18 +169,6 @@ export function useDeletionImpact(kind: wizardApi.DeletableKind, id: string | nu
     enabled: null !== id,
     staleTime: 0,
     gcTime: 0,
-  });
-}
-
-export function useDeleteVenue() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteVenue(id, confirm),
-    onSuccess: () => {
-      void invalidateEverywhere(queryClient, "venues");
-      void invalidateVenueGeoCheck(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "venue_slots"] });
-    },
   });
 }
 
@@ -633,7 +505,7 @@ export function useActiveVenues(
   disabledVenueIds: Iterable<string> = [],
   fullyClosedVenueIds: Iterable<string> = [],
 ): { venues: Venue[]; disabledIds: Set<string>; layerRead: ReadState } {
-  const all = useWizardVenues();
+  const all = useVenues();
   const overrides = useVenuePeriodOverrides(schedulePlanId);
   const venues = all.data ?? [];
 
@@ -652,7 +524,7 @@ export function useActiveVenues(
 
 /** Le pendant équipes — même contrat, même fail-closed. @see useActiveVenues */
 export function useActiveTeams(schedulePlanId: string | null): { teams: Team[]; pausedIds: Set<string>; layerRead: ReadState } {
-  const all = useWizardTeams();
+  const all = useTeams();
   const overrides = useTeamPeriodOverrides(schedulePlanId);
   const teams = all.data ?? [];
 
@@ -732,51 +604,18 @@ export function useUpdatePeriodConstraintOverride(schedulePlanId: string | null)
 
 // --- Coaches + links (W3) ---
 
-export function useWizardCoaches() {
-  return useQuery({ queryKey: ["wizard", "coaches"], queryFn: wizardApi.listCoaches, staleTime: 30_000 });
-}
-
-export function useWizardTeamCoaches() {
-  return useQuery({ queryKey: ["wizard", "team_coaches"], queryFn: wizardApi.listTeamCoaches, staleTime: 30_000 });
-}
-
-export function useWizardCoachPlayers() {
-  return useQuery({ queryKey: ["wizard", "coach_players"], queryFn: wizardApi.listCoachPlayers, staleTime: 30_000 });
-}
-
-export function useCreateCoach() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: CoachPayload) => wizardApi.createCoach(body),
-    onSuccess: () => invalidateEverywhere(queryClient, "coaches"),
-  });
-}
-
-export function useUpdateCoach() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: CoachPayload }) => wizardApi.updateCoach(id, body),
-    onSuccess: () => invalidateEverywhere(queryClient, "coaches"),
-  });
-}
-
-export function useDeleteCoach() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteCoach(id, confirm),
-    onSuccess: () => {
-      void invalidateEverywhere(queryClient, "coaches");
-      void invalidateTeamCoaches(queryClient);
-      void invalidateCoachPlayers(queryClient);
-    },
-  });
-}
+/**
+ * Un lien coach (rôle d'équipe ou « joue aussi dans ») change le radar « personne à deux endroits »
+ * du planning en vigueur : l'encart de l'étape Coachs se rafraîchit dans la foulée (P4-269).
+ */
+const invalidateCoachLinks = (queryClient: ReturnType<typeof useQueryClient>, linkKey: readonly string[]): Promise<void> =>
+  Promise.all([queryClient.invalidateQueries({ queryKey: linkKey }), queryClient.invalidateQueries({ queryKey: ["training", "placed-conflicts"] })]).then(() => undefined);
 
 export function useCreateTeamCoach() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { teamId: string; coachId: string; role: TeamCoachRole }) => wizardApi.createTeamCoach(body),
-    onSuccess: () => invalidateTeamCoaches(queryClient),
+    onSuccess: () => invalidateCoachLinks(queryClient, teamCoachesKey),
   });
 }
 
@@ -784,7 +623,7 @@ export function useDeleteTeamCoach() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => wizardApi.deleteTeamCoach(id),
-    onSuccess: () => invalidateTeamCoaches(queryClient),
+    onSuccess: () => invalidateCoachLinks(queryClient, teamCoachesKey),
   });
 }
 
@@ -792,7 +631,7 @@ export function useCreateCoachPlayer() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { teamId: string; coachId: string; isActive: boolean }) => wizardApi.createCoachPlayer(body),
-    onSuccess: () => invalidateCoachPlayers(queryClient),
+    onSuccess: () => invalidateCoachLinks(queryClient, coachPlayersKey),
   });
 }
 
@@ -800,7 +639,7 @@ export function useDeleteCoachPlayer() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => wizardApi.deleteCoachPlayer(id),
-    onSuccess: () => invalidateCoachPlayers(queryClient),
+    onSuccess: () => invalidateCoachLinks(queryClient, coachPlayersKey),
   });
 }
 
@@ -949,7 +788,7 @@ export function useTeamSoloBudgets(schedulePlanId?: string | null, enabled = tru
  * P2-60 — invalide le budget solo après TOUT geste qui déplace R(T) : réservation individuelle
  * (create/delete), réservation de groupe, déclaration/édition/suppression d'un bloc, et override de
  * séances de période (change S(T), donc le résidu). Clé ciblée (patron `invalidateConstraints`),
- * jamais `invalidateEverywhere` (qui ne connaît que teams/venues/coaches).
+ * jamais une famille entière.
  */
 function invalidateSoloBudgets(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({ queryKey: ["wizard", "team_solo_budgets"] });

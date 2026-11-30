@@ -1,4 +1,5 @@
-import type { SharedTrainingBlock, Team, TeamPeriodOverride } from "../api";
+import type { SharedTrainingBlock, TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { maxCommonSessions } from "./sharedTraining";
 
 /**

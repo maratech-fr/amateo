@@ -10,12 +10,13 @@ import { isManagementRole } from "@/shared/lib/roles";
 import { readFailed } from "@/shared/lib/readState";
 import { useMe } from "@/shared/session/queries";
 
-import type { Team, Venue } from "./api";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { HabitsLinksDialog } from "./HabitsLinksDialog";
 import { IdealSlotsEditor } from "./IdealSlotsEditor";
 import { TypicalWeekendGrid } from "./TypicalWeekendGrid";
 import { matchMinutesByCategory } from "./lib/weekendGrid";
-import { usePriorityTiers, useSportCategoryDurations, useTeamMatchHabits, useTeams, useVenues } from "./queries";
+import { usePriorityTiers, useSportCategoryDurations, useTeamMatchHabits } from "./queries";
 
 function byId<T extends { id: string }>(rows: T[] | undefined): Map<string, T> {
   return new Map((rows ?? []).map((row) => [row.id, row]));

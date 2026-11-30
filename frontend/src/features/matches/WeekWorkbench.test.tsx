@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Category, Coach, Fixture, Team, TeamMatchHabit, Venue } from "./api";
+import type { Category, Fixture, TeamMatchHabit } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import type { HiddenWeekBreakdown } from "./lib/consultFilter";
 import type { PlacementGuards } from "./PlacementPanel";
 import { useMatchesStore } from "./store";
@@ -33,10 +36,10 @@ vi.mock("./api", () => api);
 const ACTIVE_WEEKEND = "2026-10-03"; // un samedi → bucket week-end = lui-même
 
 const teamsMap = new Map<string, Team>([
-  ["team-a", { id: "team-a", name: "Alpha", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["team-b", { id: "team-b", name: "Beta", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 1 }],
+  ["team-a", { id: "team-a", name: "Alpha", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["team-b", { id: "team-b", name: "Beta", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
 ]);
-const venue: Venue = { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] };
+const venue: Venue = { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false };
 const venuesMap = new Map<string, Venue>([["venue-1", venue]]);
 const categoriesMap = new Map<string, Category>([["cat-1", { id: "cat-1", name: "U13" }]]);
 const coachesMap = new Map<string, Coach>();

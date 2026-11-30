@@ -16,9 +16,7 @@ function serve(key: string): Promise<unknown> {
 }
 
 vi.mock("./api", () => ({
-  getTeams: () => serve("teams"),
   getPriorityTiers: () => serve("tiers"),
-  getVenues: () => serve("venues"),
   getFixtures: () => serve("fixtures"),
   getTeamMatchHabits: () => serve("habits"),
   getTeamLinks: () => serve("links"),
@@ -33,6 +31,10 @@ vi.mock("./api", () => ({
   createTeamLink: vi.fn(),
   updateTeamLink: vi.fn(),
   deleteTeamLink: vi.fn(),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: () => serve("teams"),
+  listVenues: () => serve("venues"),
 }));
 
 beforeEach(() => {

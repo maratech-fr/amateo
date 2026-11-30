@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import { frDateWeekdayNoYear } from "@/shared/lib/date";
 
-import type { Conflict, ConflictFixtureView, ConflictTrainingView, Team, Venue } from "../api";
+import type { Conflict, ConflictFixtureView, ConflictTrainingView } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { buildConflictSideLines } from "./conflictSideLines";
 
 const teams = new Map<string, Team>([
-  ["team-sf2", { id: "team-sf2", name: "SF2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["team-sm2", { id: "team-sm2", name: "SM2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
+  ["team-sf2", { id: "team-sf2", name: "SF2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["team-sm2", { id: "team-sm2", name: "SM2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
 ]);
-const venues = new Map<string, Venue>([["v-mateo", { id: "v-mateo", name: "Gymnase Mateo", color: null, externalLabels: [] }]]);
+const venues = new Map<string, Venue>([["v-mateo", { id: "v-mateo", name: "Gymnase Mateo", color: null, externalLabels: [], canSplit: false }]]);
 
 /** Un côté DOMICILE d'une rencontre (kickoff réel, durée servie). */
 function homeSide(over: Partial<ConflictFixtureView> = {}): ConflictFixtureView {

@@ -13,7 +13,8 @@ import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { formatDuration } from "@/shared/lib/duration";
 import { WizardStepLink } from "@/features/wizard/WizardStepLink";
 
-import type { Constraint, LockOrigin, MoveViolation, Slot, Venue } from "./api";
+import type { Constraint, LockOrigin, MoveViolation, Slot } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { applicableConstraints, isClubWide } from "./lib/applicableConstraints";
 import { tagLabel } from "@/features/wizard/lib/tagLabels";
 import { describeConstraint } from "./lib/describeConstraint";

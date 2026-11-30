@@ -55,21 +55,11 @@ vi.mock("@/features/cockpit/queries", () => ({
   useEntryConflicts: () => ({ data: conflictsState.data, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("../queries", () => ({
-  useWizardTeams: () => ({
-    data: [
-      { id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 3, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
-      { id: "t2", name: "Fanion", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
-    ],
-  }),
-  useWizardVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, isActive: true }] }),
   // P2-15 : le récap compte la COUCHE courante (période ou socle).
   useActiveVenues: () => ({ venues: recapLayer.venues, disabledIds: new Set<string>(), layerRead: recapLayer.venuesRead }),
   useActiveTeams: () => ({ teams: recapLayer.teams, pausedIds: new Set(recapLayer.pausedIds), layerRead: recapLayer.teamsRead }),
   useGridSlots: () => ({ data: recapLayer.slots }),
   useVenueSlots: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
-  useWizardCoachPlayers: () => ({ data: [] }),
-  useWizardTeamCoaches: () => ({ data: [] }),
   useWizardConstraints: (entryId?: string | null, enabled = true) => {
     constraintsArg.value = entryId;
     if (false === enabled) {
@@ -91,6 +81,25 @@ vi.mock("../queries", () => ({
       { id: 3, label: "B", name: "Moyenne", color: null },
     ],
   }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+  useCoachPlayers: () => ({ data: [] }),
+  useTeamCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({
+    data: [
+      { id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 3, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
+      { id: "t2", name: "Fanion", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
+    ],
+  }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, isActive: true }] }),
 }));
 // D2/D3 (lot 2) — le verdict du récap porte désormais `errors` (blocages), `warnings` et des
 // notices TYPÉES (créneaux partagés). RecapStep les rend dans l'accordéon d'alertes en haut.

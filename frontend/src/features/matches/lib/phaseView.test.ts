@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Competition, Conflict, Fixture, Team } from "../api";
+import type { Competition, Conflict, Fixture } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { listPhases, phaseCompleteness, phaseFixtures, scopeConflictsToPhase } from "./phaseView";
 
 function comp(partial: Partial<Omit<Competition, "engagements">> & Pick<Competition, "id" | "name"> & { teamId: string; expectedMatchdays?: number | null }): Competition {
@@ -8,7 +9,7 @@ function comp(partial: Partial<Omit<Competition, "engagements">> & Pick<Competit
   return { competitionType: "CHAMPIONSHIP", ...rest, engagements: [{ teamId: teamId, fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: expectedMatchdays }] };
 }
 function team(id: string, name: string): Team {
-  return { id, name, sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 };
+  return { id, name, sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 };
 }
 function fx(partial: Partial<Fixture> & Pick<Fixture, "id" | "matchDate" | "competitionId">): Fixture {
   return {

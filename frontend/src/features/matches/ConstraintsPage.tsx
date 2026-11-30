@@ -22,13 +22,15 @@ import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { useMe } from "@/shared/session/queries";
 import { ReadOnlyNotice } from "@/shared/session/ReadOnlyNotice";
 
-import type { ClubLeagueWindow, ClubLeagueWindowInput, Coach, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, PriorityTier, Team, Venue } from "./api";
+import type { ClubLeagueWindow, ClubLeagueWindowInput, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, PriorityTier } from "./api";
+import { type Coach, useCoaches, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { clockLabel, clubRuleLabel } from "./lib/clubRuleLabel";
 import { LeagueSuggestions } from "./LeagueSuggestions";
 import { MATCHES_TEXTS } from "./texts";
 import {
   useClubLeagueWindows,
-  useCoaches,
   useCreateClubLeagueWindow,
   useCreateMatchConstraint,
   useDeleteClubLeagueWindow,
@@ -37,11 +39,8 @@ import {
   useMatchConstraintCoherence,
   useMatchConstraints,
   usePriorityTiers,
-  useTeamCoaches,
-  useTeams,
   useUpdateClubLeagueWindow,
   useUpdateMatchConstraint,
-  useVenues,
 } from "./queries";
 
 /**

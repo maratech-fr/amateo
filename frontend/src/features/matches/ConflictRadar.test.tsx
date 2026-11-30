@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Coach, Conflict, Team, Venue } from "./api";
+import type { Conflict } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ConflictRadar } from "./ConflictRadar";
 import { useMatchesStore } from "./store";
 
@@ -19,8 +22,8 @@ function renderRadar(ui: ReactElement) {
 }
 
 const teams = new Map<string, Team>([
-  ["team-1", { id: "team-1", name: "U13", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["team-2", { id: "team-2", name: "Seniors", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
+  ["team-1", { id: "team-1", name: "U13", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["team-2", { id: "team-2", name: "Seniors", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
 ]);
 const coaches = new Map<string, Coach>();
 const venues = new Map<string, Venue>();
@@ -115,7 +118,7 @@ describe("ConflictRadar — personne en double, rôle PAR CÔTÉ (une personne =
   it("titre = nom seul ; le rôle vit PAR CÔTÉ dans le résumé (« U13 (assistant) et Seniors (coach) »)", () => {
     // Le rôle nuancé quitte le TITRE (fini « (assistant d'un côté) ») pour annoter
     // CHAQUE côté dans le résumé — coach d'un côté, assistant de l'autre.
-    const coachesMap = new Map<string, Coach>([["coach-a", { id: "coach-a", firstName: "Anna", lastName: "B", gender: "UNSPECIFIED" }]]);
+    const coachesMap = new Map<string, Coach>([["coach-a", { id: "coach-a", firstName: "Anna", lastName: "B", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }]]);
     const conflicts: Conflict[] = [
       {
         type: "MATCH_MATCH",

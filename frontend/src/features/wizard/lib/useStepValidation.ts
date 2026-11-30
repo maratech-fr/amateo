@@ -2,8 +2,11 @@ import { anchorIsWritable, usePeriodAnchor } from "@/features/cockpit/queries";
 import { matchVenueIds } from "@/features/matches/lib/matchAccess";
 import { useVenueMatchWindows } from "@/features/matches/queries";
 import { readFailed, readLoading } from "@/shared/lib/readState";
-import type { Reservation, Team, Venue, VenueTrainingSlot } from "../api";
-import { useConstraintValidation, usePeriodSlots, useReservations, useSharedTrainingBlocks, useTeamPeriodOverrides, useVenuePeriodOverrides, useVenueSlots, useWizardCoachPlayers, useWizardCoaches, useWizardTeamCoaches, useWizardTeams, useWizardVenues } from "../queries";
+import type { Reservation, VenueTrainingSlot } from "../api";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
+import { useConstraintValidation, usePeriodSlots, useReservations, useSharedTrainingBlocks, useTeamPeriodOverrides, useVenuePeriodOverrides, useVenueSlots } from "../queries";
 import { useWizardStore } from "../store";
 import { DAY_LABEL_LONG } from "@/shared/lib/days";
 
@@ -125,10 +128,10 @@ export function venuesWithoutSlot(venues: Venue[], slots: VenueTrainingSlot[], m
  * step only produces non-blocking reservation warnings (see above).
  */
 export function useStepValidation(stepId: WizardStepId): StepValidation {
-  const teamsQuery = useWizardTeams();
-  const venuesQuery = useWizardVenues();
+  const teamsQuery = useTeams();
+  const venuesQuery = useVenues();
   const slotsQuery = useVenueSlots();
-  const coachesQuery = useWizardCoaches();
+  const coachesQuery = useCoaches();
   // P1-4 PR B — l'exemption « fenêtre match » de la règle gymnase-sans-créneau.
   // En échec de lecture : AUCUNE exemption (plus strict, jamais moins) — le
   // bandeau de l'étape porte l'explication, le gate ne ment pas en vert.
@@ -137,8 +140,8 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   const { data: venues = [] } = venuesQuery;
   const { data: slots = [] } = slotsQuery;
   const { data: coaches = [] } = coachesQuery;
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
   // Period (secondary planning) mode — keyed on the mode itself, NOT the entry id:
   // a period with a not-yet-resolved calendarEntryId is still period mode, and the
   // slots there are inherited & read-only regardless.

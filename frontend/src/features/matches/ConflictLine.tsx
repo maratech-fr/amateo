@@ -14,7 +14,10 @@ import { formatDuration } from "@/shared/lib/duration";
 import { formatMinutes } from "@/shared/lib/time";
 import { cn } from "@/shared/lib/utils";
 
-import type { Coach, Conflict, ConflictCore, ConflictSideRole, HeldConflict, LeagueKickoffWindow, Team, Venue, VenueAccessWindow } from "./api";
+import type { Conflict, ConflictCore, ConflictSideRole, HeldConflict, LeagueKickoffWindow, VenueAccessWindow } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { clubRuleLabel } from "./lib/clubRuleLabel";
 import { sideRoleWord } from "./lib/conflictLabels";
 import { buildConflictSideLines, type ConflictOverlapLine, type ConflictSideKind, type ConflictSideLine, type ConflictSideModel } from "./lib/conflictSideLines";

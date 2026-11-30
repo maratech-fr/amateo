@@ -13,7 +13,9 @@ import { VenueSwatch } from "@/shared/components/ui/venue-swatch";
 import { readFailed } from "@/shared/lib/readState";
 import { cn } from "@/shared/lib/utils";
 
-import type { Venue, VenueMatchWindow } from "./api";
+import type { VenueMatchWindow } from "./api";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { type ConfigSection, applySectionToParams, decodeSectionParam } from "./lib/urlState";
 import { accessSummary, deadlinesSummary, durationsSummary, labelsSummary } from "./lib/configSummaries";
 import { formatMatchAccessWindows } from "./lib/matchAccessSummary";
@@ -22,7 +24,7 @@ import { EntryDeadlinesEditor } from "./EntryDeadlinesEditor";
 import { MatchDurationsEditor } from "./MatchDurationsEditor";
 import { proposedOpeningRange } from "./lib/matchAccess";
 import { MatchWindowsEditor } from "./MatchWindowsEditor";
-import { useCompetitions, useSportCategoryDurations, useTeams, useVenueLabelInventory, useVenueMatchWindows, useVenues } from "./queries";
+import { useCompetitions, useSportCategoryDurations, useVenueLabelInventory, useVenueMatchWindows } from "./queries";
 
 /**
  * En-tête d'une section : le libellé (semibold, hérité du bouton d'accordéon) suivi,

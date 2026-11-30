@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SESSION_TEXTS } from "@/shared/session/texts";
 import { renderWithProviders } from "@/test/utils";
 
-import type { ClubLeagueWindow, Coach, LeagueWindowsResponse, MatchConstraint, MatchConstraintCoherence, PriorityTier, Team, Venue } from "./api";
+import type { ClubLeagueWindow, LeagueWindowsResponse, MatchConstraint, MatchConstraintCoherence, PriorityTier } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ConstraintsPage } from "./ConstraintsPage";
 import { MATCHES_TEXTS } from "./texts";
 
@@ -58,14 +61,23 @@ vi.mock("./queries", () => ({
   useCreateMatchConstraint: () => ({ mutate: createRule, isPending: false }),
   useUpdateMatchConstraint: () => ({ mutate: updateRule, isPending: false }),
   useDeleteMatchConstraint: () => ({ mutate: deleteRule, isPending: false }),
-  // Section Équipes (P4-272 ④) : équipes + gymnases + paliers pour les sélecteurs d'interdiction.
-  useTeams: () => ({ ...teamsState, refetch: vi.fn() }),
-  useVenues: () => ({ ...venuesState, refetch: vi.fn() }),
   usePriorityTiers: () => ({ ...tiersState, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
   // Section Coachs (P4-272 ⑤) : entraîneurs pour le sélecteur d'indisponibilité.
   useCoaches: () => ({ ...coachesState, refetch: vi.fn() }),
   // ALIGN-19 : liens équipe⇄coach (rôle) pour repérer un coach uniquement adjoint.
   useTeamCoaches: () => ({ ...teamCoachesState, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  // Section Équipes (P4-272 ④) : équipes + gymnases + paliers pour les sélecteurs d'interdiction.
+  useTeams: () => ({ ...teamsState, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ ...venuesState, refetch: vi.fn() }),
 }));
 
 const window = (over: Partial<ClubLeagueWindow> = {}): ClubLeagueWindow => ({
@@ -111,7 +123,7 @@ function openCoachs(): void {
   renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=coachs" });
 }
 
-const coachOf = (id: string, firstName: string, lastName: string): Coach => ({ id, firstName, lastName, gender: "UNSPECIFIED" });
+const coachOf = (id: string, firstName: string, lastName: string): Coach => ({ id, firstName, lastName, gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false });
 
 beforeEach(() => {
   createWindow.mockClear();
@@ -274,7 +286,7 @@ describe("ConstraintsPage — section Club (P4-272 ③)", () => {
 });
 
 const teamOf = (id: string, name: string): Team => ({ id, name }) as Team;
-const venueOf = (id: string, name: string): Venue => ({ id, name, color: null, externalLabels: [] }) as Venue;
+const venueOf = (id: string, name: string): Venue => ({ id, name, color: null, externalLabels: [], canSplit: false }) as Venue;
 
 describe("ConstraintsPage — section Équipes (P4-272 ④)", () => {
   it("indique l'absence d'interdiction quand la liste est vide", () => {

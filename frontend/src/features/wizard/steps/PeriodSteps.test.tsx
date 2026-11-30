@@ -112,7 +112,6 @@ const teamLinksState: { data: TeamLink[] } = { data: [] };
 // Chantier Membre (PR 2) : les cas de ce fichier sont joués en gestionnaire (`useCanManage`).
 vi.mock("@/shared/session/queries", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/shared/session/queries")>()), useCanManage: () => true }));
 vi.mock("../queries", () => ({
-  useWizardTeams: () => ({ data: teamsState.data }),
   usePriorityTiers: () => ({ data: tiersState.data }),
   useTeamPeriodOverrides: (anchor: string | null) => {
     teamOverridesAnchor.value = anchor;
@@ -129,10 +128,6 @@ vi.mock("../queries", () => ({
   useCreateTeamPeriodOverride: () => ({ mutate: createOverride, mutateAsync: createOverride, isPending: false }),
   useUpdateTeamPeriodOverride: () => ({ mutate: updateOverride, mutateAsync: updateOverride, isPending: false }),
   useDeleteTeamPeriodOverride: () => ({ mutate: deleteOverride, mutateAsync: deleteOverride, isPending: false }),
-  // D4 — la modale Liens ouverte depuis PeriodTeams monte désormais l'onglet « Entente (CTC) »
-  // (TeamCtcPanel), qui appelle useUpdateTeam : le mock doit l'exposer (adaptation mécanique).
-  useUpdateTeam: () => ({ mutate: vi.fn() }),
-  useWizardVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: "#ff0000", canSplit: venueCanSplitState.value, isActive: true }, ...extraVenuesState.value] }),
   useVenueSlots: () => ({ data: [] }),
   useVenueOccupancies: () => ({ data: [], refetch: vi.fn() }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
@@ -188,6 +183,17 @@ vi.mock("../queries", () => ({
   useCreateSharedTrainingBlock: () => ({ mutateAsync: stbCreate, isPending: false }),
   useUpdateSharedTrainingBlock: () => ({ mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
   useDeleteSharedTrainingBlock: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: teamsState.data }),
+  // D4 — la modale Liens ouverte depuis PeriodTeams monte désormais l'onglet « Entente (CTC) »
+  // (TeamCtcPanel), qui appelle useUpdateTeam : le mock doit l'exposer (adaptation mécanique).
+  useUpdateTeam: () => ({ mutate: vi.fn() }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: "#ff0000", canSplit: venueCanSplitState.value, isActive: true }, ...extraVenuesState.value] }),
 }));
 // P2-45 — passerelles SERVIES par le module matchs (lecture seule en période). On pilote ses hooks.
 vi.mock("@/features/matches/queries", () => ({

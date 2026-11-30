@@ -13,7 +13,8 @@ import { TabPanel, Tabs } from "@/shared/components/ui/tabs";
 import { TeamSelect } from "@/shared/components/ui/team-select";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { FbiMapping, ImportAnalysisDivision, ImportFbiAnalysis, ImportFbiResult, ImportVenueChoice, ImportVenueMapping, PriorityTier, Team } from "./api";
+import type { FbiMapping, ImportAnalysisDivision, ImportFbiAnalysis, ImportFbiResult, ImportVenueChoice, ImportVenueMapping, PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { classifyDivision, type DivisionFamily, FAMILY_LABEL, FAMILY_ORDER } from "./lib/divisionFamily";
 import { useAnalyzeFbiFixtures, useImportFbiFixtures } from "./queries";
 import { MATCHES_TEXTS as M } from "./texts";

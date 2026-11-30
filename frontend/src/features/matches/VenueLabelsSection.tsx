@@ -11,7 +11,8 @@ import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { useCanManage } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { Venue, VenueLabelInventoryRow } from "./api";
+import type { VenueLabelInventoryRow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { useAttachVenueLabel, useDetachVenueLabel, useVenueLabelInventory } from "./queries";
 
 /** Une confirmation en attente — ré-affectation (déplacer l'alias) ou retrait. */

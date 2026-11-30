@@ -2,14 +2,16 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Conflict, ConflictFixtureView, Team, Venue } from "./api";
+import type { Conflict, ConflictFixtureView } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { FbiErrorDialog } from "./FbiErrorDialog";
 
 const teams = new Map<string, Team>([
-  ["team-sf1", { id: "team-sf1", name: "SF1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["team-u21", { id: "team-u21", name: "U21M2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
+  ["team-sf1", { id: "team-sf1", name: "SF1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["team-u21", { id: "team-u21", name: "U21M2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
 ]);
-const venues = new Map<string, Venue>([["v-cl", { id: "v-cl", name: "Gymnase Croix-Luizet", color: null, externalLabels: [] }]]);
+const venues = new Map<string, Venue>([["v-cl", { id: "v-cl", name: "Gymnase Croix-Luizet", color: null, externalLabels: [], canSplit: false }]]);
 
 function homeSide(fixtureId: string, teamId: string, opponent: string): ConflictFixtureView {
   return { fixtureId, teamId, homeAway: "HOME", matchDate: "2026-03-14", kickoffTime: "15:30", windowStart: "", windowEnd: "", opponentLabel: opponent };

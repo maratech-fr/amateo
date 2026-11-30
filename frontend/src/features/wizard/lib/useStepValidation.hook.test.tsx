@@ -27,18 +27,27 @@ vi.mock("@/features/cockpit/queries", () => ({
   anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
 }));
 vi.mock("../queries", () => ({
-  useWizardTeams: () => teams,
-  useWizardVenues: () => venues,
   useVenueSlots: () => slots,
-  useWizardCoaches: () => coaches,
-  useWizardTeamCoaches: () => q([]),
-  useWizardCoachPlayers: () => q([]),
   useConstraintValidation: () => constraintValidation,
   useReservations: () => reservations,
   useSharedTrainingBlocks: () => q([]),
   useTeamPeriodOverrides: () => teamOverrides,
   usePeriodSlots: () => periodSlots,
   useVenuePeriodOverrides: () => venueOverrides,
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => coaches,
+  useTeamCoaches: () => q([]),
+  useCoachPlayers: () => q([]),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => teams,
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => venues,
 }));
 vi.mock("../store", () => ({
   useWizardStore: (selector: (s: unknown) => unknown) => selector(store),

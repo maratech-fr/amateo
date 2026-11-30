@@ -11,7 +11,10 @@ import { coachFullName } from "@/shared/lib/coachName";
 import { frDateWeekdayNoYear } from "@/shared/lib/date";
 import { cn } from "@/shared/lib/utils";
 
-import type { Coach, Conflict, ConflictType, Fixture, Team, Venue } from "./api";
+import type { Conflict, ConflictType, Fixture } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ConflictLine, ConflictSeverityGroups } from "./ConflictLine";
 import { CONFLICT_FAMILIES, CONFLICT_FAMILY_LABEL } from "./lib/conflictLabels";
 import { FIXTURE_STATUS_LABEL } from "./lib/fixtureStatusLabel";

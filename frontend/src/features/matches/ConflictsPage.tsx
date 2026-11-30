@@ -16,7 +16,10 @@ import { isManagementRole } from "@/shared/lib/roles";
 import { cn } from "@/shared/lib/utils";
 import { useMe, useWorkingSeason } from "@/shared/session/queries";
 
-import type { Coach, Competition, Conflict, ConflictCore, HeldConflict, Team, Venue } from "./api";
+import type { Competition, Conflict, ConflictCore, HeldConflict } from "./api";
+import { type Coach, useCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { CoachMailBar } from "./CoachMailBar";
 import { ConflictResolutionControl } from "./ConflictResolutionControl";
 import { ConflictLine, ConflictSeverityGroups } from "./ConflictLine";
@@ -27,7 +30,7 @@ import { conflictFixtureIds } from "./lib/conflictFocus";
 import { applyFamilyFilter, countByFamily, DEFAULT_KINDS, dateOf, familiesPresent, hasHomeSide, normalizeKinds, revealPlan } from "./lib/consultFilter";
 import { applyConflictFocusToParams, applyConflictsToParams, applyConsultToParams, applyFilterToParams, applyWeekendToParams, decodeConflictsParams, hasConflictsParams } from "./lib/urlState";
 import { weekendKeyOf, weekendShortLabel } from "./lib/weekendGrid";
-import { useCoaches, useCompetitions, useConflicts, useFixtures, useModuleVisit, useTeams, useVenues } from "./queries";
+import { useCompetitions, useConflicts, useFixtures, useModuleVisit } from "./queries";
 import { useMatchesStore } from "./store";
 import { MATCHES_TEXTS } from "./texts";
 

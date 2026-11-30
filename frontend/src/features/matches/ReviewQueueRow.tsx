@@ -9,7 +9,8 @@ import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { todayISO } from "@/shared/lib/clock";
 import { frDateWeekdayNoYear } from "@/shared/lib/date";
 
-import type { AttachVenueLabelInput, Fixture, PendingDeviation, ResolveDeviationInput, Venue } from "./api";
+import type { AttachVenueLabelInput, Fixture, PendingDeviation, ResolveDeviationInput } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { autoAppliedPhrase } from "./lib/autoAppliedPhrase";
 import { FIELD_LABEL, fieldConsequence } from "./lib/deviationConsequence";
 import { FIXTURE_STATUS_LABEL } from "./lib/fixtureStatusLabel";

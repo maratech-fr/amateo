@@ -1,4 +1,5 @@
-import type { Reservation, Team, TeamSoloBudget } from "../api";
+import type { Reservation, TeamSoloBudget } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { reservedTeamsBySlot, teamReservationCount } from "./reservationSlots";
 import { sharedGroupLabel } from "./sharedTraining";
 

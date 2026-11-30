@@ -14,7 +14,8 @@ import { dayLabelLong } from "@/shared/lib/days";
 import { formatMinutes } from "@/shared/lib/time";
 import type { ReadState } from "@/shared/lib/readState";
 
-import type { Conflict, Fixture, PlaceFixtureInput, TeamMatchHabit, Venue, VenueClosure, VenueMatchWindow } from "./api";
+import type { Conflict, Fixture, PlaceFixtureInput, TeamMatchHabit, VenueClosure, VenueMatchWindow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { CUP_KICKOFF_MAX, CUP_KICKOFF_MIN, cupKickoffInside, isFriendlyFixture, isInEnvelope, isoWeekday, timeToMinutes } from "./lib/envelope";
 import type { EnvelopeResult } from "./lib/envelope";
 import { FIXTURE_STATUS_LABEL } from "./lib/fixtureStatusLabel";

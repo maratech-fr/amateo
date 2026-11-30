@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { PriorityTier, Reservation, Team, TeamSoloBudget, VenueTrainingSlot } from "../api";
+import type { PriorityTier, Reservation, TeamSoloBudget, VenueTrainingSlot } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { assignableTeams, effectiveSlotCapacity, freeSlotsBySlot, isFreeSlot, occupantsBySlot, reservedTeamsBySlot, sharedSlotStatuses, splitCascadePreview, teamReservationCount } from "./reservationSlots";
 
 const slot = (id: string, venueId: string, dayOfWeek: number, startTime: string, capacity = 1): VenueTrainingSlot =>

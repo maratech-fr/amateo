@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/utils";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { Venue, VenueTravelTime, VenueTravelTimeAutofillResult } from "../api";
+import type { VenueTravelTime, VenueTravelTimeAutofillResult } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 const venuesState: { data: Venue[] } = { data: [] };
 const matrixState: { data: VenueTravelTime[] } = { data: [] };
@@ -20,11 +21,14 @@ const autofillMut = vi.fn((_: undefined, opts?: { onSuccess?: (r: { queued: bool
 );
 
 vi.mock("../queries", () => ({
-  useWizardVenues: () => ({ data: venuesState.data }),
   useVenueTravelTimes: () => ({ data: matrixState.data, isError: false, refetch: vi.fn() }),
   useCreateVenueTravelTime: () => ({ mutate: createMut, isPending: false }),
   useUpdateVenueTravelTime: () => ({ mutate: updateMut, isPending: false }),
   useAutofillVenueTravelTimes: () => ({ mutate: autofillMut, isPending: false }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: venuesState.data }),
 }));
 
 // Le flux des trajets : au terminal (VENUE_MATRIX), le verdict courant est servi — c'est ce
@@ -50,6 +54,7 @@ const venue = (id: string, name: string, geo = true): Venue => ({
   latitude: geo ? "45.7" : null,
   longitude: geo ? "4.8" : null,
   address: geo ? "1 rue X" : null,
+  externalLabels: [],
 });
 
 const row = (over: Partial<VenueTravelTime> & Pick<VenueTravelTime, "id" | "venueAId" | "venueBId">): VenueTravelTime => ({

@@ -155,6 +155,14 @@ Raison du nombre : chaque PR se relit en une séance ; trois portent une convers
 ### PR 5 · « Une déclaration par objet » (aucun comportement ne change)
 - `shared/structure/teams.ts`, `venues.ts`, `coaches.ts` ; les neuf types et les trois ponts supprimés ; imports adaptés. Tests : ligne 21. `/security-review` : non.
 
+**Livrée le 2026-11-30 (PR 5), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **Quatre fichiers, pas trois** : `shared/structure/api.ts` porte les appels `list*` et les écritures, que les trois autres fichiers et les doublures de test importent.
+- (b) **Deux doublons de plus retirés** : `TeamCoach` et `CoachPlayerMembership`, déclarés eux aussi en plusieurs exemplaires.
+- (c) **`email` du coach reste obligatoire** jusqu'à la PR 6 (la ligne 265 du §4 le donne facultatif ; il le devient avec l'éditeur).
+- (d) **Un seul `staleTime`, 30 s** pour tous les écrans (avant : 30 s au Wizard, 5 min au Planning et aux Matchs). Rafraîchissements en plus : `teamsKey` après une écriture de match ; `["structure"]` dans `useLoadVersion` et `useTransferCoachWishes`.
+- (e) **Garde** `frontend/src/test/structureSingleReadGuard.test.ts` ; registres de `TsFieldsMatchOpenApiSchemaTest` et `TsUnionsMatchPhpEnumsTest` pointés vers `shared/structure`.
+- (f) **Un cas de `coachLinkInvalidation.test.tsx` retiré** comme doublon de `wizard/queries.test.tsx`.
+
 ### PR 6 · « L'écran Structure du club »
 - Extraction unique : l'éditeur d'équipes (`TeamsStep.tsx:394` et suivantes), l'identité d'un gymnase (hors grille) et l'éditeur de coachs passent dans `features/structure/` ; la page `/structure` les monte ; les étapes du Wizard du planning de saison montent les mêmes.
 - Téléphone en liste et en saisie ; entrée « Structure du club » dans le menu du compte (`frontend/src/app/AppLayout.tsx:188`).
@@ -906,5 +914,9 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - L8:146 — console démo : « aujourd'hui » sur l'horloge réelle.
 - L8:302, L8:303 — baisser un palier sous le nombre d'équipes sans avertissement ; « Charger » au-dessus du palier sans prévenir.
 - PR 4 — `PlanComposition::uncheckedOf` et `noneChecked` lisent un gymnase sans ligne coché : les aligner sur la doctrine du docblock (une ligne manque, on lève), ou écrire la limite dans le docblock, avec les décors sans lignes.
+- PR 5 — `frontend/src/features/wizard/api.ts:299`, `:310` : un `maxSessionsPerDay` déclaré à vérifier (`TeamPeriodOverride`, `TeamPeriodOverridePayload`).
+- PR 5 — `backend/tests/CrossStack/TsFieldsMatchOpenApiSchemaTest.php:33` : le docblock cite encore « `planning/Team` » (code de test, hors de la passe de doc).
+- PR 4 — `PlanComposition::uncheckedOf` et `noneChecked` : borne `club_id` explicite à ajouter (relecture de sécurité).
+- PR 4 — `backend/docs/generation-flow.md:133` : titre « Équipes actives » à relire ; `specs/courantes/etat-des-lieux.md:60` cite `PlanConstraint` parmi les lignes portées par le plan, à vérifier.
 - Documents à recaler (déjà levés dans le code) : `lot-conception-decoupage.md:404` (« §7.2 ») ; P4-618 (5) ; L9:215 ; consigne c du lot 2 ; bulle `TouchedPlans`.
 Hors lot (gardés ailleurs) : L2:397 (lot 10, `ImportGate`) ; L8:98 (geste de mise en production) ; L9:270-271 (mesures faites le 2026-11-29).

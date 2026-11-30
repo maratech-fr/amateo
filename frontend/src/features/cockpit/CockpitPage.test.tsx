@@ -18,7 +18,6 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 
 vi.mock("@/features/planning/queries", () => ({
   useSlots: () => ({ data: [], isLoading: false }),
-  useVenues: () => ({ data: [] }),
   useSchedules: () => ({ data: [{ id: "s1", name: "Planning A", status: "COMPLETED", score: 9011, createdAt: "", updatedAt: "", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }] }),
   useReopenSchedule: () => ({ mutate: vi.fn(), isPending: false }),
   // P2-36 — useWeekAdapt (dans RadarPanel) lit useDeleteSchedule pour la découpe destructive.
@@ -27,6 +26,10 @@ vi.mock("@/features/planning/queries", () => ({
   usePlacedConflicts: () => ({ data: { conflicts: [] } }),
   // Lot 5 — SeasonPlanBanner lit aussi ce qui attend la validation du planning de saison.
   usePendingChanges: () => ({ data: undefined }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 
 const publicHolidayWindows: [string, string][] = [];
@@ -57,11 +60,14 @@ vi.mock("./queries", () => ({
 // P4-68 — le radar lit les indispos gymnase (et la carte du cockpit les liste) :
 // rien à signaler dans ces cas d'état, la machine à états n'en dépend pas.
 vi.mock("@/features/matches/queries", () => ({
-  useVenues: () => ({ data: [] }),
   // Promesse 5 — RadarPanel (réel ici) lit le feed des fermetures ; vide, aucun changement d'état.
   useVenueClosures: () => ({ data: [] }),
   // RMM-6 PR-3 — la tuile échéances FBI consomme cet outlook ; muet dans ces états.
   useDeadlineOutlook: () => ({ data: undefined }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 
 function renderCockpit() {

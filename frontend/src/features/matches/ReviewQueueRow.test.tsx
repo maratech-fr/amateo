@@ -4,14 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { listboxTrigger, openListbox } from "@/test/pickListboxOption";
 
-import type { Fixture, Venue } from "./api";
+import type { Fixture } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { ReviewQueueRow } from "./ReviewQueueRow";
 // Chantier Membre (PR 2) : les cas de ce fichier sont joués en gestionnaire (`useCanManage`).
 vi.mock("@/shared/session/queries", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/shared/session/queries")>()), useCanManage: () => true }));
 
 const venues: Venue[] = [
-  { id: "v1", name: "Gymnase Alpha", color: null, externalLabels: [] },
-  { id: "v2", name: "Coubertin", color: null, externalLabels: [] },
+  { id: "v1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false },
+  { id: "v2", name: "Coubertin", color: null, externalLabels: [], canSplit: false },
 ];
 
 let seq = 0;

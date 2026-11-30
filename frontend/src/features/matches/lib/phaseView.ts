@@ -1,4 +1,5 @@
-import type { Competition, Conflict, Fixture, Team } from "../api";
+import type { Competition, Conflict, Fixture } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { engagementsOf } from "../api/competitions";
 import { weekendKeyOf } from "./weekendGrid";
 

@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listboxTrigger, pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
-import type { Competition, PriorityTier, Team } from "./api";
+import type { Competition, PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { FixtureFormDialog } from "./FixtureFormDialog";
 import { MATCHES_TEXTS } from "./texts";
 
@@ -17,8 +18,8 @@ vi.mock("./queries", () => ({
 }));
 
 const teams: Team[] = [
-  { id: "team-1", name: "U13", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-  { id: "team-2", name: "Seniors", sportCategoryId: "cat2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
+  { id: "team-1", name: "U13", sportCategoryId: "cat", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+  { id: "team-2", name: "Seniors", sportCategoryId: "cat2", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
 ];
 const tiers: PriorityTier[] = [
   { id: 1, label: "S", name: "Fanion", color: null },

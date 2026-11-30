@@ -1,4 +1,4 @@
-import type { CoachPlayerMembership, TeamCoach } from "@/features/planning/api";
+import type { CoachPlayerMembership, TeamCoach } from "@/shared/structure/coaches";
 import { type CoachGender, playerWord } from "@/shared/lib/coachWording";
 
 import type { Conflict, Fixture } from "../api";

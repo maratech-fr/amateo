@@ -13,9 +13,10 @@ import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { TeamSelect } from "@/shared/components/ui/team-select";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { PriorityTier, RencontreCreatable, RencontreCreation, Team } from "./api";
+import type { PriorityTier, RencontreCreatable, RencontreCreation } from "./api";
+import { type Team, useTeams } from "@/shared/structure/teams";
 import { sortCreatable } from "./lib/creatableSort";
-import { usePriorityTiers, useApplyFfbbRencontres, useTeams } from "./queries";
+import { usePriorityTiers, useApplyFfbbRencontres } from "./queries";
 import { useMatchesStore } from "./store";
 
 /**

@@ -1,26 +1,5 @@
 import { api } from "@/shared/api/client";
 import { collectionAll } from "@/shared/api/collection";
-import { sortByName } from "@/shared/lib/nameOrder";
-
-export interface Venue {
-  id: string;
-  name: string;
-  color: string | null;
-  /**
-   * P4-187b — libellés FBI/FFBB confirmés qui désignent ce gymnase (lecture seule,
-   * jamais écrit par un PUT ; normalisé/dédupliqué côté serveur). L'API l'omet quand
-   * vide → `normalizeVenue` le ramène à `[]`.
-   */
-  externalLabels: string[];
-}
-
-/** The API omits `externalLabels` when empty → coerce it back to `[]` so consumers
- * never see `undefined`. */
-function normalizeVenue(raw: Venue): Venue {
-  return { ...raw, externalLabels: raw.externalLabels ?? [] };
-}
-
-export const getVenues = async (): Promise<Venue[]> => sortByName((await collectionAll<Venue>("venues")).map(normalizeVenue));
 
 export interface AttachVenueLabelInput {
   venueId: string;

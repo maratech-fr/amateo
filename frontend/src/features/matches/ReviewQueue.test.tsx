@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Fixture, Team, Venue } from "./api";
+import type { Fixture } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ReviewQueue } from "./ReviewQueue";
 import { useMatchesStore } from "./store";
 import { MATCHES_TEXTS } from "./texts";

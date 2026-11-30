@@ -1,4 +1,5 @@
-import type { Competition, SportCategoryDuration, Venue, VenueLabelInventoryRow, VenueMatchWindow } from "../api";
+import type { Competition, SportCategoryDuration, VenueLabelInventoryRow, VenueMatchWindow } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { matchVenueIds } from "./matchAccess";
 
 /**
