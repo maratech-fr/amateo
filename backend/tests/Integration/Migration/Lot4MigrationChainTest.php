@@ -1109,6 +1109,34 @@ final class Lot4MigrationChainTest extends KernelTestCase
     }
 
     /**
+     * Lot 6, PR 3 (§6 du plan : réversible) : la migration des clés fait l'aller-retour. Son retour retire les trente clés
+     * composées vers équipe, gymnase et coach et les quatre unicités `(id, club_id)`, et rend les deux anciennes clés
+     * simples en cascade vers un coach ; l'aller les remet, à l'identique.
+     */
+    #[TestWith(['socle-11-socle-complet'])]
+    public function testTheForeignKeysMigrationGoesDownAndUpAgain(string $decor): void
+    {
+        $admin = self::ownerConnection(self::caseName());
+        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+        $up = $this->foreignKeysShape($admin);
+        self::assertCount(30, $up['composite'], 'témoin : trente clés composées vers équipe, gymnase et coach après l\'aller');
+        self::assertCount(4, $up['unique'], 'témoin : quatre unicités (id, club_id) après l\'aller');
+        self::assertSame([], $up['simple'], 'témoin : plus aucune clé simple vers un coach après l\'aller');
+
+        [$code, $output] = $this->runMigrationsUpTo(self::TEAM_FIELDS_MIGRATION);
+        self::assertSame(0, $code, 'le retour se joue : ' . $output);
+        self::assertNotContains(self::FOREIGN_KEYS_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'le retour désenregistre la migration');
+        $down = $this->foreignKeysShape($admin);
+        self::assertSame([], $down['composite'], 'le retour retire les trente clés composées');
+        self::assertSame([], $down['unique'], 'et les quatre unicités');
+        self::assertSame(['fk_coach_wish_token_coach' => 'c', 'fk_conflict_mail_receipt_coach' => 'c'], $down['simple'], 'et rend les deux anciennes cascades simples vers un coach');
+
+        [$code, $output] = $this->runMigrations();
+        self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
+        self::assertSame($up, $this->foreignKeysShape($admin), 'l\'aller remet les clés et les unicités à l\'identique');
+    }
+
+    /**
      * Lot 6, PR 3, décors faussés (ligne 12 du plan), joués après la migration du lot 9 PR 6 : un coach d'équipe désigne
      * une équipe qui n'existe pas, ou l'équipe d'un autre club (la mesure 2 du §6 en attend zéro). La migration des clés
      * s'annule : elle n'est pas enregistrée, aucune clé vers une équipe n'est posée, sa sortie nomme la table et la
@@ -1196,6 +1224,29 @@ final class Lot4MigrationChainTest extends KernelTestCase
         $server->executeStatement(\sprintf('DROP DATABASE IF EXISTS %s WITH (FORCE)', self::caseName()));
         $server->close();
         parent::tearDown();
+    }
+
+    /**
+     * Les clés vers équipe, gymnase et coach, et les unicités `(id, club_id)` des quatre cibles, par nom.
+     *
+     * @return array{composite: array<string, string>, simple: array<string, string>, unique: list<string>} nom => règle de suppression
+     */
+    private function foreignKeysShape(Connection $admin): array
+    {
+        $shape = ['composite' => [], 'simple' => [], 'unique' => []];
+        foreach ($admin->fetchAllAssociative(
+            'SELECT c.conname, c.confdeltype::text AS on_delete, array_length(c.conkey, 1) AS width FROM pg_constraint c'
+            . ' WHERE c.contype = \'f\' AND c.confrelid::regclass::text IN (\'team\', \'venue\', \'coach\', \'"constraint"\') ORDER BY c.conname',
+        ) as $row) {
+            $shape[2 === (int) $row['width'] ? 'composite' : 'simple'][(string) $row['conname']] = (string) $row['on_delete'];
+        }
+        $shape['unique'] = array_map(strval(...), $admin->fetchFirstColumn(
+            'SELECT c.conname FROM pg_constraint c WHERE c.contype = \'u\' AND c.conrelid::regclass::text IN (\'team\', \'venue\', \'coach\', \'"constraint"\')'
+            . ' AND (SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) = ARRAY[\'id\', \'club_id\']'
+            . ' ORDER BY c.conname',
+        ));
+
+        return $shape;
     }
 
     /**
