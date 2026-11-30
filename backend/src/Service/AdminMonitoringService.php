@@ -125,8 +125,8 @@ final readonly class AdminMonitoringService
             WITH club_sizes AS (
                 SELECT
                     c.id,
-                    COALESCE((SELECT COUNT(*) FROM team t WHERE t.season_id = cs.id AND t.is_active = TRUE), 0) AS teams,
-                    COALESCE((SELECT COUNT(*) FROM venue v WHERE v.season_id = cs.id AND v.is_active = TRUE), 0) AS venues
+                    COALESCE((SELECT COUNT(*) FROM team t WHERE t.season_id = cs.id), 0) AS teams,
+                    COALESCE((SELECT COUNT(*) FROM venue v WHERE v.season_id = cs.id), 0) AS venues
                 FROM club c
                 LEFT JOIN LATERAL (
                     -- Creux d'été : aucune saison ne contient CURRENT_DATE. Préférer alors la
@@ -284,10 +284,10 @@ final readonly class AdminMonitoringService
             ) current_season ON TRUE
             LEFT JOIN LATERAL (
                 SELECT
-                    (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id AND t.is_active = TRUE) AS teams,
+                    (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id) AS teams,
                     -- Ce que le plafond du palier compte : toutes les équipes, désactivées comprises.
                     (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id) AS teams_counted,
-                    (SELECT COUNT(*) FROM venue v WHERE v.season_id = current_season.id AND v.is_active = TRUE) AS venues,
+                    (SELECT COUNT(*) FROM venue v WHERE v.season_id = current_season.id) AS venues,
                     (SELECT COUNT(*) FROM coach co WHERE co.season_id = current_season.id AND co.is_active = TRUE) AS coaches,
                     -- Les règles du planning de saison (bulle, PR 3a), datées comprises.
                     (SELECT COUNT(*) FROM "constraint" cn JOIN schedule_plan cp ON cp.id = cn.schedule_plan_id AND cp.type = 'SEASON' WHERE cn.season_id = current_season.id AND cn.is_active = TRUE) AS constraints

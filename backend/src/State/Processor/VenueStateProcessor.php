@@ -67,8 +67,8 @@ class VenueStateProcessor extends AbstractStateProcessor
     }
 
     /**
-     * Lot 4, PR 3b — un gymnase créé reçoit sa ligne dans chaque plan de période de sa saison, par la seule porte :
-     * participe, fermeture non levée, sans masque.
+     * Lot 4, PR 3b — un gymnase créé reçoit sa ligne dans chaque plan de sa saison, planning de saison compris (lot 6,
+     * PR 4), par la seule porte.
      *
      * @param VenueInput $input
      */
@@ -134,9 +134,6 @@ class VenueStateProcessor extends AbstractStateProcessor
         }
         if (null !== $input->externalRef) {
             $entity->setExternalRef($input->externalRef);
-        }
-        if (null !== $input->isActive) {
-            $entity->setIsActive($input->isActive);
         }
         if (null !== $input->canSplit) {
             $entity->setCanSplit($input->canSplit);
@@ -204,9 +201,6 @@ class VenueStateProcessor extends AbstractStateProcessor
         }
         if (null !== $input->externalRef) {
             $entity->setExternalRef('' === $input->externalRef ? null : $input->externalRef);
-        }
-        if (null !== $input->isActive) {
-            $entity->setIsActive($input->isActive);
         }
         // canSplit was silently dropped on update → toggling "terrain divisible"
         // never persisted, so the per-slot capacity control never appeared and the

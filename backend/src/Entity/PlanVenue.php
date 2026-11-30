@@ -14,22 +14,24 @@ use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
 /**
- * Les gymnases d'un plan de période (lot 4, PR 3b) : une ligne par (plan de période, gymnase), aucune pour le plan de
- * saison. Trois réglages indépendants :
+ * Les gymnases d'un plan (lot 4, PR 3b ; le planning de saison compris depuis le lot 6, PR 4) : une ligne par (plan,
+ * gymnase). Trois réglages indépendants :
  *
- *  - `participates` : faux = le gymnase ne sert pas cette période (« hors service ») ; ses créneaux restent, il sort de
+ *  - `participates` : faux = le gymnase ne sert pas ce planning (« hors service ») ; ses créneaux restent, il sort de
  *    la demande au moteur et des sélecteurs ;
  *  - `closureLifted` : vrai = la grille a été ressaisie, l'effet d'une fermeture déclarée est levé (l'incident devient
- *    informatif, les sept jours sont ouverts) ;
+ *    informatif, les sept jours sont ouverts) — réglage de période seulement ;
  *  - `dayOverrides` : masque de jours SPARSE, jour ISO (1..7) → OPEN|CLOSED, qui s'ajoute au défaut jour par jour
  *    ({@see App\Service\PlanVenueClosures}, la maison unique de la composition). Hors service, il reste DORMANT
- *    (conservé, sans effet).
+ *    (conservé, sans effet) — réglage de période seulement.
+ *
+ * La ligne du planning de saison porte un identifiant calculé ({@see self::socleLineId}) : le même dans la ligne vivante
+ * et dans la copie de chaque version, qu'elle naisse du code ou de la conversion.
  *
  * La ligne au défaut (participe, fermeture non levée, sans masque) n'est pas un réglage. Les lignes ne se posent que par
- * {@see PlanComposition::ensureLines}. Pas de clé vers le gymnase : « Charger » efface puis réinsère les gymnases ; la
- * suppression d'un gymnase passe par la cascade (`CascadePlan`).
+ * {@see PlanComposition::ensureLines}. La suppression d'un gymnase passe par la cascade (`CascadePlan`).
  */
-#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: Family::ALL, copiedToNextSeason: false)]
+#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: Family::ALL, copiedToNextSeason: true)]
 #[ORM\Entity]
 #[ORM\Table(name: 'plan_venue')]
 #[ORM\UniqueConstraint(name: 'uniq_plan_venue', columns: ['schedule_plan_id', 'venue_id'])]
@@ -88,9 +90,28 @@ class PlanVenue implements TenantOwnedInterface
         $this->updatedAt = $now;
     }
 
+    /**
+     * L'identifiant de la ligne d'un gymnase au planning de saison : md5 de « plan_venue|<plan>|<gymnase> », en forme
+     * d'identifiant (8-4-4-4-12) — le même que `md5(…)::uuid` en SQL (la conversion du lot 6, PR 4).
+     */
+    public static function socleLineId(string $seasonPlanId, string $venueId): string
+    {
+        $hash = md5('plan_venue|' . $seasonPlanId . '|' . $venueId);
+
+        return \sprintf('%s-%s-%s-%s-%s', substr($hash, 0, 8), substr($hash, 8, 4), substr($hash, 12, 4), substr($hash, 16, 4), substr($hash, 20, 12));
+    }
+
     public function getId(): string
     {
         return $this->id;
+    }
+
+    /** L'identifiant calculé de la ligne du planning de saison ({@see self::socleLineId}), posé avant la persistance. */
+    public function setId(string $id): static
+    {
+        $this->id = $id;
+
+        return $this;
     }
 
     public function getVersion(): int

@@ -163,8 +163,7 @@ final class FfbbExcelImporter
                 ->setPriorityTierId($tierId)
                 ->setGender($gender)
                 ->setIsCtc($isCtc)
-                ->setName($nom)
-                ->setIsActive(true);
+                ->setName($nom);
 
             $toCreate[] = $team;
             ++$created;

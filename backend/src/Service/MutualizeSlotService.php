@@ -52,7 +52,7 @@ use InvalidArgumentException;
  *    (1 séance, `source = mutualisation`) et une séance NEUVE naît sur la case, verrouillée.
  *
  * Refus 422 NOMMÉS (rien n'est écrit) : équipe à 0 séance activée AU SOCLE (période seulement),
- * équipe inactive, équipe inconnue, ensemble déjà déclaré, case déjà occupée (capacité), Σ des
+ * équipe inconnue, ensemble déjà déclaré, case déjà occupée (capacité), Σ des
  * séances communes dépassant le volume d'une équipe, équipe déjà placée sans séance désignée, équipe
  * rejoignante siégeant déjà à la case d'ancrage par une AUTRE séance (une équipe ne siège jamais
  * deux fois à la même case), équipe qui garderait une autre séance le jour de la case (une seule
@@ -120,16 +120,13 @@ final class MutualizeSlotService
                 throw new MutualizationRefusedException('Un bloc de mutualisation compte au plus 10 équipes.');
             }
 
-            // Chaque membre doit être connu du club+saison ET seasonnièrement actif (une équipe qui
-            // ne s'entraîne pas de la saison ne se mutualise pas — parité SharedTrainingBlockStateProcessor).
+            // Chaque membre doit être connu du club+saison (parité SharedTrainingBlockStateProcessor ; la
+            // participation vit sur la ligne d'un plan depuis le lot 6, PR 4).
             $teamRepository = $this->entityManager->getRepository(Team::class);
             foreach ($members as $teamId) {
                 $team = $teamRepository->findOneBy(['id' => $teamId, 'clubId' => $clubId, 'seasonId' => $seasonId]);
                 if (!$team instanceof Team) {
                     throw new MutualizationRefusedException('Une équipe du bloc est inconnue de cette saison.');
-                }
-                if (!$team->getIsActive()) {
-                    throw new MutualizationRefusedException('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
                 }
             }
 
@@ -379,15 +376,12 @@ final class MutualizeSlotService
             throw new MutualizationRefusedException('Un bloc de mutualisation compte au plus 10 équipes.');
         }
 
-        // Chaque membre connu du club+saison ET actif (parité mutualize() / SharedTrainingBlockStateProcessor).
+        // Chaque membre connu du club+saison (parité mutualize() / SharedTrainingBlockStateProcessor).
         $teamRepository = $this->entityManager->getRepository(Team::class);
         foreach ($members as $teamId) {
             $team = $teamRepository->findOneBy(['id' => $teamId, 'clubId' => $clubId, 'seasonId' => $seasonId]);
             if (!$team instanceof Team) {
                 throw new MutualizationRefusedException('Une équipe du bloc est inconnue de cette saison.');
-            }
-            if (!$team->getIsActive()) {
-                throw new MutualizationRefusedException('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
             }
         }
 

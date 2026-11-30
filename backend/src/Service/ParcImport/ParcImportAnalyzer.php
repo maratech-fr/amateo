@@ -1143,10 +1143,8 @@ final class ParcImportAnalyzer
     private function activeTeams(): array
     {
         if (null === $this->teams) {
-            $this->teams = array_values(array_filter(
-                $this->entityManager->getRepository(Team::class)->findAll(),
-                static fn (Team $team): bool => $team->getIsActive(),
-            ));
+            // Toutes les équipes de la saison : la participation vit sur la ligne d'un plan (lot 6, PR 4).
+            $this->teams = $this->entityManager->getRepository(Team::class)->findAll();
         }
 
         return $this->teams;
