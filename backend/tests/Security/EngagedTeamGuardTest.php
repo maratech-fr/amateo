@@ -158,6 +158,8 @@ final class EngagedTeamGuardTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
         $fixture->setFfbbRencontreId('renc-api-1');
         $this->em->flush();
+        // Lot 6, PR 2 : une suppression confirmée passe même engagée — l'engagement se lit au verdict servi.
+        self::assertFalse($this->servedIsEngaged($team), 'un amical de la fédération n\'engage plus l\'équipe');
         $this->deleteTeamConfirmed($team);
 
         self::assertResponseStatusCodeSame(204, 'un amical de la fédération n\'engage plus l\'équipe');
@@ -539,10 +541,19 @@ final class EngagedTeamGuardTest extends WebTestCase
         $client->request('DELETE', \sprintf('/api/fixtures/%s', $fixture->getId()), [], [], [
         ]);
         self::assertResponseStatusCodeSame(204, 'supprimer un match d\'une équipe engagée passe — ce n\'est pas le DELETE d\'équipe');
+        $this->scopeGucToClub($this->club->getId());
+        self::assertSame(1, (int) self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne('SELECT COUNT(*) FROM team WHERE id = ?', [$team->getId()]), 'l\'équipe reste');
 
         // Stateless firewall: loginUser only arms ONE request — the next ones ride a real JWT.
-        $this->deleteTeamConfirmed($team);
-        self::assertResponseStatusCodeSame(204, 'sans plus aucun match, l\'équipe redevient supprimable');
+        // Lot 6, PR 2 : l'engagement relâché se lit au verdict servi et au niveau redevenu libre.
+        self::assertFalse($this->servedIsEngaged($team), 'sans plus aucun match, l\'équipe n\'est plus engagée');
+        $this->request('PUT', \sprintf('/api/teams/%s', $team->getId()), [
+            'name' => 'U15 dont le match s\'annule',
+            'sportCategoryId' => $this->sportCategory->getId(),
+            'priorityTierId' => $this->priorityTier->getId(),
+            'level' => 'REGIONAL',
+        ]);
+        self::assertResponseIsSuccessful('sans plus aucun match, son niveau redevient libre');
     }
 
     public function testAFixtureVenueLostByValidationStillEngagesItsTeam(): void
@@ -841,6 +852,15 @@ final class EngagedTeamGuardTest extends WebTestCase
             'HTTP_X_SEASON_ID' => $this->season->getId(),
             'CONTENT_TYPE' => 'application/json',
         ], null === $body ? null : json_encode($body, \JSON_THROW_ON_ERROR));
+    }
+
+    /** Le verdict d'engagement servi au client (`GET /api/teams/{id}`, champ `isEngaged`). */
+    private function servedIsEngaged(Team $team): ?bool
+    {
+        $this->request('GET', \sprintf('/api/teams/%s', $team->getId()));
+        self::assertResponseIsSuccessful();
+
+        return json_decode((string) $this->client->getResponse()->getContent(), true)['isEngaged'] ?? null;
     }
 
     /** Le geste de la fenêtre (lot 6, PR 2) : l'annonce lue, puis la suppression confirmée par son jeton. */
