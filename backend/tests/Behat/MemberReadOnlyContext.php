@@ -18,10 +18,25 @@ use RuntimeException;
  * Le membre est SEMÉ (compte + adhésion `member`) sur le club de démonstration partagé, qui n'est
  * jamais modifié : lectures et export tableur sont sans effet de bord
  * (`Security/MemberReadsAreSideEffectFreeTest`). Retiré en fin de scénario.
+ *
+ * Lot 6, PR 6 (ligne 24b du plan, avenant) : le téléphone et l'e-mail d'un coach sont lus par le
+ * gestionnaire ET le Membre, écrits par le gestionnaire seul. Le coach « Paul » naît par le geste
+ * du gestionnaire (`POST /api/coaches`), il est retiré en fin de scénario (suppression confirmée,
+ * puis sa fiche). Le refus du Membre est aussi dans le balayage `Security/MemberWriteSweepTest`
+ * (`PUT /api/coaches/{id}`, 403) : ici, sur le même geste, on prouve en plus que les contacts
+ * n'ont pas bougé (axe « auth et adhésions », second angle voulu).
  */
 final class MemberReadOnlyContext extends BaseContext
 {
     private const string MANAGER_EMAIL = 'dev-bccl@amateo.local';
+
+    private string $managerToken = '';
+
+    private string $coachId = '';
+
+    private string $coachPhone = '';
+
+    private string $coachEmail = '';
 
     private string $clubId = '';
 
@@ -42,6 +57,7 @@ final class MemberReadOnlyContext extends BaseContext
     public function leClubEtUnMembre(): void
     {
         $manager = $this->mintToken(self::MANAGER_EMAIL);
+        $this->managerToken = $manager;
         $club = $this->apiGet('me', $manager)['json']['club'] ?? null;
         $this->clubId = \is_array($club) && \is_string($club['id'] ?? null) ? $club['id'] : '';
         if ('' === $this->clubId) {
@@ -122,9 +138,76 @@ final class MemberReadOnlyContext extends BaseContext
         }
     }
 
+    #[When('le gestionnaire saisit le téléphone et l\'e-mail du coach « Paul »')]
+    public function leGestionnaireSaisitLesContactsDePaul(): void
+    {
+        $suffix = substr(md5(uniqid('', true)), 0, 8);
+        $this->coachPhone = \sprintf('06 12 34 %02d %02d', random_int(0, 99), random_int(0, 99));
+        $this->coachEmail = \sprintf('paul.%s@exemple.test', $suffix);
+        $created = $this->apiPost('coaches', [
+            'firstName' => 'Paul',
+            'lastName' => 'Contact-' . $suffix,
+            'email' => $this->coachEmail,
+            'phone' => $this->coachPhone,
+            'isActive' => true,
+        ], $this->managerToken);
+        $id = $created['json']['id'] ?? null;
+        if (!\in_array($created['status'], [200, 201], true) || !\is_string($id) || '' === $id) {
+            throw new RuntimeException(\sprintf('le gestionnaire n\'a pas pu créer « Paul » avec ses contacts (HTTP %d) : %s', $created['status'], json_encode($created['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->coachId = $id;
+    }
+
+    #[Then('ce membre lit le téléphone et l\'e-mail de « Paul »')]
+    public function ceMembreLitLesContactsDePaul(): void
+    {
+        $read = $this->apiGet(\sprintf('coaches/%s', $this->coachId), $this->memberToken);
+        $phone = $read['json']['phone'] ?? null;
+        $email = $read['json']['email'] ?? null;
+        if (200 !== $read['status'] || $this->coachPhone !== $phone || $this->coachEmail !== $email) {
+            throw new RuntimeException(\sprintf('le membre (HTTP %d) lit téléphone « %s » et e-mail « %s », attendus « %s » et « %s »', $read['status'], \is_string($phone) ? $phone : 'absent', \is_string($email) ? $email : 'absent', $this->coachPhone, $this->coachEmail));
+        }
+    }
+
+    #[Then('/^sa tentative de les modifier est refusée : « (?P<message>.+) »$/u')]
+    public function saTentativeEstRefusee(string $message): void
+    {
+        $write = $this->apiPut(\sprintf('coaches/%s', $this->coachId), [
+            'firstName' => 'Paul',
+            'phone' => '07 00 00 00 00',
+            'email' => 'autre.adresse@exemple.test',
+        ], $this->memberToken);
+        $violations = $write['json']['violations'] ?? null;
+        $served = \is_array($violations) && \is_array($violations[0] ?? null) && \is_string($violations[0]['message'] ?? null)
+            ? $violations[0]['message']
+            : (\is_string($write['json']['detail'] ?? null) ? $write['json']['detail'] : (\is_string($write['json']['error'] ?? null) ? $write['json']['error'] : ''));
+        if (403 !== $write['status'] || $message !== $served) {
+            throw new RuntimeException(\sprintf('la modification des contacts par le membre a répondu %d « %s » (attendu 403 « %s »)', $write['status'], $served, $message));
+        }
+    }
+
+    #[Then('le téléphone et l\'e-mail de « Paul » n\'ont pas changé')]
+    public function lesContactsDePaulNOntPasChange(): void
+    {
+        $read = $this->apiGet(\sprintf('coaches/%s', $this->coachId), $this->managerToken);
+        $phone = $read['json']['phone'] ?? null;
+        $email = $read['json']['email'] ?? null;
+        if (200 !== $read['status'] || $this->coachPhone !== $phone || $this->coachEmail !== $email) {
+            throw new RuntimeException(\sprintf('après le refus, « Paul » porte le téléphone « %s » et l\'e-mail « %s » (attendus « %s » et « %s »)', \is_string($phone) ? $phone : 'absent', \is_string($email) ? $email : 'absent', $this->coachPhone, $this->coachEmail));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
+        if ('' !== $this->coachId) {
+            // La fiche de la personne survit au coach (lot 3) : lue avant, effacée après, pour ne laisser aucun contact au club de démonstration.
+            $personId = $this->dbalScalar(\sprintf('SELECT person_id AS behatval FROM coach WHERE id=\'%s\'', $this->coachId), admin: true);
+            $this->apiDeleteConfirmed('coaches', $this->coachId, $this->managerToken);
+            if ('' !== $personId) {
+                $this->dbalExec(\sprintf('DELETE FROM person WHERE id=\'%s\' AND NOT EXISTS (SELECT 1 FROM coach WHERE person_id=\'%s\')', $personId, $personId), admin: true);
+            }
+        }
         if ('' !== $this->memberUserId) {
             $this->dbalExec(\sprintf('DELETE FROM club_user WHERE user_id=\'%s\'', $this->memberUserId), admin: true);
             $this->dbalExec(\sprintf('DELETE FROM app_user WHERE id=\'%s\'', $this->memberUserId), admin: true);
