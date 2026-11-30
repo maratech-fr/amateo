@@ -26,8 +26,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  *    `fk_<table>_<colonne>_club` : `(colonne, club_id) → cible (id, club_id)`, NO ACTION, non différable (clé simple
  *    `(colonne) → cible (id)` si la table n'a pas de `club_id`) ;
  *  - toute clé vers l'une des quatre cibles correspond à une telle colonne ; une clé sur une colonne non déclarée,
- *    à plusieurs cibles, KEEP ou CUSTOM rougit ; une clé qui efface (CASCADE, SET NULL) rougit, sauf les deux cascades
- *    vers un coach antérieures au lot, gardées par le plan (§5, PR 3) et nommées ici ;
+ *    à plusieurs cibles, KEEP ou CUSTOM rougit ; une clé qui efface (CASCADE, SET NULL) rougit, sauf sur les deux
+ *    colonnes vers un coach qui partaient déjà en cascade avant le lot ({@see self::CASCADING_COLUMNS}) : leur clé
+ *    composée est en CASCADE et remplace l'ancienne clé simple (décision de l'orchestrateur, 2026-11-30 — une clé
+ *    simple en cascade à côté d'une composée NO ACTION fait refuser la suppression du coach) ;
  *  - les quatre cibles portent l'unicité `(id, club_id)` que ces clés désignent.
  *
  * Exclusions, écart E2 du plan : une colonne à plusieurs cibles (`Constraint::$scopeTargetId`,
@@ -55,15 +57,15 @@ final class ForeignKeyMatchesDeclarationTest extends KernelTestCase
     ];
 
     /**
-     * Les deux clés en cascade vers un coach posées avant le lot : le plan les garde (§5, PR 3) à côté de la clé
-     * composée de leur colonne. Égalité stricte : une cascade de plus, ou l'une d'elles disparue, rougit.
+     * Les deux colonnes vers un coach dont la ligne partait déjà avec lui avant le lot (jeton de doléance, reçu du mail
+     * des conflits) : leur clé composée est en CASCADE. Égalité stricte : une cascade ailleurs rougit.
      *
-     * @var array<string, string> nom de la clé => table.colonne
+     * @var list<string> table.colonne
      */
-    private const array KEPT_CASCADES = [
-        'fk_coach_wish_token_coach' => 'coach_wish_token.coach_id',
-        'fk_conflict_mail_receipt_coach' => 'conflict_mail_receipt.coach_id',
-    ];
+    private const array CASCADING_COLUMNS = ['coach_wish_token.coach_id', 'conflict_mail_receipt.coach_id'];
+
+    /** Les anciennes clés simples en cascade de ces deux colonnes : retirées, la composée les remplace. */
+    private const array RETIRED_SIMPLE_KEYS = ['fk_coach_wish_token_coach', 'fk_conflict_mail_receipt_coach'];
 
     /** Témoins : trois colonnes que la dérivation doit rendre, une par sorte de cible, sinon elle ne prouverait rien. */
     private const array WITNESS_COLUMNS = ['team_coach.team_id', 'team_coach.coach_id', 'reservation.venue_id'];
@@ -84,7 +86,8 @@ final class ForeignKeyMatchesDeclarationTest extends KernelTestCase
 
                 continue;
             }
-            $wanted = ['table' => $key['table'], 'columns' => $key['columns'], 'target' => $key['target'], 'targetColumns' => $key['targetColumns'], 'onDelete' => 'a', 'deferrable' => false];
+            $onDelete = \in_array($column, self::CASCADING_COLUMNS, true) ? 'c' : 'a';
+            $wanted = ['table' => $key['table'], 'columns' => $key['columns'], 'target' => $key['target'], 'targetColumns' => $key['targetColumns'], 'onDelete' => $onDelete, 'deferrable' => false];
             $actual = ['table' => $found['table'], 'columns' => $found['columns'], 'target' => $found['target'], 'targetColumns' => $found['targetColumns'], 'onDelete' => $found['onDelete'], 'deferrable' => $found['deferrable']];
             if ($wanted !== $actual) {
                 $faults[] = \sprintf('%s → %s : clé %s de forme %s, attendue %s', $column, $key['target'], $key['name'], json_encode($actual, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE), json_encode($wanted, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE));
@@ -101,20 +104,25 @@ final class ForeignKeyMatchesDeclarationTest extends KernelTestCase
     public function testEveryKeyTowardATeamVenueCoachOrConstraintIsDeclaredAndErasesNothing(): void
     {
         $expected = [];
-        foreach ($this->expectedKeys() as $key) {
+        $cascading = [];
+        foreach ($this->expectedKeys() as $column => $key) {
             $expected[$key['name']] = true;
+            if (\in_array($column, self::CASCADING_COLUMNS, true)) {
+                $cascading[$key['name']] = true;
+            }
         }
+        self::assertCount(\count(self::CASCADING_COLUMNS), $cascading, 'témoin : les deux colonnes en cascade sont déclarées vers un coach');
 
         $keys = $this->realKeysTowardTheTargets();
-        foreach (self::KEPT_CASCADES as $name => $column) {
-            self::assertArrayHasKey($name, $keys, \sprintf('la cascade %s (%s), antérieure au lot, reste (plan, §5 PR 3) — témoin : le lecteur des clés la voit', $name, $column));
-            self::assertSame([$column, 'c'], [$keys[$name]['table'] . '.' . $keys[$name]['columns'][0], $keys[$name]['onDelete']], \sprintf('%s reste la cascade de %s', $name, $column));
+        self::assertNotSame([], $keys, 'témoin : le lecteur des clés voit des clés vers les quatre cibles');
+        foreach (self::RETIRED_SIMPLE_KEYS as $name) {
+            self::assertArrayNotHasKey($name, $keys, \sprintf('l\'ancienne clé simple %s est retirée : la clé composée en cascade la remplace', $name));
         }
 
         $undeclared = [];
         $erasing = [];
         foreach ($keys as $name => $key) {
-            if (isset(self::KEPT_CASCADES[$name])) {
+            if (isset($cascading[$name])) {
                 continue;
             }
             if (!isset($expected[$name])) {
