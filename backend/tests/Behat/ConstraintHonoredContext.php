@@ -25,9 +25,16 @@ use RuntimeException;
  * Sur le club de démonstration : on ROUVRE le socle le temps du scénario (générer une version de
  * saison l'exige), on ajoute la contrainte, on génère, puis on RETIRE la contrainte et on RESTAURE
  * le pointeur — quoi qu'il arrive.
+ *
+ * Lot 6, PR 4 (ligne 18 du plan) : sur le petit club de {@see SmallClubFixtureTrait} (palier 60 s), une équipe décochée
+ * du planning de saison sort de la demande avec sa passerelle, et la règle obligatoire d'une autre équipe part et reste
+ * honorée par le solveur. Lecture : pointage SQL de la version générée et de sa demande figée (`snapshot_data`).
  */
 final class ConstraintHonoredContext extends BaseContext
 {
+    use PlanCheckboxTrait;
+    use SmallClubFixtureTrait;
+
     private const string USER_EMAIL = 'dev-bccl@amateo.local';
 
     private const string TEAM_NAME = 'SM1';
@@ -35,6 +42,12 @@ final class ConstraintHonoredContext extends BaseContext
     private const int POLL_INTERVAL_SECONDS = 5;
 
     private const int TIMEOUT_SECONDS = 650;
+
+    /** La règle « SM1 pas avant 20:30 » du petit club. */
+    private string $smallClubRuleId = '';
+
+    /** La dernière version de saison générée du petit club. */
+    private string $smallClubVersionId = '';
 
     private string $token = '';
 
@@ -246,6 +259,92 @@ final class ConstraintHonoredContext extends BaseContext
      * Retire la contrainte et restaure le pointeur du socle — quoi qu'il arrive (succès, échec,
      * exception). La version générée reste (espace de travail), comme dans SeasonGenerationContext.
      */
+    #[Given('un petit club dont le planning de saison est en vigueur')]
+    public function unPetitClubDontLePlanningDeSaisonEstEnVigueur(): void
+    {
+        $this->buildSmallClub();
+        $this->generateAndValidateSmallClubSocle();
+    }
+
+    #[Given('/^« SM1 pas avant 20:30 », obligatoire, et une passerelle entre « (?P<team>[^»]+) » et « (?P<partner>[^»]+) »$/u')]
+    public function uneRegleObligatoireEtUnePasserelle(string $team, string $partner): void
+    {
+        $this->smallClubRuleId = $this->smallClubStringField($this->apiPost('constraints', [
+            'name' => 'SM1 pas avant 20:30', 'scope' => 'TEAM', 'scopeTargetId' => $this->smallClubTeamIds['SM1'],
+            'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '20:30'], 'isActive' => true,
+        ], $this->smallClubToken)['json'], 'id');
+        $this->smallClubStringField($this->apiPost('team_links', [
+            'teamAId' => $this->smallClubTeamIds[$team], 'teamBId' => $this->smallClubTeamIds[$partner],
+            'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
+        ], $this->smallClubToken)['json'], 'id');
+    }
+
+    /** Le geste de la case, dans le Wizard du planning de saison. */
+    #[Given('/^je décoche « (?P<team>[^»]+) » du planning de saison$/u')]
+    public function jeDecocheLEquipeDuPlanningDeSaison(string $team): void
+    {
+        $plan = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
+        $this->checkInPlan($plan, 'team', $this->smallClubTeamIds[$team], false, $this->smallClubToken);
+    }
+
+    #[When('je génère le planning de saison du petit club')]
+    public function jeGenereLePlanningDeSaisonDuPetitClub(): void
+    {
+        $this->smallClubVersionId = $this->generateSmallClubSeason();
+    }
+
+    /** La règle part avec la demande, et le solveur l'honore : SM1 a des séances, aucune avant 20:30. */
+    #[Then('/^aucune séance de « SM1 » ne commence avant 20:30$/u')]
+    public function aucuneSeanceDeSm1AvantVingtHeuresTrente(): void
+    {
+        $sent = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE s.id=\'%s\' AND c->>\'id\'=\'%s\'', $this->smallClubVersionId, $this->smallClubRuleId),
+            admin: true,
+        );
+        if ('1' !== $sent) {
+            throw new RuntimeException('la règle « SM1 pas avant 20:30 » devrait partir au moteur avec la demande');
+        }
+        $counts = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) || \'|\' || COUNT(*) FILTER (WHERE start_time < \'20:30\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->smallClubVersionId, $this->smallClubTeamIds['SM1']),
+            admin: true,
+        );
+        [$total, $early] = explode('|', $counts) + [1 => ''];
+        if ('0' === $total) {
+            throw new RuntimeException('SM1 n\'a aucune séance : « aucune avant 20:30 » ne prouverait rien');
+        }
+        if ('0' !== $early) {
+            throw new RuntimeException(\sprintf('%s séance(s) de SM1 commencent avant 20:30 : la règle n\'est pas honorée', $early));
+        }
+    }
+
+    #[Then('/^« (?P<team>[^»]+) » ne part pas au moteur, ni sa passerelle$/u')]
+    public function lEquipeNePartPasAuMoteur(string $team): void
+    {
+        $teamId = $this->smallClubTeamIds[$team];
+        $traces = $this->dbalScalar(
+            \sprintf(
+                'SELECT (SELECT COUNT(*) FROM jsonb_array_elements(s.snapshot_data::jsonb->\'teams\') t WHERE t->>\'id\'=\'%s\') || \'|\''
+                . ' || (SELECT COUNT(*) FROM jsonb_array_elements(s.snapshot_data::jsonb->\'teamLinks\') l WHERE l->>\'teamAId\'=\'%s\' OR l->>\'teamBId\'=\'%s\') || \'|\''
+                . ' || (SELECT COUNT(*) FROM schedule_slot_template WHERE schedule_id=s.id AND team_id=\'%s\') AS behatval FROM schedule s WHERE s.id=\'%s\'',
+                $teamId,
+                $teamId,
+                $teamId,
+                $teamId,
+                $this->smallClubVersionId,
+            ),
+            admin: true,
+        );
+        if ('0|0|0' !== $traces) {
+            throw new RuntimeException(\sprintf('décochée, %s ne devrait partir au moteur ni elle, ni sa passerelle, ni recevoir de séance ; équipe|passerelle|séances : %s', $team, $traces));
+        }
+    }
+
+    #[AfterScenario]
+    public function nettoyerLePetitClub(): void
+    {
+        $this->teardownSmallClub();
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {

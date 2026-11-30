@@ -37,6 +37,7 @@ use RuntimeException;
  */
 final class SeasonTransitionContext extends BaseContext
 {
+    use PlanCheckboxTrait;
     use SeasonCalendarDayTrait;
     use SmallClubFixtureTrait;
 
@@ -298,6 +299,33 @@ final class SeasonTransitionContext extends BaseContext
         $rule = $this->travelRuleOfSeason($this->nextSeasonId);
         if ([(int) $tolerance, (int) $default] !== [$rule['toleranceMinutes'] ?? null, $rule['defaultMinutes'] ?? null]) {
             throw new RuntimeException(\sprintf('la saison suivante lit le trajet %s, battement %s et temps par défaut %s attendus', json_encode($rule, \JSON_UNESCAPED_UNICODE), $tolerance, $default));
+        }
+    }
+
+    /** Lot 6, PR 4 (ligne 20 du plan) : le gestionnaire décoche une équipe et un gymnase du planning de saison en cours. */
+    #[Given('/^« (?P<team>[^»]+) » et le « (?P<venue>[^»]+) » décochés du planning de saison$/u')]
+    public function uneEquipeEtUnGymnaseDecoches(string $team, string $venue): void
+    {
+        $plan = $this->seasonPlanOf($this->currentSeasonId);
+        $this->checkInPlan($plan, 'team', $this->smallClubTeamIds[$team], false, $this->smallClubToken);
+        $this->checkInPlan($plan, 'venue', $this->smallClubVenueIds[$venue], false, $this->smallClubToken);
+    }
+
+    /** La saison suivante reprend les cases de son planning de saison, objet par objet (désigné par son nom). */
+    #[Then('/^« (?P<team>[^»]+) » et le « (?P<venue>[^»]+) » restent décochés dans le planning de saison de la saison suivante$/u')]
+    public function lesCasesSuiventLaSaisonSuivante(string $team, string $venue): void
+    {
+        $plan = $this->seasonPlanOf($this->nextSeasonId);
+        $cases = [
+            $team => $this->caseIn($plan, 'team', $this->idOfNamed($this->nextSeasonId, 'team', $team)),
+            $venue => $this->caseIn($plan, 'venue', $this->idOfNamed($this->nextSeasonId, 'venue', $venue)),
+        ];
+        if (['false', 'false'] !== array_values($cases)) {
+            throw new RuntimeException(\sprintf('la saison suivante devrait reprendre les cases décochées de son planning de saison ; lu : %s', json_encode($cases, \JSON_UNESCAPED_UNICODE)));
+        }
+        $checked = $this->dbalScalar(\sprintf('SELECT COUNT(*) FILTER (WHERE participates) AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\'', $plan), admin: true);
+        if ('10' !== $checked) {
+            throw new RuntimeException(\sprintf('témoin : les dix autres équipes restent cochées dans la saison suivante ; %s cochée(s)', $checked));
         }
     }
 

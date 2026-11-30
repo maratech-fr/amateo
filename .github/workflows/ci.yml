@@ -1577,6 +1577,13 @@ jobs:
           # 500, sans rien écrire. Sans ce gate, une route laisserait remonter la violation de clé (500, détail SQL) et
           # distinguerait « n'existe pas » de « n'est pas à vous » en passant le Lot Gate.
           FILES="$FILES tests/Security/StructureReferenceWriteRouteTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot conception 6, PR 4) — la conversion qui donne au planning de saison une
+          # ligne cochée par gymnase porte la même ligne, au même identifiant, dans la copie de chaque version du
+          # planning de saison, et retire `isActive` de ses gymnases : après la conversion, le planning de saison
+          # n'annonce aucune modification en attente, « Charger » une version d'avant ne lève pas, la comparaison
+          # avec une version d'avant est vide. Sans ce gate, une copie non convertie ferait annoncer « des
+          # modifications attendent la validation » à chaque club au déploiement, en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Migration/Lot6CopiesConversionTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la
