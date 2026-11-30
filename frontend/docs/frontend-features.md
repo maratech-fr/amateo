@@ -187,13 +187,14 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   change ni les règles, ni la grille, ni les séances d'un planning de période déjà créé ; les équipes, gymnases et
   coachs restent communs à tous les plannings. Toutes les étapes restent modifiables (plus aucun verrou de
   `StepRail` ni champ en lecture seule sur un socle validé).
-- **Invalidation croisée wizard→planning des liens coach** (`wizard/queries.ts`) : les mutations
-  de lien équipe↔coach (`useCreateTeamCoach`/`useDeleteTeamCoach`) et coach-joueur
-  (`useCreateCoachPlayer`/`useDeleteCoachPlayer`/`useDeleteCoach`) invalident désormais, en plus
-  de leurs clés `["wizard", …]`, les clés NUES `["team_coaches"]`/`["coach_player_memberships"]`
-  que lit `planning/queries.ts` pour le repli `lookups.teamCoach` de `planning/lib/grid.ts` — sans
-  ce correctif, un coach lié depuis « Modifier les données du club » n'apparaissait sur une séance
-  générée sans coach qu'après le `staleTime` de 5 min du Planning.
+- **Équipes, gymnases, coachs et leurs deux liens (équipe↔coach, coach↔joueur) : UNE déclaration**
+  (`shared/structure/{teams,venues,coaches,api}.ts` — types, clés `["structure", …]`, hooks
+  `useTeams`/`useVenues`/`useCoaches`/`useTeamCoaches`/`useCoachPlayers`, leurs mutations, appels
+  `list*`), lue par Wizard, Planning, Matchs et doléances sous le même cache (`staleTime` 30 s) :
+  une écriture du Wizard se voit aussitôt ailleurs. Seul `shared/structure` lit ces collections,
+  aucune clé posée à la main ailleurs — garde `frontend/src/test/structureSingleReadGuard.test.ts`.
+  `useLoadVersion` et `useTransferCoachWishes` invalident `["structure"]` en entier, une écriture
+  de match invalide `teamsKey`.
 - **Radar « une personne à deux endroits » (P4-269, décision fondateur 2026-09-28)** :
   `usePlacedConflicts()` (`planning/queries.ts`, `queryKey: ["training", "placed-conflicts"]`,
   `staleTime: 10 000`) lit `GET /api/training/placed-conflicts` — le backend recalcule à la volée,
