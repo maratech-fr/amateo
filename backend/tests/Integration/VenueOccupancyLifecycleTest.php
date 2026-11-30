@@ -20,6 +20,7 @@ use App\Service\SeasonDataPurger;
 use App\Service\SeasonResolver;
 use App\Service\SeasonTransitionService;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\Support\SubscribesClub;
@@ -61,6 +62,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class VenueOccupancyLifecycleTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ConfirmsStrongDeletionTrait;
     use CreatesPeopleAndPlacesTrait;
     use SubscribesClub;
     use TenantGucTrait;
@@ -293,7 +295,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         }
         self::assertSame(['key' => 'venue_occupancy', 'count' => 2, 'one' => 'occupation', 'many' => 'occupations'], $line, 'la confirmation annonce les occupations que la suppression emporte');
 
-        $this->client->request('DELETE', '/api/venues/' . $venue->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venues/' . $venue->getId() . $this->confirmQueryFor($this->client, 'venues', $venue->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseIsSuccessful();
 
         self::assertSame([], $this->rows('venue_id = \'' . $venue->getId() . '\''), 'les occupations du gymnase supprimé partent avec lui');

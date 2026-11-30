@@ -9,14 +9,11 @@ use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
- * Une équipe ENGAGÉE EN COMPÉTITION est intouchable sur deux points : elle ne peut
- * être ni supprimée, ni changer de niveau.
- *
- * Réalité du terrain : valider le planning de la saison valide aussi un PÉRIMÈTRE —
- * les équipes qui jouent. Une fois les matchs envoyés à la fédération, on ne revient
- * plus dessus : « une équipe qui joue ne peut pas être supprimée ni changer de
- * niveau ; elle peut être déplacée ou changer de créneau ». Le planning de la saison
- * s'ajuste (rarement) ; le périmètre engagé, non.
+ * Une équipe ENGAGÉE EN COMPÉTITION ne change pas de niveau : c'est sous ce niveau qu'elle
+ * est inscrite auprès de la fédération. Elle peut être déplacée ou changer de créneau.
+ * Depuis le lot 6 (PR 2), elle se supprime, ses matchs et son engagement avec elle, mais
+ * seulement en confirmant l'annonce de la suppression (`Deletion\StructureDeletionGate`) :
+ * cette garde ne refuse plus la suppression.
  *
  * Engagée = elle porte AU MOINS UN match d'une compétition NON amicale, quel que soit son statut
  * (lot 7, PR 4a, Q3) : championnat, coupe, brassage. Un amical, posé à la main ou venu de la

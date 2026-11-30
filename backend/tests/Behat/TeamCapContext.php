@@ -241,7 +241,8 @@ final class TeamCapContext extends BaseContext
         }
     }
 
-    #[When('/^je tente de supprimer l\'équipe (?P<team>\S+)$/u')]
+    /** Lot 6, PR 2 : sans le jeton de l'annonce, la suppression d'une équipe qui a un match est refusée. */
+    #[When('/^je tente de supprimer l\'équipe (?P<team>\S+) sans confirmer$/u')]
     public function jeTenteDeSupprimer(string $team): void
     {
         $this->lastResponse = $this->apiDelete(\sprintf('teams/%s', $this->smallClubTeamIds[$team]), $this->smallClubToken);
@@ -263,7 +264,7 @@ final class TeamCapContext extends BaseContext
         if (null === $teamId) {
             throw new RuntimeException('aucune équipe ajoutée à supprimer');
         }
-        $deleted = $this->apiDelete(\sprintf('teams/%s', $teamId), $this->smallClubToken);
+        $deleted = $this->apiDeleteConfirmed('teams', $teamId, $this->smallClubToken);
         if (204 !== $deleted['status']) {
             throw new RuntimeException(\sprintf('une équipe sans match se supprime : DELETE a répondu %d (204 attendu) — %s', $deleted['status'], $this->encoded($deleted['json'])));
         }

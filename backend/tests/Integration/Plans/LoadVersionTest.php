@@ -25,6 +25,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\TeamLevel;
 use App\Plans\PlanBirth;
 use App\Plans\PlanStates;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\LoadsVersionDecorTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -55,6 +56,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class LoadVersionTest extends WebTestCase
 {
+    use ConfirmsStrongDeletionTrait;
     use LoadsVersionDecorTrait;
 
     private KernelBrowser $client;
@@ -332,7 +334,7 @@ final class LoadVersionTest extends WebTestCase
         self::assertNotSame('', $this->copyOf($fevrier, $rule->getId()), 'témoin : février porte la copie de la règle du Gymnase Nord');
         $f1 = $this->loadVersionOf($fevrier);
 
-        $this->client->request('DELETE', '/api/venues/' . $nord->getId(), [], [], $this->jsonHeaders());
+        $this->client->request('DELETE', '/api/venues/' . $nord->getId() . $this->confirmQueryFor($this->client, 'venues', $nord->getId(), $this->jsonHeaders()), [], [], $this->jsonHeaders());
         self::assertSame(204, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE copied_from_id = ? OR id = ?', [$rule->getId(), $rule->getId()]), 'témoin : la suppression du gymnase emporte la règle et sa copie de février');
         $f2 = $this->loadVersionOf($fevrier);

@@ -312,13 +312,13 @@ final class VenueAliasContext extends BaseContext
         // La compétition part avec l'équipe (cascade teams → competitions) : les matchs
         // ayant été supprimés juste au-dessus, l'équipe n'est plus engagée et se supprime.
         if ('' !== $this->teamId) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $this->teamId, $this->token);
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
         if ('' !== $this->venueId2) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId2), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId2, $this->token);
         }
         if ($this->pointerSetBySelf && '' !== $this->clubId) {
             $this->dbalExec(

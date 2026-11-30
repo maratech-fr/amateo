@@ -25,6 +25,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
 use App\Service\EngineRequestComposer;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\SeasonPlanOf;
@@ -61,6 +62,7 @@ use Throwable;
 #[Group('integration')]
 final class SeasonSlotPhotoTest extends WebTestCase
 {
+    use ConfirmsStrongDeletionTrait;
     use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
@@ -278,7 +280,7 @@ final class SeasonSlotPhotoTest extends WebTestCase
         $entry = $this->closure();
         $ruleId = $this->postKeepRule($entry, $this->u15);
 
-        $this->client->request('DELETE', '/api/venues/' . $this->venueNorth, [], [], $this->bearer());
+        $this->client->request('DELETE', '/api/venues/' . $this->venueNorth . $this->confirmQueryFor($this->client, 'venues', $this->venueNorth, $this->bearer()), [], [], $this->bearer());
         self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
 
         $photo = $this->configOf($ruleId)['seasonSlots'] ?? null;

@@ -20,6 +20,7 @@ use App\Enum\TeamLevel;
 use App\Plans\PlanComposition;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -35,6 +36,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class TeamApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ConfirmsStrongDeletionTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -246,13 +248,13 @@ final class TeamApiTest extends WebTestCase
     public function testDeleteTeam(): void
     {
         $client = $this->client;
-        $client->loginUser($this->user);
 
         $team = $this->createTeam('To Delete');
         $teamId = $team->getId();
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $teamId), [], [], [
-        ]);
+        // Lot 6, PR 2 — deux requêtes (l'annonce, puis la suppression confirmée) : un vrai JWT, pas `loginUser`.
+        $server = ['HTTP_AUTHORIZATION' => 'Bearer ' . self::getContainer()->get(JWTTokenManagerInterface::class)->create($this->user)];
+        $client->request('DELETE', \sprintf('/api/teams/%s', $teamId) . $this->confirmQueryFor($client, 'teams', $teamId, $server), [], [], $server);
 
         self::assertResponseStatusCodeSame(204);
 

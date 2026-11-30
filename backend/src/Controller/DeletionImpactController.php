@@ -129,13 +129,6 @@ final class DeletionImpactController extends AbstractController
 
     private function serialize(DeletionImpact $impact): JsonResponse
     {
-        return $this->json([
-            'blocked' => $impact->blocked,
-            'reason' => $impact->reason,
-            'lines' => $impact->lines,
-            'plans' => $impact->plans,
-            'placedFixtures' => $impact->placedFixtures,
-            'declaredFixtures' => $impact->declaredFixtures,
-        ]);
+        return $this->json($impact->toArray());
     }
 }

@@ -177,7 +177,9 @@ final class CoachLateRelayContext extends BaseContext
             }
         }
         foreach ($this->apiCreated as $path) {
-            $this->apiDelete($path, $this->token);
+            [$route, $id] = explode('/', $path, 2);
+            \assert(\in_array($route, ['teams', 'venues', 'coaches'], true));
+            $this->apiDeleteConfirmed($route, $id, $this->token);
         }
     }
 

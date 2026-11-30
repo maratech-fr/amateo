@@ -70,7 +70,10 @@ export const TEAMS_TEXTS = {
   moveDownTeam: (name: string) => `Descendre ${name}`,
   linksOfTeam: (name: string) => `Liens de ${name}`,
   deleteTeam: (name: string) => `Supprimer l'équipe ${name}`,
-  engagedRowMarker: "Engagée en compétition — niveau et suppression verrouillés.",
+  engagedRowMarker: "Engagée en compétition — niveau verrouillé.",
+  /** Lot 6, PR 2 — la fenêtre de suppression d'une équipe engagée : ses matchs partent avec elle. */
+  engagedDeleteNote: (fixtures: number) =>
+    `Cette équipe joue en compétition. ${fixtures > 1 ? `Ses ${fixtures} matchs partent avec elle.` : "Son match part avec elle."} La fédération les connaît toujours : au prochain import, sa division reviendra sans correspondance.`,
   bonusWarning: "Équipe en compétition classée Bonus (D) — elle passera en dernier ; vérifiez le rang.",
 
   // ── Mode « Trier » (glisser-déposer) ──
@@ -111,7 +114,7 @@ export const TEAMS_TEXTS = {
   // ── Bandeaux (liste) ──
   engagedReason: "Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération.",
   engagedListRest:
-    " Leur niveau de jeu et leur suppression sont verrouillés ; le reste (nom, rang, créneaux, gymnase) se modifie librement. Pour (re)poser le niveau d'une équipe jeune depuis sa division, passez par Matchs › Importer › « Engagements FFBB ».",
+    " Leur niveau de jeu est verrouillé ; le reste (nom, rang, créneaux, gymnase) se modifie librement. Pour (re)poser le niveau d'une équipe jeune depuis sa division, passez par Matchs › Importer › « Engagements FFBB ».",
   sessionsLockHint: "Rouvrez le planning de saison pour modifier le nombre de séances.",
 
   // ── Modale d'annonce de l'import automatique FFBB ──

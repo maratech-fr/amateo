@@ -13,6 +13,7 @@ use App\Entity\Team;
 use App\Enum\FixtureHomeAway;
 use App\Plans\PlanComposition;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
 use App\Tests\TenantGucTrait;
@@ -40,6 +41,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class CompetitionWriteOrderTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ConfirmsStrongDeletionTrait;
     use CreatesCompetitionsTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
@@ -96,7 +98,7 @@ final class CompetitionWriteOrderTest extends WebTestCase
         $keptWithoutMatch = $this->competitionFor($staying->getId(), 'Coupe U13');
         $this->persistAway($staying, $kept->getId());
 
-        $this->client->request('DELETE', '/api/teams/' . $leaving->getId(), [], [], $this->auth($token));
+        $this->client->request('DELETE', '/api/teams/' . $leaving->getId() . $this->confirmQueryFor($this->client, 'teams', $leaving->getId(), $this->auth($token)), [], [], $this->auth($token));
 
         self::assertResponseStatusCodeSame(204, 'une équipe sans match se supprime, sa compétition et son engagement avec elle');
         $connection = $this->scoped($clubId);

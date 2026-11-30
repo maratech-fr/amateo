@@ -7,7 +7,7 @@ Fonctionnalité: Au-dessus du palier, plus de sorties
   matchs en PDF lui sont refusés, avec un message qui dit quoi faire ; chaque écran le prévient.
   Consulter, charger une version et télécharger un PDF déjà produit restent ouverts. Tout revient
   dès qu'il repasse sous son palier, en supprimant des équipes qui n'ont pas de match ou en
-  changeant de palier ; une équipe qui a un match ne se supprime pas. Découverte, la bêta, le
+  changeant de palier ; une équipe qui a un match ne se supprime qu'en confirmant ce qui part avec elle. Découverte, la bêta, le
   palier 3 et un club de démonstration ne sont jamais concernés.
 
   Scénario: Au palier 1 avec 21 équipes, aucune sortie n'est servie, et seul le palier rouvre quand les équipes jouent
@@ -27,8 +27,8 @@ Fonctionnalité: Au-dessus du palier, plus de sorties
     Et aucune version, aucun placement ni aucun nouveau PDF n'est né des refus
     Et je peux toujours consulter mes plannings et mes matchs, et télécharger le PDF déjà produit
     Quand un match est prévu pour l'équipe SM1
-    Et je tente de supprimer l'équipe SM1
-    Alors la suppression est refusée (409) : « Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération. Elle ne peut plus être supprimée. »
+    Et je tente de supprimer l'équipe SM1 sans confirmer
+    Alors la suppression est refusée (409) : « Ce que cette suppression emporte a changé : relisez la liste avant de confirmer. »
     Et le club est toujours prévenu
     Quand le support règle l'offre complète au palier 2 pour la saison en cours
     Alors le club n'est plus prévenu

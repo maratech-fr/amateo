@@ -266,10 +266,10 @@ final class ConstraintHonoredContext extends BaseContext
             $this->apiDelete(\sprintf('team_coaches/%s', $id), $this->token);
         }
         foreach ($this->disposableCoaches as $id) {
-            $this->apiDelete(\sprintf('coaches/%s', $id), $this->token);
+            $this->apiDeleteConfirmed('coaches', $id, $this->token);
         }
         foreach ($this->disposableTeams as $teamId) {
-            $this->apiDelete(\sprintf('teams/%s', $teamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $teamId, $this->token);
         }
 
         if ('' !== $this->clubId && '' !== $this->chosenAtEntry) {

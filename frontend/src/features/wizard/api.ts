@@ -79,7 +79,7 @@ export const updateTeam = (id: string, body: TeamPayload): Promise<Team> => api.
 /** Bulk reorder in one transaction (atomic) — avoids N concurrent PUTs racing on the optimistic-lock version. */
 export const reorderTeams = (items: { id: string; priorityTierId: number; tierOrder: number }[]): Promise<unknown> =>
   api.post("teams/reorder", { json: { items } }).json();
-export const deleteTeam = (id: string): Promise<void> => api.delete(`teams/${id}`).then(() => undefined);
+export const deleteTeam = (id: string, confirm?: string): Promise<void> => api.delete(`teams/${id}`, confirmOption(confirm)).then(() => undefined);
 
 // --- FFBB team import (P3-7) : deposit an FBI export, pick the lines, import them ---
 
@@ -273,13 +273,21 @@ export const listVenueSlots = (): Promise<VenueTrainingSlot[]> => collectionAll<
 export const listPeriodSlots = (schedulePlanId: string): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots", { schedulePlanId });
 export const createVenue = (body: VenuePayload): Promise<Venue> => api.post("venues", { json: { source: "manual", ...body } }).json();
 export const updateVenue = (id: string, body: VenuePayload): Promise<Venue> => api.put(`venues/${id}`, { json: { source: "manual", ...body } }).json();
-export const deleteVenue = (id: string): Promise<void> => api.delete(`venues/${id}`).then(() => undefined);
+export const deleteVenue = (id: string, confirm?: string): Promise<void> => api.delete(`venues/${id}`, confirmOption(confirm)).then(() => undefined);
 
 /**
  * Les entités qu'une suppression peut viser. Le TYPE de l'impact (`DeletionImpact`)
  * vit dans `@/shared/api/deletionImpact` (P4-123) ; le geste reste ici.
  */
 export type DeletableKind = "venue" | "team" | "coach" | "slot";
+
+/**
+ * Lot 6, PR 2 — le jeton de l'annonce vue (`DeletionImpact.confirmToken`), que le serveur exige pour une suppression
+ * forte d'équipe, de gymnase ou de coach (`?confirm=`). Absent, la suppression part sans lui.
+ */
+function confirmOption(confirm: string | undefined): { searchParams: { confirm: string } } | undefined {
+  return undefined === confirm || "" === confirm ? undefined : { searchParams: { confirm } };
+}
 
 const DELETION_IMPACT_PATH: Record<DeletableKind, string> = { venue: "venues", team: "teams", coach: "coaches", slot: "venue_training_slots" };
 
@@ -641,7 +649,7 @@ export interface CoachPayload {
 export const listCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
 export const createCoach = (body: CoachPayload): Promise<Coach> => api.post("coaches", { json: body }).json();
 export const updateCoach = (id: string, body: CoachPayload): Promise<Coach> => api.put(`coaches/${id}`, { json: body }).json();
-export const deleteCoach = (id: string): Promise<void> => api.delete(`coaches/${id}`).then(() => undefined);
+export const deleteCoach = (id: string, confirm?: string): Promise<void> => api.delete(`coaches/${id}`, confirmOption(confirm)).then(() => undefined);
 
 export const listTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
 export const createTeamCoach = (body: { teamId: string; coachId: string; role: TeamCoachRole }): Promise<TeamCoach> => api.post("team_coaches", { json: body }).json();

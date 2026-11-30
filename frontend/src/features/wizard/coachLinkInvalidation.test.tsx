@@ -59,7 +59,7 @@ describe("les liens coach du wizard invalident AUSSI le cache lu par le planning
   it("supprimer un coach invalide les DEUX liens côté planning (team_coaches + coach_player_memberships)", async () => {
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useDeleteCoach(), { wrapper });
-    result.current.mutate("c1");
+    result.current.mutate({ id: "c1" });
     await waitFor(() => expect(vi.mocked(wizardApi.deleteCoach)).toHaveBeenCalled());
     await waitFor(() => expect(invalidated(spy, "team_coaches")).toBe(true));
     expect(invalidated(spy, "coach_player_memberships")).toBe(true);

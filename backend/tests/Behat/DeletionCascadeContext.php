@@ -8,7 +8,13 @@ use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
 use Behat\Step\Then;
 use Behat\Step\When;
+use DateTimeImmutable;
+use DateTimeZone;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
+use Symfony\Component\Mime\Part\DataPart;
+use Symfony\Component\Mime\Part\Multipart\FormDataPart;
 
 /**
  * Promesse : supprimer une équipe (sans compétition), un gymnase ou un coach emporte ce qui ne
@@ -30,10 +36,49 @@ use RuntimeException;
  * de 6 créneaux, 2 coachs par l'API), une génération du socle (non validé). Les vérités sont des
  * POINTAGES SQL (admin) table par table. Plus bas : `Integration/Api/CascadeDeleteApiTest`
  * (chaque étape du plan de cascade), `Security/ResetSeasonControllerTest` (remise à zéro).
+ *
+ * Lot 6, PR 2 (la suppression forte) : chaque suppression passe par le geste de la fenêtre — l'annonce lue, puis la
+ * confirmation par son jeton ({@see BaseContext::apiDeleteConfirmed}). Une équipe engagée en compétition se supprime,
+ * ses matchs et son engagement avec elle ; un gymnase qui accueille des matchs aussi, ses matchs redevenant « à placer ».
+ * Décor des matchs : {@see self::buildMatchClub}, matchs déposés par un fichier FBI. Les cas nombreux : `Api/StrongDeletionTest`
+ * (jeton), `Api/DeletionTakesClubLocksTest` (verrous), `Security/StrongDeletionAbuseTest` (abus),
+ * `Integration/Service/DeletionImpactParityTest` (annoncé == fait, matchs compris).
  */
 final class DeletionCascadeContext extends BaseContext
 {
     use SmallClubFixtureTrait;
+
+    /** La division FBI jetable du décor des matchs. */
+    private const string DIVISION = 'BEHAT SUPPRESSION SM1';
+
+    private const string SALLE_NORD = 'SALLE NORD BEHAT';
+
+    private const string SALLE_SUD = 'SALLE SUD BEHAT';
+
+    private const string KICKOFF = '15:30';
+
+    /** Une date bien passée : le premier match joué fait démarrer le championnat, que le dépôt valide alors seul. */
+    private const string PLAYED_DATE = '2020-09-19';
+
+    private string $clubName = '';
+
+    /** Le samedi de la semaine suivante, au jour du club. */
+    private string $matchDate = '';
+
+    /** @var list<list<string>> les lignes du fichier FBI déposé, rejouées par « je réimporte le même fichier FBI » */
+    private array $fbiRows = [];
+
+    /** @var array{status: int, json: array<mixed>} */
+    private array $lastDelete = ['status' => 0, 'json' => []];
+
+    /** @var array<mixed> la réponse du dernier dépôt FBI */
+    private array $lastImport = [];
+
+    /** Le match du gymnase supprimé, et sa date et son heure d'avant la suppression. */
+    private string $doomedFixtureId = '';
+
+    /** @var array{matchDate: string, kickoffTime: string} */
+    private array $doomedFixtureBefore = ['matchDate' => '', 'kickoffTime' => ''];
 
     private string $seasonId = '';
 
@@ -288,7 +333,7 @@ final class DeletionCascadeContext extends BaseContext
     }
 
     /** Ce que la fenêtre de suppression de l'équipe affiche : les lignes servies par `/deletion-impact`, au texte près. */
-    #[Then('/^la suppression de l\'équipe « (?P<team>[^»]+) » annonce (?P<matches>\d+) match et (?P<engagements>\d+) engagement en compétition$/u')]
+    #[Then('/^la suppression de (?:l\'équipe )?« (?P<team>[^»]+) » annonce (?P<matches>\d+) matchs? et (?P<engagements>\d+) engagements? en compétition$/u')]
     public function laSuppressionDeLEquipeAnnonce(string $team, string $matches, string $engagements): void
     {
         $impact = $this->apiGet(\sprintf('teams/%s/deletion-impact', $this->smallClubTeamIds[$team]), $this->smallClubToken);
@@ -346,7 +391,7 @@ final class DeletionCascadeContext extends BaseContext
     #[When('/^je supprime l\'équipe « (?P<team>[^»]+) »$/u')]
     public function jeSupprimeLEquipe(string $team): void
     {
-        $this->assertDeleted($this->apiDelete(\sprintf('teams/%s', $this->smallClubTeamIds[$team]), $this->smallClubToken), 'l\'équipe ' . $team);
+        $this->assertDeleted($this->apiDeleteConfirmed('teams', $this->smallClubTeamIds[$team], $this->smallClubToken), 'l\'équipe ' . $team);
     }
 
     #[Then('/^l\'équipe « (?P<team>[^»]+) » n\'a plus ni séance, ni réservation, ni règle, ni lien de coach$/u')]
@@ -380,7 +425,7 @@ final class DeletionCascadeContext extends BaseContext
     {
         $this->placeIds[$venue] = $this->dbalScalar(\sprintf('SELECT place_id AS behatval FROM venue WHERE id=\'%s\'', $this->smallClubVenueIds[$venue]), admin: true);
         $this->sudSessionsBefore = $this->count('schedule_slot_template', \sprintf('schedule_id=\'%s\' AND venue_id=\'%s\' AND team_id IS NOT NULL', $this->scheduleId, $this->smallClubVenueIds['Gymnase Sud']));
-        $this->assertDeleted($this->apiDelete(\sprintf('venues/%s', $this->smallClubVenueIds[$venue]), $this->smallClubToken), 'le ' . $venue);
+        $this->assertDeleted($this->apiDeleteConfirmed('venues', $this->smallClubVenueIds[$venue], $this->smallClubToken), 'le ' . $venue);
     }
 
     #[Then('/^le « (?P<venue>[^»]+) » n\'a plus ni créneau, ni séance, ni règle$/u')]
@@ -415,7 +460,7 @@ final class DeletionCascadeContext extends BaseContext
         if (0 === $this->count('schedule_slot_template', \sprintf('schedule_id=\'%s\' AND team_id=\'%s\' AND coach_id=\'%s\'', $this->scheduleId, $this->smallClubTeamIds['U15M1'], $this->smallClubCoachIds[$coach]))) {
             throw new RuntimeException(\sprintf('décor : aucune séance de U15M1 ne nomme %s avant sa suppression', $coach));
         }
-        $this->assertDeleted($this->apiDelete(\sprintf('coaches/%s', $this->smallClubCoachIds[$coach]), $this->smallClubToken), 'le coach ' . $coach);
+        $this->assertDeleted($this->apiDeleteConfirmed('coaches', $this->smallClubCoachIds[$coach], $this->smallClubToken), 'le coach ' . $coach);
     }
 
     #[Then('/^« (?P<coach>[^»]+) » n\'a plus ni lien d\'équipe, ni indisponibilité$/u')]
@@ -712,7 +757,8 @@ final class DeletionCascadeContext extends BaseContext
     public function jeLeSupprime(): void
     {
         [$route, $id] = explode('|', $this->doomed);
-        $this->assertDeleted($this->apiDelete(\sprintf('%s/%s', $route, $id), $this->smallClubToken), $this->doomed);
+        \assert(\in_array($route, ['teams', 'venues', 'coaches'], true));
+        $this->assertDeleted($this->apiDeleteConfirmed($route, $id, $this->smallClubToken), $this->doomed);
     }
 
     #[Then('le planning de saison et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »')]
@@ -760,10 +806,342 @@ final class DeletionCascadeContext extends BaseContext
         $this->assertStructureChanged('février', false);
     }
 
+    /**
+     * Lot 6, PR 2 (ligne 3 du plan) : SM1 engagée en championnat par le dépôt d'un fichier FBI de trois matchs (un domicile
+     * au « Gymnase Sud », deux extérieurs), le domicile placé à 15:30. Témoins : trois matchs, un placé, un engagement.
+     */
+    #[Given('« SM1 » engagée en championnat avec 3 matchs, dont 1 placé')]
+    public function sm1EngageeAvecTroisMatchs(): void
+    {
+        $this->buildMatchClub();
+        $this->fbiRows = [
+            [self::DIVISION, 'BSF-1', $this->clubName, 'Adversaire A', $this->fbiDate($this->matchDate), self::KICKOFF, self::SALLE_SUD],
+            [self::DIVISION, 'BSF-2', 'Adversaire B', $this->clubName, $this->fbiDate($this->matchDate . ' +7 days'), self::KICKOFF, 'SALLE ADVERSE B'],
+            [self::DIVISION, 'BSF-3', 'Adversaire C', $this->clubName, $this->fbiDate($this->matchDate . ' +14 days'), self::KICKOFF, 'SALLE ADVERSE C'],
+        ];
+        $this->depositFbi($this->fbiRows, 'SM1', [self::SALLE_SUD => 'Gymnase Sud']);
+        $this->putImported('BSF-1', ['venueId' => $this->smallClubVenueIds['Gymnase Sud'], 'kickoffTime' => self::KICKOFF, 'status' => 'PLACED'], 'placer le domicile de SM1');
+
+        $teamId = $this->smallClubTeamIds['SM1'];
+        if (3 !== $this->count('fixture', \sprintf('team_id=\'%s\'', $teamId))) {
+            throw new RuntimeException('décor : SM1 devrait porter les 3 matchs du fichier');
+        }
+        if ('PLACED' !== ($this->apiGet(\sprintf('fixtures/%s', $this->fixtureIdOf('BSF-1')), $this->smallClubToken)['json']['status'] ?? null)) {
+            throw new RuntimeException('décor : le domicile de SM1 devrait être placé');
+        }
+        if (1 !== $this->count('engagement', \sprintf('team_id=\'%s\' AND competition_id IN (SELECT id FROM competition WHERE NOT default_friendly)', $teamId))) {
+            throw new RuntimeException('décor : SM1 devrait être engagée dans un championnat');
+        }
+    }
+
+    #[When('/^je supprime « (?P<team>[^»]+) » sans confirmer$/u')]
+    public function jeSupprimeSansConfirmer(string $team): void
+    {
+        $this->lastDelete = $this->apiDelete(\sprintf('teams/%s', $this->smallClubTeamIds[$team]), $this->smallClubToken);
+    }
+
+    /** Sans le jeton de l'annonce, une suppression qui emporte quelque chose est refusée et rend l'annonce à relire ; rien n'est écrit. */
+    #[Then('/^c\'est refusé et « (?P<team>[^»]+) » garde ses (?P<count>\d+) matchs$/u')]
+    public function cEstRefuse(string $team, string $count): void
+    {
+        $code = $this->lastDelete['json']['code'] ?? null;
+        if (409 !== $this->lastDelete['status'] || 'impact_to_confirm' !== $code || !\is_array($this->lastDelete['json']['impact'] ?? null)) {
+            throw new RuntimeException(\sprintf('la suppression non confirmée de %s a répondu %d (code « %s ») : attendu 409 « impact_to_confirm », avec l\'annonce à relire ; corps : %s', $team, $this->lastDelete['status'], json_encode($code), json_encode($this->lastDelete['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $teamId = $this->smallClubTeamIds[$team];
+        if (1 !== $this->count('team', \sprintf('id=\'%s\'', $teamId)) || (int) $count !== $this->count('fixture', \sprintf('team_id=\'%s\'', $teamId))) {
+            throw new RuntimeException(\sprintf('la suppression refusée de %s a écrit : l\'équipe ou ses %s matchs ont changé', $team, $count));
+        }
+    }
+
+    /** Le geste de la fenêtre : l'annonce lue, le mot écrit, la suppression confirmée par le jeton de l'annonce. */
+    #[When('/^je supprime (?:le )?« (?P<object>[^»]+) » en confirmant$/u')]
+    public function jeSupprimeEnConfirmant(string $object): void
+    {
+        [$route, $id] = isset($this->smallClubTeamIds[$object]) ? ['teams', $this->smallClubTeamIds[$object]] : ['venues', $this->smallClubVenueIds[$object]];
+        $this->assertDeleted($this->apiDeleteConfirmed($route, $id, $this->smallClubToken, requireToken: true), $object);
+    }
+
+    #[Then('/^« (?P<team>[^»]+) », ses matchs et son engagement n\'existent plus$/u')]
+    public function lEquipeEtSesMatchsNExistentPlus(string $team): void
+    {
+        $teamId = $this->smallClubTeamIds[$team];
+        $this->assertNone([
+            'équipe' => ['team', \sprintf('id=\'%s\'', $teamId)],
+            'match' => ['fixture', \sprintf('team_id=\'%s\'', $teamId)],
+            'engagement' => ['engagement', \sprintf('team_id=\'%s\'', $teamId)],
+        ], 'l\'équipe ' . $team . ' supprimée');
+    }
+
+    /** Le même fichier, déposé de nouveau sans correspondance ni appariement : ce que le gestionnaire refait au dépôt suivant. */
+    #[When('je réimporte le même fichier FBI')]
+    public function jeReimporteLeMemeFichier(): void
+    {
+        $this->lastImport = $this->depositFbi($this->fbiRows, null, []);
+    }
+
+    /** Annexe de la v4, point 8 : ce que dit l'import qui suit la suppression d'une équipe engagée. */
+    #[Then('/^l\'import annonce la division de « (?P<team>[^»]+) » sans correspondance, et ne recrée aucun de ses matchs$/u')]
+    public function lImportAnnonceLaDivisionSansCorrespondance(string $team): void
+    {
+        $names = [];
+        foreach (\is_array($this->lastImport['unmappedDivisions'] ?? null) ? $this->lastImport['unmappedDivisions'] : [] as $division) {
+            if (\is_array($division) && \is_string($division['name'] ?? null)) {
+                $names[] = $division['name'];
+            }
+        }
+        if (!\in_array(self::DIVISION, $names, true)) {
+            throw new RuntimeException(\sprintf('le dépôt qui suit la suppression de %s devrait annoncer la division « %s » sans correspondance ; servi : %s', $team, self::DIVISION, json_encode($this->lastImport, \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->assertNone(['match du fichier' => ['fixture', \sprintf('club_id=\'%s\' AND external_ref IN (\'BSF-1\', \'BSF-2\', \'BSF-3\')', $this->smallClubId)]], 'le dépôt qui suit la suppression de ' . $team);
+    }
+
+    /**
+     * Lot 6, PR 2 (ligne 5 du plan) : le « Gymnase Nord » n'a que deux créneaux, tous deux réservés à U13M1 — le planning de
+     * saison en vigueur y porte exactement 2 séances ; un domicile de SM1 y est déposé depuis FBI, puis mis dans l'état voulu
+     * par le geste de l'écran (placer, marquer « saisi ») ou, joué, validé par la ligue au dépôt même.
+     */
+    #[Given('/^au « Gymnase Nord » un match (?P<state>placé, à venir|saisi dans FBI, à venir|joué et validé par la ligue) et 2 séances dans le planning de saison$/u')]
+    public function unMatchAuGymnaseNord(string $state): void
+    {
+        $this->buildMatchClub();
+        $played = str_starts_with($state, 'joué');
+        $this->fbiRows = [[self::DIVISION, 'BSG-1', $this->clubName, 'Adversaire N', $this->fbiDate($played ? self::PLAYED_DATE : $this->matchDate), self::KICKOFF, self::SALLE_NORD]];
+        $this->depositFbi($this->fbiRows, 'SM1', [self::SALLE_NORD => 'Gymnase Nord']);
+        $this->doomedFixtureId = $this->fixtureIdOf('BSG-1');
+        $nord = $this->smallClubVenueIds['Gymnase Nord'];
+        $expected = match ($state) {
+            'placé, à venir' => 'PLACED',
+            'saisi dans FBI, à venir' => 'SUBMITTED',
+            default => 'VALIDATED',
+        };
+        if (!$played) {
+            $this->putImported('BSG-1', ['venueId' => $nord, 'kickoffTime' => self::KICKOFF, 'status' => $expected], 'mettre le domicile au « Gymnase Nord » à l\'état « ' . $state . ' »');
+        }
+        $served = $this->apiGet(\sprintf('fixtures/%s', $this->doomedFixtureId), $this->smallClubToken)['json'];
+        if ($expected !== ($served['status'] ?? null) || $nord !== ($served['venueId'] ?? null)) {
+            throw new RuntimeException(\sprintf('décor : le domicile devrait être « %s » au Gymnase Nord ; servi : %s', $expected, json_encode($served, \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->doomedFixtureBefore = ['matchDate' => substr((string) ($served['matchDate'] ?? ''), 0, 10), 'kickoffTime' => (string) ($served['kickoffTime'] ?? '')];
+        $sessions = $this->sessionsIn($this->structurePlans['saison'], 'venue_id', $nord);
+        if (2 !== $sessions) {
+            throw new RuntimeException(\sprintf('décor : le planning de saison en vigueur devrait porter 2 séances au Gymnase Nord, il en porte %d', $sessions));
+        }
+    }
+
+    /**
+     * Ce que la fenêtre dira : le planning de saison et ses séances au gymnase ; la ligne « match » (clé `venue_fixture`,
+     * tout match qui désigne le gymnase) ; parmi eux, ceux déjà déclarés à la fédération (à re-soumettre) et ceux déjà joués.
+     */
+    #[Then('/^la suppression du « (?P<venue>[^»]+) » annonce le planning de saison et 1 match (?P<detail>à placer|à re-soumettre|dont 1 déjà joué)$/u')]
+    public function laSuppressionAnnonceLePlanningEtLeMatch(string $venue, string $detail): void
+    {
+        $venueId = $this->smallClubVenueIds[$venue];
+        $impact = $this->apiGet(\sprintf('venues/%s/deletion-impact', $venueId), $this->smallClubToken);
+        $json = $impact['json'];
+        $fixtures = null;
+        foreach (\is_array($json['lines'] ?? null) ? $json['lines'] : [] as $line) {
+            if (\is_array($line) && 'venue_fixture' === ($line['key'] ?? null)) {
+                $fixtures = $line['count'] ?? null;
+            }
+        }
+        if (200 !== $impact['status'] || 1 !== $fixtures || false !== ($json['blocked'] ?? null) || true !== ($json['strong'] ?? null)) {
+            throw new RuntimeException(\sprintf('la suppression du %s devrait s\'annoncer forte, non refusée, avec « 1 match » (clé venue_fixture) ; servi (HTTP %d) : %s', $venue, $impact['status'], json_encode($json, \JSON_UNESCAPED_UNICODE)));
+        }
+        [$declared, $played] = match ($detail) {
+            'à placer' => [0, 0],
+            'à re-soumettre' => [1, 0],
+            default => [1, 1],
+        };
+        if ($declared !== ($json['declaredFixtures'] ?? null) || $played !== ($json['playedFixtures'] ?? null)) {
+            throw new RuntimeException(\sprintf('la suppression du %s devrait annoncer %d match à re-soumettre et %d déjà joué ; servi : déclarés %s, joués %s', $venue, $declared, $played, json_encode($json['declaredFixtures'] ?? null), json_encode($json['playedFixtures'] ?? null)));
+        }
+        $season = null;
+        foreach (\is_array($json['plans'] ?? null) ? $json['plans'] : [] as $plan) {
+            if (\is_array($plan) && $this->structurePlans['saison'] === ($plan['planId'] ?? null)) {
+                $season = $plan;
+            }
+        }
+        if (!\is_array($season) || 2 !== ($season['sessions'] ?? null)) {
+            throw new RuntimeException(\sprintf('la suppression du %s devrait annoncer le planning de saison avec ses 2 séances ; plans servis : %s', $venue, json_encode($json['plans'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('ce match est « à placer », sans gymnase, à sa date et son heure')]
+    public function ceMatchEstAPlacer(): void
+    {
+        $served = $this->apiGet(\sprintf('fixtures/%s', $this->doomedFixtureId), $this->smallClubToken);
+        $json = $served['json'];
+        if (200 !== $served['status']) {
+            throw new RuntimeException(\sprintf('le match du gymnase supprimé a disparu (HTTP %d)', $served['status']));
+        }
+        $now = ['status' => $json['status'] ?? null, 'venueId' => $json['venueId'] ?? null, 'unplacedReason' => $json['unplacedReason'] ?? null, 'matchDate' => substr((string) ($json['matchDate'] ?? ''), 0, 10), 'kickoffTime' => $json['kickoffTime'] ?? null];
+        $expected = ['status' => 'UNPLACED', 'venueId' => null, 'unplacedReason' => 'venue_lost'] + $this->doomedFixtureBefore;
+        if ($expected !== $now) {
+            throw new RuntimeException(\sprintf('le match du gymnase supprimé devrait être « à placer », sans gymnase (salle perdue), à sa date et son heure ; attendu %s, servi %s', json_encode($expected), json_encode($now)));
+        }
+    }
+
+    /** Le suivi fédéral du match dépointé : « à saisir » (`FederalFollowUp::stateOf` : sans ligne de suivi, un match suivi est à saisir). */
+    #[Then('son suivi dans FBI est « à saisir »')]
+    public function sonSuiviEstASaisir(): void
+    {
+        $state = $this->dbalScalar(\sprintf('SELECT COALESCE((SELECT state FROM fixture_federal_tracking WHERE fixture_id=\'%s\'), \'TO_ENTER\') AS behatval', $this->doomedFixtureId), admin: true);
+        if ('TO_ENTER' !== $state) {
+            throw new RuntimeException(\sprintf('le suivi FBI du match dépointé est « %s » (« à saisir » attendu)', $state));
+        }
+    }
+
+    #[Then('le planning de saison affiche « La structure du club a changé : ce planning est à revoir. »')]
+    public function lePlanningDeSaisonEstARevoir(): void
+    {
+        $this->assertStructureChanged('saison', true);
+    }
+
+    /** Le gymnase supprimé, son libellé de salle n'est plus apparié : le dépôt suivant ne doit pas en faire un écart à trancher. */
+    #[Then('aucun écart de salle n\'est levé pour ce match')]
+    public function aucunEcartDeSalle(): void
+    {
+        $json = $this->apiGet(\sprintf('fixtures/%s', $this->doomedFixtureId), $this->smallClubToken)['json'];
+        foreach (\is_array($json['pendingDeviations'] ?? null) ? $json['pendingDeviations'] : [] as $deviation) {
+            if (\is_array($deviation) && 'venue' === ($deviation['field'] ?? null)) {
+                throw new RuntimeException(\sprintf('le dépôt qui suit la suppression du gymnase lève un écart de salle sur le match dépointé : %s', json_encode($deviation, \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+        if (null !== ($json['venueId'] ?? null) || 'UNPLACED' !== ($json['status'] ?? null)) {
+            throw new RuntimeException(\sprintf('le dépôt qui suit la suppression du gymnase a changé le match dépointé : %s', json_encode($json, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Le décor des matchs (lot 6, PR 2) : SM1 et U13M1, deux séances chacune ; le « Gymnase Nord » à deux créneaux, tous deux
+     * réservés à U13M1, le « Gymnase Sud » à six ; le planning de saison généré et validé (le module matchs l'exige) ; un
+     * accès match le samedi après-midi dans chaque gymnase ; la date de match, le samedi de la semaine suivante au jour du
+     * club (hors de la fenêtre où FBI fait foi : un dépôt y crée, il n'applique rien d'office).
+     */
+    private function buildMatchClub(): void
+    {
+        $this->registerSmallClub();
+        $me = $this->apiGet('me', $this->smallClubToken);
+        $this->clubName = \is_string($me['json']['club']['name'] ?? null) ? $me['json']['club']['name'] : '';
+        $this->seasonId = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM season WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
+        $category = $this->apiGet('sport_categories', $this->smallClubToken)['json']['member'][0]['id'] ?? null;
+        if ('' === $this->clubName || !\is_string($category)) {
+            throw new RuntimeException('décor : le petit club n\'a ni nom ni catégorie sportive');
+        }
+        foreach (['SM1', 'U13M1'] as $name) {
+            $this->smallClubTeamIds[$name] = $this->createdId($this->apiPost('teams', [
+                'name' => $name, 'sportCategoryId' => $category, 'priorityTierId' => 3, 'sessionsPerWeek' => 2,
+            ], $this->smallClubToken), 'équipe ' . $name);
+        }
+        foreach (['Gymnase Nord' => [[1, '18:00'], [2, '18:00']], 'Gymnase Sud' => [[1, '18:00'], [1, '19:30'], [2, '18:00'], [2, '19:30'], [4, '18:00'], [4, '19:30']]] as $venue => $slots) {
+            $venueId = $this->createdId($this->apiPost('venues', ['name' => $venue, 'source' => 'manual'], $this->smallClubToken), $venue);
+            $this->smallClubVenueIds[$venue] = $venueId;
+            foreach ($slots as [$day, $start]) {
+                $this->createdId($this->apiPost('venue_training_slots', [
+                    'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
+                ], $this->smallClubToken), 'créneau de ' . $venue);
+            }
+        }
+        foreach ([1, 2] as $day) {
+            $this->createdId($this->apiPost('reservations', [
+                'teamId' => $this->smallClubTeamIds['U13M1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'],
+                'dayOfWeek' => $day, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+            ], $this->smallClubToken), 'réservation de U13M1');
+        }
+        $this->scheduleId = $this->generateAndValidateSmallClubSocle();
+        $this->structurePlans['saison'] = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->smallClubId), admin: true);
+
+        $clubToday = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
+        $this->matchDate = $clubToday->modify(\sprintf('-%d days', (int) $clubToday->format('N') - 1))->modify('+12 days')->format('Y-m-d');
+        foreach ($this->smallClubVenueIds as $venue => $venueId) {
+            $this->createdId($this->apiPost('venue_match_windows', ['venueId' => $venueId, 'dayOfWeek' => 6, 'startTime' => '14:00', 'endTime' => '18:00'], $this->smallClubToken), 'accès match de ' . $venue);
+        }
+    }
+
+    /**
+     * Dépose un fichier FBI multipart, comme la fenêtre d'import : la division rattachée à l'équipe nommée (aucune
+     * correspondance si `null`), les libellés de salle appariés à leur gymnase. Rend la réponse de l'import.
+     *
+     * @param list<list<string>>    $rows
+     * @param array<string, string> $venueLabels libellé de salle → nom du gymnase du décor
+     *
+     * @return array<mixed>
+     */
+    private function depositFbi(array $rows, ?string $team, array $venueLabels): array
+    {
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([['Division', 'N° de match ', 'Equipe 1', 'Equipe 2', 'Date de rencontre', 'Heure', 'Salle'], ...$rows], null, 'A1');
+        $path = tempnam(sys_get_temp_dir(), 'bsf') . '.xlsx';
+        new Xlsx($spreadsheet)->save($path);
+
+        $parts = ['file' => DataPart::fromPath($path)];
+        if (null !== $team) {
+            $parts['mappings'] = json_encode([['division' => self::DIVISION, 'teamId' => $this->smallClubTeamIds[$team]]], \JSON_THROW_ON_ERROR);
+        }
+        if ([] !== $venueLabels) {
+            $mappings = [];
+            foreach ($venueLabels as $label => $venue) {
+                $mappings[] = ['label' => $label, 'venueId' => $this->smallClubVenueIds[$venue]];
+            }
+            $parts['venueMappings'] = json_encode($mappings, \JSON_THROW_ON_ERROR);
+        }
+        $form = new FormDataPart($parts);
+        $response = $this->client->request('POST', 'fixtures/import', [
+            'headers' => array_merge(['Authorization' => 'Bearer ' . $this->smallClubToken], $form->getPreparedHeaders()->toArray()),
+            'body' => $form->bodyToIterable(),
+        ]);
+        $status = $response->getStatusCode();
+        $body = $response->getContent(false);
+        @unlink($path);
+        if (200 !== $status) {
+            throw new RuntimeException(\sprintf('le dépôt FBI a répondu %d (200 attendu) : %s', $status, $body));
+        }
+        $json = json_decode($body, true);
+
+        return \is_array($json) ? $json : [];
+    }
+
+    /**
+     * Le geste « Modifier le match » : le corps complet que l'écran renvoie, compétition comprise, plus le changement.
+     *
+     * @param array<string, string> $change
+     */
+    private function putImported(string $ref, array $change, string $gesture): void
+    {
+        $id = $this->fixtureIdOf($ref);
+        $current = $this->apiGet(\sprintf('fixtures/%s', $id), $this->smallClubToken)['json'];
+        $result = $this->apiPut(\sprintf('fixtures/%s', $id), $change + [
+            'teamId' => (string) ($current['teamId'] ?? ''),
+            'competitionId' => (string) ($current['competitionId'] ?? ''),
+            'matchDate' => substr((string) ($current['matchDate'] ?? ''), 0, 10),
+            'homeAway' => (string) ($current['homeAway'] ?? ''),
+            'opponentLabel' => (string) ($current['opponentLabel'] ?? ''),
+        ], $this->smallClubToken);
+        if (200 !== $result['status']) {
+            throw new RuntimeException(\sprintf('décor : %s a répondu %d (200 attendu) : %s', $gesture, $result['status'], json_encode($result['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    private function fixtureIdOf(string $ref): string
+    {
+        $id = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM fixture WHERE club_id=\'%s\' AND external_ref=\'%s\'', $this->smallClubId, $ref), admin: true);
+        if ('' === $id) {
+            throw new RuntimeException(\sprintf('décor : la rencontre %s du fichier FBI est introuvable', $ref));
+        }
+
+        return $id;
+    }
+
+    private function fbiDate(string $date): string
+    {
+        return date('d/m/Y', (int) strtotime($date));
     }
 
     /**

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\CoachResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\CoachInput;
 use App\Entity\Coach;
 use App\Entity\Person;
@@ -31,6 +33,8 @@ class CoachStateProcessor extends AbstractStateProcessor
         ManagementAccessGuard $managementAccessGuard,
         private readonly CoachWishCampaignTokenSync $tokenSync,
         private readonly PersonDirectory $personDirectory,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -40,23 +44,28 @@ class CoachStateProcessor extends AbstractStateProcessor
         return Coach::class;
     }
 
-    /** Le coach parti, le suivant répond pour ses équipes dans les collectes ouvertes. */
+    /**
+     * La suppression tient les deux verrous du club, de la cascade à l'écriture (lot 6, PR 2,
+     * {@see StructureDeletionGate}). Le coach parti, le suivant répond pour ses équipes dans les collectes ouvertes.
+     */
     protected function processDelete(array $uriVariables, ?string $clubId): void
     {
         $coach = $this->entityManager->find(Coach::class, $uriVariables['id'] ?? null);
         $coachClubId = $coach?->getClubId();
         $seasonId = $coach?->getSeasonId();
 
-        parent::processDelete($uriVariables, $clubId);
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
 
         if (null !== $coachClubId && null !== $seasonId) {
             $this->tokenSync->syncSeason($coachClubId, $seasonId);
         }
     }
 
+    /** Lot 6, PR 2 — un coach dont quelque chose dépend se supprime en confirmant l'annonce (jeton). */
     protected function cascadeBeforeDelete(object $entity): void
     {
         if ($entity instanceof Coach) {
+            $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forCoach($entity));
             $this->cascadeDeleter?->purgeChildrenOfCoach($entity);
         }
     }

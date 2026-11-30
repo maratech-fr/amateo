@@ -60,7 +60,8 @@ d'un gymnase dans une période (`PlanComposition::ensureLines`), les deux valida
 gymnase, un coach principal ou un coach-joueur coché dans la période. Elle s'éteint par « J'ai vu »
 (`alert-seen {kind: structure_changed}`) ou par une version réussie née au plus tard dans la même seconde que la marque
 (génération, transcription). Décision 4, livrée : `deletion-impact` liste chaque planning touché (`plans[]`), période
-terminée comprise.
+terminée comprise, et sert `strong` et `confirmToken` : une suppression qui emporte quelque chose ne passe qu'avec le jeton de
+l'annonce, aucune n'est refusée d'office (une équipe engagée et un gymnase aux matchs se suppriment, ces matchs redevenant « à placer »).
 
 Rangement des règles et des passerelles, livré (PR 3a, aucun comportement ne change) : chaque règle (`constraint`) et chaque
 passerelle (`team_link`) porte `schedule_plan_id`, obligatoire, avec une clé composée `(schedule_plan_id, club_id)` vers
