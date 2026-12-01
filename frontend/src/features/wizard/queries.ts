@@ -592,12 +592,48 @@ export function usePlanTeams(planId: string) {
   });
 }
 
+/**
+ * Lot 6, PR 8d — ce que décocher la ligne `planTeamId` fait dans son planning, compté par le serveur. Lue seulement quand
+ * une ligne est visée ; jamais en cache entre deux décochages (le planning a pu changer), comme `useDeletionImpact`.
+ * L'écran DIT l'échec lui-même (fenêtre, « Décocher » inactif) : pas de toast générique.
+ */
+export function usePlanTeamUncheckImpact(planTeamId: string | null) {
+  return useQuery({
+    queryKey: ["wizard", "plan_team_uncheck_impact", planTeamId],
+    queryFn: () => wizardApi.fetchPlanTeamUncheckImpact(planTeamId ?? ""),
+    enabled: null !== planTeamId,
+    staleTime: 0,
+    gcTime: 0,
+    meta: { ownsError: true },
+  });
+}
+
+/**
+ * Lot 6, PR 8d — la même annonce, lue à la demande pour plusieurs lignes (un préréglage de période décoche plusieurs
+ * équipes d'un coup) ; jamais en cache, l'écran dit l'échec lui-même.
+ */
+export function useFetchPlanTeamUncheckImpact() {
+  const queryClient = useQueryClient();
+  return (planTeamId: string) =>
+    queryClient.fetchQuery({
+      queryKey: ["wizard", "plan_team_uncheck_impact", planTeamId],
+      queryFn: () => wizardApi.fetchPlanTeamUncheckImpact(planTeamId),
+      staleTime: 0,
+      gcTime: 0,
+      meta: { ownsError: true },
+    });
+}
+
 /** Écrit la ligne d'une équipe ; les réglages de période servis depuis ces lignes et le budget solo se relisent. */
 export function useUpdatePlanTeam(planId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: wizardApi.PlanTeamPayload }) => wizardApi.updatePlanTeam(id, body),
-    onSuccess: () => {
+    mutationFn: ({ id, body, confirmToken }: { id: string; body: wizardApi.PlanTeamPayload; confirmToken?: string }) => wizardApi.updatePlanTeam(id, body, confirmToken),
+    onSuccess: (_line, { confirmToken }) => {
+      // Un décochage confirmé a retiré des réservations de ce planning : leur liste se relit.
+      if (undefined !== confirmToken) {
+        void queryClient.invalidateQueries({ queryKey: ["wizard", "reservations"] });
+      }
       void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", planId] });
       void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", planId] });
       invalidateSoloBudgets(queryClient);

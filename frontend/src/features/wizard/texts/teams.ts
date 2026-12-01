@@ -127,6 +127,22 @@ export const TEAMS_TEXTS = {
   // ── Lot 6 : les colonnes du planning ouvert, et ce qui se fait dans « Structure du club » ──
   participates: "Participe",
   participatesAria: (name: string) => `${name} participe à ce planning`,
+  // Lot 6, PR 8d : la fenêtre « décocher une équipe » (les lignes de l'annonce viennent du serveur).
+  uncheckTitle: (name: string) => `Décocher ${name} de ce planning ?`,
+  uncheckIntro: "Voici ce qui la concerne dans ce planning.",
+  uncheckFoot: "Règles, passerelles et groupes reviennent tels quels si vous la recochez. Vos autres plannings ne changent pas.",
+  uncheckImpactLoading: "Calcul de ce qui la concerne…",
+  uncheckImpactLoadError: "Impossible de vérifier ce qui concerne cette équipe dans ce planning. Réessayez plus tard.",
+  uncheckGroupRemoved: "Retiré",
+  uncheckGroupDormant: "En sommeil",
+  uncheckConfirm: "Décocher",
+  uncheckCancel: "Annuler",
+  // Lot 6, PR 8d : la même fenêtre pour un préréglage de période, qui décoche plusieurs équipes d'un coup.
+  uncheckRampTitle: (count: number) => (count > 1 ? `Décocher ${count} équipes de ce planning ?` : "Décocher une équipe de ce planning ?"),
+  uncheckRampIntro: "Voici ce qui concerne chacune dans ce planning.",
+  uncheckRampOthersLoseNothing: (others: number) => (others > 1 ? "Les autres équipes décochées ne perdent rien." : "L'autre équipe décochée ne perd rien."),
+  uncheckRampFoot: "Règles, passerelles et groupes reviennent tels quels si vous les recochez. Vos autres plannings ne changent pas.",
+  uncheckRampImpactLoadError: "Impossible de vérifier ce qui concerne ces équipes dans ce planning. Réessayez plus tard.",
   planSessionsLabel: "séances",
   planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
   planLinesLoadError: "Impossible de charger les équipes de ce planning.",

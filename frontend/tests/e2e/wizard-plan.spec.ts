@@ -1,3 +1,4 @@
+import { TEAMS_TEXTS } from "../../src/features/wizard/texts/teams";
 import { expect, test, type Page } from "./fixtures";
 import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHolidayFreeMonday, forceTheme, frMonthLabel, isoLocal, loginSeededClub, registerAndVerify, settleVeil, sweepCalendarEntriesTitled, uniqueAra } from "./support";
 
@@ -20,9 +21,10 @@ import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHoliday
  *
  * Décor : la naissance copie les règles de la version EN VIGUEUR du planning de saison (`PlanBirth`), pas son état
  * vivant — une règle ajoutée par le test au planning de saison ne serait pas copiée ; on prend donc une règle du club
- * seedé. L'équipe décochée n'a aucune réservation dans la période (une équipe décochée garde aujourd'hui la séance de sa
- * réservation, relevé de `backend/tests/Integration/Plans/SidelinedTeamPinsTest.php`, qui garde le même filtre au
- * niveau de la demande au moteur, à côté d'`Integration/ScheduleConstraintBuilderOverlayTest`). Tout est retiré en
+ * seedé. L'équipe décochée n'a aucune réservation dans la période ; si une passerelle ou un groupe la concerne (en
+ * sommeil), la fenêtre s'ouvre et le geste passe par « Décocher » (lot 6, PR 8d, annonce lue par l'API pour le savoir ;
+ * la fenêtre avec un créneau réservé retiré : le second test). Le filtre de la demande au moteur :
+ * `backend/tests/Integration/Plans/SidelinedTeamPinsTest.php`, à côté d'`Integration/ScheduleConstraintBuilderOverlayTest`. Tout est retiré en
  * `finally` : la règle de la période, puis l'entrée de calendrier (plan, grille et versions en cascade).
  */
 
@@ -127,7 +129,8 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
 
     // Les équipes : la ligne de chaque équipe dans le plan porte sa case.
     const reservedTeamIds = new Set((await collectAll(page, `/api/reservations?schedulePlanId=${planId}`)).map((r) => r.teamId as string));
-    const unticked = new Set((await collectAll(page, `/api/plan_teams?schedulePlanId=${planId}`)).filter((l) => false === l.participates).map((l) => l.teamId as string));
+    const teamLines = await collectAll(page, `/api/plan_teams?schedulePlanId=${planId}`);
+    const unticked = new Set(teamLines.filter((l) => false === l.participates).map((l) => l.teamId as string));
     const ticked = (await collectAll(page, "/api/teams")).map((t) => t.id as string).filter((id) => !unticked.has(id));
     // L'équipe à décocher : cochée d'office, sans réservation dans la période (une réservation la garderait, voir docblock).
     const sidelinedId = ticked.find((id) => !reservedTeamIds.has(id));
@@ -186,10 +189,21 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     await settleVeil(page);
     const teamBox = page.getByRole("checkbox", { name: `${sidelinedName} participe à ce planning` });
     await expect(teamBox, "témoin : l'équipe choisie est cochée d'office").toBeChecked({ timeout: 20_000 });
+    // Ce qui la concerne dans la période (une passerelle, un groupe : en sommeil) ouvre la fenêtre ; « Décocher » écrit.
+    const sidelinedLineId = teamLines.find((l) => l.teamId === sidelinedId)?.id as string;
+    const announcement = await page.request.get(`/api/plan_teams/${sidelinedLineId}/uncheck-impact`);
+    expect(announcement.ok(), `annonce « décocher » de ${sidelinedName} (HTTP ${announcement.status()})`).toBeTruthy();
+    const announced = ((await announcement.json()).lines as unknown[]).length > 0;
     const teamWritten = writeTo(page, "/api/plan_teams");
     await teamBox.click(); // case contrôlée : elle bascule au retour du serveur
+    if (announced) {
+      const uncheckDialog = page.getByRole("dialog", { name: TEAMS_TEXTS.uncheckTitle(sidelinedName) });
+      await expect(uncheckDialog, `quelque chose concerne ${sidelinedName} : la fenêtre s'ouvre`).toBeVisible({ timeout: 15_000 });
+      await uncheckDialog.getByRole("button", { name: TEAMS_TEXTS.uncheckConfirm, exact: true }).click();
+    }
     await teamWritten;
     await expect(teamBox).not.toBeChecked();
+    await expect(page.getByRole("dialog"), "la fenêtre se ferme une fois la case écrite").toHaveCount(0);
 
     // Gymnases : choisir le gymnase le plus chargé, le désactiver.
     await rail.getByRole("button", { name: /Gymnases/ }).click();
@@ -264,6 +278,10 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
  * Décor : un club NEUF, né par l'inscription réelle (le planning de saison du club seedé sert aux autres specs, on ne
  * le régénère pas). Trois équipes saisies dans l'étape Équipes ; un gymnase, dix créneaux et un coach posés par l'API
  * (ce que le geste n'éprouve pas). Le compte du gestionnaire s'efface en `finally`.
+ *
+ * Lot 6, PR 8d (ligne 55 du plan) : l'équipe décochée a un créneau réservé ; décocher ouvre la fenêtre de ce qui la
+ * concerne, « Décocher » l'écrit et le créneau réservé part du planning de saison. La décoche sans fenêtre (rien ne
+ * concerne l'équipe) : `TeamsStep.plan.test.tsx`.
  */
 test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune séance après la génération", async ({ page }) => {
   test.setTimeout(300_000);
@@ -302,10 +320,22 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
     }
     const sidelined = page.getByRole("checkbox", { name: "U13M1 participe à ce planning" });
     await expect(sidelined, "témoin : une équipe naît cochée dans le planning de saison").toBeChecked({ timeout: 20_000 });
+    const sidelinedId = (await collectAll(page, "/api/teams")).find((t) => "U13M1" === t.name)?.id as string;
+    const reserved = await page.request.post("/api/reservations", {
+      headers: { "Content-Type": "application/json" },
+      data: { teamId: sidelinedId, venueId, dayOfWeek: 2, startTime: "18:00", durationMinutes: 90, schedulePlanId: seasonPlanId },
+    });
+    expect(reserved.ok(), `créneau réservé de U13M1 (HTTP ${reserved.status()})`).toBeTruthy();
+    await sidelined.click();
+    const uncheckDialog = page.getByRole("dialog");
+    await expect(uncheckDialog, "un créneau réservé concerne U13M1 : la fenêtre s'ouvre").toBeVisible({ timeout: 15_000 });
     const lineWritten = writeTo(page, "/api/plan_teams");
-    await sidelined.click(); // case contrôlée : elle bascule au retour du serveur
-    await lineWritten;
+    await uncheckDialog.getByRole("button", { name: "Décocher", exact: true }).click(); // littéral, témoin indépendant de la clé (charte §sélecteurs) ; case contrôlée : elle bascule au retour du serveur
+    const uncheckWrite = (await lineWritten) as { url(): string };
+    expect(new URL(uncheckWrite.url()).searchParams.get("confirm"), "le geste porte le jeton de l'annonce vue (E4)").toBeTruthy();
     await expect(sidelined).not.toBeChecked();
+    const left = (await collectAll(page, `/api/reservations?schedulePlanId=${seasonPlanId}`)).filter((r) => r.teamId === sidelinedId);
+    expect(left, "décochée, U13M1 perd son créneau réservé du planning de saison").toEqual([]);
     await expect(page.getByRole("checkbox", { name: "SM1 participe à ce planning" }), "la case d'une autre équipe ne bouge pas").toBeChecked();
 
     // --- Les étapes suivantes, jusqu'à la génération.

@@ -125,7 +125,8 @@ services:
   COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, so a line can never point at
   another club's plan; no key to `team` (the lines are written only by `PlanComposition::ensureLines`).
   `/api/plan_teams` (any plan, `?schedulePlanId=` required) answers another club's line or plan exactly like an unknown
-  one (404, never an empty list) and writes nothing. Guarded by
+  one (404, never an empty list) and writes nothing; `GET /api/plan_teams/{id}/uncheck-impact` answers another club's
+  line like an unknown one too (404). Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_team`.
 - **The venues of a plan live on `plan_venue`** (the season plan included since lot 6, PR 4). Same pattern: a plain tenant table (`Entity/PlanVenue.php`,
   filter + RLS), COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, no key to `venue`

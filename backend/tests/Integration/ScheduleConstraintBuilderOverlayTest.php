@@ -10,6 +10,7 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\Constraint;
+use App\Entity\PlanTeam;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -707,6 +708,11 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->venueSlot($club, $season, self::VENUE_OPEN, null, 2);
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->slot($schedule, self::VENUE_OPEN);
+        // L'équipe du verrou naît avec lui, après la naissance du plan : sa ligne de période est décochée, et une équipe
+        // décochée ne part pas au moteur (lot 6 PR 8d). On la coche, sinon le verrou tomberait pour une autre raison.
+        $lockTeamLine = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $this->planIdOf($entry), 'teamId' => '99999999-9999-4999-8999-999999999999']);
+        self::assertInstanceOf(PlanTeam::class, $lockTeamLine, 'l\'équipe du verrou a sa ligne dans le plan de période');
+        $this->em->persist($lockTeamLine->setParticipating(true));
         $this->em->flush();
 
         $withVersion = $this->builder->buildForPlan($this->planIdOf($entry), $schedule->getSolverSeed(), $schedule->getId());

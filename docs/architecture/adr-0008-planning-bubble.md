@@ -99,8 +99,10 @@ vivante et dans la copie de chaque version) ; `Team.isActive` et `Venue.isActive
 (les colonnes restent jusqu'à la PR 10 du lot 6). Les routes `GET`/`PUT /api/plan_teams` et `/api/plan_venues`
 servent la case de tout plan (`?schedulePlanId=` obligatoire) et n'écrivent aucune autre ligne ; `/api/teams` et
 `/api/venues` ne servent plus `isActive` (le champ reçu est ignoré). La demande du planning de saison
-(`ScheduleConstraintBuilder::buildForSocle`) applique les mêmes filtres que celle d'une période ; la réservation et la
-séance verrouillée d'une équipe décochée sont gardées. Naissance d'une période : la coche, les séances et le plafond
+(`ScheduleConstraintBuilder::buildForSocle`) applique les mêmes filtres que celle d'une période. Décocher une équipe
+retire dans ce plan ses réservations et ses séances verrouillées (annonce `GET /api/plan_teams/{id}/uncheck-impact`, jeton
+exigé dès qu'une ligne est retirée, `Plans/TeamUncheck`) ; ses règles, passerelles et groupes dorment ; réserver pour elle
+est refusé 422 ; ni ses réservations ni ses séances ne partent au moteur ; `PlanBirth` ne copie pas ses réservations. Naissance d'une période : la coche, les séances et le plafond
 de chaque équipe, et la coche de chaque gymnase, sont lus sur le planning de saison en vigueur
 (`PlanComposition::ensureLines`) ; « Préparer la saison suivante » reprend les coches. Un plan où aucune équipe, ou
 aucun gymnase, ne participe est refusé 422 au Récap et aux trois guichets de génération

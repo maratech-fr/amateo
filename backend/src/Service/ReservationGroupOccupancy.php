@@ -175,6 +175,10 @@ final class ReservationGroupOccupancy
         DateTimeImmutable $startTime,
         string $schedulePlanId,
     ): void {
+        foreach ($memberTeamIds as $teamId) {
+            $this->assertParticipates($teamId, $schedulePlanId);
+        }
+
         // (a) EXCLUSIVITÉ — le créneau visé doit être VIDE de toute autre réservation.
         if ([] !== $this->reservationsOnCase($venueId, $dayOfWeek, $startTime, $schedulePlanId)) {
             throw new UnprocessableEntityHttpException(self::SLOT_ALREADY_OCCUPIED);
@@ -218,6 +222,7 @@ final class ReservationGroupOccupancy
         ?string $seasonId = null,
         string $actionContext = 'planning',
     ): void {
+        $this->assertParticipates($teamId, $schedulePlanId);
         $reserved = $this->reservedTeamSetOnCase($venueId, $dayOfWeek, $startTime, $schedulePlanId);
 
         // (b) RÉCIPROQUE — la case porte-t-elle DÉJÀ un BLOC complet ? (dérivé, pas stocké :
@@ -321,6 +326,17 @@ final class ReservationGroupOccupancy
         }
 
         return \count($cases);
+    }
+
+    /**
+     * Lot 6, PR 8d — une équipe décochée d'un planning n'y reçoit aucun créneau : son décochage a retiré les siens, une
+     * nouvelle réservation n'y entrerait pas dans la demande au moteur. Même refus sur les deux rails.
+     */
+    private function assertParticipates(string $teamId, string $schedulePlanId): void
+    {
+        if (isset($this->planComposition->uncheckedOf($schedulePlanId)['teams'][$teamId])) {
+            throw new UnprocessableEntityHttpException('Cette équipe ne participe pas à ce planning : cochez-la avant de lui réserver un créneau.');
+        }
     }
 
     /**

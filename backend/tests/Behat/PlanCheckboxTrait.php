@@ -78,7 +78,18 @@ trait PlanCheckboxTrait
         if (null === $lineId) {
             throw new RuntimeException(\sprintf('l\'objet %s n\'a pas de case dans le plan %s', $objectId, $planId));
         }
-        $written = $this->apiPut(\sprintf('%s/%s', $route, $lineId), ['participates' => $participates], $token, $headers);
+        $confirm = '';
+        if ('team' === $kind && !$participates) {
+            // Le geste de l'écran (PR 8d) : décocher une équipe lit d'abord son annonce, puis écrit avec son jeton,
+            // exigé dès que l'annonce retire une réservation ou une séance verrouillée.
+            $impact = $this->apiGet(\sprintf('plan_teams/%s/uncheck-impact', $lineId), $token, $headers);
+            $confirmToken = $impact['json']['confirmToken'] ?? null;
+            if (200 !== $impact['status'] || !\is_string($confirmToken) || '' === $confirmToken) {
+                throw new RuntimeException(\sprintf('l\'annonce « décocher » a répondu %d sans jeton (200 et jeton attendus) : %s', $impact['status'], $this->refusalOf($impact['json'])));
+            }
+            $confirm = '?confirm=' . rawurlencode($confirmToken);
+        }
+        $written = $this->apiPut(\sprintf('%s/%s%s', $route, $lineId, $confirm), ['participates' => $participates], $token, $headers);
         if (200 !== $written['status']) {
             throw new RuntimeException(\sprintf('%s la case a répondu %d (200 attendu) : %s', $participates ? 'cocher' : 'décocher', $written['status'], $this->refusalOf($written['json'])));
         }
