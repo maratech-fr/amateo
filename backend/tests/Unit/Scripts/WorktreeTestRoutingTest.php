@@ -49,6 +49,26 @@ final class WorktreeTestRoutingTest extends TestCase
     }
 
     /**
+     * `make -C frontend e2e` reconstruit l'image e2e à CHAQUE lancement (cache de couches : rien
+     * à refaire si le verrou n'a pas bougé), avant tout `run` : sinon le message de la garde de
+     * fraîcheur « image périmée, relance make -C frontend e2e » mentirait, la relance rejouant la
+     * même image. Et le run ne réinstalle rien : ni `npm ci`, ni chown, `npx --no-install`.
+     */
+    public function testE2eRebuildsItsImageOnEveryRunAndNeverReinstalls(): void
+    {
+        // Commentaires de recette retirés : seules les commandes comptent.
+        $recipe = (string) preg_replace('/^\t\s*#.*$/m', '', $this->recipe('frontend/Makefile', 'e2e'));
+
+        self::assertSame(1, preg_match('/^.*\bbuild\b.*\be2e\b.*$/m', $recipe, $build, \PREG_OFFSET_CAPTURE), 'La recette `e2e` joue `docker compose … build … e2e` à chaque lancement.');
+        self::assertSame(1, preg_match('/^.*\brun\b.*\be2e\b.*$/m', $recipe, $run, \PREG_OFFSET_CAPTURE), 'La recette `e2e` lance le conteneur e2e par `run`.');
+        self::assertLessThan($run[0][1], $build[0][1], 'La recette `e2e` construit l\'image AVANT son premier `run … e2e`.');
+
+        self::assertStringNotContainsString('npm ci', $recipe, 'La recette `e2e` ne réinstalle plus ses paquets : ils sont cuits dans l\'image (docker/e2e/Dockerfile).');
+        self::assertStringNotContainsString('chown', $recipe, 'La recette `e2e` ne rend plus de volume node_modules à l\'uid hôte : le volume anonyme est rempli depuis l\'image.');
+        self::assertStringContainsString('npx --no-install playwright test', $recipe, 'La recette `e2e` lance `npx --no-install playwright test` (jamais de téléchargement silencieux).');
+    }
+
+    /**
      * `epreuve-dev` lève `frontend-dev`, service du profil `dev` : un `down` sans ce profil le laisse
      * tourner, le réseau reste occupé et `epreuve-status` annonce encore la stack occupée.
      */
