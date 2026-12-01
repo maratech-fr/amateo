@@ -51,6 +51,13 @@ final class OverlayVersionsTest extends WebTestCase
 
     private JWTTokenManagerInterface $jwt;
 
+    /** @return iterable<string, array{string}> */
+    public static function scopes(): iterable
+    {
+        yield 'saison' => ['saison'];
+        yield 'période' => ['période'];
+    }
+
     public function testValidatingOverlayVersionDeletesSiblingsAndSetsActive(): void
     {
         [$user, $club, $season, $baseline] = $this->seed('OVV1');
@@ -174,13 +181,6 @@ final class OverlayVersionsTest extends WebTestCase
         $chosen = null === $entry ? $this->chosenPlanVersion($season) : $provisioner->chosenOfPeriodPlan($entry->getId());
         self::assertSame($inForce->getId(), $chosen, 'la version en vigueur ne bouge pas');
         self::assertCount($versionsBefore, $this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]), 'aucune copie de travail n\'est créée');
-    }
-
-    /** @return iterable<string, array{string}> */
-    public static function scopes(): iterable
-    {
-        yield 'saison' => ['saison'];
-        yield 'période' => ['période'];
     }
 
     /**
