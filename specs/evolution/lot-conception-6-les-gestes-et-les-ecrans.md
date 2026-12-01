@@ -684,6 +684,13 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 - (h) **Revue de sécurité** : F1 (moyen) corrigé, une copie ne change jamais d'entrée (422) ; `find()` devient `findOneBy` aux trois résolutions de plan (un club nommant le plan d'un autre répondait 500). Limites écrites : la liste par plan n'a pas de plafond (un club ne gonfle que la sienne ; plafond de génération de 500 contraintes). Non prouvé : la sélection datée de la génération ne filtre pas explicitement la saison.
 - (i) **Décision du fondateur du 2026-12-01** : le modèle « passerelle copiée par planning » livré ici sera remplacé par une passerelle de structure avec une case par planning (lot 11 du lot de conception) ; livrée telle quelle en attendant.
 
+**Livrée le 2026-12-01 (PR 8b2), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **Une règle reprise prend la coche de la règle de saison (allumée), pas le défaut de naissance des vacances** : la génération respecte les deux règles (ligne 51) et A8 dit « éteint ici est perdu » ; `copySeasonRules(atBirth: false)`.
+- (b) **Le scénario change d'exemple** : « U15 pas le mercredi » devient « U17M1 pas le mercredi » (U15 n'est pas cochée par défaut en vacances) ; il gagne la passerelle reprise et les exemples règle supprimée / règle éteinte.
+- (c) **Le bouton est placé sous la barre d'onglets.**
+- (d) **`InForceDoorTest` n'est pas étendu à `retakeSeasonRules`** : faux positif sur `purgeCopiesOf`, qui lit les copies du plan lui-même ; la promesse « seule la version validée est reprise » est portée par `PlanRulesApiTest` (bloquant).
+- (e) **Revue de sécurité** : aucun finding. Limites écrites, plausibles, non prouvées : une reprise qui croise une validation, une réouverture ou l'application des changements du socle peut recopier l'ancienne version en vigueur ou rendre 500 au lieu de 404 (ces contrôleurs ne prennent pas les verrous du club) ; une période sans entrée de calendrier ne prendrait pas `lockPlanScope` (cas non vérifié).
+
 **PR 8d, contenu.** Route d'annonce ; `PUT /api/plan_teams/{id}` avec `participates: false` retire les réservations de l'équipe dans ce plan ; les séances verrouillées d'une équipe décochée ne partent plus au moteur ; réserver pour une équipe décochée est refusé ; fenêtre montée sur la case de l'étape Équipes unique (PR 8a).
 
 ### A3. Contrats nouveaux (remplacent ou complètent le §5)

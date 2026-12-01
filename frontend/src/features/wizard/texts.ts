@@ -337,4 +337,11 @@ export const WIZARD_TEXTS = {
   blockNamePlaceholder: "Nom du groupe (facultatif)",
   generationBlocked: "Des conditions bloquent la génération",
   readOnlyIncomplete: "Configuration incomplète : un gestionnaire doit la compléter avant de générer.",
+  // « Reprendre les règles du planning de saison » : étape Contraintes d'une période.
+  retakeSeasonRules: "Reprendre les règles du planning de saison",
+  retakeSeasonRulesTitle: "Reprendre les règles du planning de saison ?",
+  retakeSeasonRulesBody:
+    "Les règles et les passerelles de ce planning sont remplacées par celles du planning de saison en vigueur. Ce que vous aviez modifié, éteint ou supprimé ici est perdu. Les fermetures et les règles propres à cette période restent.",
+  retakeSeasonRulesConfirm: "Reprendre",
+  retakeSeasonRulesDone: "Règles du planning de saison reprises.",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

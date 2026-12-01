@@ -25,12 +25,12 @@ import { groupTagsByAxis, tagLabel } from "../lib/tagLabels";
 import { WIZARD_TEXTS } from "../texts";
 import { buildTagTeamIds, excludeTagNames, resolveConstraintTeamIds, targetsTags, targetTagNames } from "@/shared/lib/tagTeamIds";
 import { cn } from "@/shared/lib/utils";
-import { ManagerOnly } from "@/shared/session/ManagerOnly";
+import { ManagerOnly, SeasonWriteOnly } from "@/shared/session/ManagerOnly";
 
 import type { Constraint, ConstraintFamily, ConstraintPayload } from "../api";
 import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { dayLabelLong } from "@/shared/lib/days";
-import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useUpdateConstraint, useWizardConstraints, useWizardTeamTagAssignments, useWizardTeamTags, useActiveTeams, useActiveVenues, useReservations } from "../queries";
+import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useRetakeSeasonRules, useUpdateConstraint, useWizardConstraints, useWizardTeamTagAssignments, useWizardTeamTags, useActiveTeams, useActiveVenues, useReservations } from "../queries";
 import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
 import { useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
@@ -70,6 +70,30 @@ function RuleBadge({ label }: { label: string }) {
 
 /** Coerce a JSON config value (unknown) into a day-number array. */
 const asNums = (v: unknown): number[] => (Array.isArray(v) ? v.map(Number).filter((n) => !Number.isNaN(n)) : []);
+
+/** « Reprendre les règles du planning de saison » d'une période : le bouton, puis la fenêtre qui dit ce qui est perdu. */
+function RetakeSeasonRulesAction({ planId }: { planId: string }) {
+  const retake = useRetakeSeasonRules(planId);
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="outline" className="mb-3" disabled={retake.isPending} onClick={() => setConfirming(true)}>
+        {WIZARD_TEXTS.retakeSeasonRules}
+      </Button>
+      <ConfirmDialog
+        open={confirming}
+        title={WIZARD_TEXTS.retakeSeasonRulesTitle}
+        description={WIZARD_TEXTS.retakeSeasonRulesBody}
+        confirmLabel={WIZARD_TEXTS.retakeSeasonRulesConfirm}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          retake.mutate();
+        }}
+      />
+    </>
+  );
+}
 
 export function ConstraintsStep() {
   const periodEntryId = useWizardStore((s) => (s.mode === "period" ? s.calendarEntryId : null));
@@ -843,6 +867,13 @@ export function ConstraintsStep() {
           Réserver
         </button>
       </div>
+
+      {/* Une période seulement : le planning de saison n'a rien à reprendre ; absent pour un Membre et en saison archivée. */}
+      {periodMode && null !== planId ? (
+        <SeasonWriteOnly>
+          <RetakeSeasonRulesAction planId={planId} />
+        </SeasonWriteOnly>
+      ) : null}
 
       {/* Onglets de présentation : Base (immuables, lecture seule) et Bien-être (réglables). Aucun
           ne crée de contrainte. */}

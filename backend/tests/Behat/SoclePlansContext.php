@@ -29,7 +29,9 @@ use RuntimeException;
  * validé (`SocleGuard::assertSeasonPlanChosen`, décor : un petit club neuf). Lot 6, PR 8b : une règle modifiée, éteinte
  * ou supprimée dans des vacances, par la liste des règles de leur plan (`GET /api/constraints?schedulePlanId=`), ne
  * touche ni le planning de saison ni d'autres vacances, et part ainsi avec leur génération ; une règle datée d'une
- * fermeture découpée, modifiée depuis une semaine, change pour la fermeture entière.
+ * fermeture découpée, modifiée depuis une semaine, change pour la fermeture entière. Lot 6, PR 8b2 : « Reprendre les
+ * règles du planning de saison » (`POST /api/schedule_plans/{id}/retake-season-rules`) remet les règles et les passerelles
+ * de février à l'état validé du planning de saison, garde sa règle datée, ne touche ni Pâques ni le planning de saison.
  *
  * Décor : club de démonstration. Chaque scénario forge SES deux plannings de période — un à venir
  * (par le vrai geste « Adapter », POST /schedule_plans) et un déjà commencé (semé en base : l'API
@@ -142,6 +144,20 @@ final class SoclePlansContext extends BaseContext
     private string $splitClosureEntryId = '';
 
     private string $createdObject = '';
+
+    /** Lot 6, PR 8b2 (ligne 51 du plan) : la passerelle SM1 ↔ SF1 du planning de saison. */
+    private string $seasonLinkId = '';
+
+    /** La règle « U17M1 pas le mercredi », ajoutée au planning de saison après la naissance de février. */
+    private string $u17RuleId = '';
+
+    /** La fermeture du Gymnase Nord, règle datée sur l'entrée de février. */
+    private string $nordClosureRuleId = '';
+
+    private string $februaryEntryId = '';
+
+    /** @var array<string, mixed> les règles et les passerelles de Pâques et du planning de saison, relevées avant la reprise */
+    private array $beforeRetake = [];
 
     /** @var array<mixed> la dernière annonce lue (`GET /api/schedules/{id}/validate-impact`) */
     private array $impact = [];
@@ -689,6 +705,142 @@ final class SoclePlansContext extends BaseContext
     {
         $this->currentPeriodPlanId = $this->secondWeekPlanId;
         $this->laGenerationPorteLaRegleSm1('sa génération', 'respecte « SM1 pas avant 21:00 »', '21:00');
+    }
+
+    /** Lot 6, PR 8b2 (ligne 51 du plan) : une passerelle du planning de saison, validée avec la règle de l'étape suivante. */
+    #[Given('/^la passerelle « SM1 ↔ SF1 » ajoutée au planning de saison$/u')]
+    public function laPasserelleAjouteeAuPlanningDeSaison(): void
+    {
+        $link = $this->apiPost('team_links', [
+            'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['SF1'], 'linkType' => 'NOT_SIMULTANEOUS',
+        ], $this->token);
+        $this->seasonLinkId = $this->idOf($link, 'passerelle « SM1 ↔ SF1 »');
+    }
+
+    /**
+     * La fermeture du Gymnase Nord le premier jour des vacances de février : une règle datée, attachée à leur entrée (le
+     * geste du calendrier). Témoin : la liste de février la sert, datée.
+     */
+    #[Given('/^la fermeture du « Gymnase Nord » datée sur les vacances de février$/u')]
+    public function laFermetureDuGymnaseNordDateeSurFevrier(): void
+    {
+        $this->februaryEntryId = $this->dbalScalar(\sprintf('SELECT calendar_entry_id AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->februaryPlanId), admin: true);
+        $start = $this->dbalScalar(\sprintf('SELECT start_date::text AS behatval FROM calendar_entry WHERE id=\'%s\'', $this->februaryEntryId), admin: true);
+        $rule = $this->apiPost('constraints', [
+            'name' => 'Gymnase Nord fermé (bulle)', 'scope' => 'FACILITY', 'scopeTargetId' => $this->smallClubVenueIds['Gymnase Nord'],
+            'family' => 'FACILITY', 'ruleType' => 'HARD', 'config' => ['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $start],
+            'calendarEntryId' => $this->februaryEntryId, 'isActive' => true,
+        ], $this->token);
+        $this->nordClosureRuleId = $this->idOf($rule, 'fermeture du « Gymnase Nord »');
+        $this->theNordClosureIsServedToFebruary();
+    }
+
+    #[Given('/^j\'y supprime la passerelle « SM1 ↔ SF1 »$/u')]
+    public function jYSupprimeLaPasserelle(): void
+    {
+        $copy = $this->linkCopyIn($this->februaryPlanId);
+        $deleted = $this->apiDelete(\sprintf('team_links/%s', $copy['id']), $this->token);
+        if (204 !== $deleted['status'] || [] !== $this->linkCopyIn($this->februaryPlanId, false)) {
+            throw new RuntimeException(\sprintf('supprimer la passerelle dans février a répondu %d (204 attendu), ou elle y est encore servie', $deleted['status']));
+        }
+    }
+
+    /** Une règle d'équipe saisie au planning de saison après la naissance de février, puis « Valider ces modifications ». */
+    #[Given('/^« U17M1 pas le mercredi » ajoutée depuis au planning de saison et validée$/u')]
+    public function u17PasLeMercrediAjouteeEtValidee(): void
+    {
+        $rule = $this->apiPost('constraints', [
+            'name' => 'U17M1 pas le mercredi (bulle)', 'scope' => 'TEAM', 'scopeTargetId' => $this->smallClubTeamIds['U17M1'],
+            'family' => 'DAY', 'ruleType' => 'PREFERRED', 'config' => ['forbiddenDays' => [3]], 'isActive' => true,
+        ], $this->token);
+        $this->u17RuleId = $this->idOf($rule, 'règle « U17M1 pas le mercredi »');
+        $this->jeValideLePlanningDeSaison('je valide ces modifications');
+        if ([] !== $this->copyOf($this->februaryPlanId, $this->u17RuleId)) {
+            throw new RuntimeException('témoin : la règle validée après la naissance de février ne devrait pas y être avant la reprise');
+        }
+    }
+
+    /**
+     * Le geste du bouton de l'étape Contraintes (contrat A3 du plan) : `POST /api/schedule_plans/{id}/retake-season-rules`,
+     * 200 et les comptes repris. Avant : relevé de ce que servent Pâques et le planning de saison.
+     */
+    #[When('/^je reprends les règles du planning de saison dans les vacances de février$/u')]
+    public function jeReprendsLesReglesDuPlanningDeSaison(): void
+    {
+        $this->beforeRetake = $this->rulesAndLinksServedTo([$this->easterPlanId, $this->soclePlanId()]);
+        $retaken = $this->apiPost(\sprintf('schedule_plans/%s/retake-season-rules', $this->februaryPlanId), [], $this->token);
+        if (200 !== $retaken['status'] || !\is_int($retaken['json']['rules'] ?? null) || !\is_int($retaken['json']['links'] ?? null)) {
+            throw new RuntimeException(\sprintf('reprendre les règles du planning de saison a répondu %d (200 {rules, links} attendu) — corps : %s', $retaken['status'], json_encode($retaken['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $copies = \count(array_filter($this->uniqueById($this->rulesOfPlan($this->februaryPlanId)), fn (array $rule): bool => $this->februaryPlanId === ($rule['schedulePlanId'] ?? null) && true !== ($rule['dated'] ?? null)));
+        $links = \count($this->linksOfPlan($this->februaryPlanId));
+        if ([$copies, $links] !== [$retaken['json']['rules'], $retaken['json']['links']]) {
+            throw new RuntimeException(\sprintf('la reprise compte %d règle(s) et %d passerelle(s) ; février en sert %d et %d', $retaken['json']['rules'], $retaken['json']['links'], $copies, $links));
+        }
+    }
+
+    /**
+     * Ce que février sert après la reprise : la copie de « SM1 pas avant 20:30 » telle qu'au planning de saison, allumée
+     * comme lui (décision 11 du plan : ce que février avait éteint revient) ; la copie de « U17M1 pas le mercredi »,
+     * allumée ; la passerelle supprimée revient.
+     */
+    #[Then('/^février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées, et la passerelle « SM1 ↔ SF1 »$/u')]
+    public function fevrierPorteLesReglesDuPlanningDeSaison(): void
+    {
+        $sm1 = $this->sm1CopyIn($this->februaryPlanId);
+        if ('20:30' !== ($sm1['config']['minStartTime'] ?? null) || true !== ($sm1['isActive'] ?? null)) {
+            throw new RuntimeException(\sprintf('février devrait porter « SM1 pas avant 20:30 », allumée ; servi : %s', json_encode($sm1, \JSON_UNESCAPED_UNICODE)));
+        }
+        $u17 = $this->copyOf($this->februaryPlanId, $this->u17RuleId);
+        if ([3] !== ($u17['config']['forbiddenDays'] ?? null) || true !== ($u17['isActive'] ?? null)) {
+            throw new RuntimeException(\sprintf('février devrait porter « U17M1 pas le mercredi », allumée ; servi : %s', json_encode($u17, \JSON_UNESCAPED_UNICODE)));
+        }
+        $link = $this->linkCopyIn($this->februaryPlanId);
+        $pair = [$link['teamAId'] ?? null, $link['teamBId'] ?? null];
+        sort($pair);
+        $expected = [$this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['SF1']];
+        sort($expected);
+        if ($expected !== $pair) {
+            throw new RuntimeException(\sprintf('la passerelle « SM1 ↔ SF1 » devrait revenir dans février ; servie : %s', json_encode($link, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('/^sa fermeture du « Gymnase Nord » est toujours là$/u')]
+    public function saFermetureDuGymnaseNordEstToujoursLa(): void
+    {
+        $this->theNordClosureIsServedToFebruary();
+    }
+
+    #[Then('/^les vacances de Pâques et le planning de saison n\'ont pas changé$/u')]
+    public function paquesEtLePlanningDeSaisonNOntPasChange(): void
+    {
+        $after = $this->rulesAndLinksServedTo([$this->easterPlanId, $this->soclePlanId()]);
+        if ($this->beforeRetake !== $after) {
+            throw new RuntimeException(\sprintf('la reprise dans février a changé Pâques ou le planning de saison ; avant : %s ; après : %s', json_encode($this->beforeRetake, \JSON_UNESCAPED_UNICODE), json_encode($after, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Une version de février, générée maintenant : sa demande enregistrée porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi ». */
+    #[Then('/^la génération de février respecte les deux règles$/u')]
+    public function laGenerationDeFevrierRespecteLesDeuxRegles(): void
+    {
+        [$version, $rows] = $this->sm1LinesOfANewVersion($this->februaryPlanId);
+        if ($this->smallClubTeamIds['SM1'] . '=20:30' !== $rows) {
+            throw new RuntimeException(\sprintf('la demande de février devrait porter « SM1 pas avant 20:30 » ; lignes émises : « %s »', $rows));
+        }
+        $u17 = $this->dbalScalar(
+            \sprintf(
+                'SELECT COALESCE(string_agg((c->>\'scopeTargetId\') || \'=\' || (c->\'config\'->>\'forbiddenDays\'), \',\'), \'\') AS behatval'
+                . ' FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE s.id=\'%s\' AND (c->>\'id\' = \'%s\' OR c->>\'id\' LIKE \'%s:%%\')',
+                $version['id'],
+                $this->u17RuleId,
+                $this->u17RuleId,
+            ),
+            admin: true,
+        );
+        if ($this->smallClubTeamIds['U17M1'] . '=[3]' !== $u17) {
+            throw new RuntimeException(\sprintf('la demande de février devrait porter « U17M1 pas le mercredi » ; lignes émises : « %s »', $u17));
+        }
     }
 
     #[When('je crée une fermeture pour la semaine suivante')]
@@ -1408,6 +1560,118 @@ final class SoclePlansContext extends BaseContext
         }
 
         return [];
+    }
+
+    /**
+     * La copie d'une règle du planning de saison que sert la liste d'un plan de période ; `[]` sans elle.
+     *
+     * @return array<mixed>
+     */
+    private function copyOf(string $planId, string $originId): array
+    {
+        foreach ($this->rulesOfPlan($planId) as $rule) {
+            if ($originId === ($rule['copiedFromId'] ?? null) && $planId === ($rule['schedulePlanId'] ?? null)) {
+                return $rule;
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * Les passerelles d'un plan, telles que les sert la liste que lit la fenêtre « Liens », toutes pages.
+     *
+     * @return list<array<mixed>>
+     */
+    private function linksOfPlan(string $planId): array
+    {
+        $links = [];
+        for ($page = 1; $page <= 20; ++$page) {
+            $response = $this->apiGet(\sprintf('team_links?schedulePlanId=%s&page=%d', $planId, $page), $this->token);
+            if (200 !== $response['status']) {
+                throw new RuntimeException(\sprintf('lire les passerelles du plan %s a répondu %d (200 attendu)', $planId, $response['status']));
+            }
+            $members = $response['json']['member'] ?? $response['json'];
+            $members = array_values(array_filter(\is_array($members) ? $members : [], 'is_array'));
+            $before = \count($links);
+            $links = $this->uniqueById([...$links, ...$members]);
+            if (\count($links) === $before || !isset($response['json']['member'])) {
+                break; // page vide, page qui ne sert rien de neuf (liste non paginée), ou collection simple
+            }
+        }
+
+        return $links;
+    }
+
+    /**
+     * Une ligne par identifiant : une liste non paginée resservie à chaque page n'est comptée qu'une fois.
+     *
+     * @param list<array<mixed>> $rows
+     *
+     * @return list<array<mixed>>
+     */
+    private function uniqueById(array $rows): array
+    {
+        $unique = [];
+        foreach ($rows as $row) {
+            $unique[(string) ($row['id'] ?? '')] = $row;
+        }
+        ksort($unique);
+
+        return array_values($unique);
+    }
+
+    /**
+     * La copie de la passerelle « SM1 ↔ SF1 » que sert un plan de période. Absente : lève, ou `[]` quand `$required` est faux.
+     *
+     * @return array<mixed>
+     */
+    private function linkCopyIn(string $planId, bool $required = true): array
+    {
+        $teams = [$this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['SF1']];
+        foreach ($this->linksOfPlan($planId) as $link) {
+            if (\in_array($link['teamAId'] ?? null, $teams, true) && \in_array($link['teamBId'] ?? null, $teams, true)) {
+                return $link;
+            }
+        }
+        if ($required) {
+            throw new RuntimeException(\sprintf('le plan %s ne sert pas sa passerelle « SM1 ↔ SF1 » (passerelle d\'origine %s)', $planId, $this->seasonLinkId));
+        }
+
+        return [];
+    }
+
+    /**
+     * Ce que servent les listes de règles et de passerelles des plans nommés, triées par identifiant.
+     *
+     * @param list<string> $planIds
+     *
+     * @return array<string, mixed>
+     */
+    private function rulesAndLinksServedTo(array $planIds): array
+    {
+        $state = [];
+        foreach ($planIds as $planId) {
+            $state[$planId] = ['rules' => $this->uniqueById($this->rulesOfPlan($planId)), 'links' => $this->linksOfPlan($planId)];
+        }
+
+        return $state;
+    }
+
+    /** La fermeture du Gymnase Nord reste la règle de l'entrée de février, et la liste de février la sert, datée. */
+    private function theNordClosureIsServedToFebruary(): void
+    {
+        foreach ($this->rulesOfPlan($this->februaryPlanId) as $rule) {
+            if ($this->nordClosureRuleId === ($rule['id'] ?? null)) {
+                if (true !== ($rule['dated'] ?? null) || $this->februaryEntryId !== ($rule['calendarEntryId'] ?? null) || true !== ($rule['isActive'] ?? null)) {
+                    throw new RuntimeException(\sprintf('la fermeture du Gymnase Nord devrait rester la règle datée de février, allumée ; servie : %s', json_encode($rule, \JSON_UNESCAPED_UNICODE)));
+                }
+
+                return;
+            }
+        }
+
+        throw new RuntimeException(\sprintf('février ne sert plus la fermeture du Gymnase Nord (%s)', $this->nordClosureRuleId));
     }
 
     /**

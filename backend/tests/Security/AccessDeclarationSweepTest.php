@@ -330,7 +330,7 @@ final class AccessDeclarationSweepTest extends WebTestCase
             'Controller\ImportTeamsAnalyzeController', 'Controller\LoadVersionController', 'Controller\ManualEditController',
             'Controller\ParcImportAnalyzeController', 'Controller\ParcImportExecuteController', 'Controller\PlannedWindowsController',
             'Controller\PublicHolidaysController', 'Controller\RedatePreviewController', 'Controller\RegenerateController',
-            'Controller\ReopenScheduleController', 'Controller\ReorderTeamsController', 'Controller\ReworkScheduleController',
+            'Controller\ReopenScheduleController', 'Controller\ReorderTeamsController', 'Controller\RetakeSeasonRulesController', 'Controller\ReworkScheduleController',
             'Controller\SchedulePlanPendingChangesController', 'Controller\SchedulePlanPendingImpactController',
             'Controller\ApplyPendingChangesController',
             'Controller\SchedulePlanAlertSeenController', 'Controller\SchedulePlanStructureHashController',
