@@ -898,6 +898,22 @@ export function useDeleteConstraint() {
   });
 }
 
+/**
+ * « Reprendre les règles du planning de saison » dans une période (lot 6, PR 8b) : ses règles et ses passerelles
+ * redeviennent celles du planning de saison en vigueur ; les deux lectures se relisent.
+ */
+export function useRetakeSeasonRules(planId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => wizardApi.retakeSeasonRules(planId),
+    onSuccess: () => {
+      toast.success(WIZARD_TEXTS.retakeSeasonRulesDone);
+      invalidateConstraints(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ["team_links", planId] });
+    },
+  });
+}
+
 // --- Implicit "well-being" rules, adjustable (P2-28) — scoped season / period (PR2) ---
 
 /**

@@ -112,6 +112,7 @@ vi.mock("../queries", () => ({
   useCreateConstraint: () => ({ mutate: h.createMut, isPending: false }),
   useUpdateConstraint: () => ({ mutate: h.updateMut, isPending: false }),
   useDeleteConstraint: () => ({ mutate: h.deleteMut }),
+  useRetakeSeasonRules: () => ({ mutate: vi.fn(), isPending: false }),
   useReservations: (planId: string | null, enabled?: boolean) => {
     reservationArgs.planId = planId;
     reservationArgs.enabled = enabled;
