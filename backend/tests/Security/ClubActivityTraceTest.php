@@ -98,7 +98,7 @@ final class ClubActivityTraceTest extends WebTestCase
     }
 
     /**
-     * (c1) Le throttle compte en JOURS CALENDAIRES Europe/Paris : une trace d'hier 23:59 (Paris) ne
+     * (c1) Le throttle compte en JOURS CALENDAIRES Europe/Paris : une trace d'hier 23:59:59 (Paris) ne
      * dispense pas d'écrire aujourd'hui, même si elle a moins de 24 h. Rouge sur l'ancien throttle
      * « 24 h glissantes ». Trace à 23:59:59 la veille : à moins de 24 h à toute heure du jour (sauf
      * sa dernière seconde) ; minuit franchi pendant le test, elle reste d'un autre jour.
@@ -110,7 +110,7 @@ final class ClubActivityTraceTest extends WebTestCase
 
         $this->me($user);
 
-        self::assertTrue($this->clubMarkedNow($this->club->getId()), 'hier 23:59 Paris ≠ aujourd\'hui : la trace du jour est posée');
+        self::assertTrue($this->clubMarkedNow($this->club->getId()), 'hier 23:59:59 Paris ≠ aujourd\'hui : la trace du jour est posée');
         self::assertTrue($this->loginTracedNow($user), 'last_login_at réécrit');
     }
 
