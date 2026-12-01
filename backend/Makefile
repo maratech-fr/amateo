@@ -156,14 +156,14 @@ tests-engine-semantics:
 .PHONY: behat ## Run the functional tests (Behat, Gherkin FR, API-only, real stack)
 behat: APP_ENV = dev
 behat:
-	# ⚠ ORDRE CRITIQUE — aucun geste Docker ici avant with-behat-base.sh : un second lancement,
-	# refusé par le verrou du script, ne doit rien toucher du premier (ni cache vidé, ni worker
-	# relancé). Le script vide le cache dev (Behat tourne en APP_ENV=dev, un cache périmé après
-	# un changement de branche a déjà fait échouer un scénario) PENDANT que messenger-worker et
-	# cron-runner sont arrêtés, puis les démarre : cache:clear SUPPRIME le conteneur compilé
-	# (var/cache/dev/ContainerXXX/), un process php long-vivant qui l'a déjà chargé plante au
-	# premier service tiré paresseusement et la file async n'est plus consommée → faux rouges
-	# Behat (générations PENDING, e-mails jamais envoyés, export pending).
+	@# ⚠ ORDRE CRITIQUE — aucun geste Docker ici avant with-behat-base.sh : un second lancement,
+	@# refusé par le verrou du script, ne doit rien toucher du premier (ni cache vidé, ni worker
+	@# relancé). Le script vide le cache dev (Behat tourne en APP_ENV=dev, un cache périmé après
+	@# un changement de branche a déjà fait échouer un scénario) PENDANT que messenger-worker et
+	@# cron-runner sont arrêtés, puis les démarre : cache:clear SUPPRIME le conteneur compilé
+	@# (var/cache/dev/ContainerXXX/), un process php long-vivant qui l'a déjà chargé plante au
+	@# premier service tiré paresseusement et la file async n'est plus consommée → faux rouges
+	@# Behat (générations PENDING, e-mails jamais envoyés, export pending).
 	@bash scripts/with-behat-base.sh $(EXEC) php vendor/bin/behat --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
 
 # Sans argument : `--group phase1` (inchangé). F=<fichier ou dossier, relatif à backend/>

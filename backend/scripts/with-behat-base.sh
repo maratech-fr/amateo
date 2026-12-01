@@ -111,15 +111,16 @@ WORKERS_STOPPED=0
 CMD_PID=""
 
 # Behat dans php-fpm, par pgrep appelé DIRECTEMENT (sous `sh -c "…"` le motif se trouverait
-# lui-même), en root (Behat peut tourner sous l'uid de l'hôte). Code : 0 plus de Behat, 1 Behat
-# vivant (code 0 ou PID rendu), 2 on ne sait pas (pgrep introuvable 126/127, ou autre échec).
+# lui-même), en root (Behat peut tourner sous l'uid de l'hôte). Verdict au CODE RETOUR de pgrep
+# seul, jamais à sa sortie (sans procps, l'erreur OCI arrive sur stdout). Code : 0 plus de Behat
+# (pgrep 1), 1 Behat vivant (pgrep 0), 2 on ne sait pas (pgrep introuvable 126/127, autre échec).
 behat_state() {
-  local out rc
-  out="$(compose exec -T --user root php-fpm pgrep -f vendor/bin/behat 2>/dev/null)"
-  rc=$?
-  if [[ "$rc" -eq 0 || -n "$out" ]]; then return 1; fi
-  [[ "$rc" -eq 1 ]] && return 0
-  return 2
+  compose exec -T --user root php-fpm pgrep -f vendor/bin/behat >/dev/null 2>&1
+  case $? in
+    0) return 1 ;;
+    1) return 0 ;;
+    *) return 2 ;;
+  esac
 }
 
 # Arrête Behat dans php-fpm : TERM, puis KILL s'il survit ; rend behat_state.
