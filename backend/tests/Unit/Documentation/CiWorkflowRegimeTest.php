@@ -274,7 +274,7 @@ final class CiWorkflowRegimeTest extends TestCase
     private const string FILTERED_NR = '"testAMutualisationCorrectionWithATeamFromAnotherClubIsRefusedWritingNothing|testDailyCapRaiseNeverTouchesAnotherClubTeam"';
 
     /** Ids de steps lus par « Classify failure » du job e2e. */
-    private const array E2E_STEP_IDS = ['prepull', 'buildengine', 'startservices', 'buildfrontend', 'playwright', 'a17'];
+    private const array E2E_STEP_IDS = ['prepull', 'buildengine', 'builde2e', 'startservices', 'buildfrontend', 'playwright', 'a17'];
 
     /**
      * R1 — Promesse : chaque job de ci.yml part sur le runner par une VARIABLE de dépôt (retour

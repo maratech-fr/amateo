@@ -114,16 +114,14 @@ coverage: install ## Couverture de code + cliquet (plancher lu de ../coverage-fl
 # P4-33 — e2e Playwright dockerisé : plus AUCUN Node requis sur l'hôte. Exige la
 # stack complète (`make start` à la racine) + le Vite dev (`make dev` ici) :
 # les specs s'exécutent contre http://frontend-dev:5173 (code vivant), Mailpit
-# est joint en interne (voir le service `e2e` du compose). PUPPETEER_SKIP_DOWNLOAD :
-# le postinstall de puppeteer (dép. transitive) cassait sur un ~/.cache pollué —
-# ici il n'a rien à télécharger, Chromium vient de l'image.
+# est joint en interne (voir le service `e2e` du compose).
 # ⚠ Le self-heal du globalSetup (compose up -d --wait) est SAUTÉ dès que
 # E2E_BASE_URL est posé — or le run dockerisé le pose toujours. Il vit donc ICI,
 # côté hôte (le conteneur e2e n'a pas de socket docker) : un messenger-worker
 # mort (time-limit horaire) laissait sinon toute génération en PENDING.
 # Les arguments voyagent EXPORTÉS par make et passés au conteneur par `-e NOM` sans valeur :
 # jamais `-e E2E_GREP='$(GREP)'`, qu'une apostrophe dans le motif casserait côté hôte. Le sh
-# du conteneur les développe ; vide ou absent, rien n'est ajouté à `npx playwright test`.
+# du conteneur les développe ; vide ou absent, rien n'est ajouté à `npx --no-install playwright test`.
 e2e: export E2E_SPEC := $(SPEC)
 e2e: export E2E_GREP := $(GREP)
 e2e: export E2E_REPEAT := $(REPEAT)
@@ -136,12 +134,11 @@ e2e: $(ROOT_ENV) ## Run Playwright e2e tests fully inside Docker (stack + make d
 	# AI sandbox (amateo_dev) or a *_test DB, so `make play` mode (amateo_local) is
 	# never wiped. Exit 1 aborts the target before any mutation.
 	@bash ../backend/scripts/lib/sandbox-guard.sh || exit 1
-	# Un volume nommé neuf naît possédé par root : la pré-étape le rend à l'UID
-	# hôte, sans quoi npm ci refuse d'écrire. L'UID/GID est développé CÔTÉ HÔTE (guillemets
-	# doubles), miroir du job CI : sous apostrophes, `$${USER_ID:-1000}` était développé dans
-	# le conteneur root, où USER_ID n'existe pas (toujours 1000) ; et `id -u` sous apostrophes
-	# y vaudrait 0.
-	$(FIG) --profile tools run --rm --no-deps --user root e2e sh -lc "chown -R $$(id -u):$$(id -g) /app/frontend/node_modules"
+	# Paquets CUITS dans l'image e2e (docker/e2e/Dockerfile) : reconstruite à CHAQUE lancement,
+	# le cache de couches ne refait `npm ci` que si le verrou a bougé. Sans ce build, la garde de
+	# fraîcheur du conteneur (« image e2e périmée ») renverrait vers une relance qui rejouerait
+	# la même image.
+	$(FIG) --profile tools build e2e
 	# Préflight SUPERADMIN — le seul parcours e2e qui franchit /admin (modale d'actions,
 	# `modal-reachability.spec.ts`). Il vit ICI, côté hôte, pour la même raison que le
 	# `up -d --wait` ci-dessus : le conteneur e2e n'a pas de socket docker.
@@ -166,12 +163,10 @@ e2e: $(ROOT_ENV) ## Run Playwright e2e tests fully inside Docker (stack + make d
 	@sa_file=$$(mktemp); trap 'rm -f "$$sa_file"' EXIT; \
 	printf '$(E2E_SA_PASSWORD)\n$(E2E_SA_PASSWORD)\n' | $(FIG) exec -T php-fpm \
 		php bin/console app:superadmin:create $(E2E_SA_EMAIL) > "$$sa_file" || exit 1; \
-	$(FIG) --profile tools run --rm --no-deps \
-		-e E2E_SUPERADMIN_EMAIL='$(E2E_SA_EMAIL)' \
-		-e E2E_SUPERADMIN_PASSWORD='$(E2E_SA_PASSWORD)' \
-		-e E2E_SUPERADMIN_TOTP_SECRET="$$(sed -n 's/.*setup key: *//p' "$$sa_file" | tr -d '\r\n')" \
-		-e E2E_SPEC -e E2E_GREP -e E2E_REPEAT -e E2E_RETRIES -e E2E_IGNORE_SNAPSHOTS \
-		e2e sh -lc 'PUPPETEER_SKIP_DOWNLOAD=1 npm ci --legacy-peer-deps && npx playwright test $$E2E_SPEC $${E2E_GREP:+-g "$$E2E_GREP"} $${E2E_REPEAT:+--repeat-each "$$E2E_REPEAT"} $${E2E_RETRIES:+--retries "$$E2E_RETRIES"} $${E2E_IGNORE_SNAPSHOTS:+--ignore-snapshots}'
+	export E2E_SUPERADMIN_EMAIL='$(E2E_SA_EMAIL)' E2E_SUPERADMIN_PASSWORD='$(E2E_SA_PASSWORD)' \
+		E2E_SUPERADMIN_TOTP_SECRET="$$(sed -n 's/.*setup key: *//p' "$$sa_file" | tr -d '\r\n')"; \
+	$(FIG) --profile tools run --rm --no-deps -e E2E_SUPERADMIN_EMAIL -e E2E_SUPERADMIN_PASSWORD -e E2E_SUPERADMIN_TOTP_SECRET -e E2E_SPEC -e E2E_GREP -e E2E_REPEAT -e E2E_RETRIES -e E2E_IGNORE_SNAPSHOTS e2e \
+		sh -lc 'npx --no-install playwright test $$E2E_SPEC $${E2E_GREP:+-g "$$E2E_GREP"} $${E2E_REPEAT:+--repeat-each "$$E2E_REPEAT"} $${E2E_RETRIES:+--retries "$$E2E_RETRIES"} $${E2E_IGNORE_SNAPSHOTS:+--ignore-snapshots}'
 
 help: ## Display this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
