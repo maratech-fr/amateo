@@ -40,7 +40,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "suite-time.py"
 CEILING_FILE = ROOT / "test-time-ceiling.json"
-SUITES = ("backend", "behat", "e2e", "frontend", "engine")
+# `behat` = moitié 1/2 de Behat, `behat-b` = moitié 2/2 (deux jobs, un plafond chacun).
+SUITES = ("backend", "behat", "behat-b", "e2e", "frontend", "engine")
 
 
 def _load():
@@ -168,8 +169,8 @@ class NeverRises(SuiteTimeCase):
 
 
 class TheRealCeilingFile(unittest.TestCase):
-    def test_the_file_holds_the_five_suites_each_with_a_ceiling_and_a_margin(self):
-        """Contrat `{"behat": {"ceiling": N, "margin": 25}, …}` pour les cinq suites — les valeurs, elles, sont déclarées sans test."""
+    def test_the_file_holds_every_suite_each_with_a_ceiling_and_a_margin(self):
+        """Contrat `{"behat": {"ceiling": N, "margin": 25}, …}` pour chaque suite de `SUITES`, les deux moitiés de Behat comprises — les valeurs, elles, sont déclarées sans test."""
         self.assertTrue(CEILING_FILE.is_file(), f"{CEILING_FILE} absent")
         data = json.loads(CEILING_FILE.read_text(encoding="utf-8"))
 
