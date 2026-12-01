@@ -134,6 +134,78 @@ final class WorktreeTestRoutingTest extends TestCase
         self::assertMatchesRegularExpression('/^ test-sweep /', $prerequisites[1] ?? '', 'Premier prérequis de tests-complete.');
     }
 
+    /**
+     * `make -C backend behat` joue Behat sur SA base, amateo_behat, par `with-behat-base.sh` — et
+     * n'appelle plus `sandbox-guard.sh`, qui refuse amateo_behat (seuls amateo_dev et *_test y
+     * passent) : la recette mourrait au départ. Et un second `make behat`, refusé par le verrou du
+     * script, ne touche à rien du premier : la recette ne fait AUCUN geste Docker avant le script
+     * (un `cache:clear` ou un `restart` de worker et cron joué avant le verrou viderait le cache du
+     * run en cours et relancerait les services qu'il vient d'arrêter). Angle nommé : le texte de la
+     * recette ; le comportement du script (bascule, `cache:clear` sous verrou, remise du mode jeu,
+     * refus) : section G de `backend/scripts/lib/stack-resolve-test.sh` (G12, G24).
+     */
+    public function testBehatRecipeRunsOnItsOwnBase(): void
+    {
+        $recipe = $this->recipe('backend/Makefile', 'behat');
+
+        self::assertStringContainsString('with-behat-base.sh', $recipe, 'La recette `behat` passe par `scripts/with-behat-base.sh`.');
+        self::assertStringNotContainsString('sandbox-guard.sh', $recipe, 'La recette `behat` n\'appelle plus `sandbox-guard.sh` (il refuse amateo_behat).');
+
+        $before = [];
+        foreach (explode("\n", $recipe) as $line) {
+            if (str_contains($line, 'with-behat-base.sh')) {
+                break;
+            }
+            if (!str_starts_with(ltrim($line), '#') && !str_starts_with(ltrim($line), '@#')) {
+                $before[] = $line;
+            }
+        }
+        self::assertDoesNotMatchRegularExpression(
+            '/\$\((EXEC|EXECROOT|FIG|COMPOSE|STACK_COMPOSE)\)|\bdocker\b/',
+            implode("\n", $before),
+            'La recette `behat` ne fait aucun geste Docker avant `with-behat-base.sh` : un second lancement, refusé par le verrou, ne doit rien toucher du premier.',
+        );
+    }
+
+    /**
+     * `make behat` n'affiche pas ses commentaires à chaque lancement : make écho chaque ligne de
+     * recette avant de la passer au shell, une ligne `\t# …` comprise. Un commentaire du corps de
+     * la recette est donc muet (`@#`) ou vit hors de la recette (au-dessus du target).
+     */
+    public function testBehatRecipeEchoesNoComment(): void
+    {
+        $recipe = $this->recipe('backend/Makefile', 'behat');
+
+        self::assertStringContainsString('with-behat-base.sh', $recipe, 'Témoin : la recette `behat` lue est la bonne.');
+        $echoed = array_values(array_filter(
+            explode("\n", $recipe),
+            static fn (string $line): bool => str_starts_with(ltrim($line), '#'),
+        ));
+        self::assertSame([], $echoed, 'La recette `behat` n\'a aucune ligne `# …` : make l\'afficherait à chaque lancement (`@#`, ou le commentaire au-dessus du target).');
+    }
+
+    /**
+     * L'image de dev et de CI a de quoi arrêter Behat : `with-behat-base.sh` tue Behat dans php-fpm
+     * par `pkill`/`pgrep` avant de rendre le mode jeu ; sans `procps`, chaque run finirait sur
+     * « mode jeu non rendu ». `procps` vit dans l'étage FINAL de `docker/php/Dockerfile` (le
+     * `FROM base` sans cible, celui de php-fpm, worker et cron en dev et en CI), jamais dans `base`
+     * ni `prod` : l'image de prod ne change pas. Angle nommé : le texte du Dockerfile ; le refus
+     * d'une image périmée au départ du script : section G de `backend/scripts/lib/stack-resolve-test.sh` (G25).
+     */
+    public function testDevImageCanStopBehatWithoutTouchingProd(): void
+    {
+        $stages = $this->dockerStages('docker/php/Dockerfile');
+
+        self::assertArrayHasKey('base', $stages, 'Témoin : étage `base` introuvable dans docker/php/Dockerfile.');
+        self::assertArrayHasKey('prod', $stages, 'Témoin : étage `prod` introuvable dans docker/php/Dockerfile.');
+        $final = $stages[array_key_last($stages)];
+        self::assertMatchesRegularExpression('/^FROM\s+base\s*$/m', $final, 'Témoin : le dernier étage de docker/php/Dockerfile est le `FROM base` sans nom (image de dev et de CI).');
+
+        self::assertSame(1, preg_match('/\bapt-get\s+install\b[^\n]*(?:\\\\\n[^\n]*)*\bprocps\b/', $final), '`procps` (pgrep, pkill) est installé par apt-get install dans l\'étage final de docker/php/Dockerfile : with-behat-base.sh arrête Behat avec.');
+        self::assertSame(0, preg_match('/\bprocps\b/', $stages['base']), '`procps` n\'est pas dans l\'étage `base` : `prod` en hérite.');
+        self::assertSame(0, preg_match('/\bprocps\b/', $stages['prod']), '`procps` n\'est pas dans l\'étage `prod` : l\'image de prod ne change pas.');
+    }
+
     /** La purge des transactions zombies et la cible amateo_test restent le rail de la base de test. */
     public function testDbInitTestIsUnchanged(): void
     {
@@ -187,6 +259,32 @@ final class WorktreeTestRoutingTest extends TestCase
         self::assertNotSame('', trim($recipes), 'Témoin : aucune cible epreuve-* dans le Makefile racine.');
 
         return $recipes;
+    }
+
+    /**
+     * Étages d'un Dockerfile, commentaires retirés : nom (`AS <nom>`, sinon `#<rang>`) → texte, ligne
+     * `FROM` comprise, dans l'ordre du fichier.
+     *
+     * @return array<string, string>
+     */
+    private function dockerStages(string $file): array
+    {
+        $stages = [];
+        $key = null;
+        foreach (explode("\n", $this->read($file)) as $line) {
+            if (str_starts_with(ltrim($line), '#')) {
+                continue;
+            }
+            if (1 === preg_match('/^FROM\s+\S+(?:\s+AS\s+(\S+))?\s*$/i', $line, $m)) {
+                $key = $m[1] ?? '#' . \count($stages);
+                $stages[$key] = '';
+            }
+            if (null !== $key) {
+                $stages[$key] .= $line . "\n";
+            }
+        }
+
+        return $stages;
     }
 
     private function recipe(string $file, string $target): string

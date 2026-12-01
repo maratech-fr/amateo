@@ -148,32 +148,23 @@ tests-engine-semantics:
 # Tests fonctionnels (Behat, Gherkin français) — scénarios métier exécutables,
 # API seule, joués contre la stack RÉELLE (rail asynchrone réel : Messenger →
 # worker → moteur → import). APP_ENV=dev comme les smokes qu'ils remplacent.
-# La garde bac-à-sable s'applique (elle MEURT en mode play, comme tout script
-# mutateur) : lancer via `backend/scripts/with-sandbox.sh make -C backend behat`
-# pour jouer dans le bac à sable amateo_dev depuis le mode play. Les workers sont
-# redémarrés (consommateurs frais — évite la file bloquée), mais APRÈS le cache:clear
-# dev (voir l'ordre critique dans la recette : un clear sous un worker déjà démarré le
-# fait planter et la file async n'est plus consommée). `SUITE=<nom>` (suites de
-# `behat.dist.php`) n'en joue qu'une.
+# Behat joue sur SA base, amateo_behat, recréée de zéro à chaque run par
+# `scripts/with-behat-base.sh`, qui rend ensuite la stack à sa base d'avant
+# (mode play ou bac à sable) — sandbox-guard.sh refuse amateo_behat. Le cache:clear dev
+# et le démarrage des workers sont joués PAR LE SCRIPT, sous son verrou (voir l'ordre
+# critique dans la recette). `SUITE=<nom>` (suites de `behat.dist.php`) n'en joue qu'une.
 .PHONY: behat ## Run the functional tests (Behat, Gherkin FR, API-only, real stack)
 behat: APP_ENV = dev
 behat:
-	@bash scripts/lib/sandbox-guard.sh
-	# ⚠ ORDRE CRITIQUE — vider le cache dev AVANT de (re)démarrer les workers.
-	# Behat tourne en APP_ENV=dev : un cache dev périmé (après un changement de branche /
-	# un pull) a déjà fait échouer un scénario. On RECONSTRUIT donc le cache dev avant de
-	# lancer (cache:clear réchauffe — il ne laisse jamais le XML absent, cf. phpstan.neon).
-	# MAIS cache:clear SUPPRIME le conteneur compilé (var/cache/dev/ContainerXXX/) : si un
-	# process php long-vivant l'a déjà chargé, il plante au premier service tiré paresseusement
-	# (require(.../ContainerXXX/getConsole_ErrorListenerService.php): Failed to open stream) et
-	# la file async n'est plus consommée → faux rouges Behat (générations PENDING, e-mails
-	# jamais envoyés, export pending). On purge DONC le cache d'ABORD, PUIS on (re)démarre les
-	# deux services long-vivants qui exécutent bin/console avec ce cache dev — messenger-worker
-	# ET cron-runner — pour qu'ils chargent le conteneur fraîchement reconstruit.
-	$(EXEC) php bin/console cache:clear --env=dev
-	$(FIG) up -d messenger-worker cron-runner >/dev/null 2>&1 || true
-	$(FIG) restart messenger-worker cron-runner >/dev/null 2>&1 || true
-	$(EXEC) php vendor/bin/behat --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
+	@# ⚠ ORDRE CRITIQUE — aucun geste Docker ici avant with-behat-base.sh : un second lancement,
+	@# refusé par le verrou du script, ne doit rien toucher du premier (ni cache vidé, ni worker
+	@# relancé). Le script vide le cache dev (Behat tourne en APP_ENV=dev, un cache périmé après
+	@# un changement de branche a déjà fait échouer un scénario) PENDANT que messenger-worker et
+	@# cron-runner sont arrêtés, puis les démarre : cache:clear SUPPRIME le conteneur compilé
+	@# (var/cache/dev/ContainerXXX/), un process php long-vivant qui l'a déjà chargé plante au
+	@# premier service tiré paresseusement et la file async n'est plus consommée → faux rouges
+	@# Behat (générations PENDING, e-mails jamais envoyés, export pending).
+	@bash scripts/with-behat-base.sh $(EXEC) php vendor/bin/behat --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
 
 # Sans argument : `--group phase1` (inchangé). F=<fichier ou dossier, relatif à backend/>
 # lance ce chemin à la place ; FILTER=<motif> ajoute `--filter`. Ex. :

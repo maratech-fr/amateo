@@ -248,3 +248,8 @@ COPY --from=prod /app/backend/public /app/backend/public
 # php-fpm/messenger-worker/cron-runner services — still gets the dev runtime.
 # Prod builds pick their stage explicitly (--target prod / nginx-prod).
 FROM base
+
+# procps (pgrep, pkill) — dev/CI seulement : with-behat-base.sh arrête Behat dans php-fpm avec.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*

@@ -65,7 +65,7 @@ make phpstan          # PHPStan seul (niveau 8)
 make cs-fix           # CS-Fixer (auto-format)
 make db-init-test     # crée + migre la base de TEST (requis avant `make phpunit`)
 make phpunit          # PHPUnit --group phase1 (le gate bloquant)
-make behat            # Toutes les features Gherkin FR (API réelle, quelques minutes, générations réelles) — with-sandbox.sh en mode play
+make behat            # Toutes les features Gherkin FR (API réelle, quelques minutes, générations réelles) — base `amateo_behat` recréée à chaque run
                       #   une feature seule : vendor/bin/behat features/<x>.feature (dans php-fpm)
 make coverage         # Couverture (pcov) + cliquet coverage-floor.json (commands.md)
 make db-init          # crée + migre la base de dev — idempotent, ne détruit rien
