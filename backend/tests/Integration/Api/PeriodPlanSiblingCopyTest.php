@@ -416,7 +416,13 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         // pas ({@see testAReservationOfAnUncheckedTeamIsNotCopiedIntoTheSiblingPlan}).
         $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::CHECKED_TEAM_ID)->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
         self::getContainer()->get(PlanComposition::class)->ensureLines($seasonId);
-        self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueId]->setParticipating(false);
+        // Créée après la naissance du plan, l'équipe y reçoit une ligne décochée : on la coche, elle est le témoin coché.
+        $checked = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => self::CHECKED_TEAM_ID]);
+        self::assertInstanceOf(PlanTeam::class, $checked, 'l\'équipe cochée a sa ligne dans le plan source');
+        $this->em->persist($checked->setParticipating(true));
+        $venueLine = $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $planId, 'venueId' => $venueId]);
+        self::assertInstanceOf(PlanVenue::class, $venueLine, 'le gymnase a sa ligne dans le plan source');
+        $this->em->persist($venueLine->setParticipating(false));
 
         // Un groupe NOMMÉ : la copie sœur reprend son nom (la naissance, elle, ne le copie pas : `Integration/Plans/PlanBirthTest`).
         $block = (new SharedTrainingBlock)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setCommonSessions(1)->setLabel('Groupe Barros');

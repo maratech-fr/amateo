@@ -142,6 +142,9 @@ trait ClosurePinDecorTrait
             ->setStatus(CalendarEntryStatus::ACTIVE);
         $em->persist($holiday);
         $holidayPlanId = $this->planIdOf($holiday);
+        // Des vacances ne cochent d'office que le Fanion et les équipes importantes : U13 (rang 3), qui a ses verrous
+        // dans la période, y est cochée (une équipe décochée ne part pas au moteur, lot 6 PR 8d).
+        static::getContainer()->get(PlanComposition::class)->lineOf($holidayPlanId, $u13)->setParticipating(true);
 
         $version = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('Vacances de mars V1')->setStatus(ScheduleStatus::COMPLETED);
