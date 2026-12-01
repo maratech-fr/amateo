@@ -660,6 +660,7 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 - (h) **`MatchWindowsEditor` touché** : ses fenêtres de match et d'ouverture passent sous `SeasonWriteOnly`, même défaut.
 - (i) **Bandeau** : icône d'information, `tone="muted"`, `role="status"`, texte `STRUCTURE_TEXTS.quittedSeasonNotice` (A8).
 - (j) **`--no-grace` le dit** : son aide annonce que la saison quittée perd aussitôt ses contacts.
+- (k) **La nuit qui supprime aussi une saison N-2** : `SeasonDataPurger::purge` vide l'unité de travail Doctrine, la saison quittée chargée avant serait détachée et son drapeau `contactsClearedAt` jamais écrit ; `PurgeSeasonsCommand` la recharge avant l'écriture. Cas de test : `QuittedSeasonContactsTest::testTheNightThatAlsoDeletesAnOlderSeasonStillMarksTheQuittedSeasonCleared`.
 
 **PR 8d, contenu.** Route d'annonce ; `PUT /api/plan_teams/{id}` avec `participates: false` retire les réservations de l'équipe dans ce plan ; les séances verrouillées d'une équipe décochée ne partent plus au moteur ; réserver pour une équipe décochée est refusé ; fenêtre montée sur la case de l'étape Équipes unique (PR 8a).
 
