@@ -492,7 +492,7 @@ describe("ClubPage", () => {
       role: "admin",
       club: { ...baseClub, name: "BC Test", accentColor: null, accentColorDark: null, accentPalette: null, logoUrl: null },
       seasonPlan: { id: "sp", name: "Plan", chosenScheduleId: "sched", hasFinishedVersion: true },
-      seasons: [{ id: "s1", name: "2026-2027", startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true, isReadonly: false }],
+      seasons: [{ id: "s1", name: "2026-2027", startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true, isReadonly: false, contactsCleared: false }],
       currentSeasonId: "s1",
     };
   };
@@ -551,7 +551,7 @@ describe("ClubPage", () => {
       role: "admin",
       club: { ...baseClub, name: "BC Test", accentColor: null, accentColorDark: null, accentPalette: null, logoUrl: null },
       seasonPlan: { id: "sp", name: "Plan", chosenScheduleId: null, hasFinishedVersion: false },
-      seasons: [{ id: "s1", name: "2026-2027", startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true, isReadonly: false }],
+      seasons: [{ id: "s1", name: "2026-2027", startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true, isReadonly: false, contactsCleared: false }],
       currentSeasonId: "s1",
     };
     const user = userEvent.setup();

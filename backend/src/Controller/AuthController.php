@@ -29,6 +29,7 @@ use App\Service\Registration\RegisterService;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Service\SeasonTransitionService;
+use App\Structure\QuittedSeasonContacts;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -285,6 +286,8 @@ final class AuthController extends AbstractController
                         'endDate' => $season->getEndDate()->format('Y-m-d'),
                         'isCurrent' => $season->getId() === $currentSeasonId,
                         'isReadonly' => SeasonResolver::isReadonlyAmong($season, $allSeasons, $now),
+                        // Saison quittée vidée de ses contacts par la tâche de nuit (bandeau de « Structure du club »).
+                        'contactsCleared' => \array_key_exists(QuittedSeasonContacts::CLEARED_AT, $season->getTransitionData()),
                     ];
                 }
             }
