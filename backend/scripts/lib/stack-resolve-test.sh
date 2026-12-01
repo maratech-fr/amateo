@@ -1752,7 +1752,10 @@ if printf '%s' "$mk_out" | grep -qF 'impossible de savoir' && printf '%s' "$mk_o
 else
   fail "G25c : « impossible de savoir … N'EST PAS rendu » attendu : $(printf '%s' "$mk_out" | grep -F 'ERREUR' | head -n 1)"
 fi
-if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore'; then fail "G25c : pgrep introuvable à la sortie lu comme un Behat vivant : « $(printf '%s' "$mk_out" | grep -F 'Behat tourne encore' | head -n 1) »"; else pass; fi
+# Toute ligne qui affirme « Behat tourne encore » sans dire « impossible de savoir » est le faux
+# diagnostic (« … malgré TERM puis KILL »).
+alive_claim=$(printf '%s\n' "$mk_out" | grep -F 'Behat tourne encore' | grep -vF 'impossible de savoir' | head -n 1)
+if [[ -n "$alive_claim" ]]; then fail "G25c : pgrep introuvable à la sortie lu comme un Behat vivant : « $alive_claim »"; else pass; fi
 check "G25c : .env.local reste celui de Behat (marqué), mode jeu non rendu" grep -qxF -- "$G_MARK" "$G_ENV_LOCAL"
 check "G25c : verrou relâché" test ! -e "$G_LOCK"
 rm -rf "$G_LOCK"
