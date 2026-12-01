@@ -8,7 +8,7 @@ import { toast } from "@/shared/stores/toastStore";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { VenueOccupancy, VenueTrainingSlot } from "../api";
 import type { Venue } from "@/shared/structure/venues";
 
 /**
@@ -19,7 +19,7 @@ import type { Venue } from "@/shared/structure/venues";
  * la RELECTURE des occupations après « Vider » et « Reprendre » (le cache de l'écran ne garde pas
  * ce que le serveur vient de détruire).
  *
- * On mute la PROD : les VRAIS `VenuesStep`, `PeriodVenues`, `VenueAvailabilityGrid` et les VRAIS
+ * On mute la PROD : les VRAIS `VenuesStep`, `PeriodVenueGrid`, `VenueAvailabilityGrid` et les VRAIS
  * hooks de `../queries` (dont `invalidatePeriodGrid`) tournent ; le mock s'arrête à `../api`. Le
  * double du serveur CHANGE sa réponse après Vider/Reprendre : c'est la relecture par l'écran qui
  * est prouvée, pas le double. Les écritures refusées par le serveur (403 Membre, chevauchement)
@@ -46,6 +46,9 @@ const h = vi.hoisted(() => ({
   resetVenuePeriodGrid: vi.fn(),
   clearVenuePeriodGrid: vi.fn(),
   deleteVenuePeriodOverride: vi.fn(),
+  // Lot 6 — les gymnases décochés du plan de la période (case « participe » de leur ligne).
+  sidelined: [] as string[],
+  updatePlanVenue: vi.fn(),
 }));
 
 // La couche réseau seule est doublée. `listVenueOccupancies` et les trois écritures sont les
@@ -66,6 +69,9 @@ vi.mock("../api", async (importOriginal) => ({
   resetVenuePeriodGrid: h.resetVenuePeriodGrid,
   clearVenuePeriodGrid: h.clearVenuePeriodGrid,
   deleteVenuePeriodOverride: h.deleteVenuePeriodOverride,
+  listPlanVenues: async (schedulePlanId: string) =>
+    (h.venues as Venue[]).map((v) => ({ id: `pv-${v.id}`, schedulePlanId, venueId: v.id, participates: !h.sidelined.includes(v.id), closureLifted: false, dayOverrides: null })),
+  updatePlanVenue: h.updatePlanVenue,
 }));
 vi.mock("@/shared/structure/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/structure/api")>()),
@@ -123,8 +129,8 @@ vi.mock("../parcImport/ParcImportModal", () => ({ ParcImportModal: () => null })
 vi.mock("./VenueGeocodeField", () => ({ VenueGeocodeField: () => null }));
 vi.mock("./TravelMatrixModal", () => ({ TravelMatrixModal: () => null }));
 vi.mock("../store", () => ({
-  useWizardStore: (selector?: (s: { mode: string; calendarEntryId: string | null; clearDeepLinkOrigin: () => void }) => unknown) => {
-    const state = { mode: h.mode, calendarEntryId: "period" === h.mode ? "e1" : null, clearDeepLinkOrigin: () => {} };
+  useWizardStore: (selector?: (s: { mode: string; calendarEntryId: string | null; planId: string | null; clearDeepLinkOrigin: () => void }) => unknown) => {
+    const state = { mode: h.mode, calendarEntryId: "period" === h.mode ? "e1" : null, planId: "period" === h.mode ? "plan-1" : null, clearDeepLinkOrigin: () => {} };
     return selector ? selector(state) : state;
   },
 }));
@@ -138,9 +144,6 @@ const trainingSlot = (over: Partial<VenueTrainingSlot>): VenueTrainingSlot =>
 
 const occupancy = (over: Partial<VenueOccupancy>): VenueOccupancy =>
   ({ id: "o1", version: 0, venueId: "v1", dayOfWeek: 2, startTime: "14:00", durationMinutes: 135, label: "École", schedulePlanId: null, ...over }) as VenueOccupancy;
-
-const overrideDisabled = (venueId: string): VenuePeriodOverride =>
-  ({ id: "ov1", schedulePlanId: "plan-1", venueId, mode: "DISABLED", dayOverrides: null }) as VenuePeriodOverride;
 
 /** Le bandeau « une occupation chevauche un créneau » pour « École » le mardi 18:00–19:00. */
 const OVERLAP_ECOLE = (): string => WIZARD_TEXTS.occupancyOverlapOne("École", "mardi 18:00–19:00", "mardi 18:00–19:30");
@@ -196,6 +199,8 @@ beforeEach(() => {
   h.resetVenuePeriodGrid.mockReset().mockResolvedValue({});
   h.clearVenuePeriodGrid.mockReset().mockResolvedValue({});
   h.deleteVenuePeriodOverride.mockReset().mockResolvedValue(undefined);
+  h.sidelined = [];
+  h.updatePlanVenue.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -422,18 +427,19 @@ describe("Gymnases d'une période — gestionnaire", () => {
   });
 
   it("gymnase désactivé pour la période : pas de bandeau de chevauchement ; réactivé, le bandeau paraît", async () => {
-    h.overrides = [overrideDisabled("v1")];
+    // Lot 6 : « désactivé » = décoché dans le plan (sa ligne), « réactiver » = recocher sa case.
+    h.sidelined = ["v1"];
     h.periodSlots = [trainingSlot({ id: "ps1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90 })];
     h.periodOccupancies = [occupancy({ id: "o-p1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 60 })];
-    h.deleteVenuePeriodOverride.mockImplementation(async () => {
-      h.overrides = [];
+    h.updatePlanVenue.mockImplementation(async () => {
+      h.sidelined = [];
     });
     const user = await renderStep();
     // Témoin positif : l'occupation est bien rendue sur la grille gelée.
     await screen.findByText("École");
     expect(screen.queryByText(OVERLAP_ECOLE())).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Réactiver" }));
+    await user.click(screen.getByRole("checkbox", { name: WIZARD_TEXTS.venueParticipatesAria("Gymnase Alpha") }));
 
     expect(await screen.findByText(OVERLAP_ECOLE())).toBeInTheDocument();
   });

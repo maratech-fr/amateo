@@ -115,6 +115,8 @@ interface VenueIdentityEditorProps {
   selectedId?: string;
   /** Appelé à chaque changement de gymnase choisi : sélection dans la liste, gymnase tout juste créé. */
   onSelectedIdChange?: (venueId: string) => void;
+  /** La sous-ligne d'un gymnase dans le sélecteur, quand le planning ouvert en dit l'état (plan de période). */
+  pickerSub?: (venue: Venue) => string | undefined;
 }
 
 /**
@@ -123,7 +125,7 @@ interface VenueIdentityEditorProps {
  * Gymnases du Wizard du planning de saison, qui y ajoute la grille par `planColumns`. Un Membre la
  * lit : aucune saisie, aucune recherche FFBB ni contrôle de position (appels sortants désarmés).
  */
-export function VenueIdentityEditor({ planColumns, structure, canDelete, selectedId: hostSelectedId, onSelectedIdChange }: VenueIdentityEditorProps) {
+export function VenueIdentityEditor({ planColumns, structure, canDelete, selectedId: hostSelectedId, onSelectedIdChange, pickerSub }: VenueIdentityEditorProps) {
   const structureReadOnly = "read" === structure;
   const { data: venues = [], isSuccess: venuesLoaded } = useVenues();
   // Accordéon « Ajouter un gymnase » (demande fondateur 2026-08-05 : l'encart prenait trop de
@@ -531,6 +533,7 @@ export function VenueIdentityEditor({ planColumns, structure, canDelete, selecte
                 id: v.id,
                 name: v.name,
                 color: v.color ?? DEFAULT_VENUE_COLOR,
+                sub: pickerSub?.(v),
                 // Pastille « À vérifier » sur les gymnases dont la position paraît incohérente
                 // (verdict serveur) — texte + icône, jamais la couleur seule.
                 badge: geoAlertById.has(v.id) ? (

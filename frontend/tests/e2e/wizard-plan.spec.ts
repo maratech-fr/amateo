@@ -184,9 +184,9 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     // Équipes : décocher une équipe cochée d'office.
     await rail.getByRole("button", { name: /Équipes/ }).click();
     await settleVeil(page);
-    const teamBox = page.getByRole("checkbox", { name: `${sidelinedName} active cette période` });
+    const teamBox = page.getByRole("checkbox", { name: `${sidelinedName} participe à ce planning` });
     await expect(teamBox, "témoin : l'équipe choisie est cochée d'office").toBeChecked({ timeout: 20_000 });
-    const teamWritten = writeTo(page, "/api/team_period_overrides");
+    const teamWritten = writeTo(page, "/api/plan_teams");
     await teamBox.click(); // case contrôlée : elle bascule au retour du serveur
     await teamWritten;
     await expect(teamBox).not.toBeChecked();
@@ -197,10 +197,11 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     await page.getByRole("button", { name: /^Gymnase / }).click();
     await page.getByRole("listbox").getByRole("option", { name: new RegExp(`^${escapeRegExp(disabledVenueName)}`) }).first().click();
     const venuePanel = page.getByRole("region", { name: `Gymnase ${disabledVenueName}` });
-    const venueWritten = writeTo(page, "/api/venue_period_overrides");
-    await venuePanel.getByRole("button", { name: "Désactiver" }).click();
+    const venueBox = venuePanel.getByRole("checkbox", { name: `${disabledVenueName} participe à ce planning` });
+    const venueWritten = writeTo(page, "/api/plan_venues");
+    await venueBox.click();
     await venueWritten;
-    await expect(venuePanel.getByRole("button", { name: "Réactiver" }), "le gymnase est désactivé pour la période").toBeVisible({ timeout: 15_000 });
+    await expect(venueBox, "le gymnase est désactivé pour la période").not.toBeChecked({ timeout: 15_000 });
 
     // Contraintes : la règle copiée du planning de saison est cochée d'office ; la décocher.
     await rail.getByRole("button", { name: /Contraintes/ }).click();

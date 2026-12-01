@@ -6,7 +6,7 @@ import { DAYS } from "./days";
  *
  * Qui consomme quoi (vérifié le 2026-08-21) : **la géométrie VERTICALE** (`START_MIN`,
  * `END_MIN`, `STEP`, `ROW_H`) n'est lue que par ces deux grilles ; `WEEK` (les jours) l'est
- * aussi par `steps/PeriodVenues.tsx` et `steps/VenuesStep.tsx`. Les grilles du module
+ * aussi par `steps/PeriodVenueGrid.tsx` et `steps/VenuesStep.tsx`. Les grilles du module
  * matchs et celle du PLANNING n'en dépendent pas — `features/planning/WeekGrid.tsx` a sa
  * propre géométrie et dérive ses bornes des créneaux visibles (`planning/lib/grid.ts`).
  * Les deux modèles coexistent volontairement : le planning MASQUE les jours vides, ce qu'un

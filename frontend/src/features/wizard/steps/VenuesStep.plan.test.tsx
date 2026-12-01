@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Closure } from "@/features/cockpit/api";
 import { openListbox, pickListboxOption } from "@/test/pickListboxOption";
@@ -215,8 +215,9 @@ afterEach(() => {
   periodSlotOverride.value = null;
   periodSlotsState.failed = false;
   entryState.data = { periodType: "closure" };
-  openPlanInStore(null);
 });
+// Remis AVANT chaque cas, pas après : l'étape encore montée se re-rendrait hors `act` à la remise du store.
+beforeEach(() => openPlanInStore(null));
 
 describe("étape Gymnases unique — la case « participe » de chaque planning", () => {
   it("planning de saison : le gymnase a sa case, lue de sa ligne ; décocher n'écrit que cette ligne, sans toucher à la grille", async () => {

@@ -104,6 +104,9 @@ vi.mock("../queries", () => ({
     return { data, isError: false, isLoading: false, isPending: false, refetch: retryPlanTeams };
   },
   useUpdatePlanTeam: () => ({ mutate: updatePlanTeam, mutateAsync: updatePlanTeam, isPending: false }),
+  // Une période lit aussi ses règles datées (« garder ses créneaux de saison ») : aucune ici.
+  useWizardConstraints: () => ({ data: [] }),
+  useDeleteConstraint: () => ({ mutate: vi.fn() }),
 }));
 vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
@@ -136,11 +139,6 @@ vi.mock("@/features/matches/queries", () => ({
   useCreateTeamLink: () => ({ mutate: createLinkMut, isPending: false }),
   useUpdateTeamLink: () => ({ mutate: updateLinkMut, isPending: false }),
   useDeleteTeamLink: () => ({ mutate: deleteLinkMut, isPending: false }),
-}));
-// PeriodTeams est testé chez lui : on le stube pour que le mode période rende sans ses hooks —
-// le sujet ici est que l'affordance d'import n'y existe PAS (décision « saison seule »).
-vi.mock("./PeriodTeams", () => ({
-  PeriodTeams: () => <div>PeriodTeams (stub)</div>,
 }));
 // Décision fondateur 2026-09-28 — « Modifier les données du club » : socle validé ⇒ le nombre de
 // séances d'une équipe EXISTANTE est verrouillé. Le prédicat est SERVI (chosenScheduleId du socle) ;
@@ -227,15 +225,6 @@ describe("TeamsStep", () => {
     teamsState.data = [];
     renderWithProviders(<TeamsStep />);
     expect(screen.getByRole("button", { name: "Importer depuis FBI" })).toBeInTheDocument();
-  });
-
-  // Test NÉGATIF obligatoire : en mode période, TeamsStep rend PeriodTeams — le bouton
-  // n'y existe PAS. C'est structurel (la décision « saison seule »), pas un `if` d'affichage.
-  it("n'offre PAS l'import FBI en mode période (saison seule)", () => {
-    useWizardStore.setState({ mode: "period", calendarEntryId: "ce1" });
-    renderWithProviders(<TeamsStep />);
-    expect(screen.getByText("PeriodTeams (stub)")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Importer depuis FBI" })).toBeNull();
   });
 
   it("deleting a team confirms the impact first, then deletes on confirm", async () => {

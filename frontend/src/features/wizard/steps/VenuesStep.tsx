@@ -16,20 +16,26 @@ import { matchVenueIds } from "@/features/matches/lib/matchAccess";
 import { useVenueMatchWindows } from "@/features/matches/queries";
 import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
+import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
+import { readFailed } from "@/shared/lib/readState";
 import { useCanWrite } from "@/shared/session/canWrite";
+import { useMe } from "@/shared/session/queries";
 
 import type { VenueOccupancy, VenueTrainingSlot } from "../api";
 import { useVenues, type Venue } from "@/shared/structure/venues";
 import { DAYS, hhmm } from "../lib/days";
 import { occupancyPlacementError, slotPlacementError } from "../lib/slotOverlap";
-import { useCreateSlot, useCreateVenueOccupancy, useDeleteSlot, useDeletionImpact, useUpdateSlot, useVenueOccupancies, useVenueSlots } from "../queries";
+import { useCreateSlot, useCreateVenueOccupancy, useDeleteSlot, useDeletionImpact, usePlanVenues, useUpdateSlot, useVenueOccupancies, useVenueSlots } from "../queries";
 import { useWizardStore } from "../store";
 import { useWizardFooter } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
 import { OccupancyEditor } from "./OccupancyEditor";
 import { OccupancyOverlapNotice } from "./OccupancyOverlapNotice";
-import { PeriodVenues } from "./PeriodVenues";
+import { PeriodPlanOpener } from "./PeriodPlanOpener";
+import { PeriodVenuesEditor } from "./PeriodVenueGrid";
 import { PlacementKindBar, type PlacementKind } from "./PlacementKindBar";
+import { StructureLink } from "./StructureLink";
+import { VenueParticipatesBox } from "./VenueParticipatesBox";
 import { TravelMatrixModal } from "./TravelMatrixModal";
 import { VenueAvailabilityGrid } from "./VenueAvailabilityGrid";
 import { CapacitySelect, DurationSelect, GroupLabelField, SharedSlotHint, SlotEndField } from "./slotFields";
@@ -166,21 +172,47 @@ function SlotEditor({
   );
 }
 
+/**
+ * Étape Gymnases, une pour tous les plannings (lot 6) : l'éditeur de « Structure du club » reçoit les colonnes du
+ * planning ouvert — la case « participe » de la ligne du gymnase (`/api/plan_venues`) et la grille du plan. Dans une
+ * période, la structure se lit et la grille est celle que la période possède (`PeriodVenuesEditor`).
+ */
 export function VenuesStep() {
-  const { mode, calendarEntryId } = useWizardStore();
-  // Period mode never renders the seasonal editor (base-plan writes) — see TeamsStep.
+  const mode = useWizardStore((s) => s.mode);
+  const calendarEntryId = useWizardStore((s) => s.calendarEntryId);
+  const planId = useWizardStore((s) => s.planId);
+  const { data: me } = useMe();
   if ("period" === mode) {
-    return calendarEntryId ? <PeriodVenues calendarEntryId={calendarEntryId} /> : <EmptyHint>{WIZARD_TEXTS.periodNotFound}</EmptyHint>;
+    if (null === calendarEntryId) {
+      return <EmptyHint>{WIZARD_TEXTS.periodNotFound}</EmptyHint>;
+    }
+    return null === planId ? <PeriodPlanOpener calendarEntryId={calendarEntryId} /> : <PeriodVenuesEditor calendarEntryId={calendarEntryId} schedulePlanId={planId} />;
   }
-  return <VenuesEditor />;
+  // Le parcours guidé : le club n'a encore rien généré ; ensuite, la corbeille vit dans « Structure du club ».
+  return <VenuesEditor seasonPlanId={me?.seasonPlan?.id ?? null} guided={undefined !== me && true !== me.seasonPlan?.hasFinishedVersion} />;
+}
+
+/** La case « participe » du gymnase choisi dans le planning de saison ; un échec de lecture des lignes est dit. */
+function SeasonVenueParticipation({ planId, venue }: { planId: string; venue: Venue }) {
+  const lines = usePlanVenues(planId);
+  const canWrite = useCanWrite();
+  const line = lines.data?.find((l) => l.venueId === venue.id);
+  if (readFailed(lines)) {
+    return <LoadErrorHint className="mb-3" onRetry={() => void lines.refetch()}>{WIZARD_TEXTS.venuePlanLinesLoadError}</LoadErrorHint>;
+  }
+  return undefined === line ? null : (
+    <div className="mb-3">
+      <VenueParticipatesBox planId={planId} venue={venue} line={line} disabled={!canWrite} />
+    </div>
+  );
 }
 
 /**
  * Étape Gymnases du planning de saison : l'identité des gymnases est l'éditeur de « Structure du
- * club » (`VenueIdentityEditor`) ; l'étape y ajoute, sous la fiche du gymnase choisi, sa grille de
- * créneaux et d'occupations, ses accès match, et la matrice des trajets du pied de page.
+ * club » (`VenueIdentityEditor`) ; l'étape y ajoute, sous la fiche du gymnase choisi, sa case du planning,
+ * sa grille de créneaux et d'occupations, ses accès match, et la matrice des trajets du pied de page.
  */
-function VenuesEditor() {
+function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; guided: boolean }) {
   // « Modifier les données du club » : quand le socle (plan de saison) est VALIDÉ, la grille des créneaux
   // se modifie comme avant la validation (lot 5) — le planning validé reste en vigueur, la modification
   // attend la validation.
@@ -292,6 +324,7 @@ function VenuesEditor() {
 
     return (
       <>
+        {null === seasonPlanId ? null : <SeasonVenueParticipation planId={seasonPlanId} venue={selected} />}
         {!canWrite ? null : (
         /* Slot-placement toolbar — what the click places, then the duration of the next
             dropped block. Capacity is set per-slot in the edit panel (a new slot is always 1). */
@@ -403,6 +436,7 @@ function VenuesEditor() {
   return (
     <div>
       <p className="mb-4 text-sm text-muted-foreground">{WIZARD_TEXTS.venuesIntro}</p>
+      {guided ? null : <StructureLink lead={WIZARD_TEXTS.venueStructureLinkLeadDelete} />}
 
       {emptyVenues.length > 0 ? (
         <p role="alert" className="mb-3 text-sm text-destructive">
@@ -411,7 +445,7 @@ function VenuesEditor() {
         </p>
       ) : null}
 
-      <VenueIdentityEditor structure="edit" canDelete selectedId={selectedId} onSelectedIdChange={selectVenue} planColumns={renderGrid} />
+      <VenueIdentityEditor structure="edit" canDelete={guided} selectedId={selectedId} onSelectedIdChange={selectVenue} planColumns={renderGrid} />
 
       {matrixOpen ? (
         <TravelMatrixModal
