@@ -717,7 +717,7 @@ plan, sinon sa dernière version `COMPLETED`. Le pointeur se pose de deux façon
 SEASON, qui n'utilise pas ce pointeur) ou par « Charger » (`POST /api/schedules/{id}/load`,
 `LoadVersionController`, tout plan non validé). « Régénérer » repart donc
 TOUJOURS de cette source ; si le gestionnaire regarde une AUTRE version, le front confirme avant
-(`PlanningPage.tsx`).
+(`frontend/src/features/planning/PlanningDialogs.tsx`).
 
 À l'enregistrement du résultat du moteur, `ScheduleResultImporter` restaure l'origine `MANUAL` d'un
 verrou HARD hérité de la source (il ressortait en `UNKNOWN`, faussant le compteur « verrous posés »

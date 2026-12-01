@@ -252,7 +252,7 @@ par un CRUD brut sur la ressource :
   `aria-label`/`title` « Verrouiller/Déverrouiller \<équipe\> » ; **absent en lecture seule**
   (planning validé ou `FAILED`), où le cadenas redevient un simple indicateur passif, non
   actionnable). Les deux appellent le même point d'entrée `requestToggleLock`
-  (`PlanningPage.tsx`) → `POST /api/schedule-slots/{id}/manual-edit/lock` (`useLockSlot`). Un
+  (`lib/useLockControls.ts`) → `POST /api/schedule-slots/{id}/manual-edit/lock` (`useLockSlot`). Un
   échec (moteur/réseau) pose un toast d'erreur avec le motif serveur — avant, le cadenas restait
   muet en cas d'échec. **Déverrouiller un verrou `RESERVATION`** ouvre d'abord `ConfirmDialog`
   (« Déverrouiller ce créneau réservé ? ») : c'est un engagement pris hors de l'app (réservation
@@ -373,7 +373,7 @@ n'est touchée par ce lot — le front consomme la route `POST
   navigation c'est le `DriftBanner` déjà existant qui prend le relais (il redit, par nature, les
   équipes sous leur quota) plutôt qu'une redérivation ad hoc ici. Le panneau et le bouton
   « Comparer avec la saison » ne s'affichent que sur l'écran de génération d'une période
-  (`embedded && scoped` dans `PlanningPage.tsx`), jamais en page autonome (`/planning`).
+  (`embedded && scoped`, `transcriptionSurface` dans `lib/usePlanningView.ts`), jamais en page autonome (`/planning`).
 - **Vides mis en évidence** (`WeekGrid` prop `emphasizeEmpty`) : quand la liste « à replacer »
   n'est pas vide, les créneaux VIDES de la grille passent en style « repérable » (bordure pleine
   accent, fond teinté, `aria-label` nommé « Créneau vide à combler… ») pour que le gestionnaire
@@ -536,7 +536,7 @@ sans générer, et invalide la liste des versions ainsi que les équipes, gymnas
 
 « Régénérer » un overlay (bouton principal) repart TOUJOURS de la version **source** des verrous de
 son plan (`isLockSource`). Si le gestionnaire regarde (`selectedSchedule`) une AUTRE version que la
-source, `PlanningPage.tsx` ouvre une seconde `ConfirmDialog` NON destructive nommant les deux
+source, `PlanningDialogs.tsx` ouvre une seconde `ConfirmDialog` NON destructive nommant les deux
 versions et le nombre de verrous HARD de la source (`hardLockCount`) : « Vous regardez la version
 {viewed}, mais les données en cours sont celles de la version {source} ({n} verrou(s)). La
 régénération repartira de la version {source}. Pour repartir de la version {viewed}, chargez
