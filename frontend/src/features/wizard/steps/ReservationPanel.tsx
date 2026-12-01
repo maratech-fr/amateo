@@ -15,7 +15,7 @@ import type { Venue } from "@/shared/structure/venues";
 import { completeBlockOnCase } from "../lib/blockOccupancy";
 import { occupantsBySlot, effectiveSlotCapacity, reservedTeamsBySlot, slotKey } from "../lib/reservationSlots";
 import { closuresByVenue, closurePeriodLabel, isSlotClosed } from "../lib/venueClosures";
-import { useGridSlots, useReservations, useSharedTrainingBlocks, useTeamSoloBudgets, useVenueTravelTimes, useWizardConstraints } from "../queries";
+import { useGridSlots, useReservations, useSharedTrainingBlocks, useTeamSoloBudgets, useVenueTravelTimes, useEntryConstraints } from "../queries";
 import { ReservationGrid } from "./ReservationGrid";
 import { SlotReservationModal } from "./SlotReservationModal";
 
@@ -56,7 +56,7 @@ export function ReservationPanel({
   const { data: slots = [] } = useGridSlots(schedulePlanId);
   const { data: reservations = [] } = useReservations(schedulePlanId);
   const { data: coachPlayers = [] } = useCoachPlayers();
-  const { data: holdConstraints = [] } = useWizardConstraints(entryId);
+  const { data: holdConstraints = [] } = useEntryConstraints(entryId);
   // P2-51 — les BLOCS de mutualisation de la portée courante (SEULE notion), posables sur un
   // créneau libre comme une équipe. En portée socle le provider renvoie socle ET périodes : on ne
   // garde que le socle.

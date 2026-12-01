@@ -96,6 +96,10 @@ export const WIZARD_TEXTS = {
   colLevel: "Niveau",
   colActions: "Actions",
   deleteConstraintTitle: "Supprimer cette contrainte ?",
+  deleteCopyHint: "Pour la retrouver plus tard, éteignez-la au lieu de la supprimer.",
+  periodRuleAppliesAria: (name: string) => `${name} appliquée cette période`,
+  periodRulesOff: (count: number) =>
+    `${count} contrainte${count > 1 ? "s" : ""} du planning de saison ${count > 1 ? "sont désactivées" : "est désactivée"} pour cette période — activez celles qui s'appliquent pendant les vacances.`,
   coachDaysUnavailableLegend: "Jours d'indisponibilité",
   coachDaysAvailableOnlyLegend: "Jours de disponibilité exclusive",
   dayPreferredLegend: "Jours à privilégier",

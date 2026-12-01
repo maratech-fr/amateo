@@ -97,7 +97,7 @@ vi.mock("../queries", async () => {
     useCreateSharedTrainingBlock: () => ({ mutateAsync: h.stbCreate, isPending: false }),
     useUpdateSharedTrainingBlock: () => ({ mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
     useDeleteSharedTrainingBlock: () => ({ mutate: vi.fn() }),
-    useWizardConstraints: () => ({ data: h.constraints, isLoading: false, isError: false }),
+    useEntryConstraints: () => ({ data: h.constraints, isLoading: false, isError: false }),
     useDeleteConstraint: () => ({ mutate: h.deleteConstraint, mutateAsync: h.deleteConstraint, isPending: false }),
     // Contrat PR 8a (plan, §5) : la ligne de chaque équipe dans le planning ouvert. Comme le vrai hook, la liste se
     // relit après une écriture (le double se re-rend sur demande) et l'ancre reçue est capturée.

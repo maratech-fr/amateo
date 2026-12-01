@@ -37,8 +37,8 @@ const h = vi.hoisted(() => ({
   implicitRules: [] as ImplicitRuleSetting[],
   // P2-51 — les blocs de mutualisation, posables dans Réserver.
   sharedBlocks: [] as SharedTrainingBlock[],
-  // P2-59 — genèses/faits lus PAR entrée : la clé est l'id passé à useWizardConstraints
-  // (la semaine pour ses genèses, la mère pour ses faits). Vide → repli sur `list`.
+  // Les règles lues PAR plan : la clé est l'id passé à useWizardConstraints (le plan de la
+  // période ; P2-59 : ses genèses et les faits de sa mère y sont servis). Vide → repli sur `list`.
   byEntry: {} as Record<string, Constraint[]>,
   // Lot 9, PR 3 — la matrice de trajet servie (vide → encart absent) et le plan que chaque lecture de la règle de
   // trajet demande : le mock HONORE son argument.
@@ -75,16 +75,18 @@ const { activeVenuesState, activeTeamsState, reservationArgs, entryConflictsStat
 }));
 
 vi.mock("../queries", () => ({
-  useWizardConstraints: (entryId?: string | null, enabled = true) => {
-    constraintsArg.value = entryId;
+  useWizardConstraints: (planId?: string | null, enabled = true) => {
+    constraintsArg.value = planId;
     if (false === enabled) {
       return { data: [] };
     }
-    if (null != entryId && entryId in h.byEntry) {
-      return { data: h.byEntry[entryId] };
+    if (null != planId && planId in h.byEntry) {
+      return { data: h.byEntry[planId] };
     }
     return { data: h.list };
   },
+  // Les règles lues par entrée (le panneau « Réserver »), même repli.
+  useEntryConstraints: (entryId?: string | null) => ({ data: null != entryId && entryId in h.byEntry ? h.byEntry[entryId] : h.list }),
   usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
   useWizardTeamTags: () => ({ data: h.tags }),
   useWizardTeamTagAssignments: () => ({ data: h.tagAssignments }),
@@ -199,12 +201,6 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/session/queries")>()),
   useCanManage: () => session.canManage,
 }));
-// Stub : le comportement interne de PeriodConstraints est couvert par
-// PeriodSteps.test — ici on ne teste que son PLACEMENT par onglet (#9).
-vi.mock("./PeriodConstraints", () => ({
-  PeriodConstraints: ({ family }: { family?: string }) => <div data-testid="inherited-section">{family ?? "all"}</div>,
-}));
-
 import { ConstraintsStep } from "./ConstraintsStep";
 import { useWizardStore } from "../store";
 
@@ -1547,8 +1543,9 @@ describe("ConstraintsStep — Réserver : fermetures de gymnase (D2)", () => {
  * entrée RACINE n'a pas de mère : ses datées sont ses genèses, aucun fait hérité, aucun badge.
  */
 describe("ConstraintsStep — genèses de la semaine vs faits de la mère (P2-59)", () => {
-  const GENESIS = { id: "g1", name: "Fanion · pas lundi", scope: "TEAM", scopeTargetId: "t2", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [1] }, isActive: true } as Constraint;
-  const FACT = { id: "f1", name: "SM1 · pas dimanche", scope: "TEAM", scopeTargetId: "t1", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [7] }, isActive: true } as Constraint;
+  // Servies par le plan de la semaine (« plan-1 ») : chacune dit son entrée, la semaine ou la mère.
+  const GENESIS = { id: "g1", name: "Fanion · pas lundi", scope: "TEAM", scopeTargetId: "t2", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [1] }, isActive: true, calendarEntryId: "child-week", dated: true } as Constraint;
+  const FACT = { id: "f1", name: "SM1 · pas dimanche", scope: "TEAM", scopeTargetId: "t1", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [7] }, isActive: true, calendarEntryId: "mother-1", dated: true } as Constraint;
 
   beforeEach(() => {
     h.list = [];
@@ -1564,7 +1561,7 @@ describe("ConstraintsStep — genèses de la semaine vs faits de la mère (P2-59
     // La semaine "child-week" pend à la mère "mother-1" (titrée « Vacances d'été »).
     calendarEntryState.data = { parentEntryId: "mother-1" };
     calendarEntryById.map = { "mother-1": { parentEntryId: null, title: "Vacances d'été" } };
-    h.byEntry = { "child-week": [GENESIS], "mother-1": [FACT] };
+    h.byEntry = { "plan-1": [GENESIS, FACT] };
     useWizardStore.getState().startPeriodMode("child-week");
   });
   afterEach(() => {
@@ -1610,7 +1607,7 @@ describe("ConstraintsStep — genèses de la semaine vs faits de la mère (P2-59
     const user = userEvent.setup();
     calendarEntryState.data = { parentEntryId: null };
     calendarEntryById.map = {};
-    h.byEntry = { "child-week": [GENESIS] };
+    h.byEntry = { "plan-1": [GENESIS] };
     renderWithProviders(<ConstraintsStep />);
     await user.click(screen.getByRole("button", { name: "Jours" }));
 
