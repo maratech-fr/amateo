@@ -1,3 +1,5 @@
+import { TEAMS_TEXTS } from "@/features/wizard/texts/teams";
+
 import { expect, test, type Page } from "./fixtures";
 import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHolidayFreeMonday, forceTheme, frMonthLabel, isoLocal, loginSeededClub, registerAndVerify, settleVeil, sweepCalendarEntriesTitled, uniqueAra } from "./support";
 
@@ -20,9 +22,9 @@ import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHoliday
  *
  * Décor : la naissance copie les règles de la version EN VIGUEUR du planning de saison (`PlanBirth`), pas son état
  * vivant — une règle ajoutée par le test au planning de saison ne serait pas copiée ; on prend donc une règle du club
- * seedé. L'équipe décochée n'a aucune réservation dans la période (une équipe décochée garde aujourd'hui la séance de sa
- * réservation, relevé de `backend/tests/Integration/Plans/SidelinedTeamPinsTest.php`, qui garde le même filtre au
- * niveau de la demande au moteur, à côté d'`Integration/ScheduleConstraintBuilderOverlayTest`). Tout est retiré en
+ * seedé. L'équipe décochée n'a aucune réservation dans la période : rien ne la concerne, elle se décoche sans fenêtre
+ * (lot 6, PR 8d ; la fenêtre, avec un créneau réservé : le second test). Le filtre de la demande au moteur :
+ * `backend/tests/Integration/Plans/SidelinedTeamPinsTest.php`, à côté d'`Integration/ScheduleConstraintBuilderOverlayTest`. Tout est retiré en
  * `finally` : la règle de la période, puis l'entrée de calendrier (plan, grille et versions en cascade).
  */
 
@@ -264,6 +266,10 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
  * Décor : un club NEUF, né par l'inscription réelle (le planning de saison du club seedé sert aux autres specs, on ne
  * le régénère pas). Trois équipes saisies dans l'étape Équipes ; un gymnase, dix créneaux et un coach posés par l'API
  * (ce que le geste n'éprouve pas). Le compte du gestionnaire s'efface en `finally`.
+ *
+ * Lot 6, PR 8d (ligne 55 du plan) : l'équipe décochée a un créneau réservé ; décocher ouvre la fenêtre de ce qui la
+ * concerne, « Décocher » l'écrit et le créneau réservé part du planning de saison. La décoche sans fenêtre (rien ne
+ * concerne l'équipe) : le premier test de ce fichier.
  */
 test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune séance après la génération", async ({ page }) => {
   test.setTimeout(300_000);
@@ -302,10 +308,21 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
     }
     const sidelined = page.getByRole("checkbox", { name: "U13M1 participe à ce planning" });
     await expect(sidelined, "témoin : une équipe naît cochée dans le planning de saison").toBeChecked({ timeout: 20_000 });
+    const sidelinedId = (await collectAll(page, "/api/teams")).find((t) => "U13M1" === t.name)?.id as string;
+    const reserved = await page.request.post("/api/reservations", {
+      headers: { "Content-Type": "application/json" },
+      data: { teamId: sidelinedId, venueId, dayOfWeek: 2, startTime: "18:00", durationMinutes: 90, schedulePlanId: seasonPlanId },
+    });
+    expect(reserved.ok(), `créneau réservé de U13M1 (HTTP ${reserved.status()})`).toBeTruthy();
+    await sidelined.click();
+    const uncheckDialog = page.getByRole("dialog");
+    await expect(uncheckDialog, "un créneau réservé concerne U13M1 : la fenêtre s'ouvre").toBeVisible({ timeout: 15_000 });
     const lineWritten = writeTo(page, "/api/plan_teams");
-    await sidelined.click(); // case contrôlée : elle bascule au retour du serveur
+    await uncheckDialog.getByRole("button", { name: TEAMS_TEXTS.uncheckConfirm }).click(); // case contrôlée : elle bascule au retour du serveur
     await lineWritten;
     await expect(sidelined).not.toBeChecked();
+    const left = (await collectAll(page, `/api/reservations?schedulePlanId=${seasonPlanId}`)).filter((r) => r.teamId === sidelinedId);
+    expect(left, "décochée, U13M1 perd son créneau réservé du planning de saison").toEqual([]);
     await expect(page.getByRole("checkbox", { name: "SM1 participe à ce planning" }), "la case d'une autre équipe ne bouge pas").toBeChecked();
 
     // --- Les étapes suivantes, jusqu'à la génération.

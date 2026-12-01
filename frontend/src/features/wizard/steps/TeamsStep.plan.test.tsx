@@ -74,6 +74,8 @@ const h = vi.hoisted(() => ({
   updateOverride: vi.fn(),
   deleteOverride: vi.fn(),
   updateTeam: vi.fn(),
+  // Lot 6, PR 8d : l'annonce « décocher » servie par ligne du plan ; une ligne absente = rien ne concerne l'équipe.
+  uncheckImpacts: {} as Record<string, unknown[]>,
 }));
 
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
@@ -115,6 +117,11 @@ vi.mock("../queries", async () => {
       return { data: h.lines, isError: false, isLoading: false, isPending: false, refetch: vi.fn() };
     },
     useUpdatePlanTeam: () => ({ mutate: h.updatePlanTeam, mutateAsync: h.updatePlanTeam, isPending: false }),
+    // Contrat PR 8d (plan, §5) : l'annonce de la ligne visée, lue seulement quand une ligne est visée.
+    usePlanTeamUncheckImpact: (planTeamId: string | null) =>
+      null === planTeamId
+        ? { data: undefined, isError: false, isLoading: false, isPending: true }
+        : { data: { lines: h.uncheckImpacts[planTeamId] ?? [] }, isError: false, isLoading: false, isPending: false },
     // L'écran d'avant (réglage épars de période) : présent pour que l'étape d'aujourd'hui se rende.
     useTeamPeriodOverrides: () => ({ data: [], isError: false, isLoading: false, refetch: vi.fn() }),
     useCreateTeamPeriodOverride: () => ({ mutate: h.createOverride, mutateAsync: h.createOverride, isPending: false }),
@@ -196,6 +203,7 @@ beforeEach(() => {
   h.seasonLinks = [];
   h.deleteLink.mockClear();
   h.constraints = [];
+  h.uncheckImpacts = {};
   openPlanInStore(null);
 });
 
@@ -214,6 +222,39 @@ describe("étape Équipes unique — la case « participe » de chaque planning"
     // Chaque planning a sa case : aucune autre écriture, ni sur l'équipe, ni sur un réglage de période.
     expect(h.updateTeam).not.toHaveBeenCalled();
     expect(h.createOverride).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Lot 6, PR 8d (ligne 55 du plan) : décocher une équipe que quelque chose concerne dans ce planning ouvre la fenêtre de
+   * l'annonce, et rien ne s'écrit avant « Décocher » (« Annuler » laisse la case cochée) ; une équipe que rien ne concerne
+   * se décoche sans fenêtre. La fenêtre elle-même : `UncheckTeamDialog.test.tsx`.
+   */
+  it.each([
+    ["planning de saison", null, "plan-saison"],
+    ["période", "plan-1", "plan-1"],
+  ])("%s : la fenêtre s'ouvre si quelque chose concerne l'équipe, la case se décoche sans fenêtre sinon", async (_label, planId, linePlan) => {
+    const user = userEvent.setup();
+    if (null !== planId) {
+      openPeriod();
+    }
+    h.lines = [line(T1, linePlan), line(T2, linePlan)];
+    h.uncheckImpacts = { "pt-t1": [{ key: "plan_team_reservation", count: 1, one: "créneau réservé", many: "créneaux réservés", effect: "removed" }] };
+    renderWithProviders(<TeamsStep />);
+
+    await user.click(screen.getByRole("checkbox", { name: /^SM1/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(writesFor(T1), "rien ne s'écrit avant « Décocher »").toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: TEAMS_TEXTS.uncheckCancel }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(writesFor(T1), "« Annuler » n'écrit rien").toEqual([]);
+
+    await user.click(screen.getByRole("checkbox", { name: /^SM1/ }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: TEAMS_TEXTS.uncheckConfirm }));
+    expect(writesFor(T1)).toEqual([expect.objectContaining({ participates: false })]);
+
+    await user.click(screen.getByRole("checkbox", { name: /^U13/ }));
+    expect(screen.queryByRole("dialog"), "rien ne concerne U13 : pas de fenêtre").not.toBeInTheDocument();
+    expect(writesFor(T2)).toEqual([expect.objectContaining({ participates: false })]);
   });
 
   it("période : la case se lit et s'écrit sur la ligne du plan de la période", async () => {
