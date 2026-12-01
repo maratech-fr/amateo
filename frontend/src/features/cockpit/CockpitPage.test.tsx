@@ -20,7 +20,6 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 vi.mock("@/features/planning/queries", () => ({
   useSlots: () => ({ data: [], isLoading: false }),
   useSchedules: () => ({ data: [{ id: "s1", name: "Planning A", status: "COMPLETED", score: 9011, createdAt: "", updatedAt: "", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }] }),
-  useReopenSchedule: () => ({ mutate: vi.fn(), isPending: false }),
   // P2-36 — useWeekAdapt (dans RadarPanel) lit useDeleteSchedule pour la découpe destructive.
   useDeleteSchedule: () => ({ mutateAsync: vi.fn(), isPending: false }),
   // P4-269 — SeasonPlanBanner lit le radar « personne à deux endroits » du planning en vigueur.
