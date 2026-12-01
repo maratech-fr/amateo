@@ -21,14 +21,14 @@ import { type Team, useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
 
 import type { PlanTeam, PlanTeamPayload } from "../api";
-import { useDeleteConstraint, usePlanTeams, usePlanTeamUncheckImpact, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
+import { useDeleteConstraint, useFetchPlanTeamUncheckImpact, usePlanTeams, usePlanTeamUncheckImpact, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
 import { useWizardStore } from "../store";
 import { WIZARD_TEXTS } from "../texts";
 import { TEAMS_TEXTS } from "../texts/teams";
 import { PeriodPlanOpener } from "./PeriodPlanOpener";
 import { StructureLink } from "./StructureLink";
 import { DailyCapMarker } from "./TeamDailyCapPanel";
-import { UncheckTeamDialog } from "./UncheckTeamDialog";
+import { type UncheckedTeamImpact, UncheckTeamDialog } from "./UncheckTeamDialog";
 
 /**
  * Étape Équipes, une pour tous les plannings (lot 6) : l'éditeur de « Structure du club » reçoit les colonnes du
@@ -186,6 +186,14 @@ function PlanSessionsField({ team, line, disabled, onCommit }: { team: Team; lin
   );
 }
 
+/** Une ligne qu'un préréglage change ; `confirmToken` = le jeton de l'annonce lue quand le préréglage la décoche. */
+interface RampChange {
+  team: Team;
+  line: PlanTeam;
+  participates: boolean;
+  confirmToken?: string;
+}
+
 function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendarEntryId: string }) {
   const { query, update, lineOf, write, toggle, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
@@ -212,24 +220,61 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
   // Préréglages : cocher chaque équipe jusqu'à un rang, décocher les autres. Seules les lignes qui changent s'écrivent ;
   // « appliquée » ne se dit que sur des écritures réelles, toutes réussies.
+  const applyRamp = async (changes: RampChange[]) => {
+    const writes = changes.map((c) =>
+      update.mutateAsync(undefined === c.confirmToken ? { id: c.line.id, body: { participates: c.participates } } : { id: c.line.id, body: { participates: c.participates }, confirmToken: c.confirmToken }),
+    );
+    const results = await Promise.allSettled(writes);
+    if (0 === writes.length) {
+      // La carte locale peut être périmée : on le constate et on relit, sans dire « appliquée ».
+      toast.success(TEAMS_TEXTS.rampNothingToWrite);
+      void query.refetch();
+    } else if (!results.some((r) => "rejected" === r.status)) {
+      toast.success(TEAMS_TEXTS.rampApplied);
+    }
+  };
+  // Lot 6, PR 8d — un préréglage qui décoche lit d'abord l'annonce de chaque équipe décochée : si l'une perd quelque chose
+  // (ou si une annonce est illisible), UNE fenêtre les nomme toutes et rien ne s'écrit avant « Décocher », chaque ligne
+  // avec le jeton de SA annonce.
+  const fetchUncheckImpact = useFetchPlanTeamUncheckImpact();
+  const [rampConfirm, setRampConfirm] = useState<{ changes: RampChange[]; count: number; teams: UncheckedTeamImpact[]; failed: boolean } | null>(null);
   const rampTo = async (upToIndex: number) => {
     if (busy) {
       return;
     }
     setBusy(true);
     try {
-      const writes = groups
-        .flatMap((group, index) => group.teams.map((team) => ({ line: lineOf.get(team.id), participates: index <= upToIndex })))
-        .filter((w): w is { line: PlanTeam; participates: boolean } => undefined !== w.line && w.line.participates !== w.participates)
-        .map((w) => update.mutateAsync({ id: w.line.id, body: { participates: w.participates } }));
-      const results = await Promise.allSettled(writes);
-      if (0 === writes.length) {
-        // La carte locale peut être périmée : on le constate et on relit, sans dire « appliquée ».
-        toast.success(TEAMS_TEXTS.rampNothingToWrite);
-        void query.refetch();
-      } else if (!results.some((r) => "rejected" === r.status)) {
-        toast.success(TEAMS_TEXTS.rampApplied);
+      const changes: RampChange[] = groups
+        .flatMap((group, index) => group.teams.map((team) => ({ team, line: lineOf.get(team.id), participates: index <= upToIndex })))
+        .filter((c): c is RampChange => undefined !== c.line && c.line.participates !== c.participates);
+      const unchecks = changes.filter((c) => !c.participates);
+      if (unchecks.length > 0) {
+        const read = await Promise.allSettled(unchecks.map((c) => fetchUncheckImpact(c.line.id)));
+        const failed = read.some((r) => "rejected" === r.status);
+        const teams: UncheckedTeamImpact[] = [];
+        read.forEach((r, i) => {
+          if ("fulfilled" === r.status) {
+            unchecks[i].confirmToken = r.value.confirmToken;
+            if (r.value.lines.length > 0) {
+              teams.push({ teamName: unchecks[i].team.name, lines: r.value.lines });
+            }
+          }
+        });
+        if (failed || teams.some((t) => t.lines.some((l) => "removed" === l.effect))) {
+          setRampConfirm({ changes, count: unchecks.length, teams, failed });
+          return;
+        }
       }
+      await applyRamp(changes);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmRamp = async (changes: RampChange[]) => {
+    setRampConfirm(null);
+    setBusy(true);
+    try {
+      await applyRamp(changes);
     } finally {
       setBusy(false);
     }
@@ -279,6 +324,18 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
   return (
     <div aria-busy={busy}>
       {uncheckDialog}
+      <UncheckTeamDialog
+        open={null !== rampConfirm}
+        teamName=""
+        impactFailed={rampConfirm?.failed ?? false}
+        ramp={null === rampConfirm ? undefined : { count: rampConfirm.count, teams: rampConfirm.teams }}
+        onConfirm={() => {
+          if (null !== rampConfirm) {
+            void confirmRamp(rampConfirm.changes);
+          }
+        }}
+        onCancel={() => setRampConfirm(null)}
+      />
       <StructureLink lead={TEAMS_TEXTS.structureLinkLeadPeriod} />
       <p className="mb-3 text-sm text-muted-foreground">{"closure" === entry?.periodType ? TEAMS_TEXTS.periodIntroClosure : TEAMS_TEXTS.periodIntroHoliday}</p>
       {loaded && groups.length > 0 ? (

@@ -135,6 +135,11 @@ export const TEAMS_TEXTS = {
   uncheckImpactLoadError: "Impossible de vérifier ce qui concerne cette équipe dans ce planning. Réessayez plus tard.",
   uncheckConfirm: "Décocher",
   uncheckCancel: "Annuler",
+  // Lot 6, PR 8d : la même fenêtre pour un préréglage de période, qui décoche plusieurs équipes d'un coup.
+  uncheckRampTitle: (count: number) => (count > 1 ? `Décocher ${count} équipes de ce planning ?` : "Décocher une équipe de ce planning ?"),
+  uncheckRampIntro: "Voici ce qui concerne chacune dans ce planning.",
+  uncheckRampFoot: "Règles, passerelles et groupes reviennent tels quels si vous les recochez. Vos autres plannings ne changent pas.",
+  uncheckRampImpactLoadError: "Impossible de vérifier ce qui concerne ces équipes dans ce planning. Réessayez plus tard.",
   planSessionsLabel: "séances",
   planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
   planLinesLoadError: "Impossible de charger les équipes de ce planning.",

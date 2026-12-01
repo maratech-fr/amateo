@@ -608,6 +608,22 @@ export function usePlanTeamUncheckImpact(planTeamId: string | null) {
   });
 }
 
+/**
+ * Lot 6, PR 8d — la même annonce, lue à la demande pour plusieurs lignes (un préréglage de période décoche plusieurs
+ * équipes d'un coup) ; jamais en cache, l'écran dit l'échec lui-même.
+ */
+export function useFetchPlanTeamUncheckImpact() {
+  const queryClient = useQueryClient();
+  return (planTeamId: string) =>
+    queryClient.fetchQuery({
+      queryKey: ["wizard", "plan_team_uncheck_impact", planTeamId],
+      queryFn: () => wizardApi.fetchPlanTeamUncheckImpact(planTeamId),
+      staleTime: 0,
+      gcTime: 0,
+      meta: { ownsError: true },
+    });
+}
+
 /** Écrit la ligne d'une équipe ; les réglages de période servis depuis ces lignes et le budget solo se relisent. */
 export function useUpdatePlanTeam(planId: string) {
   const queryClient = useQueryClient();

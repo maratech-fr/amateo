@@ -1,7 +1,13 @@
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 
-import type { UncheckImpact } from "../api";
+import type { UncheckImpact, UncheckImpactLine } from "../api";
 import { TEAMS_TEXTS } from "../texts/teams";
+
+/** Une équipe d'un préréglage et les lignes de son annonce. */
+export interface UncheckedTeamImpact {
+  teamName: string;
+  lines: UncheckImpactLine[];
+}
 
 interface UncheckTeamDialogProps {
   open: boolean;
@@ -11,46 +17,73 @@ interface UncheckTeamDialogProps {
   impactLoading?: boolean;
   /** L'annonce n'a pas pu être lue : on le DIT, on ne prétend pas que rien ne concerne l'équipe. */
   impactFailed?: boolean;
+  /**
+   * Préréglage de période : plusieurs équipes décochées d'un coup, chacune nommée avec ses lignes ; `count` = le nombre
+   * d'équipes que le préréglage décoche. Remplace `teamName` et `impact`.
+   */
+  ramp?: { count: number; teams: UncheckedTeamImpact[] };
   onConfirm: () => void;
   onCancel: () => void;
+}
+
+function ImpactLines({ lines }: { lines: UncheckImpactLine[] }) {
+  return (
+    <ul className="mt-2 list-disc space-y-0.5 pl-5 text-foreground">
+      {lines.map((line) => (
+        <li key={line.key}>
+          {line.count} {line.count > 1 ? line.many : line.one}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
  * Lot 6, PR 8d — décocher une équipe d'un planning : ce qui la concerne DANS CE PLANNING, compté par le serveur
  * (réservations retirées, règles, passerelles et groupes en sommeil), avant le geste. Patron `DeleteConfirm` :
- * « Décocher » reste inactif tant que l'annonce n'a pas répondu, ou si elle a échoué.
+ * « Décocher » reste inactif tant que l'annonce n'a pas répondu, ou si elle a échoué. Un préréglage de période passe
+ * `ramp` : une seule fenêtre pour toutes les équipes qu'il décoche.
  */
-export function UncheckTeamDialog({ open, teamName, impact, impactLoading = false, impactFailed = false, onConfirm, onCancel }: UncheckTeamDialogProps) {
+export function UncheckTeamDialog({ open, teamName, impact, impactLoading = false, impactFailed = false, ramp, onConfirm, onCancel }: UncheckTeamDialogProps) {
   const lines = impact?.lines ?? [];
+  const announcement =
+    undefined === ramp ? (
+      lines.length > 0 ? (
+        <>
+          <p className="text-foreground">{TEAMS_TEXTS.uncheckIntro}</p>
+          <ImpactLines lines={lines} />
+          <p className="mt-3">{TEAMS_TEXTS.uncheckFoot}</p>
+        </>
+      ) : null
+    ) : ramp.teams.length > 0 ? (
+      <>
+        <p className="text-foreground">{TEAMS_TEXTS.uncheckRampIntro}</p>
+        {ramp.teams.map((team) => (
+          <div key={team.teamName} className="mt-2">
+            <p className="font-medium text-foreground">{team.teamName}</p>
+            <ImpactLines lines={team.lines} />
+          </div>
+        ))}
+        <p className="mt-3">{TEAMS_TEXTS.uncheckRampFoot}</p>
+      </>
+    ) : null;
   const description = (
     <>
       {impactLoading ? <p>{TEAMS_TEXTS.uncheckImpactLoading}</p> : null}
-      {impactFailed ? <p className="font-medium text-foreground">{TEAMS_TEXTS.uncheckImpactLoadError}</p> : null}
-      {lines.length > 0 ? (
-        <>
-          <p className="text-foreground">{TEAMS_TEXTS.uncheckIntro}</p>
-          <ul className="mt-2 list-disc space-y-0.5 pl-5 text-foreground">
-            {lines.map((line) => (
-              <li key={line.key}>
-                {line.count} {line.count > 1 ? line.many : line.one}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-3">{TEAMS_TEXTS.uncheckFoot}</p>
-        </>
-      ) : null}
+      {impactFailed ? <p className="font-medium text-foreground">{undefined === ramp ? TEAMS_TEXTS.uncheckImpactLoadError : TEAMS_TEXTS.uncheckRampImpactLoadError}</p> : null}
+      {announcement}
     </>
   );
 
   return (
     <ConfirmDialog
       open={open}
-      title={TEAMS_TEXTS.uncheckTitle(teamName)}
+      title={undefined === ramp ? TEAMS_TEXTS.uncheckTitle(teamName) : TEAMS_TEXTS.uncheckRampTitle(ramp.count)}
       description={description}
       confirmLabel={TEAMS_TEXTS.uncheckConfirm}
       cancelLabel={TEAMS_TEXTS.uncheckCancel}
       destructive
-      confirmDisabled={impactLoading || impactFailed || undefined === impact || null === impact}
+      confirmDisabled={impactLoading || impactFailed || (undefined === ramp && (undefined === impact || null === impact))}
       onConfirm={onConfirm}
       onCancel={onCancel}
     />
