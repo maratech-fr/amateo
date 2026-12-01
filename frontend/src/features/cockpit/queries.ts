@@ -573,12 +573,29 @@ export function useDeleteEntry() {
     // The backend cascades the entry's dated constraints AND its overlay
     // schedule on delete → schedules and conflicts must refresh too, or the
     // baseline banner keeps counting a ghost overlay ("Voir le plan" → 404).
-    mutationFn: (id: string) => cockpitApi.deleteCalendarEntry(id),
+    // Lot 6, PR 9 — `confirm` = le jeton de l'annonce vue, exigé quand la période emporte un planning validé.
+    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => cockpitApi.deleteCalendarEntry(id, confirm),
     onSuccess: () => {
       invalidateEntries(queryClient);
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
       void queryClient.invalidateQueries({ queryKey: ["entry-conflicts"] });
     },
+  });
+}
+
+/**
+ * Lot 6, PR 9 — l'annonce serveur de la suppression d'une période, lue à l'ouverture de la confirmation (`id` non nul)
+ * et jamais gardée en cache : un planning a pu être validé entre deux ouvertures.
+ */
+export function useCalendarEntryDeletionImpact(id: string | null) {
+  return useQuery({
+    // Clé hors de `calendar-entries` : la suppression invalide ce préfixe, et relire l'annonce d'une période effacée
+    // rendrait un 404.
+    queryKey: ["calendar-entry-deletion-impact", id],
+    queryFn: () => cockpitApi.getCalendarEntryDeletionImpact(id ?? ""),
+    enabled: null !== id,
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 

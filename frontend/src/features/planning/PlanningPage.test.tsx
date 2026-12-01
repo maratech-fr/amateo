@@ -12,7 +12,7 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
-import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reopenSchedule, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
 import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
 import type { Schedule } from "./api";
@@ -127,7 +127,6 @@ vi.mock("./api", () => {
   EngineTimeoutError,
   EngineVerificationInterruptedError,
   VerdictAbandonedError,
-  reopenSchedule: vi.fn(),
   reworkSchedule: vi.fn(() => Promise.resolve({ id: "work-1" })),
   fillSchedule: vi.fn(() => Promise.resolve({ id: "sched-fill" })),
   listSchedules: vi.fn(() => Promise.resolve([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" }])),
@@ -1266,13 +1265,12 @@ describe("PlanningPage (integration)", () => {
   });
 
   // planning lifecycle (§7.1) — lot 5 : le planning de saison en vigueur ne se rouvre plus, il se
-  // RETRAVAILLE (son refus serveur : `Security/SeasonPlanInForceTest::testReopeningTheSeasonPlanIsRefused`).
-  // Une période validée se rouvre toujours (dernier cas du bloc).
-  describe("retravailler le socle, rouvrir une période (le plan en vigueur)", () => {
+  // RETRAVAILLE ; depuis le lot 6 (PR 9) une période validée aussi (dernier cas du bloc). « Rouvrir » n'existe plus
+  // (serveur : `Security/SeasonPlanInForceTest::testReopenNoLongerExists`).
+  describe("retravailler le plan en vigueur, socle ou période", () => {
     const validated: Schedule[] = [{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }];
 
     beforeEach(() => {
-      vi.mocked(reopenSchedule).mockReset(); // per-test call count + queued once-values
       vi.mocked(reworkSchedule).mockReset();
     });
 
@@ -1297,26 +1295,32 @@ describe("PlanningPage (integration)", () => {
       await waitFor(() => expect(navigate).toHaveBeenCalledWith("/wizard"));
       expect(vi.mocked(reworkSchedule)).toHaveBeenCalledTimes(1);
       expect(vi.mocked(reworkSchedule).mock.calls[0]?.[0]).toBe(SID);
-      expect(vi.mocked(reopenSchedule)).not.toHaveBeenCalled();
       expect(useWizardStore.getState().mode).toBe("season");
       expect(useWizardStore.getState().calendarEntryId).toBeNull();
       expect(useWizardStore.getState().stepId).toBe("generate");
     });
 
-    // NR (défaut 3) — le REVERS : rouvrir un OVERLAY déclare le mode PÉRIODE ancré sur
-    // l'entrée DE CE plan (schedulePlanId → plan → calendarEntryId), jamais la saison.
-    it("Rouvrir un OVERLAY déclare le mode PÉRIODE sur l'entrée de CE plan", async () => {
+    // Lot 6, PR 9, ligne 38 (axe planning lifecycle) : une PÉRIODE validée se RETRAVAILLE comme le socle — le geste
+    // crée la copie de travail (jamais « Rouvrir », qui n'existe plus), puis déclare le mode PÉRIODE ancré sur
+    // l'entrée DE CE plan (schedulePlanId → plan → calendarEntryId), jamais la saison (NR défaut 3, le revers du cas
+    // précédent). Jumeau serveur : `Security/LoadedVersionIsTheOnlyEditableTest` (période retravaillée).
+    it("« Retravailler » une PÉRIODE validée confirme, crée la copie, puis déclare le mode PÉRIODE sur l'entrée de CE plan", async () => {
       const user = userEvent.setup();
       // On part en mode saison pour prouver le passage EN période (et la bonne entrée).
       useWizardStore.getState().exitPeriodMode();
       const overlayValidated: Schedule[] = [{ id: "ov-1", name: "Ajustement", status: "COMPLETED", score: null, createdAt: "2026-09-10T00:00:00Z", updatedAt: "2026-09-10T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", isChosen: true }];
       vi.mocked(listSchedules).mockResolvedValue(overlayValidated);
       plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: "ov-1" }];
-      vi.mocked(reopenSchedule).mockResolvedValueOnce({});
-      renderWithProviders(<PlanningPage scopePlanId="ete-plan" />); // Nouveau contrat : Rouvrir vit sur /planning autonome
+      vi.mocked(reworkSchedule).mockResolvedValueOnce({ id: "work-ov" });
+      renderWithProviders(<PlanningPage scopePlanId="ete-plan" />); // le geste vit sur /planning autonome
 
-      await user.click(await screen.findByRole("button", { name: /rouvrir/i }));
+      await user.click(await screen.findByRole("button", { name: PLANNING_TEXTS.rework }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: PLANNING_TEXTS.rework }));
+
       await waitFor(() => expect(navigate).toHaveBeenCalledWith("/wizard"));
+      expect(vi.mocked(reworkSchedule)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(reworkSchedule).mock.calls[0]?.[0]).toBe("ov-1");
       expect(useWizardStore.getState().mode).toBe("period");
       expect(useWizardStore.getState().calendarEntryId).toBe("e-ete");
       expect(useWizardStore.getState().stepId).toBe("generate");
@@ -2966,14 +2970,12 @@ describe("PlanningPage — version antérieure (P4-98)", () => {
     // Ces mocks sont partagés au niveau module (des cas plus haut valident/rouvrent) : on remet
     // leur historique à zéro pour prouver que c'est CE clic, et lui seul, qui n'écrit rien.
     vi.mocked(validateSchedule).mockClear();
-    vi.mocked(reopenSchedule).mockClear();
     await user.click(openButton);
 
     // Sélection LOCALE de la dernière version…
     expect(usePlanningStore.getState().selectedScheduleId).toBe("new");
     // …aucune écriture serveur (la version en vigueur reste le calendrier)…
     expect(validateSchedule).not.toHaveBeenCalled();
-    expect(reopenSchedule).not.toHaveBeenCalled();
     // …et aucune redirection (jamais de navigate automatique).
     expect(navigate).not.toHaveBeenCalled();
   });

@@ -437,53 +437,6 @@ final class CalendarEntryApiTest extends WebTestCase
         self::assertNull($this->em->getRepository(ScheduleSlotTemplate::class)->find($slotId), 'overlay slots must be purged');
     }
 
-    public function testDeletingPeriodWhoseOverlayIsChosenIsRefused(): void
-    {
-        [$user, $club, $season] = $this->seed('CE17');
-
-        // The period entry first: its plan is keyed on the entry, so the overlay
-        // must carry calendarEntryId to belong to it.
-        $this->scopeGucToClub($club->getId());
-        $entry = new CalendarEntry;
-        $entry->setClubId($club->getId());
-        $entry->setSeasonId($season->getId());
-        $entry->setKind(CalendarEntryKind::PERIOD);
-        $entry->setPeriodType(CalendarEntryPeriodType::CLOSURE);
-        $entry->setTitle('Gym fermé');
-        $entry->setStartDate(new DateTimeImmutable('2026-05-04'));
-        $entry->setEndDate(new DateTimeImmutable('2026-05-10'));
-        $this->em->persist($entry);
-        $this->em->flush();
-        // ADR-0002 lot C : le plan naît du geste. Rejoué ici — sans lui, l'overlay ne
-        // se rattacherait à aucun plan et ne pourrait pas être pointé.
-        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
-        $planId = $provisioner->provisionPeriodPlan($entry->getId());
-
-        $overlay = new Schedule;
-        $overlay->setClubId($club->getId());
-        $overlay->setSeasonId($season->getId());
-        $overlay->setSchedulePlanId($planId);
-        $overlay->setName('Overlay en vigueur');
-        $overlay->setStatus(ScheduleStatus::COMPLETED);
-        $this->em->persist($overlay);
-        // lot D : numéroter SOUS le plan de la période (linkSchedule lit le plan déjà posé,
-        // sans flush préalable — il fait l'INSERT unique avec version ≥ 1) AVANT de pointer.
-        // choosePlanVersion ne re-lie alors plus (version ≠ 0) : il pointe le plan de la
-        // période sur cet overlay — c'est ce pointeur qui le met « en vigueur ».
-        $provisioner->linkSchedule($overlay);
-        $this->choosePlanVersion($overlay); // le plan de la période POINTE l'overlay → en vigueur (lot D-b)
-
-        // The entry-delete cascade must not bypass the read-only guard: the period's
-        // plan POINTS at this overlay, so it is in force.
-        $this->client->request('DELETE', "/api/calendar_entries/{$entry->getId()}", [], [], $this->authHeaders($user, $club));
-        self::assertResponseStatusCodeSame(409);
-
-        $this->em->clear();
-        $this->scopeGucToClub($club->getId());
-        self::assertNotNull($this->em->getRepository(Schedule::class)->find($overlay->getId()), 'the overlay in force must survive');
-        self::assertNotNull($this->em->getRepository(CalendarEntry::class)->find($entry->getId()), 'the entry must survive');
-    }
-
     public function testPeriodWithOverlayCannotMutateIdentity(): void
     {
         [$user, $club, $season] = $this->seed('CE16');

@@ -26,16 +26,16 @@ use Symfony\Component\Routing\Attribute\Route;
 use Throwable;
 
 /**
- * « Retravailler » le planning de saison (lot 5) : copie la version en vigueur en une version de travail — ses
- * séances, sa copie du froid, son entrée figée — et y pose l'étoile (la version chargée). Le pointeur ne bouge pas :
- * la copie n'a aucun effet tant qu'elle n'est pas validée. L'état de travail n'est pas remis : des modifications déjà
- * en attente sont gardées.
+ * « Retravailler » un planning validé, de saison ou de période (lot 5, lot 6) : copie la version en vigueur en une
+ * version de travail — ses séances, sa copie du froid, son entrée figée — et y pose l'étoile (la version chargée). Le
+ * pointeur ne bouge pas : la version validée reste en vigueur (le calendrier, le radar des matchs) tant que la copie
+ * n'est pas validée. L'état de travail n'est pas remis : des modifications déjà en attente sont gardées.
  *
  * La copie naît à jour quand rien n'attend : son empreinte est alors celle du plan ; sinon elle garde celle de la
  * version en vigueur (elle se dit périmée, ce qui attend n'a pas été généré).
  *
- * Refus : version inconnue ou d'un autre club (le même 404) ; version qui n'est pas celle en vigueur d'un plan de
- * saison (409) ; génération en cours dans la saison (409).
+ * Refus : version inconnue ou d'un autre club (le même 404) ; version qui n'est pas celle en vigueur de son plan
+ * (409) ; génération en cours dans la saison (409).
  */
 #[AsController]
 #[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
@@ -43,7 +43,7 @@ final class ReworkScheduleController extends AbstractController implements Seaso
 {
     use ResolvesCurrentClubTrait;
 
-    public const string NOT_IN_FORCE_MESSAGE = 'Seule la version en vigueur du planning de saison se retravaille.';
+    public const string NOT_IN_FORCE_MESSAGE = 'Seule la version en vigueur d\'un planning se retravaille.';
 
     /** Colonnes d'une séance qui ne se recopient pas : son identité et sa version. */
     private const array SLOT_IDENTITY = ['id', 'scheduleId', 'version', 'createdAt', 'updatedAt'];
@@ -81,7 +81,7 @@ final class ReworkScheduleController extends AbstractController implements Seaso
             return $this->json(['error' => 'Planning introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        if (ScheduleStatus::COMPLETED !== $inForce->getStatus() || !$this->schedulePlanProvisioner->isSeasonSchedule($inForce)) {
+        if (ScheduleStatus::COMPLETED !== $inForce->getStatus()) {
             return $this->json(['error' => self::NOT_IN_FORCE_MESSAGE], Response::HTTP_CONFLICT);
         }
 
@@ -93,9 +93,10 @@ final class ReworkScheduleController extends AbstractController implements Seaso
         $planId = $inForce->getSchedulePlanId();
 
         return $this->entityManager->wrapInTransaction(function () use ($inForce, $planId): JsonResponse {
-            // Sous le verrou de la saison : le pointeur relu (une validation concurrente a pu le déplacer).
-            $this->schedulePlanProvisioner->lockPlanScope(SchedulePlanProvisioner::seasonScopeKey($inForce->getSeasonId()));
-            if ($inForce->getId() !== $this->schedulePlanProvisioner->chosenOfSeasonPlan($inForce->getSeasonId())) {
+            // Sous le verrou du plan (celui de la validation) : le pointeur relu (une validation concurrente a pu le
+            // déplacer).
+            $this->schedulePlanProvisioner->lockPlanScope($this->schedulePlanProvisioner->planScopeOf($inForce));
+            if (!$this->schedulePlanProvisioner->isChosen($inForce->getId())) {
                 return $this->json(['error' => self::NOT_IN_FORCE_MESSAGE], Response::HTTP_CONFLICT);
             }
 

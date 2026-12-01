@@ -27,7 +27,7 @@ Fonctionnalité: Un club ne voit jamais les données d'un autre club
       | régénérer un planning                        | Cette action est réservée aux gestionnaires. |
       | combler un planning de période               | Cette action est réservée aux gestionnaires. |
       | valider un planning                          | Cette action est réservée aux gestionnaires. |
-      | rouvrir un planning                          | Cette action est réservée aux gestionnaires. |
+      | retravailler un planning                     | Cette action est réservée aux gestionnaires. |
       | verrouiller une séance                       | Cette action est réservée aux gestionnaires. |
       | placer les matchs                            | Cette action est réservée aux gestionnaires. |
       | importer les rencontres                      | Cette action est réservée aux gestionnaires. |

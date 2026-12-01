@@ -1088,46 +1088,6 @@ function asChangesToConfirm(error: unknown): unknown {
   return error;
 }
 
-/** Thrown when reopening the season's chosen version would delete period overlays (409). */
-export class OverlaysExistError extends Error {
-  readonly count: number;
-  readonly overlays: { entryId: string; title: string }[];
-  /**
-   * Doléances déjà reçues sur les vacances à venir, emportées avec la collecte (Q8bis,
-   * P2-63) — annoncées en même temps que les plannings de période à refaire.
-   */
-  readonly coachWishCount: number;
-
-  constructor(count: number, overlays: { entryId: string; title: string }[], coachWishCount = 0) {
-    super("overlays_exist");
-    this.name = "OverlaysExistError";
-    this.count = count;
-    this.overlays = overlays;
-    this.coachWishCount = coachWishCount;
-  }
-}
-
-/**
- * Reopen the version the plan points at → the plan un-points it. Reopening the
- * season's chosen version with overlays
- * → 409 {code:"overlays_exist"} unless confirmDeleteOverlays is passed.
- */
-export async function reopenSchedule(id: string, opts?: { confirmDeleteOverlays?: boolean }): Promise<unknown> {
-  try {
-    return await api.post(`schedules/${id}/reopen`, opts?.confirmDeleteOverlays ? { json: { confirmDeleteOverlays: true } } : undefined).json();
-  } catch (error) {
-    if (error instanceof HTTPError && 409 === error.response.status) {
-      // ky 2.x parses the error body into error.data (re-reading the response
-      // throws "body stream already read").
-      const body = ((error as { data?: unknown }).data ?? {}) as { code?: string; count?: number; coachWishCount?: number; overlays?: { entryId: string; title: string }[] };
-      if ("overlays_exist" === body.code) {
-        throw new OverlaysExistError(body.count ?? 0, body.overlays ?? [], body.coachWishCount ?? 0);
-      }
-    }
-    throw error;
-  }
-}
-
 /** Delete a work version (server refuses the chosen version / in-flight with 409). */
 export const deleteSchedule = (id: string): Promise<void> => api.delete(`schedules/${id}`).then(() => undefined);
 

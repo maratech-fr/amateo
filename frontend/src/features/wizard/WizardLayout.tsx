@@ -386,7 +386,7 @@ export function WizardPage() {
       // démontage du wizard — le toast de succès arrive, et un échec est toasté
       // par le filet global MutationCache.onError (useDeleteEntry n'a pas d'onError).
       deleteEntry
-        .mutateAsync(entryId)
+        .mutateAsync({ id: entryId })
         .then(() => toast.success("Période retirée du calendrier"))
         .catch(() => { /* toasté par le filet global (queryClient.ts) */ });
     } else if ("has-version" === verdict) {

@@ -51,6 +51,7 @@ vi.mock("./queries", () => ({
   useCalendarEntries: () => ({ data: entriesData, isLoading: false, isError: false }),
   useSchedulePlans: () => ({ data: plansData }),
   useDeleteEntry: () => ({ mutate: deleteMutate, isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useEntryImpact: (id: string | null) => ({ data: null === id ? undefined : entryImpactData }),
   useEntryImpactList: (ids: string[]) => ids.map(() => ({ data: entryImpactData, isPending: false })),
   useClosureImpactPreview: () => ({ data: undefined, isPending: true, isFetching: true, isError: false, isSuccess: false }),
@@ -222,7 +223,7 @@ describe("VenueClosureCard — un gymnase qui ferme = un seul fait (C1, C8)", ()
       // la version régénérée n'a plus (correction finale 2) — servis, jamais recalculés ici.
       governingPlans: [{ entryId: "e-mars", title: "Vacances de mars", startDate: "2999-03-02", endDate: "2999-03-22", chosenScheduleId: "s-mars", loadedScheduleId: "s-mars", hasVersions: true, sessions: [], toRemove: { locks: 0, reservations: [] }, regeneratedWithout: true, regeneratedWithoutWeekdays: [2] }],
     });
-    deleteMutate.mockImplementation((_id: string, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
+    deleteMutate.mockImplementation((_vars: { id: string; confirm?: string }, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
     renderWithProviders(<VenueClosureCard />);
     await user.click(deleteButton());
 
@@ -233,14 +234,14 @@ describe("VenueClosureCard — un gymnase qui ferme = un seul fait (C1, C8)", ()
     expect(dialog).toHaveTextContent(/retrouver le mardi/);
     await user.click(within(dialog).getByRole("button", { name: "Supprimer" }));
 
-    expect(deleteMutate).toHaveBeenCalledWith("e1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "e1", confirm: undefined }, expect.anything());
     // Signature supposée : `closureDeletedToast(venue, planRegeneratedWithout?)`.
     expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(COCKPIT_TEXTS.closureDeletedToast("Mistral", "Vacances de mars"));
   });
 
   it("suppression sans plan régénéré sans le gymnase : toast « les séances reprennent le planning en vigueur »", async () => {
     const user = userEvent.setup();
-    deleteMutate.mockImplementation((_id: string, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
+    deleteMutate.mockImplementation((_vars: { id: string; confirm?: string }, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
     renderWithProviders(<VenueClosureCard />);
     await user.click(deleteButton());
     await user.click(within(confirmDialog()).getByRole("button", { name: "Supprimer" }));

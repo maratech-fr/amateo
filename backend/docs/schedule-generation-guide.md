@@ -137,7 +137,7 @@ Plusieurs gardes s'arrêtent **avant** la mise en file : rien n'est créé, aucu
 
 | Code | Cause | Que faire |
 |------|-------|-----------|
-| **409** | La version est celle que son plan **pointe** — c'est le planning en vigueur | La rouvrir d'abord : `POST /api/schedules/{id}/reopen` |
+| **409** | La version est celle que son plan **pointe** — c'est le planning en vigueur | La retravailler d'abord : `POST /api/schedules/{id}/rework` |
 | **422** | `GenerationComplexityGuard` : le problème dépasse les plafonds anti-DoS (A10) | Réduire le périmètre. Les plafonds valent ~10× un gros club FFBB : les franchir signale une donnée aberrante |
 | **422** | `OrphanPinGuard` : un verrou ou une réservation ne correspond plus à aucun créneau de la grille de période | Le message nomme le gymnase et le jour — redéfinis les créneaux, ou retire l'épinglage |
 
@@ -310,7 +310,7 @@ Le cycle compte **cinq** statuts :
 - `COMPLETED` peut repasser à `PENDING` si tu demandes une nouvelle génération (les anciens créneaux non verrouillés sont remplacés).
 - `FAILED` peut repasser à `PENDING` après correction des contraintes.
 - Seul le worker peut écrire `GENERATING`, `COMPLETED` ou `FAILED`.
-- La version que son plan **pointe** est le planning en vigueur : elle **bloque `POST /generate` en 409** — il faut d'abord la **rouvrir** (dépointer, `POST /api/schedules/{id}/reopen`).
+- La version que son plan **pointe** est le planning en vigueur : elle **bloque `POST /generate` en 409** — il faut d'abord la **retravailler** (`POST /api/schedules/{id}/rework`, copie de travail ; la version validée reste en vigueur).
 
 ---
 
@@ -739,7 +739,7 @@ la grille.
 | Lister les diagnostics | GET | `/api/schedule_diagnostics?scheduleId={id}` | — |
 | Exporter le PDF | POST | `/api/schedules/{id}/export-pdf` | Header `Authorization: Bearer <jwt>` |
 | Exporter le tableur | POST | `/api/schedules/{id}/export-xlsx` | Header `Authorization: Bearer <jwt>` |
-| Rouvrir (dépointer) une version | POST | `/api/schedules/{id}/reopen` | Header `Authorization: Bearer <jwt>` — **obligatoire avant de régénérer une version pointée** |
+| Retravailler une version pointée | POST | `/api/schedules/{id}/rework` | Header `Authorization: Bearer <jwt>` — rend `{id}` de la version de travail ; **à faire avant de régénérer une version pointée** |
 
 ### Conventions
 

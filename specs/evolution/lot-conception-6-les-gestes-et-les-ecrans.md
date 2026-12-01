@@ -25,7 +25,7 @@
 4. Ce qui reste de la suppression forte : une équipe engagée et un gymnase qui accueille des matchs deviennent supprimables, après l'alerte (déjà livrée pour les plannings) et le mot « supprimer » ; les matchs du gymnase sont dépointés ; le niveau d'une équipe engagée reste figé.
 5. Une seule déclaration par objet côté écran.
 6. La page du planning rangée, sans changer ce qu'elle fait.
-7. Renvois encore ouverts des autres lots : clés étrangères (lots 4, 5, 7, 9) ; fin de `schedulePlanId: null` à l'API (lot 4) ; bouton d'effacement d'une personne (lot 3) ; « Rouvrir » des périodes (lot 5, écart E4) ; nom de la route `constraint_period_overrides` et visibilité d'une passerelle de période (bulle, limites 3, 4 et détail 6).
+7. Renvois encore ouverts des autres lots : clés étrangères (lots 4, 5, 7, 9) ; fin de `schedulePlanId: null` à l'API (lot 4) ; bouton d'effacement d'une personne (lot 3) ; nom de la route `constraint_period_overrides` et visibilité d'une passerelle de période (bulle, limites 3, 4 et détail 6).
 8. La demande au moteur reste identique tant que rien n'est décoché dans le planning de saison. Contrat inchangé (1.12).
 
 **Ambiguïtés** : quatre questions que la bulle ne tranche pas, une demande de GO groupée pour des lignes de roadmap, huit détails tranchés par le plan (§10).
@@ -711,6 +711,16 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 - (h) **`TeamUncheck` est une classe distincte de `PlanComposition::uncheckImpact`**, pour éviter un cycle d'injection (elle dépend de `ReservationRemoval`, `ManualEditService` et `ReservationGroupOccupancy`).
 
 **PR 8d, contenu.** Route d'annonce ; `PUT /api/plan_teams/{id}` avec `participates: false` retire les réservations de l'équipe dans ce plan ; les séances verrouillées d'une équipe décochée ne partent plus au moteur ; réserver pour une équipe décochée est refusé ; fenêtre montée sur la case de l'étape Équipes unique (PR 8a).
+
+**Livrée le 2026-12-01 (PR 9), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **« Rouvrir » n'existe plus** : `ReopenScheduleController` est supprimé et `POST /api/schedules/{id}/reopen` répond 404. « Retravailler » (`POST /api/schedules/{id}/rework`) accepte tout plan validé, période comprise ; il prend `lockPlanScope` du plan (celui de la validation), relit le pointeur sous le verrou et répond 409 si la version n'est pas en vigueur.
+- (b) **« Charger » est permis sur une période validée** (le refus « rouvrez-le avant » est retiré). La version en vigueur reste non modifiable : `VersionEditability` n'a plus qu'un message, « retravaillez-le », pour la saison comme pour la période.
+- (c) **La validation automatique ne vise que les périodes jamais validées** : une période retravaillée garde sa version en vigueur et sa copie de travail n'est jamais validée d'elle-même.
+- (d) **Supprimer une période dont le planning est validé s'annonce et se confirme.** `GET /api/calendar_entries/{id}/deletion-impact` donne une ligne `validated_period_plan` (l'entrée plus ses semaines filles), forte dès que le compte dépasse zéro ; `DELETE ?confirm=` exige le jeton, sinon 409 `impact_to_confirm` ; la cascade passe ensuite en `force`. Le jeton engage les identifiants des plans validés et leur `chosen_schedule_id`, pas leur nombre.
+- (e) **Front** : « Retravailler » sur une période ; les fenêtres de suppression `DeletePlanningButton`, `DayDialog` (`DeleteConfirm`) et `VenueClosureCard` (`ConfirmDialog` avec `confirmPhrase`) lisent l'annonce ; le texte d'aide du bloc validé dit de supprimer d'abord la période ; `reopenSchedule`, `useReopenSchedule` et `OverlaysExistError` disparaissent.
+- (f) **Behat** : l'exemple U20M1 de `plan-de-periode-en-overlay.feature` est retiré (décocher retire la réservation depuis la PR 8d) ; l'étape `jEcarte` envoie le jeton ; le scénario de la fermeture déclarée pendant un plan validé se joue avec « Retravailler ».
+- (g) **Tests** : `ValidatedPeriodDeletionTest` est bloquant (`ci.yml`, `blocking-tests.md`) ; `/rework` est ajouté à SEC-07 (`ManagementRoleTest`, `MemberWriteSweepTest`).
+- (h) **Limites** : (1) l'isolation 404 de `deletion-impact` est prouvée au vert, jamais vue rouge : la RLS masque encore, et la désactiver en base de test a été refusé par les permissions ; (2) pas de scénario Behat pour la suppression avec annonce, elle est couverte par le NR bloquant PHPUnit et par vitest ; (3) `VenueClosureCard` garde `ConfirmDialog` ; (4) revue de sécurité, round 1 : F1 corrigé ; F2 : `confirm` n'est pas documenté dans l'OpenAPI du DELETE, comme pour l'équipe ; F3 corrigé ; H1, hors périmètre : « Charger » prend un verrou différent de la validation et de la suppression et ne relit rien sous ce verrou, plausible, non prouvé, et la PR élargit la fenêtre ; les jetons `forSlot` et `build()` (équipe, gymnase, coach) n'engagent que des nombres, ils existaient avant la PR et ne sont pas corrigés.
 
 ### A3. Contrats nouveaux (remplacent ou complètent le §5)
 

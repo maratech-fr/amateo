@@ -359,7 +359,7 @@ export function WeekPickerDialog({ title, startDate, endDate, weeks, season, per
             // Décision fondateur : bloc VALIDÉ → pas de découpe destructive ici (la chaîne
             // rouvrir→supprimer n'est pas atomique, un échec après réouverture laisserait un
             // planning validé dépointé). On renvoie vers les gestes qui existent.
-            <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground">{COCKPIT_TEXTS.blockValidatedHint}</p>
+            <NoticeBanner tone="muted" message={COCKPIT_TEXTS.blockValidatedHint} />
           ) : (
             <>
               {block?.deleteFailed ? (

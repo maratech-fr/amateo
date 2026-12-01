@@ -104,8 +104,7 @@ export const PLANNING_TEXTS = {
   deleteVersion: "Supprimer cette version",
   periodBadge: "Période",
   validate: "Valider",
-  reopen: "Rouvrir",
-  // Lot 5 — le planning de saison ne se rouvre plus : il se retravaille, la version validée reste en vigueur.
+  // Le planning en vigueur, de saison (lot 5) comme de période (lot 6), se retravaille : la version validée reste en vigueur.
   rework: "Retravailler",
   reworkTitle: (plan: string) => `Retravailler « ${plan} » ?`,
   reworkDescription: "Une copie de travail est créée. Le planning validé reste en vigueur, et rien ne change tant que vous ne validez pas cette copie.",
@@ -125,8 +124,8 @@ export const PLANNING_TEXTS = {
   retry: "Réessayer",
   cancel: "Annuler",
   validateNothingChanges: "Rien ne change par rapport au planning en vigueur.",
-  // La phrase de lecture seule du dialogue de validation : le planning de saison se retravaille (lot 5), une période se rouvre.
-  validateReadOnlyNote: (isSeason: boolean): string => `Le planning passera en lecture seule (« Validé »). Vous pourrez le ${isSeason ? "retravailler" : "rouvrir"} pour le modifier.`,
+  // La phrase de lecture seule du dialogue de validation : tout planning validé se retravaille (lot 6).
+  validateReadOnlyNote: "Le planning passera en lecture seule (« Validé »). Vous pourrez le retravailler pour le modifier.",
   validateChangesHeader: "Ce qui change par rapport au planning en vigueur :",
   validateChangeLine: (changed: string, n: number): string => {
     const one = 1 === n;
@@ -187,7 +186,7 @@ export const PLANNING_TEXTS = {
   closeLabel: "Fermer",
   fixConstraintLink: "Corriger cette contrainte",
   noSlotConstraints: "Aucune contrainte spécifique à ce créneau.",
-  readOnlyPlanningSlot: "Planning validé (lecture seule). Rouvrez-le pour modifier ce créneau.",
+  readOnlyPlanningSlot: "Planning validé (lecture seule). Retravaillez-le pour modifier ce créneau.",
   escKey: "Échap",
   moveRejected: "Déplacement refusé — le créneau n’a pas bougé.",
   // Même chemin que le refus serveur `source_reserved` : le Wizard de la période pour une version de période.
@@ -260,7 +259,7 @@ export const PLANNING_TEXTS = {
   staleByClosure: (venue: string, from: string, to: string, teams: string[], sessions: number) =>
     `Ce planning est périmé : ${venue} est fermé ${from === to ? `le ${from}` : `du ${from} au ${to}`} (${
       teams.length <= 2 ? `${frenchList(teams)} y ${1 === teams.length ? "a" : "ont"} une séance` : `${sessions} séances`
-    }). Rouvrez-le, puis régénérez.`,
+    }). Retravaillez-le, puis régénérez.`,
   // Fermetures de gymnase (PR A) — le BILAN PAR RANG d'une version de fermeture vs le planning de
   // saison : comptes SERVIS (`teams[]`, `ranks[]`), le texte ne recompte rien.
   rankReportTitleWeek: (start: string) => `Bilan par rang — semaine du ${start}`,

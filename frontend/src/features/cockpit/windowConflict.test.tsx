@@ -231,14 +231,14 @@ describe("une suppression réussie (204 sans corps) n'est jamais un échec", () 
     mockDelete.mockReturnValue(kyResponse(204, null) as never);
 
     await deleteCalendarEntry("e1"); // lève aujourd'hui (SyntaxError du JSON.parse('')) → test rouge
-    expect(mockDelete).toHaveBeenCalledWith("calendar_entries/e1");
+    expect(mockDelete).toHaveBeenCalledWith("calendar_entries/e1", undefined);
   });
 
   it("useDeleteEntry : un 204 est un succès, sans toast d'erreur", async () => {
     mockDelete.mockReturnValue(kyResponse(204, null) as never);
     const { result } = renderHook(() => useDeleteEntry(), { wrapper });
 
-    result.current.mutate("e1");
+    result.current.mutate({ id: "e1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(toast.error).not.toHaveBeenCalled();
@@ -255,7 +255,7 @@ describe("une suppression réussie (204 sans corps) n'est jamais un échec", () 
     result.current.mutate({ title: "Mistral — fermé", startDate: "2999-01-05", endDate: "2999-01-09", venueId: "v-mistral" });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(mockDelete).toHaveBeenCalledWith("calendar_entries/e-new");
+    expect(mockDelete).toHaveBeenCalledWith("calendar_entries/e-new", undefined);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(COCKPIT_TEXTS.generationInProgress));
     expect(vi.mocked(toast.error).mock.calls.flat().join(" ")).not.toMatch(/annulation a échoué/);
   });

@@ -32,8 +32,7 @@ interface PlanningToolbarProps {
   onViewMode: (mode: ViewMode) => void;
   onRegenerate: () => void;
   onValidate: () => void;
-  onReopen: () => void;
-  /** Lot 5 — « Retravailler » la version en vigueur du planning de saison (la page confirme puis copie). */
+  /** « Retravailler » la version en vigueur, planning de saison (lot 5) ou de période (lot 6) : la page confirme puis copie. */
   onRework: () => void;
   onDelete: () => void;
   /** « Charger cette version », tout plan : la page confirme puis charge. */
@@ -51,7 +50,7 @@ interface PlanningToolbarProps {
    *  current view mode, so the two belong together (P4-43). Owned by the page. */
   filterSlot?: ReactNode;
   /** Wizard-embedded (generation step) vs standalone /planning. Standalone /planning is
-   *  the screen of the version IN FORCE: it carries the status badge and « Rouvrir »
+   *  the screen of the version IN FORCE: it carries the status badge and « Retravailler »
    *  (which returns to the wizard's generation step). The work gestures — version
    *  selector, Valider, Régénérer, Supprimer — live only in the embedded wizard toolbar;
    *  Valider is that workspace's exit and lands on /planning. */
@@ -80,7 +79,6 @@ export function PlanningToolbar({
   onViewMode,
   onRegenerate,
   onValidate,
-  onReopen,
   onRework,
   onDelete,
   onLoad,
@@ -137,7 +135,7 @@ export function PlanningToolbar({
   const canDelete = true === selected?.capabilities?.canDelete;
   // `canValidate` porte à lui seul « terminée ET aucune sœur en vol » (le serveur
   // refuse la validation entière tant qu'une sœur solve). `isChosen` reste un choix
-  // d'UI (la version en vigueur montre « Rouvrir », pas « Valider » — geste no-op).
+  // d'UI (la version en vigueur montre « Retravailler », pas « Valider » — geste no-op).
   const canValidate = true === selected?.capabilities?.canValidate;
   // « Charger cette version », tout plan : le serveur décide (terminée, plan non validé, rien en cours,
   // chargeable, pas déjà la version chargée). Fail-closed comme ses sœurs.
@@ -211,7 +209,7 @@ export function PlanningToolbar({
           // Borné à `embedded` : Valider est un geste de TRAVAIL et la SORTIE de l'espace
           // de travail — il vit au wizard (où l'on choisit la version), et son succès
           // atterrit sur /planning. Sur /planning autonome (la version en vigueur), c'est
-          // « Rouvrir » qui prend le relais, pas Valider.
+          // « Retravailler » qui prend le relais, pas Valider.
           // D4 (lot 2) — « Valider » passe en accent PLEIN (`default`) : c'est l'action de SORTIE
           // de l'espace de travail, elle doit se lire comme le bouton principal. Même place, même
           // taille (`size="sm"`).
@@ -220,15 +218,14 @@ export function PlanningToolbar({
             {PLANNING_TEXTS.validate}
           </Button>
         ) : null}
-        {/* Rouvrir / Retravailler sont les gestes de l'écran /planning (la version EN VIGUEUR) :
-            bornés à `!embedded`. Valider (embedded) et eux (standalone) sont les sorties
-            symétriques — Valider atterrit sur /planning, eux ramènent au wizard étape Génération.
-            Le planning de saison ne se rouvre plus (lot 5) : il se retravaille, sa version validée
-            reste en vigueur ; une période garde « Rouvrir ». */}
+        {/* Retravailler est le geste de l'écran /planning (la version EN VIGUEUR) : borné à
+            `!embedded`. Valider (embedded) et lui (standalone) sont les sorties symétriques —
+            Valider atterrit sur /planning, Retravailler ramène au wizard étape Génération. Planning
+            de saison comme période : la version validée reste en vigueur pendant le travail. */}
         {canManage && !embedded && isChosen ? (
-          <Button size="sm" variant="outline" disabled={actionBusy} onClick={isOverlay ? onReopen : onRework}>
+          <Button size="sm" variant="outline" disabled={actionBusy} onClick={onRework}>
             <LockOpen className="size-4" />
-            {isOverlay ? PLANNING_TEXTS.reopen : PLANNING_TEXTS.rework}
+            {PLANNING_TEXTS.rework}
           </Button>
         ) : null}
         {/* Vue et filtre, accolés (P4-43). Le filtre vivait en ligne 2 derrière l'export,

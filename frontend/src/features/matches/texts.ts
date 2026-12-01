@@ -390,7 +390,7 @@ export const MATCHES_TEXTS = {
   panelSwap: "Échanger avec…",
   panelEdit: "Modifier",
   panelDelete: "Supprimer",
-  panelDeleteTitle: (opponent: string) => `Supprimer le match contre « ${opponent} » ?`,
+  panelDeleteTitle: (opponent: string) => `Supprimer le match contre «\u00A0${opponent}\u00A0»\u00A0?`,
   panelDeleteDescription: "Le match disparaît du calendrier. S'il vient d'un import FBI, le prochain import le recréera.",
   panelEnvelopeHintIndicative: (windows: string) => `Fenêtres ligue (indicatif) : ${windows}`,
   panelEnvelopeOk: "Dans la fenêtre autorisée par la ligue",

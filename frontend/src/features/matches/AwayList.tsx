@@ -121,7 +121,7 @@ export function AwayList({ fixtures, teams, habits, coachRoles, onEdit, onDelete
 
       <ConfirmDialog
         open={null !== toDelete}
-        title={`Supprimer le match contre « ${toDelete?.opponentLabel ?? "" } » ?`}
+        title={`Supprimer le match contre «\u00A0${toDelete?.opponentLabel ?? ""}\u00A0»\u00A0?`}
         description="Le match disparaît du calendrier. S'il vient d'un import FBI, le prochain import le recréera."
         confirmLabel="Supprimer"
         destructive

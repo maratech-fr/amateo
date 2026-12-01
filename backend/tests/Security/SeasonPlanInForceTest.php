@@ -33,8 +33,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  *
  * Avec un planning de saison validé, générer, régénérer, charger une autre version et préparer une nouvelle version
  * sont permis : aucun ne touche au pointeur — la version en vigueur reste celle que lisent matchs, radar et plans de
- * période jusqu'à la prochaine validation. « Rouvrir » un plan de saison est refusé (409) : il n'y a plus de geste qui
- * vide le pointeur. (Un plan de période, lui, se rouvre comme avant : `un-planning-de-periode-commence-se-valide-seul.feature`.)
+ * période jusqu'à la prochaine validation. « Rouvrir » n'existe plus (404, lot 6 PR 9) : il n'y a plus de geste qui
+ * vide le pointeur, d'aucun plan.
  *
  * Avant le lot 5, cinq gardes `SocleGuard::assertSeasonPlanNotChosen` refusaient ces gestes ({@see GenerateScheduleController},
  * {@see RegenerateController}, « Charger », {@see ScheduleStateProcessor}, l'import du parc) ; ce test prouve qu'elles
@@ -125,8 +125,11 @@ final class SeasonPlanInForceTest extends WebTestCase
         $this->assertStillInForce($inForce);
     }
 
-    /** « Rouvrir » un plan de saison est refusé (409) : le pointeur ne se vide plus. */
-    public function testReopeningTheSeasonPlanIsRefused(): void
+    /**
+     * « Rouvrir » n'existe plus (lot 6, PR 9, ligne 40) : l'ancienne route répond 404 et le pointeur ne se vide pas.
+     * Jumeau période : `Integration/Api/OverlayVersionsTest::testReopenNoLongerExistsAndAValidatedPeriodStaysInForce`.
+     */
+    public function testReopenNoLongerExists(): void
     {
         $inForce = $this->seedInForceSocle();
 
@@ -136,7 +139,7 @@ final class SeasonPlanInForceTest extends WebTestCase
             'HTTP_ACCEPT' => 'application/json',
         ], json_encode(['confirmDeleteOverlays' => true], \JSON_THROW_ON_ERROR));
 
-        self::assertResponseStatusCodeSame(409, (string) $this->client->getResponse()->getContent());
+        self::assertResponseStatusCodeSame(404, (string) $this->client->getResponse()->getContent());
         $this->assertStillInForce($inForce);
     }
 
