@@ -216,6 +216,25 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 ],
                 summary: 'Validate the pending changes of the season plan without regenerating (body: confirmChanges)',
             )),
+            '/api/schedule_plans/{id}/retake-season-rules' => new PathItem(post: new Operation(
+                operationId: 'postApiSchedulePlanRetakeSeasonRules',
+                tags: ['Schedules'],
+                responses: [
+                    '200' => $this->schemas->jsonResponse('The period plan rules and team links are replaced by those of the season plan in force (its validated version, never pending changes), each with the season rule on/off state. Its dated rules stay; no other plan changes.', [
+                        'type' => 'object',
+                        'properties' => [
+                            'rules' => ['type' => 'integer', 'description' => 'Rules retaken'],
+                            'links' => ['type' => 'integer', 'description' => 'Team links retaken'],
+                        ],
+                    ]),
+                    '401' => $unauthorized,
+                    '403' => new Response('Not a manager of the club'),
+                    '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
+                    '409' => new Response('The season is archived, or a generation or a match placement is running for the club (code=generation_in_progress)'),
+                    '422' => new Response('The season plan itself: only a period plan retakes the season plan rules'),
+                ],
+                summary: 'Retake the rules and team links of the season plan in force into a period plan (body: {})',
+            )),
             '/api/schedule_plans/{id}/transcribe-from-socle' => new PathItem(post: new Operation(
                 operationId: 'postApiSchedulePlanTranscribeFromSocle',
                 tags: ['Schedules'],

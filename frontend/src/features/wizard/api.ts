@@ -336,6 +336,10 @@ export interface PlanTeamPayload {
 export const listPlanTeams = (schedulePlanId: string): Promise<PlanTeam[]> => collectionAll<PlanTeam>("plan_teams", { schedulePlanId });
 export const updatePlanTeam = (id: string, body: PlanTeamPayload): Promise<PlanTeam> => api.put(`plan_teams/${id}`, { json: body }).json();
 
+/** « Reprendre les règles du planning de saison » dans un plan de période : ce qui est repris. */
+export const retakeSeasonRules = (schedulePlanId: string): Promise<{ rules: number; links: number }> =>
+  api.post(`schedule_plans/${schedulePlanId}/retake-season-rules`, { json: {} }).json();
+
 /** La ligne d'un gymnase dans un planning, planning de saison compris (lot 6). */
 export interface PlanVenue {
   id: string;

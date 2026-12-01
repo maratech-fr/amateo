@@ -96,7 +96,7 @@ final readonly class PlanBirth
                     break; // copiés avec leur groupe
                 case Constraint::class:
                     if (null === $venueId) {
-                        $this->copySeasonRules($target);
+                        $this->copySeasonRules($target, atBirth: true);
                     }
                     break;
                 case TeamLink::class:
@@ -220,6 +220,22 @@ final readonly class PlanBirth
     }
 
     /**
+     * « Reprendre les règles du planning de saison » (lot 6, PR 8b) : les copies de règles et de passerelles du plan de
+     * période sont remplacées par celles du planning de saison en vigueur, sous les mêmes identifiants de copie. Une
+     * règle reprise prend la coche de la règle de saison, pas le défaut de naissance de la nature du plan. Les règles
+     * datées, rangées au planning de saison, ne bougent pas. L'appelant tient les verrous et la transaction, et flush.
+     *
+     * @return array{rules: int, links: int} ce qui est repris
+     */
+    public function retakeSeasonRules(string $planId): array
+    {
+        $target = $this->planRow($planId);
+        $this->purgeCopiesOf($planId);
+
+        return ['rules' => $this->copySeasonRules($target, atBirth: false), 'links' => $this->copySeasonLinks($target)];
+    }
+
+    /**
      * La conversion d'une base d'avant la PR 3b (`app:plans:convert-period-rules`) : la copie d'une règle en vigueur
      * dans un plan de période né avant, à la coche donnée (celle de sa ligne de l'ancienne forme ET la case de la règle).
      * Ne flush pas.
@@ -237,31 +253,44 @@ final readonly class PlanBirth
 
     /**
      * Bulle, PR 3b : une copie par règle permanente en vigueur du planning de saison, lue par la porte, jamais une datée
-     * (elle appartient à sa période). Coche = le défaut de la nature du plan pour la portée de la règle ET la case de la
-     * règle ; origine = la règle.
+     * (elle appartient à sa période). Coche = la case de la règle, et à la naissance aussi le défaut de la nature du plan
+     * pour la portée de la règle ; origine = la règle.
      *
      * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
+     *
+     * @return int les copies écrites
      */
-    private function copySeasonRules(array $target): void
+    private function copySeasonRules(array $target, bool $atBirth): int
     {
+        $copied = 0;
         foreach ($this->inForce->rows($target['seasonId'], Constraint::class) as $rule) {
             if (null !== $rule->getCalendarEntryId()) {
                 continue;
             }
-            $this->persistRuleCopy($target, $rule, $rule->getId(), $target['type']->keepsSocleConstraintByDefault($rule->getScope()) && $rule->getIsActive());
+            $isActive = $rule->getIsActive() && (!$atBirth || $target['type']->keepsSocleConstraintByDefault($rule->getScope()));
+            $this->persistRuleCopy($target, $rule, $rule->getId(), $isActive);
+            ++$copied;
         }
+
+        return $copied;
     }
 
     /**
      * Bulle, PR 3b : une copie par passerelle en vigueur du planning de saison, lue par la porte ; origine = la passerelle.
      *
      * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
+     *
+     * @return int les copies écrites
      */
-    private function copySeasonLinks(array $target): void
+    private function copySeasonLinks(array $target): int
     {
+        $copied = 0;
         foreach ($this->inForce->rows($target['seasonId'], TeamLink::class) as $link) {
             $this->persistLinkCopy($target, $link, $link->getId());
+            ++$copied;
         }
+
+        return $copied;
     }
 
     /**

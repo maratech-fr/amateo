@@ -562,7 +562,10 @@ ou la copie d'un autre club répond le même 404 qu'un plan ou une copie inconnu
 rien n'est écrit chez l'un ni chez l'autre ; un Membre lit les règles et les passerelles d'une période sans les
 écrire [403] ; une saison archivée refuse [409], et un plan de la saison archivée nommé sous l'en-tête d'une saison
 ouverte est refusé sans rien écrire dans aucune des deux ; l'ancienne route `/api/constraint_period_overrides` répond
-404. Chute attendue si un plan forgé laisse lire ou écrire les règles d'un autre club ou d'une saison archivée) ·
+404 ; PR 8b2, « Reprendre les règles du planning de saison » [`POST /api/schedule_plans/{id}/retake-season-rules`] :
+plan d'un autre club 404 identique, Membre 403, planning de saison 422, saison archivée 409, génération ou placement
+en cours 409 `generation_in_progress`, rien d'écrit sur un refus, et seul ce que le planning de saison a validé est
+repris. Chute attendue si un plan forgé laisse lire ou écrire les règles d'un autre club ou d'une saison archivée) ·
 `Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
 de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
 de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la

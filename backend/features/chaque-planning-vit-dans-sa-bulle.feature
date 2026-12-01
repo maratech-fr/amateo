@@ -9,7 +9,9 @@ Fonctionnalité: Chaque planning vit dans sa bulle
   modifications attendent la validation. Tant qu'aucun planning de saison n'a été validé, on ne peut pas
   générer un planning de période : il n'y a pas de base sur laquelle l'adapter. Chaque planning a ses cases
   « participe » : aucune n'en commande une autre. Dans une période, ses règles se modifient, s'éteignent et se
-  suppriment pour elle seule ; une règle datée vaut pour son entrée et chacune de ses semaines.
+  suppriment pour elle seule ; une règle datée vaut pour son entrée et chacune de ses semaines. « Reprendre les règles
+  du planning de saison » remet une période à l'état validé du planning de saison, règles et passerelles, sans toucher
+  ses règles datées ni aucun autre planning.
 
   Plan du scénario: Valider une règle ajoutée au planning de saison ne supprime aucun planning de période et ne vaut que pour une période née ensuite
     Étant donné un petit club dont le planning de saison est en vigueur
@@ -66,6 +68,27 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Quand depuis sa première semaine, je passe la règle datée à 21:00
     Alors la fermeture porte « SM1 pas avant 21:00 », et sa seconde semaine la lit ainsi
     Et la génération de sa seconde semaine respecte « SM1 pas avant 21:00 »
+
+  Plan du scénario: Reprendre les règles du planning de saison dans une période remplace ses règles et ses passerelles ; ses règles datées restent et aucun autre planning ne change
+    Ce que février avait modifié, éteint ou supprimé revient tel que le planning de saison en vigueur le porte ; ce qu'il a validé depuis arrive.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et la passerelle « SM1 ↔ SF1 » ajoutée au planning de saison
+    Et « SM1 pas avant 20:30 » dans le planning de saison en vigueur, et les vacances de février et de Pâques créées, où je l'allume
+    Et la fermeture du « Gymnase Nord » datée sur les vacances de février
+    Et <geste> dans les vacances de février
+    Et j'y supprime la passerelle « SM1 ↔ SF1 »
+    Et « U17M1 pas le mercredi » ajoutée depuis au planning de saison et validée
+    Quand je reprends les règles du planning de saison dans les vacances de février
+    Alors février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées, et la passerelle « SM1 ↔ SF1 »
+    Et sa fermeture du « Gymnase Nord » est toujours là
+    Et les vacances de Pâques et le planning de saison n'ont pas changé
+    Et la génération de février respecte les deux règles
+
+    Exemples:
+      | geste                     |
+      | je passe la règle à 21:00 |
+      | je supprime la règle      |
+      | je l'éteins               |
 
   Plan du scénario: Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché
     Même dans la grille des vacances, un gymnase décoché ne sert pas leur génération. Une période née ensuite le reçoit coché.
