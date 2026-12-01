@@ -582,6 +582,9 @@ jobs:
           # chaque PR vers main, gate de lot vers lot/**, verdict sur push main), étanchéité des
           # jobs sur le démon partagé, bloquants en deux processus.
           FILES="$FILES tests/Unit/Documentation/CiWorkflowRegimeTest.php"
+          # Behat joué en deux moitiés (`behat-moitie.php`) : leur union est exactement la
+          # suite de behat.dist.php — une suite oubliée par les deux sortirait du gate en silence.
+          FILES="$FILES tests/Unit/Documentation/BehatHalvesCoverEverySuiteTest.php"
           # L'axe auth/memberships : sans ce test dans le gate BLOQUANT, une
           # re-suppression de `eraseCredentials` (bump Rector + `make rector` pour
           # verdir le job de style) passe tous les checks requis.

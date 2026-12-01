@@ -152,7 +152,8 @@ tests-engine-semantics:
 # `scripts/with-behat-base.sh`, qui rend ensuite la stack à sa base d'avant
 # (mode play ou bac à sable) — sandbox-guard.sh refuse amateo_behat. Le cache:clear dev
 # et le démarrage des workers sont joués PAR LE SCRIPT, sous son verrou (voir l'ordre
-# critique dans la recette). `SUITE=<nom>` (suites de `behat.dist.php`) n'en joue qu'une.
+# critique dans la recette). `SUITE=<nom>` (suites de `behat.dist.php`) n'en joue qu'une ;
+# `MOITIE=a|b` joue une moitié de la CI (`behat-moitie.php`).
 .PHONY: behat ## Run the functional tests (Behat, Gherkin FR, API-only, real stack)
 behat: APP_ENV = dev
 behat:
@@ -164,7 +165,7 @@ behat:
 	@# (var/cache/dev/ContainerXXX/), un process php long-vivant qui l'a déjà chargé plante au
 	@# premier service tiré paresseusement et la file async n'est plus consommée → faux rouges
 	@# Behat (générations PENDING, e-mails jamais envoyés, export pending).
-	@bash scripts/with-behat-base.sh $(EXEC) php vendor/bin/behat --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
+	@bash scripts/with-behat-base.sh $(EXEC) $(if $(MOITIE),env BEHAT_MOITIE=$(MOITIE)) php vendor/bin/behat $(if $(MOITIE),--config behat-moitie.php) --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
 
 # Sans argument : `--group phase1` (inchangé). F=<fichier ou dossier, relatif à backend/>
 # lance ce chemin à la place ; FILTER=<motif> ajoute `--filter`. Ex. :
