@@ -93,6 +93,13 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     /** @var array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} */
     private array $b;
 
+    /** @return iterable<string, array{0: string}> la route par plan */
+    public static function rulesAndLinksRoutes(): iterable
+    {
+        yield 'règles' => ['constraints'];
+        yield 'passerelles' => ['team_links'];
+    }
+
     /** Abus : le gestionnaire du club A règle, dans son plan de vacances, l'équipe du club B. Refusé, rien n'est écrit. */
     public function testAPlanOfOneClubNeverTakesTheTeamOfAnother(): void
     {
@@ -295,19 +302,6 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
-     * Abus (lot 6, PR 8b, contrat §5) : `/api/team_links` range une passerelle dans le plan qu'elle nomme, mais seulement
-     * dans un plan du club appelant. Le gestionnaire du club A qui nomme le planning de saison ou les vacances du club B
-     * reçoit 404, et aucune passerelle ne nomme un plan du club B ; témoin : nommer ses propres vacances y range la
-     * passerelle, et nulle part ailleurs. Jumeau (même 404 qu'un plan inconnu, au corps près) : `Api/PlanRulesApiTest`.
-     */
-    /** @return iterable<string, array{0: string}> la route par plan */
-    public static function rulesAndLinksRoutes(): iterable
-    {
-        yield 'règles' => ['constraints'];
-        yield 'passerelles' => ['team_links'];
-    }
-
-    /**
      * Abus (lot 6, PR 8b) : le club A qui lit les règles ou les passerelles d'un plan du club B, par
      * `?schedulePlanId=`, reçoit 404 et aucune ligne. La lecture est ici la PREMIÈRE requête du test : le plan du club B,
      * posé au décor, est encore en mémoire du gestionnaire d'entités. Un plan cherché par `find()` y serait trouvé sans le
@@ -323,6 +317,12 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], $route . ' : aucune ligne du club B ne sort');
     }
 
+    /**
+     * Abus (lot 6, PR 8b, contrat §5) : `/api/team_links` range une passerelle dans le plan qu'elle nomme, mais seulement
+     * dans un plan du club appelant. Le gestionnaire du club A qui nomme le planning de saison ou les vacances du club B
+     * reçoit 404, et aucune passerelle ne nomme un plan du club B ; témoin : nommer ses propres vacances y range la
+     * passerelle, et nulle part ailleurs. Jumeau (même 404 qu'un plan inconnu, au corps près) : `Api/PlanRulesApiTest`.
+     */
     public function testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub(): void
     {
         $aSeasonPlan = $this->seasonPlanOf($this->a);
