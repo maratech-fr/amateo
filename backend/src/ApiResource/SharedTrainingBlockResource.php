@@ -23,7 +23,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 /**
  * Le bloc de mutualisation : déclarer un ensemble d'équipes qui se comporte comme UNE équipe,
  * avec son propre nombre de séances communes (``commonSessions``). Scopé club+saison, filtrable
- * par ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de période). Écriture réservée au
+ * par ``schedulePlanId`` (le planning, planning de saison compris). Écriture réservée au
  * management.
  */
 // `?schedulePlanId=` est lu DANS le state provider, pas par un `ApiFilter` Doctrine
@@ -51,7 +51,7 @@ class SharedTrainingBlockResource
     public DateTimeImmutable $updatedAt;
 
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     /** @var list<string> */
     #[Groups(['read'])]
@@ -75,18 +75,17 @@ class SharedTrainingBlockResource
     public array $sessions = [];
 
     /**
-     * @param string|null                      $schedulePlanId le plan à la frontière de l'API : null pour le socle (jusqu'au lot 6)
      * @param list<string>                     $teamIds
      * @param list<SharedTrainingBlockSession> $sessions
      */
-    public static function fromEntity(SharedTrainingBlock $entity, ?string $schedulePlanId, array $teamIds, array $sessions = []): self
+    public static function fromEntity(SharedTrainingBlock $entity, array $teamIds, array $sessions = []): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
         $dto->version = $entity->getVersion();
         $dto->createdAt = $entity->getCreatedAt();
         $dto->updatedAt = $entity->getUpdatedAt();
-        $dto->schedulePlanId = $schedulePlanId;
+        $dto->schedulePlanId = $entity->getSchedulePlanId();
         $dto->teamIds = $teamIds;
         $dto->commonSessions = $entity->getCommonSessions();
         $dto->label = $entity->getLabel();

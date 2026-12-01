@@ -56,12 +56,15 @@ final class ReservationApiTest extends WebTestCase
 
     private string $token;
 
+    /** Le planning de saison : le planning visé se nomme, planning de saison compris (lot 6, PR 8c). */
+    private string $seasonPlanId = '';
+
     public function testCreateListAndDeleteBaseReservation(): void
     {
         $id = $this->post(null);
         self::assertResponseStatusCodeSame(201);
 
-        // Base listing (no schedulePlanId) returns the base reservation.
+        // The season plan listing returns the base reservation.
         $this->get(null);
         self::assertResponseIsSuccessful();
         self::assertCount(1, $this->members());
@@ -116,7 +119,7 @@ final class ReservationApiTest extends WebTestCase
         $this->get($planId);
         self::assertCount(1, $this->members());
 
-        // Not visible on the base plan (schedulePlanId IS NULL).
+        // Not visible on the season plan.
         $this->get(null);
         self::assertCount(0, $this->members());
     }
@@ -477,7 +480,7 @@ final class ReservationApiTest extends WebTestCase
         $this->season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
         $this->em->flush();
-        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        $this->seasonPlanId = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
         // L'équipe et le gymnase que les réservations du décor désignent.
         $this->ensureTeamRow('11111111-1111-4111-8111-111111111111', $this->club->getId(), $this->season->getId());
         $this->ensureVenueRow(self::VENUE, $this->club->getId(), $this->season->getId());
@@ -611,6 +614,9 @@ final class ReservationApiTest extends WebTestCase
      */
     private function postBody(array $body, ?string $token = null): int
     {
+        if (\array_key_exists('schedulePlanId', $body)) {
+            $body['schedulePlanId'] ??= $this->seasonPlanId;
+        }
         $this->client->request('POST', '/api/reservations', [], [], $this->headers($token), json_encode($body, \JSON_THROW_ON_ERROR));
 
         return $this->client->getResponse()->getStatusCode();
@@ -643,7 +649,7 @@ final class ReservationApiTest extends WebTestCase
         return $container->get(JWTTokenManagerInterface::class)->create($viewer);
     }
 
-    /** $schedulePlanId : null = réservation de BASE ; set = propre à ce plan (lot C3). */
+    /** $schedulePlanId : null = réservation du planning de saison ; set = propre à ce plan (lot C3). */
     private function post(?string $schedulePlanId): string
     {
         $this->client->request('POST', '/api/reservations', [], [], $this->headers(), json_encode([
@@ -652,7 +658,7 @@ final class ReservationApiTest extends WebTestCase
             'dayOfWeek' => 2,
             'startTime' => '20:30',
             'durationMinutes' => 120,
-            'schedulePlanId' => $schedulePlanId,
+            'schedulePlanId' => $schedulePlanId ?? $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
 
         return (string) (json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? '');
@@ -660,7 +666,7 @@ final class ReservationApiTest extends WebTestCase
 
     private function get(?string $schedulePlanId): void
     {
-        $query = null !== $schedulePlanId ? '?schedulePlanId=' . $schedulePlanId : '';
+        $query = '?schedulePlanId=' . ($schedulePlanId ?? $this->seasonPlanId);
         $this->client->request('GET', '/api/reservations' . $query, [], [], $this->headers());
     }
 
@@ -731,7 +737,7 @@ final class ReservationApiTest extends WebTestCase
             'dayOfWeek' => $dayOfWeek,
             'startTime' => $startTime,
             'durationMinutes' => 90,
-            'schedulePlanId' => $schedulePlanId,
+            'schedulePlanId' => $schedulePlanId ?? $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
 
         return $this->client->getResponse()->getStatusCode();

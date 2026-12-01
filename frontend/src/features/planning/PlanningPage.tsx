@@ -15,6 +15,7 @@ import { COCKPIT_TEXTS } from "@/features/cockpit/texts";
 import { useWizardStore } from "@/features/wizard/store";
 import { errorMessage, isBlockerRefusal } from "@/shared/lib/errorMessage";
 import { useConstraintValidation, useReservations, useSharedTrainingBlocks, useTeamPeriodOverrides, useWizardTeamTagAssignments, useWizardTeamTags } from "@/features/wizard/queries";
+import type { SharedTrainingBlock } from "@/features/wizard/api";
 import { coachFullName } from "@/shared/lib/coachName";
 import { readFailed, readLoading } from "@/shared/lib/readState";
 import { armNavTransition } from "@/shared/stores/navTransitionStore";
@@ -91,6 +92,8 @@ const IN_FLIGHT: readonly string[] = IN_FLIGHT_STATUSES;
 
 /** jour ISO → abréviation, pour le libellé du raccourci d'éviction (« Lun 18:00 »). */
 const DAY_ABBR = new Map(DAYS.map((d) => [d.n, d.label]));
+/** Liste vide stable : les mémos qui lisent les groupes ne se recalculent pas à chaque rendu pendant la lecture. */
+const EMPTY_BLOCKS: SharedTrainingBlock[] = [];
 
 /** `embedded` = rendered inside the wizard's Génération step, where the sticky
  *  wizard header + footer eat extra vertical space, so the grid must be shorter.
@@ -454,14 +457,9 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
   const selectedSlot = slots.find((s) => s.id === selectedSlotId) ?? null;
 
   // P2-51 PR-6 (D11) — les BLOCS de mutualisation de la portée affichée (socle si `slotLayerId` nul,
-  // sinon le plan de période) : sur le socle le provider renvoie socle ET périodes → on filtre. Ils
-  // servent à DÉRIVER (fail-safe) si le créneau sélectionné est une séance de bloc — le `Slot` ne
+  // sinon le plan de période), servis par le serveur pour le seul planning lu. Ils servent à DÉRIVER (fail-safe) si le créneau sélectionné est une séance de bloc — le `Slot` ne
   // porte aucun marqueur d'appartenance, le serveur reste seul juge (rail `move-group`).
-  const { data: allSharedBlocks = [] } = useSharedTrainingBlocks(slotLayerId);
-  const sharedBlocks = useMemo(
-    () => (null === slotLayerId ? allSharedBlocks.filter((b) => null === b.schedulePlanId) : allSharedBlocks),
-    [allSharedBlocks, slotLayerId],
-  );
+  const { data: sharedBlocks = EMPTY_BLOCKS } = useSharedTrainingBlocks(slotLayerId);
   // Le bloc dont le créneau sélectionné est une séance (tous les membres co-localisés sur sa case).
   // Le premier suffit : une même case portant DEUX blocs pleins recouvrant cette équipe est un cas
   // dégénéré — le serveur trancherait de toute façon. `null` = créneau ordinaire (déplacement simple).

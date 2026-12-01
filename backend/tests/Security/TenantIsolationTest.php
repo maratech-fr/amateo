@@ -179,7 +179,7 @@ final class TenantIsolationTest extends WebTestCase
         $seasonB->setTransitionData([]);
         $this->em->persist($seasonB);
         $this->em->flush();
-        SeasonPlanOf::id(self::getContainer(), $seasonB->getId());
+        $planB = SeasonPlanOf::id(self::getContainer(), $seasonB->getId());
 
         // Club A assouplit coachRestDay (écrit directement sous le contexte tenant du club A).
         $this->scopeGucToClub($clubA->getId());
@@ -204,7 +204,7 @@ final class TenantIsolationTest extends WebTestCase
 
         // Le club B ne voit QUE le défaut — la ligne du club A lui est invisible.
         $this->client->loginUser($userB);
-        $this->client->request('GET', '/api/implicit_rule_settings');
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $planB);
         self::assertResponseStatusCodeSame(200);
         /** @var array{member?: list<array{ruleKey: string, intensity: string}>} $data */
         $data = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);

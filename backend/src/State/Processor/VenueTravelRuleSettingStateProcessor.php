@@ -10,7 +10,6 @@ use App\ApiResource\VenueTravelRuleSettingResource;
 use App\Dto\VenueTravelRuleSettingInput;
 use App\Entity\ImplicitRuleSetting;
 use App\Enum\RuleIntensity;
-use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonAccessGuard;
@@ -44,7 +43,6 @@ final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
         private readonly ImplicitRuleSettingRepository $repository,
         private readonly SeasonResolver $seasonResolver,
         private readonly SeasonAccessGuard $seasonAccessGuard,
-        private readonly SoclePlan $soclePlan,
     ) {}
 
     public function process(mixed $data, Operation $operation, array $uriVariables = [], array $context = []): VenueTravelRuleSettingResource
@@ -65,21 +63,18 @@ final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
 
         \assert($data instanceof VenueTravelRuleSettingInput);
 
-        $planId = $this->soclePlan->fromApi($data->schedulePlanId, $seasonId);
-        if (null !== $data->schedulePlanId) {
-            // Une chaîne vide passe `Assert\Uuid` : la garde commune la refuse comme un plan inconnu (jamais un 500).
-            $this->assertSchedulePlanExists($this->entityManager, $planId);
-            $planSeasonId = $this->entityManager->getConnection()->fetchOne(
-                'SELECT season_id FROM schedule_plan WHERE id = :pid AND club_id = :club',
-                ['pid' => $planId, 'club' => $clubId],
-            );
-            if (!\is_string($planSeasonId)) {
-                throw new UnprocessableEntityHttpException(self::UNKNOWN_PLAN);
-            }
-            $this->seasonAccessGuard->assertWritable($request, $planSeasonId);
-            if ($planSeasonId !== $seasonId) {
-                throw new UnprocessableEntityHttpException(self::UNKNOWN_PLAN);
-            }
+        $planId = $this->requiredPlan($data->schedulePlanId);
+        $this->assertSchedulePlanExists($this->entityManager, $planId);
+        $planSeasonId = $this->entityManager->getConnection()->fetchOne(
+            'SELECT season_id FROM schedule_plan WHERE id = :pid AND club_id = :club',
+            ['pid' => $planId, 'club' => $clubId],
+        );
+        if (!\is_string($planSeasonId)) {
+            throw new UnprocessableEntityHttpException(self::UNKNOWN_PLAN);
+        }
+        $this->seasonAccessGuard->assertWritable($request, $planSeasonId);
+        if ($planSeasonId !== $seasonId) {
+            throw new UnprocessableEntityHttpException(self::UNKNOWN_PLAN);
         }
 
         $intensity = RuleIntensity::tryFrom($data->intensity ?? '')

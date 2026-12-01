@@ -53,7 +53,7 @@ class VenueTrainingSlotInput
     #[Groups(['write'])]
     public ?string $groupLabel = null;
 
-    /** Period-editable structure: null = seasonal slot; a period id scopes the slot to that period (additive). */
+    /** Le planning du créneau, planning de saison compris ; nul ou absent à la création : 422. Ignoré en modification. */
     // `NotBlank(allowNull: true)` en plus d'`Uuid` : le validateur Uuid de Symfony
     // laisse passer la chaîne VIDE, qui atteindrait la colonne `uuid` en base (22P02).
     // Même garde que `ReservationInput` — ce DTO ne l'avait jamais eu.

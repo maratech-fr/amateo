@@ -192,7 +192,7 @@ class ReservationStateProcessor extends AbstractStateProcessor
             $entity->setCoachLateToleranceMinutes($input->coachLateToleranceMinutes);
         }
         $this->assertEndsWithinDay($input->startTime, $input->durationMinutes ?? 90);
-        $planId = $this->planFromApi($input->schedulePlanId);
+        $planId = $this->requiredPlan($input->schedulePlanId);
         $this->assertSchedulePlanExists($this->entityManager, $planId);
         $this->assertVenueOpen($planId, $input->venueId, $input->dayOfWeek);
 
@@ -231,7 +231,7 @@ class ReservationStateProcessor extends AbstractStateProcessor
      */
     protected function mapEntityToOutput(object $entity): ReservationResource
     {
-        return ReservationResource::fromEntity($entity, $this->planToApi($entity->getSchedulePlanId(), $entity->getSeasonId()));
+        return ReservationResource::fromEntity($entity);
     }
 
     /**

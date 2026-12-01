@@ -125,9 +125,9 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     const tagId = (await collectAll(page, "/api/team_tags")).find((t) => t.name === ruleTag)?.id;
     const groupTeamIds = new Set((await collectAll(page, "/api/team_tag_assignments")).filter((a) => a.tagId === tagId).map((a) => a.teamId as string));
 
-    // Les équipes : la route ne sert que les lignes qui diffèrent du planning de saison — sans ligne, l'équipe est cochée.
+    // Les équipes : la ligne de chaque équipe dans le plan porte sa case.
     const reservedTeamIds = new Set((await collectAll(page, `/api/reservations?schedulePlanId=${planId}`)).map((r) => r.teamId as string));
-    const unticked = new Set((await collectAll(page, `/api/team_period_overrides?schedulePlanId=${planId}`)).filter((l) => false === l.isActive).map((l) => l.teamId as string));
+    const unticked = new Set((await collectAll(page, `/api/plan_teams?schedulePlanId=${planId}`)).filter((l) => false === l.participates).map((l) => l.teamId as string));
     const ticked = (await collectAll(page, "/api/teams")).map((t) => t.id as string).filter((id) => !unticked.has(id));
     // L'équipe à décocher : cochée d'office, sans réservation dans la période (une réservation la garderait, voir docblock).
     const sidelinedId = ticked.find((id) => !reservedTeamIds.has(id));
@@ -278,11 +278,12 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
     const venue = await page.request.post("/api/venues", { headers: { "Content-Type": "application/json" }, data: { name: "Gymnase Saison", color: "#3498DB", canSplit: false, source: "manual" } });
     expect(venue.ok(), `création du gymnase (HTTP ${venue.status()})`).toBeTruthy();
     const venueId = (await venue.json()).id as string;
+    const seasonPlanId = ((await (await page.request.get("/api/me")).json()) as { seasonPlan?: { id?: string } }).seasonPlan?.id;
     for (let day = 1; day <= 5; day += 1) {
       for (const startTime of ["18:00", "19:30"]) {
         const slot = await page.request.post("/api/venue_training_slots", {
           headers: { "Content-Type": "application/json" },
-          data: { venueId, dayOfWeek: day, startTime, durationMinutes: 90, capacity: 1 },
+          data: { venueId, dayOfWeek: day, startTime, durationMinutes: 90, capacity: 1, schedulePlanId: seasonPlanId },
         });
         expect(slot.ok(), `créneau j${day} ${startTime} (HTTP ${slot.status()})`).toBeTruthy();
       }

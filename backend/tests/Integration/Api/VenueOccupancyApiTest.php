@@ -70,6 +70,8 @@ final class VenueOccupancyApiTest extends WebTestCase
 
     private string $token;
 
+    private ?string $seasonPlanId = null;
+
     /** Une occupation posée sur une autre occupation du même gymnase et de la même couche est refusée, en nommant la première. */
     public function testAnOccupancyOnAnotherOccupancyIsRefusedNamingIt(): void
     {
@@ -391,12 +393,16 @@ final class VenueOccupancyApiTest extends WebTestCase
         $this->token = $container->get(JWTTokenManagerInterface::class)->create($user);
     }
 
+    /** Le planning de saison (lot 6, PR 8c : le planning visé se nomme), lu une fois : un refus peut fermer l'unité de travail. */
+    private function seasonPlan(): string
+    {
+        return $this->seasonPlanId ??= SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+    }
+
     private function postOccupancy(string $venueId, int $day, string $start, int $duration, string $label, ?string $planId = null): void
     {
         $body = ['venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => $duration, 'label' => $label];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? $this->seasonPlan();
         $this->request('POST', '/api/venue_occupancies', $body);
     }
 
@@ -408,9 +414,7 @@ final class VenueOccupancyApiTest extends WebTestCase
     private function postSlot(string $venueId, int $day, string $start, int $duration, int $capacity = 1, ?string $planId = null): void
     {
         $body = ['venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => $duration, 'capacity' => $capacity];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? $this->seasonPlan();
         $this->request('POST', '/api/venue_training_slots', $body);
     }
 

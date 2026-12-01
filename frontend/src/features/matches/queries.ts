@@ -985,10 +985,12 @@ function invalidateTeamLinks(queryClient: ReturnType<typeof useQueryClient>): vo
   void queryClient.invalidateQueries({ queryKey: ["fixtures", "conflicts"] });
 }
 
+/** Une passerelle ; sans plan nommé, celle du planning de saison de la saison de travail (l'API exige le plan visé). */
 export function useCreateTeamLink() {
   const queryClient = useQueryClient();
+  const seasonPlanId = useMe().data?.seasonPlan?.id;
   return useMutation({
-    mutationFn: matchesApi.createTeamLink,
+    mutationFn: (input: Parameters<typeof matchesApi.createTeamLink>[0]) => matchesApi.createTeamLink({ ...input, schedulePlanId: input.schedulePlanId ?? seasonPlanId }),
     onSuccess: () => invalidateTeamLinks(queryClient),
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
   });

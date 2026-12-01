@@ -166,8 +166,7 @@ Schedule (= Version)                    ← existant, recentré
    jour, figées à la naissance du plan), contraintes gardées/enlevées
    (une COPIE de chaque règle permanente, `constraint.schedule_plan_id` = le plan, servie par `GET /api/constraints?schedulePlanId=`, ADR-0008), sa grille de gymnases (`VenueTrainingSlot` scopé période —
    une COPIE du modèle de saison, cf. plus bas dans ce même invariant, #8) et ses modes de
-   gymnase (`PlanVenue`, une ligne par gymnase dans chaque plan de période, servie par la ressource
-   `VenuePeriodOverride`),
+   gymnase (`PlanVenue`, une ligne par gymnase dans chaque plan de période, servie par `/api/plan_venues`),
    réservations →
    **re-keyés `calendarEntryId` → `planId`**. Chaque plan-semaine a SES réglages.
 

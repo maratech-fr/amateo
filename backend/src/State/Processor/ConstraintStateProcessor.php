@@ -123,7 +123,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         $entity = new Constraint;
         // Rangée au planning de saison de la saison de la requête, datée comprise (bulle, PR 3a) : aucun champ ne laisse
         // choisir le plan.
-        $entity->setSchedulePlanId($this->planFromApi(null));
+        $entity->setSchedulePlanId($this->seasonPlanOfRequest());
         $entity->setName($input->name ?? '');
         $entity->setDescription($input->description);
         $entity->setScope($this->parseScope($input->scope));

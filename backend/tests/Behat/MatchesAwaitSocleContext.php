@@ -59,7 +59,7 @@ final class MatchesAwaitSocleContext extends BaseContext
         foreach ([1, 2] as $day) {
             foreach (['19:00', '20:30'] as $start) {
                 $this->smallClubStringField($this->apiPost('venue_training_slots', [
-                    'venueId' => $this->venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
+                    'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $this->venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
                 ], $this->smallClubToken)['json'], 'id');
             }
         }

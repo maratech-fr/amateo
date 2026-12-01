@@ -35,9 +35,8 @@ export function OccupancyEditor({
   otherOccupancies: VenueOccupancy[];
   onClose: () => void;
 }) {
-  const layer = occupancy.schedulePlanId ?? undefined;
-  const update = useUpdateVenueOccupancy(layer);
-  const del = useDeleteVenueOccupancy(layer);
+  const update = useUpdateVenueOccupancy();
+  const del = useDeleteVenueOccupancy();
   const [day, setDay] = useState(occupancy.dayOfWeek);
   const [time, setTime] = useState(hhmm(occupancy.startTime));
   const [duration, setDuration] = useState(occupancy.durationMinutes);

@@ -374,10 +374,10 @@ final class CoachWishesContext extends BaseContext
         }
 
         // F — l'équipe de la doléance est active sur le plan avec la trace « via doléances ».
-        $overrides = $this->apiGet(\sprintf('team_period_overrides?schedulePlanId=%s', $this->holidayPlanId), $this->token);
+        $overrides = $this->apiGet(\sprintf('plan_teams?schedulePlanId=%s', $this->holidayPlanId), $this->token);
         foreach ($this->members($overrides['json']) as $override) {
             if (($override['teamId'] ?? null) === $this->teamId
-                && true === ($override['isActive'] ?? null)
+                && true === ($override['participates'] ?? null)
                 && 'coach_wish' === ($override['source'] ?? null)) {
                 // Q7 — la doléance transférée est passée « traité ».
                 $wishes = $this->apiGet(\sprintf('coach_wishes?calendarEntryId=%s', $this->entryId), $this->token);

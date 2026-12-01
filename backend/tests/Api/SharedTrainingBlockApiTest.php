@@ -46,6 +46,9 @@ final class SharedTrainingBlockApiTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /** @var array<string, string> le plan de saison du club de chaque gestionnaire créé */
+    private array $seasonPlanByUser = [];
+
     public function testCreatesBlockAtSeasonBaseAndReadsItBack(): void
     {
         [$club, $user, $season] = $this->createClubUser('a');
@@ -54,11 +57,11 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $created = $this->responseData();
-        self::assertNull($created['schedulePlanId']);
+        self::assertSame(SeasonPlanOf::id(self::getContainer(), $season->getId()), $created['schedulePlanId']);
         self::assertSame($this->sorted([$t1->getId(), $t2->getId()]), $created['teamIds']);
         self::assertSame(1, $created['commonSessions']);
 
@@ -81,7 +84,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
 
         // Un bloc SOCLE et un bloc de PÉRIODE, mêmes équipes : deux mondes, tous deux acceptés.
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
@@ -95,6 +98,15 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $rows = $this->responseData()['member'] ?? [];
         self::assertCount(1, $rows);
         self::assertSame($plan->getId(), $rows[0]['schedulePlanId']);
+
+        // Et le planning de saison ne rend QUE le sien : le groupe d'une période n'y compte pas (lot 6, PR 8c — la
+        // portée est servie par le serveur ; elle remplace le tri de la modale des passerelles, ancien cas
+        // `TeamLinksModal.test.tsx` « depuis la saison, un groupe d'une période ne compte pas »).
+        $seasonPlanId = SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $this->client->request('GET', '/api/shared_training_blocks?schedulePlanId=' . $seasonPlanId, [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(200);
+        $rows = $this->responseData()['member'] ?? [];
+        self::assertSame([$seasonPlanId], array_column($rows, 'schedulePlanId'), 'le planning de saison ne lit que son groupe');
     }
 
     public function testReadIsOpenToANonManagementMember(): void
@@ -103,7 +115,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $t1 = $this->createTeam($club, $season, 'U9F1', 2);
         $t2 = $this->createTeam($club, $season, 'U9F2', 2);
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
 
@@ -122,13 +134,13 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $id = $this->responseData()['id'];
 
         $this->client->request('PUT', '/api/shared_training_blocks/' . $id, [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t3->getId(), $t2->getId()], 'commonSessions' => 2,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t3->getId(), $t2->getId()], 'commonSessions' => 2,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(200);
         self::assertSame($this->sorted([$t3->getId(), $t2->getId()]), $this->responseData()['teamIds']);
@@ -145,7 +157,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $t1 = $this->createTeam($club, $season, 'U9F1', 2);
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
         self::assertCount(0, $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $club->getId()]));
@@ -157,7 +169,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $t1 = $this->createTeam($club, $season, 'U9F1', 2);
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t1->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t1->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
     }
@@ -171,12 +183,12 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$shared->getId(), $a->getId()], 'commonSessions' => 2,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$shared->getId(), $a->getId()], 'commonSessions' => 2,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         // Σ(shared) = 2 + 1 = 3 > 2 → 422.
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$shared->getId(), $b->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$shared->getId(), $b->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
         self::assertCount(1, $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $club->getId()]));
@@ -190,11 +202,11 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t2->getId(), $t1->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t2->getId(), $t1->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
         self::assertCount(1, $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $club->getId()]));
@@ -208,7 +220,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $foreign = $this->createTeam($clubB, $seasonB, 'Étrangère', 2);
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $foreign->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => $this->seasonPlanByUser[$user->getId()], 'teamIds' => [$t1->getId(), $foreign->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
         self::assertCount(0, $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $club->getId()]), 'aucune écriture sur un membre étranger');
@@ -221,7 +233,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $t2 = $this->createTeam($club, $season, 'U9F2', 2);
         $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $id = $this->responseData()['id'];
@@ -271,7 +283,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $t1 = $this->createTeam($club, $season, 'U9F1', 2);
         $t2 = $this->createTeam($club, $season, 'U9F2', 2);
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
         $blockId = $this->responseData()['id'];
@@ -376,7 +388,8 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $this->reservePair($club, $season, [$t1, $t2], $venue, 1);
         $this->reservePair($club, $season, [$t1, $t2], $venue, 2);
         $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'];
-        $body = static fn (int $k): string => json_encode(['schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => $k], \JSON_THROW_ON_ERROR);
+        $plan = $this->seasonPlanByUser[$user->getId()];
+        $body = static fn (int $k): string => json_encode(['schedulePlanId' => $plan, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => $k], \JSON_THROW_ON_ERROR);
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $headers, $body(1));
         self::assertResponseStatusCodeSame(422);
@@ -393,7 +406,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $member = $this->createMember($club, 'member');
 
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($member) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(403);
     }
@@ -408,7 +421,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
     private function postBlock(User $user, array $teams, int $commonSessions): string
     {
         $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode([
-            'schedulePlanId' => null, 'teamIds' => array_map(static fn (Team $t): string => $t->getId(), $teams), 'commonSessions' => $commonSessions,
+            'schedulePlanId' => $this->seasonPlanByUser[$user->getId()], 'teamIds' => array_map(static fn (Team $t): string => $t->getId(), $teams), 'commonSessions' => $commonSessions,
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
 
@@ -591,7 +604,7 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
-        SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $this->seasonPlanByUser[$user->getId()] = SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $user, $season];
     }

@@ -137,7 +137,7 @@ final class SeasonTransitionContext extends BaseContext
             'dayOfWeek' => self::DAYS[$day],
             'startTime' => $start,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         $this->expectStatus($reserved, [200, 201], \sprintf('la réservation %s du %s', '' === $team ? 'libre ' . $label : 'des ' . $team, $day));
     }
@@ -146,7 +146,7 @@ final class SeasonTransitionContext extends BaseContext
     public function unePasserelle(string $a, string $b): void
     {
         $this->expectStatus($this->apiPost('team_links', [
-            'teamAId' => $this->smallClubTeamIds[$a], 'teamBId' => $this->smallClubTeamIds[$b],
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'teamAId' => $this->smallClubTeamIds[$a], 'teamBId' => $this->smallClubTeamIds[$b],
             'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
         ], $this->smallClubToken), [200, 201], \sprintf('la passerelle %s – %s', $a, $b));
     }
@@ -154,7 +154,7 @@ final class SeasonTransitionContext extends BaseContext
     #[Given('la règle de bien-être « Les jeunes avant les grands » éteinte')]
     public function laRegleDeBienEtreEteinte(): void
     {
-        $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['intensity' => 'OFF'], $this->smallClubToken, ['X-Season-Id' => $this->currentSeasonId]), [200], 'éteindre « Les jeunes avant les grands »');
+        $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken, ['X-Season-Id' => $this->currentSeasonId]), 'intensity' => 'OFF'], $this->smallClubToken, ['X-Season-Id' => $this->currentSeasonId]), [200], 'éteindre « Les jeunes avant les grands »');
     }
 
     /** La composition du planning de saison : les séances par semaine d'une équipe (`PUT /api/teams/{id}`, comme l'étape Équipes). */
@@ -168,7 +168,7 @@ final class SeasonTransitionContext extends BaseContext
     public function lesEquipesMutualisees(string $a, string $b): void
     {
         $this->expectStatus($this->apiPost('shared_training_blocks', [
-            'teamIds' => [$this->smallClubTeamIds[$a], $this->smallClubTeamIds[$b]], 'commonSessions' => 1, 'schedulePlanId' => null,
+            'teamIds' => [$this->smallClubTeamIds[$a], $this->smallClubTeamIds[$b]], 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken), [200, 201], \sprintf('le groupe %s + %s', $a, $b));
     }
 
@@ -215,7 +215,7 @@ final class SeasonTransitionContext extends BaseContext
     #[Then('la règle de bien-être « Les jeunes avant les grands » reste éteinte dans la saison suivante')]
     public function laRegleDeBienEtreResteEteinte(): void
     {
-        $read = $this->apiGet('implicit_rule_settings/ageAscending', $this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId]);
+        $read = $this->apiGet('implicit_rule_settings/ageAscending?schedulePlanId=' . $this->seasonPlanIdFor($this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId]), $this->smallClubToken, ['X-Season-Id' => $this->nextSeasonId]);
         if (200 !== $read['status'] || 'OFF' !== ($read['json']['intensity'] ?? null)) {
             throw new RuntimeException(\sprintf('dans la saison suivante, « Les jeunes avant les grands » se lit %d %s, éteinte attendue', $read['status'], json_encode($read['json'], \JSON_UNESCAPED_UNICODE)));
         }
@@ -278,7 +278,7 @@ final class SeasonTransitionContext extends BaseContext
     public function leTrajetEntreGymnasesRegle(string $tolerance, string $default): void
     {
         $set = $this->apiPut('venue_travel_rule_settings/travelTime', [
-            'intensity' => 'HARD',
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken, ['X-Season-Id' => $this->currentSeasonId]), 'intensity' => 'HARD',
             'toleranceMinutes' => (int) $tolerance,
             'defaultMinutes' => (int) $default,
         ], $this->smallClubToken, ['X-Season-Id' => $this->currentSeasonId]);
@@ -903,7 +903,7 @@ final class SeasonTransitionContext extends BaseContext
     /** @return array<string, mixed> le réglage du trajet d'une saison, tel que l'encart de cette saison le lit */
     private function travelRuleOfSeason(string $seasonId): array
     {
-        $read = $this->apiGet('venue_travel_rule_settings/travelTime', $this->smallClubToken, ['X-Season-Id' => $seasonId]);
+        $read = $this->apiGet('venue_travel_rule_settings/travelTime?schedulePlanId=' . $this->seasonPlanIdFor($this->smallClubToken, ['X-Season-Id' => $seasonId]), $this->smallClubToken, ['X-Season-Id' => $seasonId]);
         if (200 !== $read['status']) {
             throw new RuntimeException(\sprintf('lire le réglage du trajet de la saison %s a répondu %d (200 attendu)', $seasonId, $read['status']));
         }

@@ -98,16 +98,15 @@ function RetakeSeasonRulesAction({ planId }: { planId: string }) {
 export function ConstraintsStep() {
   const periodEntryId = useWizardStore((s) => (s.mode === "period" ? s.calendarEntryId : null));
   // Mode période SANS entrée résolue (état rehydraté possible : `mode` et
-  // `calendarEntryId` sont persistés indépendamment) : l'ancre vaudrait `base`, donc
-  // « écrivable » — et la réservation partirait sur le SOCLE du club alors que l'écran
-  // annonce une période. On exige donc `period` en mode période, jamais `base`.
+  // `calendarEntryId` sont persistés indépendamment) : l'écran lirait le planning de saison
+  // alors qu'il annonce une période. On exige donc `period` en mode période.
   const periodMode = useWizardStore((s) => "period" === s.mode);
   const clearDeepLinkOrigin = useWizardStore((s) => s.clearDeepLinkOrigin);
   // Les RÉSERVATIONS pendent au plan (inv. 5, lot C3) ; les contraintes DATÉES restent
   // ancrées à l'entrée — elles décrivent le FAIT, et le radar les lit par elle.
   //
-  // `usePeriodAnchor` porte le pourquoi : `null` est une ancre LÉGITIME (= base), donc un
-  // `?? null` nu poserait la réservation sur le socle pendant le chargement du plan.
+  // `usePeriodAnchor` porte le pourquoi : côté écran `null` désigne le planning de saison, donc un
+  // `?? null` nu poserait la réservation sur le planning de saison pendant le chargement du plan.
   const anchor = usePeriodAnchor(periodEntryId);
   // Lot 6, PR 8b — les règles du plan ouvert, celles que sa génération lit, servies par le serveur : en saison, les
   // règles permanentes ; dans une période (le plan du store, résolu par `PeriodPlanOpener`), ses copies et ses règles
@@ -160,7 +159,7 @@ export function ConstraintsStep() {
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
   // Lot 6, PR 8b — repris de l'ancien panneau des copies d'une période. ⚠️ MIROIR DÉCLARÉ (régime 2, foyer
-  // `shared/lib/tagTeamIds.ts`, registre `FrontRederivationRegistryTest`) de ce que la demande de la période écarte :
+  // `shared/lib/tagTeamIds.ts`, inscrit au registre des miroirs) de ce que la demande de la période écarte :
   //  - `notApplicable` : une règle d'équipe dont l'équipe ne participe pas au planning ne part pas — listée, non cochée,
   //    désactivée ; tant que les équipes du planning ne sont pas lues, une règle d'équipe reste verrouillée ;
   //  - `hiddenInPeriod` : une règle de club qui vise un groupe sans AUCUNE équipe participante n'a aucun effet — non listée.

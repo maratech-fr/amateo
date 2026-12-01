@@ -126,8 +126,8 @@ fermeture levé et masque de jours ; `Version20261129120000`) suit le même moti
 FOR ALL TO amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`). Sa clé vers le plan est
 COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
 `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`. Sa clé vers `venue` est posée par le lot 6 (§ ci-dessous), sans effacement : la suppression d'un gymnase passe par la
-cascade applicative (`CascadePlan`), qui efface la ligne d'abord. La route `/api/venue_period_overrides` refuse de la même façon (422, identique pour un gymnase
-inexistant et un gymnase d'un autre club) un couple sans ligne dans le club. Gardé par
+cascade applicative (`CascadePlan`), qui efface la ligne d'abord. `/api/plan_venues` et `/api/plan_teams` répondent la ligne ou le plan d'un autre club comme un inconnu
+(404 en écriture d'une ligne, même réponse en lecture d'un plan, jamais une liste vide). Gardé par
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant). La table remplace `venue_period_override`
 (supprimée).
 

@@ -7,7 +7,7 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\PlanVenueResource;
 use App\Entity\PlanVenue;
-use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 /**
  * Les cases des gymnases d'un plan, planning de saison compris (lot 6, PR 4) : toutes ses lignes, lues par plan.
@@ -34,7 +34,7 @@ class PlanVenueStateProvider extends AbstractStateProvider
     /**
      * @param array<string, mixed> $context
      *
-     * @throws BadRequestHttpException sans plan nommé
+     * @throws UnprocessableEntityHttpException sans plan nommé
      *
      * @return array<int, PlanVenueResource>
      */

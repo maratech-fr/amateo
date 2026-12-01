@@ -198,13 +198,13 @@ const periodAnchorReady = vi.hoisted(() => ({ value: true }));
 vi.mock("@/features/cockpit/queries", () => ({
   usePeriodAnchor: (entryId: string | null) =>
     null === entryId
-      ? { state: "base", planId: null }
+      ? { state: "absent", planId: null }
       : periodAnchorReady.value
         ? { state: "period", planId: "plan-1" }
         : periodAnchorFailed.value
           ? { state: "failed", planId: null, retry: retryAnchor }
           : { state: "loading", planId: null },
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
   useEntryConflicts: () => ({ data: entryConflictsState.data, isError: entryConflictsState.isError, refetch: vi.fn() }),
   useCalendarEntry: (id: string | null) => ({ data: null != id && id in calendarEntryById.map ? calendarEntryById.map[id] : calendarEntryState.data }),
 }));

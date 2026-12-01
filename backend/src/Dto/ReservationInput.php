@@ -61,11 +61,11 @@ class ReservationInput
     public ?int $coachLateToleranceMinutes = null;
 
     /**
-     * NULL = base plan; set = a period overlay.
+     * Le planning de la réservation, planning de saison compris ; nul ou absent : 422 (contrôlé par le processeur).
      *
      * NotBlank(allowNull) EN PLUS de Uuid : le validateur Uuid de Symfony
      * court-circuite sur la chaîne vide, donc `""` passerait la validation et
-     * partirait dans une colonne uuid → 500. `null` reste licite (socle).
+     * partirait dans une colonne uuid → 500.
      */
     #[Assert\NotBlank(allowNull: true)]
     #[Assert\Uuid]

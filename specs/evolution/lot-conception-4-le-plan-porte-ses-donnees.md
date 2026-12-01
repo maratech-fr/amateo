@@ -125,7 +125,7 @@ Une ligne par (plan de période, contrainte permanente) avec « s'applique ». P
 | # | Cible | Ce plan | Raison | Suite |
 |---|---|---|---|---|
 | E1 | « Les contraintes appartiennent au plan » | La contrainte reste à la saison ; le plan porte la liste de celles qu'il applique. **Écart au découpage validé, accepté par le fondateur en validant ce plan (2026-11-22).** | Son identifiant part au moteur | Lots 5 et 9 |
-| E2 | Plus de « plan nul » | `schedulePlanId` reste `null` pour le socle à la frontière de l'API des six familles ; les trois routes d'exception restent. Une fonction, appelée depuis une trentaine de points d'entrée ; `ScheduleResource.schedulePlanId` non traduit | 39 fichiers d'écran, réécrits au lot 6 | Lot 6 |
+| E2 | Plus de « plan nul » | `schedulePlanId` reste `null` pour le socle à la frontière de l'API des six familles ; les trois routes d'exception restent. Une fonction, appelée depuis une trentaine de points d'entrée ; `ScheduleResource.schedulePlanId` non traduit | 39 fichiers d'écran, réécrits au lot 6 | Lot 6 — fermé par la PR 8c : l'API nomme le plan, planning de saison compris ; `fromApi`, `toApi` et les trois routes d'exception sont supprimés |
 | E3 | Passerelles et règle de trajet « au plan » | Inchangées | Aucun lecteur | Lots 5 et 9 |
 | E4 | `Constraint.isActive` et « s'applique » fusionnés | Les deux restent | `isActive` part au moteur | Lot 9 |
 | E5 | « Charger » unique | Adapté seulement | — | Lot 5 |
@@ -232,8 +232,8 @@ App\Tests\Integration\Migration\Lot4MigrationChainTest          // base dédiée
 
 // PR 2
 App\Plans\SoclePlan::idOf(string $seasonId): string                              // lève si absent
-App\Plans\SoclePlan::fromApi(?string $requested, string $seasonId): string       // null -> plan de saison
-App\Plans\SoclePlan::toApi(string $planId, string $seasonId): ?string            // plan de saison -> null
+App\Plans\SoclePlan::fromApi(?string $requested, string $seasonId): string       // null -> plan de saison ; supprimé (lot 6, PR 8c)
+App\Plans\SoclePlan::toApi(string $planId, string $seasonId): ?string            // plan de saison -> null ; supprimé (lot 6, PR 8c)
 SchedulePlanProvisioner::lockSourceScheduleIdOfPlan(string $planId): ?string     // inchangée, un seul pointeur
 SchedulePlanProvisioner::pointLockSource(string $planId, string $scheduleId): void   // seul écrivain, socle compris
 FamilyCatalog::purgedWithPlan(): list<class-string>                              // enfants d'abord
@@ -405,7 +405,7 @@ plan de vacances y est cochée, comme aujourd'hui. Le découpage validé retire 
 ## 11. Limites écrites
 
 1. **Écart au découpage validé** : une contrainte reste une seule ligne, à la saison (E1).
-2. L'API garde `schedulePlanId: null` pour le socle et les trois routes d'exception, jusqu'au lot 6 (E2).
+2. L'API garde `schedulePlanId: null` pour le socle et les trois routes d'exception, jusqu'au lot 6 (E2) — fermé par la PR 8c.
 3. Le constructeur unique garde une différence de fond : d'où viennent les verrous, selon la nature.
 4. Pas de clé étrangère vers l'équipe, le gymnase ni la contrainte avant le lot 5 (E6).
 5. Séances, plafond, grille, règles de bien-être sont figés à la naissance d'un plan ; les contraintes suivent la saison.

@@ -139,7 +139,7 @@ final class ConstraintHonoredContext extends BaseContext
         $block = $this->apiPost('shared_training_blocks', [
             'teamIds' => $this->disposableTeams,
             'commonSessions' => 1,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token),
         ], $this->token);
         if (!\in_array($block['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('création de l\'entraînement mutualisé refusée (HTTP %d)', $block['status']));
@@ -225,7 +225,7 @@ final class ConstraintHonoredContext extends BaseContext
             $this->disposableConstraints[] = $this->stringField($off['json'], 'id');
         }
 
-        $block = $this->apiPost('shared_training_blocks', ['teamIds' => $this->disposableTeams, 'commonSessions' => 1, 'schedulePlanId' => null], $this->token);
+        $block = $this->apiPost('shared_training_blocks', ['teamIds' => $this->disposableTeams, 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanIdFor($this->token)], $this->token);
         $this->blockId = $this->stringField($block['json'], 'id');
     }
 
@@ -274,7 +274,7 @@ final class ConstraintHonoredContext extends BaseContext
             'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '20:30'], 'isActive' => true,
         ], $this->smallClubToken)['json'], 'id');
         $this->smallClubStringField($this->apiPost('team_links', [
-            'teamAId' => $this->smallClubTeamIds[$team], 'teamBId' => $this->smallClubTeamIds[$partner],
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'teamAId' => $this->smallClubTeamIds[$team], 'teamBId' => $this->smallClubTeamIds[$partner],
             'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
         ], $this->smallClubToken)['json'], 'id');
     }

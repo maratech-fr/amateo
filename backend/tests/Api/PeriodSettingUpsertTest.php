@@ -42,6 +42,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  *
  * Chantier « bulle », PR 3b (ligne 29 du plan) : la coche d'une règle se publie sur la copie que la période porte
  * (`PUT`) ; la publier deux fois répond pareil, et la liste sert une ligne par copie, au défaut compris.
+ *
+ * Lot 6, PR 8c : les routes d'exception parties, les réglages d'équipe et de gymnase d'une période s'écrivent par leur
+ * ligne de plan (`PUT /api/plan_teams/{id}`, `PUT /api/plan_venues/{id}`) ; mêmes promesses, mêmes abus.
  */
 #[Group('integration')]
 final class PeriodSettingUpsertTest extends WebTestCase
@@ -69,34 +72,30 @@ final class PeriodSettingUpsertTest extends WebTestCase
     private string $clubId;
 
     /**
-     * Le gymnase a sa ligne dans les vacances : publier deux fois son réglage la met à jour, même code de réponse, une
-     * seule ligne listée. Republier le même mode (une grille ressaisie, « VIERGE ») ne revide pas la grille que le
-     * gestionnaire vient d'y saisir.
+     * Lot 6, PR 8c (la route d'exception partie, le réglage d'un gymnase de période s'écrit par sa ligne de plan,
+     * `PUT /api/plan_venues/{id}`) : publier deux fois le réglage répond pareil, la ligne porte le dernier réglage, la
+     * liste du plan sert une seule ligne pour le gymnase. Republier la fermeture levée (avec un masque de jours en plus)
+     * ne revide pas la grille que le gestionnaire vient d'y saisir. Jumeau du contrat de route :
+     * `PlanLinesApiTest::testClosureSettingsOnTheSeasonPlanAreRefused` (pose, une fois) ; ici, la republication.
      */
     public function testPublishingTheSameVenueSettingTwiceUpdatesIt(): void
     {
-        $this->client->request('GET', '/api/venue_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
-        self::assertResponseIsSuccessful();
-        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? null, 'avant toute publication, aucun réglage de gymnase listé : la ligne au défaut n\'en est pas un');
+        $line = $this->lineIdOf('plan_venue', 'venue_id', $this->holiday, $this->venueId);
 
-        $first = $this->publishTo('venue_period_overrides', ['schedulePlanId' => $this->holiday, 'venueId' => $this->venueId, 'mode' => 'BLANK']);
+        $first = $this->putLine('plan_venues', $line, ['closureLifted' => true]);
         $handTyped = (new VenueTrainingSlot)->setClubId($this->clubId)->setSeasonId($this->season->getId())->setSchedulePlanId($this->holiday)
             ->setVenueId($this->venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('10:00'))->setDurationMinutes(90)->setCapacity(1);
         $this->em->persist($handTyped);
         $this->em->flush();
-        $second = $this->publishTo('venue_period_overrides', ['schedulePlanId' => $this->holiday, 'venueId' => $this->venueId, 'mode' => 'BLANK', 'dayOverrides' => ['6' => 'CLOSED']]);
+        $second = $this->putLine('plan_venues', $line, ['closureLifted' => true, 'dayOverrides' => ['6' => 'CLOSED']]);
 
         self::assertSame($first, $second, 'la seconde publication répond comme la première, sans erreur');
         self::assertSame(['participates' => true, 'closureLifted' => true, 'dayOverrides' => [6 => 'CLOSED']], $this->venueLineRow($this->holiday, $this->venueId), 'la ligne porte le dernier réglage publié');
-        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_training_slot WHERE schedule_plan_id = ? AND venue_id = ?', [$this->holiday, $this->venueId]), 'le même mode republié ne revide pas la grille saisie à la main');
+        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_training_slot WHERE schedule_plan_id = ? AND venue_id = ?', [$this->holiday, $this->venueId]), 'la fermeture republiée ne revide pas la grille saisie à la main');
 
-        $this->client->request('GET', '/api/venue_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
-        self::assertResponseIsSuccessful();
-        $members = json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [];
-        self::assertIsArray($members);
-        $mine = array_values(array_filter($members, fn (mixed $m): bool => \is_array($m) && $this->venueId === ($m['venueId'] ?? null)));
+        $mine = array_values(array_filter($this->linesOf('plan_venues'), fn (array $m): bool => $this->venueId === ($m['venueId'] ?? null)));
         self::assertCount(1, $mine, 'une seule ligne pour le couple (plan, gymnase)');
-        self::assertSame(['BLANK', ['6' => 'CLOSED']], [$mine[0]['mode'] ?? null, $mine[0]['dayOverrides'] ?? null]);
+        self::assertSame([true, ['6' => 'CLOSED']], [$mine[0]['closureLifted'] ?? null, $mine[0]['dayOverrides'] ?? null]);
     }
 
     /**
@@ -104,6 +103,8 @@ final class PeriodSettingUpsertTest extends WebTestCase
      * club (ici la saison passée, en lecture seule) : refusé, et la ligne de l'autre saison garde sa saison et ses
      * valeurs. Sans cela, la publication écrirait dans une saison en lecture seule et réécrirait la saison de la ligne
      * avec celle de la requête : la ligne sortirait de sa saison (la porte et la lecture d'un plan comptent par saison).
+     * Lot 6, PR 8c : le geste passe par la ligne de plan (`PUT /api/plan_venues/{id}`) ; témoin, la même écriture sur la
+     * ligne de la saison en cours réussit — le refus n'est pas celui d'une route absente.
      */
     public function testAVenueSettingNeverReachesThePlanOfAnotherSeason(): void
     {
@@ -124,12 +125,10 @@ final class PeriodSettingUpsertTest extends WebTestCase
         self::assertIsArray($before, 'témoin : le gymnase de la saison passée a sa ligne dans ses vacances');
         self::assertSame($past->getId(), $before['season_id']);
 
-        // La requête porte la saison en cours (`X-Season-Id`), le corps vise le plan de la saison passée.
-        $this->client->request('POST', '/api/venue_period_overrides', [], [], $this->headers(), json_encode([
-            'schedulePlanId' => $pastHoliday,
-            'venueId' => $pastVenue->getId(),
-            'mode' => 'DISABLED',
-        ], \JSON_THROW_ON_ERROR));
+        self::assertSame(200, $this->putLine('plan_venues', $this->lineIdOf('plan_venue', 'venue_id', $this->holiday, $this->venueId), ['participates' => false]), 'témoin : la ligne de la saison en cours se décoche');
+
+        // La requête porte la saison en cours (`X-Season-Id`), l'identifiant vise la ligne de la saison passée.
+        $this->client->request('PUT', '/api/plan_venues/' . $before['id'], [], [], $this->headers(), json_encode(['participates' => false], \JSON_THROW_ON_ERROR));
 
         self::assertContains($this->client->getResponse()->getStatusCode(), [404, 409, 422], 'le plan d\'une autre saison est refusé : ' . $this->client->getResponse()->getContent());
         self::assertSame($before, $this->em->getConnection()->fetchAssociative('SELECT * FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$pastHoliday, $pastVenue->getId()]), 'la ligne de la saison passée n\'a pas bougé, sa saison comprise');
@@ -138,7 +137,8 @@ final class PeriodSettingUpsertTest extends WebTestCase
     /**
      * Abus, jumeau du cas gymnase pour le réglage d'équipe (lot 4, PR 3a) : publié sous la saison de la requête, il ne
      * touche jamais le plan d'une AUTRE saison du club (la saison passée, en lecture seule) : refusé, et la ligne de
-     * l'autre saison garde sa saison et ses valeurs.
+     * l'autre saison garde sa saison et ses valeurs. Lot 6, PR 8c : par la ligne de plan (`PUT /api/plan_teams/{id}`),
+     * même témoin que le cas gymnase.
      */
     public function testATeamSettingNeverReachesThePlanOfAnotherSeason(): void
     {
@@ -162,13 +162,10 @@ final class PeriodSettingUpsertTest extends WebTestCase
         self::assertIsArray($before, 'témoin : l\'équipe de la saison passée a sa ligne dans ses vacances');
         self::assertSame($past->getId(), $before['season_id']);
 
-        // La requête porte la saison en cours (`X-Season-Id`), le corps vise le plan de la saison passée.
-        $this->client->request('POST', '/api/team_period_overrides', [], [], $this->headers(), json_encode([
-            'schedulePlanId' => $pastHoliday,
-            'teamId' => $pastTeam->getId(),
-            'isActive' => false,
-            'sessionsPerWeek' => 1,
-        ], \JSON_THROW_ON_ERROR));
+        self::assertSame(200, $this->putLine('plan_teams', $this->lineIdOf('plan_team', 'team_id', $this->holiday, $this->teamId), ['participates' => false, 'sessionsPerWeek' => 1]), 'témoin : la ligne de la saison en cours se règle');
+
+        // La requête porte la saison en cours (`X-Season-Id`), l'identifiant vise la ligne de la saison passée.
+        $this->client->request('PUT', '/api/plan_teams/' . $before['id'], [], [], $this->headers(), json_encode(['participates' => false, 'sessionsPerWeek' => 1], \JSON_THROW_ON_ERROR));
 
         self::assertContains($this->client->getResponse()->getStatusCode(), [404, 409, 422], 'le plan d\'une autre saison est refusé : ' . $this->client->getResponse()->getContent());
         self::assertSame($before, $this->em->getConnection()->fetchAssociative('SELECT * FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$pastHoliday, $pastTeam->getId()]), 'la ligne de la saison passée n\'a pas bougé, sa saison comprise');
@@ -236,24 +233,23 @@ final class PeriodSettingUpsertTest extends WebTestCase
         self::assertSame($before, $this->em->getConnection()->fetchAssociative('SELECT * FROM "constraint" WHERE id = ?', [$before['id']]), 'la copie de la saison passée n\'a pas bougé, sa saison comprise');
     }
 
+    /**
+     * Lot 6, PR 8c (le réglage d'une équipe de période s'écrit par sa ligne, `PUT /api/plan_teams/{id}`) : deux
+     * publications successives, chacune d'un seul champ, répondent pareil et se cumulent — la seconde n'efface pas les
+     * séances par semaine que la première a réglées ; la liste du plan sert une seule ligne pour l'équipe. Le
+     * contrat aller-retour d'une publication complète : `PlanLinesApiTest::testAPeriodTeamLineRoundTripsItsSettingsWithinBounds`.
+     */
     public function testPublishingTheSameTeamSettingTwiceUpdatesIt(): void
     {
-        // Une ligne égale au socle, sans origine, n'est pas un réglage : la liste ne la rend pas (§5 du plan).
-        $this->client->request('GET', '/api/team_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
-        self::assertResponseIsSuccessful();
-        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? null, 'avant toute publication, aucun réglage listé');
+        $line = $this->lineIdOf('plan_team', 'team_id', $this->holiday, $this->teamId);
 
-        $first = $this->publish(['schedulePlanId' => $this->holiday, 'teamId' => $this->teamId, 'isActive' => true, 'sessionsPerWeek' => 1]);
-        $second = $this->publish(['schedulePlanId' => $this->holiday, 'teamId' => $this->teamId, 'isActive' => true, 'sessionsPerWeek' => 1, 'maxSessionsPerDay' => 2]);
+        $first = $this->putLine('plan_teams', $line, ['sessionsPerWeek' => 1]);
+        $second = $this->putLine('plan_teams', $line, ['maxSessionsPerDay' => 2]);
 
         self::assertSame($first, $second, 'la seconde publication répond comme la première, sans erreur');
-        self::assertSame(['participates' => true, 'sessionsPerWeek' => 1, 'maxSessionsPerDay' => 2, 'source' => null], $this->lineRow($this->holiday, $this->teamId), 'la ligne porte le dernier réglage publié');
+        self::assertSame(['participates' => true, 'sessionsPerWeek' => 1, 'maxSessionsPerDay' => 2, 'source' => null], $this->lineRow($this->holiday, $this->teamId), 'la ligne porte les deux réglages publiés');
 
-        $this->client->request('GET', '/api/team_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
-        self::assertResponseIsSuccessful();
-        $members = json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [];
-        self::assertIsArray($members);
-        $mine = array_values(array_filter($members, fn (mixed $m): bool => \is_array($m) && $this->teamId === ($m['teamId'] ?? null)));
+        $mine = array_values(array_filter($this->linesOf('plan_teams'), fn (array $m): bool => $this->teamId === ($m['teamId'] ?? null)));
         self::assertCount(1, $mine, 'une seule ligne pour le couple (plan, équipe)');
         self::assertSame([1, 2], [$mine[0]['sessionsPerWeek'] ?? null, $mine[0]['maxSessionsPerDay'] ?? null]);
     }
@@ -352,28 +348,45 @@ final class PeriodSettingUpsertTest extends WebTestCase
         return $code;
     }
 
-    /**
-     * @param array<string, mixed> $body
-     *
-     * @return int le code de réponse
-     */
-    private function publish(array $body): int
+    /** L'identifiant de la ligne d'un objet dans un plan, tel qu'en base. */
+    private function lineIdOf(string $table, string $column, string $planId, string $objectId): string
     {
-        return $this->publishTo('team_period_overrides', $body);
+        $id = $this->em->getConnection()->fetchOne(\sprintf('SELECT id FROM %s WHERE schedule_plan_id = ? AND %s = ?', $table, $column), [$planId, $objectId]);
+        self::assertIsString($id, \sprintf('décor : %s a sa ligne dans le plan', $objectId));
+
+        return $id;
     }
 
     /**
+     * Le réglage publié sur une ligne de plan ; il doit réussir.
+     *
      * @param array<string, mixed> $body
      *
      * @return int le code de réponse
      */
-    private function publishTo(string $route, array $body): int
+    private function putLine(string $route, string $lineId, array $body): int
     {
-        $this->client->request('POST', '/api/' . $route, [], [], $this->headers(), json_encode($body, \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/' . $route . '/' . $lineId, [], [], [...$this->headers(), 'CONTENT_TYPE' => 'application/ld+json'], json_encode($body, \JSON_THROW_ON_ERROR));
         $code = $this->client->getResponse()->getStatusCode();
-        self::assertContains($code, [200, 201], 'la publication réussit : ' . $this->client->getResponse()->getContent());
+        self::assertSame(200, $code, 'la publication réussit : ' . substr((string) $this->client->getResponse()->getContent(), 0, 300));
 
         return $code;
+    }
+
+    /**
+     * Les lignes des vacances, lues par la route du plan.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function linesOf(string $route): array
+    {
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->holiday, [], [], $this->headers());
+        self::assertResponseIsSuccessful();
+        $json = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($json);
+        $rows = \is_array($json['member'] ?? null) ? $json['member'] : $json;
+
+        return array_values(array_filter($rows, \is_array(...)));
     }
 
     /** @return array<string, string> */

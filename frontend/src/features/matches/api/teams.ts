@@ -112,7 +112,7 @@ export const deleteTeamMatchHabit = (id: string): Promise<void> => api.delete(`t
 export const getTeamLinks = (schedulePlanId: string | null = null): Promise<TeamLink[]> =>
   collectionAll<TeamLink>("team_links", null === schedulePlanId ? undefined : { schedulePlanId });
 
-/** `schedulePlanId` : le planning où la passerelle se crée ; absent, le planning de saison. */
+/** `schedulePlanId` : le planning où la passerelle se crée, planning de saison compris (exigé par le serveur). */
 export const createTeamLink = (input: { teamAId: string; teamBId: string; linkType: TeamLinkType; trainingIntensity?: ActiveRuleIntensity; schedulePlanId?: string }): Promise<TeamLink> =>
   api.post("team_links", { json: input }).json<TeamLink>();
 

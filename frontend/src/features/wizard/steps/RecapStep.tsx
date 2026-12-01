@@ -202,12 +202,12 @@ export function RecapStep() {
   const constraints = useMemo(() => [...genesisConstraints, ...factConstraints], [genesisConstraints, factConstraints]);
   // Les réservations pendent au PLAN (inv. 5, lot C3) — les contraintes, elles, restent
   // lues par l'entrée (elles décrivent le FAIT).
-  // `ready` faux = plan pas encore résolu : ne PAS lire, sinon on sert le socle.
-  const { data: reservations = [] } = useReservations(periodAnchorEarly.planId, anchorIsWritable(periodAnchorEarly));
-  // Mutualisation (P2-51) — même couche/garde que les réservations : en portée socle le provider
-  // renvoie socle ET périodes, on ne garde alors que le socle.
-  const { data: sharedBlocksAll = [] } = useSharedTrainingBlocks(periodAnchorEarly.planId, anchorIsWritable(periodAnchorEarly));
-  const sharedBlocks = null === layerPlanId ? sharedBlocksAll.filter((b) => null === b.schedulePlanId) : sharedBlocksAll;
+  // Période dont le plan n'est pas encore résolu : ne PAS lire, sinon on sert le planning de saison. Sans période
+  // nommée, le planning de saison est lu.
+  const layerReadable = null === periodEntryId || anchorIsWritable(periodAnchorEarly);
+  const { data: reservations = [] } = useReservations(periodAnchorEarly.planId, layerReadable);
+  // Mutualisation (P2-51) — même couche/garde que les réservations ; le serveur ne sert que les blocs du planning lu.
+  const { data: sharedBlocks = [] } = useSharedTrainingBlocks(periodAnchorEarly.planId, layerReadable);
   const { data: tiers = [] } = usePriorityTiers();
   const { data: tags = [] } = useWizardTeamTags();
   // D2/D3 (lot 2) — le verdict du récap est la source UNIQUE : blocages (`errors`), warnings du

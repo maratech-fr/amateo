@@ -553,7 +553,7 @@ final class LoadVersionTest extends WebTestCase
         $this->makeLoaded($version);
 
         $this->client->request('POST', '/api/reservations', [], [], $this->jsonHeaders(), json_encode([
-            'teamId' => $sm1->getId(), 'venueId' => $nord->getId(), 'dayOfWeek' => 3, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+            'teamId' => $sm1->getId(), 'venueId' => $nord->getId(), 'dayOfWeek' => 3, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->soclePlanId,
         ], \JSON_THROW_ON_ERROR));
         self::assertContains($this->client->getResponse()->getStatusCode(), [200, 201], 'témoin : la saisie aboutit — ' . $this->client->getResponse()->getContent());
         $reservationId = (string) ($this->loadResponse()['id'] ?? '');

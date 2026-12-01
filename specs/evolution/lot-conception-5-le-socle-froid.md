@@ -609,7 +609,7 @@ MoveSlotService::verdictFor(Schedule $version, array $candidateSlotIds): array{v
 9. Une version d'avant le lot, ni validée ni chargée, n'a pas de copie et ne se charge pas.
 10. Entre la PR 3 et la PR 5, une règle ramenée par un chargement et sans ligne de période en reçoit une au défaut.
 11. Les 49 fichiers de test qui pointent une version à la main doivent lui donner une copie : adaptation mécanique, PR 5.
-12. L'API garde `schedulePlanId: null` pour le socle (lot 6).
+12. L'API garde `schedulePlanId: null` pour le socle (lot 6) — fermé par la PR 8c : l'API nomme le plan, planning de saison compris.
 13. Les retouches de planning qui écrivent un réglage du plan sont à relever par balayage ; connues : `MutualizeSlotService`, `MoveSlotService`, `ReservationRemoval`.
 14. Le traitement d'une équipe désactivée dans un plan de période : non vérifié.
 15. Plusieurs fichiers n'ont été lus que sur les plages citées : `MoveSlotService`, `MutualizeSlotService`, `ScheduleResultImporter`, `PlanComposition`, `PlanBirth`, `PeriodConstraintSelector`, `CoachDoubleBookingDetector`, `GenerateScheduleHandler`, `PlanningPage.tsx`, `frontend/src/features/coach-wishes/`, l'ADR-0002. La PR qui les touche les relit en entier.

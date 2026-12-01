@@ -214,11 +214,10 @@ final class DailyCapSmallClubContext extends BaseContext
             throw new RuntimeException(\sprintf('« garder ses créneaux de saison » pour SM1 a répondu %d — %s', $keep['status'], $this->encoded($keep['json'])));
         }
 
-        $override = $this->apiPost('team_period_overrides', [
-            'schedulePlanId' => $this->periodPlanId,
-            'teamId' => $this->smallClubTeamIds['SM1'],
-            'isActive' => true,
-            'sessionsPerWeek' => null,
+        // Lot 6, PR 8c : le réglage de période s'écrit sur la ligne de SM1 dans le plan de la période.
+        $line = $this->planLine('plan_teams', $this->periodPlanId, $this->smallClubTeamIds['SM1'], $this->smallClubToken);
+        $override = $this->apiPut(\sprintf('plan_teams/%s', (string) $line['id']), [
+            'participates' => true,
             'maxSessionsPerDay' => 3,
         ], $this->smallClubToken);
         if (!\in_array($override['status'], [200, 201], true)) {
@@ -229,8 +228,7 @@ final class DailyCapSmallClubContext extends BaseContext
     #[Then('la période porte 3 séances par jour pour SM1, la saison reste à 1')]
     public function laPeriodePorteTrois(): void
     {
-        $response = $this->apiGet(\sprintf('team_period_overrides?schedulePlanId=%s&teamId=%s', $this->periodPlanId, $this->smallClubTeamIds['SM1']), $this->smallClubToken);
-        $rows = $this->members($response['json']);
+        $rows = [$this->planLine('plan_teams', $this->periodPlanId, $this->smallClubTeamIds['SM1'], $this->smallClubToken)];
         $periodValue = $rows[0]['maxSessionsPerDay'] ?? null;
         if (3 !== $periodValue) {
             throw new RuntimeException(\sprintf('la période devrait porter 3 séances par jour pour SM1 — obtenu : %s', $this->encoded($rows)));
@@ -278,7 +276,7 @@ final class DailyCapSmallClubContext extends BaseContext
             'dayOfWeek' => 1,
             'startTime' => $start,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('réserver SM1 le lundi %s au %s a répondu %d — %s', $start, $venueName, $created['status'], $this->encoded($created['json'])));

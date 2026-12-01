@@ -113,9 +113,8 @@ export function useMarkStructureSeen() {
  * nu a produit deux bugs en deux rounds de review, et toujours le même : il écrase
  * « le plan n'est pas encore résolu » et « mode socle » dans le même `null`.
  *
- * Or `null` est une ancre LÉGITIME — elle veut dire « ligne de base », structure partagée
- * (inv. 6) — que le serveur ne peut pas refuser. Écrire pendant la fenêtre de chargement
- * pose donc le réglage SUR LE SOCLE DU CLUB : le gymnase prêté pour une semaine de
+ * Or, côté écran, `null` désigne le planning de saison (l'API reçoit alors son identifiant réel). Écrire pendant la
+ * fenêtre de chargement pose donc le réglage SUR LE PLANNING DE SAISON DU CLUB : le gymnase prêté pour une semaine de
  * vacances devient un créneau permanent, nourrit toutes les générations de la saison, et
  * se transmet à N+1. Aucune erreur, aucun signal.
  *
@@ -126,8 +125,8 @@ export function useMarkStructureSeen() {
  *
  *  - `loading` — la réponse n'est pas encore là ;
  *  - `failed`  — le GET a échoué ; `retry` relance ;
- *  - `absent`  — le GET a RÉUSSI et cette période n'a aucun plan (jamais adaptée) ;
- *  - `base`    — hors mode période : `null` EST la bonne ancre (structure partagée) ;
+ *  - `absent`  — le GET a RÉUSSI et cette période n'a aucun plan (jamais adaptée), ou aucune période n'est nommée
+ *                (`calendarEntryId` null : hors mode période, ou mode période sans entrée) ;
  *  - `period`  — l'ancre est certaine.
  *
  * `absent` est distinct de `loading` À DESSEIN : les confondre rendait un spinner
@@ -135,7 +134,8 @@ export function useMarkStructureSeen() {
  * entrée rouverte depuis un cache périmé) — le cul-de-sac même que la ligne visait.
  * Une attente qui ne finit jamais est un bug, pas un état.
  *
- * **Écrire n'est licite que sur `period` (ou `base` hors période)** — cf. `anchorIsWritable`.
+ * **Écrire n'est licite que sur `period`** — cf. `anchorIsWritable`. Hors mode période, l'écran travaille le planning
+ * de saison : il ne lit pas cette ancre (lot 6, PR 8c : l'API reçoit l'identifiant réel du planning de saison).
  * Lire est sans risque (la requête est désactivée), mais l'écran doit alors dire LEQUEL
  * des deux : une liste vide affirmerait « aucun réglage » et pousserait le gestionnaire à
  * re-saisir… donc à déclencher l'écriture corrompue. Les écrans passent par
@@ -145,16 +145,15 @@ export type PeriodAnchor =
   | { state: "loading"; planId: null }
   | { state: "failed"; planId: null; retry: () => void }
   | { state: "absent"; planId: null }
-  | { state: "base"; planId: null }
   | { state: "period"; planId: string };
 
 export function usePeriodAnchor(calendarEntryId: string | null): PeriodAnchor {
   const { data, isSuccess, isFetching, isError, refetch } = useSchedulePlanForEntry(calendarEntryId);
   const planId = data?.id ?? null;
 
-  // Hors mode période : aucune requête n'est lancée, `null` est la réponse.
+  // Aucune période nommée : aucune requête n'est lancée, aucun plan de période.
   if (null === calendarEntryId) {
-    return { state: "base", planId: null };
+    return { state: "absent", planId: null };
   }
   // Une ancre EN CACHE reste valide même si un refetch d'arrière-plan a échoué :
   // react-query conserve `data` et bascule `status` à error (d'où `isRefetchError`).
@@ -187,7 +186,7 @@ export function usePeriodAnchor(calendarEntryId: string | null): PeriodAnchor {
 
 /** L'écriture d'un réglage n'est licite que sur une ancre CERTAINE. */
 export function anchorIsWritable(anchor: PeriodAnchor): boolean {
-  return "period" === anchor.state || "base" === anchor.state;
+  return "period" === anchor.state;
 }
 
 /**

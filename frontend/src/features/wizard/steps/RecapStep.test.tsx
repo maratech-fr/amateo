@@ -50,7 +50,7 @@ const { recapLayer, anchorState, storeState, constraintsState, constraintsArg, c
 vi.mock("@/features/cockpit/queries", () => ({
   useSchedulePlanForEntry: () => ({ data: { id: "plan-1" }, isLoading: false }),
   usePeriodAnchor: () => anchorState.value,
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
   useCalendarEntry: (id: string | null) => ({ data: null != id && id in calendarEntryById.map ? calendarEntryById.map[id] : calendarEntryState.data }),
   useEntryConflicts: () => ({ data: conflictsState.data, isError: false, refetch: vi.fn() }),
 }));

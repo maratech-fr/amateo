@@ -109,7 +109,7 @@ final class OnboardingFlowTest extends WebTestCase
 
         $venue = $this->post('/api/venues', ['name' => 'Gym A', 'source' => 'manual']);
         self::assertResponseStatusCodeSame(201);
-        $this->post('/api/venue_training_slots', ['venueId' => $venue['id'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1]);
+        $this->post('/api/venue_training_slots', ['venueId' => $venue['id'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $this->get('/api/me')['seasonPlan']['id']]);
         self::assertResponseStatusCodeSame(201);
 
         $this->post('/api/coaches', ['firstName' => 'Jean', 'isEmployee' => true]);
