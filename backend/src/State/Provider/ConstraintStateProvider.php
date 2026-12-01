@@ -70,7 +70,8 @@ class ConstraintStateProvider extends AbstractStateProvider
                 ->setParameter('seasonPlan', SchedulePlanType::SEASON);
         }
 
-        if ($this->pagination->isEnabled($operation, $context)) {
+        // Les règles d'un plan forment un ensemble borné : servies en entier, comme toutes les lignes d'un parent.
+        if (null === $planId && $this->pagination->isEnabled($operation, $context)) {
             $offset = $this->pagination->getOffset($operation, $context);
             $limit = $this->pagination->getLimit($operation, $context);
             $qb->setFirstResult($offset)
