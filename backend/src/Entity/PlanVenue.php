@@ -75,7 +75,7 @@ class PlanVenue implements TenantOwnedInterface
     /**
      * Masque manuel SPARSE : jour ISO (1..7) → OPEN|CLOSED. NULL = aucun jour forcé.
      * Colonne JSON inscriptible = surface d'injection : la validation forte des clés (1..7)
-     * et des valeurs (OPEN|CLOSED) vit dans {@see App\Dto\VenuePeriodOverrideInput}.
+     * et des valeurs (OPEN|CLOSED) vit dans {@see App\Dto\PlanVenueInput}.
      *
      * @var array<int|string, string>|null
      */

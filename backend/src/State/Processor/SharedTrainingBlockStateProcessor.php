@@ -69,8 +69,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
             if (null === $resolvedSeasonId) {
                 $this->refuse('Aucune saison en cours : créez d\'abord la saison.');
             }
-            // Frontière de l'API : `null` = le socle, rangé sur le plan de saison (lot 4).
-            $planId = $this->soclePlanService()->fromApi($input->schedulePlanId, $resolvedSeasonId);
+            $planId = $this->requiredPlan($input->schedulePlanId);
             $this->assertSchedulePlanExists($this->entityManager, $planId);
             $this->assertBlockValid($clubId, $resolvedSeasonId, $planId, $input->teamIds, (int) $input->commonSessions, null);
 
@@ -102,7 +101,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): SharedTrainingBlock
     {
         $block = new SharedTrainingBlock;
-        $block->setSchedulePlanId($this->planFromApi($input->schedulePlanId));
+        $block->setSchedulePlanId($this->requiredPlan($input->schedulePlanId));
         $block->setCommonSessions((int) $input->commonSessions);
 
         return $block;
@@ -172,7 +171,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
         );
         sort($teamIds);
 
-        return SharedTrainingBlockResource::fromEntity($entity, $this->planToApi($entity->getSchedulePlanId(), $entity->getSeasonId()), $teamIds);
+        return SharedTrainingBlockResource::fromEntity($entity, $teamIds);
     }
 
     /** E12 — « Nom du groupe » : trim non vide, sinon null (la lecture retombe sur les équipes). */

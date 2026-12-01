@@ -15,8 +15,8 @@ use LogicException;
  * de période : sur le planning de saison, 422. Écriture par l'ORM : le cache des demandes du club suit. La ligne d'un
  * autre club répond le même 404 qu'une ligne inconnue (lue sous le filtre du club) ; une saison archivée refuse (409).
  *
- * Ce PUT ne touche pas la grille de la période : les gestes qui la vident ou la reprennent restent ceux de
- * `/api/venue_period_overrides`.
+ * Ce PUT ne touche pas la grille de la période : les gestes qui la vident ou la reprennent sont les actions
+ * `reset-grid` et `clear-grid` de la ligne ({@see \App\Controller\VenuePeriodGridActionController}).
  *
  * @extends AbstractStateProcessor<PlanVenue, PlanVenueInput, PlanVenueResource>
  */

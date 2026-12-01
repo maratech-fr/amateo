@@ -45,7 +45,7 @@ class ReservationResource
     public DateTimeImmutable $updatedAt;
 
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     #[Groups(['read'])]
     public ?string $teamId = null;
@@ -70,17 +70,14 @@ class ReservationResource
     #[Groups(['read'])]
     public int $coachLateToleranceMinutes = 0;
 
-    /**
-     * @param string|null $schedulePlanId le plan à la frontière de l'API : null pour le socle (jusqu'au lot 6)
-     */
-    public static function fromEntity(Reservation $entity, ?string $schedulePlanId): self
+    public static function fromEntity(Reservation $entity): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
         $dto->version = $entity->getVersion();
         $dto->createdAt = $entity->getCreatedAt();
         $dto->updatedAt = $entity->getUpdatedAt();
-        $dto->schedulePlanId = $schedulePlanId;
+        $dto->schedulePlanId = $entity->getSchedulePlanId();
         $dto->teamId = $entity->getTeamId();
         $dto->label = $entity->getLabel();
         $dto->venueId = $entity->getVenueId();

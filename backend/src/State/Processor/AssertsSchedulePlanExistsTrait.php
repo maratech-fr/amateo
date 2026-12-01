@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\Entity\SchedulePlan;
+use App\Plans\SoclePlan;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
@@ -18,8 +19,9 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * `ForeignKeyConstraintViolationException` — donc un **500** sur une saisie
  * simplement invalide. Ni l'un ni l'autre n'est acceptable : c'est un 422.
  *
- * Le socle a son plan (lot 4) : l'appelant traduit d'abord le `null` de l'API en plan de
- * saison (`SoclePlan::fromApi`), puis vérifie l'ancre ici.
+ * Le planning visé se nomme toujours, planning de saison compris (lot 6, PR 8c) : {@see requiredPlan} refuse un plan
+ * nul, puis l'ancre se vérifie ici. `findOneBy`, jamais `find` : un plan déjà en mémoire serait rendu sans passer
+ * par le filtre du club.
  *
  * Le filtre tenant scope déjà la lecture au club courant : un plan d'un AUTRE
  * club est donc introuvable ici et se solde par le même 422, sans révéler qu'il
@@ -56,6 +58,19 @@ trait AssertsSchedulePlanExistsTrait
         }
     }
 
+    /**
+     * Le planning qu'une écriture nomme, planning de saison compris (lot 6, PR 8c) : nul ou absent, 422 « Le planning
+     * visé est obligatoire. » ; rien n'est écrit. Son existence dans le club se contrôle ensuite ({@see assertSchedulePlanExists}).
+     */
+    private function requiredPlan(?string $requested): string
+    {
+        if (null === $requested || '' === $requested) {
+            throw new UnprocessableEntityHttpException(SoclePlan::PLAN_REQUIRED);
+        }
+
+        return $requested;
+    }
+
     private function assertSchedulePlanExists(EntityManagerInterface $entityManager, string $schedulePlanId): void
     {
         // PRÉSENT-MAIS-VIDE. `Assert\Uuid` laisse passer la chaîne
@@ -66,7 +81,7 @@ trait AssertsSchedulePlanExistsTrait
             throw new UnprocessableEntityHttpException('Ce planning n\'existe plus — rechargez la page.');
         }
 
-        if (!$entityManager->getRepository(SchedulePlan::class)->find($schedulePlanId) instanceof SchedulePlan) {
+        if (!$entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $schedulePlanId]) instanceof SchedulePlan) {
             throw new UnprocessableEntityHttpException('Ce planning n\'existe plus — rechargez la page.');
         }
     }

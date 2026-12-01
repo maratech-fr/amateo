@@ -56,9 +56,7 @@ class ScheduleStateProvider extends AbstractStateProvider
         $planIds = [];
         foreach ($dtos as $dto) {
             $ids[] = $dto->id;
-            if (null !== $dto->schedulePlanId) {
-                $planIds[$dto->schedulePlanId] = true;
-            }
+            $planIds[$dto->schedulePlanId] = true;
         }
         if ([] === $ids) {
             return $result;

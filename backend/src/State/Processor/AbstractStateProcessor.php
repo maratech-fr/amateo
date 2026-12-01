@@ -127,16 +127,9 @@ abstract class AbstractStateProcessor implements ProcessorInterface
         return $data;
     }
 
-    /**
-     * Frontière de l'API (lot 4, jusqu'au lot 6) : le plan qu'une écriture désigne. `null` = le socle,
-     * rangé sur le plan de saison de la saison de la requête.
-     */
-    protected function planFromApi(?string $requested): string
+    /** Le planning de saison de la saison de la requête : là où se range une écriture qui ne laisse pas choisir le plan. */
+    protected function seasonPlanOfRequest(): string
     {
-        if (null !== $requested) {
-            return $requested;
-        }
-
         $request = $this->requestStack->getCurrentRequest();
         $clubId = $request?->attributes->get('_club_id');
         $seasonId = $request?->attributes->get('_season_id') ?? $request?->headers->get('X-Season-Id');
@@ -146,12 +139,6 @@ abstract class AbstractStateProcessor implements ProcessorInterface
         }
 
         return $this->soclePlanService()->idOf($resolved);
-    }
-
-    /** Frontière de l'API : une ligne du socle se lit encore `schedulePlanId: null`. */
-    protected function planToApi(string $planId, string $seasonId): ?string
-    {
-        return $this->soclePlanService()->toApi($planId, $seasonId);
     }
 
     protected function soclePlanService(): SoclePlan

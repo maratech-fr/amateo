@@ -16,8 +16,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 
 /**
  * Le budget de réservation INDIVIDUELLE d'une équipe, par portée. Lecture seule, scopée club+saison
- * et filtrée par ``schedulePlanId`` (absent/NULL = socle saison ; un UUID = plan de période, deux
- * mondes distincts). Le front s'en sert pour n'offrir en réservation individuelle que ce qui reste
+ * et lue par ``schedulePlanId`` (le planning, planning de saison compris ; obligatoire). Le front s'en sert pour n'offrir en réservation individuelle que ce qui reste
  * réservable : une équipe dont toutes les séances viennent de ses blocs (``residual`` 0 et
  * ``inBlock``) n'apparaît que via ses blocs ; sinon elle porte son ``residual`` en étiquette.
  */
@@ -33,7 +32,7 @@ class TeamSoloBudgetResource
     public string $teamId = '';
 
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     /** S(T) — séances hebdomadaires effectives (override de période inclus). */
     #[Groups(['read'])]
@@ -55,7 +54,7 @@ class TeamSoloBudgetResource
     #[Groups(['read'])]
     public bool $inBlock = false;
 
-    public static function from(SoloBudget $budget, ?string $schedulePlanId): self
+    public static function from(SoloBudget $budget, string $schedulePlanId): self
     {
         $dto = new self;
         $dto->teamId = $budget->teamId;
