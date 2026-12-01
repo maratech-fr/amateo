@@ -125,6 +125,28 @@ Fonctionnalité: Chaque planning vit dans sa bulle
       | « U17M1 »       | « SM1 »          |
       | « Gymnase Sud » | « Gymnase Nord » |
 
+  Plan du scénario: Décocher une équipe annonce ce qui la concerne dans ce planning ; ses réservations et sa séance verrouillée y partent, ses règles, sa passerelle et son groupe y dorment puis reviennent ; rien ne bouge ailleurs
+    Dans un groupe de deux, le groupe est en sommeil ; dans un groupe de trois, elle en sort et le groupe continue. Dans les deux cas, seule sa réservation de groupe part.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et « U17F1 » cochée dans le planning de saison et dans les vacances de février, avec dans chacun la règle « pas avant 19:30 », une passerelle avec « U15F1 » et un créneau réservé
+    Et dans <planning>, <de plus>
+    Alors décocher « U17F1 » dans <planning> annonce <annonce>
+    Quand je décoche « U17F1 » dans <planning>
+    Alors ses créneaux réservés et sa séance verrouillée y sont retirés, pas ceux des autres membres de son groupe
+    Quand je génère <planning>
+    Alors « U17F1 » n'y a aucune séance, et sa règle, sa passerelle et son groupe, gardés, ne partent pas au moteur
+    Et <autre planning> garde « U17F1 » cochée, son créneau réservé, sa règle et sa passerelle
+    Quand je recoche « U17F1 » dans <planning> et je régénère
+    Alors « U17F1 » y respecte « pas avant 19:30 », sa passerelle et son groupe repartent au moteur, et elle n'a plus de créneau réservé
+
+    Exemples:
+      | planning                | de plus                                                             | annonce                                                                                                         | autre planning          |
+      | le planning de saison   | rien d'autre                                                        | 1 créneau réservé retiré, 1 règle et 1 passerelle en sommeil                                                    | les vacances de février |
+      | les vacances de février | rien d'autre                                                        | 1 créneau réservé retiré, 1 règle et 1 passerelle en sommeil                                                    | le planning de saison   |
+      | les vacances de février | une séance verrouillée                                              | 1 créneau réservé et 1 séance verrouillée retirés, 1 règle et 1 passerelle en sommeil                           | le planning de saison   |
+      | les vacances de février | un groupe avec « U15F1 », réservé le mercredi à 19:30               | 1 créneau réservé et 1 réservation de groupe retirés, 1 règle, 1 passerelle et 1 groupe en sommeil              | le planning de saison   |
+      | les vacances de février | un groupe avec « U15F1 » et « U15M1 », réservé le mercredi à 19:30  | 1 créneau réservé et 1 réservation de groupe retirés, 1 règle et 1 passerelle en sommeil, elle sort du groupe   | le planning de saison   |
+
   Plan du scénario: Ni un nom, ni un verrou ne s'annoncent à la validation ; une séance déplacée s'annonce pour information
     Une séance déplacée figure dans la liste, sans être du froid ; un verrou et un nom n'y figurent pas. Déplacer
     demande une case libre : la grille du club de démonstration est pleine, ces gestes se jouent sur le petit club.

@@ -409,7 +409,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         // L'équipe existe (clé `(team_id, club_id)`) : si la porte lui a déjà posé sa ligne dans ce plan, elle se décoche.
         $this->ensureTeamRowInPlans(self::TEAM_ID, $clubId, $seasonId);
         $this->ensureTeamRowInPlans(self::CHECKED_TEAM_ID, $clubId, $seasonId);
-        $line =$this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => self::TEAM_ID])
+        $line = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => self::TEAM_ID])
             ?? (new PlanTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID);
         $this->em->persist($line->setParticipating(false));
         // Lot 6, PR 8d : la réservation copiée est celle d'une équipe COCHÉE — celle d'une équipe décochée ne se copie

@@ -83,6 +83,8 @@ final class LoadVersionContext extends BaseContext
     {
         $this->buildSmallClub();
         $sf1Reservation = $this->reserve('SF1', 'Gymnase Centre', 1, '18:00');
+        // Lot 6, PR 8d (ligne 54 du plan) : le créneau réservé de U17F1, que la décocher retire et que « Charger » ramène.
+        $this->reserve('U17F1', 'Gymnase Nord', 2, '21:00');
         $this->rulePreferenceId = $this->addRule('SM1 pas avant 19h00', 'SM1', 'TIME', ['minStartTime' => '19:00']);
         $this->versionOneId = $this->generateSmallClubSeason();
         $this->versionOneState = $this->planState();
@@ -122,10 +124,23 @@ final class LoadVersionContext extends BaseContext
     public function uneEquipeEtUnGymnaseDecochesApresLaVersion2(string $team, string $venue): void
     {
         $plan = $this->seasonPlanOf($this->smallClubSeason());
-        $this->checkInPlan($plan, 'team', $this->smallClubTeamIds[$team], false, $this->smallClubToken);
+        $this->uncheckTeamOnTheAlertSeen($plan, $this->smallClubTeamIds[$team]);
         $this->checkInPlan($plan, 'venue', $this->smallClubVenueIds[$venue], false, $this->smallClubToken);
         if (['false', 'false'] !== [$this->caseIn($plan, 'team', $this->smallClubTeamIds[$team]), $this->caseIn($plan, 'venue', $this->smallClubVenueIds[$venue])]) {
             throw new RuntimeException('témoin : les deux cases devraient être décochées avant le chargement');
+        }
+    }
+
+    /** Lot 6, PR 8d (ligne 54 du plan) : décocher l'équipe a retiré son créneau réservé du planning de saison. */
+    #[Given('/^le créneau réservé de « U17F1 » est parti du planning de saison$/u')]
+    public function leCreneauReserveDeU17f1EstParti(): void
+    {
+        $left = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM reservation WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $this->seasonPlanOf($this->smallClubSeason()), $this->smallClubTeamIds['U17F1']),
+            admin: true,
+        );
+        if ('0' !== $left) {
+            throw new RuntimeException(\sprintf('décochée, « U17F1 » garde %s créneau(x) réservé(s) au planning de saison', $left));
         }
     }
 
@@ -372,6 +387,19 @@ final class LoadVersionContext extends BaseContext
     public function nettoyer(): void
     {
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Le geste de l'écran : l'annonce « décocher » lue, puis la case écrite sur l'alerte vue (son jeton part avec le geste
+     * quand l'annonce en sert un, E4).
+     */
+    private function uncheckTeamOnTheAlertSeen(string $planId, string $teamId): void
+    {
+        $lineId = $this->dbalScalar(\sprintf('SELECT COALESCE(MIN(id::text), \'\') AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $planId, $teamId), admin: true);
+        $impact = $this->apiGet(\sprintf('plan_teams/%s/uncheck-impact', $lineId), $this->smallClubToken);
+        $this->expectStatus($impact, [200], 'l\'annonce « décocher »');
+        $token = \is_string($impact['json']['confirmToken'] ?? null) ? '?confirm=' . rawurlencode($impact['json']['confirmToken']) : '';
+        $this->expectStatus($this->apiPut(\sprintf('plan_teams/%s%s', $lineId, $token), ['participates' => false], $this->smallClubToken), [200], 'décocher l\'équipe');
     }
 
     private function smallClubSeason(): string

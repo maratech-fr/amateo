@@ -32,6 +32,9 @@ use RuntimeException;
  * fermeture découpée, modifiée depuis une semaine, change pour la fermeture entière. Lot 6, PR 8b2 : « Reprendre les
  * règles du planning de saison » (`POST /api/schedule_plans/{id}/retake-season-rules`) remet les règles et les passerelles
  * de février à l'état validé du planning de saison, garde sa règle datée, ne touche ni Pâques ni le planning de saison.
+ * Lot 6, PR 8d : décocher une équipe d'un planning (`GET /api/plan_teams/{id}/uncheck-impact`, puis `PUT`) retire ses
+ * réservations et sa séance verrouillée de ce planning, endort ses règles, sa passerelle et son groupe, qui reviennent
+ * recochée ; l'autre planning ne bouge pas.
  *
  * Décor : club de démonstration. Chaque scénario forge SES deux plannings de période — un à venir
  * (par le vrai geste « Adapter », POST /schedule_plans) et un déjà commencé (semé en base : l'API
@@ -52,6 +55,26 @@ final class SoclePlansContext extends BaseContext
      * toujours `cold: false`. Nom choisi par le test (contrat de la PR 6) ; un renommage côté code est mécanique.
      */
     private const string MOVED_SESSIONS = 'ScheduleSlotTemplate';
+
+    /**
+     * Lot 6, PR 8d (ligne 53 du plan, annexe 2 C1, C4) : l'annonce « décocher » attendue, par ligne `clé => nombre|effet`
+     * (`GET /api/plan_teams/{id}/uncheck-impact`). `plan_team_group_left` (« elle sort du groupe ») est le nom choisi par
+     * le test pour le cas C4 d'un groupe qui garde deux membres cochés ; un renommage côté code est mécanique.
+     */
+    private const array UNCHECK_ANNOUNCEMENTS = [
+        '1 créneau réservé retiré, 1 règle et 1 passerelle en sommeil' => [
+            'plan_team_link' => '1|dormant', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
+        ],
+        '1 créneau réservé et 1 séance verrouillée retirés, 1 règle et 1 passerelle en sommeil' => [
+            'plan_team_link' => '1|dormant', 'plan_team_locked_session' => '1|removed', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
+        ],
+        '1 créneau réservé et 1 réservation de groupe retirés, 1 règle, 1 passerelle et 1 groupe en sommeil' => [
+            'plan_team_group' => '1|dormant', 'plan_team_group_reservation' => '1|removed', 'plan_team_link' => '1|dormant', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
+        ],
+        '1 créneau réservé et 1 réservation de groupe retirés, 1 règle et 1 passerelle en sommeil, elle sort du groupe' => [
+            'plan_team_group_left' => '1|dormant', 'plan_team_group_reservation' => '1|removed', 'plan_team_link' => '1|dormant', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
+        ],
+    ];
 
     /** Lot 6, PR 4 (ligne 17 du plan) : l'objet dont la dernière étape a touché la case, `team|<id>` ou `venue|<id>`. */
     private string $checkboxObject = '';
@@ -176,6 +199,21 @@ final class SoclePlansContext extends BaseContext
     private string $touchedSessionId = '';
 
     private string $touchedSessionBefore = '';
+
+    /** Lot 6, PR 8d (ligne 53 du plan) : la règle « U17F1 pas avant 19:30 » du planning de saison (l'origine de sa copie de février). */
+    private string $u17fRuleId = '';
+
+    /** Le groupe de « U17F1 » dans le planning où on la décoche, et ses autres membres (`''`, `[]` sans groupe). */
+    private string $u17fGroupId = '';
+
+    /** @var list<string> */
+    private array $u17fGroupPartnerIds = [];
+
+    /** La dernière version générée du planning où on décoche « U17F1 ». */
+    private string $u17fVersionId = '';
+
+    /** Le jeton de l'annonce lue avant de décocher (E4 : un retrait n'a lieu que sur l'alerte vue), `''` si l'annonce n'en sert pas. */
+    private string $u17fConfirmToken = '';
 
     #[Given('le club de démonstration, connecté, dont le planning de saison est en vigueur')]
     public function leClubConnecteAvecSocleEnVigueur(): void
@@ -1363,6 +1401,242 @@ final class SoclePlansContext extends BaseContext
     }
 
     /**
+     * Lot 6, PR 8d (ligne 53 du plan) : la règle (dure, pour que « respecte » se lise sur les séances) et la passerelle,
+     * saisies au planning de saison et validées, puis les vacances de février nées de lui ; « U17F1 » et « U15F1 », du
+     * troisième rang, y naissent décochées : on les coche, on allume la copie de la règle (née éteinte en vacances). Le
+     * créneau réservé : mardi 21:00 au planning de saison, jeudi 21:00 en février (posé dans février, une réservation
+     * d'équipe décochée ne se recopie pas à la naissance, annexe 2 C3).
+     */
+    #[Given('/^« U17F1 » cochée dans le planning de saison et dans les vacances de février, avec dans chacun la règle « pas avant 19:30 », une passerelle avec « U15F1 » et un créneau réservé$/u')]
+    public function u17fCocheeDansLesDeuxPlanningsAvecCeQuiLaConcerne(): void
+    {
+        $u17f = $this->smallClubTeamIds['U17F1'];
+        $rule = $this->apiPost('constraints', [
+            'name' => 'U17F1 pas avant 19:30 (bulle)', 'scope' => 'TEAM', 'scopeTargetId' => $u17f,
+            'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '19:30'], 'isActive' => true,
+        ], $this->token);
+        $this->u17fRuleId = $this->idOf($rule, 'règle « U17F1 pas avant 19:30 »');
+        $this->idOf($this->apiPost('team_links', [
+            'schedulePlanId' => $this->soclePlanId(), 'teamAId' => $u17f, 'teamBId' => $this->smallClubTeamIds['U15F1'], 'linkType' => 'NOT_SIMULTANEOUS',
+        ], $this->token), 'passerelle « U17F1 ↔ U15F1 »');
+        $this->reserveU17f($this->soclePlanId());
+        $this->jeValideLePlanningDeSaison('je valide ces modifications');
+
+        $this->desVacancesDeFevrierPreparees();
+        foreach (['U17F1', 'U15F1'] as $name) {
+            $this->checkInPlan($this->februaryPlanId, 'team', $this->smallClubTeamIds[$name], true, $this->token);
+        }
+        $copy = $this->copyOf($this->februaryPlanId, $this->u17fRuleId);
+        if ([] === $copy) {
+            throw new RuntimeException('témoin : les vacances de février devraient porter la copie de « U17F1 pas avant 19:30 »');
+        }
+        $lit = $this->apiPut(\sprintf('constraints/%s', $copy['id']), [...$copy, 'isActive' => true], $this->token);
+        if (200 !== $lit['status']) {
+            throw new RuntimeException(\sprintf('allumer la règle dans les vacances de février a répondu %d (200 attendu) — corps : %s', $lit['status'], json_encode($lit['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        if ('0' === $this->u17fLinkCount($this->februaryPlanId)) {
+            throw new RuntimeException('témoin : les vacances de février devraient porter la copie de la passerelle « U17F1 ↔ U15F1 »');
+        }
+        $this->reserveU17f($this->februaryPlanId);
+    }
+
+    /**
+     * Ce qui la concerne en plus, dans le planning où on la décoche : une séance verrouillée (une version générée, dont on
+     * verrouille une séance de « U17F1 ») ou un groupe réservé le mercredi à 19:30 au « Gymnase Sud » (geste de la
+     * réservation de groupe : une réservation par membre).
+     */
+    #[Given('/^dans (?P<planning>le planning de saison|les vacances de février), (?P<plus>rien d\'autre|une séance verrouillée|un groupe avec « U15F1 », réservé le mercredi à 19:30|un groupe avec « U15F1 » et « U15M1 », réservé le mercredi à 19:30)$/u')]
+    public function ceQuiLaConcerneEnPlus(string $planning, string $plus): void
+    {
+        $planId = $this->u17fPlanId($planning);
+        if ('une séance verrouillée' === $plus) {
+            $version = $this->generateSmallClubPeriodVersion($planId);
+            if ('COMPLETED' !== $version['status']) {
+                throw new RuntimeException(\sprintf('la génération où verrouiller une séance n\'a pas abouti (statut « %s »)', $version['status']));
+            }
+            $slotId = $this->dbalScalar(
+                \sprintf('SELECT COALESCE(MIN(id::text), \'\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\' AND lock_level=\'NONE\' AND NOT (day_of_week=%d AND start_time=\'21:00\')', $version['id'], $this->smallClubTeamIds['U17F1'], $this->u17fOwnDay($planId)),
+                admin: true,
+            );
+            if ('' === $slotId) {
+                throw new RuntimeException('témoin : la version générée devrait donner à « U17F1 » une séance libre à verrouiller');
+            }
+            $locked = $this->apiPost(\sprintf('schedule-slots/%s/manual-edit/lock', $slotId), ['lockLevel' => 'HARD'], $this->token);
+            if (200 !== $locked['status']) {
+                throw new RuntimeException(\sprintf('verrouiller la séance de « U17F1 » a répondu %d (200 attendu)', $locked['status']));
+            }
+
+            return;
+        }
+        if (!str_starts_with($plus, 'un groupe')) {
+            return;
+        }
+        $members = str_contains($plus, 'U15M1') ? ['U17F1', 'U15F1', 'U15M1'] : ['U17F1', 'U15F1'];
+        if (\in_array('U15M1', $members, true)) {
+            $this->checkInPlan($planId, 'team', $this->smallClubTeamIds['U15M1'], true, $this->token);
+        }
+        $teamIds = array_map(fn (string $name): string => $this->smallClubTeamIds[$name], $members);
+        $this->u17fGroupId = $this->idOf($this->apiPost('shared_training_blocks', ['teamIds' => $teamIds, 'commonSessions' => 1, 'schedulePlanId' => $planId], $this->token), 'groupe de « U17F1 »');
+        $reserved = $this->apiPost('reservations/group', [
+            'sharedTrainingBlockId' => $this->u17fGroupId, 'venueId' => $this->smallClubVenueIds['Gymnase Sud'], 'dayOfWeek' => 3,
+            'startTime' => '19:30', 'durationMinutes' => 90, 'schedulePlanId' => $planId,
+        ], $this->token);
+        if (!\in_array($reserved['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('réserver le groupe a répondu %d (201 attendu) — corps : %s', $reserved['status'], json_encode($reserved['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->u17fGroupPartnerIds = \array_slice($teamIds, 1);
+    }
+
+    /** L'annonce lue avant la fenêtre (ligne 53, annexe 2 C1, C4) : ce qui part, ce qui dort, rien d'autre. */
+    #[Then('/^décocher « U17F1 » dans (?P<planning>le planning de saison|les vacances de février) annonce (?P<annonce>.+)$/u')]
+    public function decocherU17fAnnonce(string $planning, string $annonce): void
+    {
+        $expected = self::UNCHECK_ANNOUNCEMENTS[$annonce] ?? throw new RuntimeException(\sprintf('annonce « %s » inconnue du test', $annonce));
+        $read = $this->apiGet(\sprintf('plan_teams/%s/uncheck-impact', $this->u17fLineId($this->u17fPlanId($planning))), $this->token);
+        if (200 !== $read['status']) {
+            throw new RuntimeException(\sprintf('l\'annonce « décocher » a répondu %d (200 attendu) — corps : %s', $read['status'], json_encode($read['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $lines = [];
+        foreach (\is_array($read['json']['lines'] ?? null) ? $read['json']['lines'] : [] as $line) {
+            if (\is_array($line) && \is_string($line['key'] ?? null)) {
+                $lines[$line['key']] = \sprintf('%s|%s', json_encode($line['count'] ?? null), \is_string($line['effect'] ?? null) ? $line['effect'] : '?');
+            }
+        }
+        ksort($lines);
+        if ($expected !== $lines) {
+            throw new RuntimeException(\sprintf('l\'annonce « décocher » devrait dire « %s » : attendu %s, lu %s', $annonce, json_encode($expected), json_encode($lines)));
+        }
+        $this->u17fConfirmToken = \is_string($read['json']['confirmToken'] ?? null) ? $read['json']['confirmToken'] : '';
+    }
+
+    /** Le geste de la case, sur l'alerte vue : le jeton de l'annonce part avec lui quand elle en sert un (E4). */
+    #[When('/^je décoche « U17F1 » dans (?P<planning>le planning de saison|les vacances de février)$/u')]
+    public function jeDecocheU17f(string $planning): void
+    {
+        $planId = $this->u17fPlanId($planning);
+        $query = '' === $this->u17fConfirmToken ? '' : '?confirm=' . rawurlencode($this->u17fConfirmToken);
+        $written = $this->apiPut(\sprintf('plan_teams/%s%s', $this->u17fLineId($planId), $query), ['participates' => false], $this->token);
+        if (200 !== $written['status'] || 'false' !== $this->caseIn($planId, 'team', $this->smallClubTeamIds['U17F1'])) {
+            throw new RuntimeException(\sprintf('décocher « U17F1 » a répondu %d (200 attendu), ou sa case est restée cochée — corps : %s', $written['status'], json_encode($written['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Annexe 2 C1, C4 : ses réservations (la sienne, sa part du groupe) et sa séance verrouillée partent ; les autres membres gardent la leur. */
+    #[Then('ses créneaux réservés et sa séance verrouillée y sont retirés, pas ceux des autres membres de son groupe')]
+    public function sesReservationsEtSonVerrouSontRetires(): void
+    {
+        $planId = $this->currentPeriodPlanId;
+        $u17f = $this->smallClubTeamIds['U17F1'];
+        $own = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM reservation WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $planId, $u17f), admin: true);
+        if ('0' !== $own) {
+            throw new RuntimeException(\sprintf('décochée, « U17F1 » garde %s créneau(x) réservé(s) dans ce planning', $own));
+        }
+        foreach ($this->u17fGroupPartnerIds as $partnerId) {
+            $kept = $this->dbalScalar(
+                \sprintf('SELECT COUNT(*) AS behatval FROM reservation WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\' AND day_of_week=3 AND start_time=\'19:30\'', $planId, $partnerId),
+                admin: true,
+            );
+            if ('1' !== $kept) {
+                throw new RuntimeException(\sprintf('un autre membre du groupe devrait garder sa réservation du mercredi 19:30 (lignes lues : %s)', $kept));
+            }
+        }
+        $locks = $this->dbalScalar(
+            \sprintf(
+                'SELECT COUNT(t.id) AS behatval FROM schedule_plan p JOIN schedule_slot_template t ON t.schedule_id = p.lock_source_schedule_id'
+                . ' WHERE p.id=\'%s\' AND t.team_id=\'%s\' AND t.lock_level=\'HARD\' AND t.lock_origin=\'MANUAL\'',
+                $planId,
+                $u17f,
+            ),
+            admin: true,
+        );
+        if ('0' !== $locks) {
+            throw new RuntimeException(\sprintf('décochée, « U17F1 » garde %s séance(s) verrouillée(s) que « Régénérer » reprendrait', $locks));
+        }
+    }
+
+    #[When('/^je génère (?P<planning>le planning de saison|les vacances de février)$/u')]
+    public function jeGenereLePlanningDeU17f(string $planning): void
+    {
+        $this->u17fVersionId = $this->u17fGenerate($this->u17fPlanId($planning));
+    }
+
+    /** Ligne 53 : décochée, l'équipe n'a aucune séance ; ses règles, sa passerelle et son groupe restent en base, hors de la demande au moteur. */
+    #[Then('« U17F1 » n\'y a aucune séance, et sa règle, sa passerelle et son groupe, gardés, ne partent pas au moteur')]
+    public function u17fSansSeanceEtCeQuiLaConcerneDort(): void
+    {
+        $u17f = $this->smallClubTeamIds['U17F1'];
+        $counts = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) || \'|\' || COUNT(*) FILTER (WHERE team_id = \'%s\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'', $u17f, $this->u17fVersionId),
+            admin: true,
+        );
+        [$total, $own] = explode('|', $counts) + [1 => ''];
+        if ('0' === $total) {
+            throw new RuntimeException('la version est vide : « aucune séance » ne prouverait rien');
+        }
+        if ('0' !== $own) {
+            throw new RuntimeException(\sprintf('décochée, « U17F1 » reçoit %s séance(s)', $own));
+        }
+        $sent = $this->u17fSentToEngine($this->u17fVersionId);
+        if ('0|0|0|0' !== $sent) {
+            throw new RuntimeException(\sprintf('décochée, « U17F1 » part au moteur (équipe|règle|passerelle|groupe = %s, 0|0|0|0 attendu)', $sent));
+        }
+        $kept = $this->u17fKeptIn($this->currentPeriodPlanId);
+        $expected = '' === $this->u17fGroupId ? '1|1|1|' : '1|1|1|1';
+        if ($expected !== $kept) {
+            throw new RuntimeException(\sprintf('décochée, sa règle, sa passerelle et son groupe restent dans ce planning (règle|allumée|passerelle|groupe = %s, %s attendu)', $kept, $expected));
+        }
+    }
+
+    /** Ligne 53 : rien ne bouge dans l'autre planning ; sa case, sa réservation, sa règle allumée et sa passerelle y sont. */
+    #[Then('/^(?P<autre>le planning de saison|les vacances de février) garde « U17F1 » cochée, son créneau réservé, sa règle et sa passerelle$/u')]
+    public function lAutrePlanningGardeU17f(string $autre): void
+    {
+        $planId = $this->u17fPlanId($autre, false);
+        $case = $this->caseIn($planId, 'team', $this->smallClubTeamIds['U17F1']);
+        $day = $this->u17fOwnDay($planId);
+        $reserved = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM reservation WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\' AND day_of_week=%d AND start_time=\'21:00\'', $planId, $this->smallClubTeamIds['U17F1'], $day),
+            admin: true,
+        );
+        $kept = $this->u17fKeptIn($planId);
+        if ('true' !== $case || '1' !== $reserved || !str_starts_with($kept, '1|1|1|')) {
+            throw new RuntimeException(\sprintf('%s devrait rester tel quel : case « %s », créneau réservé %s (1 attendu), règle|allumée|passerelle|groupe = %s', $autre, $case, $reserved, $kept));
+        }
+    }
+
+    #[When('/^je recoche « U17F1 » dans (?P<planning>le planning de saison|les vacances de février) et je régénère$/u')]
+    public function jeRecocheU17fEtRegenere(string $planning): void
+    {
+        $planId = $this->u17fPlanId($planning);
+        $this->checkInPlan($planId, 'team', $this->smallClubTeamIds['U17F1'], true, $this->token);
+        $this->u17fVersionId = $this->u17fGenerate($planId);
+    }
+
+    /** Ligne 53 : recochée, ses règles, sa passerelle et son groupe reviennent tels quels ; ses réservations ne reviennent pas. */
+    #[Then('« U17F1 » y respecte « pas avant 19:30 », sa passerelle et son groupe repartent au moteur, et elle n\'a plus de créneau réservé')]
+    public function u17fRecocheeRetrouveSesReglesSansReservation(): void
+    {
+        $u17f = $this->smallClubTeamIds['U17F1'];
+        $sessions = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) || \'|\' || COUNT(*) FILTER (WHERE start_time < \'19:30\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->u17fVersionId, $u17f),
+            admin: true,
+        );
+        [$total, $early] = explode('|', $sessions) + [1 => ''];
+        if ('0' === $total || '0' !== $early) {
+            throw new RuntimeException(\sprintf('recochée, « U17F1 » devrait avoir des séances, toutes à 19:30 ou après (séances %s, avant 19:30 : %s)', $total, $early));
+        }
+        $sent = $this->u17fSentToEngine($this->u17fVersionId);
+        $expected = '' === $this->u17fGroupId ? '1|1|1|0' : '1|1|1|1';
+        if ($expected !== $sent) {
+            throw new RuntimeException(\sprintf('recochée, « U17F1 », sa règle, sa passerelle et son groupe repartent au moteur (équipe|règle|passerelle|groupe = %s, %s attendu)', $sent, $expected));
+        }
+        $reserved = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM reservation WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $this->currentPeriodPlanId, $u17f), admin: true);
+        if ('0' !== $reserved) {
+            throw new RuntimeException(\sprintf('recochée, « U17F1 » retrouve %s créneau(x) réservé(s) : une réservation retirée ne revient pas', $reserved));
+        }
+    }
+
+    /**
      * Restaure le pointeur du socle (comme SeasonGenerationContext) et retire tout ce que le
      * scénario a créé — quoi qu'il arrive (succès, échec, exception).
      */
@@ -1476,6 +1750,121 @@ final class SoclePlansContext extends BaseContext
         }
 
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Le plan du planning nommé ; celui où on décoche devient le planning courant des étapes qui suivent.
+     */
+    private function u17fPlanId(string $planning, bool $current = true): string
+    {
+        $planId = 'le planning de saison' === $planning ? $this->soclePlanId() : $this->februaryPlanId;
+        if ($current) {
+            $this->currentPeriodPlanId = $planId;
+        }
+
+        return $planId;
+    }
+
+    /** La case de « U17F1 » dans un plan (`plan_team`). */
+    private function u17fLineId(string $planId): string
+    {
+        $lineId = $this->dbalScalar(
+            \sprintf('SELECT COALESCE(MIN(id::text), \'\') AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $planId, $this->smallClubTeamIds['U17F1']),
+            admin: true,
+        );
+        if ('' === $lineId) {
+            throw new RuntimeException(\sprintf('« U17F1 » n\'a pas de case dans le plan %s', $planId));
+        }
+
+        return $lineId;
+    }
+
+    /** Le jour du créneau réservé de « U17F1 » d'un plan : mardi au planning de saison, jeudi en février, à 21:00 au « Gymnase Nord ». */
+    private function u17fOwnDay(string $planId): int
+    {
+        return $planId === $this->februaryPlanId ? 4 : 2;
+    }
+
+    private function reserveU17f(string $planId): void
+    {
+        $day = $this->u17fOwnDay($planId);
+        $reserved = $this->apiPost('reservations', [
+            'teamId' => $this->smallClubTeamIds['U17F1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'], 'dayOfWeek' => $day,
+            'startTime' => '21:00', 'durationMinutes' => 90, 'schedulePlanId' => $planId,
+        ], $this->token);
+        if (201 !== $reserved['status']) {
+            throw new RuntimeException(\sprintf('réserver un créneau pour « U17F1 » a répondu %d (201 attendu) — corps : %s', $reserved['status'], json_encode($reserved['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Une version générée du plan (planning de saison ou période), aboutie ; rend son id. */
+    private function u17fGenerate(string $planId): string
+    {
+        if ($planId === $this->soclePlanId()) {
+            return $this->generateSmallClubSeason();
+        }
+        $version = $this->generateSmallClubPeriodVersion($planId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération des vacances de février n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+
+        return $version['id'];
+    }
+
+    private function u17fLinkCount(string $planId): string
+    {
+        $u17f = $this->smallClubTeamIds['U17F1'];
+
+        return $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM team_link WHERE schedule_plan_id=\'%s\' AND (team_a_id=\'%s\' OR team_b_id=\'%s\')', $planId, $u17f, $u17f),
+            admin: true,
+        );
+    }
+
+    /**
+     * Ce qui reste de « U17F1 » dans un plan : `règle|allumée|passerelle|groupe` (1 ou 0 ; groupe vide sans groupe au scénario).
+     * La règle est celle du planning de saison, ou sa copie dans la période.
+     */
+    private function u17fKeptIn(string $planId): string
+    {
+        $where = $planId === $this->februaryPlanId
+            ? \sprintf('copied_from_id=\'%s\' AND schedule_plan_id=\'%s\'', $this->u17fRuleId, $planId)
+            : \sprintf('id=\'%s\'', $this->u17fRuleId);
+        $rule = $this->dbalScalar(\sprintf('SELECT COUNT(*) || \'|\' || COUNT(*) FILTER (WHERE is_active) AS behatval FROM "constraint" WHERE %s', $where), admin: true);
+        $link = '0' === $this->u17fLinkCount($planId) ? '0' : '1';
+        $group = '';
+        if ('' !== $this->u17fGroupId && $planId === $this->currentPeriodPlanId) {
+            $group = $this->dbalScalar(
+                \sprintf('SELECT COUNT(*) AS behatval FROM shared_training_block_team WHERE block_id=\'%s\' AND team_id=\'%s\'', $this->u17fGroupId, $this->smallClubTeamIds['U17F1']),
+                admin: true,
+            );
+        }
+
+        return \sprintf('%s|%s|%s', $rule, $link, $group);
+    }
+
+    /**
+     * Ce que la demande au moteur d'une version porte de « U17F1 » : `équipe|règle|passerelle|groupe`, chacun compté (la
+     * règle par son id d'origine, que la période envoie avec un suffixe).
+     */
+    private function u17fSentToEngine(string $versionId): string
+    {
+        $u17f = $this->smallClubTeamIds['U17F1'];
+
+        return $this->dbalScalar(
+            \sprintf(
+                'SELECT'
+                . ' (SELECT COUNT(*) FROM jsonb_array_elements(s.snapshot_data::jsonb->\'teams\') t WHERE t->>\'id\' = \'%1$s\')'
+                . ' || \'|\' || (SELECT COUNT(*) FROM jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE c->>\'id\' = \'%2$s\' OR c->>\'id\' LIKE \'%2$s:%%\')'
+                . ' || \'|\' || (SELECT COUNT(*) FROM jsonb_array_elements(s.snapshot_data::jsonb->\'teamLinks\') l WHERE l->>\'teamAId\' = \'%1$s\' OR l->>\'teamBId\' = \'%1$s\')'
+                . ' || \'|\' || (SELECT COUNT(*) FROM jsonb_array_elements(s.snapshot_data::jsonb->\'sharedBlocks\') b WHERE b->\'teamIds\' @> to_jsonb(\'%1$s\'::text))'
+                . ' AS behatval FROM schedule s WHERE s.id=\'%3$s\'',
+                $u17f,
+                $this->u17fRuleId,
+                $versionId,
+            ),
+            admin: true,
+        );
     }
 
     /**
