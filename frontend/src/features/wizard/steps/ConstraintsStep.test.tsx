@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   createMut: vi.fn(),
   updateMut: vi.fn(),
   deleteMut: vi.fn(),
+  // Lot 6, PR 8b2 : « Reprendre les règles du planning de saison », et le plan que chaque appel du hook nomme.
+  retakeMut: vi.fn(),
+  retakePlans: [] as string[],
   // Lot 6, PR 8b : la lecture des règles du plan échoue (le double rend `isError` et sa relance).
   constraintsFailed: false,
   constraintsRefetch: vi.fn(),
@@ -112,7 +115,10 @@ vi.mock("../queries", () => ({
   useCreateConstraint: () => ({ mutate: h.createMut, isPending: false }),
   useUpdateConstraint: () => ({ mutate: h.updateMut, isPending: false }),
   useDeleteConstraint: () => ({ mutate: h.deleteMut }),
-  useRetakeSeasonRules: () => ({ mutate: vi.fn(), isPending: false }),
+  useRetakeSeasonRules: (planId: string) => {
+    h.retakePlans.push(planId);
+    return { mutate: h.retakeMut, isPending: false };
+  },
   useReservations: (planId: string | null, enabled?: boolean) => {
     reservationArgs.planId = planId;
     reservationArgs.enabled = enabled;
@@ -2048,6 +2054,68 @@ describe("ConstraintsStep — période : les règles du plan, avec les gestes du
       expect(h.constraintsRefetch).toHaveBeenCalled();
     } finally {
       h.constraintsFailed = false;
+    }
+  });
+});
+
+/**
+ * Lot 6, PR 8b2 (parcours A7) : « Reprendre les règles du planning de saison » ne s'offre que dans une période, au
+ * gestionnaire ; le geste passe par une fenêtre et vise le plan de la période. Le planning de saison n'a rien à reprendre
+ * (le serveur le refuse 422) et un Membre n'écrit pas (403) : le bouton n'y est pas. Jumeau serveur, gardes et effet :
+ * `backend/tests/Api/PlanRulesApiTest.php` et `chaque-planning-vit-dans-sa-bulle.feature`.
+ */
+describe("ConstraintsStep — période : reprendre les règles du planning de saison", () => {
+  const PERIOD_PLAN = "plan-1";
+  const retakeButton = (): HTMLElement | null => screen.queryByRole("button", { name: WIZARD_TEXTS.retakeSeasonRules });
+
+  beforeEach(() => {
+    h.retakeMut.mockClear();
+    h.retakePlans = [];
+    h.list = [];
+    h.byEntry = {};
+    periodAnchorReady.value = true;
+    calendarEntryState.data = { parentEntryId: null };
+    calendarEntryById.map = {};
+    activeVenuesState.layerRead = "ready";
+    activeTeamsState.layerRead = "ready";
+  });
+  afterEach(() => {
+    cleanup();
+    useWizardStore.getState().exitPeriodMode();
+  });
+
+  it("dans une période, le gestionnaire reprend les règles du plan de la période après la fenêtre", async () => {
+    useWizardStore.getState().startPeriodMode("entry-feb");
+    useWizardStore.getState().openPlan(PERIOD_PLAN);
+    const user = userEvent.setup();
+    renderWithProviders(<ConstraintsStep />);
+
+    await user.click(retakeButton() as HTMLElement);
+    expect(h.retakeMut).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: WIZARD_TEXTS.retakeSeasonRulesConfirm }));
+
+    expect(h.retakeMut).toHaveBeenCalledOnce();
+    expect(h.retakePlans.at(-1)).toBe(PERIOD_PLAN);
+  });
+
+  it("au planning de saison, le bouton n'existe pas", () => {
+    renderWithProviders(<ConstraintsStep />);
+
+    expect(screen.getByRole("button", { name: WIZARD_TEXTS.tabBase })).toBeInTheDocument();
+    expect(retakeButton()).toBeNull();
+  });
+
+  it("un Membre ne voit pas le bouton dans une période", () => {
+    useWizardStore.getState().startPeriodMode("entry-feb");
+    useWizardStore.getState().openPlan(PERIOD_PLAN);
+    session.canManage = false;
+    try {
+      renderWithProviders(<ConstraintsStep />);
+
+      expect(screen.getByRole("button", { name: WIZARD_TEXTS.tabBase })).toBeInTheDocument();
+      expect(retakeButton()).toBeNull();
+    } finally {
+      session.canManage = true;
     }
   });
 });
