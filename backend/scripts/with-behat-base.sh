@@ -13,8 +13,10 @@
 #   4. copie du backend/.env.local présent (mode jeu) dans un chemin FIXE sous backend/var/ (contenu
 #      et date préservés ; une copie marquée = abandon), écriture du sien (marque +
 #      lib/behat-base-env.sh) par fichier voisin puis mv (écriture ratée = abandon, .env.local
-#      intact), puis worker et cron ARRÊTÉS (compose stop ; ils se reconnectent à la base visée et
-#      bloqueraient le drop de amateo_behat ; arrêt raté = abandon) ;
+#      intact), puis worker et cron créés s'ils n'existent pas (compose up --no-start) et
+#      ARRÊTÉS (compose stop ; ils se reconnectent à la base visée et bloqueraient le drop de
+#      amateo_behat ; échec = abandon), puis cache dev vidé (cache:clear supprime le conteneur
+#      compilé qu'un worker déjà démarré aurait chargé : il est vidé worker et cron arrêtés) ;
 #   5. naissance de amateo_behat si elle n'existe pas (create --if-not-exists, connexion admin,
 #      cible figée par les URL de Behat en variables d'environnement ; non destructeur ; échec =
 #      abandon), puis preuve par current_database(), lue via .env.local, connexions applicative ET
@@ -23,9 +25,14 @@
 #   6. amateo_behat recréée de zéro (drop, create admin, migrations, trois seeds), chaque geste
 #      portant les URL de Behat en variables d'environnement (un .env.local réécrit par un autre
 #      terminal après la preuve ne déplace pas la cible), puis worker et cron démarrés (compose
-#      start, ils lisent le .env.local de Behat), puis la commande ;
-#   7. à la sortie (succès, échec, abandon, TERM/INT/HUP ; un second signal est ignoré) : attente
-#      bornée de la file Messenger vide, remise du mode jeu SEULEMENT si backend/.env.local porte
+#      start, ils lisent le .env.local de Behat), puis la commande, en arrière-plan attendue par
+#      `wait` (un signal est traité tout de suite, pas à la fin de la commande) ;
+#   7. à la sortie (succès, échec, abandon, TERM/INT/HUP ; un second signal est ignoré) : Behat
+#      arrêté dans php-fpm (pkill TERM, puis KILL s'il survit ; Behat appelle l'API, qui relit
+#      .env.local : ses étapes restantes écriraient dans la base du mode jeu) et la commande locale
+#      tuée si elle vit encore ; si pgrep trouve encore un Behat (ou ne peut pas répondre), le mode
+#      jeu N'EST PAS rendu (erreur, code non nul, copie gardée, worker et cron relancés) ; sinon
+#      attente bornée de la file Messenger vide, remise du mode jeu SEULEMENT si backend/.env.local porte
 #      encore la marque (sinon `make play`/`make sandbox` a été rejoué pendant le run : rien n'est
 #      écrasé), worker et cron relancés dans les deux cas dès que le script les a arrêtés, puis
 #      (mode jeu remis) preuve que la base visée est celle d'avant le run — sinon erreur et code
@@ -97,6 +104,30 @@ restart_workers() {
 
 # 1 dès que le script tente d'arrêter worker et cron : la sortie les relance alors dans tous les cas.
 WORKERS_STOPPED=0
+# PID local de la commande (client `docker exec` de Behat), une fois lancée.
+CMD_PID=""
+
+# Behat dans php-fpm, par pgrep appelé DIRECTEMENT (sous `sh -c "…"` le motif se trouverait
+# lui-même), en root (Behat peut tourner sous l'uid de l'hôte). Code : 0 plus de Behat, 1 Behat
+# vivant (code 0 ou PID rendu), 2 on ne sait pas (pgrep introuvable 126/127, ou autre échec).
+behat_state() {
+  local out rc
+  out="$(compose exec -T --user root php-fpm pgrep -f vendor/bin/behat 2>/dev/null)"
+  rc=$?
+  if [[ "$rc" -eq 0 || -n "$out" ]]; then return 1; fi
+  [[ "$rc" -eq 1 ]] && return 0
+  return 2
+}
+
+# Arrête Behat dans php-fpm : TERM, puis KILL s'il survit ; rend behat_state.
+stop_behat() {
+  compose exec -T --user root php-fpm pkill -TERM -f vendor/bin/behat >/dev/null 2>&1
+  behat_state && return 0
+  sleep 2
+  compose exec -T --user root php-fpm pkill -KILL -f vendor/bin/behat >/dev/null 2>&1
+  sleep 1
+  behat_state
+}
 
 # Base RÉELLEMENT visée (toute la précédence dotenv, .env.local compris) — idiome de sandbox-guard.sh.
 # Vide si la stack est à l'arrêt. `target_db --connection admin` lit la connexion admin.
@@ -132,6 +163,26 @@ on_exit() {
   # Un second signal (Ctrl-C répété, terminal fermé) n'interrompt pas la remise en place.
   trap '' INT TERM HUP
   trap - EXIT
+  # Avant toute remise : plus aucun Behat dans php-fpm, puis la commande locale tuée.
+  stop_behat
+  local behat=$?
+  if [[ -n "$CMD_PID" ]] && kill -0 "$CMD_PID" 2>/dev/null; then
+    kill -TERM "$CMD_PID" 2>/dev/null
+  fi
+  if [[ "$behat" -ne 0 ]]; then
+    if [[ "$behat" -eq 1 ]]; then
+      echo "==> with-behat-base: ERREUR — Behat tourne encore dans php-fpm malgré TERM puis KILL : le mode jeu N'EST PAS rendu." >&2
+    else
+      echo "==> with-behat-base: ERREUR — impossible de savoir si Behat tourne encore dans php-fpm (pgrep/pkill introuvables ou en échec) : le mode jeu N'EST PAS rendu." >&2
+    fi
+    echo "    backend/.env.local est laissé tel quel." >&2
+    [[ -f "$PLAY_COPY" ]] && echo "    La copie du mode jeu est gardée dans ${PLAY_COPY#"$REPO_ROOT/"}." >&2
+    echo "    Tue le processus vendor/bin/behat de php-fpm (PID côté hôte : $DC top php-fpm, puis kill <PID>), puis \`make play\` pour revenir au mode jeu." >&2
+    [[ "$WORKERS_STOPPED" -eq 1 ]] && restart_workers
+    [[ "$rc" -eq 0 ]] && rc=1
+    release_lock
+    exit "$rc"
+  fi
   wait_queue_empty
   if [[ -f "$ENV_LOCAL" ]] && grep -qxF -- "$MARK" "$ENV_LOCAL"; then
     if [[ -f "$PLAY_COPY" ]]; then
@@ -190,8 +241,15 @@ fi
 # Worker et cron se reconnectent à la base visée : connectés à amateo_behat, ils bloqueraient son
 # drop (« being accessed by other users »). Arrêtés jusqu'après le dernier seed.
 WORKERS_STOPPED=1
-if ! compose stop messenger-worker cron-runner >&2; then
-  echo "==> with-behat-base: ABANDON — arrêt de messenger-worker et cron-runner impossible. Rien n'est effacé." >&2
+# up --no-start : un service jamais créé (stack montée sans lui) n'aurait aucun conteneur à démarrer
+# plus bas ; rien n'est démarré, ni lui ni ses dépendances.
+if ! compose up --no-start --no-deps messenger-worker cron-runner >&2 || ! compose stop messenger-worker cron-runner >&2; then
+  echo "==> with-behat-base: ABANDON — création ou arrêt de messenger-worker et cron-runner impossible. Rien n'est effacé." >&2
+  exit 1
+fi
+# Cache dev reconstruit worker et cron arrêtés : ils chargeront le conteneur neuf à leur démarrage.
+if ! console cache:clear --env=dev >&2; then
+  echo "==> with-behat-base: ABANDON — cache:clear (env dev) impossible. Rien n'est effacé." >&2
   exit 1
 fi
 echo "==> with-behat-base: bascule vers amateo_behat (stack précédente : « $BEFORE_DB »)." >&2
@@ -233,5 +291,10 @@ behat_console "$APP_URL" app:public-holidays:seed --no-interaction >&2 || exit 1
 # Démarrés sur la base prête : ils lisent le .env.local de Behat.
 compose start messenger-worker cron-runner >&2 || exit 1
 
-"$@"
+# En arrière-plan puis `wait` : un signal reçu pendant la commande est traité tout de suite (au
+# premier plan, bash attendrait la fin de la commande). Sans contrôle de tâches, l'entrée d'une
+# commande en arrière-plan serait /dev/null : elle garde celle du script.
+"$@" <&0 &
+CMD_PID=$!
+wait "$CMD_PID"
 exit $?
