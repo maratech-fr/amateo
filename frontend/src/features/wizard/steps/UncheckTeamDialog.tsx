@@ -26,17 +26,28 @@ interface UncheckTeamDialogProps {
   onCancel: () => void;
 }
 
+/** Les lignes de l'annonce, « retiré » d'abord puis « en sommeil », chaque groupe sous son intitulé. */
 function ImpactLines({ lines }: { lines: UncheckImpactLine[] }) {
-  return (
-    <ul className="mt-2 list-disc space-y-0.5 pl-5 text-foreground">
-      {lines.map((line) => (
-        <li key={line.key}>
-          {line.count} {line.count > 1 ? line.many : line.one}
-        </li>
-      ))}
-    </ul>
-  );
+  const groups = [
+    { title: TEAMS_TEXTS.uncheckGroupRemoved, lines: lines.filter((line) => "removed" === line.effect) },
+    { title: TEAMS_TEXTS.uncheckGroupDormant, lines: lines.filter((line) => "dormant" === line.effect) },
+  ].filter((group) => group.lines.length > 0);
+
+  return groups.map((group) => (
+    <div key={group.title} className="mt-2">
+      <p className="text-xs font-medium">{group.title}</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-foreground">
+        {group.lines.map((line) => (
+          <li key={line.key}>
+            {line.count} {line.count > 1 ? line.many : line.one}
+          </li>
+        ))}
+      </ul>
+    </div>
+  ));
 }
+
+const hasRemoved = (lines: UncheckImpactLine[]) => lines.some((line) => "removed" === line.effect);
 
 /**
  * Lot 6, PR 8d — décocher une équipe d'un planning : ce qui la concerne DANS CE PLANNING, compté par le serveur
@@ -59,11 +70,12 @@ export function UncheckTeamDialog({ open, teamName, impact, impactLoading = fals
       <>
         <p className="text-foreground">{TEAMS_TEXTS.uncheckRampIntro}</p>
         {ramp.teams.map((team) => (
-          <div key={team.teamName} className="mt-2">
-            <p className="font-medium text-foreground">{team.teamName}</p>
+          <div key={team.teamName} className="mt-4">
+            <p className="font-semibold text-foreground">{team.teamName}</p>
             <ImpactLines lines={team.lines} />
           </div>
         ))}
+        {ramp.count > ramp.teams.length ? <p className="mt-4 text-foreground">{TEAMS_TEXTS.uncheckRampOthersLoseNothing(ramp.count - ramp.teams.length)}</p> : null}
         <p className="mt-3">{TEAMS_TEXTS.uncheckRampFoot}</p>
       </>
     ) : null;
@@ -82,7 +94,7 @@ export function UncheckTeamDialog({ open, teamName, impact, impactLoading = fals
       description={description}
       confirmLabel={TEAMS_TEXTS.uncheckConfirm}
       cancelLabel={TEAMS_TEXTS.uncheckCancel}
-      destructive
+      destructive={undefined === ramp ? hasRemoved(lines) : ramp.teams.some((team) => hasRemoved(team.lines))}
       confirmDisabled={impactLoading || impactFailed || (undefined === ramp && (undefined === impact || null === impact))}
       onConfirm={onConfirm}
       onCancel={onCancel}

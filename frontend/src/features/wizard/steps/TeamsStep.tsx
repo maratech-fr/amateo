@@ -74,11 +74,12 @@ function PlanHeaders({ withSessions }: { withSessions: boolean }) {
   );
 }
 
-/** La case « participe » d'une équipe dans le planning ouvert. */
-function ParticipatesBox({ team, line, disabled, onToggle }: { team: Team; line: PlanTeam; disabled: boolean; onToggle: (participates: boolean) => void }) {
+/** La case « participe » d'une équipe dans le planning ouvert ; `reading` = son annonce de décochage se lit encore. */
+function ParticipatesBox({ team, line, disabled, reading, onToggle }: { team: Team; line: PlanTeam; disabled: boolean; reading: boolean; onToggle: (participates: boolean) => void }) {
   return (
     <label className={PLAN_CELL_CLASS}>
-      <input type="checkbox" checked={line.participates} disabled={disabled} onChange={(e) => onToggle(e.target.checked)} aria-label={TEAMS_TEXTS.participatesAria(team.name)} />
+      <input type="checkbox" checked={line.participates} disabled={disabled || reading} onChange={(e) => onToggle(e.target.checked)} aria-label={TEAMS_TEXTS.participatesAria(team.name)} />
+      {reading ? <Spinner className="size-3" /> : null}
       <span className={PLAN_CELL_LABEL_CLASS}>{TEAMS_TEXTS.participates}</span>
     </label>
   );
@@ -110,6 +111,8 @@ function usePlanTeamLines(planId: string) {
   }, [unchecking, impact.data]);
   const toggle = (team: Team, line: PlanTeam, participates: boolean) =>
     participates ? write(line, { participates }) : setUnchecking({ line, teamName: team.name });
+  // Pendant la lecture de l'annonce, la case de la ligne visée est inactive et porte un indicateur.
+  const isReading = (line: PlanTeam) => impact.isLoading && unchecking?.line.id === line.id;
   const uncheckDialog = (
     <UncheckTeamDialog
       open={null !== unchecking && (impact.isError || announcesSomething)}
@@ -127,11 +130,11 @@ function usePlanTeamLines(planId: string) {
     />
   );
 
-  return { query, update, lineOf, write, toggle, uncheckDialog, pausedTeamIds, loaded: undefined !== query.data };
+  return { query, update, lineOf, write, toggle, isReading, uncheckDialog, pausedTeamIds, loaded: undefined !== query.data };
 }
 
 function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }) {
-  const { query, lineOf, toggle, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+  const { query, lineOf, toggle, isReading, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
 
   return (
@@ -149,7 +152,7 @@ function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }
           loaded
             ? (team) => {
                 const line = lineOf.get(team.id);
-                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} onToggle={(participates) => toggle(team, line, participates)} />;
+                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} reading={isReading(line)} onToggle={(participates) => toggle(team, line, participates)} />;
               }
             : undefined
         }
@@ -195,7 +198,7 @@ interface RampChange {
 }
 
 function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendarEntryId: string }) {
-  const { query, update, lineOf, write, toggle, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+  const { query, update, lineOf, write, toggle, isReading, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
   const { data: teams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
@@ -290,7 +293,7 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
     return (
       <>
-        <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} onToggle={(participates) => toggle(team, line, participates)} />
+        <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} reading={isReading(line)} onToggle={(participates) => toggle(team, line, participates)} />
         <PlanSessionsField
           key={`${line.id}:${line.sessionsPerWeek}`}
           team={team}
