@@ -24,6 +24,7 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -136,6 +137,50 @@ final class OverlayVersionsTest extends WebTestCase
         $this->em->clear();
         self::assertSame($chosen->getId(), self::getContainer()->get(SchedulePlanProvisioner::class)->chosenOfPeriodPlan($entry->getId()), 'la période validée reste en vigueur');
         self::assertSame($baseline->getId(), $this->chosenPlanVersion($season), 'le plan de la saison n\'est pas touché');
+    }
+
+    /**
+     * Lot 6, PR 9 : seule la version EN VIGUEUR se retravaille, en saison comme en période — « Retravailler » une autre
+     * version du plan répond 409, sans copie de travail ni pointeur déplacé. Garde le cas que portait l'ancien
+     * `ReopenScheduleTest` (version non pointée → 409). Le geste réussi : `Security/LoadedVersionIsTheOnlyEditableTest`
+     * (après « Retravailler », la version en vigueur reste refusée, la copie se modifie) et
+     * `features/plan-de-periode-en-overlay.feature` (période retravaillée, régénérée, validée).
+     */
+    #[DataProvider('scopes')]
+    public function testReworkingAVersionThatIsNotInForceIsRefused(string $scope): void
+    {
+        [$user, $club, $season, $baseline] = $this->seed('OVVRW' . strtoupper(substr($scope, 0, 1)));
+        $entry = null;
+        if ('saison' === $scope) {
+            $inForce = $baseline;
+            $other = $this->seasonPlan($club, $season, ScheduleStatus::COMPLETED);
+        } else {
+            $entry = $this->period($club, $season, 'P');
+            $inForce = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
+            $other = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
+        }
+        $this->em->flush();
+        if (null !== $entry) {
+            $this->choosePlanVersion($inForce);
+        }
+        $planId = $inForce->getSchedulePlanId();
+        $versionsBefore = \count($this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]));
+
+        $this->post($user, $club, "/api/schedules/{$other->getId()}/rework");
+        self::assertResponseStatusCodeSame(409, (string) $this->client->getResponse()->getContent());
+
+        $this->em->clear();
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $chosen = null === $entry ? $this->chosenPlanVersion($season) : $provisioner->chosenOfPeriodPlan($entry->getId());
+        self::assertSame($inForce->getId(), $chosen, 'la version en vigueur ne bouge pas');
+        self::assertCount($versionsBefore, $this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]), 'aucune copie de travail n\'est créée');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function scopes(): iterable
+    {
+        yield 'saison' => ['saison'];
+        yield 'période' => ['période'];
     }
 
     /**
