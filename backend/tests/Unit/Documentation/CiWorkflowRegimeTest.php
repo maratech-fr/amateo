@@ -24,7 +24,7 @@ use Symfony\Component\Yaml\Yaml;
  * du gate de lot) : un job ou un step ajouté demain rougit ici tant que son auteur ne l'a pas
  * rangé — c'est le geste voulu. Trois régimes (plan CI 2026-11-15, § 9) : une PR vers
  * `lot/<sujet>` joue le seul job `lot-gate` (« Lot Gate ») ; une PR vers `main` (dont la PR
- * finale du lot) joue le gate complet, 16 jobs ; le push `main` joue le seul `main-verdict`
+ * finale du lot) joue le gate complet, 18 jobs ; le push `main` joue le seul `main-verdict`
  * (« Main Verdict »), qui prouve que la PR mergée a joué ce gate complet. Les `if` réels sont
  * ÉVALUÉS par événement (`jobsThatRun`). Mesure et frein (PR 2 du même plan, M1 à M4) : la
  * couverture backend et front sort du run de PR vers `quality-weekly.yml`, chaque suite se mesure
@@ -109,7 +109,8 @@ final class CiWorkflowRegimeTest extends TestCase
      */
     private const array TIMED_SUITES = [
         'backend-tests' => ['Run full suite', 'backend'],
-        'functional-tests' => ['Functional tests (Behat', 'behat'],
+        'functional-tests-a' => ['Functional tests (Behat', 'behat'],
+        'functional-tests-b' => ['Functional tests (Behat', 'behat-b'],
         'e2e' => ['Run Playwright suite', 'e2e'],
         'frontend' => ['Unit tests (Vitest', 'frontend'],
         'engine-tests' => ['Run pytest', 'engine'],
@@ -169,15 +170,22 @@ final class CiWorkflowRegimeTest extends TestCase
 
     private const string STACK_DOWN = './.github/actions/ci-stack-down';
 
-    /** Les 16 jobs du gate complet (dont `preflight`), le gate de lot et le verdict de `main`. */
+    /**
+     * Les 18 jobs du gate complet (dont `preflight`), le gate de lot et le verdict de `main`.
+     * Behat tient en trois jobs : deux moitiés `functional-tests-a|b` qui jouent les scénarios, et
+     * le chapeau `functional-tests` (« Functional Tests (Behat) », le check requis) qui ne joue rien.
+     */
     private const array JOBS = [
         'preflight', 'lint', 'frontend', 'secrets-scan', 'semgrep', 'dependency-audit', 'phpstan', 'rector',
         'blocking-tests', 'backend-tests', 'engine-tests', 'engine-perf', 'e2e',
-        'engine-semantics', 'functional-tests', 'build-docker', 'lot-gate', 'main-verdict',
+        'engine-semantics', 'functional-tests-a', 'functional-tests-b', 'functional-tests', 'build-docker', 'lot-gate', 'main-verdict',
     ];
 
-    /** Classe `amateo-heavy` (≈ 3-5 Go chacun) : au plus deux en même temps dans la VM. */
-    private const array HEAVY_JOBS = ['e2e', 'functional-tests', 'backend-tests', 'build-docker', 'frontend'];
+    /**
+     * Classe `amateo-heavy` (≈ 3-5 Go chacun) : au plus deux en même temps dans la VM. Les deux
+     * moitiés de Behat y sont ; le chapeau `functional-tests`, qui ne monte aucune stack, n'y est pas.
+     */
+    private const array HEAVY_JOBS = ['e2e', 'functional-tests-a', 'functional-tests-b', 'backend-tests', 'build-docker', 'frontend'];
 
     /**
      * Jobs de ci.yml qui gardent un `runs-on` littéral GitHub-hosted. Vide : tout tourne sur le
@@ -202,12 +210,13 @@ final class CiWorkflowRegimeTest extends TestCase
      * EXACT (D3). Un job sauté compte comme RÉUSSI pour un required check : une coquille d'`if`
      * viderait le gate de `main` en silence — d'où listes fermées et conditions exactes.
      *
-     * PR_MAIN : PR vers `main` seulement — le gate complet, 15 checks requis plus `engine-perf`.
+     * PR_MAIN : PR vers `main` seulement — le gate complet, 15 checks requis plus `engine-perf`
+     * et les deux moitiés de Behat (dont le verdict passe par le check requis du chapeau).
      */
     private const array PR_MAIN = [
         'preflight', 'lint', 'frontend', 'secrets-scan', 'semgrep', 'dependency-audit', 'phpstan', 'rector',
         'blocking-tests', 'backend-tests', 'engine-tests', 'engine-perf', 'e2e', 'engine-semantics',
-        'functional-tests', 'build-docker',
+        'functional-tests-a', 'functional-tests-b', 'functional-tests', 'build-docker',
     ];
 
     /** LOT : PR vers une autre base que `main` (les `lot/**`) — un seul job court. */
@@ -227,6 +236,29 @@ final class CiWorkflowRegimeTest extends TestCase
         . '&&!contains(needs.*.result,\'cancelled\')&&github.event_name==\'pull_request\'&&github.base_ref==\'main\'';
 
     private const array BUILD_DOCKER_NEEDS = ['preflight', 'blocking-tests', 'engine-tests'];
+
+    /**
+     * `if` du chapeau `functional-tests`, chaîne ENTIÈRE squashée : `always()` le fait tourner même
+     * quand une moitié échoue ou est annulée (sauté = succès pour un check requis : un chapeau sauté
+     * laisserait passer une moitié rouge) ; `!cancelled()` est écarté pour la même raison.
+     */
+    private const string IF_BEHAT_GATE = 'always()&&needs.preflight.result==\'success\'&&github.event_name==\'pull_request\'&&github.base_ref==\'main\'';
+
+    private const array BEHAT_GATE_NEEDS = ['preflight', 'functional-tests-a', 'functional-tests-b'];
+
+    /**
+     * Les deux moitiés de Behat : job → [valeur de `BEHAT_MOITIE`, clé de plafond `BEHAT_PLAFOND`],
+     * toutes deux dans l'`env` du job — les steps, partagés par ancre YAML, ne nomment ni l'une ni l'autre.
+     */
+    /** Borne de `behat` + `behat-b` dans `test-time-ceiling.json` : l'ancien plafond de la suite entière. */
+    private const int BEHAT_CEILING_SUM_MAX = 950;
+
+    private const string TIME_CEILING_FILE = 'test-time-ceiling.json';
+
+    private const array BEHAT_HALVES = [
+        'functional-tests-a' => ['a', 'behat'],
+        'functional-tests-b' => ['b', 'behat-b'],
+    ];
 
     /**
      * COPIE des 15 contextes requis de `main` (tous `app_id 15368`), relue par
@@ -290,7 +322,7 @@ final class CiWorkflowRegimeTest extends TestCase
         sort($ids);
         $expected = self::JOBS;
         sort($expected);
-        self::assertSame($expected, $ids, "ci.yml doit porter EXACTEMENT ces jobs (les 16 du gate complet, `lot-gate`, `main-verdict`).\n"
+        self::assertSame($expected, $ids, "ci.yml doit porter EXACTEMENT ces jobs (les 18 du gate complet, `lot-gate`, `main-verdict`).\n"
             . 'Un job ajouté ou retiré se range ici, dans sa classe de runner et son régime (PR_MAIN/LOT/MAIN_PUSH).');
 
         $wrong = [];
@@ -308,7 +340,7 @@ final class CiWorkflowRegimeTest extends TestCase
             }
         }
         self::assertSame([], $wrong, "runs-on hors régime dans ci.yml :\n  - " . implode("\n  - ", $wrong)
-            . "\nLourds (e2e, functional-tests, backend-tests, build-docker, frontend) → CI_RUNS_ON_HEAVY ; lot-gate → CI_RUNS_ON_LOT ;"
+            . "\nLourds (e2e, functional-tests-a, functional-tests-b, backend-tests, build-docker, frontend) → CI_RUNS_ON_HEAVY ; lot-gate → CI_RUNS_ON_LOT ;"
             . ' main-verdict → CI_RUNS_ON_VERDICT ; les autres → CI_RUNS_ON ;'
             . ' toujours avec le repli `|| \'ubuntu-24.04\'` (variable absente = GitHub-hosted).');
 
@@ -409,7 +441,7 @@ final class CiWorkflowRegimeTest extends TestCase
     }
 
     /**
-     * D2 — Promesse : chaque job de ci.yml est rangé dans UN seul des 3 régimes (PR_MAIN 16 jobs,
+     * D2 — Promesse : chaque job de ci.yml est rangé dans UN seul des 3 régimes (PR_MAIN 18 jobs,
      * LOT 1, MAIN_PUSH 1 ; plan § 9.1) — un job ajouté demain rougit ici tant qu'il n'est pas rangé.
      */
     public function testEveryJobBelongsToExactlyOneRegime(): void
@@ -417,7 +449,7 @@ final class CiWorkflowRegimeTest extends TestCase
         $ids = array_keys($this->jobs(self::CI));
         sort($ids);
 
-        self::assertCount(16, self::PR_MAIN);
+        self::assertCount(18, self::PR_MAIN);
         self::assertCount(1, self::LOT);
         self::assertCount(1, self::MAIN_PUSH);
         $classified = array_merge(self::PR_MAIN, self::LOT, self::MAIN_PUSH);
@@ -430,7 +462,9 @@ final class CiWorkflowRegimeTest extends TestCase
     /**
      * D3 — Promesse : chaque job porte l'`if` EXACT de son régime, rien de plus — aucune condition
      * cachée (chemins, doc seule, action de PR…) ne peut sauter un job du gate de `main`, et
-     * `build-docker` garde sa chaîne entière et ses `needs` (plan § 12, contrats de la PR 1).
+     * `build-docker` garde sa chaîne entière et ses `needs` (plan § 12, contrats de la PR 1) ; le
+     * chapeau de Behat `functional-tests` tourne TOUJOURS sur une PR saine vers `main` et attend ses
+     * deux moitiés (PR 9 du lot `ci-stable`).
      */
     public function testEveryRegimeConditionIsExact(): void
     {
@@ -444,7 +478,11 @@ final class CiWorkflowRegimeTest extends TestCase
         };
 
         foreach (self::PR_MAIN as $id) {
-            $expect($id, 'build-docker' === $id ? self::IF_BUILD_DOCKER : self::IF_PR_MAIN, $jobs[$id] ?? []);
+            $expect($id, match ($id) {
+                'build-docker' => self::IF_BUILD_DOCKER,
+                'functional-tests' => self::IF_BEHAT_GATE,
+                default => self::IF_PR_MAIN,
+            }, $jobs[$id] ?? []);
         }
         foreach (self::LOT as $id) {
             $expect($id, self::IF_LOT, $jobs[$id] ?? []);
@@ -457,19 +495,20 @@ final class CiWorkflowRegimeTest extends TestCase
             . "\nUn job sauté vaut SUCCÈS pour un required check : l'`if` d'un régime est exact, jamais « contient ».");
 
         self::assertSame(self::BUILD_DOCKER_NEEDS, $this->needs($jobs['build-docker'] ?? []), '`build-docker` : needs EXACTS [preflight, blocking-tests, engine-tests].');
+        self::assertSame(self::BEHAT_GATE_NEEDS, $this->needs($jobs['functional-tests'] ?? []), '`functional-tests` (chapeau de Behat) : needs EXACTS [preflight, functional-tests-a, functional-tests-b] — son verdict est celui de ses deux moitiés.');
     }
 
     /**
-     * D4 — Promesse : une PR vers `main` (dont la PR finale d'un lot) joue TOUT le gate — les 16
-     * jobs, perf du moteur comprise ; seuls `lot-gate` et `main-verdict` sont sautés (plan § 9.3).
-     * Évaluation des `if` réels de ci.yml.
+     * D4 — Promesse : une PR vers `main` (dont la PR finale d'un lot) joue TOUT le gate — les 18
+     * jobs, perf du moteur et les deux moitiés de Behat comprises ; seuls `lot-gate` et
+     * `main-verdict` sont sautés (plan § 9.3). Évaluation des `if` réels de ci.yml.
      */
     public function testAPullRequestToMainRunsTheWholeGate(): void
     {
         $expected = self::PR_MAIN;
         sort($expected);
-        self::assertCount(16, $expected);
-        self::assertSame($expected, $this->jobsThatRun($this->pullRequestTo('main')), 'PR→main doit exécuter les 16 jobs du gate complet (tout sauf lot-gate et main-verdict).');
+        self::assertCount(18, $expected);
+        self::assertSame($expected, $this->jobsThatRun($this->pullRequestTo('main')), 'PR→main doit exécuter les 18 jobs du gate complet (tout sauf lot-gate et main-verdict).');
     }
 
     /**
@@ -504,7 +543,7 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * D6 — Promesse : une PR vers `lot/<sujet>` joue UN seul job, `lot-gate`, dont le nom
-     * « Lot Gate » est le seul check du ruleset `lot-gate` ; les 17 autres sont sautés (plan § 9.2,
+     * « Lot Gate » est le seul check du ruleset `lot-gate` ; les 19 autres sont sautés (plan § 9.2,
      * § 9.5).
      */
     public function testAPullRequestToALotBranchRunsOnlyTheLotGate(): void
@@ -527,6 +566,63 @@ final class CiWorkflowRegimeTest extends TestCase
         sort($expected);
         self::assertSame($expected, $this->jobsThatRun(['event_name' => 'push', 'base_ref' => '', 'ref' => 'refs/heads/main']), 'push main doit exécuter EXACTEMENT `main-verdict`.');
         self::assertSame('Main Verdict', $this->job(self::CI, 'main-verdict')['name'] ?? null, 'Le job `main-verdict` s\'appelle « Main Verdict » (une des deux lignes « skipping » admises au GO).');
+    }
+
+    /**
+     * Promesse : le check requis « Functional Tests (Behat) » ne joue AUCUN test — le chapeau
+     * `functional-tests` a un seul step, « Behat halves verdict », sans action (`uses`), sans
+     * checkout ni Docker, qui lit le résultat des deux moitiés et échoue sauf si les deux valent
+     * `success` ; délai de 5 minutes, classe légère (R1). Les scénarios vivent dans
+     * `functional-tests-a|b` (`testBothBehatHalvesPlayTheSameStepsOnTheirOwnHalf`).
+     */
+    public function testTheBehatGateJobPlaysNothingAndJudgesBothHalves(): void
+    {
+        $gate = $this->job(self::CI, 'functional-tests');
+        $steps = $this->steps($gate, 'functional-tests');
+        self::assertCount(1, $steps, '`functional-tests` (chapeau) : UN seul step — il ne prépare, ne monte ni ne joue rien.');
+        $step = $steps[0];
+        self::assertSame('Behat halves verdict', $step['name'] ?? null, '`functional-tests` : son step s\'appelle « Behat halves verdict » (filtré du relevé par ce nom).');
+        self::assertArrayNotHasKey('uses', $step, '`functional-tests` : aucune action (`uses`) — ni checkout, ni composite, ni Docker.');
+        self::assertFalse($this->isComposeJob($steps), '`functional-tests` : aucune commande `docker compose`.');
+        self::assertSame(5, $gate['timeout-minutes'] ?? null, '`functional-tests` : délai de 5 minutes.');
+
+        $whole = $this->squash($step['run'] ?? null) . $this->squash(json_encode($step['env'] ?? []));
+        foreach (['functional-tests-a', 'functional-tests-b'] as $half) {
+            self::assertStringContainsString('needs.' . $half . '.result', $whole, \sprintf('« Behat halves verdict » lit le résultat de `%s`.', $half));
+        }
+        self::assertStringContainsString('exit1', $this->squash($step['run'] ?? null), '« Behat halves verdict » fait ÉCHOUER le step (`exit 1`) quand une moitié n\'a pas réussi.');
+    }
+
+    /**
+     * Promesse : les deux moitiés de Behat jouent les MÊMES steps, chacune sur SA moitié — une seule
+     * ancre `steps: &behat_half_steps` (dans `functional-tests-a`) et un seul alias
+     * `steps: *behat_half_steps` (dans `functional-tests-b`), jamais deux copies qui divergent ; ce qui
+     * les distingue vit dans l'`env` du job (`BEHAT_MOITIE`, `BEHAT_PLAFOND`) ; le step Behat joue
+     * `behat-moitie.php` avec la moitié du job ; délai de 30 minutes chacune. Le partage de la suite
+     * entre les deux moitiés : `BehatHalvesCoverEverySuiteTest` ; la mesure par moitié :
+     * `testEverySuiteChecksItsTimeCeilingAtTheEndOfItsRun`.
+     */
+    public function testBothBehatHalvesPlayTheSameStepsOnTheirOwnHalf(): void
+    {
+        $raw = file_get_contents(self::ROOT . '/' . self::CI);
+        self::assertIsString($raw);
+        self::assertSame(1, preg_match_all('/^\s*steps:\s*&behat_half_steps\b/m', $raw), 'ci.yml : une seule ancre `steps: &behat_half_steps`, posée dans `functional-tests-a`.');
+        self::assertSame(1, preg_match_all('/^\s*steps:\s*\*behat_half_steps\s*$/m', $raw), 'ci.yml : un seul alias `steps: *behat_half_steps`, dans `functional-tests-b`.');
+
+        foreach (self::BEHAT_HALVES as $id => [$half, $ceiling]) {
+            $job = $this->job(self::CI, $id);
+            $env = \is_array($job['env'] ?? null) ? $job['env'] : [];
+            self::assertSame($half, $env['BEHAT_MOITIE'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_MOITIE: %s`.', $id, $half));
+            self::assertSame($ceiling, $env['BEHAT_PLAFOND'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_PLAFOND: %s` (sa clé de `test-time-ceiling.json`).', $id, $ceiling));
+            self::assertSame(30, $job['timeout-minutes'] ?? null, \sprintf('`%s` : délai de 30 minutes.', $id));
+
+            $behat = $this->stepStartingWith($job, $id, self::TIMED_SUITES[$id][0]);
+            self::assertStringContainsString(
+                'docker compose exec -T -e APP_ENV=dev -e BEHAT_MOITIE="$BEHAT_MOITIE" php-fpm vendor/bin/behat --config behat-moitie.php',
+                $this->str($behat['run'] ?? null),
+                \sprintf('`%s` : le step Behat joue `behat-moitie.php` avec la moitié du job — sans `--config`, chaque moitié rejouerait la suite entière.', $id),
+            );
+        }
     }
 
     /**
@@ -613,7 +709,9 @@ final class CiWorkflowRegimeTest extends TestCase
     public function testEveryJobIsSealedOnTheSharedDockerDaemon(): void
     {
         $sealed = $this->jobs(self::CI);
-        unset($sealed['preflight']);
+        // Ni `preflight` ni le chapeau de Behat ne checkoutent, ne se connectent à Docker ni ne
+        // montent de stack : rien à isoler (le chapeau est gardé à vide par sa propre méthode).
+        unset($sealed['preflight'], $sealed['functional-tests']);
         $sealed['visual-baselines.yml/visual-baselines'] = $this->job(self::VISUAL, 'visual-baselines');
         // Le relevé hebdomadaire de couverture tourne sur la VM, classe lourde, à côté des PR.
         foreach ($this->jobs(self::QUALITY) as $id => $job) {
@@ -719,6 +817,7 @@ final class CiWorkflowRegimeTest extends TestCase
         }
         self::assertGreaterThanOrEqual(100, \count($paths), \sprintf('La suite bloquante doit nommer ≥ 100 fichiers de test (hors commentaires) ; %d trouvés.', \count($paths)));
         self::assertArrayHasKey('tests/Unit/Documentation/CiWorkflowRegimeTest.php', $paths, 'Ce NR doit GATER : ajoutez son chemin au step « Blocking suite » (et sa ligne dans docs/testing/blocking-tests.md).');
+        self::assertArrayHasKey('tests/Unit/Documentation/BehatHalvesCoverEverySuiteTest.php', $paths, 'La garde des deux moitiés de Behat doit GATER : sans elle, une suite oubliée par les deux moitiés sort du gate en silence. Ajoutez son chemin au step « Blocking suite » (et sa ligne dans docs/testing/blocking-tests.md).');
 
         self::assertIsString($filtered, 'Le NR tenant filtré doit rester un step à part.');
         self::assertStringContainsString('tests/Integration/Api/ParcImportExecuteTest.php', $filtered);
@@ -981,24 +1080,25 @@ final class CiWorkflowRegimeTest extends TestCase
      * « Prepare .env » écrit `backend/.env.local` par la maison unique du nom
      * (`backend/scripts/lib/behat-base-env.sh`), et la base est créée par la connexion admin AVANT
      * la première migration (une base neuve n'existe pas sur le serveur). Le refus de toute autre
-     * base au premier scénario : `Unit/Behat/BehatBaseGuardTest`.
+     * base au premier scénario : `Unit/Behat/BehatBaseGuardTest`. Lu sur `functional-tests-a`, qui
+     * porte l'ancre des steps que `functional-tests-b` reprend par alias.
      */
     public function testBehatRunsOnItsOwnBaseCreatedBeforeTheFirstMigration(): void
     {
-        $job = $this->job('.github/workflows/ci.yml', 'functional-tests');
+        $job = $this->job('.github/workflows/ci.yml', 'functional-tests-a');
 
-        $prepare = $this->str($this->namedStep($job, 'functional-tests', 'Prepare .env')['run'] ?? null);
-        self::assertStringContainsString('bash backend/scripts/lib/behat-base-env.sh > backend/.env.local', $prepare, '`functional-tests` « Prepare .env » : `backend/.env.local` s\'écrit par `behat-base-env.sh` (Behat vise amateo_behat).');
+        $prepare = $this->str($this->namedStep($job, 'functional-tests-a', 'Prepare .env')['run'] ?? null);
+        self::assertStringContainsString('bash backend/scripts/lib/behat-base-env.sh > backend/.env.local', $prepare, '`functional-tests-a` « Prepare .env » : `backend/.env.local` s\'écrit par `behat-base-env.sh` (Behat vise amateo_behat).');
 
-        $runs = implode("\n", array_map(fn (array $step): string => $this->str($step['run'] ?? null), $this->steps($job, 'functional-tests')));
+        $runs = implode("\n", array_map(fn (array $step): string => $this->str($step['run'] ?? null), $this->steps($job, 'functional-tests-a')));
         $envAt = strpos($runs, 'behat-base-env.sh');
         $createAt = strpos($runs, 'doctrine:database:create --if-not-exists --connection admin');
         $migrateAt = strpos($runs, 'doctrine:migrations:migrate');
 
-        self::assertNotFalse($createAt, '`functional-tests` : la base de Behat se crée par `doctrine:database:create --if-not-exists --connection admin`.');
-        self::assertNotFalse($migrateAt, '`functional-tests` : témoin — aucune migration dans le job.');
-        self::assertLessThan($migrateAt, $createAt, '`functional-tests` : la base se crée AVANT la première migration.');
-        self::assertLessThan($createAt, (int) $envAt, '`functional-tests` : `.env.local` pointe sur amateo_behat AVANT la création de la base.');
+        self::assertNotFalse($createAt, '`functional-tests-a` : la base de Behat se crée par `doctrine:database:create --if-not-exists --connection admin`.');
+        self::assertNotFalse($migrateAt, '`functional-tests-a` : témoin — aucune migration dans le job.');
+        self::assertLessThan($migrateAt, $createAt, '`functional-tests-a` : la base se crée AVANT la première migration.');
+        self::assertLessThan($createAt, (int) $envAt, '`functional-tests-a` : `.env.local` pointe sur amateo_behat AVANT la création de la base.');
     }
 
     /**
@@ -1472,19 +1572,28 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * M3 — Promesse : chaque suite se mesure contre son plafond de temps — `scripts/suite-time.py`
-     * en dernière commande du `run:` de la suite, dans `backend-tests`, `functional-tests`,
-     * `e2e`, `frontend`, `engine-tests`, une fois chacune et nulle part ailleurs ; le step ne
-     * peut pas échouer en silence (plan § 8, contrats de la PR 2).
+     * en dernière commande du `run:` de la suite, dans `backend-tests`, chaque moitié de Behat
+     * (`functional-tests-a|b`), `e2e`, `frontend`, `engine-tests`, une fois chacune et nulle part
+     * ailleurs ; le step ne peut pas échouer en silence (plan § 8, contrats de la PR 2). Les deux
+     * moitiés partagent leurs steps : leur clé se lit de `--suite "$BEHAT_PLAFOND"`, posée par
+     * l'`env` du job (`BEHAT_HALVES`).
      */
     public function testEverySuiteChecksItsTimeCeilingAtTheEndOfItsRun(): void
     {
         foreach (self::TIMED_SUITES as $id => [$prefix, $suite]) {
-            $step = $this->stepStartingWith($this->job(self::CI, $id), $id, $prefix);
+            $job = $this->job(self::CI, $id);
+            $step = $this->stepStartingWith($job, $id, $prefix);
             $lines = $this->logicalLines($this->str($step['run'] ?? null));
             self::assertNotSame([], $lines, \sprintf('`%s` / « %s » : `run` vide.', $id, $prefix));
             $last = trim((string) end($lines));
+            $key = preg_quote($suite, '/');
+            if (\array_key_exists($id, self::BEHAT_HALVES)) {
+                $env = \is_array($job['env'] ?? null) ? $job['env'] : [];
+                self::assertSame($suite, $env['BEHAT_PLAFOND'] ?? null, \sprintf('`%s` : la clé de plafond `%s` vient de l\'`env` du job (`BEHAT_PLAFOND`).', $id, $suite));
+                $key = preg_quote('"$BEHAT_PLAFOND"', '/');
+            }
             self::assertMatchesRegularExpression(
-                '/^python3 -I (\.\.\/)?scripts\/suite-time\.py --suite ' . preg_quote($suite, '/') . ' --seconds \S+$/',
+                '/^python3 -I (\.\.\/)?scripts\/suite-time\.py --suite ' . $key . ' --seconds \S+$/',
                 $last,
                 \sprintf('`%s` / « %s » : la DERNIÈRE commande mesure la suite `%s` contre son plafond.', $id, $prefix, $suite),
             );
@@ -1534,6 +1643,33 @@ final class CiWorkflowRegimeTest extends TestCase
         self::assertIsInt($guard);
         self::assertIsInt($verdict);
         self::assertLessThan($verdict, $guard, '`lint` : la garde du plafond vient avant les self-tests, dont celui du relevé reste le dernier.');
+    }
+
+    /**
+     * Promesse : couper Behat en deux ne relève pas son plafond en douce — la somme des plafonds des
+     * deux moitiés (`behat` + `behat-b`) reste sous l'ancien plafond de la suite entière (950 s).
+     * `--never-rises` garde chaque clé, pas la création de `behat-b` : cette borne-ci garde la création.
+     *
+     * @throws JsonException
+     */
+    public function testTheTwoBehatCeilingsSumUnderTheWholeSuiteCeiling(): void
+    {
+        $raw = file_get_contents(self::ROOT . '/' . self::TIME_CEILING_FILE);
+        self::assertIsString($raw, self::TIME_CEILING_FILE . ' doit exister.');
+        $ceilings = json_decode($raw, true, 512, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($ceilings);
+
+        $sum = 0;
+        foreach (self::BEHAT_HALVES as [, $key]) {
+            self::assertIsArray($ceilings[$key] ?? null, \sprintf('%s : la clé `%s` (plafond d\'une moitié de Behat) doit exister.', self::TIME_CEILING_FILE, $key));
+            self::assertIsInt($ceilings[$key]['ceiling'] ?? null, \sprintf('%s : `%s.ceiling` est un entier de secondes.', self::TIME_CEILING_FILE, $key));
+            $sum += $ceilings[$key]['ceiling'];
+        }
+
+        self::assertLessThanOrEqual(self::BEHAT_CEILING_SUM_MAX, $sum, \sprintf(
+            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 950 s. Cette borne garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
+            $sum,
+        ));
     }
 
     /**

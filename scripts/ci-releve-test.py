@@ -1615,5 +1615,82 @@ class T19Ceiling(ReleveCase):
         self.assertIn("- plafond : 1", md.split("### Par cause", 1)[1])
 
 
+# ---------------------------------------------------------------------------------------------
+# T20 — Behat en deux jobs : le chapeau « Functional Tests (Behat) » répète le rouge d'une moitié
+# ---------------------------------------------------------------------------------------------
+HALVES_VERDICT_STEP = "Behat halves verdict"
+BEHAT_START, BEHAT_END = "2026-11-01T13:08:37Z", "2026-11-01T13:19:35Z"
+HALVES_DATA = {
+    "runs": [
+        # Après la coupe : la moitié 2/2 rouge sur un scénario, le chapeau rouge par écho.
+        gh_run(9101, sha=SHA_C, branch="feat/apres-coupe", created="2026-11-01T14:00:00Z", pr=5151),
+        # Avant la coupe : le job « Functional Tests (Behat) » JOUAIT Behat et a échoué sur un scénario.
+        gh_run(9102, sha=SHA_D, branch="feat/avant-coupe", created="2026-11-01T13:00:00Z", pr=5050),
+    ],
+    "jobs": [
+        gh_job(7101, 9101, "Functional Tests (Behat) 2/2", sha=SHA_C, branch="feat/apres-coupe", failed=BEHAT_STEP_NAME, start=BEHAT_START, end=BEHAT_END),
+        gh_job(7102, 9101, "Functional Tests (Behat)", sha=SHA_C, branch="feat/apres-coupe", failed=HALVES_VERDICT_STEP),
+        gh_job(7103, 9102, "Functional Tests (Behat)", sha=SHA_D, branch="feat/avant-coupe", failed=BEHAT_STEP_NAME, start=BEHAT_START, end=BEHAT_END),
+    ],
+    "logs": {
+        "7101": "\n".join(BEHAT_LOG) + "\n",
+        "7102": "\n".join(
+            synth(
+                [
+                    "Functional Tests (Behat) 1/2 : success · 2/2 : failure",
+                    "Behat rouge : ce job ne joue aucun test, le verdict est dans la moitié qui n'a pas réussi.",
+                ],
+                cmd="echo verdict",
+            )
+        )
+        + "\n",
+        "7103": "\n".join(BEHAT_LOG) + "\n",
+    },
+}
+
+
+class T20BehatHalvesVerdictIsAnEcho(ReleveCase):
+    """Promesse : un Behat rouge = UNE ligne au relevé. Le chapeau « Functional Tests (Behat) »
+    (step « Behat halves verdict », aucun test joué) ne fait que répéter le rouge d'une moitié :
+    il n'entre pas au relevé. Le filtre porte sur le STEP échoué, jamais sur le nom du job — avant
+    la coupe en deux jobs, ce nom était celui du vrai job Behat, dont les rouges restent relevés."""
+
+    run_cli = T14Cli.run_cli
+    rows = T14Cli.rows
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_the_halves_verdict_is_filtered_but_a_behat_red_from_before_the_split_stays(self):
+        done, _ = self.run_cli(HALVES_DATA, "--since", "2026-10-30", "--until", "2026-11-09", "--no-cache")
+
+        self.assertEqual(0, done.returncode, done.stderr)
+        rows = self.rows(done.stdout)
+        before = [r for r in rows if "#5050" in r]
+        self.assertEqual(1, len(before), f"Le Behat rouge d'avant la coupe doit rester au relevé : {rows}")
+        self.assertIn(VRAI_BUG, before[0])
+        self.assertIn("features/placement-des-matchs.feature:21", before[0])
+        half = [r for r in rows if "Functional Tests (Behat) 2/2" in r]
+        self.assertEqual(1, len(half), f"La moitié rouge porte le rouge : {rows}")
+        self.assertIn(VRAI_BUG, half[0])
+
+        self.assertFalse(any(HALVES_VERDICT_STEP in r for r in rows), f"Le chapeau répète la moitié rouge, il n'entre pas au relevé : {rows}")
+        self.assertEqual(2, len(rows), rows)
+        self.assertIn("2 jobs rouges", done.stdout)
+
+    def test_every_echo_step_names_a_step_of_ci_yml(self):
+        """`ECHO_STEPS` filtre par nom de step : un step renommé dans ci.yml sans la constante ferait
+        revenir le chapeau au relevé en silence — la garde rougit `lint` à la place."""
+        echo_steps = tuple(M.ECHO_STEPS)
+        self.assertEqual((HALVES_VERDICT_STEP,), echo_steps)
+
+        names = ci_step_names(CI_YML.read_text(encoding="utf-8"))
+        self.assertIn(BEHAT_STEP_NAME, names, "Témoin : la lecture des `- name:` de ci.yml voit un step connu.")
+        self.assertNotIn("Behat halves verdict (fantôme)", names, "Témoin : un nom absent n'est pas vu.")
+        self.assertEqual([], [s for s in echo_steps if s not in names], "Nom d'ECHO_STEPS absent des `- name:` de ci.yml.")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

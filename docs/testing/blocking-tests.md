@@ -20,6 +20,10 @@
 seul job `Lot Gate` vers `lot/**`, seul job `Main Verdict` sur `push main`], contenu, ordre et
 conditions de step du gate de lot, qui rejoue exactement la liste bloquante, types d'événement et
 branches fermés, étanchéité des jobs sur le démon partagé, bloquants en deux processus) ·
+`Unit/Documentation/BehatHalvesCoverEverySuiteTest` (NR de tous les axes prouvés par Behat : les
+deux moitiés de `backend/behat-moitie.php` [`BEHAT_MOITIE=a|b`] rejouent ensemble exactement les
+suites de `behat.dist.php`, chacune une seule fois, sans rien changer d'autre à la config ; une
+moitié invalide est refusée avec son message) ·
 `Security/LoginFailureCopyTest` (axe *auth & memberships*, P4-263 : le refus de `/api/login` parle
 français — « Identifiants invalides. » via le socle `symfony/translation` + `default_locale: fr` —
 ET reste BYTE-IDENTIQUE entre mauvais mot de passe et compte non vérifié [anti-énumération de

@@ -211,6 +211,37 @@ class TestShare(MesureCase):
         self.assertEqual(MSG_PART, M.part_line(1310, 420))
 
 
+def vm_job(name, step_name, start="2026-12-01T10:00:00Z", end="2026-12-01T10:07:55Z"):
+    """Un job conclu sur la VM, avec un seul step daté."""
+    return {
+        "name": name,
+        "runner_name": "amateo-1",
+        "steps": [{"name": step_name, "conclusion": "success", "started_at": start, "completed_at": end}],
+    }
+
+
+class EveryCeilingHasASeries(MesureCase):
+    def test_each_ceiling_key_is_measured_on_its_own_job_and_the_behat_halves_are_two_series(self):
+        """Promesse : `ci-mesure` trouve une série de durées pour CHAQUE clé de `test-time-ceiling.json` — Behat joué
+        en deux jobs donne deux séries, `behat` (« … 1/2 ») et `behat-b` (« … 2/2 »), et le chapeau « Functional Tests
+        (Behat) », qui ne joue aucun test, n'en donne aucune."""
+        keys = set(json.loads((ROOT / "test-time-ceiling.json").read_text(encoding="utf-8")))
+        self.assertEqual(keys, set(M.SUITE_STEPS), "Une clé de plafond sans série (ou une série sans plafond) dans SUITE_STEPS.")
+
+        behat_step = "Functional tests (Behat, Gherkin FR — API-only, real async rail)"
+        self.assertEqual(("Functional Tests (Behat) 1/2", "Functional tests (Behat"), M.SUITE_STEPS["behat"])
+        self.assertEqual(("Functional Tests (Behat) 2/2", "Functional tests (Behat"), M.SUITE_STEPS["behat-b"])
+
+        jobs = [
+            vm_job("Functional Tests (Behat)", "Behat halves verdict", end="2026-12-01T10:00:04Z"),
+            vm_job("Functional Tests (Behat) 1/2", behat_step, end="2026-12-01T10:07:55Z"),
+            vm_job("Functional Tests (Behat) 2/2", behat_step, end="2026-12-01T10:07:41Z"),
+        ]
+        found = M.suite_seconds(jobs)
+        self.assertEqual(475, found.get("behat"), found)
+        self.assertEqual(461, found.get("behat-b"), found)
+
+
 FAKE_GH = """#!{python} -I
 import json, sys
 data = json.load(open({data!r}, encoding="utf-8"))

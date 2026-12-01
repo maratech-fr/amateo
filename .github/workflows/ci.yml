@@ -14,8 +14,9 @@ permissions:
   contents: read
 
 # Trois régimes, triés par l'événement et la branche cible (jamais par dossier touché) :
-#   - PR vers `main` (dont la PR finale d'un lot) : le gate COMPLET, 16 jobs — les 15 checks
-#     requis de `main` et `engine-perf` —, `if: github.event_name == 'pull_request' &&
+#   - PR vers `main` (dont la PR finale d'un lot) : le gate COMPLET, 18 jobs — les 15 checks
+#     requis de `main`, `engine-perf` et les deux moitiés de Behat (jugées par le check requis
+#     « Functional Tests (Behat) ») —, `if: github.event_name == 'pull_request' &&
 #     github.base_ref == 'main'`, sur la VM par CI_RUNS_ON / CI_RUNS_ON_HEAVY ;
 #   - PR vers `lot/<sujet>` : le seul job `lot-gate` (« Lot Gate »), hébergé par défaut
 #     (CI_RUNS_ON_LOT) ; ce qu'il ne joue pas se rejoue à la PR finale vers `main` ;
@@ -35,7 +36,7 @@ jobs:
   # Garde fork du gate complet (ceinture YAML ; le garde réel est le réglage « Require approval
   # for all external contributors » du dépôt) : une PR venue d'un AUTRE dépôt vers `main`
   # n'exécute rien sur le runner auto-hébergé. Aucun checkout ici — le code d'un fork n'atterrit
-  # jamais sur le runner. Les 15 autres jobs du gate complet `needs: preflight` ; « Preflight »
+  # jamais sur le runner. Les 17 autres jobs du gate complet `needs: preflight` ; « Preflight »
   # est un required check (un job sauté vaudrait succès). `lot-gate` porte sa propre garde en
   # premier step ; `main-verdict` ne tourne que sur un push `main`, qu'un fork ne peut pas faire.
   preflight:
@@ -582,6 +583,9 @@ jobs:
           # chaque PR vers main, gate de lot vers lot/**, verdict sur push main), étanchéité des
           # jobs sur le démon partagé, bloquants en deux processus.
           FILES="$FILES tests/Unit/Documentation/CiWorkflowRegimeTest.php"
+          # Behat joué en deux moitiés (`behat-moitie.php`) : leur union est exactement la
+          # suite de behat.dist.php — une suite oubliée par les deux sortirait du gate en silence.
+          FILES="$FILES tests/Unit/Documentation/BehatHalvesCoverEverySuiteTest.php"
           # L'axe auth/memberships : sans ce test dans le gate BLOQUANT, une
           # re-suppression de `eraseCredentials` (bump Rector + `make rector` pour
           # verdir le job de style) passe tous les checks requis.
@@ -2033,8 +2037,13 @@ jobs:
   # prouvent le rail ASYNC réel (Messenger → worker → moteur → import), ce qu'un
   # transport in-process ne prouverait plus. La génération du planning de saison,
   # naguère le smoke « season solver », vit ici désormais.
-  functional-tests:
-    name: Functional Tests (Behat)
+  #
+  # La suite se joue en deux moitiés parallèles, `functional-tests-a|b` : mêmes steps (ancre
+  # `&behat_half_steps`, alias dans la 2/2), la moitié et sa clé de plafond dans l'`env` du job.
+  # Le partage des suites vit dans `backend/behat-moitie.php`. Le check requis de `main` reste
+  # « Functional Tests (Behat) », porté par le chapeau `functional-tests` qui juge les deux moitiés.
+  functional-tests-a:
+    name: Functional Tests (Behat) 1/2
     runs-on: ${{ vars.CI_RUNS_ON_HEAVY || 'ubuntu-24.04' }}
     # PR vers `main` seulement (une PR vers `lot/**` le rejoue à la PR finale du lot).
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
@@ -2047,13 +2056,15 @@ jobs:
       COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
       AMATEO_STACK: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
       COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml:${{ github.workspace }}/docker-compose.test.yml
+      # La moitié jouée (`backend/behat-moitie.php`) et sa clé de `test-time-ceiling.json`.
+      BEHAT_MOITIE: a
+      BEHAT_PLAFOND: behat
     # Un step bloqué (verrou apt, téléchargement figé) consommerait sinon le défaut
     # GitHub de 6 h : il occupe un exécutant, bloque la file, et ne dit RIEN.
-    timeout-minutes: 40
-    # AUCUN `needs`, comme engine-semantics et rector : la question « la fonctionnalité marche-t-elle ? »
-    # ne dépend d'aucune suite unitaire, et démarrer à t=0 la fait répondre tôt.
-    # ⚠ À ajouter aux required status checks de `main` pour qu'il BLOQUE — côté GitHub.
-    steps:
+    timeout-minutes: 30
+    # `needs: preflight` seul, comme engine-semantics et rector : la question « la fonctionnalité
+    # marche-t-elle ? » ne dépend d'aucune suite unitaire, et démarrer tôt la fait répondre tôt.
+    steps: &behat_half_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Runner auto-hébergé PERSISTANT et partagé : les identifiants Docker de ce job (logins
@@ -2118,12 +2129,12 @@ jobs:
       - name: Start messenger worker
         run: docker compose up -d --wait messenger-worker
 
-      # Dernier acte : la durée de la suite contre son plafond (`test-time-ceiling.json`), sur
-      # l'hôte ; verdict sur la VM seulement.
+      # La moitié du job (`BEHAT_MOITIE`), puis, dernier acte, sa durée contre SON plafond
+      # (`BEHAT_PLAFOND`, clé de `test-time-ceiling.json`), sur l'hôte ; verdict sur la VM seulement.
       - name: Functional tests (Behat, Gherkin FR — API-only, real async rail)
         run: |
-          docker compose exec -T -e APP_ENV=dev php-fpm vendor/bin/behat --format=pretty --no-interaction
-          python3 -I scripts/suite-time.py --suite behat --seconds "$SECONDS"
+          docker compose exec -T -e APP_ENV=dev -e BEHAT_MOITIE="$BEHAT_MOITIE" php-fpm vendor/bin/behat --config behat-moitie.php --format=pretty --no-interaction
+          python3 -I scripts/suite-time.py --suite "$BEHAT_PLAFOND" --seconds "$SECONDS"
 
       # Un export PDF qui échoue en DÉBUT de suite sort de la queue de 120 lignes : ses lignes
       # (`PDF export failed` et le réessai `PDF export attempt failed` côté handler, `Generation
@@ -2144,6 +2155,41 @@ jobs:
       - name: Tear down the compose stack (always)
         if: always()
         uses: ./.github/actions/ci-stack-down
+
+  functional-tests-b:
+    name: Functional Tests (Behat) 2/2
+    runs-on: ${{ vars.CI_RUNS_ON_HEAVY || 'ubuntu-24.04' }}
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: preflight
+    env:
+      COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      AMATEO_STACK: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml:${{ github.workspace }}/docker-compose.test.yml
+      BEHAT_MOITIE: b
+      BEHAT_PLAFOND: behat-b
+    timeout-minutes: 30
+    steps: *behat_half_steps
+
+  # Chapeau de Behat : porte le check requis « Functional Tests (Behat) » de `main` (nom et id
+  # inchangés) et ne joue AUCUN test — il juge les deux moitiés. `always()` : il tourne même
+  # quand une moitié échoue ou est annulée (un check requis sauté vaut succès). Classe légère.
+  functional-tests:
+    name: Functional Tests (Behat)
+    runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-24.04' }}
+    if: always() && needs.preflight.result == 'success' && github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: [preflight, functional-tests-a, functional-tests-b]
+    timeout-minutes: 5
+    steps:
+      - name: Behat halves verdict
+        env:
+          HALF_A: ${{ needs.functional-tests-a.result }}
+          HALF_B: ${{ needs.functional-tests-b.result }}
+        run: |
+          echo "Functional Tests (Behat) 1/2 : $HALF_A · 2/2 : $HALF_B"
+          if [ "$HALF_A" != success ] || [ "$HALF_B" != success ]; then
+            echo "Behat rouge : ce job ne joue aucun test, le verdict est dans la moitié qui n'a pas réussi."
+            exit 1
+          fi
 
   build-docker:
     name: Build Docker Images
