@@ -15,9 +15,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 /**
  * Promesse (lot conception 5, PR 3, lignes 17 et 19 du plan) : « Charger » a une seule porte,
  * `POST /api/schedules/{id}/load`, pour tout plan, et ses refus sont nommés. La version d'un autre club répond le
- * même 404 qu'une version inconnue ; une version non terminée, sans copie, ou pendant une génération répond 409 ; une
- * version d'un plan de période validé reste refusée ; sous un socle en vigueur, une autre version se charge (PR 5). La capacité
- * `canLoad` vaut le verdict. Les deux anciennes routes, `regenerate-from` et `load-locks`, n'existent plus.
+ * même 404 qu'une version inconnue ; une version non terminée, sans copie, ou pendant une génération répond 409 ; sous un
+ * socle en vigueur, une autre version se charge (PR 5). La capacité `canLoad` vaut le verdict. Les deux anciennes routes,
+ * `regenerate-from` et `load-locks`, n'existent plus. Une autre version d'un plan de période validé se charge aussi
+ * (lot 6, PR 9) : `Security/LoadedVersionIsTheOnlyEditableTest::testLoadingAnotherVersionOfAValidatedPeriodKeepsItInForceAndNotEditable`.
  *
  * Le Membre (403) est joué par `Security/MemberWriteSweepTest`, la saison archivée par `Security/SeasonReadonlyTest` ;
  * une copie qui cite l'équipe d'un autre club, par `Security/PlanStateTenantIsolationTest` (angles du sensible :
@@ -124,18 +125,6 @@ final class LoadVersionGuardsTest extends WebTestCase
         $this->assertLoadAccepted('charger une autre version sous un socle en vigueur');
         self::assertSame($sibling->getId(), $this->loadedOf($this->soclePlanId), 'l\'étoile passe sur la version chargée');
         self::assertSame($inForce->getId(), $this->loadScalar('SELECT chosen_schedule_id FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'la version en vigueur le reste');
-    }
-
-    /** Jusqu'à la PR 5 : une version d'un plan de période validé reste refusée. */
-    public function testAVersionOfAValidatedPeriodPlanIsStillRefused(): void
-    {
-        $this->loadTeam('SM1');
-        $noel = $this->loadPeriodPlan('Noël', '2026-12-21', '2027-01-03');
-        $older = $this->loadVersionOf($noel);
-        $validated = $this->loadVersionOf($noel);
-        $this->choosePlanVersion($validated);
-
-        $this->assertRefusedAndAnnounced($older->getId(), 'charger une version d\'un plan de période validé');
     }
 
     /** Les deux anciennes routes de « Charger » n'existent plus. */
