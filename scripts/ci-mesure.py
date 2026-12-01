@@ -57,7 +57,8 @@ MAX_RUNS = 100
 # Suite → (nom du job, préfixe du step de la suite) dans ci.yml.
 SUITE_STEPS = {
     "backend": ("Backend Tests (suite + couverture)", "Run full suite"),
-    "behat": ("Functional Tests (Behat)", "Functional tests (Behat"),
+    "behat": ("Functional Tests (Behat) 1/2", "Functional tests (Behat"),
+    "behat-b": ("Functional Tests (Behat) 2/2", "Functional tests (Behat"),
     "e2e": ("E2E (Playwright)", "Run Playwright suite"),
     "frontend": ("Frontend (build + unit)", "Unit tests (Vitest"),
     "engine": ("Engine Tests", "Run pytest"),

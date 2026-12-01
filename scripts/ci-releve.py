@@ -43,6 +43,11 @@ CAUSES = (VRAI_BUG, INSTABLE, INFRA, CVE, DEPENDABOT, INCONNU, PLAFOND)
 UNAUTHENTICATED = "gh non authentifié : lance « gh auth login » puis relance."
 EXPIRED_SUFFIX = "(log expiré, > 90 j)"
 
+# Steps qui ne jouent aucun test et répètent le rouge d'un autre job : un job qui échoue sur l'un
+# d'eux n'entre pas au relevé. Filtre par STEP, jamais par nom de job — « Functional Tests (Behat) »
+# jouait Behat avant la coupe en deux moitiés, ses rouges d'alors restent relevés.
+ECHO_STEPS = ("Behat halves verdict",)
+
 # Familles de steps (préfixe du nom tel que `steps[]` le rend → famille). Le plus long préfixe gagne.
 # Chaque préfixe, hors pseudo-steps nommés par GitHub, désigne un `- name:` de ci.yml (T7 du self-test).
 OUTIL = "outil"
@@ -1032,6 +1037,8 @@ def main(argv: list[str] | None = None) -> int:
                 if _run_date(run) > ceiling:
                     continue
                 if args.branch is not None and run.get("head_branch") != args.branch:
+                    continue
+                if any(s.get("conclusion") == "failure" and s.get("name") in ECHO_STEPS for s in job.get("steps") or []):
                     continue
                 reds.append((run, job))
 
