@@ -1613,7 +1613,7 @@ final class SoclePlansContext extends BaseContext
     }
 
     /** Ligne 53 : recochée, ses règles, sa passerelle et son groupe reviennent tels quels ; ses réservations ne reviennent pas. */
-    #[Then('« U17F1 » y respecte « pas avant 19:30 », sa passerelle et son groupe repartent au moteur, et elle n\'a plus de créneau réservé')]
+    #[Then('/^« U17F1 » y respecte « pas avant 19:30 », sa passerelle et son groupe repartent au moteur, et elle n\'a plus de créneau réservé$/u')]
     public function u17fRecocheeRetrouveSesReglesSansReservation(): void
     {
         $u17f = $this->smallClubTeamIds['U17F1'];

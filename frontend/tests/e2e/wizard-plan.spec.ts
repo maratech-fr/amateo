@@ -1,5 +1,3 @@
-import { TEAMS_TEXTS } from "@/features/wizard/texts/teams";
-
 import { expect, test, type Page } from "./fixtures";
 import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHolidayFreeMonday, forceTheme, frMonthLabel, isoLocal, loginSeededClub, registerAndVerify, settleVeil, sweepCalendarEntriesTitled, uniqueAra } from "./support";
 
@@ -318,7 +316,7 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
     const uncheckDialog = page.getByRole("dialog");
     await expect(uncheckDialog, "un créneau réservé concerne U13M1 : la fenêtre s'ouvre").toBeVisible({ timeout: 15_000 });
     const lineWritten = writeTo(page, "/api/plan_teams");
-    await uncheckDialog.getByRole("button", { name: TEAMS_TEXTS.uncheckConfirm }).click(); // case contrôlée : elle bascule au retour du serveur
+    await uncheckDialog.getByRole("button", { name: "Décocher", exact: true }).click(); // littéral, témoin indépendant de la clé (charte §sélecteurs) ; case contrôlée : elle bascule au retour du serveur
     await lineWritten;
     await expect(sidelined).not.toBeChecked();
     const left = (await collectAll(page, `/api/reservations?schedulePlanId=${seasonPlanId}`)).filter((r) => r.teamId === sidelinedId);
