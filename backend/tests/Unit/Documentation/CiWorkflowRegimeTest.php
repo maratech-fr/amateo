@@ -274,7 +274,7 @@ final class CiWorkflowRegimeTest extends TestCase
     private const string FILTERED_NR = '"testAMutualisationCorrectionWithATeamFromAnotherClubIsRefusedWritingNothing|testDailyCapRaiseNeverTouchesAnotherClubTeam"';
 
     /** Ids de steps lus par « Classify failure » du job e2e. */
-    private const array E2E_STEP_IDS = ['prepull', 'buildengine', 'startservices', 'buildfrontend', 'playwright', 'a17'];
+    private const array E2E_STEP_IDS = ['prepull', 'buildengine', 'builde2e', 'startservices', 'buildfrontend', 'playwright', 'a17'];
 
     /**
      * R1 — Promesse : chaque job de ci.yml part sur le runner par une VARIABLE de dépôt (retour
@@ -856,15 +856,12 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * R7 — Promesse : l'e2e (et la régénération des captures) tourne dans le conteneur
-     * Playwright — mêmes PNG chez GitHub et dans la VM — avec mailpit, un volume node_modules
-     * rendu à l'uid du runner par l'HÔTE, et la clé TOTP du superadmin jamais exportée au job.
-     *
-     * Faux positif possible, assumé : la regex « chown … $(id -u) entre apostrophes » rougit si
-     * deux chaînes à apostrophes distinctes d'une même ligne encadrent `chown … $(id -u)`. Le
-     * correctif est alors de réécrire la ligne, jamais d'affaiblir la garde : sous apostrophes,
-     * `$(id -u)` s'évalue DANS le conteneur root et vaut 0.
+     * Playwright — mêmes PNG chez GitHub et dans la VM — avec mailpit, ses paquets CUITS dans
+     * l'image e2e (construite par un step dédié avant la suite, jamais réinstallés au run :
+     * ni `npm ci`, ni chown de volume, `npx --no-install` qui refuse tout téléchargement
+     * silencieux), et la clé TOTP du superadmin jamais exportée au job.
      */
-    public function testE2eRunsInThePlaywrightContainerWithTheVolumeHandedBackByTheHost(): void
+    public function testE2eRunsInThePlaywrightContainerWithItsPackagesBakedInTheImage(): void
     {
         $targets = [
             'ci.yml/e2e' => $this->job(self::CI, 'e2e'),
@@ -893,15 +890,34 @@ final class CiWorkflowRegimeTest extends TestCase
                 }
             }
 
+            // Le step qui construit l'image e2e (paquets cuits) précède tout step qui lance Playwright.
+            $buildIndex = null;
+            $firstPlaywrightIndex = null;
+            foreach ($steps as $index => $step) {
+                $run = $this->str($step['run'] ?? null);
+                if ('Build the e2e image' === ($step['name'] ?? null)) {
+                    $buildIndex = $index;
+                    self::assertMatchesRegularExpression('/\bdocker compose\b.*\bbuild\b.*\be2e\b/', $run, \sprintf('`%s` : « Build the e2e image » construit le service e2e (`docker compose … build … e2e`).', $id));
+                }
+                if (null === $firstPlaywrightIndex && str_contains($run, 'playwright test')) {
+                    $firstPlaywrightIndex = $index;
+                }
+            }
+            self::assertNotNull($buildIndex, \sprintf('`%s` doit porter le step « Build the e2e image » : les paquets e2e sont cuits dans l\'image, plus installés au run.', $id));
+            self::assertNotNull($firstPlaywrightIndex, \sprintf('`%s` : aucun step ne lance `playwright test`.', $id));
+            self::assertLessThan($firstPlaywrightIndex, $buildIndex, \sprintf('`%s` : « Build the e2e image » passe AVANT le premier step Playwright.', $id));
+
             $playwright = 0;
             $mailpit = false;
             $wget = false;
-            $chown = false;
             foreach ($lines as $line) {
                 self::assertStringNotContainsString('playwright install', $line, \sprintf('`%s` : plus de `playwright install` sur l\'hôte.', $id));
-                if (str_contains($line, 'npx playwright')) {
+                self::assertStringNotContainsString('npm ci', $line, \sprintf('`%s` : plus de `npm ci` au run — les paquets e2e sont cuits dans l\'image (docker/e2e/Dockerfile). Ligne : %s', $id, $line));
+                self::assertStringNotContainsString('chown', $line, \sprintf('`%s` : plus de chown de volume node_modules — le volume anonyme est rempli depuis l\'image, déjà à l\'uid du conteneur. Ligne : %s', $id, $line));
+                if (str_contains($line, 'playwright test')) {
                     ++$playwright;
-                    self::assertMatchesRegularExpression('/\bdocker compose\b.*\brun\b.*\be2e\b/', $line, \sprintf('`%s` : tout `npx playwright` passe par `docker compose … run … e2e`. Ligne : %s', $id, $line));
+                    self::assertStringContainsString('npx --no-install playwright test', $line, \sprintf('`%s` : Playwright se lance par `npx --no-install playwright test` (jamais de téléchargement silencieux si le paquet manque à l\'image). Ligne : %s', $id, $line));
+                    self::assertMatchesRegularExpression('/\bdocker compose\b.*\brun\b.*\be2e\b/', $line, \sprintf('`%s` : tout `playwright test` passe par `docker compose … run … e2e`. Ligne : %s', $id, $line));
                 }
                 if (preg_match('/\bdocker compose\b.*\bup\b/', $line) && str_contains($line, 'mailpit')) {
                     $mailpit = true;
@@ -913,19 +929,10 @@ final class CiWorkflowRegimeTest extends TestCase
                 // écoute `--host 0.0.0.0` (IPv4 seul) : une sonde sur localhost échoue toujours.
                 self::assertFalse(str_contains($line, 'localhost:5173'), \sprintf('`%s` : attente Vite sur `127.0.0.1`, jamais `localhost` (→ ::1 sous Alpine, Vite en IPv4 seul). Ligne : %s', $id, $line));
                 self::assertFalse(str_contains($line, 'curl') && str_contains($line, '5173'), \sprintf('`%s` : frontend-dev est busybox — attente Vite par wget, jamais curl. Ligne : %s', $id, $line));
-                if (str_contains($line, '--user root') && str_contains($line, 'sh -lc "chown -R $(id -u):$(id -g) /app/frontend/node_modules"')) {
-                    $chown = true;
-                }
-                self::assertDoesNotMatchRegularExpression('/\'[^\']*chown[^\']*\$\(id -u\)[^\']*\'/', $line, \sprintf(
-                    '`%s` : `chown … $(id -u)` entre apostrophes s\'évalue dans le conteneur root (uid 0) — guillemets doubles, l\'HÔTE expanse. Ligne : %s',
-                    $id,
-                    $line,
-                ));
             }
             self::assertGreaterThan(0, $playwright, \sprintf('`%s` : aucune invocation Playwright trouvée.', $id));
             self::assertTrue($mailpit, \sprintf('`%s` : le `up` nomme mailpit (vérification d\'e-mail à l\'inscription).', $id));
             self::assertTrue($wget, \sprintf('`%s` : attente Vite par `wget -qO- http://127.0.0.1:5173` dans frontend-dev.', $id));
-            self::assertTrue($chown, \sprintf('`%s` : chown du volume e2e_node_modules en `--user root` avec `sh -lc "chown -R $(id -u):$(id -g) /app/frontend/node_modules"`.', $id));
         }
 
         $e2eSteps = $this->steps($targets['ci.yml/e2e'], 'e2e');
@@ -937,6 +944,36 @@ final class CiWorkflowRegimeTest extends TestCase
         $a17Run = $this->str($a17['run'] ?? null);
         self::assertMatchesRegularExpression('#E2E_BASE_URL=http://frontend(?![\w:-])#', $a17Run, 'A17 vise le service nginx `http://frontend` (pas le dev server, pas un port hôte).');
         self::assertStringContainsString('E2E_A17_REQUIRED=1', $a17Run, 'A17 : le skip ne revient pas en silence.');
+    }
+
+    /**
+     * R7 bis — Promesse : le service `e2e` se construit depuis `docker/e2e/Dockerfile` et lit ses
+     * paquets dans un volume ANONYME sur `/app/frontend/node_modules` (neuf à chaque conteneur,
+     * rempli depuis l'image, jamais partagé entre deux jobs ni périmé, et il masque le dossier de
+     * l'hôte) — plus de volume nommé `e2e_node_modules` ; et en CI, Vite (`frontend-dev` sous
+     * l'overlay `docker-compose.test.yml`) démarre sans `npm ci`.
+     */
+    public function testTheE2eServiceIsBuiltWithItsPackagesAndCiViteNoLongerReinstalls(): void
+    {
+        $compose = $this->workflow('docker-compose.yml');
+        self::assertIsArray($compose['services']['e2e'] ?? null, 'docker-compose.yml : le service « e2e » a disparu.');
+        $e2e = $compose['services']['e2e'];
+
+        self::assertIsArray($e2e['build'] ?? null, 'docker-compose.yml : le service « e2e » se construit (`build:`) — ses paquets sont cuits dans l\'image, plus installés au run.');
+        self::assertSame('docker/e2e/Dockerfile', $e2e['build']['dockerfile'] ?? null, 'docker-compose.yml : le service « e2e » se construit depuis `docker/e2e/Dockerfile`.');
+
+        self::assertIsArray($e2e['volumes'] ?? null, 'docker-compose.yml : le service « e2e » n\'a plus de `volumes:`.');
+        $volumes = array_map(fn (mixed $v): string => $this->str($v), $e2e['volumes']);
+        foreach ($volumes as $volume) {
+            self::assertStringNotContainsString('e2e_node_modules', $volume, 'docker-compose.yml : plus de volume nommé `e2e_node_modules` sur le service e2e (partagé entre runs, il périme) — volume anonyme sur `/app/frontend/node_modules`.');
+        }
+        self::assertContains('/app/frontend/node_modules', $volumes, 'docker-compose.yml : le service « e2e » monte un volume ANONYME `/app/frontend/node_modules` (rempli depuis l\'image, masque le dossier de l\'hôte).');
+        self::assertArrayNotHasKey('e2e_node_modules', \is_array($compose['volumes'] ?? null) ? $compose['volumes'] : [], 'docker-compose.yml : le volume nommé `e2e_node_modules` ne se déclare plus.');
+
+        $overlay = $this->workflow('docker-compose.test.yml');
+        $command = $this->str($overlay['services']['frontend-dev']['command'] ?? null);
+        self::assertStringContainsString('npm run dev', $command, 'docker-compose.test.yml : `frontend-dev` porte sa propre commande en CI (Vite seul, `npm run dev`).');
+        self::assertStringNotContainsString('npm ci', $command, 'docker-compose.test.yml : en CI, `frontend-dev` démarre Vite sans `npm ci` (volume neuf par job, paquets déjà dans l\'image).');
     }
 
     /**

@@ -79,10 +79,15 @@ jobs:
         uses: ./.github/actions/build-php-cached
 
       - name: Pre-pull third-party images
-        run: .github/scripts/retry.sh 3 docker compose --profile tools pull --ignore-buildable nginx mercure redis postgres mailpit e2e
+        run: .github/scripts/retry.sh 3 docker compose --profile tools pull --ignore-buildable nginx mercure redis postgres mailpit
 
       - name: Build the engine image
         run: .github/scripts/retry.sh 2 docker compose build engine
+
+      # Même step que le job e2e de ci.yml : paquets du front CUITS dans l'image Playwright
+      # (docker/e2e/Dockerfile), rien n'est réinstallé au run.
+      - name: Build the e2e image
+        run: .github/scripts/retry.sh 2 docker compose --profile tools build e2e
 
       - name: Start services
         run: .github/scripts/retry.sh 3 docker compose up -d --wait php-fpm nginx engine mercure redis postgres mailpit
@@ -113,7 +118,7 @@ jobs:
         run: docker compose up -d --wait messenger-worker
 
       # Même mécanique que le job e2e de ci.yml : Vite dans `frontend-dev` (busybox : `wget`,
-      # jamais `curl`), attente bornée à 300 essais (~5 min, `npm ci` sur volume neuf), sonde sur
+      # jamais `curl`), attente bornée à 300 essais (~5 min), sonde sur
       # `127.0.0.1` : sous Alpine `localhost` → `::1` (IPv6), Vite n'écoute qu'en IPv4.
       - name: Start Vite dev server
         run: |
@@ -124,11 +129,6 @@ jobs:
           done
           docker compose --profile dev logs --tail 80 frontend-dev
           echo "Vite dev server did not come up" && exit 1
-
-      # Volume `e2e_node_modules` neuf (possédé par root) rendu à l'uid du runner. Guillemets
-      # DOUBLES : l'HÔTE expanse `$(id -u)` (sous apostrophes il vaudrait 0, dans ce conteneur root).
-      - name: Hand the e2e node_modules volume to the runner uid
-        run: docker compose --profile tools run --rm --no-deps --user root e2e sh -lc "chown -R $(id -u):$(id -g) /app/frontend/node_modules"
 
       # Génère OU compare, selon le mode. `set -o pipefail` explicite (le shell `run` par défaut
       # est `bash -e {0}` SANS pipefail). En COMPARE une référence manquante fait ÉCHOUER (CI=true,
@@ -145,7 +145,7 @@ jobs:
           set -o pipefail
           ARGS=""
           if [ "$UPDATE" = "true" ]; then ARGS="--update-snapshots=all"; fi
-          docker compose --profile tools run --rm --no-deps -e CI=true e2e sh -lc "PUPPETEER_SKIP_DOWNLOAD=1 npm ci --legacy-peer-deps && npx playwright test tests/e2e/visual-reference.spec.ts $ARGS"
+          docker compose --profile tools run --rm --no-deps -e CI=true e2e sh -lc "npx --no-install playwright test tests/e2e/visual-reference.spec.ts $ARGS"
 
       # Les PNG de référence (après un run UPDATE) + les diffs d'un run COMPARE rouge. `always()` :
       # en UPDATE le run est vert et on veut quand même les PNG ; en COMPARE rouge on veut les diffs.
