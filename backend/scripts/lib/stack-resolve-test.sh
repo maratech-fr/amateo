@@ -174,6 +174,13 @@ case "${1:-}" in
       else
         db=amateo_dev
       fi
+      # FAKE_DB_BEHAT_ABSENT=1 : stack neuve, amateo_behat n'existe pas tant qu'aucun
+      # `doctrine:database:create` n'est journalisé — la connexion échoue comme Postgres.
+      if [[ "${FAKE_DB_BEHAT_ABSENT:-0}" == "1" && "$db" == amateo_behat ]] \
+        && ! grep -q 'doctrine:database:create' "$FAKE_DOCKER_LOG"; then
+        printf 'FATAL:  database "amateo_behat" does not exist\n' >&2
+        exit 1
+      fi
       if [[ "$all" == *psql* ]]; then printf '%s\n' "$db"; else printf ' db\n----\n%s\n' "$db"; fi
       if [[ -n "${FAKE_ENV_REWRITE:-}" && -s "$FAKE_ENV_REWRITE" && "$all" == *connection*admin* && "$db" == amateo_behat ]]; then
         mv -f "$FAKE_ENV_REWRITE" "$FAKE_ENV_LOCAL"
@@ -1058,6 +1065,22 @@ g_run() { # g_run <argument de la commande enveloppée> : depuis le principal, j
 }
 g_same_as_play() { [[ -f "$G_ENV_LOCAL" && "$(cat "$G_ENV_LOCAL")" == "$(printf '%s' "$PLAY_ENV")" ]]; }
 g_line_of() { grep -nF -- "$1" "$FAKE_DOCKER_LOG" | head -n 1 | cut -d: -f1; }
+# Le create qui fait naître amateo_behat avant la preuve (G17) : non destructeur, cible figée par
+# les deux `-e` vers amateo_behat. Seul geste admis avant la preuve, ou malgré une preuve ratée.
+G_BIRTH_RE='doctrine:database:create .*--if-not-exists'
+g_is_birth() { # g_is_birth <ligne du journal>
+  printf '%s' "$1" | grep -qE -- "$G_BIRTH_RE" \
+    && printf '%s' "$1" | grep -qE -- '-e DATABASE_URL=[^ ]*/amateo_behat\?' \
+    && printf '%s' "$1" | grep -qE -- '-e DATABASE_ADMIN_URL=[^ ]*/amateo_behat\?'
+}
+g_mutations() { # lignes mutatrices du journal, create de naissance exclu
+  local l
+  grep -E 'doctrine:database:(drop|create)|doctrine:migrations:migrate|:seed' "$FAKE_DOCKER_LOG" \
+    | while IFS= read -r l; do g_is_birth "$l" || printf '%s\n' "$l"; done
+}
+g_no_mutation() { [[ -z "$(g_mutations)" ]]; }
+# Le create de RECRÉATION (après le drop), distinct du create de naissance.
+g_recreate_at() { grep -nF 'doctrine:database:create' "$FAKE_DOCKER_LOG" | grep -vE -- '--if-not-exists' | head -n 1 | cut -d: -f1; }
 clear_label
 
 # G1 — behat-base-env.sh : les deux URL de backend/.env (mêmes rôles), vers amateo_behat seulement.
@@ -1082,7 +1105,7 @@ else
   fail "G2 : pendant le run, la copie du mode jeu est sous backend/var/ (chemin fixe), introuvable"
 fi
 drop_at=$(g_line_of 'doctrine:database:drop')
-create_at=$(g_line_of 'doctrine:database:create')
+create_at=$(g_recreate_at)
 migrate_at=$(g_line_of 'doctrine:migrations:migrate')
 if [[ -n "$drop_at" && -n "$create_at" && -n "$migrate_at" && "$drop_at" -lt "$create_at" && "$create_at" -lt "$migrate_at" ]]; then
   pass
@@ -1113,11 +1136,7 @@ g_play
 FAKE_DB_FORCE=amateo_local g_run 0
 if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G5 : base visée amateo_local, le script doit abandonner"; fi
 check "G5 : commande non lancée" test ! -e "$G_SENTINEL"
-if grep -qE 'doctrine:database:(drop|create)|doctrine:migrations:migrate|:seed' "$FAKE_DOCKER_LOG"; then
-  fail "G5 : écriture malgré une base visée autre qu'amateo_behat : $(grep -m1 -E 'database:|migrations:|:seed' "$FAKE_DOCKER_LOG")"
-else
-  pass
-fi
+if g_no_mutation; then pass; else fail "G5 : écriture malgré une base visée autre qu'amateo_behat : $(g_mutations | head -n 1)"; fi
 check "G5 : mode jeu rendu à l'identique" g_same_as_play
 
 # G6 — un run tué (kill -9) a laissé le .env.local de Behat : au départ, refus nommé, rien d'écrit,
@@ -1176,7 +1195,6 @@ fi
 # cible d'un geste destructeur, et ne laisse jamais le poste sur amateo_behat sans le dire.
 G_MARK=$(head -n 1 "$G_CAPTURE.g2")
 G_LOCK="$G_VAR/with-behat-base/run.lock"
-g_no_mutation() { ! grep -qE 'doctrine:database:(drop|create)|doctrine:migrations:migrate|:seed' "$FAKE_DOCKER_LOG"; }
 g_var_snapshot() { (cd "$G_VAR" 2>/dev/null && find . -type f -exec sha1sum {} + | sort); }
 
 # G11 — cible figée : `.env.local` réécrit par un autre terminal juste après la preuve (sans marque,
@@ -1187,7 +1205,7 @@ printf 'DATABASE_URL="postgresql://amateo_app:x@postgres:5432/amateo_autre?serve
 FAKE_ENV_REWRITE="$tmp/g-reecriture" g_run 0
 check "G11 banc : .env.local réécrit après la preuve" grep -q amateo_autre "$G_ENV_LOCAL"
 for gesture in doctrine:database:drop doctrine:database:create doctrine:migrations:migrate app:bccl:seed app:school-holidays:seed app:public-holidays:seed; do
-  line=$(grep -F -- "$gesture" "$FAKE_DOCKER_LOG" | head -n 1)
+  line=$(grep -F -- "$gesture" "$FAKE_DOCKER_LOG" | grep -vE -- '--if-not-exists' | head -n 1)
   if [[ -n "$line" ]] \
     && printf '%s' "$line" | grep -qE -- '-e DATABASE_URL=[^ ]*/amateo_behat\?' \
     && printf '%s' "$line" | grep -qE -- '-e DATABASE_ADMIN_URL=[^ ]*/amateo_behat\?'; then
@@ -1295,8 +1313,55 @@ g_play
 FAKE_DB_ADMIN_FORCE=amateo_local g_run 0
 if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G16 : connexion admin sur amateo_local, le script doit abandonner"; fi
 check "G16 : commande non lancée" test ! -e "$G_SENTINEL"
-if g_no_mutation; then pass; else fail "G16 : geste mutateur malgré une connexion admin hors amateo_behat : $(grep -m1 -E 'database:|migrations:|:seed' "$FAKE_DOCKER_LOG")"; fi
+if g_no_mutation; then pass; else fail "G16 : geste mutateur malgré une connexion admin hors amateo_behat : $(g_mutations | head -n 1)"; fi
 check "G16 : mode jeu rendu à l'identique" g_same_as_play
+rm -rf "$G_LOCK"
+
+# G17 — stack neuve : amateo_behat n'a jamais existé (la preuve par current_database() échoue tant
+# qu'elle n'est pas née). Le premier run passe : un `doctrine:database:create --if-not-exists
+# --connection admin`, cible figée par les deux `-e` vers amateo_behat, la fait naître SANS RIEN
+# EFFACER, AVANT toute preuve ; la preuve reste lue via .env.local (sans `-e`), sur les deux
+# connexions ; ensuite seulement drop, create, migrate, seeds. G5/G16 : une preuve ratée après ce
+# create n'efface toujours rien (g_no_mutation n'admet que ce create de naissance).
+g_play
+FAKE_DB_BEHAT_ABSENT=1 g_run 5
+if [[ "$mk_rc" -eq 5 ]]; then pass; else fail "G17 : stack neuve, code retour de la commande (5) attendu, obtenu $mk_rc : $(printf '%s' "$mk_out" | grep -m1 -E 'ABANDON|ERREUR' || printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G17 : stack neuve, la commande a été lancée" test -e "$G_SENTINEL"
+for gesture in doctrine:database:drop doctrine:migrations:migrate app:bccl:seed app:school-holidays:seed app:public-holidays:seed; do
+  check "G17 : stack neuve, geste $gesture" log_has "$gesture"
+done
+check "G17 : stack neuve, create de recréation (sans --if-not-exists)" test -n "$(g_recreate_at)"
+check "G17 : stack neuve, mode jeu rendu à l'identique" g_same_as_play
+check "G17 : stack neuve, verrou relâché" test ! -e "$G_LOCK"
+birth_line=$(grep -E -- "$G_BIRTH_RE" "$FAKE_DOCKER_LOG" | head -n 1)
+if g_is_birth "$birth_line" && printf '%s' "$birth_line" | grep -qE -- '--connection(=| )admin'; then
+  pass
+else
+  fail "G17 : naissance attendue « doctrine:database:create --if-not-exists --connection admin » avec -e DATABASE_URL et -e DATABASE_ADMIN_URL vers amateo_behat : « ${birth_line:-absent} »"
+fi
+# Lectures de current_database() : 1re = base d'avant le run, 2e = preuve applicative, 3e = preuve admin.
+birth_at=$(grep -nE -- "$G_BIRTH_RE" "$FAKE_DOCKER_LOG" | head -n 1 | cut -d: -f1)
+proof_app_at=$(grep -nF current_database "$FAKE_DOCKER_LOG" | sed -n 2p | cut -d: -f1)
+proof_admin_at=$(grep -nF current_database "$FAKE_DOCKER_LOG" | sed -n 3p | cut -d: -f1)
+drop_at=$(g_line_of 'doctrine:database:drop')
+if [[ -n "$birth_at" && -n "$proof_app_at" && "$birth_at" -lt "$proof_app_at" ]]; then
+  pass
+else
+  fail "G17 : la naissance précède toute preuve de la cible (naissance ${birth_at:-absente} < preuve ${proof_app_at:-absente})"
+fi
+if [[ -n "$proof_admin_at" && -n "$drop_at" && "$proof_admin_at" -lt "$drop_at" ]]; then
+  pass
+else
+  fail "G17 : aucun drop avant la preuve (preuve admin ${proof_admin_at:-absente} < drop ${drop_at:-absent})"
+fi
+proof_lines=$(grep -F current_database "$FAKE_DOCKER_LOG" | sed -n 2,3p)
+if [[ "$(printf '%s\n' "$proof_lines" | grep -c .)" -eq 2 ]] \
+  && ! printf '%s' "$proof_lines" | grep -qE -- '-e DATABASE_(ADMIN_)?URL=' \
+  && printf '%s' "$proof_lines" | sed -n 2p | grep -qE -- '--connection(=| )admin'; then
+  pass
+else
+  fail "G17 : preuve lue via .env.local (sans -e), connexion applicative puis admin : « $proof_lines »"
+fi
 rm -rf "$G_LOCK"
 
 rm -f "$G_ENV_LOCAL"
