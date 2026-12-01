@@ -14,8 +14,11 @@
 #      et date préservés ; une copie marquée = abandon), écriture du sien (marque +
 #      lib/behat-base-env.sh) par fichier voisin puis mv (écriture ratée = abandon, .env.local
 #      intact), worker et cron redémarrés (ils tiennent la base en mémoire) ;
-#   5. preuve par current_database(), connexions applicative ET admin, que la base visée est
-#      amateo_behat — sinon abandon : rien n'est effacé ni écrit, la commande n'est pas lancée ;
+#   5. naissance de amateo_behat si elle n'existe pas (create --if-not-exists, connexion admin,
+#      cible figée par les URL de Behat en variables d'environnement ; non destructeur ; échec =
+#      abandon), puis preuve par current_database(), lue via .env.local, connexions applicative ET
+#      admin, que la base visée est amateo_behat — sinon abandon : rien n'est effacé, la commande
+#      n'est pas lancée ;
 #   6. amateo_behat recréée de zéro (drop, create admin, migrations, trois seeds), chaque geste
 #      portant les URL de Behat en variables d'environnement (un .env.local réécrit par un autre
 #      terminal après la preuve ne déplace pas la cible), puis la commande ;
@@ -180,24 +183,32 @@ fi
 restart_workers
 echo "==> with-behat-base: bascule vers amateo_behat (stack précédente : « $BEFORE_DB »)." >&2
 
-for conn in "" "--connection=admin"; do
-  # shellcheck disable=SC2086 # option vide ou un seul mot
-  db="$(target_db $conn || true)"
-  if [[ "$db" != "amateo_behat" ]]; then
-    echo "==> with-behat-base: ABANDON — la base visée${conn:+ ($conn)} est « ${db:-non résolue} », PAS amateo_behat. Rien n'est effacé ni écrit." >&2
-    echo "    Cause probable : bind-mount WSL figé, ou une URL de base dans backend/.env.dev.local." >&2
-    exit 1
-  fi
-done
-
-# Gestes destructeurs : la cible est figée par les variables d'environnement (elles priment sur
-# .env.local), pas relue dans un fichier qu'un autre terminal peut réécrire après la preuve.
+# Gestes sur amateo_behat (naissance ci-dessous, puis recréation après la preuve) : la cible est
+# figée par les variables d'environnement (elles priment sur .env.local), pas relue dans un fichier
+# qu'un autre terminal peut réécrire.
 behat_console() { # behat_console <URL de DATABASE_URL> <arguments de bin/console…>
   local url=$1
   shift
   compose exec -T -e APP_ENV=dev -e DATABASE_URL="$url" -e DATABASE_ADMIN_URL="$ADMIN_URL" \
     -u "$(id -u):$(id -g)" php-fpm php bin/console "$@"
 }
+
+# Naissance : sur une stack neuve amateo_behat n'existe pas, la preuve ne pourrait pas s'y connecter.
+# Non destructeur (--if-not-exists) : rien n'est effacé avant la preuve.
+if ! behat_console "$APP_URL" doctrine:database:create --if-not-exists --connection admin >&2; then
+  echo "==> with-behat-base: ABANDON — création de amateo_behat impossible. Rien n'est effacé." >&2
+  exit 1
+fi
+
+for conn in "" "--connection=admin"; do
+  # shellcheck disable=SC2086 # option vide ou un seul mot
+  db="$(target_db $conn || true)"
+  if [[ "$db" != "amateo_behat" ]]; then
+    echo "==> with-behat-base: ABANDON — la base visée${conn:+ ($conn)} est « ${db:-non résolue} », PAS amateo_behat. Rien n'est effacé." >&2
+    echo "    Cause probable : bind-mount WSL figé, ou une URL de base dans backend/.env.dev.local." >&2
+    exit 1
+  fi
+done
 
 echo "==> with-behat-base: amateo_behat recréée de zéro (drop, create, migrations, seeds)…" >&2
 behat_console "$APP_URL" doctrine:database:drop --force --if-exists --connection admin >&2 || exit 1
