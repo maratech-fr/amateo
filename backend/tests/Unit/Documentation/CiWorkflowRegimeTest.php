@@ -237,6 +237,15 @@ final class CiWorkflowRegimeTest extends TestCase
     private const array BUILD_DOCKER_NEEDS = ['preflight', 'blocking-tests', 'engine-tests'];
 
     /**
+     * `if` du chapeau `functional-tests`, chaîne ENTIÈRE squashée : `always()` le fait tourner même
+     * quand une moitié échoue ou est annulée (sauté = succès pour un check requis : un chapeau sauté
+     * laisserait passer une moitié rouge) ; `!cancelled()` est écarté pour la même raison.
+     */
+    private const string IF_BEHAT_GATE = 'always()&&needs.preflight.result==\'success\'&&github.event_name==\'pull_request\'&&github.base_ref==\'main\'';
+
+    private const array BEHAT_GATE_NEEDS = ['preflight', 'functional-tests-a', 'functional-tests-b'];
+
+    /**
      * COPIE des 15 contextes requis de `main` (tous `app_id 15368`), relue par
      * `gh api repos/{owner}/{repo}/branches/main/protection/required_status_checks` le 2026-11-15.
      * Aucun test ne relit la protection réelle : une divergence se voit à cette relecture-là.
@@ -438,7 +447,9 @@ final class CiWorkflowRegimeTest extends TestCase
     /**
      * D3 — Promesse : chaque job porte l'`if` EXACT de son régime, rien de plus — aucune condition
      * cachée (chemins, doc seule, action de PR…) ne peut sauter un job du gate de `main`, et
-     * `build-docker` garde sa chaîne entière et ses `needs` (plan § 12, contrats de la PR 1).
+     * `build-docker` garde sa chaîne entière et ses `needs` (plan § 12, contrats de la PR 1) ; le
+     * chapeau de Behat `functional-tests` tourne TOUJOURS sur une PR saine vers `main` et attend ses
+     * deux moitiés (PR 9 du lot `ci-stable`).
      */
     public function testEveryRegimeConditionIsExact(): void
     {
@@ -452,7 +463,11 @@ final class CiWorkflowRegimeTest extends TestCase
         };
 
         foreach (self::PR_MAIN as $id) {
-            $expect($id, 'build-docker' === $id ? self::IF_BUILD_DOCKER : self::IF_PR_MAIN, $jobs[$id] ?? []);
+            $expect($id, match ($id) {
+                'build-docker' => self::IF_BUILD_DOCKER,
+                'functional-tests' => self::IF_BEHAT_GATE,
+                default => self::IF_PR_MAIN,
+            }, $jobs[$id] ?? []);
         }
         foreach (self::LOT as $id) {
             $expect($id, self::IF_LOT, $jobs[$id] ?? []);
@@ -465,6 +480,7 @@ final class CiWorkflowRegimeTest extends TestCase
             . "\nUn job sauté vaut SUCCÈS pour un required check : l'`if` d'un régime est exact, jamais « contient ».");
 
         self::assertSame(self::BUILD_DOCKER_NEEDS, $this->needs($jobs['build-docker'] ?? []), '`build-docker` : needs EXACTS [preflight, blocking-tests, engine-tests].');
+        self::assertSame(self::BEHAT_GATE_NEEDS, $this->needs($jobs['functional-tests'] ?? []), '`functional-tests` (chapeau de Behat) : needs EXACTS [preflight, functional-tests-a, functional-tests-b] — son verdict est celui de ses deux moitiés.');
     }
 
     /**
