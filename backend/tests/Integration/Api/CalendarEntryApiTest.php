@@ -302,10 +302,10 @@ final class CalendarEntryApiTest extends WebTestCase
         $planId = $this->periodPlanBornByTheGesture($user, $club, $entryId);
         $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $constraintId]);
         self::assertIsString($copyId, 'témoin : le plan de la période porte la copie de la règle');
-        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], [
+        $this->client->request('PUT', '/api/constraints/' . $copyId, [], [], [
             ...$this->authHeaders($user, $club),
             'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
+        ], json_encode(['name' => 'Perm', 'scope' => 'CLUB', 'family' => 'TIME', 'ruleType' => 'HARD', 'isActive' => false], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
 
         $this->client->request('DELETE', "/api/calendar_entries/{$entryId}", [], [], $this->authHeaders($user, $club));
@@ -337,9 +337,9 @@ final class CalendarEntryApiTest extends WebTestCase
         $planId = $this->periodPlanBornByTheGesture($user, $club, $entryId);
 
         self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $constraintId]), 'une datée n\'est jamais copiée dans le plan de sa période');
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $planId, [], [], $this->authHeaders($user, $club));
+        $this->client->request('GET', '/api/constraints?schedulePlanId=' . $planId, [], [], $this->authHeaders($user, $club));
         self::assertResponseIsSuccessful();
-        self::assertNotContains($constraintId, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'constraintId'), 'la liste des coches de la période ne sert pas la datée');
+        self::assertNotContains($constraintId, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'copiedFromId'), 'la liste des coches de la période ne sert pas la datée');
     }
 
     public function testCollectionScopedToActiveSeason(): void

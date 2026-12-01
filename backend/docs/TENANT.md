@@ -133,10 +133,10 @@ services:
   `/api/plan_venues` (any plan, `?schedulePlanId=` required) are club-scoped by the same filter and RLS. Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_venue`.
 - **The rules and the team links live in their plan.** `constraint` and `team_link` carry a NOT NULL `schedule_plan_id`
-  with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; no API
-  lets a client choose the plan. Every read names its plan (`ConstraintRepository::permanentOfPlan`,
+  with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; the only
+  field that lets a client name a plan is `POST /api/team_links {schedulePlanId}`, resolved under the club and season filters. Every read names its plan (`ConstraintRepository::permanentOfPlan`,
   `TeamLinkRepository::ofPlan`), guarded by `PlanRulesDoorTest`. A period plan carries COPIES of them (`copied_from_id`, no
-  key); the route `/api/constraint_period_overrides` serves them and answers 404, identical, for another club's copy.
+  key); `GET /api/constraints?schedulePlanId=` and `GET /api/team_links?schedulePlanId=` serve them, and answer 404, identical, for a plan that is unknown, another club's or another season's (`PlanRulesApiTest`).
   The `plan_constraint` table is no longer written (empty once `app:plans:convert-period-rules` has run). Guarded by
   `PlanCompositionTenantIsolationTest`; detail:
   `docs/security/rls.md` § `constraint` et `team_link`.

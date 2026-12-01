@@ -446,9 +446,9 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
   // notion depuis PR-7). Sans param le provider renvoie socle ET périodes → on filtre. Dans un plan de
   // période, les blocs de CE plan.
   const { data: sharedBlocks = [] } = useSharedTrainingBlocks(planAnchor);
-  // P2-45 — les passerelles du club+saison, SERVIES par le module matchs (régime 1, aucune
-  // redérivation) : elles nourrissent la sous-ligne « Passerelle avec … » et la modale Liens.
-  const { data: teamLinks = [] } = useTeamLinks();
+  // P2-45 — les passerelles du plan ouvert (planning de saison, ou période : lot 6, PR 8b), SERVIES par le module
+  // matchs (régime 1, aucune redérivation) : elles nourrissent la sous-ligne « Passerelle avec … » et la modale Liens.
+  const { data: teamLinks = [] } = useTeamLinks(planAnchor);
   const [linksTeam, setLinksTeam] = useState<Team | null>(null);
   // P3-7 — l'import FBI des équipes (onboarding). Jamais quand la structure se lit (`read`, plan de période).
   const [importOpen, setImportOpen] = useState(false);
@@ -1086,9 +1086,8 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
         }}
         onCancel={() => setToDelete(null)}
       />
-      {/* P2-45 — la modale Liens de l'équipe. En SAISON, les passerelles sont ÉDITABLES
-          (readOnlyLinks=false) et la mutualisation écrit sur le socle (schedulePlanId null). Dans un plan
-          de période : passerelles en lecture, mutualisation ancrée au plan, équipes décochées non offertes. */}
+      {/* P2-45 — la modale Liens de l'équipe : passerelles et mutualisation du plan ouvert (socle en saison,
+          schedulePlanId null ; le plan dans une période, équipes décochées non offertes), éditables (lot 6, PR 8b). */}
       {null !== linksTeam ? (
         <TeamLinksModal
           team={linksTeam}
@@ -1096,7 +1095,7 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
           tiers={tiers}
           schedulePlanId={planAnchor}
           pausedTeamIds={inPeriod ? pausedTeamIds : undefined}
-          readOnlyLinks={inPeriod}
+          readOnlyLinks={false}
           onClose={() => setLinksTeam(null)}
         />
       ) : null}

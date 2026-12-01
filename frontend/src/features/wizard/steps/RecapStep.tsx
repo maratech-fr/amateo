@@ -24,7 +24,7 @@ import { WELLBEING_RULES } from "../lib/implicitRules";
 import { WizardStepLink } from "../WizardStepLink";
 
 import { SectionCountTitle, SummaryRow, TeamTierAccordion } from "./StructureSummary";
-import { useActiveTeams, useActiveVenues, useGridSlots, usePriorityTiers, useReservations, useSharedTrainingBlocks, useWizardConstraints, useWizardTeamTags } from "../queries";
+import { useActiveTeams, useActiveVenues, useGridSlots, usePriorityTiers, useReservations, useSharedTrainingBlocks, useEntryConstraints, useWizardTeamTags } from "../queries";
 import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
 import { useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
@@ -196,8 +196,8 @@ export function RecapStep() {
   // lira pour cette semaine. Une entrée RACINE n'a pas de mère (l'appel « faits » est coupé).
   const { data: recapEntry } = useCalendarEntry(periodEntryId);
   const motherEntryId = recapEntry?.parentEntryId ?? null;
-  const { data: genesisConstraints = [] } = useWizardConstraints(periodEntryId);
-  const factQuery = useWizardConstraints(motherEntryId, null !== motherEntryId);
+  const { data: genesisConstraints = [] } = useEntryConstraints(periodEntryId);
+  const factQuery = useEntryConstraints(motherEntryId, null !== motherEntryId);
   const factConstraints = useMemo(() => (null !== motherEntryId ? (factQuery.data ?? []) : []), [motherEntryId, factQuery.data]);
   const constraints = useMemo(() => [...genesisConstraints, ...factConstraints], [genesisConstraints, factConstraints]);
   // Les réservations pendent au PLAN (inv. 5, lot C3) — les contraintes, elles, restent

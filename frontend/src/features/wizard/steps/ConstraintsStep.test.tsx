@@ -23,6 +23,10 @@ const RESOLVED_IMPLICIT_RULES: ImplicitRuleSetting[] = [
 const h = vi.hoisted(() => ({
   createMut: vi.fn(),
   updateMut: vi.fn(),
+  deleteMut: vi.fn(),
+  // Lot 6, PR 8b : la lecture des règles du plan échoue (le double rend `isError` et sa relance).
+  constraintsFailed: false,
+  constraintsRefetch: vi.fn(),
   list: [] as Constraint[],
   resCreate: vi.fn(),
   resDelete: vi.fn(),
@@ -36,8 +40,8 @@ const h = vi.hoisted(() => ({
   implicitRules: [] as ImplicitRuleSetting[],
   // P2-51 — les blocs de mutualisation, posables dans Réserver.
   sharedBlocks: [] as SharedTrainingBlock[],
-  // P2-59 — genèses/faits lus PAR entrée : la clé est l'id passé à useWizardConstraints
-  // (la semaine pour ses genèses, la mère pour ses faits). Vide → repli sur `list`.
+  // Les règles lues PAR plan : la clé est l'id passé à useWizardConstraints (le plan de la
+  // période ; P2-59 : ses genèses et les faits de sa mère y sont servis). Vide → repli sur `list`.
   byEntry: {} as Record<string, Constraint[]>,
   // Lot 9, PR 3 — la matrice de trajet servie (vide → encart absent) et le plan que chaque lecture de la règle de
   // trajet demande : le mock HONORE son argument.
@@ -74,16 +78,21 @@ const { activeVenuesState, activeTeamsState, reservationArgs, entryConflictsStat
 }));
 
 vi.mock("../queries", () => ({
-  useWizardConstraints: (entryId?: string | null, enabled = true) => {
-    constraintsArg.value = entryId;
+  useWizardConstraints: (planId?: string | null, enabled = true) => {
+    constraintsArg.value = planId;
     if (false === enabled) {
       return { data: [] };
     }
-    if (null != entryId && entryId in h.byEntry) {
-      return { data: h.byEntry[entryId] };
+    if (h.constraintsFailed) {
+      return { data: undefined, isError: true, refetch: h.constraintsRefetch };
+    }
+    if (null != planId && planId in h.byEntry) {
+      return { data: h.byEntry[planId] };
     }
     return { data: h.list };
   },
+  // Les règles lues par entrée (le panneau « Réserver »), même repli.
+  useEntryConstraints: (entryId?: string | null) => ({ data: null != entryId && entryId in h.byEntry ? h.byEntry[entryId] : h.list }),
   usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }] }),
   useWizardTeamTags: () => ({ data: h.tags }),
   useWizardTeamTagAssignments: () => ({ data: h.tagAssignments }),
@@ -102,7 +111,7 @@ vi.mock("../queries", () => ({
   }),
   useCreateConstraint: () => ({ mutate: h.createMut, isPending: false }),
   useUpdateConstraint: () => ({ mutate: h.updateMut, isPending: false }),
-  useDeleteConstraint: () => ({ mutate: vi.fn() }),
+  useDeleteConstraint: () => ({ mutate: h.deleteMut }),
   useReservations: (planId: string | null, enabled?: boolean) => {
     reservationArgs.planId = planId;
     reservationArgs.enabled = enabled;
@@ -198,12 +207,6 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/session/queries")>()),
   useCanManage: () => session.canManage,
 }));
-// Stub : le comportement interne de PeriodConstraints est couvert par
-// PeriodSteps.test — ici on ne teste que son PLACEMENT par onglet (#9).
-vi.mock("./PeriodConstraints", () => ({
-  PeriodConstraints: ({ family }: { family?: string }) => <div data-testid="inherited-section">{family ?? "all"}</div>,
-}));
-
 import { ConstraintsStep } from "./ConstraintsStep";
 import { useWizardStore } from "../store";
 
@@ -1074,8 +1077,8 @@ describe("ConstraintsStep — Réserver tab (slot grid + modal)", () => {
 });
 
 
-// ── #9 (fondateur 2026-07-24) : la section héritée vit DANS l'onglet de sa famille ──
-describe("ConstraintsStep — inherited section lives inside the family tabs (period mode)", () => {
+// ── Période : réserver et régler le bien-être sur le plan de la période, jamais sur le socle ──
+describe("ConstraintsStep — period mode : the period plan is the anchor", () => {
   beforeEach(() => {
     h.travelMatrix = [];
     h.travelReads = [];
@@ -1088,34 +1091,6 @@ describe("ConstraintsStep — inherited section lives inside the family tabs (pe
     useWizardStore.getState().exitPeriodMode();
     h.travelMatrix = [];
   });
-
-  it("renders the inherited section inside the ACTIVE family tab and follows tab changes", async () => {
-    renderWithProviders(<ConstraintsStep />);
-
-    // Onglet par défaut = Horaires (TIME).
-    expect(screen.getByTestId("inherited-section")).toHaveTextContent("TIME");
-
-    await userEvent.click(screen.getByRole("button", { name: "Jours" }));
-    expect(screen.getByTestId("inherited-section")).toHaveTextContent("DAY");
-
-    // Onglet Réserver : la section est MASQUÉE (aria-hidden) mais reste MONTÉE — la
-    // démonter perdrait la sérialisation des écritures d'override en vol (revue #284 R1).
-    await userEvent.click(screen.getByRole("button", { name: /Réserver/ }));
-    const section = screen.getByTestId("inherited-section");
-    expect(section).toBeInTheDocument();
-    expect(section.parentElement).toHaveAttribute("aria-hidden", "true");
-    expect(section.parentElement).toHaveClass("hidden");
-  });
-
-  it("keeps the inherited section MOUNTED across tab switches (inflight write serialization)", async () => {
-    renderWithProviders(<ConstraintsStep />);
-    const before = screen.getByTestId("inherited-section");
-    await userEvent.click(screen.getByRole("button", { name: /Réserver/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Horaires" }));
-    // Même noeud DOM de bout en bout : aucun démontage/remontage entre les onglets.
-    expect(screen.getByTestId("inherited-section")).toBe(before);
-  });
-
 
   it("réserve sur la grille de la PÉRIODE, jamais sur celle de la saison", async () => {
     // Revue #8 round 4 — l'onglet listait les créneaux de SAISON tout en écrivant la
@@ -1168,12 +1143,6 @@ describe("ConstraintsStep — inherited section lives inside the family tabs (pe
     renderWithProviders(<ConstraintsStep />);
     await userEvent.click(screen.getByRole("button", { name: "Bien-être" }));
     expect(screen.getByRole("group", { name: "Intensité — Chaque coach garde un jour de repos" })).toBeInTheDocument();
-  });
-
-  it("renders NO inherited section outside period mode", () => {
-    useWizardStore.getState().exitPeriodMode();
-    renderWithProviders(<ConstraintsStep />);
-    expect(screen.queryByTestId("inherited-section")).toBeNull();
   });
 });
 
@@ -1546,8 +1515,9 @@ describe("ConstraintsStep — Réserver : fermetures de gymnase (D2)", () => {
  * entrée RACINE n'a pas de mère : ses datées sont ses genèses, aucun fait hérité, aucun badge.
  */
 describe("ConstraintsStep — genèses de la semaine vs faits de la mère (P2-59)", () => {
-  const GENESIS = { id: "g1", name: "Fanion · pas lundi", scope: "TEAM", scopeTargetId: "t2", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [1] }, isActive: true } as Constraint;
-  const FACT = { id: "f1", name: "SM1 · pas dimanche", scope: "TEAM", scopeTargetId: "t1", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [7] }, isActive: true } as Constraint;
+  // Servies par le plan de la semaine (« plan-1 ») : chacune dit son entrée, la semaine ou la mère.
+  const GENESIS = { id: "g1", name: "Fanion · pas lundi", scope: "TEAM", scopeTargetId: "t2", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [1] }, isActive: true, calendarEntryId: "child-week", dated: true } as Constraint;
+  const FACT = { id: "f1", name: "SM1 · pas dimanche", scope: "TEAM", scopeTargetId: "t1", family: "DAY", ruleType: "HARD", config: { forbiddenDays: [7] }, isActive: true, calendarEntryId: "mother-1", dated: true } as Constraint;
 
   beforeEach(() => {
     h.list = [];
@@ -1563,7 +1533,7 @@ describe("ConstraintsStep — genèses de la semaine vs faits de la mère (P2-59
     // La semaine "child-week" pend à la mère "mother-1" (titrée « Vacances d'été »).
     calendarEntryState.data = { parentEntryId: "mother-1" };
     calendarEntryById.map = { "mother-1": { parentEntryId: null, title: "Vacances d'été" } };
-    h.byEntry = { "child-week": [GENESIS], "mother-1": [FACT] };
+    h.byEntry = { "plan-1": [GENESIS, FACT] };
     useWizardStore.getState().startPeriodMode("child-week");
   });
   afterEach(() => {
@@ -1609,7 +1579,7 @@ describe("ConstraintsStep — genèses de la semaine vs faits de la mère (P2-59
     const user = userEvent.setup();
     calendarEntryState.data = { parentEntryId: null };
     calendarEntryById.map = {};
-    h.byEntry = { "child-week": [GENESIS] };
+    h.byEntry = { "plan-1": [GENESIS] };
     renderWithProviders(<ConstraintsStep />);
     await user.click(screen.getByRole("button", { name: "Jours" }));
 
@@ -1918,6 +1888,166 @@ describe("ConstraintsStep — l'onglet Mutualisation a déménagé (P2-45)", () 
 
       expect(screen.getByText("SM1 · règle héritée")).toBeInTheDocument();
     });
+  });
+});
+
+/**
+ * Lot 6, PR 8b (ligne 35 du plan) : l'étape Contraintes d'une période liste les règles de SON plan (les copies prises à
+ * sa naissance, servies par `useWizardConstraints(planId)`), jamais celles du planning de saison, et chacune s'y
+ * modifie, s'y supprime et s'y éteint par les gestes du planning de saison, sur la copie seule. Le mock sert les règles
+ * PAR argument : la clé du plan de la période (« plan-1 », celle de l'ancre et du Wizard) rend la copie, toute autre
+ * clé rend la règle du planning de saison. Jumeau de bout en bout (la génération en tient compte, la saison et Pâques
+ * gardent la leur) : `backend/features/chaque-planning-vit-dans-sa-bulle.feature`.
+ */
+describe("ConstraintsStep — période : les règles du plan, avec les gestes du planning de saison", () => {
+  const PERIOD_PLAN = "plan-1";
+  const COPY = { id: "cp-sm1", name: "SM1 · pas avant 20:30", scope: "TEAM", scopeTargetId: "t1", family: "TIME", ruleType: "PREFERRED", config: { minStartTime: "20:30" }, isActive: true, schedulePlanId: PERIOD_PLAN, copiedFromId: "r-sm1" } as Constraint;
+  const SEASON_RULE = { id: "r-fanion", name: "Fanion · pas avant 19:00", scope: "TEAM", scopeTargetId: "t2", family: "TIME", ruleType: "PREFERRED", config: { minStartTime: "19:00" }, isActive: true } as Constraint;
+  const rowOf = (id: string): HTMLElement | null => document.querySelector(`[data-constraint-id="${id}"]`);
+
+  beforeEach(() => {
+    h.updateMut.mockClear();
+    h.deleteMut.mockClear();
+    h.createMut.mockClear();
+    h.list = [SEASON_RULE];
+    h.byEntry = { [PERIOD_PLAN]: [COPY] };
+    periodAnchorReady.value = true;
+    calendarEntryState.data = { parentEntryId: null };
+    calendarEntryById.map = {};
+    activeVenuesState.venues = [{ id: "v1", name: "Gymnase A", isActive: true }, { id: "v2", name: "Gymnase B", isActive: true }];
+    activeVenuesState.disabledIds = new Set();
+    activeVenuesState.layerRead = "ready";
+    activeTeamsState.pausedIds = new Set();
+    activeTeamsState.layerRead = "ready";
+    useWizardStore.getState().startPeriodMode("entry-feb");
+    useWizardStore.getState().openPlan(PERIOD_PLAN);
+  });
+  afterEach(() => {
+    cleanup();
+    useWizardStore.getState().exitPeriodMode();
+    h.byEntry = {};
+    h.list = [];
+  });
+
+  it("liste la copie du plan, pas la règle du planning de saison, et la modifie ou la supprime sur la copie seule", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ConstraintsStep />);
+
+    const copyRow = rowOf(COPY.id);
+    expect(copyRow).not.toBeNull();
+    expect(rowOf(SEASON_RULE.id)).toBeNull();
+
+    await user.click(within(copyRow as HTMLElement).getByRole("button", { name: /^Modifier la contrainte/ }));
+    const notBefore = screen.getByLabelText(WIZARD_TEXTS.timeNotBefore);
+    await user.clear(notBefore);
+    await user.type(notBefore, "21:00");
+    await user.click(screen.getByRole("button", { name: WIZARD_TEXTS.saveConstraintTitle }));
+    expect(h.createMut).not.toHaveBeenCalled();
+    expect(h.updateMut).toHaveBeenCalledOnce();
+    const edit = h.updateMut.mock.calls[0][0] as { id: string; body: Constraint };
+    expect(edit.id).toBe(COPY.id);
+    expect(edit.body.config).toMatchObject({ minStartTime: "21:00" });
+
+    await user.click(within(rowOf(COPY.id) as HTMLElement).getByRole("button", { name: /^Supprimer la contrainte/ }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: WIZARD_TEXTS.deleteLabel }));
+    expect(h.deleteMut).toHaveBeenCalledTimes(1);
+    expect(h.deleteMut.mock.calls[0][0]).toBe(COPY.id);
+  });
+
+  it("éteint la copie du plan par sa case, sans toucher la règle du planning de saison", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ConstraintsStep />);
+
+    const copyRow = rowOf(COPY.id);
+    expect(copyRow).not.toBeNull();
+    const toggle = within(copyRow as HTMLElement).getByRole("checkbox");
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+
+    expect(h.updateMut).toHaveBeenCalledTimes(1);
+    expect(h.updateMut).toHaveBeenCalledWith(expect.objectContaining({ id: COPY.id, body: expect.objectContaining({ isActive: false }) }), expect.anything());
+  });
+
+  // Reprend la promesse du placement « monté en permanence » de l'ancien panneau des copies (revue #284 round 1) : une
+  // seule écriture de coche à la fois. La mutation est un observateur partagé : une seconde écriture lancée avant la fin
+  // de la première perdrait son retour, et la case semblerait ignorer le clic. Le double ne rend jamais la main
+  // (`onSettled` jamais appelé) : la première écriture reste en vol.
+  it("n'écrit qu'une coche à la fois : tant que la première est en vol, une seconde case ne publie rien", async () => {
+    const user = userEvent.setup();
+    const other = { ...COPY, id: "cp-fanion", name: "Fanion · pas avant 19:00", scopeTargetId: "t2", config: { minStartTime: "19:00" }, copiedFromId: "r-fanion" } as Constraint;
+    h.byEntry = { [PERIOD_PLAN]: [COPY, other] };
+    renderWithProviders(<ConstraintsStep />);
+
+    await user.click(within(rowOf(COPY.id) as HTMLElement).getByRole("checkbox"));
+    await user.click(within(rowOf(other.id) as HTMLElement).getByRole("checkbox"));
+
+    expect(h.updateMut).toHaveBeenCalledTimes(1);
+    expect(h.updateMut.mock.calls[0][0]).toMatchObject({ id: COPY.id });
+  });
+
+  // Repris de l'ancien panneau des copies (`PeriodSteps.test.tsx`, « a TEAM constraint of a paused team is
+  // non-applicable »), retiré avec son objet ; décision : manque à rétablir. Une règle d'équipe dont l'équipe ne
+  // participe pas à ce planning ne part pas au moteur (`PeriodConstraintSelector`) : sa case n'est pas une promesse
+  // qu'on pourrait tenir. Elle reste listée, non cochée et désactivée, et un clic n'écrit rien.
+  it("une règle d'équipe dont l'équipe ne participe pas à ce planning est non applicable : case décochée, désactivée, aucun clic n'écrit", async () => {
+    const user = userEvent.setup();
+    activeTeamsState.pausedIds = new Set([COPY.scopeTargetId as string]);
+    renderWithProviders(<ConstraintsStep />);
+
+    const copyRow = rowOf(COPY.id);
+    expect(copyRow).not.toBeNull();
+    const toggle = within(copyRow as HTMLElement).getByRole("checkbox");
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    expect(h.updateMut).not.toHaveBeenCalled();
+  });
+
+  // Repris de l'ancien panneau des copies (« hides a CLUB+targetTag constraint when every tagged team is paused »),
+  // manque à rétablir : une règle de club qui vise un groupe dont aucune équipe ne participe n'a aucun effet sur la
+  // demande ; elle n'est pas listée. Témoin : la règle d'un groupe dont une équipe participe l'est.
+  it("une règle de club qui vise un groupe dont aucune équipe ne participe n'est pas listée ; celle d'un groupe actif l'est", () => {
+    h.tags = [
+      { id: "tag-adu", name: "ADULTE", color: null, isSystem: true, axis: "AGE" },
+      { id: "tag-sen", name: "SENIOR", color: null, isSystem: true, axis: "AGE" },
+    ];
+    h.tagAssignments = [
+      { id: "a1", teamId: "t1", tagId: "tag-adu", seasonId: "s1" },
+      { id: "a2", teamId: "t2", tagId: "tag-sen", seasonId: "s1" },
+    ];
+    activeTeamsState.pausedIds = new Set(["t1"]);
+    const asleep = { ...COPY, id: "cp-adultes", name: "Groupe Adulte · pas avant 20:30", scope: "CLUB", scopeTargetId: null, config: { targetTag: "ADULTE", minStartTime: "20:30" }, copiedFromId: "r-adultes" } as Constraint;
+    const awake = { ...COPY, id: "cp-seniors", name: "Groupe Senior · pas avant 20:30", scope: "CLUB", scopeTargetId: null, config: { targetTag: "SENIOR", minStartTime: "20:30" }, copiedFromId: "r-seniors" } as Constraint;
+    h.byEntry = { [PERIOD_PLAN]: [asleep, awake] };
+    try {
+      renderWithProviders(<ConstraintsStep />);
+
+      expect(rowOf(awake.id)).not.toBeNull();
+      expect(rowOf(asleep.id)).toBeNull();
+    } finally {
+      h.tags = [];
+      h.tagAssignments = [];
+    }
+  });
+
+  // Repris de l'ancien panneau des copies (« on a period-rules ERROR, renders the panel and says so — never 'aucune
+  // contrainte', no toggle », revue #284), manque à rétablir : un échec de lecture des règles du plan n'est jamais une
+  // liste vide (le gestionnaire conclurait qu'aucune règle ne s'applique) ; il se dit, sans case, et se relance.
+  it("un échec de lecture des règles du plan se dit et se relance, jamais comme une liste vide", async () => {
+    const user = userEvent.setup();
+    h.constraintsFailed = true;
+    try {
+      renderWithProviders(<ConstraintsStep />);
+
+      expect(screen.queryByText(WIZARD_TEXTS.noConstraintsInFamily)).toBeNull();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      await user.click(screen.getByRole("button", { name: WIZARD_TEXTS.retry }));
+      expect(h.constraintsRefetch).toHaveBeenCalled();
+    } finally {
+      h.constraintsFailed = false;
+    }
   });
 });
 

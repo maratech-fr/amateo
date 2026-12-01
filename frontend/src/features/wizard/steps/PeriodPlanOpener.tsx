@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 
 import { usePeriodAnchor } from "@/features/cockpit/queries";
+import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 
 import { useWizardStore } from "../store";
 import { WIZARD_TEXTS } from "../texts";
-import { PeriodAnchorGate } from "./PeriodAnchorGate";
 
 /**
  * Le Wizard d'une période s'ouvre par son entrée de calendrier : le plan de cette entrée se résout ici, puis entre dans
@@ -21,9 +21,14 @@ export function PeriodPlanOpener({ calendarEntryId }: { calendarEntryId: string 
     }
   }, [resolved, openPlan]);
 
-  return (
-    <PeriodAnchorGate anchor={anchor} loadingLabel={WIZARD_TEXTS.periodPlanLoading} errorLabel={WIZARD_TEXTS.periodPlanLoadError}>
-      {() => <p className="text-xs text-muted-foreground">{WIZARD_TEXTS.periodPlanLoading}</p>}
-    </PeriodAnchorGate>
-  );
+  if ("failed" === anchor.state) {
+    return <LoadErrorHint onRetry={anchor.retry}>{WIZARD_TEXTS.periodPlanLoadError}</LoadErrorHint>;
+  }
+  // Réglé SANS plan : ce n'est pas un chargement. L'annoncer comme tel donnait un spinner éternel ; on dit l'état réel,
+  // qui a son propre geste (Adapter la période).
+  if ("absent" === anchor.state) {
+    return <p className="text-xs text-muted-foreground">Cette période n’a pas encore d’espace de travail — utilisez « Adapter » sur la période pour en créer un.</p>;
+  }
+
+  return <p className="text-xs text-muted-foreground">{WIZARD_TEXTS.periodPlanLoading}</p>;
 }

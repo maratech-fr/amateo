@@ -650,23 +650,6 @@ export function useUpdatePlanVenue(planId: string) {
   });
 }
 
-export function usePeriodConstraintOverrides(schedulePlanId: string | null) {
-  return useQuery({
-    queryKey: ["wizard", "constraint_period_overrides", schedulePlanId],
-    queryFn: () => wizardApi.listConstraintPeriodOverrides(schedulePlanId as string),
-    enabled: null !== schedulePlanId,
-    staleTime: 30_000,
-  });
-}
-
-export function useUpdatePeriodConstraintOverride(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: wizardApi.PeriodConstraintOverridePayload }) => wizardApi.updateConstraintPeriodOverride(id, body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "constraint_period_overrides", schedulePlanId] }),
-  });
-}
-
 // --- Coaches + links (W3) ---
 
 /**
@@ -711,6 +694,22 @@ export function useDeleteCoachPlayer() {
 // --- Constraints (W4) ---
 
 /**
+ * Les règles d'un planning, celles que sa génération lit (lot 6, PR 8b) : pour une période, ses copies et les règles
+ * datées de son entrée et de sa mère (chacune dit `dated`, `calendarEntryId`, `copiedFromId`) ; `null` = le planning de
+ * saison, ses règles permanentes. `enabled` faux coupe la lecture (un plan de période pas encore résolu).
+ */
+export function useWizardConstraints(planId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ["wizard", "constraints", "plan", planId],
+    queryFn: () => wizardApi.listConstraints(null === planId ? { permanent: "1" } : { schedulePlanId: planId }),
+    enabled,
+    staleTime: 30_000,
+    // L'écran qui les lit DIT l'échec lui-même (`LoadErrorHint` + « Réessayer ») : pas de toast générique.
+    meta: { ownsError: true },
+  });
+}
+
+/**
  * In period mode, list the period's dated constraints; else base-plan (permanent) constraints.
  *
  * P2-59 — le modèle FAIT/GENÈSE lit DEUX natures par deux appels : les GENÈSES d'une semaine
@@ -719,7 +718,7 @@ export function useDeleteCoachPlayer() {
  * ne pas retomber sur la clé « base » (contraintes permanentes de saison) — l'appelant écarte
  * de toute façon sa donnée, mais couper la requête évite un fetch inutile.
  */
-export function useWizardConstraints(calendarEntryId?: string | null, enabled = true) {
+export function useEntryConstraints(calendarEntryId?: string | null, enabled = true) {
   return useQuery({
     queryKey: ["wizard", "constraints", calendarEntryId ?? "base"],
     queryFn: () => wizardApi.listConstraints(calendarEntryId ? { calendarEntryId } : { permanent: "1" }),

@@ -83,13 +83,6 @@ final class FrontRederivationRegistryTest extends TestCase
             'backendTruth' => 'App\\Service\\ScheduleConstraintBuilder (expansion du payload)',
             'parityTest' => 'TagTeamIdsMirrorParityTest.php',
         ],
-        'features/wizard/steps/PeriodConstraints.tsx' => [
-            // Bulle, PR 3b : le défaut par nature (fermeture : tout ; vacances : seul CLUB) n'est plus redérivé à l'écran —
-            // il est posé par le serveur sur la copie à la naissance de la période, l'écran montre la coche servie.
-            'decides' => 'masquage CLUB+tag sans équipe active, et règle d\'équipe en pause non applicable',
-            'backendTruth' => 'App\\Service\\ScheduleConstraintBuilder (expansion du payload d\'une période)',
-            'parityTest' => 'TagTeamIdsMirrorParityTest.php',
-        ],
         'features/wizard/lib/coachDoubleBooking.ts' => [
             'decides' => 'un geste met-il un coach MAIN à deux endroits en même temps',
             'backendTruth' => 'App\\Service\\CoachDoubleBookingDetector::bookingsCollide',

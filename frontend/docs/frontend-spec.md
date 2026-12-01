@@ -209,9 +209,7 @@ frontend/src/
 │   ├── profile/                # ProfilePage
 │   ├── season-transition/      # RedateEventsDialog + api (le bandeau et le sélecteur vivent dans app/)
 │   └── wizard/                 # WizardLayout, steps/ (Teams, Venues, Coaches, Constraints, Recap,
-│                               # Generate + PeriodVenueGrid/PeriodConstraints — deux
-│                               # sujets à écrivain unique du plan de période, P4-255,
-│                               # ex-PeriodStructure —, StructureSummary), lib/, store
+│                               # Generate + PeriodVenueGrid, StructureSummary), lib/, store
 ├── shared/
 │   ├── api/                    # client ky, collection (JSON-LD clé `member`), errors
 │   ├── components/ui/          # Primitives (shadcn-style) — dont delete-confirm, load-error-hint,

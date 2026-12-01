@@ -212,6 +212,41 @@ final class TeamLinkPayloadParityTest extends KernelTestCase
     }
 
     /**
+     * Lot 6, PR 8b (ligne 32 du plan) : une période range ses passerelles et émet exactement celles-là. Dans février, la
+     * copie de la passerelle SM1 ↔ SM2 est supprimée et une passerelle SM1 ↔ U15 créée : février n'émet que la
+     * sienne, sous son propre identifiant ; Pâques émet toujours sa copie sous l'identifiant d'origine, le planning de
+     * saison sa passerelle. Jumeau par la route (ce que la fenêtre « Liens » lit et écrit) :
+     * `Integration/Plans/PeriodLinksAreItsOwnTest`.
+     */
+    public function testAPeriodEmitsTheLinksItKeepsAfterOneIsRemovedFromItAlone(): void
+    {
+        [$club, $season] = $this->seed();
+        $sm1 = $this->team($club, $season);
+        $sm2 = $this->team($club, $season);
+        $u15 = $this->team($club, $season);
+        $this->em->flush();
+        $seasonLink = $this->teamLink($club, $season, $sm1, $sm2, RuleIntensity::PREFERRED);
+        $february = $this->planIdOf($this->holidayPeriod($club, $season, '2026-02-16', '2026-02-22'));
+        $easter = $this->planIdOf($this->holidayPeriod($club, $season, '2026-04-13', '2026-04-19'));
+        $this->em->flush();
+
+        // Dans février seul : la copie part, une passerelle propre à février arrive (l'état que rangent les gestes de la fenêtre « Liens »).
+        $copy = $this->em->getRepository(TeamLink::class)->findOneBy(['schedulePlanId' => $february, 'copiedFromId' => $seasonLink->getId()]);
+        self::assertInstanceOf(TeamLink::class, $copy, 'témoin : février porte la copie de la passerelle du planning de saison');
+        $this->em->remove($copy);
+        $own = $this->teamLink($club, $season, $sm1, $u15, RuleIntensity::HARD);
+        $own->setSchedulePlanId($february);
+        $this->em->flush();
+
+        $emitted = fn (string $planId): array => $this->builder->buildForPlan($planId)['teamLinks'];
+        $row = static fn (TeamLink $link, string $intensity): array => ['id' => $link->getId(), 'teamAId' => $link->getTeamAId(), 'teamBId' => $link->getTeamBId(), 'intensity' => $intensity];
+
+        self::assertSame([$row($own, 'MANDATORY')], $emitted($february), 'février émet sa seule passerelle, sous son propre identifiant');
+        self::assertSame([$row($seasonLink, 'PREFERRED')], $emitted($easter), 'Pâques émet toujours sa copie, sous l\'identifiant d\'origine');
+        self::assertSame([$row($seasonLink, 'PREFERRED')], $emitted(self::getContainer()->get(SoclePlan::class)->idOf($season->getId())), 'le planning de saison émet toujours sa passerelle');
+    }
+
+    /**
      * Aucune passerelle stockée ⇒ bloc VIDE : chemin byte-identique côté moteur (default_factory=list).
      */
     public function testNoLinkEmitsEmptyBlock(): void
@@ -276,7 +311,7 @@ final class TeamLinkPayloadParityTest extends KernelTestCase
         $override->setSessionsPerWeek(self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getSessionsPerWeek());
     }
 
-    private function holidayPeriod(Club $club, Season $season): CalendarEntry
+    private function holidayPeriod(Club $club, Season $season, string $start = '2026-05-04', string $end = '2026-05-10'): CalendarEntry
     {
         $entry = new CalendarEntry;
         $entry->setClubId($club->getId());
@@ -284,8 +319,8 @@ final class TeamLinkPayloadParityTest extends KernelTestCase
         $entry->setKind(CalendarEntryKind::PERIOD);
         $entry->setPeriodType(CalendarEntryPeriodType::HOLIDAY);
         $entry->setTitle('Reprise');
-        $entry->setStartDate(new DateTimeImmutable('2026-05-04'));
-        $entry->setEndDate(new DateTimeImmutable('2026-05-10'));
+        $entry->setStartDate(new DateTimeImmutable($start));
+        $entry->setEndDate(new DateTimeImmutable($end));
         $this->em->persist($entry);
 
         return $entry;

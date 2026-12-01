@@ -275,7 +275,11 @@ final class ConstraintScopeChangeTest extends WebTestCase
         // Bulle, PR 3b : la coche se publie sur la copie que la période porte (`PUT`).
         $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
         self::assertIsString($copyId, 'la période porte la copie de la règle');
-        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], $this->headers(), json_encode([
+        $this->client->request('GET', '/api/constraints/' . $copyId, [], [], $this->headers());
+        $copy = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($copy);
+        $this->client->request('PUT', '/api/constraints/' . $copyId, [], [], $this->headers(), json_encode([
+            ...array_intersect_key($copy, array_flip(['name', 'scope', 'scopeTargetId', 'family', 'ruleType', 'config'])),
             'isActive' => $applies,
         ], \JSON_THROW_ON_ERROR));
         self::assertContains($this->client->getResponse()->getStatusCode(), [200, 201], 'la coche se publie : ' . $this->client->getResponse()->getContent());

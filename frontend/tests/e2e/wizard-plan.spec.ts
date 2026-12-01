@@ -113,7 +113,7 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     const planId = (await plan.json()).id as string;
 
     // La règle à décocher : une copie de règle de club, obligatoire, cochée d'office, qui interdit le samedi à un groupe.
-    const weekendRule = (await collectAll(page, `/api/constraint_period_overrides?schedulePlanId=${planId}`)).find((c) => {
+    const weekendRule = (await collectAll(page, `/api/constraints?schedulePlanId=${planId}`)).find((c) => {
       const config = (c.config ?? {}) as { forbiddenDays?: number[]; targetTag?: string };
       return true === c.isActive && "CLUB" === c.scope && "DAY" === c.family && "HARD" === c.ruleType && (config.forbiddenDays ?? []).includes(SATURDAY) && "string" === typeof config.targetTag;
     });
@@ -209,7 +209,7 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     await page.getByRole("button", { name: "Jours", exact: true }).click();
     const ruleBox = page.getByRole("checkbox", { name: `${ruleName} appliquée cette période` });
     await expect(ruleBox, "témoin : la règle de club est copiée et cochée d'office").toBeChecked({ timeout: 20_000 });
-    const ruleWritten = writeTo(page, "/api/constraint_period_overrides");
+    const ruleWritten = writeTo(page, "/api/constraints");
     await ruleBox.click();
     await ruleWritten;
     await expect(ruleBox).not.toBeChecked();

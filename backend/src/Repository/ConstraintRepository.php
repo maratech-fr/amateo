@@ -79,24 +79,6 @@ final class ConstraintRepository extends ServiceEntityRepository
     }
 
     /**
-     * Bulle, PR 3b — une copie de règle rangée dans un plan de période (jamais une règle du planning de saison, ni une
-     * datée), par son identifiant ; null sinon. Lue sous les filtres du club et de la saison.
-     */
-    public function copyOfPeriod(string $id): ?Constraint
-    {
-        $copy = $this->createQueryBuilder('c')
-            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = c.schedulePlanId AND p.type <> :seasonPlan')
-            ->andWhere('c.id = :id')
-            ->andWhere('c.calendarEntryId IS NULL')
-            ->setParameter('id', $id)
-            ->setParameter('seasonPlan', SchedulePlanType::SEASON)
-            ->getQuery()
-            ->getOneOrNullResult();
-
-        return $copy instanceof Constraint ? $copy : null;
-    }
-
-    /**
      * P2-38 — TOUTES les fermetures datées (`FACILITY`, portées par une entrée de calendrier)
      * du club+saison, quelle que soit l'entrée porteuse. C'est la source de la transversalité
      * des fermetures (service `PlanVenueClosures`) : une fermeture déclarée sur une entrée

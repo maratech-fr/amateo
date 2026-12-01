@@ -673,6 +673,17 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 - (h) **`TEAM_COLUMNS.name` passe de `min-w-40` à `min-w-32`** : constante partagée avec le formulaire d'ajout, le plancher tient la ligne la plus chargée sur une rangée à 1280 px.
 - (i) **Limite écrite** : un `planId` périmé en mémoire (plan détruit puis recréé) n'est pas recalé ; la lecture échoue avec « Réessayer ». Disparaît en 8c.
 
+**Livrée le 2026-12-01 (PR 8b1), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **La PR 8b est scindée à l'ouverture** : 8b1 (règles et passerelles par planning : lignes 31, 32, 34, 35, annexes 1 et 3) et 8b2 (« Reprendre les règles du planning de saison » : lignes 51 et 52).
+- (b) **`PeriodAnchor` garde l'état « base »** : le retirer réécrit les appelants en saison ; il passe à la PR 8c.
+- (c) **`useEntryConstraints`** garde l'ancien lecteur par entrée pour le Récap, les réservations et l'étape Équipes ; `useWizardConstraints(planId)` lit les règles du plan.
+- (d) **La liste des règles d'un plan n'est pas paginée.**
+- (e) **L'exemple de l'annexe 3 prend une règle horaire datée** : une fermeture de gymnase ne se modifie que depuis le calendrier.
+- (f) **`PlanRulesApiTest` est bloquant** (écart au §12 : isolation entre clubs).
+- (g) **Trois comportements de l'ancien `PeriodConstraints` rétablis** : règle d'équipe hors planning grisée avec sa raison ; règle de club d'un groupe sans équipe participante masquée ; échec de lecture affiché. « Réessayer » vaut aussi en saison.
+- (h) **Revue de sécurité** : F1 (moyen) corrigé, une copie ne change jamais d'entrée (422) ; `find()` devient `findOneBy` aux trois résolutions de plan (un club nommant le plan d'un autre répondait 500). Limites écrites : la liste par plan n'a pas de plafond (un club ne gonfle que la sienne ; plafond de génération de 500 contraintes). Non prouvé : la sélection datée de la génération ne filtre pas explicitement la saison.
+- (i) **Décision du fondateur du 2026-12-01** : le modèle « passerelle copiée par planning » livré ici sera remplacé par une passerelle de structure avec une case par planning (lot 11 du lot de conception) ; livrée telle quelle en attendant.
+
 **PR 8d, contenu.** Route d'annonce ; `PUT /api/plan_teams/{id}` avec `participates: false` retire les réservations de l'équipe dans ce plan ; les séances verrouillées d'une équipe décochée ne partent plus au moteur ; réserver pour une équipe décochée est refusé ; fenêtre montée sur la case de l'étape Équipes unique (PR 8a).
 
 ### A3. Contrats nouveaux (remplacent ou complètent le §5)
@@ -973,6 +984,7 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - PR 5 — `backend/tests/CrossStack/TsFieldsMatchOpenApiSchemaTest.php:33` : le docblock cite encore « `planning/Team` » (code de test, hors de la passe de doc).
 - PR 6 — **OBLIGATOIRE avant la PR finale** : régénérer la référence visuelle « wizard coachs » (`visual-reference.spec.ts`), une seule fois après les PR 8a et 8b ; elle est rouge depuis le bandeau du Wizard sur deux lignes.
 - PR 6 — les boutons de défilement flottants du Wizard recouvrent « Ajouter l'équipe » à 768 (déjà connu).
+- PR 8b1 — les boutons flottants de défilement recouvrent le bord des actions (antérieur, `WizardLayout.tsx:94`) ; libellés de Select tronqués dans la ligne d'édition d'une règle (antérieur) ; case grisée « état des équipes inconnu » sans raison ; le cas `readOnlyLinks=true` de `TeamLinksModal.test.tsx` n'a plus d'appelant ; le contrat §5 qui garde l'état « base » de `PeriodAnchor` est à retirer en 8c.
 - PR 8a — contrôle visuel : fond atténué d'une ligne décochée en retrait des bords ; atténuation discrète d'un gymnase décoché en saison ; identité d'un gymnase en période d'aspect modifiable ; « Réessayer » sans apparence de bouton ; barré lourd du gymnase désactivé en période ; nom du gymnase répété en période ; lignes éditables pendant un échec de lecture en saison ; deux paragraphes empilés avant la liste en période ; à 1024 « Ajouter l'équipe » sous les boutons flottants de défilement ; pastille « Démo » recouverte par « Horloge » ; boutons `size-8` (32 px) de corbeille et « Liens », antérieurs ; lignes sans rang (seau « Autres ») : l'en-tête réserve la place des flèches.
 - PR 7a — `PersonEraser::sameNameCoachIds` ne signale pas une ligne d'une autre saison dont le nom a été corrigé entre-temps ; signaler aussi les lignes qui partagent l'e-mail ou le téléphone d'une ligne désignée (relecture de sécurité, confiance moyenne ; limite écrite dans `docs/security/rgpd.md`).
 - PR 7a — le motif de nom de `PersonEraser` réécrit aussi le texte des versions figées et des diagnostics pour un homonyme non désigné (perte de texte, pas une fuite).

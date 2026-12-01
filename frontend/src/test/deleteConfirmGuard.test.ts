@@ -36,7 +36,6 @@ interface Exemption {
 // la confirmation est un garde-fou plus fort.
 const LEGIT_EXEMPTIONS: Exemption[] = [
   { path: "features/admin/", reason: "console superadmin — hors périmètre des écrans de l'app club (même exemption de périmètre que pageHeaderGuard)" },
-  { path: "features/wizard/steps/PeriodConstraints.tsx", reason: "`del` retire l'OVERRIDE de période = retour à la valeur par défaut d'une bascule à trois états, pas une suppression destructive" },
   { path: "features/wizard/steps/TeamDailyCapPanel.tsx", reason: "`deleteOverride` retire l'OVERRIDE de période quand la valeur est remise à celle de la saison : rien n'est perdu, rien à confirmer" },
   { path: "features/wizard/steps/SlotReservationModal.tsx", reason: "les retraits sont mis EN ATTENTE dans un brouillon (`removed`) et appliqués seulement au clic « Valider » de la modale — pas une suppression immédiate" },
   { path: "features/profile/ProfilePage.tsx", reason: "suppression de compte RGPD confirmée par RÉ-AUTHENTIFICATION (saisie du mot de passe) — garde-fou plus fort qu'une ConfirmDialog" },

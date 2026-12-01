@@ -14,7 +14,7 @@ vi.mock("../queries", () => ({
   useSharedTrainingBlocks: () => ({ data: [] }),
   useVenueTravelTimes: () => ({ data: [] }),
   useTeamSoloBudgets: () => ({ data: [], isPending: false, isError: false, refetch: vi.fn() }),
-  useWizardConstraints: () => ({ data: [] }),
+  useEntryConstraints: () => ({ data: [] }),
 }));
 vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
