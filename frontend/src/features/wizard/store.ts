@@ -17,6 +17,12 @@ interface WizardState {
   mode: WizardMode;
   /** The period being adapted in "period" mode; null in "season" mode. */
   calendarEntryId: string | null;
+  /**
+   * Le planning ouvert : null = le planning de saison de la saison de travail. En période, il est posé par
+   * `openPlan` une fois le plan de l'entrée résolu ; tant qu'il est null, l'étape n'écrit rien.
+   */
+  planId: string | null;
+  openPlan: (planId: string) => void;
   setStep: (id: WizardStepId) => void;
   /** Go to a step and unlock everything up to it (resume-to-first-gap). */
   jumpTo: (id: WizardStepId) => void;
@@ -53,6 +59,8 @@ export const useWizardStore = create<WizardState>()(
       maxIndex: 0,
       mode: "season",
       calendarEntryId: null,
+      planId: null,
+      openPlan: (planId) => set({ planId }),
       // ⚠ Actions NEUTRES : elles n'arment PAS le voile. L'armement (`armNavTransition`) appartient
       // au GESTE — le clic de navigation, dans les handlers de `WizardLayout` (rail, Suivant,
       // Précédent) — jamais à l'action de store, qui sert aussi au guidage AUTOMATIQUE au montage
@@ -70,8 +78,9 @@ export const useWizardStore = create<WizardState>()(
           const i = indexOf(state.stepId);
           return { stepId: WIZARD_STEPS[Math.max(i - 1, 0)].id };
         }),
-      startPeriodMode: (calendarEntryId) => set({ mode: "period", calendarEntryId, stepId: "constraints", maxIndex: WIZARD_STEPS.length - 1 }),
-      exitPeriodMode: () => set({ mode: "season", calendarEntryId: null, stepId: "teams" }),
+      // Le plan d'une autre entrée ne survit jamais au changement de planning.
+      startPeriodMode: (calendarEntryId) => set({ mode: "period", calendarEntryId, planId: null, stepId: "constraints", maxIndex: WIZARD_STEPS.length - 1 }),
+      exitPeriodMode: () => set({ mode: "season", calendarEntryId: null, planId: null, stepId: "teams" }),
       deepLinkOrigin: null,
       setDeepLinkOrigin: (deepLinkOrigin) => set({ deepLinkOrigin }),
       clearDeepLinkOrigin: () => set({ deepLinkOrigin: null }),
@@ -80,18 +89,20 @@ export const useWizardStore = create<WizardState>()(
     }),
     {
       name: "cs-wizard",
-      version: 4,
+      version: 5,
       // Le retour nommé est un état de session, jamais du localStorage : le rehydrater
       // ferait réapparaître « ← Retour à … » sur une simple ouverture du wizard, sans lien.
-      partialize: (state) => ({ stepId: state.stepId, maxIndex: state.maxIndex, mode: state.mode, calendarEntryId: state.calendarEntryId }),
+      partialize: (state) => ({ stepId: state.stepId, maxIndex: state.maxIndex, mode: state.mode, calendarEntryId: state.calendarEntryId, planId: state.planId }),
       migrate: (persistedState) => {
-        // v4 dropped the client `reservations` slice (moved server-side).
+        // v4 dropped the client `reservations` slice (moved server-side). v5 adds `planId` : absent avant, il vaut
+        // null et le plan d'une période déjà ouverte se résout de nouveau depuis son entrée.
         const prev = (null !== persistedState && "object" === typeof persistedState ? persistedState : {}) as Partial<WizardState>;
         return {
           stepId: prev.stepId ?? "teams",
           maxIndex: prev.maxIndex ?? 0,
           mode: prev.mode ?? "season",
           calendarEntryId: prev.calendarEntryId ?? null,
+          planId: prev.planId ?? null,
         } as WizardState;
       },
     },
