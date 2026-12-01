@@ -1,8 +1,9 @@
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import { useEntryConflicts, usePeriodAnchor } from "@/features/cockpit/queries";
+import { useEntryConflicts } from "@/features/cockpit/queries";
 import { frDateShort } from "@/features/cockpit/lib/date";
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { readFailed, readLoading } from "@/shared/lib/readState";
@@ -13,7 +14,6 @@ import { DeleteConfirm } from "@/shared/components/ui/delete-confirm";
 import { Input } from "@/shared/components/ui/input";
 import { Modal } from "@/shared/components/ui/modal";
 import { Select } from "@/shared/components/ui/select";
-import { VenueSelect } from "@/shared/components/ui/venue-select";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { formatDuration } from "@/shared/lib/duration";
 import { cn } from "@/shared/lib/utils";
@@ -23,7 +23,7 @@ import type { Closure } from "@/features/cockpit/api";
 
 import { useCanManage } from "@/shared/session/queries";
 
-import type { VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { PlanVenue, VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
 import { useVenues, type Venue } from "@/shared/structure/venues";
 import { DAYS, hhmm } from "../lib/days";
 import { closuresByVenue, closurePeriodLabel } from "../lib/venueClosures";
@@ -39,6 +39,7 @@ import {
   useDeletePeriodSlot,
   useDeletionImpact,
   usePeriodSlots,
+  usePlanVenues,
   useReservations,
   useResetVenuePeriodGrid,
   useSetVenuePeriodMode,
@@ -51,47 +52,33 @@ import { CapacitySelect, DurationSelect, SharedSlotHint, SlotEndField } from "./
 import { OccupancyEditor } from "./OccupancyEditor";
 import { OccupancyOverlapNotice } from "./OccupancyOverlapNotice";
 import { PlacementKindBar, type PlacementKind } from "./PlacementKindBar";
+import { StructureLink } from "./StructureLink";
 import { VenueAvailabilityGrid } from "./VenueAvailabilityGrid";
-import { PeriodAnchorGate } from "./PeriodAnchorGate";
+import { VenueParticipatesBox } from "./VenueParticipatesBox";
 
 /**
- * Period-editable venues (#8, PR-B) — même forme que l'éditeur de gymnases de la SAISON
- * (`VenuesEditor`), volontairement : un SÉLECTEUR de gymnase (UNE grille à la fois) et le
- * même geste d'édition de créneau. Réinventer ce panneau en « une carte par gymnase,
- * toutes montées » avait fait ressurgir tout ce que la saison avait déjà résolu — durée
- * figée, pas d'éditeur, mur de milliers de boutons, clavier cassé (revue #8 PR-B). Le
- * gestionnaire voit sa grille — une à la fois, exactement comme en saison.
+ * L'étape Gymnases d'un plan de période (#8 PR-B, lot 6) : l'éditeur de « Structure du club » en lecture, qui reçoit
+ * pour colonne du plan la grille que la période possède (ADR-0002) — un SÉLECTEUR de gymnase, UNE grille à la fois, le
+ * même geste d'édition de créneau qu'en saison. Réinventer ce panneau en « une carte par gymnase, toutes montées » avait
+ * fait ressurgir tout ce que la saison avait déjà résolu (revue #8 PR-B).
  *
  * DEUX contrôles, pas trois positions (arbitrage fondateur) :
- *  - un ÉTAT persisté, actif / désactivé, qui ne touche JAMAIS la grille ;
+ *  - la case « participe » de la ligne du gymnase dans le plan, qui ne touche JAMAIS la grille ;
  *  - deux ACTIONS destructives — reprendre la grille du planning principal, ou la vider —
  *    chacune confirmée en annonçant les réservations emportées.
- * « Hériter » n'est pas un état : c'est le défaut, l'absence de ligne. Réactiver ne coûte
- * donc jamais la saisie déjà faite.
+ * Recocher ne coûte donc jamais la saisie déjà faite.
  *
- * La grille d'un gymnase DÉSACTIVÉ est gelée dans un <fieldset disabled> — inerte à la
+ * La grille d'un gymnase DÉCOCHÉ est gelée dans un <fieldset disabled> — inerte à la
  * souris ET au clavier, contrairement à un pointer-events-none (revue #8 PR-B).
  */
-export function PeriodVenues({ calendarEntryId }: { calendarEntryId: string }) {
-  const anchor = usePeriodAnchor(calendarEntryId);
-
-  return (
-    <PeriodAnchorGate
-      anchor={anchor}
-      loadingLabel="Chargement des créneaux de la période…"
-      errorLabel="Impossible de charger les créneaux de la période."
-    >
-      {(schedulePlanId) => <PeriodVenuesPanel calendarEntryId={calendarEntryId} schedulePlanId={schedulePlanId} />}
-    </PeriodAnchorGate>
-  );
-}
-
-function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryId: string; schedulePlanId: string }) {
+export function PeriodVenuesEditor({ calendarEntryId, schedulePlanId }: { calendarEntryId: string; schedulePlanId: string }) {
   const { data: venues = [] } = useVenues();
   const periodSlotsQuery = usePeriodSlots(schedulePlanId);
   // Les occupations de la grille de la période (sa copie, prise à la naissance du plan).
   const occupanciesQuery = useVenueOccupancies(schedulePlanId);
   const overridesQuery = useVenuePeriodOverrides(schedulePlanId);
+  // La case « participe » de chaque gymnase : sa ligne dans le plan.
+  const linesQuery = usePlanVenues(schedulePlanId);
   const conflictsQuery = useEntryConflicts(calendarEntryId);
   const conflicts = conflictsQuery.data;
 
@@ -110,7 +97,7 @@ function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryI
   // `readState` plutôt que les drapeaux bruts : un refetch d'arrière-plan raté
   // laisse la donnée en cache intacte — céder la place à une erreur détruirait un
   // écran qui fonctionne. Seul un échec SANS rien à montrer s'affiche.
-  if (readLoading(periodSlotsQuery) || readLoading(occupanciesQuery) || readLoading(overridesQuery) || readLoading(conflictsQuery)) {
+  if (readLoading(periodSlotsQuery) || readLoading(occupanciesQuery) || readLoading(overridesQuery) || readLoading(linesQuery) || readLoading(conflictsQuery)) {
     // Les conflits font partie du chargement : sans eux, la grille se rend avec ZÉRO
     // fermeture affichée — tout paraît permis, et le gestionnaire pose des créneaux dans un
     // gymnase fermé (le vide crédible, version fermetures).
@@ -125,13 +112,15 @@ function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryI
       </LoadErrorHint>
     );
   }
-  if (readFailed(periodSlotsQuery) || readFailed(occupanciesQuery) || readFailed(overridesQuery)) {
+  // Les lignes du plan portent la case « participe » : un échec rendrait chaque gymnase « coché » à tort.
+  if (readFailed(periodSlotsQuery) || readFailed(occupanciesQuery) || readFailed(overridesQuery) || readFailed(linesQuery)) {
     return (
       <LoadErrorHint
         onRetry={() => {
           void periodSlotsQuery.refetch();
           void occupanciesQuery.refetch();
           void overridesQuery.refetch();
+          void linesQuery.refetch();
         }}
       >
         Impossible de charger la grille de la période.
@@ -144,16 +133,15 @@ function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryI
 
   const periodSlots = periodSlotsQuery.data ?? [];
   const overrides = overridesQuery.data ?? [];
-  const selected = (selectedId ? venues.find((v) => v.id === selectedId) : null) ?? venues[0];
-  const override = overrides.find((o) => o.venueId === selected.id) ?? null;
+  const lines = linesQuery.data ?? [];
   // D3 (P2-22) — `venueIds` reste l'INDEX des gymnases concernés ; le DÉTAIL (jours fermés,
   // dates, titre) vient de `closures`, au grain JOUR. Le front ne dérive rien : `weekdays` est
   // calculé serveur.
   const closed = new Set(conflicts?.venueIds ?? []);
   // P2-37 D6 — les gymnases ENTIÈREMENT fermés sur la fenêtre, tels que le SERVEUR les
   // calcule (`fullyClosedVenueIds`). Indisponibilité TOTALE : le front la LIT, il ne
-  // redérive pas « toutes les dates fermées » (règle d'or). Sur un tel gymnase, l'interrupteur
-  // Désactiver/Réactiver laisse place à la RAISON — le serveur refuserait le geste (D2).
+  // redérive pas « toutes les dates fermées » (règle d'or) ; la case « participe » reste offerte,
+  // la raison s'affiche en information.
   const fullyClosed = new Set(conflicts?.fullyClosedVenueIds ?? []);
   const closuresByV = closuresByVenue(conflicts?.closures ?? []);
   const closureLabelsFor = (venueId: string): string[] => (closuresByV.get(venueId) ?? []).map(closurePeriodLabel);
@@ -176,8 +164,6 @@ function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryI
     const days = Object.keys(effectiveClosedWeekdays?.[venueId] ?? {}).map(Number).sort((a, b) => a - b);
     return days.length > 0 ? `fermé ${days.map((d) => dayLabelLong(d)).join(", ")}` : "";
   };
-  const venueSlots = periodSlots.filter((s) => s.venueId === selected.id);
-  const venueOccupancies = (occupanciesQuery.data ?? []).filter((o) => o.venueId === selected.id);
   // Le bandeau rappelle TOUT ce qui ne sert pas : indisponibilités déclarées ET jours décochés
   // à la main (décision C) — sans quoi un jour fermé d'un clic passait inaperçu hors du gymnase
   // sélectionné.
@@ -185,32 +171,10 @@ function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryI
 
   return (
     <div>
+      <StructureLink lead={WIZARD_TEXTS.venueStructureLinkLeadPeriod} />
       <p className="mb-3 text-sm text-muted-foreground">
         Ces créneaux sont repris de votre planning de saison à l’ouverture de la période. Les modifier ici ne change que cette période — cliquez dans la grille pour poser un créneau, un créneau pour l’ajuster.
       </p>
-
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <label className="text-sm font-medium" htmlFor="period-venue-picker">
-          Gymnase :
-        </label>
-        <VenueSelect
-          id="period-venue-picker"
-          aria-label="Gymnase"
-          className="h-9"
-          wrapperClassName="w-60"
-          // P2-43 volet (ii) — chaque option porte son état effectif en SOUS-LIGNE (désactivé /
-          // indisponible toute la période / fermé {jours} / rien), le nom reste intact.
-          venues={venues.map((v) => {
-            const state = pickerStateLabel(v.id);
-            return { id: v.id, name: v.name, color: v.color, sub: "" === state ? undefined : state };
-          })}
-          value={selected.id}
-          onValueChange={(next) => {
-            setSelectedId(next);
-            setEditingSlot(null); // ne jamais laisser l'éditeur ouvert sur un créneau d'un autre gymnase
-          }}
-        />
-      </div>
 
       {/* Indicateur d'ensemble : le badge par gymnase ne montre que le gymnase choisi, or
           un gestionnaire doit voir d'un coup TOUT ce qui ne sert pas (revue #8 PR-B round 2 ;
@@ -236,32 +200,48 @@ function PeriodVenuesPanel({ calendarEntryId, schedulePlanId }: { calendarEntryI
         </div>
       ) : null}
 
-      <PeriodVenuePanel
-        key={selected.id}
-        venue={selected}
-        schedulePlanId={schedulePlanId}
-        slots={venueSlots}
-        occupancies={venueOccupancies}
-        override={override}
-        closures={closuresByV.get(selected.id) ?? []}
-        fullyClosed={fullyClosed.has(selected.id)}
-        effectiveClosed={effectiveClosedWeekdays?.[selected.id] ?? {}}
-        syncing={overridesQuery.isFetching}
-        editingSlot={editingSlot}
-        onEditSlot={setEditingSlot}
-        posingDuration={posingDuration}
-        onPosingDuration={setPosingDuration}
+      {/* Le sélecteur de gymnase est celui de l'éditeur : chaque option porte en SOUS-LIGNE son état effectif
+          (P2-43 volet ii : désactivé / indisponible toute la période / fermé {jours} / rien), le nom reste intact. */}
+      <VenueIdentityEditor
+        structure="read"
+        canDelete={false}
+        selectedId={selectedId}
+        onSelectedIdChange={(next) => {
+          setSelectedId(next);
+          setEditingSlot(null); // ne jamais laisser l'éditeur ouvert sur un créneau d'un autre gymnase
+        }}
+        pickerSub={(venue) => pickerStateLabel(venue.id) || undefined}
+        planColumns={(venue) => (
+          <PeriodVenueGrid
+            key={venue.id}
+            venue={venue}
+            schedulePlanId={schedulePlanId}
+            slots={periodSlots.filter((s) => s.venueId === venue.id)}
+            occupancies={(occupanciesQuery.data ?? []).filter((o) => o.venueId === venue.id)}
+            override={overrides.find((o) => o.venueId === venue.id) ?? null}
+            line={lines.find((l) => l.venueId === venue.id) ?? null}
+            closures={closuresByV.get(venue.id) ?? []}
+            fullyClosed={fullyClosed.has(venue.id)}
+            effectiveClosed={effectiveClosedWeekdays?.[venue.id] ?? {}}
+            syncing={overridesQuery.isFetching}
+            editingSlot={editingSlot}
+            onEditSlot={setEditingSlot}
+            posingDuration={posingDuration}
+            onPosingDuration={setPosingDuration}
+          />
+        )}
       />
     </div>
   );
 }
 
-function PeriodVenuePanel({
+function PeriodVenueGrid({
   venue,
   schedulePlanId,
   slots,
   occupancies,
   override,
+  line,
   closures,
   fullyClosed,
   effectiveClosed,
@@ -276,7 +256,10 @@ function PeriodVenuePanel({
   slots: VenueTrainingSlot[];
   /** Les occupations du gymnase dans la grille de la période. */
   occupancies: VenueOccupancy[];
+  /** Le masque de jours du gymnase dans la période (inchangé par le lot 6). */
   override: VenuePeriodOverride | null;
+  /** La ligne du gymnase dans le plan : sa case « participe ». */
+  line: PlanVenue | null;
   closures: Closure[];
   /** Indispo INFORMATIVE (2026-08-18) — gymnase entièrement fermé sur la fenêtre (donnée serveur).
    *  Le geste est désormais ACCEPTÉ ; la raison reste affichée en information, jamais à sa place. */
@@ -309,11 +292,10 @@ function PeriodVenuePanel({
   const [editingOccupancy, setEditingOccupancy] = useState<VenueOccupancy | null>(null);
   const posesOccupancy = canManage && "occupancy" === placementKind;
 
-  const isDisabled = "DISABLED" === override?.mode;
-  // `syncing` ferme la fenêtre entre le succès d'une mutation et le refetch des overrides :
-  // sans lui, un double-clic « Désactiver » repartait en POST create (override encore null
-  // dans le cache) → 422 (revue #8 PR-B). Le bouton reste inerte tant que l'état n'est pas
-  // à jour.
+  // Décoché dans le plan : le gymnase ne sert pas cette période, sa grille et son masque restent tels quels.
+  const isDisabled = false === line?.participates;
+  // `syncing` ferme la fenêtre entre le succès d'une écriture du masque et le refetch des overrides :
+  // sans lui, un double-clic repartait en POST create (override encore null dans le cache) → 422.
   const modeBusy = setMode.isPending || clearMode.isPending || syncing;
   const gridBusy = resetGrid.isPending || clearGrid.isPending;
   const reservationCount = reservations.filter((r) => r.venueId === venue.id).length;
@@ -332,7 +314,6 @@ function PeriodVenuePanel({
   const dayMask: DayMask = override?.dayOverrides ?? {};
   const hasIncident = closures.length > 0;
   const hasOverride = null !== override;
-  const maskHasEntries = Object.keys(dayMask).length > 0;
 
   // Basculer la coche d'UN jour : écrire l'intention (OPEN/CLOSED) dans le masque SPARSE, et
   // supprimer la ligne dès que mode ET masque redeviennent vides (retour au défaut « hériter »).
@@ -363,27 +344,11 @@ function PeriodVenuePanel({
     }
   };
 
-  const toggleActive = () => {
-    if (isDisabled && null !== override) {
-      // Réactiver : garder le masque DORMANT (coches conservées). Masque vide → retirer la ligne
-      // (le backend ne touche pas la grille depuis DISABLED) ; masque présent → PUT mode nul +
-      // masque, jamais un DELETE qui effacerait les coches conservées.
-      if (maskHasEntries) {
-        setMode.mutate({ venueId: venue.id, mode: null, dayOverrides: dayMask, existingId: override.id });
-      } else {
-        clearMode.mutate(override.id);
-      }
-      return;
-    }
-    // Désactiver : poser le mode en PRÉSERVANT le masque (le PUT remplace tout côté serveur).
-    setMode.mutate({ venueId: venue.id, mode: "DISABLED", dayOverrides: maskHasEntries ? dayMask : null, existingId: override?.id });
-  };
-
   return (
     <section aria-label={`Gymnase ${venue.name}`} className="rounded-lg border border-border bg-card p-3">
       <header className="mb-2 flex flex-wrap items-center gap-2">
         <span className={cn("font-medium", isDisabled && "text-muted-foreground line-through")}>{venue.name}</span>
-        {isDisabled ? <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">Désactivé cette période</span> : null}
+        {null === line ? null : <VenueParticipatesBox planId={schedulePlanId} venue={venue} line={line} disabled={!canManage} />}
         {/* Indispo INFORMATIVE (2026-08-18) — la raison reste affichée en INFORMATION (badge par
             fermeture, grain jour), qu'elle soit partielle ou totale. Elle ne remplace plus
             l'interrupteur : le serveur accepte désormais le geste. */}
@@ -395,9 +360,6 @@ function PeriodVenuePanel({
         <span className="text-xs text-muted-foreground">
           {slots.length} créneau{slots.length > 1 ? "x" : ""}
         </span>
-        <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={modeBusy} onClick={toggleActive}>
-          {isDisabled ? "Réactiver" : "Désactiver"}
-        </Button>
       </header>
 
       {fullyClosed && !isDisabled ? (
@@ -405,20 +367,20 @@ function PeriodVenuePanel({
           Ce gymnase est indisponible sur toute la fenêtre (indisponibilité déclarée) — aucune séance n'y sera placée. Vous pouvez rouvrir des jours ci-dessous, ou le préparer pour la suite.
         </p>
       ) : isDisabled ? (
-        <p className="mb-2 text-xs text-muted-foreground">Ce gymnase ne sera pas utilisé pour cette période. Sa grille est conservée telle quelle — réactivez-le pour la modifier.</p>
+        <p className="mb-2 text-xs text-muted-foreground">Ce gymnase ne sera pas utilisé pour cette période. Sa grille est conservée telle quelle — recochez-le pour la modifier.</p>
       ) : 0 === slots.length ? (
         <p role="alert" className="mb-2 text-sm text-destructive">Aucun créneau : aucune équipe ne pourra s’entraîner dans ce gymnase tant que vous n’en aurez pas posé.</p>
       ) : null}
 
       {/* Rangée de coches JOUR (indispo INFORMATIVE, 2026-08-18) : la coche du plan fait foi, jour
           par jour. L'état est LU de `effectiveClosed` (composé SERVEUR, avec provenance) ; le clic
-          écrit OPEN/CLOSED dans le masque manuel, ou RETIRE l'entrée au retour au défaut. Sous
-          DISABLED la rangée est GELÉE (fieldset) et montre le masque DORMANT — coches conservées. */}
+          écrit OPEN/CLOSED dans le masque manuel, ou RETIRE l'entrée au retour au défaut. Gymnase
+          décoché : la rangée est GELÉE (fieldset) et montre le masque DORMANT — coches conservées. */}
       <fieldset disabled={isDisabled} className={cn("mb-3 min-w-0 border-0 p-0", isDisabled && "opacity-50")}>
         <p className="mb-1 text-xs font-medium text-muted-foreground">Jours ouverts cette période</p>
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {WEEK.map((d) => {
-            // Sous DISABLED, l'état effectif servi exclut le gymnase : on rend alors le masque
+            // Gymnase décoché : l'état effectif servi l'exclut, on rend alors le masque
             // dormant. Sinon, `effectiveClosed` (serveur) fait foi.
             const closedDay = isDisabled ? "CLOSED" === dayMask[d.n] : undefined !== effectiveClosed[d.n];
             const provenance = effectiveClosed[d.n];
@@ -448,7 +410,7 @@ function PeriodVenuePanel({
           })}
         </div>
         {isDisabled ? (
-          <p className="mt-1 text-xs italic text-muted-foreground">Grille et coches conservées — réactivez le gymnase pour les retrouver.</p>
+          <p className="mt-1 text-xs italic text-muted-foreground">Grille et coches conservées — recochez le gymnase pour les retrouver.</p>
         ) : (
           <p className="mt-1 text-xs text-muted-foreground">Décocher un jour le ferme sur toutes les semaines de la période ; le recocher le rouvre partout.</p>
         )}

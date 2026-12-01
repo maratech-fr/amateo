@@ -207,7 +207,7 @@ event while mounted, deliberately WITHOUT a global listener in `AppLayout`, and 
 ### Wizard store = UI only
 
 `features/wizard/store.ts` holds the current step, the furthest step reached, the mode
-(`season` | `period`) and `calendarEntryId` — **nothing else**, persisted at `version: 4`.
+(`season` | `period`), `calendarEntryId` and the open plan `planId` (`null` = the season plan) — **nothing else**, persisted at `version: 5`.
 There is **no draft blob and no `autoSave()`**: every team/venue/coach/constraint is
 POST/PUT/DELETE'd immediately via TanStack mutations. "Suivant" only validates and navigates.
 

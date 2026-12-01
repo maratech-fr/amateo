@@ -142,7 +142,7 @@ export function SlotEndField({ startTime, duration }: { startTime: string; durat
  * sinon la capacité vaut toujours 1 et le contrôle disparaît.
  *
  * Extrait dans ce module partagé pour que l'éditeur de période le réutilise sans importer
- * `VenuesStep` (qui importe déjà `PeriodVenues` — l'import inverse serait circulaire). Son
+ * `VenuesStep` (qui importe déjà `PeriodVenueGrid` — l'import inverse serait circulaire). Son
  * absence dans l'éditeur de période dégradait en silence un créneau divisible à 1 terrain
  * (revue #8 PR-B round 2).
  */

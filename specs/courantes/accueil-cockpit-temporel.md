@@ -650,7 +650,7 @@ erreur silencieuse — résolu en générant l'overlay.
 > `seasonPlanChosen=false` : une fermeture est un fait déclaré, indépendant de l'existence d'un
 > calendrier à comparer, contrairement à `conflicts` (séances à replacer) qui, lui, dépend du
 > plan choisi. Surfacée dans les trois écrans concernés — créneau BARRÉ + libellé « Indispo du X
-> au Y — titre » au grain JOUR — sur les grilles Gymnases/Réserver, `PeriodVenues` et le récap.
+> au Y — titre » au grain JOUR — sur les grilles Gymnases/Réserver, `PeriodVenueGrid` et le récap.
 > Détail : [`frontend-wizard.md`](../../frontend/docs/frontend-wizard.md).
 
 ---

@@ -315,6 +315,40 @@ export const createTeamPeriodOverride = (body: TeamPeriodOverridePayload): Promi
 export const updateTeamPeriodOverride = (id: string, body: TeamPeriodOverridePayload): Promise<TeamPeriodOverride> => api.put(`team_period_overrides/${id}`, { json: body }).json();
 export const deleteTeamPeriodOverride = (id: string): Promise<void> => api.delete(`team_period_overrides/${id}`).then(() => undefined);
 
+/** La ligne d'une équipe dans un planning, planning de saison compris (lot 6) : une par équipe et par planning. */
+export interface PlanTeam {
+  id: string;
+  schedulePlanId: string;
+  teamId: string;
+  participates: boolean;
+  sessionsPerWeek: number;
+  maxSessionsPerDay: number;
+  /** L'origine d'une ligne posée par un geste nommé (`coach_wish`, `mutualisation`) ; affichée, jamais décisive. */
+  source: string | null;
+}
+
+/** Écriture partielle d'une ligne : un champ absent garde sa valeur. */
+export interface PlanTeamPayload {
+  participates?: boolean;
+  sessionsPerWeek?: number;
+}
+
+export const listPlanTeams = (schedulePlanId: string): Promise<PlanTeam[]> => collectionAll<PlanTeam>("plan_teams", { schedulePlanId });
+export const updatePlanTeam = (id: string, body: PlanTeamPayload): Promise<PlanTeam> => api.put(`plan_teams/${id}`, { json: body }).json();
+
+/** La ligne d'un gymnase dans un planning, planning de saison compris (lot 6). */
+export interface PlanVenue {
+  id: string;
+  schedulePlanId: string;
+  venueId: string;
+  participates: boolean;
+  closureLifted: boolean;
+  dayOverrides: VenueDayMask | null;
+}
+
+export const listPlanVenues = (schedulePlanId: string): Promise<PlanVenue[]> => collectionAll<PlanVenue>("plan_venues", { schedulePlanId });
+export const updatePlanVenue = (id: string, body: { participates: boolean }): Promise<PlanVenue> => api.put(`plan_venues/${id}`, { json: body }).json();
+
 /**
  * La copie d'une règle dans un plan de période (chantier « bulle », PR 3b) : prise à la naissance de la période, avec
  * sa coche. `id` = la copie ; `constraintId` = l'identifiant émis au moteur, celui de la règle d'origine. Une ligne par

@@ -55,6 +55,8 @@ vi.mock("./api", async (orig) => ({
   listSportCategories: vi.fn(() => Promise.resolve([{ id: "cat1", name: "U11", sortOrder: 0 }])),
   listPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Elite", color: null }, { id: 2, label: "A", name: "Régional", color: null }])),
   listVenueSlots: vi.fn(() => Promise.resolve([])),
+  // Lot 6 — l'étape Équipes lit les lignes du planning ouvert (aucune équipe ici).
+  listPlanTeams: vi.fn(() => Promise.resolve([])),
   createSlot: vi.fn(() => Promise.resolve({})),
   deleteSlot: vi.fn(() => Promise.resolve()),
   listVenueOccupancies: vi.fn(() => Promise.resolve([])),

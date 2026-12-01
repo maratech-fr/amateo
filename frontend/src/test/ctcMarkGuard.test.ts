@@ -53,7 +53,6 @@ const CTC_SURFACES = [
   "features/wizard/parcImport/ParcImportModal.tsx",
   // Wizard — saisie et récap du parc d'équipes.
   "features/structure/TeamsEditor.tsx",
-  "features/wizard/steps/PeriodTeams.tsx",
   "features/wizard/steps/RecapStep.tsx",
   "features/structure/PeopleEditor.tsx",
   "features/wizard/steps/SharedTrainingBlockPanel.tsx",

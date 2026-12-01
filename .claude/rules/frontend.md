@@ -192,7 +192,7 @@ paths:
   arrondi recodé. Garde : `pillPrimitiveGuard.test.ts` (forme `rounded-full text-xs` + classe de TON
   sur une ligne ; les pastilles neutres `bg-muted`/`border-border` échappent à la garde, la revue les
   tient ; exemptions nominatives dans le test). Hors portée délibérée : les quatre indices de chargement restés en TEXTE
-  (`ClubPage` § statistiques et § offres, `PeriodTeams`, `PeriodVenues`).
+  (`ClubPage` § statistiques et § offres, `PeriodVenueGrid`).
 - **Un `onError` de mutation (toast d'erreur) vit UNE fois, au NIVEAU HOOK** (`useMutation({
   onError })`), jamais passé à `mutate(vars, { onError })` : le filet global `MutationCache.onError`
   (`shared/lib/queryClient.ts`) ne se désarme que sur le `onError` du hook, un toast posé au
