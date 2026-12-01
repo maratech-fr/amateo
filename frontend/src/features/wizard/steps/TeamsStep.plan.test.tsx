@@ -497,6 +497,28 @@ describe("étape Équipes unique — ce que la période faisait déjà", () => {
     expect(writesFor(T1), "le Fanion reste coché").toEqual([]);
   });
 
+  /**
+   * Lot 6, PR 8d (décision préréglages) : une annonce illisible ne vaut jamais « rien ne la concerne » — la fenêtre
+   * s'ouvre, dit l'échec, « Décocher » reste inactif et rien ne s'écrit. Même promesse pour une seule équipe :
+   * `UncheckTeamDialog.test.tsx` (« un échec de lecture de l'annonce se dit »).
+   */
+  it("période : « Fanion seul » dont une annonce est illisible dit l'échec, « Décocher » reste inactif, rien ne s'écrit", async () => {
+    const user = userEvent.setup();
+    openPeriod();
+    h.teams = [T1, T2, T3];
+    h.lines = [line(T1, "plan-1"), line(T2, "plan-1"), line(T3, "plan-1")];
+    h.fetchUncheckImpact.mockImplementation((planTeamId: string) =>
+      "pt-t3" === planTeamId ? Promise.reject(new Error("annonce illisible")) : Promise.resolve({ lines: [], confirmToken: `tok-${planTeamId}` }),
+    );
+    renderWithProviders(<TeamsStep />);
+
+    await user.click(screen.getByRole("button", { name: TEAMS_TEXTS.rampFanion }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(TEAMS_TEXTS.uncheckRampImpactLoadError)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: TEAMS_TEXTS.uncheckConfirm })).toBeDisabled();
+    expect(h.updatePlanTeam, "rien ne s'écrit sur une annonce illisible").not.toHaveBeenCalled();
+  });
+
   /** Lot 6, PR 8d (décision préréglages) : rien à retirer (lignes en sommeil seulement, ou aucune) = le préréglage s'applique sans fenêtre, comme avant. */
   it("période : « Fanion seul » sans rien à retirer s'applique directement, sans fenêtre", async () => {
     const user = userEvent.setup();
