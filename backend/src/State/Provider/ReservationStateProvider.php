@@ -7,7 +7,6 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\ReservationResource;
 use App\Entity\Reservation;
-use Symfony\Component\HttpFoundation\Request;
 
 /**
  * @extends AbstractStateProvider<Reservation, ReservationResource>

@@ -152,15 +152,13 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   // résout l'ancre.
   // Hors ancre certaine, ne PAS lire : on servirait le socle.
   const periodAnchor = usePeriodAnchor(periodEntryId);
-  // En mode période, seul l'état `period` autorise la lecture : `base` (mode période
-  // rehydraté sans entrée) lirait le SOCLE et le présenterait comme la période.
-  const { data: reservations = [] } = useReservations(periodAnchor.planId, periodMode ? "period" === periodAnchor.state : anchorIsWritable(periodAnchor));
+  // En mode période, seul l'état `period` autorise la lecture : sans lui, on lirait le planning de saison et on le
+  // présenterait comme la période. Hors mode période, le planning de saison est lu.
+  const { data: reservations = [] } = useReservations(periodAnchor.planId, periodMode ? anchorIsWritable(periodAnchor) : true);
   // #12 — les blocs de mutualisation de la portée courante : une case dont l'ensemble réservé est
   // EXACTEMENT un bloc compte pour UN occupant (le groupe), pas « partielle » (le serveur, règle b,
-  // ferme déjà la case). Même portée que les réservations ; en socle on écarte les blocs de période.
-  const scopePlanId = periodMode ? periodAnchor.planId : null;
-  const { data: allSharedBlocks = [] } = useSharedTrainingBlocks(scopePlanId);
-  const scopedBlocks = null === scopePlanId ? allSharedBlocks.filter((b) => null === b.schedulePlanId) : allSharedBlocks;
+  // ferme déjà la case). Même portée que les réservations ; le serveur ne sert que les blocs du planning lu.
+  const { data: scopedBlocks = [] } = useSharedTrainingBlocks(periodMode ? periodAnchor.planId : null);
   // #8 PR-B — une période POSSÈDE désormais sa grille (elle n'est plus héritée en lecture
   // seule) : la règle « gymnase sans créneau » doit donc s'y appliquer AUSSI, mais sur les
   // créneaux de la PÉRIODE et en épargnant les gymnases explicitement désactivés (dont
@@ -197,14 +195,14 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   if ("failed" === periodAnchor.state) {
     return { errors: ["La période n'a pas pu être chargée — impossible de vérifier ses réglages."], warnings: [] };
   }
+  // Mode période SANS entrée résolue (store rehydraté partiellement) : aucune période n'est nommée. Sans ce blocage,
+  // le verdict sortait VERT — calculé sur le planning de saison — pendant que ConstraintsStep affichait « Aucune
+  // période sélectionnée » : deux vérités.
+  if (periodMode && null === periodEntryId) {
+    return { errors: ["Aucune période sélectionnée — revenez au calendrier et rouvrez la période."], warnings: [] };
+  }
   if (periodMode && "absent" === periodAnchor.state) {
     return { errors: ["Cette période n'a pas encore d'espace de travail — utilisez « Adapter » pour en créer un."], warnings: [] };
-  }
-  // Mode période SANS entrée résolue (store rehydraté partiellement) : l'ancre vaut
-  // `base`. Sans ce blocage, le verdict sortait VERT — calculé sur le socle — pendant
-  // que ConstraintsStep affichait « Aucune période sélectionnée » : deux vérités.
-  if (periodMode && "base" === periodAnchor.state) {
-    return { errors: ["Aucune période sélectionnée — revenez au calendrier et rouvrez la période."], warnings: [] };
   }
   // Ancre encore en vol : neutre mais bloquant, comme les autres premiers chargements.
   if (periodMode && "loading" === periodAnchor.state) {
@@ -291,7 +289,7 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
     };
   }
   if ("constraints" === stepId) {
-    return { errors: [], warnings: computeReservationWarnings(reservations, teams, venues, slots, allSharedBlocks) };
+    return { errors: [], warnings: computeReservationWarnings(reservations, teams, venues, slots, scopedBlocks) };
   }
   if ("recap" === stepId) {
     const errors: string[] = [];

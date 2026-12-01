@@ -58,5 +58,4 @@ final class SoclePlan
             ['pid' => $planId],
         );
     }
-
 }
