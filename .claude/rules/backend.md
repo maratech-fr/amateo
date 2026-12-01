@@ -51,6 +51,14 @@ Ce fichier ne remplace pas `backend/AGENTS.md` : référence du domaine, à lire
     `rm -rf var/cache/*` dans php-fpm, puis ré-export.
   - **`BaseContext::dbalScalar` (Behat)** rend `''` sur un `SELECT` sans ligne : `''` veut dire « absent »,
     jamais une valeur ; pour vérifier une absence, préférer `COUNT(*)` (toujours une ligne).
+  - **État de référence de Behat** (`backend/tests/Behat/ReferenceState.php`, mécanique : `backend/docs/commands.md` § Behat a sa base) :
+    une propriété statique d'un trait est propre à chaque classe qui l'utilise — ce qui doit
+    survivre d'un scénario à l'autre vit dans `ReferenceState::shared()`, pas dans le trait ;
+    `buildSmallClub()` est la PREMIÈRE écriture de son scénario (il peut restaurer la base : tout ce
+    qui précède est perdu) ; jamais de jeton gardé en mémoire (la restauration défait la session,
+    il est reforgé par `mintToken`) ; tout DDL de base passe par les quatre fabriques de
+    `ReferenceState` (liste fermée de cinq noms), jamais par un SQL écrit à la main ; la
+    restauration coupe les connexions à `amateo_behat` (worker compris : `doctrine_ping_connection`).
   - **`messenger-worker` garde le code chargé à son démarrage** (sortie par `--time-limit=3600` ou
     `cache:clear`, `restart: unless-stopped` le relance) : après un changement de handler/service de la
     génération async, `docker compose restart messenger-worker`. `restart php-fpm` change son IP et

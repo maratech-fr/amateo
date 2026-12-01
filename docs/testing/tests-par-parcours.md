@@ -22,8 +22,18 @@
   la même génération se fondent : le second devient une ligne « Alors » du premier. Sous le plafond
   de temps d'une suite (`test-time-ceiling.json`), l'ordre est : accélérer, fusionner, puis
   question au fondateur ; le plafond ne remonte que sur sa ligne datée dans le corps de la PR.
-- **Décor réaliste** : la préparation passe par l'API (le geste réel du gestionnaire) ; le SQL
-  direct est réservé au nettoyage et au pointage.
+- **Décor réaliste** : le petit club de test est bâti par l'API (le geste réel du gestionnaire),
+  puis généré et validé par le vrai moteur, pendant le lancement de Behat. La base est alors
+  sauvegardée — c'est l'état de référence, nu puis validé — et restaurée au début de chaque
+  scénario qui demande un petit club ; un scénario qui modifie le club avant de générer paie une
+  vraie génération. Rien n'est posé à la main : l'état restauré est celui que l'application a
+  produit pendant ce lancement. `un-petit-club-se-genere-par-l-api.feature` bâtit un club par l'API
+  sans état de référence, puis fabrique l'état de référence et prouve qu'il se reprend à
+  l'identique. La restauration ne sait effacer que la base de Behat, `amateo_behat`. Trois états
+  existent : sans petit club, club nu, planning validé ; un scénario sur petit club rend la base
+  sans petit club. `buildSmallClub()` est la première écriture de son scénario. Le SQL direct reste
+  réservé au nettoyage et au pointage. Mécanique et limites : `backend/docs/commands.md` § Behat a
+  sa base.
 - **Les parcours décrivent comment PENSE le gestionnaire**, pas ce que fait Amateo : un écart entre
   le parcours et le code est soit un test à réécrire, soit un **manque produit** (ligne de roadmap).
 - **Lisibilité** : chaque test énonce en UNE phrase — docblock ou nom — la promesse qu'il protège.
