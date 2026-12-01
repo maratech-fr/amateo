@@ -395,10 +395,10 @@ chantiers à comportement serveur avancent en parallèle.
 | Falsification | `tank` | Couper la garde et voir le rouge, la rétablir et voir le vert, puis jouer les suites de la zone touchée | À la fin |
 
 - **Prendre** : `make epreuve-status`, puis `make epreuve-up WT=<worktree>`. Une seule suite :
-  `vendor/bin/behat --suite=<nom>` dans le conteneur PHP de la stack d'épreuve (`make -C backend
-  behat` joue tout et redémarre les workers).
+  `make -C backend behat SUITE=<nom>` (sans `SUITE`, il joue tout) ; la base `amateo_behat` est
+  recréée à chaque run et `vendor/bin/behat` lancé à la main est refusé par la garde de Behat.
 - **Rendre** : aucun run Behat en cours (on attend sa fin : un run tué laisse des générations
-  fantômes) ; `make epreuve-down` ; son travail commité dans son worktree ; une ligne au rapport —
+  fantômes et un `backend/.env.local` marqué, `make play` — `backend/docs/commands.md` §Behat a sa base) ; `make epreuve-down` ; son travail commité dans son worktree ; une ligne au rapport —
   suite jouée, verdict, durée. L'occupant suivant repart d'une base PostgreSQL vide et reseedée
   (`epreuve-up` la refait à chaque montée).
 - **Redis garde ses volumes à la descente** : file Messenger et verrous de génération et de

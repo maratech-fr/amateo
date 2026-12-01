@@ -67,7 +67,7 @@ version MAJEURE** attend la décision du fondateur sur sa fiche (étape 1, point
 4. Dépendance **runtime** backend ou engine touchée (pas dev-only) → redémarrer les containers
    longue durée (`docker compose restart engine messenger-worker`). **Behat** : le gate reste le
    job CI `functional-tests` (CLAUDE.md §7 étape 5) — pas de run local systématique ici non plus ;
-   un `make -C backend behat` local (sous `with-sandbox.sh`) ne se justifie que si la CI est
+   un `make -C backend behat` local (sur sa base `amateo_behat`) ne se justifie que si la CI est
    bloquée ou pour diagnostiquer un Behat rouge en CI.
 
 ## Étape 2 — Par PR : réparer si rouge

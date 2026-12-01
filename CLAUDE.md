@@ -44,7 +44,7 @@ make start | stop | install | test | lint     # root orchestration
 make bootstrap              # JWT keypair + create/migrate dev DB — re-run after a pull adds migrations
 cd backend && make test     # PHPStan(lvl8) + CS-Fixer + PHPUnit testsuite Unit SEULEMENT (§10.1)
 cd backend && make tests-complete             # miroir exact de la CI — vert requis AVANT de demander le GO de merge (§10.1)
-cd backend && make behat    # tests fonctionnels Gherkin FR (API réelle) — `with-sandbox.sh` en mode play
+cd backend && make behat    # tests fonctionnels Gherkin FR (API réelle) — base `amateo_behat` recréée à chaque run (`backend/docs/commands.md`)
 cd engine  && make test     # ruff (+format --check) + mypy + bandit + deptry + pytest  | make format
 make -C frontend dev        # Dockerized Vite :5173 (proxies /api, /.well-known/mercure)
 make -C frontend e2e        # Playwright entièrement dockerisé — exige stack + dev lancés
