@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTodayOverride } from "@/shared/lib/clock";
 
 import { CockpitPage } from "./CockpitPage";
-import { addDays, monthWindow, todayISO } from "./lib/date";
 import { PUBLIC_HOLIDAY_HORIZON_DAYS } from "./RadarPanel";
 import { COCKPIT_TEXTS } from "./texts";
 
@@ -127,16 +126,18 @@ describe("CockpitPage state machine", () => {
     expect(document.body).not.toHaveTextContent(COCKPIT_TEXTS.socleNotValidatedHint);
   });
 
+  // Les deux fenêtres partent de l'horloge PARTAGÉE, jamais de l'horloge réelle : figée au
+  // 2026-12-20, la grille de décembre 2026 (lundi-premier, 6 semaines) court du 30 novembre au
+  // 10 janvier, et l'horizon du radar du 20 décembre au 20 + PUBLIC_HOLIDAY_HORIZON_DAYS.
   it("fetches public holidays on two explicit windows: visible month grid + radar horizon", () => {
+    setTodayOverride("2026-12-20");
     meData = { seasonPlan: { id: "p1", name: "Planning", chosenScheduleId: "s1", hasFinishedVersion: true } };
     renderCockpit();
 
-    const now = new Date();
-    const grid = monthWindow(now.getFullYear(), now.getMonth());
-    const today = todayISO();
+    expect(PUBLIC_HOLIDAY_HORIZON_DAYS).toBe(30);
     expect(publicHolidayWindows).toEqual([
-      [grid.from, grid.to],
-      [today, addDays(today, PUBLIC_HOLIDAY_HORIZON_DAYS)],
+      ["2026-11-30", "2027-01-10"],
+      ["2026-12-20", "2027-01-19"],
     ]);
   });
 });
