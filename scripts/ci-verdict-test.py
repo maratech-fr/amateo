@@ -52,7 +52,8 @@ SHA = "c0ffee" + "0" * 34
 HEAD = "ab12cd3" + "f" * 33
 LOT_HEAD = "1234567" + "e" * 33
 
-# Les 16 jobs du gate complet d'une PR vers `main` : les 15 checks requis et la perf du moteur.
+# Les 18 jobs du gate complet d'une PR vers `main` : les 15 checks requis, la perf du moteur et les
+# deux moitiés de Behat (« Functional Tests (Behat) », check requis, n'est que leur chapeau).
 FULL_GATE = (
     "Backend Tests (suite + couverture)",
     "Blocking Tests",
@@ -64,6 +65,8 @@ FULL_GATE = (
     "Engine semantics",
     "Frontend (build + unit)",
     "Functional Tests (Behat)",
+    "Functional Tests (Behat) 1/2",
+    "Functional Tests (Behat) 2/2",
     "Lint",
     "PHPStan & CS-Fixer",
     "Preflight",
@@ -72,7 +75,7 @@ FULL_GATE = (
     "Semgrep (security gate)",
 )
 
-MSG_PROVED = "Verdict : la PR #12 a joué le gate complet (run 4370, 16 jobs réussis)."
+MSG_PROVED = "Verdict : la PR #12 a joué le gate complet (run 4370, 18 jobs réussis)."
 MSG_NO_PR = (
     "Aucune PR mergée vers main ne porte ce commit après 2 minutes d'attente : le gate complet n'est pas prouvé. "
     "Si la PR vient d'être mergée, relance ce job (« Re-run jobs ») : le run garde son identifiant."
@@ -187,7 +190,7 @@ class VerdictCase(unittest.TestCase):
 
 class ProvedGate(VerdictCase):
     def test_a_squash_merge_whose_run_played_the_full_gate_is_proved(self):
-        """Squash : la PR #12, base `main`, porte ce commit ; son run a réussi ses 16 jobs."""
+        """Squash : la PR #12, base `main`, porte ce commit ; son run a réussi ses 18 jobs."""
         runs, by_run = gate_run()
         gh = FakeGitHub([pull(12)], runs, by_run)
 
@@ -283,7 +286,7 @@ class NotTheFullGate(VerdictCase):
 
         code, message = self.verdict(gh)
         self.assertEqual(1, code)
-        self.assertTrue(message.startswith("La PR #12 n'a pas joué le gate complet : 16 jobs ne sont pas réussis ("), message)
+        self.assertTrue(message.startswith("La PR #12 n'a pas joué le gate complet : 18 jobs ne sont pas réussis ("), message)
         self.assertIn("« Backend Tests (suite + couverture) » sauté", message)
         self.assertTrue(message.endswith("(run 4370)."), message)
 
