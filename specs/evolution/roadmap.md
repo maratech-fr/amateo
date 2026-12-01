@@ -33,11 +33,7 @@
 > [`fermetures-de-gymnase-plan.md`](fermetures-de-gymnase-plan.md) (P4-484) ·
 > [`fermeture-matchs-a-placer.md`](fermeture-matchs-a-placer.md) (P4-511 ; dossier de réouverture d'un chantier arrêté) ·
 > [`lot-double-contexte-restes.md`](lot-double-contexte-restes.md) (P4-611 à P4-614 ; lot clos, besoins non cadrés, PR 2 abandonnée) ·
-> [`deplacer-verrouille-creneaux-reserves.md`](deplacer-verrouille-creneaux-reserves.md) (chantier « déplacer verrouille » ; plan suspendu, partie A non commencée, partie B livrée) ·
-> [`duplications-de-verite.md`](duplications-de-verite.md) (doctrine du motif « une vérité, deux endroits » —
-> le test de fusion réutilisé par `documentation-update`, les duplications délibérées à ne jamais mutualiser.
-> Reste **D-11**, dormant : `match_day` est NULL sur toutes les équipes et aucun écran ne l'expose — à traiter
-> le jour où le champ sera exposé, pas avant).
+> [`deplacer-verrouille-creneaux-reserves.md`](deplacer-verrouille-creneaux-reserves.md) (chantier « déplacer verrouille » ; plan suspendu, partie A non commencée, partie B livrée)
 >
 > ⚠ **Cette liste ne contient QUE de l'ouvert, et c'est une règle d'entretien** : un fichier de détail dont
 > l'item est soldé **quitte cette liste ET le dépôt** — l'historique vit dans git, et un cadrage pré-décision

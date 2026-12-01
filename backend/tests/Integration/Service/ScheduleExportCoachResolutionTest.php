@@ -34,7 +34,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * club+saison et ORDONNÉE comme l'endpoint que lit l'écran. L'écran reçoit `team_coaches` dans
  * l'ordre `e.id ASC` imposé par {@see AbstractStateProvider::provideCollection}
  * (« Deterministic order on the UUID PK ») et prend le 1er MAIN dans cet ordre
- * (`frontend/src/features/planning/PlanningPage.tsx:402-409`, consommé par `grid.ts::slotCoachId`).
+ * (`frontend/src/features/planning/lib/usePlanningView.ts:83-86`, consommé par `grid.ts::slotCoachId`).
  * L'export doit suivre le MÊME tri, sinon il nommerait un AUTRE coach que l'écran pour une équipe
  * à deux coachs principaux.
  *

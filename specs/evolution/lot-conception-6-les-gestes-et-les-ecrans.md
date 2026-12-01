@@ -722,6 +722,11 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 - (g) **Tests** : `ValidatedPeriodDeletionTest` est bloquant (`ci.yml`, `blocking-tests.md`) ; `/rework` est ajouté à SEC-07 (`ManagementRoleTest`, `MemberWriteSweepTest`).
 - (h) **Limites** : (1) l'isolation 404 de `deletion-impact` est prouvée au vert, jamais vue rouge : la RLS masque encore, et la désactiver en base de test a été refusé par les permissions ; (2) pas de scénario Behat pour la suppression avec annonce, elle est couverte par le NR bloquant PHPUnit et par vitest ; (3) `VenueClosureCard` garde `ConfirmDialog` ; (4) revue de sécurité, round 1 : F1 corrigé ; F2 : `confirm` n'est pas documenté dans l'OpenAPI du DELETE, comme pour l'équipe ; F3 corrigé ; H1, hors périmètre : « Charger » prend un verrou différent de la validation et de la suppression et ne relit rien sous ce verrou, plausible, non prouvé, et la PR élargit la fenêtre ; les jetons `forSlot` et `build()` (équipe, gymnase, coach) n'engagent que des nombres, ils existaient avant la PR et ne sont pas corrigés.
 
+**Livrée le 2026-12-01 (PR 10), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **La page est découpée sans changement de comportement** : `PlanningPage.tsx` garde son export et ses propriétés ; son corps passe dans `lib/usePlanningData.ts`, `lib/usePlanningView.ts`, `PlanningBanners.tsx`, `PlanningWorkspace.tsx`, `PlanningGridArea.tsx` et `PlanningDialogs.tsx` (sept fichiers avec la page, aucun au-dessus de 500 lignes). Aucun test n'est modifié autrement que mécaniquement : la liste de `hardcodedTextGuard` reçoit les quatre composants (le JSX découpé reste policé comme l'était l'original), et un commentaire de `ScheduleExportCoachResolutionTest` pointe vers `usePlanningView`.
+- (b) **Documents** : l'ADR-0011 « Cocher dans un planning, supprimer dans la structure » (`docs/architecture/adr-0011-check-in-planning-delete-in-structure.md`, ligne dans `adr-index.md`) ; D-11 retiré (le champ n'existe plus) : `duplications-de-verite.md` reste au dépôt, sans ligne ouverte, et sort de la liste des fichiers de détail de la roadmap.
+- (c) **Limite écrite** : la garde `deleteConfirmGuard` ne voyait déjà pas un `deleteMutation.mutate` sans confirmation dans `PlanningPage`, puisqu'elle juge un fichier entier. La confirmation réelle est `PlanningToolbar.tsx:285-290`. Aucun test ne prouve que `onDelete` n'est appelé qu'après la confirmation (reste (b) de l'annexe 2).
+
 ### A3. Contrats nouveaux (remplacent ou complètent le §5)
 
 ```php
@@ -998,6 +1003,8 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - L5:290 — écriture en console : `cache.schedule` périmé (`CacheInvalidationListener` à `kernel.terminate`).
 - L5:245, L9:218 — tests instables : `ClubActivityTraceTest` (minuit Paris) ; `plan-de-periode-en-overlay.feature:46`.
 - L5:290, L9:217, L9:534 — `member-read-only.spec.ts` jamais joué ; rendu Membre de l'encart de trajet non capturé.
+- (a) *Décision du fondateur, 2026-12-01.* Les jetons `DeletionImpactCounter::forSlot` et `build()` (équipe, gymnase, coach) n'engagent que des nombres ; ils doivent engager les éléments, sur le patron de `forCalendarEntry` (PR 9). Exemple : la suppression d'une équipe annonce « 1 réservation (mardi 18h) » ; la réservation est remplacée par une autre (jeudi 19h) avant la confirmation ; l'ancien jeton ne doit plus confirmer.
+- (b) Un test de `PlanningToolbar` qui prouve que `onDelete` n'est appelé qu'après la confirmation (`PlanningToolbar.tsx:285-290`).
 - L7:192 = P4-618 (1)(2) — trois lecteurs de types de conflit exemptés (`ConflictTypeListParityTest.php:62-65`) ; docblock `conflictResolution.ts:37` vers `FAMILY_EXTRA` disparu.
 - P4-618 (3)(4), L7:174 — vues enregistrées saison courante seule ; clés de tableau en clair dans les empreintes. P4-618 (5) déjà levé (`Lot7MigrationChainTest.php`) : la ligne se met à jour, et quitte la roadmap quand tout est levé.
 - L7:278 — `CompetitionRegistry::engage()` (`:107`) 500 → 422.
