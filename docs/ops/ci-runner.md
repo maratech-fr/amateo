@@ -30,8 +30,8 @@ de ressources (mémoire, vCPU) ; il n'y a ni cgroup ni limite mémoire par conte
 
 | Variable de dépôt | Valeur sur la VM | Label du runner | Jobs |
 |---|---|---|---|
-| `CI_RUNS_ON` | `amateo-light` | `amateo-light` (runner 3 seul) | les jobs « légers » du gate complet : `preflight`, `lint`, `secrets-scan`, `semgrep`, `dependency-audit`, `phpstan`, `rector`, `blocking-tests`, `engine-tests`, `engine-perf`, `engine-semantics` |
-| `CI_RUNS_ON_HEAVY` | `amateo-heavy` | `amateo-heavy` (runners 1 et 2) | les jobs « lourds » du gate complet : `frontend`, `backend-tests`, `e2e`, `functional-tests`, `build-docker` ; ; le job de `visual-baselines.yml` et les deux jobs de `quality-weekly.yml` (§8) |
+| `CI_RUNS_ON` | `amateo-light` | `amateo-light` (runner 3 seul) | les jobs « légers » du gate complet : `preflight`, `lint`, `secrets-scan`, `semgrep`, `dependency-audit`, `phpstan`, `rector`, `blocking-tests`, `engine-tests`, `engine-perf`, `engine-semantics`, `functional-tests` (le chapeau de Behat, §8) |
+| `CI_RUNS_ON_HEAVY` | `amateo-heavy` | `amateo-heavy` (runners 1 et 2) | les jobs « lourds » du gate complet : `frontend`, `backend-tests`, `e2e`, `functional-tests-a` et `functional-tests-b` (les deux moitiés de Behat, §8), `build-docker` ; ; le job de `visual-baselines.yml` et les deux jobs de `quality-weekly.yml` (§8) |
 | `CI_RUNS_ON_LOT` | `amateo` (réserve, §9) | `amateo` (les 3 runners) | `lot-gate` (« Lot Gate ») |
 | `CI_RUNS_ON_VERDICT` | `amateo` (réserve, §9) | `amateo` (les 3 runners) | `main-verdict` (« Main Verdict ») |
 
@@ -232,8 +232,8 @@ sur les autres, à enchaîner VM allumée.
   Un rouge ne bloque aucun merge : `make ci-mesure` lit la conclusion du dernier run et imprime la
   ligne de roadmap à ouvrir. VM éteinte le lundi : le job attend, et au-delà de 24 h
   `gh workflow run quality-weekly.yml`. La couverture du moteur reste dans chaque run.
-- **Plafond de temps par suite** : `test-time-ceiling.json` (racine ; `backend`, `behat`, `e2e`,
-  `frontend`, `engine` ; plafond en secondes, marge en pourcentage). `scripts/suite-time.py --suite
+- **Plafond de temps par suite** : `test-time-ceiling.json` (racine ; `backend`, `behat`, `behat-b`,
+  `e2e`, `frontend`, `engine` ; plafond en secondes, marge en pourcentage). `scripts/suite-time.py --suite
   <nom> --seconds "$SECONDS"` est le dernier acte de chaque suite dans `ci.yml` : verdict
   (code 1 au-dessus du plafond) seulement sur la VM, indicatif sur un runner hébergé. Plafonds
   initiaux : la médiane du jour plus un quart ; ils descendent au bilan de lot (le plus petit de
@@ -245,6 +245,34 @@ sur les autres, à enchaîner VM allumée.
   la base est `main` : la ligne y est redemandée. Plafond rouge : `make ci-mesure RUN=<id>` dit si la
   base a dérivé, si la suite est au plafond par accumulation, ou si c'est du bruit (relancer une
   fois) ou la PR elle-même.
+- **Behat en deux moitiés et un chapeau** : `functional-tests-a` (« Functional Tests (Behat) 1/2 »)
+  et `functional-tests-b` (« … 2/2 ») jouent chacun une moitié des suites de `backend/behat.dist.php`
+  (`backend/behat-moitie.php`, liste de la moitié b ; une suite nouvelle tombe en a), mêmes steps
+  (ancre YAML, alias), moitié et clé de plafond lues de l'`env` du job (`BEHAT_MOITIE`,
+  `BEHAT_PLAFOND`), délai de 30 min chacun. `functional-tests`, nom « Functional Tests (Behat) »
+  inchangé, est le **chapeau** : runner léger, aucun test, un seul step « Behat halves verdict »,
+  rouge si une moitié n'est pas `success`. Il porte le check requis de `main`.
+  - **La clé `behat` change de sens sans changer de nom** : suite entière avant la coupe, moitié 1/2
+    après. Les deux séries ne se comparent pas (médianes de `ci-mesure`, plafond). `behat-b` est la
+    moitié 2/2 ; `ci-mesure` lit chaque clé sur le job de sa moitié.
+  - **Borne de création** : `behat` + `behat-b` ≤ 950 s, assertion de `CiWorkflowRegimeTest`. Elle
+    bloque ensuite tout relèvement : relever un plafond Behat demande, en plus de la ligne datée du
+    fondateur par clé, de changer cette constante. Un lot qui ajoute des exécutions Behat (le lot
+    de conception) la dépassera : la décision se prend à sa PR finale, par le fondateur.
+  - **Ligne de création** : « Plafond behat-b créé à N s : décision du fondateur du AAAA-MM-JJ. » dans
+    le corps de la PR. **Aucun outil ne la vérifie** (`--never-rises` ne contrôle que les clés
+    d'avant) : c'est une trace, pas une garde.
+  - **Parallélisme** : les deux moitiés peuvent tourner en même temps sur la VM ; les plafonds de
+    départ n'ont **aucune mesure en parallèle** derrière eux. À mesurer sur un gate complet avant de
+    les baisser.
+  - **Chapeau** : `always()` — il tourne même sur un run annulé (un check requis sauté vaut succès) et
+    occupe quelques secondes le runner léger. Sur une PR de fork il est « skipping » : `Preflight` bloque.
+  - **Relevé** : `make ci-releve` ne montre pas le chapeau (filtre `ECHO_STEPS` sur le step échoué, pas
+    sur le nom du job : un Behat rouge d'avant la coupe, de même nom, reste classé). Un chapeau rouge
+    sans moitié rouge est visible par `gh pr checks`, pas au relevé.
+  - **Relance** : « Re-run failed jobs » rejoue la moitié rouge et le chapeau.
+  - **Retour arrière** : retirer la clé `behat-b` est refusé par `--never-rises` ; il demande une
+    ligne du fondateur.
 - **Compteur** : `make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>] [CYCLE_DAY=<jour>]`, lecture
   seule (`gh` du poste ; `python3 -I scripts/ci-mesure.py --today AAAA-MM-JJ` fixe le jour de référence,
   seule horloge du cycle et de la fenêtre des runs, que le `Makefile` ne passe pas). Il imprime les minutes « Actions Linux » facturées depuis le jour de
@@ -255,7 +283,8 @@ sur les autres, à enchaîner VM allumée.
   hebdomadaire et la part de test du diff `PART...HEAD`. Code retour 3 à 75 % du quota, 4 à 90 %.
   Qui le lance : l'orchestrateur avant chaque `gh pr create` vers un lot et à chaque bilan de lot ;
   entre deux lectures, seuls les courriels de GitHub alertent.
-- **Temps d'un run Behat** : `make behat-temps LOG=<journal>` ou `JOB=<id de job GitHub>` (le `gh` du
+- **Temps d'un run Behat** (par moitié : un journal ou un `JOB` = une moitié, le chapeau n'en a pas ; en
+  local, `MOITIE=a` puis `MOITIE=b`, chacune horodatée à part) : `make behat-temps LOG=<journal>` ou `JOB=<id de job GitHub>` (le `gh` du
   poste ; lecture seule, sans Docker, lançable depuis toute copie). Le journal doit être horodaté ligne
   à ligne : un journal de job GitHub l'est ; en local, `vendor/bin/behat … | python3 -I
   scripts/behat-temps.py horodater > behat.log`. Le rapport donne le total, réparti en mise en place

@@ -77,7 +77,8 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   unique, gardée par `BlockingTestsListMatchesCiTest` (⇄ `ci.yml`, les deux sens). Ce que chaque
   test garde en détail : **son propre docblock**.
 - Dans `ci.yml`, tout job du gate complet a `needs: preflight` ; seul `build-docker` attend en plus
-  `blocking-tests` et `engine-tests`. Les autres required checks (`rector`, `dependency-audit`,
+  `blocking-tests` et `engine-tests` ; le chapeau `functional-tests` (Behat) attend ses deux moitiés
+  `functional-tests-a` et `-b`. Les autres required checks (`rector`, `dependency-audit`,
   `secrets-scan`, `semgrep`, `engine-semantics`, `functional-tests`, `backend-tests`, `frontend`…)
   ne dépendent pas du gate bloquant.
 
