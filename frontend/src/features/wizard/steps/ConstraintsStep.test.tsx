@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   createMut: vi.fn(),
   updateMut: vi.fn(),
   deleteMut: vi.fn(),
+  // Lot 6, PR 8b : la lecture des règles du plan échoue (le double rend `isError` et sa relance).
+  constraintsFailed: false,
+  constraintsRefetch: vi.fn(),
   list: [] as Constraint[],
   resCreate: vi.fn(),
   resDelete: vi.fn(),
@@ -79,6 +82,9 @@ vi.mock("../queries", () => ({
     constraintsArg.value = planId;
     if (false === enabled) {
       return { data: [] };
+    }
+    if (h.constraintsFailed) {
+      return { data: undefined, isError: true, refetch: h.constraintsRefetch };
     }
     if (null != planId && planId in h.byEntry) {
       return { data: h.byEntry[planId] };
@@ -1978,6 +1984,70 @@ describe("ConstraintsStep — période : les règles du plan, avec les gestes du
 
     expect(h.updateMut).toHaveBeenCalledTimes(1);
     expect(h.updateMut.mock.calls[0][0]).toMatchObject({ id: COPY.id });
+  });
+
+  // Repris de l'ancien panneau des copies (`PeriodSteps.test.tsx`, « a TEAM constraint of a paused team is
+  // non-applicable »), retiré avec son objet ; décision : manque à rétablir. Une règle d'équipe dont l'équipe ne
+  // participe pas à ce planning ne part pas au moteur (`PeriodConstraintSelector`) : sa case n'est pas une promesse
+  // qu'on pourrait tenir. Elle reste listée, non cochée et désactivée, et un clic n'écrit rien.
+  it("une règle d'équipe dont l'équipe ne participe pas à ce planning est non applicable : case décochée, désactivée, aucun clic n'écrit", async () => {
+    const user = userEvent.setup();
+    activeTeamsState.pausedIds = new Set([COPY.scopeTargetId as string]);
+    renderWithProviders(<ConstraintsStep />);
+
+    const copyRow = rowOf(COPY.id);
+    expect(copyRow).not.toBeNull();
+    const toggle = within(copyRow as HTMLElement).getByRole("checkbox");
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    expect(h.updateMut).not.toHaveBeenCalled();
+  });
+
+  // Repris de l'ancien panneau des copies (« hides a CLUB+targetTag constraint when every tagged team is paused »),
+  // manque à rétablir : une règle de club qui vise un groupe dont aucune équipe ne participe n'a aucun effet sur la
+  // demande ; elle n'est pas listée. Témoin : la règle d'un groupe dont une équipe participe l'est.
+  it("une règle de club qui vise un groupe dont aucune équipe ne participe n'est pas listée ; celle d'un groupe actif l'est", () => {
+    h.tags = [
+      { id: "tag-adu", name: "ADULTE", color: null, isSystem: true, axis: "AGE" },
+      { id: "tag-sen", name: "SENIOR", color: null, isSystem: true, axis: "AGE" },
+    ];
+    h.tagAssignments = [
+      { id: "a1", teamId: "t1", tagId: "tag-adu", seasonId: "s1" },
+      { id: "a2", teamId: "t2", tagId: "tag-sen", seasonId: "s1" },
+    ];
+    activeTeamsState.pausedIds = new Set(["t1"]);
+    const asleep = { ...COPY, id: "cp-adultes", name: "Groupe Adulte · pas avant 20:30", scope: "CLUB", scopeTargetId: null, config: { targetTag: "ADULTE", minStartTime: "20:30" }, copiedFromId: "r-adultes" } as Constraint;
+    const awake = { ...COPY, id: "cp-seniors", name: "Groupe Senior · pas avant 20:30", scope: "CLUB", scopeTargetId: null, config: { targetTag: "SENIOR", minStartTime: "20:30" }, copiedFromId: "r-seniors" } as Constraint;
+    h.byEntry = { [PERIOD_PLAN]: [asleep, awake] };
+    try {
+      renderWithProviders(<ConstraintsStep />);
+
+      expect(rowOf(awake.id)).not.toBeNull();
+      expect(rowOf(asleep.id)).toBeNull();
+    } finally {
+      h.tags = [];
+      h.tagAssignments = [];
+    }
+  });
+
+  // Repris de l'ancien panneau des copies (« on a period-rules ERROR, renders the panel and says so — never 'aucune
+  // contrainte', no toggle », revue #284), manque à rétablir : un échec de lecture des règles du plan n'est jamais une
+  // liste vide (le gestionnaire conclurait qu'aucune règle ne s'applique) ; il se dit, sans case, et se relance.
+  it("un échec de lecture des règles du plan se dit et se relance, jamais comme une liste vide", async () => {
+    const user = userEvent.setup();
+    h.constraintsFailed = true;
+    try {
+      renderWithProviders(<ConstraintsStep />);
+
+      expect(screen.queryByText(WIZARD_TEXTS.noConstraintsInFamily)).toBeNull();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      await user.click(screen.getByRole("button", { name: WIZARD_TEXTS.retry }));
+      expect(h.constraintsRefetch).toHaveBeenCalled();
+    } finally {
+      h.constraintsFailed = false;
+    }
   });
 });
 

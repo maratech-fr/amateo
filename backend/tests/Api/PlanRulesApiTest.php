@@ -212,6 +212,44 @@ final class PlanRulesApiTest extends WebTestCase
         self::assertTrue($this->isActive($this->ruleCopy), 'la copie garde sa coche');
     }
 
+    /**
+     * Abus (lot 6, PR 8b, revue de sécurité F1) : une copie de période ne change jamais d'entrée de calendrier. La dater
+     * de l'entrée de Pâques la ferait sortir des règles de février et entrer dans la sélection datée de Pâques, sous le
+     * même identifiant émis au moteur que la copie de Pâques. Refusé 422, rien n'est écrit, et la liste de Pâques ne la
+     * sert pas ; témoin : la même copie, renvoyée avec sa propre entrée (aucune, comme la ligne servie), s'écrit.
+     */
+    public function testACopyNeverMovesToAnotherCalendarEntry(): void
+    {
+        $easterEntry = $this->entryOf($this->easter);
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        $this->send('PUT', '/api/constraints/' . $this->ruleCopy, $this->ruleBody(['calendarEntryId' => $easterEntry]));
+
+        self::assertSame(422, $this->httpStatus(), 'une copie ne se date pas d\'une autre entrée : ' . $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+        self::assertNull($this->em()->getConnection()->fetchOne('SELECT calendar_entry_id FROM "constraint" WHERE id = ?', [$this->ruleCopy]), 'la copie reste sans entrée, dans février');
+        self::assertNull($this->itemWithId($this->listOf('constraints', $this->easter), $this->ruleCopy), 'Pâques ne sert pas la copie de février');
+
+        $this->send('PUT', '/api/constraints/' . $this->ruleCopy, $this->ruleBody(['calendarEntryId' => null, 'isActive' => false]));
+        self::assertSame(200, $this->httpStatus(), 'témoin : la copie renvoyée avec sa propre entrée s\'écrit — ' . $this->client->getResponse()->getContent());
+        self::assertFalse($this->isActive($this->ruleCopy), 'témoin : la coche est écrite');
+    }
+
+    /**
+     * Abus (revue de sécurité F1) : un `calendarEntryId` qui n'est pas un identifiant, sur une copie de période comme sur
+     * une règle du planning de saison, est refusé proprement (400 ou 422, jamais 500 ni détail SQL), et rien n'est écrit.
+     */
+    public function testAMalformedCalendarEntryIdIsRefusedCleanly(): void
+    {
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        foreach (['la copie de février' => $this->ruleCopy, 'la règle du planning de saison' => $this->ruleId] as $what => $id) {
+            $this->send('PUT', '/api/constraints/' . $id, $this->ruleBody(['calendarEntryId' => 'pas-un-identifiant']));
+            self::assertContains($this->httpStatus(), [400, 422], $what . ' : un identifiant mal formé est refusé proprement — ' . $this->client->getResponse()->getContent());
+        }
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -322,6 +360,16 @@ final class PlanRulesApiTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
 
         return (int) $this->em()->getConnection()->fetchOne('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = ?', [$planId]);
+    }
+
+    /** L'entrée de calendrier d'un plan de période (SQL de pointage). */
+    private function entryOf(string $planId): string
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $entry = $this->em()->getConnection()->fetchOne('SELECT calendar_entry_id FROM schedule_plan WHERE id = ?', [$planId]);
+        self::assertIsString($entry);
+
+        return $entry;
     }
 
     private function isActive(string $ruleId): bool
