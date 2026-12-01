@@ -302,7 +302,8 @@ final class GridLockAuditTest extends WebTestCase
      */
     public function testSettingAPeriodTeamLineRecordsGridChanged(): void
     {
-        $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
+        // L'équipe existe AVANT la naissance du plan : sa ligne naît cochée (une équipe arrivée après naît décochée,
+        // `PlanComposition::ensureLines`, ADR-0008) — le geste audité est bien le décochage.
         $this->scopeGucToClub($this->club->getId());
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSportCategoryId('33333333-3333-3333-3333-333333333333')
             ->setPriorityTierId(1)->setName('SM1')->setIsActive(true);
@@ -310,6 +311,7 @@ final class GridLockAuditTest extends WebTestCase
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($this->season->getId());
         $this->em->flush();
+        $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
         $line = $this->lineIdOf('plan_team', 'team_id', $planId, $team->getId());
 
         $this->putLine('plan_teams', $line, ['participates' => false, 'sessionsPerWeek' => 1]);
