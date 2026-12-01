@@ -115,7 +115,7 @@ export const TEAMS_TEXTS = {
   engagedReason: "Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération.",
   engagedListRest:
     " Leur niveau de jeu est verrouillé ; le reste (nom, rang, créneaux, gymnase) se modifie librement. Pour (re)poser le niveau d'une équipe jeune depuis sa division, passez par Matchs › Importer › « Engagements FFBB ».",
-  sessionsLockHint: "Rouvrez le planning de saison pour modifier le nombre de séances.",
+  sessionsLockHint: "Retravaillez le planning de saison pour modifier le nombre de séances.",
 
   // ── Modale d'annonce de l'import automatique FFBB ──
   importNoticeTitle: "Équipes importées depuis la FFBB",

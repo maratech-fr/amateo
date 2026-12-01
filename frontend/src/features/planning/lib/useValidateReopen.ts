@@ -1,29 +1,19 @@
 import { useMemo, useState } from "react";
 import type { NavigateFunction } from "react-router";
 
-import type { SchedulePlan } from "@/features/cockpit/api";
 import { readFailed, readLoading } from "@/shared/lib/readState";
-import { useWizardStore } from "@/features/wizard/store";
 
-import type { Schedule } from "../api";
-import { useReopenSchedule, useValidateImpact, useValidateSchedule } from "../queries";
-import { isSeasonPlanType } from "./versions";
+import { useValidateImpact, useValidateSchedule } from "../queries";
 
 /**
- * Validation et réouverture — le cœur du lifecycle : les états de la modale/des escalades 409, les
- * mutations, l'impact de dépointage et les fonctions `validate()` / `reopen()` (dont le passage en
- * mode période du wizard). Déplacement pur depuis la page, entrées en paramètres individuels.
+ * Validation — le cœur du lifecycle : l'état de la modale, la mutation, l'impact de dépointage et
+ * `validate()`. « Rouvrir » n'existe plus (lot 6) : la sortie de la version en vigueur est
+ * « Retravailler », porté par la page. Entrées en paramètres individuels.
  * ⚠ `actionBusy` est recomposé au CALL-SITE depuis les mutations retournées (deleteMutation et
  * regenerateFromMutation restent en page).
  */
-export function useValidateReopen(
-  validScheduleId: string | null,
-  displayed: Schedule | null,
-  allSchedulePlans: SchedulePlan[] | undefined,
-  navigate: NavigateFunction,
-) {
+export function useValidateReopen(validScheduleId: string | null, navigate: NavigateFunction) {
   const validateMutation = useValidateSchedule();
-  const reopenMutation = useReopenSchedule();
   const [validateOpen, setValidateOpen] = useState(false);
   // P2-52 — l'impact de dépointage de la validation, interrogé UNIQUEMENT quand la modale « Valider »
   // est ouverte (le geste est envisagé). N=0 → l'annonce ne s'affiche pas ; N>0 → le confirm gagne
@@ -65,37 +55,5 @@ export function useValidateReopen(
     );
   };
 
-  // Rouvrir : seul un plan de PÉRIODE se rouvre (lot 5), ce qui ne détruit rien — aucune escalade.
-  const reopen = () => {
-    if (!validScheduleId) {
-      return;
-    }
-    reopenMutation.mutate(
-      { id: validScheduleId },
-      {
-        onSuccess: () => {
-          // RÈGLE : toute navigation vers /wizard DÉCLARE son mode — aucun héritage du mode
-          // ambiant du localStorage. Sans quoi rouvrir un overlay ouvrait la SAISON (ou la
-          // mauvaise période) : `jumpTo("generate")` SEUL laissait le mode persisté décider.
-          // On le dérive de la version rouverte : plan non-SEASON → mode période ancré sur SON
-          // entrée (schedulePlanId → plan → calendarEntryId) ; plan SEASON → mode saison.
-          const reopened = displayed; // === selectedSchedule ; `displayed` est en portée ici
-          const reopenedEntryId =
-            null !== reopened && !isSeasonPlanType(reopened.planType) && null !== reopened.schedulePlanId
-              ? ((allSchedulePlans ?? []).find((p) => p.id === reopened.schedulePlanId)?.calendarEntryId ?? null)
-              : null;
-          if (null !== reopenedEntryId) {
-            useWizardStore.getState().startPeriodMode(reopenedEntryId);
-          } else {
-            useWizardStore.getState().exitPeriodMode();
-          }
-          // Reopened to rework the plan → the wizard's generation step (mode already declared).
-          useWizardStore.getState().jumpTo("generate");
-          navigate("/wizard");
-        },
-      },
-    );
-  };
-
-  return { validateOpen, setValidateOpen, validateMutation, reopenMutation, orphanImpact, announcement, validate, reopen };
+  return { validateOpen, setValidateOpen, validateMutation, orphanImpact, announcement, validate };
 }

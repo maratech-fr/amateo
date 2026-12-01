@@ -121,10 +121,10 @@ final class FillPeriodPlanController extends AbstractController implements Seaso
             return $this->json(['error' => 'Seule une version terminée peut être comblée.'], Response::HTTP_CONFLICT);
         }
 
-        // ADR-0002 inv. 1 — la version CHOISIE est le planning en vigueur : on la rouvre avant d'en
+        // ADR-0002 inv. 1 — la version CHOISIE est le planning en vigueur : on la retravaille avant d'en
         // dériver une autre (miroir de /regenerate).
         if ($this->schedulePlanProvisioner->isChosen($source->getId())) {
-            return $this->json(['error' => 'La version choisie est le planning en vigueur. Rouvrez-le avant de combler.'], Response::HTTP_CONFLICT);
+            return $this->json(['error' => 'La version choisie est le planning en vigueur. Retravaillez-le avant de combler.'], Response::HTTP_CONFLICT);
         }
 
         // Seule la version chargée se travaille : combler une autre en dériverait une V+1 que le
@@ -195,7 +195,7 @@ final class FillPeriodPlanController extends AbstractController implements Seaso
             // lockPlanScope) : un « Valider » concurrent entre le check d'entrée et ce point
             // ferait dériver une V+1 d'une version devenue EN VIGUEUR.
             if ($this->schedulePlanProvisioner->isChosen($source->getId())) {
-                throw new ConflictHttpException('La version choisie est le planning en vigueur. Rouvrez-le avant de combler.');
+                throw new ConflictHttpException('La version choisie est le planning en vigueur. Retravaillez-le avant de combler.');
             }
             // Même raison : un « Charger » concurrent a pu déplacer la version chargée.
             $refusal = $this->notLoadedRefusal($source);

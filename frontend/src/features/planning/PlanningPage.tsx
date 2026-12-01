@@ -312,13 +312,13 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
   // par TROIS sujets (l'amorce `asideSeededFor`, la sélection d'un créneau `slotCollapse`, et le
   // panneau lui-même) mais SANS répétition — un hook « propriétaire » n'y serait que de la cérémonie.
   const [diagnosticsCollapsed, setDiagnosticsCollapsed] = useState(true);
-  // Validation et réouverture (le cœur du lifecycle — ADR-0002) : états, mutations, impact de
-  // dépointage, validate()/reopen(). `actionBusy` est recomposé plus bas depuis les mutations
-  // retournées (deleteMutation et regenerateFromMutation restent en page).
-  const { validateOpen, setValidateOpen, validateMutation, reopenMutation, orphanImpact, announcement, validate, reopen } = useValidateReopen(validScheduleId, displayed, allSchedulePlans, navigate);
+  // Validation (le cœur du lifecycle — ADR-0002) : état, mutation, impact de dépointage, validate().
+  // `actionBusy` est recomposé plus bas depuis les mutations retournées (deleteMutation et
+  // regenerateFromMutation restent en page).
+  const { validateOpen, setValidateOpen, validateMutation, orphanImpact, announcement, validate } = useValidateReopen(validScheduleId, navigate);
 
   const selectedSchedule = displayed;
-  // Lot 5 — « Retravailler » le planning de saison en vigueur (à la place de « Rouvrir ») et ce qui attend sa
+  // « Retravailler » le planning en vigueur, de saison (lot 5) comme de période (lot 6), et ce qui attend la
   // validation, sur l'écran de la version en vigueur (page autonome, hors portée période) : le serveur calcule,
   // l'écran annonce. « Revenir au planning en vigueur » charge la version en vigueur.
   const reworkMutation = useReworkSchedule();
@@ -349,8 +349,19 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
         setReworkOpen(false);
         // L'écran s'ouvre sur la version de travail (l'étoile), au Wizard comme sur /planning (décision fondateur).
         setSelectedScheduleId(created.id);
-        // Même sortie que « Rouvrir » : le wizard, étape Génération, en mode SAISON déclaré.
-        useWizardStore.getState().exitPeriodMode();
+        // RÈGLE : toute navigation vers /wizard DÉCLARE son mode — aucun héritage du localStorage. Dérivé de la
+        // version retravaillée : plan de période → mode période ancré sur SON entrée (schedulePlanId → plan →
+        // calendarEntryId) ; plan de saison → mode saison.
+        const reworked = selectedSchedule;
+        const reworkedEntryId =
+          null !== reworked && !isSeasonPlanType(reworked.planType) && null !== reworked.schedulePlanId
+            ? ((allSchedulePlans ?? []).find((p) => p.id === reworked.schedulePlanId)?.calendarEntryId ?? null)
+            : null;
+        if (null !== reworkedEntryId) {
+          useWizardStore.getState().startPeriodMode(reworkedEntryId);
+        } else {
+          useWizardStore.getState().exitPeriodMode();
+        }
         useWizardStore.getState().jumpTo("generate");
         navigate("/wizard");
       },
@@ -441,7 +452,7 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
   const unsavedSettingsLost = null !== currentStructureHash && undefined !== loadedVersion && loadedVersion.snapshotHash !== currentStructureHash;
   // loadMutation.isPending: "Charger cette version" creates no PENDING schedule (nothing sets
   // isGenerating), so its own call must disable the action here — else a second click double-runs it.
-  const actionBusy = validateMutation.isPending || reopenMutation.isPending || reworkMutation.isPending || deleteMutation.isPending || loadMutation.isPending;
+  const actionBusy = validateMutation.isPending || reworkMutation.isPending || deleteMutation.isPending || loadMutation.isPending;
 
   // When a running generation finishes, pull the fresh slots + diagnostics.
   const prevStatus = useRef<string | null>(null);
@@ -1124,7 +1135,6 @@ export function PlanningPage({ embedded = false, scopePlanId = null, calendarEnt
                 });
               }}
               onValidate={() => setValidateOpen(true)}
-              onReopen={() => reopen()}
               onRework={() => setReworkOpen(true)}
               onDelete={() => validScheduleId && deleteMutation.mutate(validScheduleId)}
               onLoad={() => setLoadConfirmOpen(true)}

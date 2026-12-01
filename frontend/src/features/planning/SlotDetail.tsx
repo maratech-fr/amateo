@@ -430,7 +430,7 @@ export function SlotDetail({ cell, slot, venues, categoryLabel, constraints, tag
               variant="outline"
               className="w-full"
               disabled={busy || readOnly || inBlock || gesturesBlocked}
-              disabledReason={readOnly ? "Planning validé — rouvrez-le pour mutualiser ce créneau." : inBlock ? "Cette séance fait déjà partie d'un groupe de mutualisation." : blockedReasonProp}
+              disabledReason={readOnly ? "Planning validé — retravaillez-le pour mutualiser ce créneau." : inBlock ? "Cette séance fait déjà partie d'un groupe de mutualisation." : blockedReasonProp}
               onClick={onMutualize}
             >
               <Users className="size-4" aria-hidden="true" />

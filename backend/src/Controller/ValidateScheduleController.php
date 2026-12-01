@@ -35,7 +35,7 @@ use Throwable;
 
 /**
  * Choose a COMPLETED version: the manager settles on it and the plan POINTS at
- * it (ADR-0002 inv. 1). A season plan is reworked, not reopened (lot 5).
+ * it (ADR-0002 inv. 1). A validated plan, season or period, is reworked (lots 5 and 6).
  *
  * "Validated" is not a status — it is derived from the pointer, which is the
  * single truth. Choosing a version also DELETES its siblings of the same scope

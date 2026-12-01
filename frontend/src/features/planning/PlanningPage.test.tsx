@@ -12,7 +12,7 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
-import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reopenSchedule, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
 import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
 import type { Schedule } from "./api";
@@ -127,7 +127,6 @@ vi.mock("./api", () => {
   EngineTimeoutError,
   EngineVerificationInterruptedError,
   VerdictAbandonedError,
-  reopenSchedule: vi.fn(),
   reworkSchedule: vi.fn(() => Promise.resolve({ id: "work-1" })),
   fillSchedule: vi.fn(() => Promise.resolve({ id: "sched-fill" })),
   listSchedules: vi.fn(() => Promise.resolve([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" }])),
@@ -1272,7 +1271,6 @@ describe("PlanningPage (integration)", () => {
     const validated: Schedule[] = [{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }];
 
     beforeEach(() => {
-      vi.mocked(reopenSchedule).mockReset(); // per-test call count + queued once-values
       vi.mocked(reworkSchedule).mockReset();
     });
 
@@ -1297,7 +1295,6 @@ describe("PlanningPage (integration)", () => {
       await waitFor(() => expect(navigate).toHaveBeenCalledWith("/wizard"));
       expect(vi.mocked(reworkSchedule)).toHaveBeenCalledTimes(1);
       expect(vi.mocked(reworkSchedule).mock.calls[0]?.[0]).toBe(SID);
-      expect(vi.mocked(reopenSchedule)).not.toHaveBeenCalled();
       expect(useWizardStore.getState().mode).toBe("season");
       expect(useWizardStore.getState().calendarEntryId).toBeNull();
       expect(useWizardStore.getState().stepId).toBe("generate");
@@ -2973,14 +2970,12 @@ describe("PlanningPage — version antérieure (P4-98)", () => {
     // Ces mocks sont partagés au niveau module (des cas plus haut valident/rouvrent) : on remet
     // leur historique à zéro pour prouver que c'est CE clic, et lui seul, qui n'écrit rien.
     vi.mocked(validateSchedule).mockClear();
-    vi.mocked(reopenSchedule).mockClear();
     await user.click(openButton);
 
     // Sélection LOCALE de la dernière version…
     expect(usePlanningStore.getState().selectedScheduleId).toBe("new");
     // …aucune écriture serveur (la version en vigueur reste le calendrier)…
     expect(validateSchedule).not.toHaveBeenCalled();
-    expect(reopenSchedule).not.toHaveBeenCalled();
     // …et aucune redirection (jamais de navigate automatique).
     expect(navigate).not.toHaveBeenCalled();
   });

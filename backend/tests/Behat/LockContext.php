@@ -32,7 +32,7 @@ use Symfony\Component\Process\Process;
  * Décor et nettoyage par l'API : verrou posé/retiré via `manual-edit/lock`, règle créée/supprimée via
  * `/constraints`, versions nées supprimées via `DELETE /schedules/{id}` (le processeur purge ses
  * séances/diagnostics et relâche le pointeur). SEUL le pointeur du socle est manipulé en SQL brut :
- * la seule voie API pour dépointer (`/reopen`, `/validate`) DÉTRUIT au passage les plans de période
+ * la seule voie API pour dépointer (`/validate`) DÉTRUIT au passage les plans de période
  * FUTURS du club (invariant socle), ce qu'on ne veut pas infliger au seed. Comme cette écriture SQL
  * échappe au listener Doctrine d'invalidation, un `@BeforeScenario` purge le pool `cache.schedule`
  * (payload solveur) avant chaque scénario, pour qu'aucune régénération ne serve un payload périmé.

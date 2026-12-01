@@ -167,7 +167,7 @@ final class OverlayVersionsTest extends WebTestCase
             $other = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
         }
         $this->em->flush();
-        if (null !== $entry) {
+        if ($entry instanceof CalendarEntry) {
             $this->choosePlanVersion($inForce);
         }
         $planId = $inForce->getSchedulePlanId();
@@ -178,7 +178,7 @@ final class OverlayVersionsTest extends WebTestCase
 
         $this->em->clear();
         $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
-        $chosen = null === $entry ? $this->chosenPlanVersion($season) : $provisioner->chosenOfPeriodPlan($entry->getId());
+        $chosen = $entry instanceof CalendarEntry ? $provisioner->chosenOfPeriodPlan($entry->getId()) : $this->chosenPlanVersion($season);
         self::assertSame($inForce->getId(), $chosen, 'la version en vigueur ne bouge pas');
         self::assertCount($versionsBefore, $this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]), 'aucune copie de travail n\'est créée');
     }

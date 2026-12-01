@@ -206,7 +206,7 @@ export const COCKPIT_TEXTS = {
   // d'alerte du radar (PeriodPlanAlertCard) et marque de « Tous les plannings ».
   periodStartedWithoutPlan: "La période a commencé sans planning.",
   autoValidatedDetail: (version: number, kept: number) =>
-    `Période commencée : V${version} validée automatiquement, ${kept} ${plural(kept, "autre version gardée", "autres versions gardées")}. Rouvrez le planning pour choisir.`,
+    `Période commencée : V${version} validée automatiquement, ${kept} ${plural(kept, "autre version gardée", "autres versions gardées")}. Ouvrez le planning pour en charger une autre.`,
   seen: "J'ai vu",
   seenFor: (title: string) => `J'ai vu — ${title}`,
   // Chantier « bulle », PR 2 — carte de l'accueil et bandeau de /planning d'un planning marqué par le serveur.

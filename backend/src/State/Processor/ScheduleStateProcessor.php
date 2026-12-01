@@ -187,12 +187,12 @@ class ScheduleStateProcessor extends AbstractStateProcessor
         if (\is_string($id) && '' !== $id) {
             $schedule = $this->entityManager->getRepository(Schedule::class)->find($id);
             if ($schedule instanceof Schedule && (null === $clubId || $schedule->getClubId() === $clubId)) {
-                // ADR-0002 inv. 1 : la version CHOISIE ancre le plan — la rouvrir
-                // (dépointer) avant de la supprimer. Les trois refus DÉLÈGUENT à
+                // ADR-0002 inv. 1 : la version CHOISIE ancre le plan — en valider une
+                // autre (retravailler) avant de la supprimer. Les trois refus DÉLÈGUENT à
                 // ScheduleCapabilityResolver (P2-8) : le bloc `capabilities` sérialisé
                 // lit EXACTEMENT ces mêmes prédicats — canDelete false ⇔ ce 409.
                 if ($this->capabilityResolver->isChosen($schedule)) {
-                    throw new ConflictHttpException('La version choisie ne peut pas être supprimée. Rouvrez le planning d\'abord.');
+                    throw new ConflictHttpException('La version choisie ne peut pas être supprimée. Retravaillez le planning d\'abord.');
                 }
                 // A version whose solve is still running cannot be deleted out
                 // from under the worker (its import would resurrect artifacts).
@@ -207,8 +207,7 @@ class ScheduleStateProcessor extends AbstractStateProcessor
                 // La DERNIÈRE version terminée du plan de la saison ancre la saison :
                 // la supprimer laisserait un club établi sans aucun calendrier, donc
                 // sans cockpit ni matchs (inv. 8/16 le renverrait au wizard guidé, ses
-                // matchs orphelins). Rouvrir dépointe (inv. 2) mais ne doit pas ouvrir
-                // cette porte : le geste pour remplacer un planning, c'est régénérer.
+                // matchs orphelins). Le geste pour remplacer un planning, c'est régénérer.
                 if ($this->capabilityResolver->isLastFinishedSeasonVersion($schedule)) {
                     throw new ConflictHttpException('C\'est le seul planning de la saison — régénérez-en un autre plutôt que de supprimer celui-ci.');
                 }
@@ -241,7 +240,7 @@ class ScheduleStateProcessor extends AbstractStateProcessor
         // COMPLETED/VALIDATED plan without ever running the solver (the PUT
         // path already forbids this — the POST path must match). Only DRAFT
         // may be set at creation; lifecycle transitions go through the
-        // dedicated endpoints (generate/validate/reopen).
+        // dedicated endpoints (generate/validate/rework).
         if (null !== $input->status && ScheduleStatus::DRAFT->value !== $input->status) {
             throw new ConflictHttpException('A schedule is created as DRAFT; use the lifecycle endpoints to change its status.');
         }

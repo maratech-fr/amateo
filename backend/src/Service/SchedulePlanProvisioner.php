@@ -60,7 +60,7 @@ use Throwable;
  * scopes every statement by club, and INSERTs (persist) are never filtered.
  *
  * chosenScheduleId — le pointeur — est LE calendrier de la saison : choose() le
- * pose (valider), releaseSchedule() le retire (rouvrir). Seule exception : un plan de
+ * pose (valider), releaseSchedule() le retire (version supprimée). Seule exception : un plan de
  * PÉRIODE jamais validé est pointé par chooseAutomatically() 7 jours après le début de sa
  * période (PeriodPlanAutoValidator) — jamais le plan de saison.
  */
@@ -80,7 +80,7 @@ final class SchedulePlanProvisioner
 
     /**
      * La clé de portée du verrou consultatif pour le plan SEASON d'une saison. SOURCE
-     * UNIQUE : linkSchedule (schedule pas encore lié), planScopeOf et la validation/réouverture
+     * UNIQUE : linkSchedule (schedule pas encore lié), planScopeOf et la validation
      * doivent la calculer à l'IDENTIQUE — sinon le verrou cesse de coïncider et deux créations
      * ou validations concurrentes ne se sérialisent plus (uniq_schedule_plan_version, ou pire :
      * suppression des sœurs sous une validation parallèle). Un littéral en triple invitait la
@@ -196,7 +196,7 @@ final class SchedulePlanProvisioner
             // envoyer le club au cockpit sur un FAILED l'y laisserait devant rien, alors
             // que sa place est dans le wizard, à corriger ses contraintes.
             // Indépendant du pointeur : avoir généré une fois suffit, choisir est un
-            // autre geste — donc rouvrir ne re-verrouille jamais.
+            // autre geste.
             . 'AND s.status = \'COMPLETED\') AS has_finished '
             . 'FROM schedule_plan p WHERE p.season_id = :sid AND p.type = \'SEASON\'',
             ['sid' => $seasonId],
@@ -528,7 +528,7 @@ final class SchedulePlanProvisioner
     }
 
     /**
-     * A version is being removed OR reopened: if it is its plan's chosen version,
+     * A version is being removed: if it is its plan's chosen version,
      * the plan loses its pointer and returns to "espace de travail" (inv. 2) — a
      * pointer must never name a deleted version. Raw SQL: filter-free, and the
      * plan is usually not in the UnitOfWork on these paths.
@@ -536,9 +536,7 @@ final class SchedulePlanProvisioner
     /**
      * Dépointe la version : le plan qui la nommait redevient un espace de travail.
      *
-     * @return bool false si AUCUN plan ne la pointait — l'appelant ne doit alors pas
-     *              annoncer une réouverture qui n'a pas eu lieu (une validation
-     *              concurrente a pu déplacer le pointeur entre-temps)
+     * @return bool false si AUCUN plan ne la pointait
      */
     public function releaseSchedule(string $scheduleId): bool
     {
@@ -895,7 +893,7 @@ final class SchedulePlanProvisioner
 
     /**
      * La portée du verrou consultatif d'un schedule : la période de son plan (SEASON → la
-     * saison). Coïncide avec la clé prise par linkSchedule/validate/reopen. Le plan est
+     * saison). Coïncide avec la clé prise par linkSchedule/validate/rework. Le plan est
      * non-nullable (lot D) ; si sa ligne a disparu (reset concurrent), on retombe sur la
      * portée saison plutôt que de 500 un chemin de verrou.
      */

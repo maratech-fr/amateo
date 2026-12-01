@@ -110,21 +110,11 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 ],
                 summary: 'Venue-loss impact of validating this version (read-only, open to any member)',
             )),
-            '/api/schedules/{id}/reopen' => new PathItem(post: new Operation(
-                operationId: 'postApiScheduleReopen',
-                tags: ['Schedules'],
-                responses: [
-                    '200' => new Response('Period plan un-pointed: the period has no version in force again'),
-                    '401' => $unauthorized,
-                    '409' => new Response('A season plan (it no longer reopens: rework it), or this version is not the one in force'),
-                ],
-                summary: 'Un-point a period plan so it can be regenerated',
-            )),
             '/api/schedules/{id}/rework' => new PathItem(post: new Operation(
                 operationId: 'postApiScheduleRework',
                 tags: ['Schedules'],
                 responses: [
-                    '201' => $this->schemas->jsonResponse('A work copy of the season version in force (its sessions, frozen input and settings copy) is now the loaded version of the plan. The version in force stays in force until the copy is validated; pending changes are kept.', [
+                    '201' => $this->schemas->jsonResponse('A work copy of the version in force, season or period (its sessions, frozen input and settings copy) is now the loaded version of the plan. The version in force stays in force until the copy is validated; pending changes are kept.', [
                         'type' => 'object',
                         'properties' => [
                             'id' => ['type' => 'string', 'description' => 'The work copy id'],
@@ -132,9 +122,9 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     ]),
                     '401' => $unauthorized,
                     '404' => $notFound,
-                    '409' => new Response('Not the version in force of a season plan, or a generation is running (code=generation_in_progress)'),
+                    '409' => new Response('Not the version in force of its plan, or a generation is running (code=generation_in_progress)'),
                 ],
-                summary: 'Rework the season plan in force: copy it into a loaded work version',
+                summary: 'Rework a validated plan: copy its version in force into a loaded work version',
             )),
             '/api/schedule_plans/{id}/pending-changes' => new PathItem(get: new Operation(
                 operationId: 'getApiSchedulePlanPendingChanges',
@@ -282,7 +272,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     '200' => new Response('The plan settings are back to those of this version, which is now the loaded version of its plan (body: id, status). Does NOT generate.'),
                     '401' => $unauthorized,
                     '404' => $notFound,
-                    '409' => new Response('Version not completed, a generation is running (code=generation_in_progress), the period plan is validated (reopen first), or the version cannot be loaded (code=load_blocked, error names the reason)'),
+                    '409' => new Response('Version not completed, a generation is running (code=generation_in_progress), or the version cannot be loaded (code=load_blocked, error names the reason)'),
                 ],
                 summary: 'Load a version: put the plan settings back to those of this version (no solve)',
             )),

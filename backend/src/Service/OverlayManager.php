@@ -116,7 +116,7 @@ final class OverlayManager
         foreach ($overlays as $schedule) {
             $this->assertNotGenerating($schedule);
             if (!$force && $this->schedulePlanProvisioner->isChosen($schedule->getId())) {
-                throw new ConflictHttpException('Le planning de cette période est en vigueur (lecture seule). Rouvrez-le avant de supprimer la période.');
+                throw new ConflictHttpException('Le planning de cette période est en vigueur (lecture seule) : la période ne peut pas être supprimée.');
             }
         }
         // purgeArtifacts (→ releaseSchedule) relâche le pointeur du plan pour la version
