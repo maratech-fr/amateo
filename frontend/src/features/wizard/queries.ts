@@ -704,6 +704,8 @@ export function useWizardConstraints(planId: string | null, enabled = true) {
     queryFn: () => wizardApi.listConstraints(null === planId ? { permanent: "1" } : { schedulePlanId: planId }),
     enabled,
     staleTime: 30_000,
+    // L'écran qui les lit DIT l'échec lui-même (`LoadErrorHint` + « Réessayer ») : pas de toast générique.
+    meta: { ownsError: true },
   });
 }
 

@@ -1125,12 +1125,16 @@ export function ConstraintsStep() {
                         {/* Dans une période, la case éteint ou rallume la règle pour ce planning seul (un fait se règle à la source). */}
                         {periodMode && !isFact ? (
                           <label className="flex items-start gap-2">
-                            <input type="checkbox" className="mt-0.5" checked={active} disabled={!canManage || inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)} onChange={(e) => toggleActive(c, e.target.checked)} aria-label={WIZARD_TEXTS.periodRuleAppliesAria(c.name)} />
+                            <input type="checkbox" className="mt-0.5" checked={active} disabled={!canManage || inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)} onChange={(e) => toggleActive(c, e.target.checked)} aria-label={WIZARD_TEXTS.periodRuleAppliesAria(c.name)} aria-describedby={notApplicable(c) ? `${c.id}-not-in-plan` : undefined} />
                             <span className={cn(!active && "text-muted-foreground line-through")}>{target ?? "—"}</span>
                           </label>
                         ) : (
                           (target ?? "—")
                         )}
+                        {/* La raison de la case grisée, lisible sur la ligne et annoncée avec la case. */}
+                        {!isFact && notApplicable(c) ? (
+                          <div id={`${c.id}-not-in-plan`} className="mt-1 text-xs text-muted-foreground">{WIZARD_TEXTS.periodRuleTeamNotInPlan}</div>
+                        ) : null}
                         {isAdjointOnlyCoachAvailability ? (
                           <div className="mt-1 text-xs text-muted-foreground">{WIZARD_TEXTS.assistantNeverBlocks}</div>
                         ) : null}
