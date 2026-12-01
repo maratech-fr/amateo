@@ -127,6 +127,14 @@ export const TEAMS_TEXTS = {
   // ── Lot 6 : les colonnes du planning ouvert, et ce qui se fait dans « Structure du club » ──
   participates: "Participe",
   participatesAria: (name: string) => `${name} participe à ce planning`,
+  // Lot 6, PR 8d : la fenêtre « décocher une équipe » (les lignes de l'annonce viennent du serveur).
+  uncheckTitle: (name: string) => `Décocher ${name} de ce planning ?`,
+  uncheckIntro: "Voici ce qui la concerne dans ce planning.",
+  uncheckFoot: "Règles, passerelles et groupes reviennent tels quels si vous la recochez. Vos autres plannings ne changent pas.",
+  uncheckImpactLoading: "Calcul de ce qui la concerne…",
+  uncheckImpactLoadError: "Impossible de vérifier ce qui concerne cette équipe dans ce planning. Réessayez plus tard.",
+  uncheckConfirm: "Décocher",
+  uncheckCancel: "Annuler",
   planSessionsLabel: "séances",
   planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
   planLinesLoadError: "Impossible de charger les équipes de ce planning.",

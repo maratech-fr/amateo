@@ -18610,6 +18610,26 @@
                 }
             }
         },
+        "/api/plan_teams/{id}/uncheck-impact": {
+            "get": {
+                "operationId": "getApiPlanTeamUncheckImpact",
+                "tags": [
+                    "PlanTeam"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "What unchecking this team from this plan does, in this plan only \u2014 announced BEFORE confirmation. `lines` = `{key, count, one, many, effect}`, zero counts left out: `effect: removed` (its reserved slots, its own share of a group reservation \u2014 the other members keep theirs \u2014, its locked sessions of the loaded version) or `dormant` (its rules, links and groups: kept, not sent to the solver, back as they were once re-checked; a group that keeps at least two other checked members goes on without it, `plan_team_group_left`). `confirmToken` = signed fingerprint of this announcement, always served: as soon as a line is `removed`, `PUT /api/plan_teams/{id}?confirm=<confirmToken>` with `participates: false` is required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. Read-only."
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "404": {
+                        "description": "Resource not found"
+                    }
+                },
+                "summary": "Impact of unchecking this team from this plan, computed server-side"
+            }
+        },
         "/api/plan_venues": {
             "get": {
                 "operationId": "api_plan_venues_get_collection",

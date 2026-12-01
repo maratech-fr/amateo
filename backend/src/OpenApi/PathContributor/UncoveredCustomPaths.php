@@ -413,6 +413,16 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 ],
                 summary: 'Impact of deleting this team, computed server-side',
             )),
+            '/api/plan_teams/{id}/uncheck-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiPlanTeamUncheckImpact',
+                tags: ['PlanTeam'],
+                responses: [
+                    '200' => new Response('What unchecking this team from this plan does, in this plan only — announced BEFORE confirmation. `lines` = `{key, count, one, many, effect}`, zero counts left out: `effect: removed` (its reserved slots, its own share of a group reservation — the other members keep theirs —, its locked sessions of the loaded version) or `dormant` (its rules, links and groups: kept, not sent to the solver, back as they were once re-checked; a group that keeps at least two other checked members goes on without it, `plan_team_group_left`). `confirmToken` = signed fingerprint of this announcement, always served: as soon as a line is `removed`, `PUT /api/plan_teams/{id}?confirm=<confirmToken>` with `participates: false` is required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => $notFound,
+                ],
+                summary: 'Impact of unchecking this team from this plan, computed server-side',
+            )),
             '/api/coaches/{id}/deletion-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiCoachDeletionImpact',
                 tags: ['Deletion'],

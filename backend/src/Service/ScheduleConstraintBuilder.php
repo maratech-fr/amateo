@@ -878,8 +878,8 @@ final class ScheduleConstraintBuilder
         // Lot 4 : le socle a son plan — grille, réservations et groupes du socle portent le plan de saison.
         $soclePlanId = $this->soclePlanIdOf($seasonId);
         // Lot 6, PR 4 — les cases du planning de saison : une équipe ou un gymnase décoché sort de la demande par les
-        // sept filtres d'une période, dans le même ordre (`buildForPeriod`). La réservation et la séance verrouillée
-        // d'une équipe décochée restent, comme en période.
+        // sept filtres d'une période, dans le même ordre (`buildForPeriod`). Ses réservations et ses séances ne partent
+        // pas non plus, comme en période (lot 6, PR 8d : le décochage les retire, la demande ne les sert jamais).
         ['teams' => $deactivatedTeamIds, 'venues' => $disabledVenueIds] = $this->uncheckedOf($soclePlanId);
 
         // Pre-load venue availabilities to avoid N+1 queries in serializeVenue().
@@ -914,19 +914,21 @@ final class ScheduleConstraintBuilder
             teamCoaches: $this->findByClubSeason(TeamCoach::class, $clubId, $seasonId, $em),
             coachPlayerMemberships: $this->findByClubSeason(CoachPlayerMembership::class, $clubId, $seasonId, $em),
             // Les séances de la SEULE version chargée : ni celles d'un overlay (palier B), ni celles
-            // d'une version sœur, dont un verrou retiré ou déplacé reviendrait sinon. Celles d'un gymnase décoché
-            // ne partent pas.
+            // d'une version sœur, dont un verrou retiré ou déplacé reviendrait sinon. Celles d'un gymnase ou d'une
+            // équipe décochés ne partent pas.
             slotTemplates: null === $lockVersionId ? [] : array_values(array_filter(
                 $this->findSlotTemplatesOfVersion($lockVersionId, $em),
-                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]),
+                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]) && !isset($deactivatedTeamIds[$template->getTeamId()]),
             )),
             priorityTiers: $em->getRepository(PriorityTier::class)->findBy([], ['id' => 'ASC']),
             solverSeed: $solverSeed,
             constraints: $constraints,
-            // Base-plan reservations (the season plan) — durable HARD pins ; celles d'un gymnase décoché ne partent pas.
+            // Base-plan reservations (the season plan) — durable HARD pins ; celles d'un gymnase ou d'une équipe décochés
+            // ne partent pas (un créneau libre, sans équipe, reste).
             reservations: array_values(array_filter(
                 $em->getRepository(Reservation::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
-                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()]),
+                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()])
+                    && (null === $reservation->getTeamId() || !isset($deactivatedTeamIds[$reservation->getTeamId()])),
             )),
             // Base-plan mutualisation blocks (the season plan, P2-51). Un membre en pause
             // est filtré au roster dans serializeSharedBlocks.
@@ -1110,16 +1112,18 @@ final class ScheduleConstraintBuilder
             // faire tomber : ne pas en écrire un qui prétendrait le contraire.
             slotTemplates: null === $scheduleId ? [] : array_values(array_filter(
                 $em->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $scheduleId], ['id' => 'ASC']),
-                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]),
+                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]) && !isset($deactivatedTeamIds[$template->getTeamId()]),
             )),
             priorityTiers: $em->getRepository(PriorityTier::class)->findBy([], ['id' => 'ASC']),
             solverSeed: $solverSeed,
             constraints: $constraints,
             // Overlay reservations: this period's own pins (base ones don't leak in,
-            // mirroring how HOLIDAY overlays use only dated constraints).
+            // mirroring how HOLIDAY overlays use only dated constraints). Celles d'une équipe décochée ne partent pas
+            // (lot 6, PR 8d ; un créneau libre, sans équipe, reste).
             reservations: array_values(array_filter(
                 $em->getRepository(Reservation::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
-                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()]),
+                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()])
+                    && (null === $reservation->getTeamId() || !isset($deactivatedTeamIds[$reservation->getTeamId()])),
             )),
             // Period mutualisation blocks: this plan's own (schedulePlanId = planId, P2-51). Un
             // membre désactivé pour la période est filtré au roster dans serializeSharedBlocks.
@@ -1173,6 +1177,7 @@ final class ScheduleConstraintBuilder
             \is_array($payload['slotTemplates'] ?? null) ? $payload['slotTemplates'] : [],
             $schedulePlanId,
             $disabledVenueIds,
+            $deactivatedTeamIds,
         );
 
         return $payload;
@@ -1282,12 +1287,13 @@ final class ScheduleConstraintBuilder
      * au seul site d'appel (buildForPlan, période). Sans résolveur (mode sans DB) ou sans source → rend
      * la liste telle quelle.
      *
-     * @param array<mixed>        $existing         slotTemplates déjà dans le payload (propres ∪ réservations)
+     * @param array<mixed>        $existing           slotTemplates déjà dans le payload (propres ∪ réservations)
      * @param array<string, true> $disabledVenueIds
+     * @param array<string, true> $deactivatedTeamIds
      *
      * @return array<mixed>
      */
-    private function appendInheritedCanonicalHardSlots(array $existing, string $schedulePlanId, array $disabledVenueIds): array
+    private function appendInheritedCanonicalHardSlots(array $existing, string $schedulePlanId, array $disabledVenueIds, array $deactivatedTeamIds): array
     {
         if (!$this->schedulePlanProvisioner instanceof SchedulePlanProvisioner || !$this->entityManager instanceof EntityManagerInterface) {
             return $existing;
@@ -1311,6 +1317,9 @@ final class ScheduleConstraintBuilder
             }
             if (isset($disabledVenueIds[$template->getVenueId()])) {
                 continue; // gymnase désactivé : même filtre défensif que les templates propres
+            }
+            if (isset($deactivatedTeamIds[$template->getTeamId()])) {
+                continue; // équipe décochée : sa séance ne part pas (lot 6, PR 8d)
             }
             $key = $this->pinKey($template->getTeamId(), $template->getVenueId(), $template->getDayOfWeek(), $template->getStartTime()->format('H:i'));
             if (isset($seen[$key])) {

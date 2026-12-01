@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useCalendarEntry } from "@/features/cockpit/queries";
 import { seasonSlotsPhrase } from "@/features/planning/lib/describeConstraint";
@@ -21,13 +21,14 @@ import { type Team, useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
 
 import type { PlanTeam, PlanTeamPayload } from "../api";
-import { useDeleteConstraint, usePlanTeams, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
+import { useDeleteConstraint, usePlanTeams, usePlanTeamUncheckImpact, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
 import { useWizardStore } from "../store";
 import { WIZARD_TEXTS } from "../texts";
 import { TEAMS_TEXTS } from "../texts/teams";
 import { PeriodPlanOpener } from "./PeriodPlanOpener";
 import { StructureLink } from "./StructureLink";
 import { DailyCapMarker } from "./TeamDailyCapPanel";
+import { UncheckTeamDialog } from "./UncheckTeamDialog";
 
 /**
  * Étape Équipes, une pour tous les plannings (lot 6) : l'éditeur de « Structure du club » reçoit les colonnes du
@@ -89,18 +90,53 @@ function usePlanTeamLines(planId: string) {
   const update = useUpdatePlanTeam(planId);
   const lineOf = new Map((query.data ?? []).map((line) => [line.teamId, line]));
   // Un échec d'écriture est dit par le filet global des mutations.
-  const write = (line: PlanTeam, body: PlanTeamPayload) => update.mutate({ id: line.id, body });
+  const write = (line: PlanTeam, body: PlanTeamPayload, confirmToken?: string) =>
+    update.mutate(undefined === confirmToken ? { id: line.id, body } : { id: line.id, body, confirmToken });
   const pausedTeamIds = new Set([...lineOf.values()].filter((line) => !line.participates).map((line) => line.teamId));
 
-  return { query, update, lineOf, write, pausedTeamIds, loaded: undefined !== query.data };
+  // Lot 6, PR 8d — décocher lit d'abord ce qui concerne l'équipe dans ce planning : rien → la case s'écrit aussitôt ;
+  // quelque chose (ou une annonce illisible) → la fenêtre, et rien ne s'écrit avant « Décocher ».
+  const [unchecking, setUnchecking] = useState<{ line: PlanTeam; teamName: string } | null>(null);
+  const impact = usePlanTeamUncheckImpact(unchecking?.line.id ?? null);
+  const announcesSomething = (impact.data?.lines.length ?? 0) > 0;
+  // Le décochage visé n'est écrit d'office qu'une fois, même si l'annonce se relit.
+  const writtenDirectly = useRef<PlanTeam | null>(null);
+  useEffect(() => {
+    if (null !== unchecking && writtenDirectly.current !== unchecking.line && undefined !== impact.data && 0 === impact.data.lines.length) {
+      writtenDirectly.current = unchecking.line;
+      write(unchecking.line, { participates: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `write` est recréée à chaque rendu ; seule l'annonce reçue décide
+  }, [unchecking, impact.data]);
+  const toggle = (team: Team, line: PlanTeam, participates: boolean) =>
+    participates ? write(line, { participates }) : setUnchecking({ line, teamName: team.name });
+  const uncheckDialog = (
+    <UncheckTeamDialog
+      open={null !== unchecking && (impact.isError || announcesSomething)}
+      teamName={unchecking?.teamName ?? ""}
+      impact={impact.data}
+      impactLoading={impact.isLoading}
+      impactFailed={impact.isError}
+      onConfirm={() => {
+        if (null !== unchecking) {
+          write(unchecking.line, { participates: false }, impact.data?.confirmToken);
+        }
+        setUnchecking(null);
+      }}
+      onCancel={() => setUnchecking(null)}
+    />
+  );
+
+  return { query, update, lineOf, write, toggle, uncheckDialog, pausedTeamIds, loaded: undefined !== query.data };
 }
 
 function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }) {
-  const { query, lineOf, write, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+  const { query, lineOf, toggle, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
 
   return (
     <>
+      {uncheckDialog}
       {guided ? null : <StructureLink lead={TEAMS_TEXTS.structureLinkLeadDelete} />}
       {/* Un échec de lecture des lignes n'est jamais du vide : sans elles, chaque case retomberait sur « participe ». */}
       {readFailed(query) ? <LoadErrorHint onRetry={() => void query.refetch()}>{TEAMS_TEXTS.planLinesLoadError}</LoadErrorHint> : null}
@@ -113,7 +149,7 @@ function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }
           loaded
             ? (team) => {
                 const line = lineOf.get(team.id);
-                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} onToggle={(participates) => write(line, { participates })} />;
+                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} onToggle={(participates) => toggle(team, line, participates)} />;
               }
             : undefined
         }
@@ -151,7 +187,7 @@ function PlanSessionsField({ team, line, disabled, onCommit }: { team: Team; lin
 }
 
 function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendarEntryId: string }) {
-  const { query, update, lineOf, write, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+  const { query, update, lineOf, write, toggle, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
   const { data: teams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
@@ -209,7 +245,7 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
     return (
       <>
-        <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} onToggle={(participates) => write(line, { participates })} />
+        <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} onToggle={(participates) => toggle(team, line, participates)} />
         <PlanSessionsField
           key={`${line.id}:${line.sessionsPerWeek}`}
           team={team}
@@ -242,6 +278,7 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
   return (
     <div aria-busy={busy}>
+      {uncheckDialog}
       <StructureLink lead={TEAMS_TEXTS.structureLinkLeadPeriod} />
       <p className="mb-3 text-sm text-muted-foreground">{"closure" === entry?.periodType ? TEAMS_TEXTS.periodIntroClosure : TEAMS_TEXTS.periodIntroHoliday}</p>
       {loaded && groups.length > 0 ? (
