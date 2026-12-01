@@ -267,6 +267,10 @@ final class PlanLinesApiTest extends WebTestCase
         $holidayLine = $this->lineId('plan_venues', $this->holidayPlan(), 'venueId', $this->nord->getId());
         $this->put('plan_venues', $holidayLine, ['closureLifted' => true]);
         self::assertSame(200, $this->httpStatus(), 'témoin : sur une ligne de période, la fermeture se lève');
+        // PR 8c : la route d'exception partie, le masque de jours d'une période ne s'écrit plus que par sa ligne.
+        $this->put('plan_venues', $holidayLine, ['dayOverrides' => ['3' => 'CLOSED']]);
+        self::assertSame(200, $this->httpStatus(), 'sur une ligne de période, le masque de jours se pose');
+        self::assertSame(['3' => 'CLOSED'], json_decode((string) $this->em()->getConnection()->fetchOne('SELECT day_overrides::text FROM plan_venue WHERE id = ?', [$holidayLine]), true), 'le masque est rangé sur la ligne de la période');
     }
 
     /** Lire les lignes sans nommer le plan : 400. */
