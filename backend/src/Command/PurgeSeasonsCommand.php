@@ -155,7 +155,13 @@ final class PurgeSeasonsCommand extends Command
             if ($dryRun) {
                 continue;
             }
-            $season->setTransitionData(array_merge($season->getTransitionData(), [QuittedSeasonContacts::CLEARED_AT => $today->format(\DATE_ATOM)]));
+            // Rechargée : une purge N-2 plus haut a vidé l'unité de travail (`clear()`), l'objet
+            // chargé avant serait détaché et le drapeau jamais écrit.
+            $managed = $this->entityManager->find(Season::class, $season->getId());
+            if (!$managed instanceof Season) {
+                continue;
+            }
+            $managed->setTransitionData(array_merge($managed->getTransitionData(), [QuittedSeasonContacts::CLEARED_AT => $today->format(\DATE_ATOM)]));
             $this->entityManager->flush();
             $this->auditTrail->record(AuditAction::SEASON_CONTACTS_CLEARED, null, $clubId, 'Season', $season->getId(), [
                 'seasonId' => $season->getId(),
