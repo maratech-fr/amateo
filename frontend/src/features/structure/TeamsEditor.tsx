@@ -102,9 +102,11 @@ interface RowProps {
   inPeriod: boolean;
   /** Décochée dans le planning ouvert : la ligne s'atténue. */
   paused: boolean;
+  /** Vrai quand l'en-tête ne réserve pas la place des flèches de rang : la colonne « Rang » s'élargit. */
+  wideRank: boolean;
 }
 
-function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLinks, rankLabel, canUp, canDown, onMove, linksLabel, planColumns, structureReadOnly, canDelete, inPeriod, paused }: RowProps) {
+function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLinks, rankLabel, canUp, canDown, onMove, linksLabel, planColumns, structureReadOnly, canDelete, inPeriod, paused, wideRank }: RowProps) {
   // Local edit buffers (saved on blur). name/sessions only change through this row ; l'entente
   // (CTC) a migré dans la modale Liens (D4), la ligne n'en porte plus que le REPÈRE.
   const [name, setName] = useState(team.name);
@@ -127,8 +129,8 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
         {/* P4-36 (b) — le rang n'existait que comme TITRE de section : invisible dès qu'on
             trie autrement, et illisible quand on cherche une équipe précise. Décision
             fondateur : un badge par ligne, et les flèches sorties du mode « Trier ». */}
-        {/* `mr-6` : le badge reste étroit, sa colonne a la largeur de l'en-tête « Rang » (`w-12`). */}
-        <span className="mr-6 w-6 shrink-0 rounded border border-border text-center text-xs font-semibold text-muted-foreground" title={rankLabel.full}>
+        {/* `mr-6` : le badge reste étroit, sa colonne a la largeur de l'en-tête « Rang » (`w-12`, sans flèches de rang). */}
+        <span className={cn("w-6 shrink-0 rounded border border-border text-center text-xs font-semibold text-muted-foreground", wideRank && "mr-6")} title={rankLabel.full}>
           {rankLabel.short}
         </span>
         {/* Les flèches ne servent QUE dans l'ordre par rang : elles déplacent au sein d'un
@@ -523,6 +525,8 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
   // perdre l'information que les titres de section portaient.
   const [sort, setSort] = useState<{ column: SortColumn; dir: 1 | -1 }>({ column: "rang", dir: 1 });
   const byRank = "rang" === sort.column;
+  // La place des flèches de rang dans l'en-tête ; sans elle, la colonne « Rang » s'élargit (en-tête et badge).
+  const reorderColumn = byRank && canWrite && !structureReadOnly;
   // ⚠ `groupTeamsByTier` et non `usedTiers`/`teamsOfTier` (revue #347) : le helper partagé
   // range les équipes au rang DÉRIVÉ dans un seau « Autres » et documente qu'aucune n'est
   // jamais perdue. Sans lui, une telle équipe était visible en liste plate et s'évanouissait
@@ -987,11 +991,11 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
                     lirait 7, 3, 14, 1… soit comme un défaut d'affichage (revue #347). Il
                     sort avec les sections ; le badge, lui, garde le rang sur chaque ligne. */}
                 {byRank ? <span className="w-6 text-center">#</span> : null}
-                {/* `w-12` : « Rang » et sa flèche de tri tiennent dans la colonne, flèches de rang rendues ou non ; calé à
-                    gauche comme le badge de la ligne. */}
-                <SortHeader column="rang" sort={sort} onSort={setSort} className="w-12 shrink-0" label={TEAMS_TEXTS.colRank} />
+                {/* Sans flèches de rang, `w-12` : « Rang » et sa flèche de tri tiennent dans la colonne, calés à gauche
+                    comme le badge (`mr-6`). Avec elles, `w-6` : à 1280 en Wizard, 24 px de plus renvoient « Séances » à la ligne. */}
+                <SortHeader column="rang" sort={sort} onSort={setSort} className={reorderColumn ? "w-6 text-center" : "w-12 shrink-0"} label={TEAMS_TEXTS.colRank} />
                 {/* La place des flèches, seulement là où les lignes les portent. */}
-                {byRank && canWrite && !structureReadOnly ? <span className="w-14" /> : null}
+                {reorderColumn ? <span className="w-14" /> : null}
                 <SortHeader column="name" sort={sort} onSort={setSort} className={TEAM_COLUMNS.name} label={TEAMS_TEXTS.colName} />
                 <SortHeader column="category" sort={sort} onSort={setSort} className={TEAM_COLUMNS.category} label={TEAMS_TEXTS.colCategory} />
                 <SortHeader column="gender" sort={sort} onSort={setSort} className={TEAM_COLUMNS.gender} label={TEAMS_TEXTS.colGender} />
@@ -1035,6 +1039,7 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
                           canDelete={canDelete}
                           inPeriod={inPeriod}
                           paused={true === pausedTeamIds?.has(team.id)}
+                          wideRank={!reorderColumn}
                         />
                       ))}
                     </div>
@@ -1045,7 +1050,7 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
                 // et le badge de rang par ligne porte l'information qu'elles donnaient.
                 <div className="rounded-lg border border-border bg-card px-2">
                   {flatTeams.map((team) => (
-                    <TeamRow key={team.id} team={team} categories={categories} tiers={tiers} onField={onField} onDelete={setToDelete} onOpenLinks={setLinksTeam} rankLabel={rankLabelOf(team)} linksLabel={linksLabelOf(team)} planColumns={planColumns} structureReadOnly={structureReadOnly} canDelete={canDelete} inPeriod={inPeriod} paused={true === pausedTeamIds?.has(team.id)} />
+                    <TeamRow key={team.id} team={team} categories={categories} tiers={tiers} onField={onField} onDelete={setToDelete} onOpenLinks={setLinksTeam} rankLabel={rankLabelOf(team)} linksLabel={linksLabelOf(team)} planColumns={planColumns} structureReadOnly={structureReadOnly} canDelete={canDelete} inPeriod={inPeriod} paused={true === pausedTeamIds?.has(team.id)} wideRank={!reorderColumn} />
                   ))}
                 </div>
               )}
