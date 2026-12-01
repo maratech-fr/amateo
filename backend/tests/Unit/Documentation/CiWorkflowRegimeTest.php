@@ -24,7 +24,7 @@ use Symfony\Component\Yaml\Yaml;
  * du gate de lot) : un job ou un step ajouté demain rougit ici tant que son auteur ne l'a pas
  * rangé — c'est le geste voulu. Trois régimes (plan CI 2026-11-15, § 9) : une PR vers
  * `lot/<sujet>` joue le seul job `lot-gate` (« Lot Gate ») ; une PR vers `main` (dont la PR
- * finale du lot) joue le gate complet, 16 jobs ; le push `main` joue le seul `main-verdict`
+ * finale du lot) joue le gate complet, 18 jobs ; le push `main` joue le seul `main-verdict`
  * (« Main Verdict »), qui prouve que la PR mergée a joué ce gate complet. Les `if` réels sont
  * ÉVALUÉS par événement (`jobsThatRun`). Mesure et frein (PR 2 du même plan, M1 à M4) : la
  * couverture backend et front sort du run de PR vers `quality-weekly.yml`, chaque suite se mesure
@@ -169,15 +169,22 @@ final class CiWorkflowRegimeTest extends TestCase
 
     private const string STACK_DOWN = './.github/actions/ci-stack-down';
 
-    /** Les 16 jobs du gate complet (dont `preflight`), le gate de lot et le verdict de `main`. */
+    /**
+     * Les 18 jobs du gate complet (dont `preflight`), le gate de lot et le verdict de `main`.
+     * Behat tient en trois jobs : deux moitiés `functional-tests-a|b` qui jouent les scénarios, et
+     * le chapeau `functional-tests` (« Functional Tests (Behat) », le check requis) qui ne joue rien.
+     */
     private const array JOBS = [
         'preflight', 'lint', 'frontend', 'secrets-scan', 'semgrep', 'dependency-audit', 'phpstan', 'rector',
         'blocking-tests', 'backend-tests', 'engine-tests', 'engine-perf', 'e2e',
-        'engine-semantics', 'functional-tests', 'build-docker', 'lot-gate', 'main-verdict',
+        'engine-semantics', 'functional-tests-a', 'functional-tests-b', 'functional-tests', 'build-docker', 'lot-gate', 'main-verdict',
     ];
 
-    /** Classe `amateo-heavy` (≈ 3-5 Go chacun) : au plus deux en même temps dans la VM. */
-    private const array HEAVY_JOBS = ['e2e', 'functional-tests', 'backend-tests', 'build-docker', 'frontend'];
+    /**
+     * Classe `amateo-heavy` (≈ 3-5 Go chacun) : au plus deux en même temps dans la VM. Les deux
+     * moitiés de Behat y sont ; le chapeau `functional-tests`, qui ne monte aucune stack, n'y est pas.
+     */
+    private const array HEAVY_JOBS = ['e2e', 'functional-tests-a', 'functional-tests-b', 'backend-tests', 'build-docker', 'frontend'];
 
     /**
      * Jobs de ci.yml qui gardent un `runs-on` littéral GitHub-hosted. Vide : tout tourne sur le
@@ -202,12 +209,13 @@ final class CiWorkflowRegimeTest extends TestCase
      * EXACT (D3). Un job sauté compte comme RÉUSSI pour un required check : une coquille d'`if`
      * viderait le gate de `main` en silence — d'où listes fermées et conditions exactes.
      *
-     * PR_MAIN : PR vers `main` seulement — le gate complet, 15 checks requis plus `engine-perf`.
+     * PR_MAIN : PR vers `main` seulement — le gate complet, 15 checks requis plus `engine-perf`
+     * et les deux moitiés de Behat (dont le verdict passe par le check requis du chapeau).
      */
     private const array PR_MAIN = [
         'preflight', 'lint', 'frontend', 'secrets-scan', 'semgrep', 'dependency-audit', 'phpstan', 'rector',
         'blocking-tests', 'backend-tests', 'engine-tests', 'engine-perf', 'e2e', 'engine-semantics',
-        'functional-tests', 'build-docker',
+        'functional-tests-a', 'functional-tests-b', 'functional-tests', 'build-docker',
     ];
 
     /** LOT : PR vers une autre base que `main` (les `lot/**`) — un seul job court. */
@@ -290,7 +298,7 @@ final class CiWorkflowRegimeTest extends TestCase
         sort($ids);
         $expected = self::JOBS;
         sort($expected);
-        self::assertSame($expected, $ids, "ci.yml doit porter EXACTEMENT ces jobs (les 16 du gate complet, `lot-gate`, `main-verdict`).\n"
+        self::assertSame($expected, $ids, "ci.yml doit porter EXACTEMENT ces jobs (les 18 du gate complet, `lot-gate`, `main-verdict`).\n"
             . 'Un job ajouté ou retiré se range ici, dans sa classe de runner et son régime (PR_MAIN/LOT/MAIN_PUSH).');
 
         $wrong = [];
@@ -308,7 +316,7 @@ final class CiWorkflowRegimeTest extends TestCase
             }
         }
         self::assertSame([], $wrong, "runs-on hors régime dans ci.yml :\n  - " . implode("\n  - ", $wrong)
-            . "\nLourds (e2e, functional-tests, backend-tests, build-docker, frontend) → CI_RUNS_ON_HEAVY ; lot-gate → CI_RUNS_ON_LOT ;"
+            . "\nLourds (e2e, functional-tests-a, functional-tests-b, backend-tests, build-docker, frontend) → CI_RUNS_ON_HEAVY ; lot-gate → CI_RUNS_ON_LOT ;"
             . ' main-verdict → CI_RUNS_ON_VERDICT ; les autres → CI_RUNS_ON ;'
             . ' toujours avec le repli `|| \'ubuntu-24.04\'` (variable absente = GitHub-hosted).');
 
@@ -409,7 +417,7 @@ final class CiWorkflowRegimeTest extends TestCase
     }
 
     /**
-     * D2 — Promesse : chaque job de ci.yml est rangé dans UN seul des 3 régimes (PR_MAIN 16 jobs,
+     * D2 — Promesse : chaque job de ci.yml est rangé dans UN seul des 3 régimes (PR_MAIN 18 jobs,
      * LOT 1, MAIN_PUSH 1 ; plan § 9.1) — un job ajouté demain rougit ici tant qu'il n'est pas rangé.
      */
     public function testEveryJobBelongsToExactlyOneRegime(): void
@@ -417,7 +425,7 @@ final class CiWorkflowRegimeTest extends TestCase
         $ids = array_keys($this->jobs(self::CI));
         sort($ids);
 
-        self::assertCount(16, self::PR_MAIN);
+        self::assertCount(18, self::PR_MAIN);
         self::assertCount(1, self::LOT);
         self::assertCount(1, self::MAIN_PUSH);
         $classified = array_merge(self::PR_MAIN, self::LOT, self::MAIN_PUSH);
@@ -460,16 +468,16 @@ final class CiWorkflowRegimeTest extends TestCase
     }
 
     /**
-     * D4 — Promesse : une PR vers `main` (dont la PR finale d'un lot) joue TOUT le gate — les 16
-     * jobs, perf du moteur comprise ; seuls `lot-gate` et `main-verdict` sont sautés (plan § 9.3).
-     * Évaluation des `if` réels de ci.yml.
+     * D4 — Promesse : une PR vers `main` (dont la PR finale d'un lot) joue TOUT le gate — les 18
+     * jobs, perf du moteur et les deux moitiés de Behat comprises ; seuls `lot-gate` et
+     * `main-verdict` sont sautés (plan § 9.3). Évaluation des `if` réels de ci.yml.
      */
     public function testAPullRequestToMainRunsTheWholeGate(): void
     {
         $expected = self::PR_MAIN;
         sort($expected);
-        self::assertCount(16, $expected);
-        self::assertSame($expected, $this->jobsThatRun($this->pullRequestTo('main')), 'PR→main doit exécuter les 16 jobs du gate complet (tout sauf lot-gate et main-verdict).');
+        self::assertCount(18, $expected);
+        self::assertSame($expected, $this->jobsThatRun($this->pullRequestTo('main')), 'PR→main doit exécuter les 18 jobs du gate complet (tout sauf lot-gate et main-verdict).');
     }
 
     /**
@@ -504,7 +512,7 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * D6 — Promesse : une PR vers `lot/<sujet>` joue UN seul job, `lot-gate`, dont le nom
-     * « Lot Gate » est le seul check du ruleset `lot-gate` ; les 17 autres sont sautés (plan § 9.2,
+     * « Lot Gate » est le seul check du ruleset `lot-gate` ; les 19 autres sont sautés (plan § 9.2,
      * § 9.5).
      */
     public function testAPullRequestToALotBranchRunsOnlyTheLotGate(): void
