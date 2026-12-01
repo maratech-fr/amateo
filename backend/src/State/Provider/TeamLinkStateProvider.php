@@ -42,7 +42,9 @@ class TeamLinkStateProvider extends AbstractStateProvider
     {
         $qb = $this->entityManager->createQueryBuilder()
             ->select('e')
-            ->from(TeamLink::class, 'e');
+            ->from(TeamLink::class, 'e')
+            // Le plan de chaque passerelle, borné ci-dessous : au planning de saison, ou au plan nommé.
+            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId');
 
         $request = $this->requestStack->getCurrentRequest();
         $planId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
@@ -55,8 +57,7 @@ class TeamLinkStateProvider extends AbstractStateProvider
             $qb->andWhere('e.schedulePlanId = :plan')->setParameter('plan', $planId);
         } else {
             // Sans plan nommé : les passerelles du planning de saison (bulle, PR 3a).
-            $qb->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId AND p.type = :seasonPlan')
-                ->setParameter('seasonPlan', SchedulePlanType::SEASON);
+            $qb->andWhere('p.type = :seasonPlan')->setParameter('seasonPlan', SchedulePlanType::SEASON);
         }
 
         if (null !== $clubId) {

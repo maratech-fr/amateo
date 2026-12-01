@@ -55,6 +55,8 @@ class ConstraintStateProvider extends AbstractStateProvider
         $qb = $this->entityManager->createQueryBuilder()
             ->select('e')
             ->from($this->getEntityClass(), 'e')
+            // Le plan de chaque règle, borné ci-dessous : au planning de saison, ou au plan nommé.
+            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId')
             // UUID PK order → stable offset pagination (see AbstractStateProvider): an
             // unordered collection reshuffles rows between page requests and collectionAll
             // silently drops boundary rows.
@@ -66,8 +68,7 @@ class ConstraintStateProvider extends AbstractStateProvider
             $this->boundToPlan($qb, $planId);
         } else {
             // Les règles du planning de saison, datées comprises (bulle, PR 3a).
-            $qb->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId AND p.type = :seasonPlan')
-                ->setParameter('seasonPlan', SchedulePlanType::SEASON);
+            $qb->andWhere('p.type = :seasonPlan')->setParameter('seasonPlan', SchedulePlanType::SEASON);
         }
 
         // Les règles d'un plan forment un ensemble borné : servies en entier, comme toutes les lignes d'un parent.
