@@ -483,8 +483,7 @@ et ligne `docs/testing/blocking-tests.md`.
 
 Bouton « Importer mon parc avec l'IA » (`WIZARD_TEXTS.importParcWithAi`), affiché au-dessus du
 formulaire d'ajout des étapes **Équipes** (`TeamsStep`/`TeamsEditor`) et **Gymnases**
-(`VenuesStep`/`VenuesEditor`) du wizard — **mode saison seulement** (absent de `PeriodTeams`/
-`PeriodVenues`, même porte que l'import FBI des équipes, P3-7). `ParcImportModal`
+(`VenuesStep`/`VenueIdentityEditor`) du wizard — **structure modifiable seulement** (absent d'une période, où la structure est en lecture seule, `structure="read"`, même porte que l'import FBI des équipes, P3-7). `ParcImportModal`
 (`frontend/src/features/wizard/parcImport/ParcImportModal.tsx`) est le MÊME composant depuis les
 deux entrées (prop `origin: "teams" | "venues"`, pas encore consommée pour varier le
 comportement) ; il reçoit les équipes/gymnases déjà saisis (`{id, name}`) pour nourrir le prompt

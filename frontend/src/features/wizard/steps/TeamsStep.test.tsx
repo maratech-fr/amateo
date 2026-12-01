@@ -65,6 +65,19 @@ const DEFAULT_DELETION_IMPACT = {
 };
 const deletionImpact = { value: DEFAULT_DELETION_IMPACT };
 
+// Lot 6, PR 8a — les lignes du plan ouvert (case « participe », séances, plafond), lues par plan (`/api/plan_teams`).
+// `data: null` = une ligne cochée par équipe affichée ; `failed` = la lecture a échoué sans rien en cache.
+interface PlanTeamLine { id: string; schedulePlanId: string; teamId: string; participates: boolean; sessionsPerWeek: number; maxSessionsPerDay: number; source: string | null }
+const planTeamsState: { data: PlanTeamLine[] | null; failed: boolean; anchor: string | null } = { data: null, failed: false, anchor: null };
+const retryPlanTeams = vi.fn();
+const updatePlanTeam = vi.fn(() => Promise.resolve({}));
+// La session : `seasonPlan.hasFinishedVersion` dit si le club a déjà généré (fin du parcours guidé).
+const meState: { value: unknown } = { value: undefined };
+const seasonMe = (hasFinishedVersion: boolean) => ({
+  club: { id: "club-1" },
+  seasonPlan: { id: "plan-saison", name: "Saison", chosenScheduleId: hasFinishedVersion ? "v1" : null, hasFinishedVersion },
+});
+
 vi.mock("../queries", () => ({
   useSportCategories: () => ({ data: CATEGORIES }),
   usePriorityTiers: () => ({ data: PRIORITY_TIERS }),
@@ -81,6 +94,19 @@ vi.mock("../queries", () => ({
   // P3-16 — l'impact d'une suppression est calculé par le SERVEUR : le mock rend une
   // réponse résolue et vide, l'écran n'en dérive plus aucun compte.
   useDeletionImpact: () => ({ data: deletionImpact.value, isPending: false, isError: false }),
+  // Lot 6, PR 8a — contrat `usePlanTeams(planId)` / `useUpdatePlanTeam(planId)` (plan, §5).
+  usePlanTeams: (planId: string) => {
+    planTeamsState.anchor = planId;
+    if (planTeamsState.failed) {
+      return { data: undefined, isError: true, isLoading: false, isPending: false, refetch: retryPlanTeams };
+    }
+    const data = planTeamsState.data ?? (teamsState.data ?? [team]).map((t) => ({ id: `pt-${t.id}`, schedulePlanId: planId, teamId: t.id, participates: true, sessionsPerWeek: t.sessionsPerWeek, maxSessionsPerDay: t.maxSessionsPerDay ?? 1, source: null }));
+    return { data, isError: false, isLoading: false, isPending: false, refetch: retryPlanTeams };
+  },
+  useUpdatePlanTeam: () => ({ mutate: updatePlanTeam, mutateAsync: updatePlanTeam, isPending: false }),
+  // Une période lit aussi ses règles datées (« garder ses créneaux de saison ») : aucune ici.
+  useWizardConstraints: () => ({ data: [] }),
+  useDeleteConstraint: () => ({ mutate: vi.fn() }),
 }));
 vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
@@ -114,11 +140,6 @@ vi.mock("@/features/matches/queries", () => ({
   useUpdateTeamLink: () => ({ mutate: updateLinkMut, isPending: false }),
   useDeleteTeamLink: () => ({ mutate: deleteLinkMut, isPending: false }),
 }));
-// PeriodTeams est testé chez lui : on le stube pour que le mode période rende sans ses hooks —
-// le sujet ici est que l'affordance d'import n'y existe PAS (décision « saison seule »).
-vi.mock("./PeriodTeams", () => ({
-  PeriodTeams: () => <div>PeriodTeams (stub)</div>,
-}));
 // Décision fondateur 2026-09-28 — « Modifier les données du club » : socle validé ⇒ le nombre de
 // séances d'une équipe EXISTANTE est verrouillé. Le prédicat est SERVI (chosenScheduleId du socle) ;
 // on le pilote ici comme un état mutable, jamais un vrai fetch.
@@ -129,7 +150,11 @@ vi.mock("@/shared/lib/socle", () => ({
 // La modale d'import du parc n'est pas rendue ici (parcOpen reste faux) ; on la neutralise pour
 // isoler TeamsStep de tout le graphe de modules de parcImport.
 vi.mock("../parcImport/ParcImportModal", () => ({ ParcImportModal: () => null }));
-vi.mock("@/shared/session/queries", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/shared/session/queries")>()), useCanManage: () => true }));
+vi.mock("@/shared/session/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/session/queries")>()),
+  useCanManage: () => true,
+  useMe: () => ({ data: meState.value }),
+}));
 
 import { TeamsStep } from "./TeamsStep";
 import { useWizardStore } from "../store";
@@ -140,6 +165,20 @@ import { useWizardStore } from "../store";
  * injecte dans le pied et le rend, pour qu'un test puisse entrer en mode « Trier » (puis en sortir
  * via « Terminer le tri ») sans monter tout le wizard.
  */
+/**
+ * Ouvre le Wizard sur un planning (contrat PR 8a : `planId` dans le store, null = le planning de saison). Une période
+ * garde aussi son entrée de calendrier tant que le store la porte ; le `as never` tient le temps que le type gagne
+ * `planId`.
+ */
+function openPlanInStore(planId: string | null, calendarEntryId: string | null = null): void {
+  useWizardStore.setState({ planId, mode: null === planId ? "season" : "period", calendarEntryId } as never);
+}
+
+/** Le lien qui mène à « Structure du club » (route `/structure`), s'il est rendu. */
+function structureLink(): HTMLElement | undefined {
+  return screen.queryAllByRole("link").find((link) => "/structure" === link.getAttribute("href"));
+}
+
 function TeamsStepWithFooter() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
@@ -154,8 +193,14 @@ describe("TeamsStep", () => {
   beforeEach(() => {
     // Le store est réel (zustand persist) : on le remet en mode saison entre les cas,
     // sinon un test « mode période » contaminerait les suivants.
-    useWizardStore.setState({ mode: "season", calendarEntryId: null });
+    openPlanInStore(null);
     team = baseTeam;
+    planTeamsState.data = null;
+    planTeamsState.failed = false;
+    planTeamsState.anchor = null;
+    retryPlanTeams.mockClear();
+    updatePlanTeam.mockClear();
+    meState.value = seasonMe(false);
     deletionImpact.value = DEFAULT_DELETION_IMPACT;
     teamsState.data = null;
     socleState.validated = false;
@@ -180,15 +225,6 @@ describe("TeamsStep", () => {
     teamsState.data = [];
     renderWithProviders(<TeamsStep />);
     expect(screen.getByRole("button", { name: "Importer depuis FBI" })).toBeInTheDocument();
-  });
-
-  // Test NÉGATIF obligatoire : en mode période, TeamsStep rend PeriodTeams — le bouton
-  // n'y existe PAS. C'est structurel (la décision « saison seule »), pas un `if` d'affichage.
-  it("n'offre PAS l'import FBI en mode période (saison seule)", () => {
-    useWizardStore.setState({ mode: "period", calendarEntryId: "ce1" });
-    renderWithProviders(<TeamsStep />);
-    expect(screen.getByText("PeriodTeams (stub)")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Importer depuis FBI" })).toBeNull();
   });
 
   it("deleting a team confirms the impact first, then deletes on confirm", async () => {
@@ -672,6 +708,67 @@ describe("TeamsStep", () => {
     renderWithProviders(<TeamsStep />); // baseTeam : isCtc absent
     expect(screen.queryByText((content) => content.startsWith(TEAMS_TEXTS.ctcSubline))).toBeNull();
     expect(screen.queryByRole("img", { name: /Entente \(CTC\)/ })).toBeNull();
+  });
+  // ── Lot 6, PR 8a — un seul Wizard (lignes 29 et 30 du plan `lot-conception-6-les-gestes-et-les-ecrans.md`) ──
+
+  /**
+   * Ligne 29 : la corbeille ne reste dans le Wizard que pendant le parcours guidé d'un club qui n'a rien généré ;
+   * ensuite on supprime dans « Structure du club », où l'étape mène. Le nom, lui, se corrige toujours dans la ligne du
+   * planning de saison (écart E3). Jumeau navigateur : `tests/e2e/journey.spec.ts` (le club neuf supprime son
+   * doublon dans le Wizard, puis ne le peut plus une fois son planning généré).
+   */
+  it("la corbeille n'est offerte que pendant le parcours guidé ; une fois un planning généré, l'étape mène à la structure", () => {
+    const guided = renderWithProviders(<TeamsStep />);
+    expect(screen.getByRole("button", { name: TEAMS_TEXTS.deleteTeam("SM3") }), "parcours guidé : la corbeille est là").toBeInTheDocument();
+    guided.unmount();
+
+    meState.value = seasonMe(true);
+    renderWithProviders(<TeamsStep />);
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.deleteTeam("SM3") }), "planning déjà généré : plus de corbeille dans le Wizard").toBeNull();
+    expect(structureLink(), "l'étape mène à « Structure du club » pour supprimer").toBeDefined();
+    // Témoin : l'étape est rendue et le nom se corrige encore dans la ligne du planning de saison.
+    expect(screen.getByRole("textbox", { name: TEAMS_TEXTS.colNameAria })).toBeEnabled();
+  });
+
+  /**
+   * Ligne 30 (1/2) : dans le Wizard d'une période, la structure se lit — ni ajout, ni import, ni renommage, ni corbeille
+   * (ADR-0008, décision 2 : un planning de période ne change jamais la structure) ; l'étape mène à « Structure du
+   * club ». Le serveur ne refuse rien de plus : c'est l'écran qui n'offre pas le geste.
+   */
+  it("dans une période, ni création ni renommage : les équipes se lisent, l'étape mène à la structure", () => {
+    teamsState.data = [baseTeam, { ...baseTeam, id: "t2", name: "U13" }];
+    openPlanInStore("plan-hiver", "ce1");
+    renderWithProviders(<TeamsStep />);
+
+    const names = screen.getAllByRole("textbox", { name: TEAMS_TEXTS.colNameAria });
+    expect(names, "témoin : les deux équipes du club sont listées").toHaveLength(2);
+    for (const name of names) {
+      expect(name).toBeDisabled();
+    }
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.addTeam })).toBeNull();
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.importFromFbi })).toBeNull();
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.deleteTeam("SM3") })).toBeNull();
+    expect(structureLink(), "créer, renommer, supprimer : l'étape mène à « Structure du club »").toBeDefined();
+  });
+
+  /**
+   * Ligne 30 (2/2) : un échec de lecture des lignes du plan n'est jamais du vide (`shared/lib/readState.ts`, trois
+   * états). Sans les lignes, chaque case retomberait sur un défaut crédible (« participe ») et un clic écrirait contre
+   * un état faux ; l'écran le dit et offre de réessayer, sans rendre une seule case.
+   */
+  it("un échec de lecture des lignes du plan s'affiche comme un échec, jamais comme des cases par défaut", async () => {
+    const user = userEvent.setup();
+    planTeamsState.failed = true;
+    renderWithProviders(<TeamsStep />);
+
+    // L'issue offerte vit dans l'annonce d'échec (`LoadErrorHint`, rôle `alert`) — la ligne SM3 en porte une autre
+    // (compétition classée Bonus), d'où la recherche par le bouton.
+    const retry = screen.getByRole("button", { name: "Réessayer" });
+    expect(retry.closest('[role="alert"]'), "l'échec est annoncé").not.toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /^SM3/ }), "aucune case rendue sans sa ligne").toBeNull();
+    await user.click(retry);
+    expect(retryPlanTeams).toHaveBeenCalled();
+    expect(updatePlanTeam).not.toHaveBeenCalled();
   });
 });
 
