@@ -36,23 +36,29 @@ abstract class BaseContext implements Context
         $this->client = HttpClient::create(['base_uri' => $this->apiBase]);
     }
 
+    /** Refus de la garde pour la base visée, null si c'est amateo_behat (une cible non résolue arrive vide). */
+    public static function refusalFor(string $db): ?string
+    {
+        if ('amateo_behat' === $db) {
+            return null;
+        }
+
+        return \sprintf('garde Behat : cible refusée « %s » — Behat ne tourne que sur sa base amateo_behat. Lance « make -C backend behat ».', $db);
+    }
+
     /**
-     * Garde fail-closed, jumelle de backend/scripts/lib/sandbox-guard.sh : ces
-     * scénarios MUTENT la base (création + génération d'un planning). On refuse
-     * toute cible autre que le bac à sable amateo_dev ou une base *_test — jamais
-     * la base de jeu du fondateur (amateo_local) ni la prod.
+     * Garde fail-closed : ces scénarios MUTENT la base (création + génération
+     * d'un planning). Behat ne tourne que sur SA base, amateo_behat (posée par
+     * `backend/scripts/with-behat-base.sh`) — jamais le bac à sable amateo_dev,
+     * la base de jeu du fondateur (amateo_local), la base de PHPUnit ni la prod.
      */
     #[BeforeScenario]
     public function guardSandbox(): void
     {
-        $db = $this->dbalScalar('SELECT current_database() AS behatval');
+        $refusal = self::refusalFor($this->dbalScalar('SELECT current_database() AS behatval'));
 
-        if ('' === $db) {
-            throw new RuntimeException('sandbox-guard: cible non résolue — la stack est-elle démarrée (make start) ? Refus par précaution (fail-closed).');
-        }
-
-        if ('amateo_dev' !== $db && !str_ends_with($db, '_test')) {
-            throw new RuntimeException(\sprintf('sandbox-guard: cible refusée « %s » — seuls le bac à sable amateo_dev et les bases *_test sont permis (jamais amateo_local ni la prod). Reviens au bac à sable avec « make sandbox ».', $db));
+        if (null !== $refusal) {
+            throw new RuntimeException($refusal);
         }
     }
 

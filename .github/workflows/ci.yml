@@ -2074,10 +2074,12 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # Behat tourne sur SA base, amateo_behat (nom : `behat-base-env.sh`), jamais sur amateo_dev.
       - name: Prepare .env
         run: |
           cp .env.dist .env
           printf 'USER_ID=%s\nGROUP_ID=%s\n' "$(id -u)" "$(id -g)" >> .env
+          bash backend/scripts/lib/behat-base-env.sh > backend/.env.local
 
       # P4-90 — la couche chère de l'image php vient du cache GHA (voir l'action).
       - name: Pre-build php image (GHA cache)
@@ -2096,8 +2098,9 @@ jobs:
       - name: Generate JWT keys
         run: docker compose exec -T php-fpm sh -c 'cd /app/backend && php bin/console lexik:jwt:generate-keypair --skip-if-exists --no-interaction'
 
-      - name: Migrate dev database
-        run: docker compose exec -T php-fpm sh -c 'cd /app/backend && php bin/console doctrine:migrations:migrate --no-interaction'
+      # Une base neuve n'existe pas sur le serveur (l'init Postgres ne crée que amateo_dev).
+      - name: Create and migrate the Behat database
+        run: docker compose exec -T php-fpm sh -c 'cd /app/backend && php bin/console doctrine:database:create --if-not-exists --connection admin && php bin/console doctrine:migrations:migrate --no-interaction'
 
       # Le club dev seedé que la feature pilote. Même danse admin-URL que le job
       # e2e (le seeder BCCL refuse la connexion amateo_app).

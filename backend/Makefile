@@ -148,9 +148,9 @@ tests-engine-semantics:
 # Tests fonctionnels (Behat, Gherkin français) — scénarios métier exécutables,
 # API seule, joués contre la stack RÉELLE (rail asynchrone réel : Messenger →
 # worker → moteur → import). APP_ENV=dev comme les smokes qu'ils remplacent.
-# La garde bac-à-sable s'applique (elle MEURT en mode play, comme tout script
-# mutateur) : lancer via `backend/scripts/with-sandbox.sh make -C backend behat`
-# pour jouer dans le bac à sable amateo_dev depuis le mode play. Les workers sont
+# Behat joue sur SA base, amateo_behat, recréée de zéro à chaque run par
+# `scripts/with-behat-base.sh`, qui rend ensuite la stack à sa base d'avant
+# (mode play ou bac à sable) — sandbox-guard.sh refuse amateo_behat. Les workers sont
 # redémarrés (consommateurs frais — évite la file bloquée), mais APRÈS le cache:clear
 # dev (voir l'ordre critique dans la recette : un clear sous un worker déjà démarré le
 # fait planter et la file async n'est plus consommée). `SUITE=<nom>` (suites de
@@ -158,7 +158,6 @@ tests-engine-semantics:
 .PHONY: behat ## Run the functional tests (Behat, Gherkin FR, API-only, real stack)
 behat: APP_ENV = dev
 behat:
-	@bash scripts/lib/sandbox-guard.sh
 	# ⚠ ORDRE CRITIQUE — vider le cache dev AVANT de (re)démarrer les workers.
 	# Behat tourne en APP_ENV=dev : un cache dev périmé (après un changement de branche /
 	# un pull) a déjà fait échouer un scénario. On RECONSTRUIT donc le cache dev avant de
@@ -173,7 +172,7 @@ behat:
 	$(EXEC) php bin/console cache:clear --env=dev
 	$(FIG) up -d messenger-worker cron-runner >/dev/null 2>&1 || true
 	$(FIG) restart messenger-worker cron-runner >/dev/null 2>&1 || true
-	$(EXEC) php vendor/bin/behat --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
+	@bash scripts/with-behat-base.sh $(EXEC) php vendor/bin/behat --format=pretty --no-interaction $(if $(SUITE),--suite=$(SUITE))
 
 # Sans argument : `--group phase1` (inchangé). F=<fichier ou dossier, relatif à backend/>
 # lance ce chemin à la place ; FILTER=<motif> ajoute `--filter`. Ex. :

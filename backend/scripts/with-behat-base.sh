@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# with-behat-base.sh — exécute une commande (Behat) sur la base de Behat, amateo_behat, puis rend
+# la stack telle qu'elle était (mode jeu amateo_local, ou bac à sable amateo_dev).
+#
+# Usage :  backend/scripts/with-behat-base.sh <commande…>   (la recette `make -C backend behat`)
+#
+# Déroulé :
+#   1. refus en worktree nu (Behat vit sur la stack d'épreuve ou celle du dépôt principal) ;
+#   2. refus si backend/.env.local porte la MARQUE de ce script : un run précédent a été tué
+#      (kill -9, WSL fermé) avant sa remise en place — le prendre pour le mode jeu l'y figerait ;
+#   3. copie du backend/.env.local présent (mode jeu) dans un chemin FIXE sous backend/var/ (contenu
+#      et date préservés), écriture du sien (marque + lib/behat-base-env.sh), worker et cron
+#      redémarrés (ils tiennent la base en mémoire) ;
+#   4. preuve par current_database(), connexions applicative ET admin, que la base visée est
+#      amateo_behat — sinon abandon : rien n'est effacé ni écrit, la commande n'est pas lancée ;
+#   5. amateo_behat recréée de zéro (drop, create admin, migrations, trois seeds), puis la commande ;
+#   6. à la sortie (succès, échec, TERM/INT) : attente bornée de la file Messenger vide, remise du
+#      mode jeu SEULEMENT si backend/.env.local porte encore la marque (sinon `make play`/`make
+#      sandbox` a été rejoué pendant le run : rien n'est écrasé), worker et cron redémarrés, puis
+#      preuve que la base visée est celle d'avant le run — sinon erreur et code retour non nul.
+# Code retour : celui de la commande, sauf abandon ou remise en place non prouvée.
+#
+# Ne source pas sandbox-guard.sh : elle refuse amateo_behat (seuls amateo_dev et *_test y passent).
+
+set -uo pipefail
+
+if [[ $# -eq 0 ]]; then
+  echo "usage: with-behat-base.sh <commande…>" >&2
+  exit 2
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ENV_LOCAL="$REPO_ROOT/backend/.env.local"
+PLAY_COPY="$REPO_ROOT/backend/var/with-behat-base/env.local.mode-jeu"
+MARK="# with-behat-base.sh : base de Behat (amateo_behat) le temps d'un run — s'il survit au run, le run a été interrompu : make play pour revenir au mode jeu"
+QUEUE_WAIT_SECONDS=60
+
+RESOLVED="$(sh "$REPO_ROOT/backend/scripts/lib/stack-resolve.sh" "$REPO_ROOT")"
+DC="$(printf '%s\n' "$RESOLVED" | sed -n 's/^COMPOSE=//p')"
+if [[ -z "$DC" ]]; then
+  echo "==> with-behat-base: ABANDON — $(printf '%s\n' "$RESOLVED" | sed -n 's/^STACK_REASON=//p')" >&2
+  exit 1
+fi
+if [[ "$(printf '%s\n' "$RESOLVED" | sed -n 's/^STACK_MODE=//p')" == "nu" ]]; then
+  echo "==> with-behat-base: indisponible en worktree nu — stack d'épreuve (make epreuve-up WT=…) ou dépôt principal" >&2
+  exit 1
+fi
+
+if [[ -f "$ENV_LOCAL" ]] && grep -qxF -- "$MARK" "$ENV_LOCAL"; then
+  echo "==> with-behat-base: ABANDON — un run Behat précédent a été interrompu ; \`make play\` pour revenir au mode jeu." >&2
+  echo "    backend/.env.local vise encore amateo_behat ; la copie du mode jeu est restée dans ${PLAY_COPY#"$REPO_ROOT/"}. Rien n'a été écrit." >&2
+  exit 1
+fi
+
+compose() {
+  # shellcheck disable=SC2086 # une ligne de commande, le découpage est voulu
+  $DC "$@"
+}
+
+console() {
+  compose exec -T -e APP_ENV=dev -u "$(id -u):$(id -g)" php-fpm php bin/console "$@"
+}
+
+restart_workers() {
+  compose restart messenger-worker cron-runner >/dev/null 2>&1 || true
+}
+
+# Base RÉELLEMENT visée (toute la précédence dotenv, .env.local compris) — idiome de sandbox-guard.sh.
+# Vide si la stack est à l'arrêt. `target_db --connection admin` lit la connexion admin.
+target_db() {
+  console dbal:run-sql "$@" "SELECT current_database() AS db" 2>/dev/null \
+    | sed -E 's/[[:space:]]//g' | grep -vE '^-*$' | grep -vxE 'db' | head -1
+}
+
+# File Messenger (stream Redis `messages`, entrée retirée à l'acquittement) : lecture de
+# backend/scripts/load-test/run-load-test.sh. Un message retardé (réessai) n'y est pas compté.
+wait_queue_empty() {
+  local i n
+  for ((i = 0; i < QUEUE_WAIT_SECONDS; i++)); do
+    n="$(compose exec -T redis redis-cli XLEN messages 2>/dev/null | tr -d '[:space:]')"
+    if [[ ! "$n" =~ ^[0-9]+$ ]]; then
+      echo "==> with-behat-base: file Messenger illisible — remise en place sans attendre." >&2
+      return 0
+    fi
+    [[ "$n" == "0" ]] && return 0
+    sleep 1
+  done
+  echo "==> with-behat-base: la file Messenger porte encore $n message(s) après ${QUEUE_WAIT_SECONDS} s — remise en place quand même." >&2
+}
+
+BEFORE_DB="$(target_db || true)"
+if [[ -z "$BEFORE_DB" ]]; then
+  echo "==> with-behat-base: ABANDON — base visée non résolue (stack à l'arrêt ? make start). Rien n'a été écrit." >&2
+  exit 1
+fi
+
+on_exit() {
+  local rc=$? after
+  trap - EXIT INT TERM
+  wait_queue_empty
+  if [[ -f "$ENV_LOCAL" ]] && grep -qxF -- "$MARK" "$ENV_LOCAL"; then
+    if [[ -f "$PLAY_COPY" ]]; then
+      mv -f "$PLAY_COPY" "$ENV_LOCAL"
+    else
+      rm -f "$ENV_LOCAL"
+    fi
+    restart_workers
+    after="$(target_db || true)"
+    if [[ "$after" != "$BEFORE_DB" ]]; then
+      echo "==> with-behat-base: ERREUR — après remise en place, l'application vise « ${after:-non résolue} », pas « $BEFORE_DB » comme avant le run." >&2
+      echo "    Cause probable : bind-mount WSL figé. Redémarre la stack (make stop && make start) et vérifie la base avant d'écrire quoi que ce soit." >&2
+      [[ "$rc" -eq 0 ]] && rc=1
+    else
+      echo "==> with-behat-base: stack rendue à « $BEFORE_DB »." >&2
+    fi
+  else
+    echo "==> with-behat-base: backend/.env.local n'est plus celui de Behat (make play ou make sandbox rejoué pendant le run) : il n'est pas touché." >&2
+  fi
+  exit "$rc"
+}
+
+mkdir -p "$(dirname "$PLAY_COPY")"
+if [[ -f "$ENV_LOCAL" ]]; then
+  cp -p "$ENV_LOCAL" "$PLAY_COPY" || {
+    echo "==> with-behat-base: ABANDON — copie du mode jeu impossible. Rien n'a été écrit." >&2
+    exit 1
+  }
+else
+  rm -f "$PLAY_COPY"
+fi
+
+BEHAT_ENV="$(bash "$REPO_ROOT/backend/scripts/lib/behat-base-env.sh")" || exit 1
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf '%s\n%s\n' "$MARK" "$BEHAT_ENV" >"$ENV_LOCAL"
+restart_workers
+echo "==> with-behat-base: bascule vers amateo_behat (stack précédente : « $BEFORE_DB »)." >&2
+
+for conn in "" "--connection=admin"; do
+  # shellcheck disable=SC2086 # option vide ou un seul mot
+  db="$(target_db $conn || true)"
+  if [[ "$db" != "amateo_behat" ]]; then
+    echo "==> with-behat-base: ABANDON — la base visée${conn:+ ($conn)} est « ${db:-non résolue} », PAS amateo_behat. Rien n'est effacé ni écrit." >&2
+    echo "    Cause probable : bind-mount WSL figé, ou une URL de base dans backend/.env.dev.local." >&2
+    exit 1
+  fi
+done
+
+ADMIN_URL="$(printf '%s\n' "$BEHAT_ENV" | sed -n 's/^DATABASE_ADMIN_URL=//p' | tr -d '"')"
+echo "==> with-behat-base: amateo_behat recréée de zéro (drop, create, migrations, seeds)…" >&2
+console doctrine:database:drop --force --if-exists --connection admin >&2 || exit 1
+console doctrine:database:create --connection admin >&2 || exit 1
+console doctrine:migrations:migrate --no-interaction >&2 || exit 1
+compose exec -T -e APP_ENV=dev -e DATABASE_URL="$ADMIN_URL" -u "$(id -u):$(id -g)" php-fpm php bin/console app:bccl:seed --no-interaction >&2 || exit 1
+console app:school-holidays:seed --no-interaction >&2 || exit 1
+console app:public-holidays:seed --no-interaction >&2 || exit 1
+
+"$@"
+exit $?
