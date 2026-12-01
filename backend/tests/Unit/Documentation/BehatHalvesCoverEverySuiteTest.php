@@ -7,6 +7,8 @@ namespace App\Tests\Unit\Documentation;
 use Behat\Config\Config;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionFunction;
+use Throwable;
 
 /**
  * Promesse : la CI joue Behat en deux moitiés (`BEHAT_MOITIE=a|b`, `--config behat-moitie.php`)
@@ -26,34 +28,14 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
     private const string VAR = 'BEHAT_MOITIE';
 
     private string|false $savedEnv = false;
+
     private bool $hadEnvKey = false;
+
     private mixed $savedEnvValue = null;
+
     private bool $hadServerKey = false;
+
     private mixed $savedServerValue = null;
-
-    protected function setUp(): void
-    {
-        $this->savedEnv = getenv(self::VAR);
-        $this->hadEnvKey = \array_key_exists(self::VAR, $_ENV);
-        $this->savedEnvValue = $_ENV[self::VAR] ?? null;
-        $this->hadServerKey = \array_key_exists(self::VAR, $_SERVER);
-        $this->savedServerValue = $_SERVER[self::VAR] ?? null;
-    }
-
-    protected function tearDown(): void
-    {
-        putenv(false === $this->savedEnv ? self::VAR : self::VAR . '=' . $this->savedEnv);
-        if ($this->hadEnvKey) {
-            $_ENV[self::VAR] = $this->savedEnvValue;
-        } else {
-            unset($_ENV[self::VAR]);
-        }
-        if ($this->hadServerKey) {
-            $_SERVER[self::VAR] = $this->savedServerValue;
-        } else {
-            unset($_SERVER[self::VAR]);
-        }
-    }
 
     /** Promesse : chaque suite de `behat.dist.php` est dans exactement une moitié, et aucune moitié n'est vide. */
     public function testTheTwoHalvesPartitionEverySuite(): void
@@ -127,7 +109,7 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
             $message = null;
             try {
                 require self::HALVES;
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
                 $message = $e->getMessage();
             }
             self::assertSame(
@@ -138,6 +120,30 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
         }
     }
 
+    protected function setUp(): void
+    {
+        $this->savedEnv = getenv(self::VAR);
+        $this->hadEnvKey = \array_key_exists(self::VAR, $_ENV);
+        $this->savedEnvValue = $_ENV[self::VAR] ?? null;
+        $this->hadServerKey = \array_key_exists(self::VAR, $_SERVER);
+        $this->savedServerValue = $_SERVER[self::VAR] ?? null;
+    }
+
+    protected function tearDown(): void
+    {
+        putenv(false === $this->savedEnv ? self::VAR : self::VAR . '=' . $this->savedEnv);
+        if ($this->hadEnvKey) {
+            $_ENV[self::VAR] = $this->savedEnvValue;
+        } else {
+            unset($_ENV[self::VAR]);
+        }
+        if ($this->hadServerKey) {
+            $_SERVER[self::VAR] = $this->savedServerValue;
+        } else {
+            unset($_SERVER[self::VAR]);
+        }
+    }
+
     /** @return array<string, mixed> */
     private function halfSuites(string $moitie): array
     {
@@ -145,7 +151,7 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
         $suites = $config['default']['suites'] ?? null;
         self::assertIsArray($suites, \sprintf('La moitié %s ne rend aucune clé default.suites.', $moitie));
 
-        /** @var array<string, mixed> $suites */
+        /* @var array<string, mixed> $suites */
         return $suites;
     }
 
@@ -170,14 +176,14 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
     private function listB(): array
     {
         self::assertTrue(\function_exists('behatMoitieB'), 'behat-moitie.php doit déclarer behatMoitieB(): array.');
-        $list = new \ReflectionFunction('behatMoitieB')->invoke();
+        $list = new ReflectionFunction('behatMoitieB')->invoke();
         self::assertIsArray($list);
         self::assertTrue(array_is_list($list), 'behatMoitieB() rend une liste.');
         foreach ($list as $name) {
             self::assertIsString($name);
         }
 
-        /** @var list<string> $list */
+        /* @var list<string> $list */
         return $list;
     }
 
@@ -187,7 +193,7 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
         $suites = $this->distConfig()['default']['suites'] ?? null;
         self::assertIsArray($suites);
 
-        /** @var array<string, mixed> $suites */
+        /* @var array<string, mixed> $suites */
         return $suites;
     }
 
