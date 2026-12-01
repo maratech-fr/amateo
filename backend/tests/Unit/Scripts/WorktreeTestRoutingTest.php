@@ -167,6 +167,29 @@ final class WorktreeTestRoutingTest extends TestCase
         );
     }
 
+    /**
+     * L'image de dev et de CI a de quoi arrêter Behat : `with-behat-base.sh` tue Behat dans php-fpm
+     * par `pkill`/`pgrep` avant de rendre le mode jeu ; sans `procps`, chaque run finirait sur
+     * « mode jeu non rendu ». `procps` vit dans l'étage FINAL de `docker/php/Dockerfile` (le
+     * `FROM base` sans cible, celui de php-fpm, worker et cron en dev et en CI), jamais dans `base`
+     * ni `prod` : l'image de prod ne change pas. Angle nommé : le texte du Dockerfile ; le refus
+     * d'une image périmée au départ du script : section G de `backend/scripts/lib/stack-resolve-test.sh` (G25).
+     */
+    public function testDevImageCanStopBehatWithoutTouchingProd(): void
+    {
+        $stages = $this->dockerStages('docker/php/Dockerfile');
+
+        self::assertArrayHasKey('base', $stages, 'Témoin : étage `base` introuvable dans docker/php/Dockerfile.');
+        self::assertArrayHasKey('prod', $stages, 'Témoin : étage `prod` introuvable dans docker/php/Dockerfile.');
+        $final = $stages[array_key_last($stages)];
+        self::assertMatchesRegularExpression('/^FROM\s+base\s*$/m', $final, 'Témoin : le dernier étage de docker/php/Dockerfile est le `FROM base` sans nom (image de dev et de CI).');
+
+        self::assertMatchesRegularExpression('/\bapt-get\s+install\b/', $final, 'L\'étage final installe ses paquets par apt-get install.');
+        self::assertMatchesRegularExpression('/\bprocps\b/', $final, '`procps` (pgrep, pkill) est installé dans l\'étage final de docker/php/Dockerfile : with-behat-base.sh arrête Behat avec.');
+        self::assertDoesNotMatchRegularExpression('/\bprocps\b/', $stages['base'], '`procps` n\'est pas dans l\'étage `base` : `prod` en hérite.');
+        self::assertDoesNotMatchRegularExpression('/\bprocps\b/', $stages['prod'], '`procps` n\'est pas dans l\'étage `prod`.');
+    }
+
     /** La purge des transactions zombies et la cible amateo_test restent le rail de la base de test. */
     public function testDbInitTestIsUnchanged(): void
     {
@@ -220,6 +243,32 @@ final class WorktreeTestRoutingTest extends TestCase
         self::assertNotSame('', trim($recipes), 'Témoin : aucune cible epreuve-* dans le Makefile racine.');
 
         return $recipes;
+    }
+
+    /**
+     * Étages d'un Dockerfile, commentaires retirés : nom (`AS <nom>`, sinon `#<rang>`) → texte, ligne
+     * `FROM` comprise, dans l'ordre du fichier.
+     *
+     * @return array<string, string>
+     */
+    private function dockerStages(string $file): array
+    {
+        $stages = [];
+        $key = null;
+        foreach (explode("\n", $this->read($file)) as $line) {
+            if (str_starts_with(ltrim($line), '#')) {
+                continue;
+            }
+            if (1 === preg_match('/^FROM\s+\S+(?:\s+AS\s+(\S+))?\s*$/i', $line, $m)) {
+                $key = $m[1] ?? '#' . \count($stages);
+                $stages[$key] = '';
+            }
+            if (null !== $key) {
+                $stages[$key] .= $line . "\n";
+            }
+        }
+
+        return $stages;
     }
 
     private function recipe(string $file, string $target): string
