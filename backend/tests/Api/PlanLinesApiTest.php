@@ -451,6 +451,49 @@ final class PlanLinesApiTest extends WebTestCase
     }
 
     /**
+     * Lot 6, PR 8d (revue de sécurité, F2) : le jeton engage les réservations annoncées, pas leur nombre — lu quand
+     * l'annonce disait le créneau du mardi, il ne retire pas celui du mercredi posé à sa place (même compte, « 1 créneau
+     * réservé ») : 409 `impact_to_confirm`, rien n'est retiré ni décoché.
+     */
+    public function testAnUncheckTokenDoesNotConfirmAnotherReservationOfTheSameCount(): void
+    {
+        $announced = $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+        $stale = $this->uncheckToken($line);
+        $this->client->request('DELETE', '/api/reservations/' . $announced, [], [], $this->deletionHeaders(null, null));
+        self::assertSame(204, $this->httpStatus(), 'décor : la réservation annoncée est retirée — ' . $this->excerpt());
+        $unannounced = $this->reserve($this->u17f, $this->nord, 3, '18:00');
+        $this->uncheckImpact($line);
+        self::assertSame(1, $this->lineCount($this->responseJson(), 'plan_team_reservation'), 'décor : l\'annonce dit toujours 1 créneau réservé');
+
+        $this->uncheck($line, $stale);
+
+        self::assertSame(409, $this->httpStatus(), 'un jeton lu pour une autre réservation ne décoche pas — ' . $this->excerpt());
+        self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null, 'même refus qu\'un jeton périmé');
+        self::assertTrue($this->participates('plan_team', $line), 'la case reste cochée');
+        self::assertTrue($this->rowExists('reservation', $unannounced), 'la réservation jamais annoncée reste');
+    }
+
+    /**
+     * Lot 6, PR 8d (revue de sécurité, F2) : le jeton engage sa ligne — celui de l'annonce de SM1, à l'annonce identique
+     * (1 créneau réservé), ne décoche pas U17F1 : 409 `impact_to_confirm`, rien n'est retiré ni décoché.
+     */
+    public function testTheUncheckTokenOfAnotherLineDoesNotConfirmThisOne(): void
+    {
+        $reservation = $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $this->reserve($this->sm1, $this->sud, 2, '18:00');
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+        $otherToken = $this->uncheckToken($this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->sm1->getId()));
+
+        $this->uncheck($line, $otherToken);
+
+        self::assertSame(409, $this->httpStatus(), 'le jeton d\'une autre ligne ne décoche pas — ' . $this->excerpt());
+        self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null);
+        self::assertTrue($this->participates('plan_team', $line), 'la case reste cochée');
+        self::assertTrue($this->rowExists('reservation', $reservation), 'la réservation reste');
+    }
+
+    /**
      * Lot 6, PR 8d (annexe 2, E4) : une équipe à qui rien n'est retiré (sa règle ne fait que dormir) se décoche sans jeton —
      * le jeton n'est exigé que s'il y a quelque chose à retirer.
      */
