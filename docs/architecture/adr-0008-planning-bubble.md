@@ -80,7 +80,7 @@ portant la coche de sa source ; `PeriodConstraintSelector` et la demande de la p
 l'identifiant de leur source (`engineId()`). `PlanComposition::settleLines` n'existe plus, `ensureLines` reste ; une règle
 ajoutée, modifiée, supprimée ou datée dans le planning de saison ne touche aucune période née. Les copies
 se lisent par `GET /api/constraints?schedulePlanId=` et se règlent par `PUT`/`DELETE` sur la copie, qui ne touche que cette
-même copie ; il n'y a plus de route dédiée à leur coche.
+même copie ; il n'y a plus de route dédiée à leur coche. Le geste « Reprendre » (`PlanBirth::retakeSeasonRules`) purge les copies d'un plan de période et recopie les règles et passerelles en vigueur du planning de saison, à la coche de la règle de saison ; les règles datées restent.
 `PlanStates::restore` ne touche aucune copie d'une période. La table `plan_constraint` reste, vide après conversion
 (`App\Entity\PlanConstraint`, inerte) : sa suppression est une livraison ultérieure.
 

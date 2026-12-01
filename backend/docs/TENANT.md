@@ -136,7 +136,7 @@ services:
   with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; the only
   field that lets a client name a plan is `POST /api/team_links {schedulePlanId}`, resolved under the club and season filters. Every read names its plan (`ConstraintRepository::permanentOfPlan`,
   `TeamLinkRepository::ofPlan`), guarded by `PlanRulesDoorTest`. A period plan carries COPIES of them (`copied_from_id`, no
-  key); `GET /api/constraints?schedulePlanId=` and `GET /api/team_links?schedulePlanId=` serve them, and answer 404, identical, for a plan that is unknown, another club's or another season's (`PlanRulesApiTest`).
+  key); `GET /api/constraints?schedulePlanId=` and `GET /api/team_links?schedulePlanId=` serve them, and answer 404, identical, for a plan that is unknown, another club's or another season's (`PlanRulesApiTest`); `POST /api/schedule_plans/{id}/retake-season-rules` resolves its plan the same way.
   The `plan_constraint` table is no longer written (empty once `app:plans:convert-period-rules` has run). Guarded by
   `PlanCompositionTenantIsolationTest`; detail:
   `docs/security/rls.md` § `constraint` et `team_link`.
