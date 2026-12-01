@@ -104,6 +104,10 @@ vi.mock("../queries", () => ({
     return { data, isError: false, isLoading: false, isPending: false, refetch: retryPlanTeams };
   },
   useUpdatePlanTeam: () => ({ mutate: updatePlanTeam, mutateAsync: updatePlanTeam, isPending: false }),
+  // Lot 6, PR 8d : l'annonce « décocher » (rien ne concerne l'équipe ; la fenêtre : `TeamsStep.plan.test.tsx`).
+  usePlanTeamUncheckImpact: (planTeamId: string | null) =>
+    null === planTeamId ? { data: undefined, isError: false, isLoading: false } : { data: { lines: [] }, isError: false, isLoading: false },
+  useFetchPlanTeamUncheckImpact: () => () => Promise.resolve({ lines: [] }),
   // Une période lit aussi ses règles datées (« garder ses créneaux de saison ») : aucune ici.
   useEntryConstraints: () => ({ data: [] }),
   useDeleteConstraint: () => ({ mutate: vi.fn() }),

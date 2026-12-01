@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useCalendarEntry } from "@/features/cockpit/queries";
 import { seasonSlotsPhrase } from "@/features/planning/lib/describeConstraint";
@@ -21,13 +21,14 @@ import { type Team, useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
 
 import type { PlanTeam, PlanTeamPayload } from "../api";
-import { useDeleteConstraint, usePlanTeams, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
+import { useDeleteConstraint, useFetchPlanTeamUncheckImpact, usePlanTeams, usePlanTeamUncheckImpact, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
 import { useWizardStore } from "../store";
 import { WIZARD_TEXTS } from "../texts";
 import { TEAMS_TEXTS } from "../texts/teams";
 import { PeriodPlanOpener } from "./PeriodPlanOpener";
 import { StructureLink } from "./StructureLink";
 import { DailyCapMarker } from "./TeamDailyCapPanel";
+import { type UncheckedTeamImpact, UncheckTeamDialog } from "./UncheckTeamDialog";
 
 /**
  * Étape Équipes, une pour tous les plannings (lot 6) : l'éditeur de « Structure du club » reçoit les colonnes du
@@ -73,11 +74,12 @@ function PlanHeaders({ withSessions }: { withSessions: boolean }) {
   );
 }
 
-/** La case « participe » d'une équipe dans le planning ouvert. */
-function ParticipatesBox({ team, line, disabled, onToggle }: { team: Team; line: PlanTeam; disabled: boolean; onToggle: (participates: boolean) => void }) {
+/** La case « participe » d'une équipe dans le planning ouvert ; `reading` = son annonce de décochage se lit encore. */
+function ParticipatesBox({ team, line, disabled, reading, onToggle }: { team: Team; line: PlanTeam; disabled: boolean; reading: boolean; onToggle: (participates: boolean) => void }) {
   return (
     <label className={PLAN_CELL_CLASS}>
-      <input type="checkbox" checked={line.participates} disabled={disabled} onChange={(e) => onToggle(e.target.checked)} aria-label={TEAMS_TEXTS.participatesAria(team.name)} />
+      <input type="checkbox" checked={line.participates} disabled={disabled || reading} onChange={(e) => onToggle(e.target.checked)} aria-label={TEAMS_TEXTS.participatesAria(team.name)} />
+      {reading ? <Spinner className="size-3" /> : null}
       <span className={PLAN_CELL_LABEL_CLASS}>{TEAMS_TEXTS.participates}</span>
     </label>
   );
@@ -89,18 +91,55 @@ function usePlanTeamLines(planId: string) {
   const update = useUpdatePlanTeam(planId);
   const lineOf = new Map((query.data ?? []).map((line) => [line.teamId, line]));
   // Un échec d'écriture est dit par le filet global des mutations.
-  const write = (line: PlanTeam, body: PlanTeamPayload) => update.mutate({ id: line.id, body });
+  const write = (line: PlanTeam, body: PlanTeamPayload, confirmToken?: string) =>
+    update.mutate(undefined === confirmToken ? { id: line.id, body } : { id: line.id, body, confirmToken });
   const pausedTeamIds = new Set([...lineOf.values()].filter((line) => !line.participates).map((line) => line.teamId));
 
-  return { query, update, lineOf, write, pausedTeamIds, loaded: undefined !== query.data };
+  // Lot 6, PR 8d — décocher lit d'abord ce qui concerne l'équipe dans ce planning : rien → la case s'écrit aussitôt ;
+  // quelque chose (ou une annonce illisible) → la fenêtre, et rien ne s'écrit avant « Décocher ».
+  const [unchecking, setUnchecking] = useState<{ line: PlanTeam; teamName: string } | null>(null);
+  const impact = usePlanTeamUncheckImpact(unchecking?.line.id ?? null);
+  const announcesSomething = (impact.data?.lines.length ?? 0) > 0;
+  // Le décochage visé n'est écrit d'office qu'une fois, même si l'annonce se relit.
+  const writtenDirectly = useRef<PlanTeam | null>(null);
+  useEffect(() => {
+    if (null !== unchecking && writtenDirectly.current !== unchecking.line && undefined !== impact.data && 0 === impact.data.lines.length) {
+      writtenDirectly.current = unchecking.line;
+      write(unchecking.line, { participates: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `write` est recréée à chaque rendu ; seule l'annonce reçue décide
+  }, [unchecking, impact.data]);
+  const toggle = (team: Team, line: PlanTeam, participates: boolean) =>
+    participates ? write(line, { participates }) : setUnchecking({ line, teamName: team.name });
+  // Pendant la lecture de l'annonce, la case de la ligne visée est inactive et porte un indicateur.
+  const isReading = (line: PlanTeam) => impact.isLoading && unchecking?.line.id === line.id;
+  const uncheckDialog = (
+    <UncheckTeamDialog
+      open={null !== unchecking && (impact.isError || announcesSomething)}
+      teamName={unchecking?.teamName ?? ""}
+      impact={impact.data}
+      impactLoading={impact.isLoading}
+      impactFailed={impact.isError}
+      onConfirm={() => {
+        if (null !== unchecking) {
+          write(unchecking.line, { participates: false }, impact.data?.confirmToken);
+        }
+        setUnchecking(null);
+      }}
+      onCancel={() => setUnchecking(null)}
+    />
+  );
+
+  return { query, update, lineOf, write, toggle, isReading, uncheckDialog, pausedTeamIds, loaded: undefined !== query.data };
 }
 
 function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }) {
-  const { query, lineOf, write, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+  const { query, lineOf, toggle, isReading, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
 
   return (
     <>
+      {uncheckDialog}
       {guided ? null : <StructureLink lead={TEAMS_TEXTS.structureLinkLeadDelete} />}
       {/* Un échec de lecture des lignes n'est jamais du vide : sans elles, chaque case retomberait sur « participe ». */}
       {readFailed(query) ? <LoadErrorHint onRetry={() => void query.refetch()}>{TEAMS_TEXTS.planLinesLoadError}</LoadErrorHint> : null}
@@ -113,7 +152,7 @@ function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }
           loaded
             ? (team) => {
                 const line = lineOf.get(team.id);
-                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} onToggle={(participates) => write(line, { participates })} />;
+                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} reading={isReading(line)} onToggle={(participates) => toggle(team, line, participates)} />;
               }
             : undefined
         }
@@ -150,8 +189,16 @@ function PlanSessionsField({ team, line, disabled, onCommit }: { team: Team; lin
   );
 }
 
+/** Une ligne qu'un préréglage change ; `confirmToken` = le jeton de l'annonce lue quand le préréglage la décoche. */
+interface RampChange {
+  team: Team;
+  line: PlanTeam;
+  participates: boolean;
+  confirmToken?: string;
+}
+
 function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendarEntryId: string }) {
-  const { query, update, lineOf, write, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+  const { query, update, lineOf, write, toggle, isReading, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
   const { data: teams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
@@ -176,24 +223,61 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
   // Préréglages : cocher chaque équipe jusqu'à un rang, décocher les autres. Seules les lignes qui changent s'écrivent ;
   // « appliquée » ne se dit que sur des écritures réelles, toutes réussies.
+  const applyRamp = async (changes: RampChange[]) => {
+    const writes = changes.map((c) =>
+      update.mutateAsync(undefined === c.confirmToken ? { id: c.line.id, body: { participates: c.participates } } : { id: c.line.id, body: { participates: c.participates }, confirmToken: c.confirmToken }),
+    );
+    const results = await Promise.allSettled(writes);
+    if (0 === writes.length) {
+      // La carte locale peut être périmée : on le constate et on relit, sans dire « appliquée ».
+      toast.success(TEAMS_TEXTS.rampNothingToWrite);
+      void query.refetch();
+    } else if (!results.some((r) => "rejected" === r.status)) {
+      toast.success(TEAMS_TEXTS.rampApplied);
+    }
+  };
+  // Lot 6, PR 8d — un préréglage qui décoche lit d'abord l'annonce de chaque équipe décochée : si l'une perd quelque chose
+  // (ou si une annonce est illisible), UNE fenêtre les nomme toutes et rien ne s'écrit avant « Décocher », chaque ligne
+  // avec le jeton de SA annonce.
+  const fetchUncheckImpact = useFetchPlanTeamUncheckImpact();
+  const [rampConfirm, setRampConfirm] = useState<{ changes: RampChange[]; count: number; teams: UncheckedTeamImpact[]; failed: boolean } | null>(null);
   const rampTo = async (upToIndex: number) => {
     if (busy) {
       return;
     }
     setBusy(true);
     try {
-      const writes = groups
-        .flatMap((group, index) => group.teams.map((team) => ({ line: lineOf.get(team.id), participates: index <= upToIndex })))
-        .filter((w): w is { line: PlanTeam; participates: boolean } => undefined !== w.line && w.line.participates !== w.participates)
-        .map((w) => update.mutateAsync({ id: w.line.id, body: { participates: w.participates } }));
-      const results = await Promise.allSettled(writes);
-      if (0 === writes.length) {
-        // La carte locale peut être périmée : on le constate et on relit, sans dire « appliquée ».
-        toast.success(TEAMS_TEXTS.rampNothingToWrite);
-        void query.refetch();
-      } else if (!results.some((r) => "rejected" === r.status)) {
-        toast.success(TEAMS_TEXTS.rampApplied);
+      const changes: RampChange[] = groups
+        .flatMap((group, index) => group.teams.map((team) => ({ team, line: lineOf.get(team.id), participates: index <= upToIndex })))
+        .filter((c): c is RampChange => undefined !== c.line && c.line.participates !== c.participates);
+      const unchecks = changes.filter((c) => !c.participates);
+      if (unchecks.length > 0) {
+        const read = await Promise.allSettled(unchecks.map((c) => fetchUncheckImpact(c.line.id)));
+        const failed = read.some((r) => "rejected" === r.status);
+        const teams: UncheckedTeamImpact[] = [];
+        read.forEach((r, i) => {
+          if ("fulfilled" === r.status) {
+            unchecks[i].confirmToken = r.value.confirmToken;
+            if (r.value.lines.length > 0) {
+              teams.push({ teamName: unchecks[i].team.name, lines: r.value.lines });
+            }
+          }
+        });
+        if (failed || teams.some((t) => t.lines.some((l) => "removed" === l.effect))) {
+          setRampConfirm({ changes, count: unchecks.length, teams, failed });
+          return;
+        }
       }
+      await applyRamp(changes);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmRamp = async (changes: RampChange[]) => {
+    setRampConfirm(null);
+    setBusy(true);
+    try {
+      await applyRamp(changes);
     } finally {
       setBusy(false);
     }
@@ -209,7 +293,7 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
     return (
       <>
-        <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} onToggle={(participates) => write(line, { participates })} />
+        <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} reading={isReading(line)} onToggle={(participates) => toggle(team, line, participates)} />
         <PlanSessionsField
           key={`${line.id}:${line.sessionsPerWeek}`}
           team={team}
@@ -242,6 +326,19 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
 
   return (
     <div aria-busy={busy}>
+      {uncheckDialog}
+      <UncheckTeamDialog
+        open={null !== rampConfirm}
+        teamName=""
+        impactFailed={rampConfirm?.failed ?? false}
+        ramp={null === rampConfirm ? undefined : { count: rampConfirm.count, teams: rampConfirm.teams }}
+        onConfirm={() => {
+          if (null !== rampConfirm) {
+            void confirmRamp(rampConfirm.changes);
+          }
+        }}
+        onCancel={() => setRampConfirm(null)}
+      />
       <StructureLink lead={TEAMS_TEXTS.structureLinkLeadPeriod} />
       <p className="mb-3 text-sm text-muted-foreground">{"closure" === entry?.periodType ? TEAMS_TEXTS.periodIntroClosure : TEAMS_TEXTS.periodIntroHoliday}</p>
       {loaded && groups.length > 0 ? (

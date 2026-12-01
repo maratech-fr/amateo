@@ -7,13 +7,14 @@ namespace App\Service;
 use App\Entity\Reservation;
 use App\Entity\ScheduleSlotTemplate;
 use App\Enum\LockLevel;
+use App\Plans\TeamUncheck;
 use App\State\Processor\ReservationStateProcessor;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * MAISON UNIQUE du retrait d'une réservation — partagée par le DELETE de l'API
- * ({@see ReservationStateProcessor}) et le retrait système d'une fermeture de gymnase
- * ({@see ClosurePinRemover}, « Enregistrer vaut geste »).
+ * ({@see ReservationStateProcessor}), le retrait système d'une fermeture de gymnase
+ * ({@see ClosurePinRemover}, « Enregistrer vaut geste ») et le décochage d'une équipe ({@see TeamUncheck}).
  *
  * Retirer une réservation, c'est (1) emporter TOUTE sa case si elle est « bloc-complète »
  * (décision fondateur P2-62, discernement de {@see ReservationGroupOccupancy::blockCompleteCaseSiblings}),
@@ -46,11 +47,20 @@ final class ReservationRemoval
             $toRemove = [$reservation];
         }
         foreach ($toRemove as $target) {
-            $this->purgeMaterialisedHardTemplates($target);
-            $this->entityManager->remove($target);
+            $this->removeAlone($target);
         }
 
         return $toRemove;
+    }
+
+    /**
+     * Retire CETTE réservation seule, case bloc-complète ou non, avec ses verrous matérialisés : la part d'une équipe
+     * décochée dans une réservation de groupe (lot 6, PR 8d, annexe 2 C4 — les autres membres gardent la leur).
+     */
+    public function removeAlone(Reservation $reservation): void
+    {
+        $this->purgeMaterialisedHardTemplates($reservation);
+        $this->entityManager->remove($reservation);
     }
 
     /**

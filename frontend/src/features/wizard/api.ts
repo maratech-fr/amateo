@@ -288,7 +288,26 @@ export interface PlanTeamPayload {
 }
 
 export const listPlanTeams = (schedulePlanId: string): Promise<PlanTeam[]> => collectionAll<PlanTeam>("plan_teams", { schedulePlanId });
-export const updatePlanTeam = (id: string, body: PlanTeamPayload): Promise<PlanTeam> => api.put(`plan_teams/${id}`, { json: body }).json();
+/** `confirmToken` : le jeton de l'annonce « décocher » vue, exigé par le serveur quand le décochage retire quelque chose (lot 6, PR 8d). */
+export const updatePlanTeam = (id: string, body: PlanTeamPayload, confirmToken?: string): Promise<PlanTeam> =>
+  api.put(`plan_teams/${id}`, { json: body, searchParams: undefined === confirmToken ? undefined : { confirm: confirmToken } }).json();
+
+/** Une ligne de l'annonce « décocher » : libellés portés par le serveur ; `removed` = retiré du planning, `dormant` = en sommeil. */
+export interface UncheckImpactLine {
+  key: string;
+  count: number;
+  one: string;
+  many: string;
+  effect: "removed" | "dormant";
+}
+
+/** Ce que décocher une équipe fait dans CE planning, compté par le serveur (`GET /api/plan_teams/{id}/uncheck-impact`). */
+export interface UncheckImpact {
+  lines: UncheckImpactLine[];
+  confirmToken?: string;
+}
+
+export const fetchPlanTeamUncheckImpact = (planTeamId: string): Promise<UncheckImpact> => api.get(`plan_teams/${planTeamId}/uncheck-impact`).json<UncheckImpact>();
 
 /** « Reprendre les règles du planning de saison » dans un plan de période : ce qui est repris. */
 export const retakeSeasonRules = (schedulePlanId: string): Promise<{ rules: number; links: number }> =>

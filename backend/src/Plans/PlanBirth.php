@@ -171,7 +171,15 @@ final readonly class PlanBirth
                     }
                     break;
                 case Reservation::class:
+                    // Une équipe décochée de la source n'y a plus de réservation (lot 6, PR 8d) : la copie n'en ressuscite pas.
+                    $unchecked = [];
+                    foreach ($this->entityManager->getRepository(PlanTeam::class)->findBy(['schedulePlanId' => $sourcePlanId, 'participates' => false]) as $line) {
+                        $unchecked[$line->getTeamId()] = true;
+                    }
                     foreach ($this->entityManager->getRepository(Reservation::class)->findBy(['schedulePlanId' => $sourcePlanId]) as $row) {
+                        if (null !== $row->getTeamId() && isset($unchecked[$row->getTeamId()])) {
+                            continue;
+                        }
                         $this->entityManager->persist(
                             (new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($targetPlanId)
                                 ->setTeamId($row->getTeamId())->setLabel($row->getLabel())->setVenueId($row->getVenueId())

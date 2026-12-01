@@ -9,6 +9,7 @@ Fonctionnalité: Charger une version ramène son état
   Scénario: Charger la version 1 remet la grille, les réservations, les règles, les séances par équipe et les cases du planning
     Étant donné un planning de saison en version 2
     Et « U17F1 » et le « Gymnase Sud » décochés du planning de saison après la version 2
+    Et le créneau réservé de « U17F1 » est parti du planning de saison
     Quand je charge la version 1
     Alors la grille, les réservations et les règles sont celles de la version 1
     Et chaque équipe a les séances de la version 1

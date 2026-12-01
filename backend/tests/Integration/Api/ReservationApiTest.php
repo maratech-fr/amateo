@@ -255,6 +255,10 @@ final class ReservationApiTest extends WebTestCase
         self::assertSame(422, $this->postTeam($t1->getId(), 3, '18:00', null), 'socle : R=0, refusé');
 
         $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
+        // Une période de vacances ne coche d'office que le Fanion et les équipes importantes : on coche t1, sinon sa
+        // réservation serait refusée pour une autre raison (équipe décochée, lot 6 PR 8d).
+        self::getContainer()->get(PlanComposition::class)->lineOf($planId, $t1->getId())->setParticipating(true);
+        $this->em->flush();
         self::assertSame(201, $this->postTeam($t1->getId(), 3, '18:00', $planId), 'période sans bloc : R=1, passé');
     }
 
