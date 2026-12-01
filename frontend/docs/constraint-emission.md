@@ -46,9 +46,9 @@ couches et rester sans effet parce que son gymnase est désactivé pour la péri
 | Canal | Ce que le front écrit | Effet |
 |---|---|---|
 | **Grille de la période** | `VenueTrainingSlot` propres au plan de période (création / édition / suppression) | La période **possède** sa grille — copie du modèle de saison prise à la naissance du plan ; l'overlay ne s'unit **jamais** aux créneaux de la saison |
-| **`VenuePeriodOverride`** | `mode: "DISABLED"` (état persisté, table *sparse* — pas de ligne = hériter) + deux **actions** atomiques `reset-grid` (« reprendre la grille ») et `clear-grid` (« vider ») | `DISABLED` retire le gymnase de la période **sans toucher sa grille** ; les deux actions sont destructives et emportent les réservations du gymnase en cascade |
+| **Ligne `PlanVenue`** (`PUT /api/plan_venues/{id}`) | `participates: false` (case décochée) + deux **actions** atomiques `POST /api/plan_venues/{id}/reset-grid` (« reprendre la grille ») et `clear-grid` (« vider ») | décocher retire le gymnase de la période **sans toucher sa grille** ; les deux actions sont destructives et emportent les réservations du gymnase en cascade |
 | **Copie de règle** (`Constraint` dont `copiedFromId` est posé, lue par `GET /api/constraints?schedulePlanId=`) | Coche d'une règle **copiée à la naissance de la période** (ADR-0008) : l'écran liste les copies que la route sert, à la coche servie, sans relire les règles du planning de saison ni recalculer de défaut (le défaut de la nature du plan — fermeture : tout ; vacances : les règles de tout le club — est posé par le serveur à la naissance, `PlanBirth::copy`) | `PUT /api/constraints/{id}` sur la copie : active/désactive la copie **pour la fenêtre** ; ni le planning de saison ni le `Constraint.isActive` de la source ne sont jamais modifiés |
-| **`TeamPeriodOverride`** | Activation / désactivation d'une équipe pour la fenêtre | Une contrainte TEAM d'une équipe désactivée est **non applicable** et retirée du payload côté serveur |
+| **Ligne `PlanTeam`** (`PUT /api/plan_teams/{id}`) | Case cochée / décochée d'une équipe pour la fenêtre (`participates`) | Une contrainte TEAM d'une équipe désactivée est **non applicable** et retirée du payload côté serveur |
 
 Détail des écrans et des arbitrages : `frontend-wizard.md`.
 

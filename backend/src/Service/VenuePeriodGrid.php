@@ -17,8 +17,9 @@ use Doctrine\ORM\EntityManagerInterface;
  * réservations et les verrous du gymnase partent avec ses créneaux) : « vider » et
  * « reprendre la grille du planning principal ».
  *
- * Foyer unique et volontaire : ces gestes sont appelés depuis le processeur de mode ET
- * depuis l'action de reprise. Deux des défauts du round 4 de revue de #8 venaient
+ * Foyer unique et volontaire : ces gestes ne sont appelés que par les deux actions de
+ * grille (`clear-grid`, `reset-grid`) ; l'écriture de la ligne de période ne touche jamais la
+ * grille. Deux des défauts du round 4 de revue de #8 venaient
  * exactement de logiques destructrices écrites à deux endroits — l'une avait la borne
  * de couche, l'autre pas.
  *

@@ -588,10 +588,10 @@ en cascade et l'effacement d'une personne, qui touchent tous les plans. Chaque f
 positif et une forme propre passe. Chute attendue si une lecture par club et saison revient, qui prendrait les
 copies de toutes les périodes) ·
 `Security/PlanCompositionTenantIsolationTest` (axe *tenant isolation* et test d'abus, lot conception 4 PR 3a —
-les équipes d'un plan ne traversent jamais la frontière d'un club : `/api/team_period_overrides` refuse l'équipe
-ou le plan d'un autre club sans rien écrire, les réglages d'un autre club ne se lisent pas ; en base, `plan_team`
+les équipes d'un plan ne traversent jamais la frontière d'un club : `/api/plan_teams` répond comme pour une ligne inconnue pour l'équipe
+ou le plan d'un autre club sans rien écrire, les lignes d'un autre club ne se lisent pas ; en base, `plan_team`
 est sous RLS [lignes d'un autre club invisibles, ni modifiées ni effacées] et sa clé composée (plan, club) refuse
-une ligne vers le plan d'un autre club ; PR 3b : `/api/venue_period_overrides` refuse de même le gymnase ou le
+une ligne vers le plan d'un autre club ; PR 3b : `/api/plan_venues` fait de même pour la ligne de gymnase ou le
 plan d'un autre club sans rien écrire ; PR 4 (route par plan depuis le lot 6 PR 8b : `/api/constraints?schedulePlanId=`) :
 la copie de règle ou le plan d'un autre club se refusent de même sans rien écrire, et les règles d'un autre club ne se lisent pas. Chute attendue si la route
 cherche l'équipe, le gymnase, la règle ou le plan hors du club, ou si la clé vers le plan perd le club ; chantier « bulle »

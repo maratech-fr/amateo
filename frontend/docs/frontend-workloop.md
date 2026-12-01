@@ -505,8 +505,8 @@ déjà partie d'un groupe de mutualisation. »).
   depuis ce lot — auparavant interne) nomme le bloc sur la grille (`GridCell.blockLabel`,
   `WeekGrid` — « Groupe « {nom} » » en petite ligne sur la carte, seulement si le bloc a un nom) et
   sur `SlotDetail` (`StatusPill` « Groupe « {nom} » » ou « Mutualisé » si sans nom). La pastille
-  « via mutualisation » se lit sur `TeamPeriodOverride.source === "mutualisation"` (désormais
-  exposé par `TeamPeriodOverrideResource`, même lot) pour l'équipe de la séance sélectionnée. Ce
+  « via mutualisation » se lit sur `PlanTeam.source === "mutualisation"` (désormais
+  exposé par `PlanTeamResource`, même lot) pour l'équipe de la séance sélectionnée. Ce
   champ ne sert QU'à nommer/afficher — le geste « Déplacer le groupe » (§6.7) continue de dériver
   par co-localisation, inchangé.
 - **Confirmation de suppression d'un groupe NOMME les séances qu'elle emporte**
