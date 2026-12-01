@@ -21,6 +21,7 @@ framework:
             messenger.bus.default:
                 middleware:
                     - App\Messenger\RequestIdMiddleware
+                    - doctrine_ping_connection
 
         transports:
             async:
