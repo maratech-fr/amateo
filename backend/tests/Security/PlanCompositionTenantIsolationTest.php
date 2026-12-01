@@ -30,6 +30,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -299,6 +300,29 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
      * reçoit 404, et aucune passerelle ne nomme un plan du club B ; témoin : nommer ses propres vacances y range la
      * passerelle, et nulle part ailleurs. Jumeau (même 404 qu'un plan inconnu, au corps près) : `Api/PlanRulesApiTest`.
      */
+    /** @return iterable<string, array{0: string}> la route par plan */
+    public static function rulesAndLinksRoutes(): iterable
+    {
+        yield 'règles' => ['constraints'];
+        yield 'passerelles' => ['team_links'];
+    }
+
+    /**
+     * Abus (lot 6, PR 8b) : le club A qui lit les règles ou les passerelles d'un plan du club B, par
+     * `?schedulePlanId=`, reçoit 404 et aucune ligne. La lecture est ici la PREMIÈRE requête du test : le plan du club B,
+     * posé au décor, est encore en mémoire du gestionnaire d'entités. Un plan cherché par `find()` y serait trouvé sans le
+     * filtre du club ; la garde le cherche sous ce filtre (`findOneBy`). Jumeau en écriture :
+     * {@see testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub}.
+     */
+    #[DataProvider('rulesAndLinksRoutes')]
+    public function testAPlanOfAnotherClubIsNeverReadByItsRulesOrLinks(string $route): void
+    {
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
+
+        self::assertResponseStatusCodeSame(404, $route . ' : un plan du club B est introuvable pour le club A : ' . $this->client->getResponse()->getContent());
+        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], $route . ' : aucune ligne du club B ne sort');
+    }
+
     public function testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub(): void
     {
         $aSeasonPlan = $this->seasonPlanOf($this->a);
