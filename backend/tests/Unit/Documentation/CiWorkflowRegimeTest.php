@@ -554,6 +554,31 @@ final class CiWorkflowRegimeTest extends TestCase
     }
 
     /**
+     * Promesse : le check requis « Functional Tests (Behat) » ne joue AUCUN test — le chapeau
+     * `functional-tests` a un seul step, « Behat halves verdict », sans action (`uses`), sans
+     * checkout ni Docker, qui lit le résultat des deux moitiés et échoue sauf si les deux valent
+     * `success` ; délai de 5 minutes, classe légère (R1). Les scénarios vivent dans
+     * `functional-tests-a|b` (`testBothBehatHalvesPlayTheSameStepsOnTheirOwnHalf`).
+     */
+    public function testTheBehatGateJobPlaysNothingAndJudgesBothHalves(): void
+    {
+        $gate = $this->job(self::CI, 'functional-tests');
+        $steps = $this->steps($gate, 'functional-tests');
+        self::assertCount(1, $steps, '`functional-tests` (chapeau) : UN seul step — il ne prépare, ne monte ni ne joue rien.');
+        $step = $steps[0];
+        self::assertSame('Behat halves verdict', $step['name'] ?? null, '`functional-tests` : son step s\'appelle « Behat halves verdict » (filtré du relevé par ce nom).');
+        self::assertArrayNotHasKey('uses', $step, '`functional-tests` : aucune action (`uses`) — ni checkout, ni composite, ni Docker.');
+        self::assertFalse($this->isComposeJob($steps), '`functional-tests` : aucune commande `docker compose`.');
+        self::assertSame(5, $gate['timeout-minutes'] ?? null, '`functional-tests` : délai de 5 minutes.');
+
+        $whole = $this->squash($step['run'] ?? null) . $this->squash(json_encode($step['env'] ?? []));
+        foreach (['functional-tests-a', 'functional-tests-b'] as $half) {
+            self::assertStringContainsString('needs.' . $half . '.result', $whole, \sprintf('« Behat halves verdict » lit le résultat de `%s`.', $half));
+        }
+        self::assertStringContainsString('exit1', $this->squash($step['run'] ?? null), '« Behat halves verdict » fait ÉCHOUER le step (`exit 1`) quand une moitié n\'a pas réussi.');
+    }
+
+    /**
      * D8 — Promesse : aucun job n'est sauté selon le CONTENU d'une PR — ni `paths`/`paths-ignore`
      * sur les déclencheurs, ni filtre « doc seule » (décision 2026-11-06, maintenue), ni `git diff`
      * qui saute un step ; la SEULE sélection par contenu est `vitest --changed` dans le gate de lot
@@ -637,7 +662,9 @@ final class CiWorkflowRegimeTest extends TestCase
     public function testEveryJobIsSealedOnTheSharedDockerDaemon(): void
     {
         $sealed = $this->jobs(self::CI);
-        unset($sealed['preflight']);
+        // Ni `preflight` ni le chapeau de Behat ne checkoutent, ne se connectent à Docker ni ne
+        // montent de stack : rien à isoler (le chapeau est gardé à vide par sa propre méthode).
+        unset($sealed['preflight'], $sealed['functional-tests']);
         $sealed['visual-baselines.yml/visual-baselines'] = $this->job(self::VISUAL, 'visual-baselines');
         // Le relevé hebdomadaire de couverture tourne sur la VM, classe lourde, à côté des PR.
         foreach ($this->jobs(self::QUALITY) as $id => $job) {
