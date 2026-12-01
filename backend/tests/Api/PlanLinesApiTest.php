@@ -404,6 +404,67 @@ final class PlanLinesApiTest extends WebTestCase
         $this->reserve($this->sm1, $this->nord, 2, '18:00');
     }
 
+    /**
+     * Lot 6, PR 8d (annexe 2, E4) : décocher une équipe à qui il reste un créneau réservé exige le jeton de l'annonce
+     * lue — sans lui, 409 `impact_to_confirm` comme la suppression d'équipe, avec l'annonce à jour, et rien n'est
+     * retiré ni décoché ; avec lui, la case se décoche et la réservation part.
+     */
+    public function testUncheckingATeamThatLosesAReservationRequiresTheAnnouncementToken(): void
+    {
+        $reservation = $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+
+        $this->uncheck($line, null);
+
+        self::assertSame(409, $this->httpStatus(), 'sans le jeton de l\'annonce, décocher est refusé — ' . $this->excerpt());
+        self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null, 'même refus que la suppression d\'équipe non confirmée');
+        self::assertIsArray($this->responseJson()['impact'] ?? null, 'le refus rend l\'annonce à jour');
+        self::assertTrue($this->participates('plan_team', $line), 'la case reste cochée');
+        self::assertTrue($this->rowExists('reservation', $reservation), 'la réservation reste');
+
+        $this->uncheck($line, $this->uncheckToken($line));
+        self::assertSame(200, $this->httpStatus(), 'avec le jeton de l\'annonce, la case se décoche — ' . $this->excerpt());
+        self::assertFalse($this->participates('plan_team', $line), 'la case est décochée');
+        self::assertFalse($this->rowExists('reservation', $reservation), 'la réservation est partie');
+    }
+
+    /**
+     * Lot 6, PR 8d (annexe 2, E4) : un jeton lu avant qu'une réservation de l'équipe s'ajoute ne confirme plus — l'annonce
+     * a changé, 409 `impact_to_confirm`, rien n'est retiré ; relue, l'annonce sert le jeton qui décoche.
+     */
+    public function testAnUncheckTokenReadBeforeANewReservationNoLongerConfirms(): void
+    {
+        $first = $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+        $stale = $this->uncheckToken($line);
+        $second = $this->reserve($this->u17f, $this->nord, 3, '18:00');
+
+        $this->uncheck($line, $stale);
+
+        self::assertSame(409, $this->httpStatus(), 'un jeton périmé ne décoche pas — ' . $this->excerpt());
+        self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null);
+        self::assertTrue($this->participates('plan_team', $line), 'la case reste cochée');
+        self::assertTrue($this->rowExists('reservation', $first) && $this->rowExists('reservation', $second), 'les deux réservations restent');
+
+        $this->uncheck($line, $this->uncheckToken($line));
+        self::assertSame(200, $this->httpStatus(), 'témoin : le jeton de l\'annonce relue décoche — ' . $this->excerpt());
+    }
+
+    /**
+     * Lot 6, PR 8d (annexe 2, E4) : une équipe à qui rien n'est retiré (sa règle ne fait que dormir) se décoche sans jeton —
+     * le jeton n'est exigé que s'il y a quelque chose à retirer.
+     */
+    public function testUncheckingATeamThatOnlyHasDormantThingsNeedsNoToken(): void
+    {
+        $this->teamRule($this->u17f);
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+
+        $this->uncheck($line, null);
+
+        self::assertSame(200, $this->httpStatus(), 'rien à retirer : décocher passe sans jeton — ' . $this->excerpt());
+        self::assertFalse($this->participates('plan_team', $line), 'la case est décochée');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -496,6 +557,25 @@ final class PlanLinesApiTest extends WebTestCase
     private function uncheckImpact(string $lineId, ?User $as = null): void
     {
         $this->client->request('GET', '/api/plan_teams/' . $lineId . '/uncheck-impact', [], [], $this->deletionHeaders($as, null));
+    }
+
+    /** Décoche une ligne d'équipe, avec le jeton de l'annonce s'il est donné (`?confirm=`). */
+    private function uncheck(string $lineId, ?string $confirm): void
+    {
+        $query = null === $confirm ? '' : '?confirm=' . rawurlencode($confirm);
+        $this->client->request('PUT', '/api/plan_teams/' . $lineId . $query, [], [], [...$this->deletionHeaders(null, null), 'CONTENT_TYPE' => 'application/ld+json'], json_encode(['participates' => false], \JSON_THROW_ON_ERROR));
+    }
+
+    /** Le jeton servi par l'annonce de « Décocher » d'une ligne d'équipe. */
+    private function uncheckToken(string $lineId): string
+    {
+        $this->uncheckImpact($lineId);
+        self::assertSame(200, $this->httpStatus(), 'l\'annonce de « Décocher » se lit — ' . $this->excerpt());
+        $token = $this->responseJson()['confirmToken'] ?? null;
+        self::assertIsString($token, 'l\'annonce sert un jeton');
+        self::assertNotSame('', $token, 'l\'annonce sert un jeton non vide');
+
+        return $token;
     }
 
     /** Une réservation d'équipe au planning de saison, par l'API. */

@@ -1506,16 +1506,19 @@ final class SoclePlansContext extends BaseContext
         if ($expected !== $lines) {
             throw new RuntimeException(\sprintf('l\'annonce « décocher » devrait dire « %s » : attendu %s, lu %s', $annonce, json_encode($expected), json_encode($lines)));
         }
-        $this->u17fConfirmToken = \is_string($read['json']['confirmToken'] ?? null) ? $read['json']['confirmToken'] : '';
+        $token = $read['json']['confirmToken'] ?? null;
+        if (!\is_string($token) || '' === $token) {
+            throw new RuntimeException('l\'annonce « décocher » doit servir un jeton (E4 : décocher ce qui retire une réservation ou un verrou l\'exige)');
+        }
+        $this->u17fConfirmToken = $token;
     }
 
-    /** Le geste de la case, sur l'alerte vue : le jeton de l'annonce part avec lui quand elle en sert un (E4). */
+    /** Le geste de la case, sur l'alerte vue : le jeton de l'annonce part toujours avec lui (E4, annexe 2). */
     #[When('/^je décoche « U17F1 » dans (?P<planning>le planning de saison|les vacances de février)$/u')]
     public function jeDecocheU17f(string $planning): void
     {
         $planId = $this->u17fPlanId($planning);
-        $query = '' === $this->u17fConfirmToken ? '' : '?confirm=' . rawurlencode($this->u17fConfirmToken);
-        $written = $this->apiPut(\sprintf('plan_teams/%s%s', $this->u17fLineId($planId), $query), ['participates' => false], $this->token);
+        $written = $this->apiPut(\sprintf('plan_teams/%s?confirm=%s', $this->u17fLineId($planId), rawurlencode($this->u17fConfirmToken)), ['participates' => false], $this->token);
         if (200 !== $written['status'] || 'false' !== $this->caseIn($planId, 'team', $this->smallClubTeamIds['U17F1'])) {
             throw new RuntimeException(\sprintf('décocher « U17F1 » a répondu %d (200 attendu), ou sa case est restée cochée — corps : %s', $written['status'], json_encode($written['json'], \JSON_UNESCAPED_UNICODE)));
         }

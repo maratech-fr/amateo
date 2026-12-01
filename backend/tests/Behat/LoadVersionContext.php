@@ -390,16 +390,19 @@ final class LoadVersionContext extends BaseContext
     }
 
     /**
-     * Le geste de l'écran : l'annonce « décocher » lue, puis la case écrite sur l'alerte vue (son jeton part avec le geste
-     * quand l'annonce en sert un, E4).
+     * Le geste de l'écran : l'annonce « décocher » lue, puis la case écrite sur l'alerte vue — son jeton part avec le geste,
+     * exigé puisque la réservation de l'équipe est retirée (E4, annexe 2).
      */
     private function uncheckTeamOnTheAlertSeen(string $planId, string $teamId): void
     {
         $lineId = $this->dbalScalar(\sprintf('SELECT COALESCE(MIN(id::text), \'\') AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\'', $planId, $teamId), admin: true);
         $impact = $this->apiGet(\sprintf('plan_teams/%s/uncheck-impact', $lineId), $this->smallClubToken);
         $this->expectStatus($impact, [200], 'l\'annonce « décocher »');
-        $token = \is_string($impact['json']['confirmToken'] ?? null) ? '?confirm=' . rawurlencode($impact['json']['confirmToken']) : '';
-        $this->expectStatus($this->apiPut(\sprintf('plan_teams/%s%s', $lineId, $token), ['participates' => false], $this->smallClubToken), [200], 'décocher l\'équipe');
+        $token = $impact['json']['confirmToken'] ?? null;
+        if (!\is_string($token) || '' === $token) {
+            throw new RuntimeException('l\'annonce « décocher » doit servir un jeton (E4)');
+        }
+        $this->expectStatus($this->apiPut(\sprintf('plan_teams/%s?confirm=%s', $lineId, rawurlencode($token)), ['participates' => false], $this->smallClubToken), [200], 'décocher l\'équipe');
     }
 
     private function smallClubSeason(): string

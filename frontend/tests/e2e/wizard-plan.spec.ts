@@ -317,7 +317,8 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
     await expect(uncheckDialog, "un créneau réservé concerne U13M1 : la fenêtre s'ouvre").toBeVisible({ timeout: 15_000 });
     const lineWritten = writeTo(page, "/api/plan_teams");
     await uncheckDialog.getByRole("button", { name: "Décocher", exact: true }).click(); // littéral, témoin indépendant de la clé (charte §sélecteurs) ; case contrôlée : elle bascule au retour du serveur
-    await lineWritten;
+    const uncheckWrite = (await lineWritten) as { url(): string };
+    expect(new URL(uncheckWrite.url()).searchParams.get("confirm"), "le geste porte le jeton de l'annonce vue (E4)").toBeTruthy();
     await expect(sidelined).not.toBeChecked();
     const left = (await collectAll(page, `/api/reservations?schedulePlanId=${seasonPlanId}`)).filter((r) => r.teamId === sidelinedId);
     expect(left, "décochée, U13M1 perd son créneau réservé du planning de saison").toEqual([]);
