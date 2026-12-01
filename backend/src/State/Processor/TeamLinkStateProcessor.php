@@ -43,7 +43,7 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
         // Rangée dans le planning nommé (lot 6, PR 8b), à défaut au planning de saison de la saison de la requête. Le plan
         // nommé se cherche sous les filtres Doctrine tenant+saison : d'un autre club ou d'une autre saison, il répond comme
         // un plan inconnu. Le count passe sous les mêmes filtres : il ne voit que les passerelles de ce plan.
-        if (null !== $input->schedulePlanId && !$this->entityManager->find(SchedulePlan::class, $input->schedulePlanId) instanceof SchedulePlan) {
+        if (null !== $input->schedulePlanId && !$this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $input->schedulePlanId]) instanceof SchedulePlan) {
             throw new NotFoundHttpException('Ressource introuvable.');
         }
         $planId = $this->planFromApi($input->schedulePlanId);

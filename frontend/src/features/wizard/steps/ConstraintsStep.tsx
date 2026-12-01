@@ -6,6 +6,7 @@ import { StatusPill } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { DayMultiPicker } from "@/shared/components/ui/day-multi-picker";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
+import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { PeriodPlanOpener } from "./PeriodPlanOpener";
 import { ProductRulesPanel, TravelRuleNotice, WellbeingRulesPanel } from "./ImplicitRulesPanel";
@@ -22,7 +23,7 @@ import { groupedCoaches } from "../lib/ranking";
 import { constraintPredicateParts, constraintTarget } from "@/features/planning/lib/describeConstraint";
 import { groupTagsByAxis, tagLabel } from "../lib/tagLabels";
 import { WIZARD_TEXTS } from "../texts";
-import { excludeTagNames, targetTagNames } from "@/shared/lib/tagTeamIds";
+import { buildTagTeamIds, excludeTagNames, resolveConstraintTeamIds, targetsTags, targetTagNames } from "@/shared/lib/tagTeamIds";
 import { cn } from "@/shared/lib/utils";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 
@@ -94,15 +95,15 @@ export function ConstraintsStep() {
   const { data: currentEntry } = useCalendarEntry(periodEntryId);
   const motherEntryId = currentEntry?.parentEntryId ?? null;
   const { data: motherEntry } = useCalendarEntry(motherEntryId);
-  const { data: constraints = [] } = useWizardConstraints(rulesPlanId, !periodMode || null !== planId);
+  const { data: constraints = [], isError: constraintsFailed, refetch: refetchConstraints } = useWizardConstraints(rulesPlanId, !periodMode || null !== planId);
   const factIds = useMemo(() => new Set(null === motherEntryId ? [] : constraints.filter((c) => motherEntryId === c.calendarEntryId).map((c) => c.id)), [constraints, motherEntryId]);
   // Titre de la mère pour le badge des faits (« Toutes les semaines de … »).
   const motherTitle = motherEntry?.title ?? "";
   const canManage = useCanManage();
   const { data: allTeams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
-  const { data: tags = [] } = useWizardTeamTags();
-  const { data: tagAssignments = [] } = useWizardTeamTagAssignments();
+  const { data: tags = [], isLoading: tagsLoading, isError: tagsError } = useWizardTeamTags();
+  const { data: tagAssignments = [], isLoading: tagAssignmentsLoading, isError: tagAssignmentsError } = useWizardTeamTagAssignments();
   const { data: coaches = [] } = useCoaches();
   const { data: coachPlayers = [] } = useCoachPlayers();
   const { data: teamCoaches = [] } = useTeamCoaches();
@@ -134,6 +135,24 @@ export function ConstraintsStep() {
   const { data: entryConflicts } = useEntryConflicts(periodEntryId);
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
+  // Lot 6, PR 8b — repris de l'ancien panneau des copies d'une période. ⚠️ MIROIR DÉCLARÉ (régime 2, foyer
+  // `shared/lib/tagTeamIds.ts`, registre `FrontRederivationRegistryTest`) de ce que la demande de la période écarte :
+  //  - `notApplicable` : une règle d'équipe dont l'équipe ne participe pas au planning ne part pas — listée, non cochée,
+  //    désactivée ; tant que les équipes du planning ne sont pas lues, une règle d'équipe reste verrouillée ;
+  //  - `hiddenInPeriod` : une règle de club qui vise un groupe sans AUCUNE équipe participante n'a aucun effet — non listée.
+  const notApplicable = (c: Constraint): boolean => periodMode && "TEAM" === c.scope && pausedIds.has(c.scopeTargetId ?? "");
+  const teamStateUnknown = (c: Constraint): boolean => periodMode && "TEAM" === c.scope && "ready" !== teamsRead;
+  const activeTagTeamIdsByName = useMemo(() => {
+    const activeIds = new Set(teams.map((t) => t.id));
+    const byTag = new Map<string, Set<string>>();
+    for (const [tagName, teamIds] of buildTagTeamIds(tags, tagAssignments)) {
+      byTag.set(tagName, new Set([...teamIds].filter((teamId) => activeIds.has(teamId))));
+    }
+    return byTag;
+  }, [teams, tags, tagAssignments]);
+  const tagResolutionReady = "ready" === teamsRead && !tagsLoading && !tagAssignmentsLoading && !tagsError && !tagAssignmentsError;
+  const hiddenInPeriod = (c: Constraint): boolean =>
+    periodMode && tagResolutionReady && "CLUB" === c.scope && targetsTags(c.config) && 0 === resolveConstraintTeamIds(c.config, activeTagTeamIdsByName, teams.map((t) => t.id)).length;
   const { data: allVenues = [] } = useVenues();
   // Mode période dont l'ancre n'est PAS résolue (`loading`, `failed`, `absent`) : la couche
   // vaut null, donc les listes ci-dessus sont celles de la SAISON. `failed` et `absent` sont
@@ -154,9 +173,9 @@ export function ConstraintsStep() {
   // l'écriture (la ligne servie n'arrive qu'au rechargement) ; une écriture à la fois : la mutation est un observateur
   // partagé, une seconde écriture avant la fin de la première perdrait son `onSettled`.
   const [inflight, setInflight] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const activeOf = (c: Constraint): boolean => inflight.get(c.id) ?? c.isActive;
+  const activeOf = (c: Constraint): boolean => !notApplicable(c) && (inflight.get(c.id) ?? c.isActive);
   const toggleActive = (c: Constraint, isActive: boolean) => {
-    if (inflight.size > 0) {
+    if (inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)) {
       return;
     }
     setInflight(new Map([[c.id, isActive]]));
@@ -707,9 +726,10 @@ export function ConstraintsStep() {
     </div>
   ) : null;
 
-  const list = constraints.filter((c) => c.family === family);
-  // Les copies du planning de saison éteintes dans la période, dans l'onglet courant.
-  const offCopies = list.filter((c) => null != c.copiedFromId && !activeOf(c)).length;
+  const list = constraints.filter((c) => c.family === family && !hiddenInPeriod(c));
+  // Les copies du planning de saison éteintes dans la période, dans l'onglet courant (une règle non applicable ne part
+  // pas, quelle que soit sa case : elle n'est pas comptée).
+  const offCopies = list.filter((c) => null != c.copiedFromId && !notApplicable(c) && !activeOf(c)).length;
 
   // Sections with a header per group. The grouping DIMENSION depends on the
   // family (shared groupConstraints helper — same on the recap) : coaches by
@@ -1046,6 +1066,9 @@ export function ConstraintsStep() {
           du plan ouvert : elle attend sa résolution. */}
       {periodMode && null === planId ? (
         withPeriodPlan(() => null)
+      ) : constraintsFailed ? (
+        // Un échec de lecture n'est jamais une liste vide : le gestionnaire conclurait qu'aucune règle ne s'applique.
+        <LoadErrorHint onRetry={() => void refetchConstraints()}>{WIZARD_TEXTS.planRulesLoadError}</LoadErrorHint>
       ) : 0 === list.length ? (
         <EmptyHint>{WIZARD_TEXTS.noConstraintsInFamily}</EmptyHint>
       ) : (
@@ -1102,7 +1125,7 @@ export function ConstraintsStep() {
                         {/* Dans une période, la case éteint ou rallume la règle pour ce planning seul (un fait se règle à la source). */}
                         {periodMode && !isFact ? (
                           <label className="flex items-start gap-2">
-                            <input type="checkbox" className="mt-0.5" checked={active} disabled={!canManage || inflight.size > 0} onChange={(e) => toggleActive(c, e.target.checked)} aria-label={WIZARD_TEXTS.periodRuleAppliesAria(c.name)} />
+                            <input type="checkbox" className="mt-0.5" checked={active} disabled={!canManage || inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)} onChange={(e) => toggleActive(c, e.target.checked)} aria-label={WIZARD_TEXTS.periodRuleAppliesAria(c.name)} />
                             <span className={cn(!active && "text-muted-foreground line-through")}>{target ?? "—"}</span>
                           </label>
                         ) : (

@@ -216,6 +216,12 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             $entity->setSourceOccurrenceId($input->sourceOccurrenceId);
         }
         if (null !== $input->calendarEntryId) {
+            // Lot 6, PR 8b — une copie de période (seules les copies prises à la naissance d'un plan portent
+            // `copiedFromId`) ne change jamais d'entrée : datée d'une autre, elle quitterait sa période et entrerait
+            // dans la sélection d'une autre sous l'identifiant moteur de sa copie à elle.
+            if (null !== $entity->getCopiedFromId() && $input->calendarEntryId !== $entity->getCalendarEntryId()) {
+                $this->refuse('Une règle copiée dans une période reste à cette période : elle ne se date pas d\'une autre entrée du calendrier.');
+            }
             // Bulle, PR 3b — dater une règle du planning de saison ne touche aucune période : chacune garde la copie
             // prise à sa naissance (ADR-0008).
             $entity->setCalendarEntryId($input->calendarEntryId);

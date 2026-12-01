@@ -49,7 +49,7 @@ class TeamLinkStateProvider extends AbstractStateProvider
         if (null !== $planId) {
             // Lot 6, PR 8b — les passerelles du plan nommé, celles que sa génération émet. Le plan se cherche sous les
             // filtres du club et de la saison : introuvable, il répond comme un plan inconnu.
-            if (!$this->entityManager->find(SchedulePlan::class, $planId) instanceof SchedulePlan) {
+            if (!$this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $planId]) instanceof SchedulePlan) {
                 throw new NotFoundHttpException('Ressource introuvable.');
             }
             $qb->andWhere('e.schedulePlanId = :plan')->setParameter('plan', $planId);

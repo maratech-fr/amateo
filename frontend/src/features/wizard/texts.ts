@@ -156,6 +156,7 @@ export const WIZARD_TEXTS = {
   venueParticipates: "Participe à ce planning",
   venueParticipatesAria: (name: string) => `${name} participe à ce planning`,
   venuePlanLinesLoadError: "Impossible de charger les gymnases de ce planning.",
+  planRulesLoadError: "Impossible de charger les contraintes de ce planning.",
   venueStructureLinkLeadDelete: "Pour supprimer un gymnase, rendez-vous dans",
   venueStructureLinkLeadPeriod: "Pour créer, renommer ou supprimer un gymnase, rendez-vous dans",
   structureLink: "Structure du club",

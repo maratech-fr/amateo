@@ -123,7 +123,7 @@ class ConstraintStateProvider extends AbstractStateProvider
      */
     private function boundToPlan(QueryBuilder $qb, string $planId): void
     {
-        $plan = $this->entityManager->find(SchedulePlan::class, $planId);
+        $plan = $this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $planId]);
         if (!$plan instanceof SchedulePlan) {
             throw new NotFoundHttpException('Ressource introuvable.');
         }
