@@ -51,14 +51,18 @@ abstract class BaseContext implements Context
      * d'un planning). Behat ne tourne que sur SA base, amateo_behat (posée par
      * `backend/scripts/with-behat-base.sh`) — jamais le bac à sable amateo_dev,
      * la base de jeu du fondateur (amateo_local), la base de PHPUnit ni la prod.
+     * Les DEUX connexions sont lues : l'admin traverse la RLS et sert les écritures
+     * de mise en place, une seule hors amateo_behat suffit au refus.
      */
     #[BeforeScenario]
     public function guardSandbox(): void
     {
-        $refusal = self::refusalFor($this->dbalScalar('SELECT current_database() AS behatval'));
+        foreach ([false, true] as $admin) {
+            $refusal = self::refusalFor($this->dbalScalar('SELECT current_database() AS behatval', $admin));
 
-        if (null !== $refusal) {
-            throw new RuntimeException($refusal);
+            if (null !== $refusal) {
+                throw new RuntimeException($refusal);
+            }
         }
     }
 

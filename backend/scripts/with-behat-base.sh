@@ -6,18 +6,24 @@
 #
 # Déroulé :
 #   1. refus en worktree nu (Behat vit sur la stack d'épreuve ou celle du dépôt principal) ;
-#   2. refus si backend/.env.local porte la MARQUE de ce script : un run précédent a été tué
+#   2. un run à la fois : verrou = répertoire backend/var/with-behat-base/run.lock (mkdir atomique),
+#      relâché à toute sortie par le run qui l'a pris ; présent → refus, rien n'est touché ;
+#   3. refus si backend/.env.local porte la MARQUE de ce script : un run précédent a été tué
 #      (kill -9, WSL fermé) avant sa remise en place — le prendre pour le mode jeu l'y figerait ;
-#   3. copie du backend/.env.local présent (mode jeu) dans un chemin FIXE sous backend/var/ (contenu
-#      et date préservés), écriture du sien (marque + lib/behat-base-env.sh), worker et cron
-#      redémarrés (ils tiennent la base en mémoire) ;
-#   4. preuve par current_database(), connexions applicative ET admin, que la base visée est
+#   4. copie du backend/.env.local présent (mode jeu) dans un chemin FIXE sous backend/var/ (contenu
+#      et date préservés ; une copie marquée = abandon), écriture du sien (marque +
+#      lib/behat-base-env.sh) par fichier voisin puis mv (écriture ratée = abandon, .env.local
+#      intact), worker et cron redémarrés (ils tiennent la base en mémoire) ;
+#   5. preuve par current_database(), connexions applicative ET admin, que la base visée est
 #      amateo_behat — sinon abandon : rien n'est effacé ni écrit, la commande n'est pas lancée ;
-#   5. amateo_behat recréée de zéro (drop, create admin, migrations, trois seeds), puis la commande ;
-#   6. à la sortie (succès, échec, TERM/INT) : attente bornée de la file Messenger vide, remise du
-#      mode jeu SEULEMENT si backend/.env.local porte encore la marque (sinon `make play`/`make
-#      sandbox` a été rejoué pendant le run : rien n'est écrasé), worker et cron redémarrés, puis
-#      preuve que la base visée est celle d'avant le run — sinon erreur et code retour non nul.
+#   6. amateo_behat recréée de zéro (drop, create admin, migrations, trois seeds), chaque geste
+#      portant les URL de Behat en variables d'environnement (un .env.local réécrit par un autre
+#      terminal après la preuve ne déplace pas la cible), puis la commande ;
+#   7. à la sortie (succès, échec, TERM/INT/HUP ; un second signal est ignoré) : attente bornée de
+#      la file Messenger vide, remise du mode jeu SEULEMENT si backend/.env.local porte encore la
+#      marque (sinon `make play`/`make sandbox` a été rejoué pendant le run : rien n'est écrasé),
+#      worker et cron redémarrés, puis preuve que la base visée est celle d'avant le run — sinon
+#      erreur et code retour non nul.
 # Code retour : celui de la commande, sauf abandon ou remise en place non prouvée.
 #
 # Ne source pas sandbox-guard.sh : elle refuse amateo_behat (seuls amateo_dev et *_test y passent).
@@ -32,6 +38,10 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_LOCAL="$REPO_ROOT/backend/.env.local"
 PLAY_COPY="$REPO_ROOT/backend/var/with-behat-base/env.local.mode-jeu"
+LOCK="$REPO_ROOT/backend/var/with-behat-base/run.lock"
+# Voisin de .env.local (même système de fichiers : le mv est atomique) ; ignoré par git
+# (/.env.*.local) et jamais chargé par dotenv (aucun APP_ENV « with-behat-base »).
+ENV_LOCAL_NEXT="$REPO_ROOT/backend/.env.with-behat-base.local"
 MARK="# with-behat-base.sh : base de Behat (amateo_behat) le temps d'un run — s'il survit au run, le run a été interrompu : make play pour revenir au mode jeu"
 QUEUE_WAIT_SECONDS=60
 
@@ -45,6 +55,20 @@ if [[ "$(printf '%s\n' "$RESOLVED" | sed -n 's/^STACK_MODE=//p')" == "nu" ]]; th
   echo "==> with-behat-base: indisponible en worktree nu — stack d'épreuve (make epreuve-up WT=…) ou dépôt principal" >&2
   exit 1
 fi
+
+mkdir -p "$(dirname "$LOCK")"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  echo "==> with-behat-base: ABANDON — un run Behat est en cours (verrou ${LOCK#"$REPO_ROOT/"}). Rien n'a été écrit." >&2
+  echo "    Si aucun run ne tourne (run tué par kill -9 ou WSL fermé), retire le verrou : rmdir ${LOCK#"$REPO_ROOT/"}" >&2
+  exit 1
+fi
+release_lock() {
+  rmdir "$LOCK" 2>/dev/null || true
+}
+trap release_lock EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 if [[ -f "$ENV_LOCAL" ]] && grep -qxF -- "$MARK" "$ENV_LOCAL"; then
   echo "==> with-behat-base: ABANDON — un run Behat précédent a été interrompu ; \`make play\` pour revenir au mode jeu." >&2
@@ -96,7 +120,9 @@ fi
 
 on_exit() {
   local rc=$? after
-  trap - EXIT INT TERM
+  # Un second signal (Ctrl-C répété, terminal fermé) n'interrompt pas la remise en place.
+  trap '' INT TERM HUP
+  trap - EXIT
   wait_queue_empty
   if [[ -f "$ENV_LOCAL" ]] && grep -qxF -- "$MARK" "$ENV_LOCAL"; then
     if [[ -f "$PLAY_COPY" ]]; then
@@ -116,24 +142,41 @@ on_exit() {
   else
     echo "==> with-behat-base: backend/.env.local n'est plus celui de Behat (make play ou make sandbox rejoué pendant le run) : il n'est pas touché." >&2
   fi
+  release_lock
   exit "$rc"
 }
 
-mkdir -p "$(dirname "$PLAY_COPY")"
 if [[ -f "$ENV_LOCAL" ]]; then
   cp -p "$ENV_LOCAL" "$PLAY_COPY" || {
     echo "==> with-behat-base: ABANDON — copie du mode jeu impossible. Rien n'a été écrit." >&2
     exit 1
   }
+  # Un autre acteur a posé le .env.local de Behat depuis le test de la marque : ce n'est pas le
+  # mode jeu, il ne doit jamais être rendu comme tel.
+  if grep -qxF -- "$MARK" "$PLAY_COPY"; then
+    rm -f "$PLAY_COPY"
+    echo "==> with-behat-base: ABANDON — backend/.env.local vise amateo_behat (posé pendant le démarrage par un autre run) ; \`make play\` pour revenir au mode jeu. Rien n'a été écrit." >&2
+    exit 1
+  fi
 else
   rm -f "$PLAY_COPY"
 fi
 
 BEHAT_ENV="$(bash "$REPO_ROOT/backend/scripts/lib/behat-base-env.sh")" || exit 1
+APP_URL="$(printf '%s\n' "$BEHAT_ENV" | sed -n 's/^DATABASE_URL=//p' | tr -d '"')"
+ADMIN_URL="$(printf '%s\n' "$BEHAT_ENV" | sed -n 's/^DATABASE_ADMIN_URL=//p' | tr -d '"')"
+if ! printf '%s\n%s\n' "$MARK" "$BEHAT_ENV" >"$ENV_LOCAL_NEXT"; then
+  rm -f "$ENV_LOCAL_NEXT"
+  echo "==> with-behat-base: ABANDON — écriture du .env.local de Behat impossible (disque plein ?). backend/.env.local n'a pas été touché." >&2
+  exit 1
+fi
 trap on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-printf '%s\n%s\n' "$MARK" "$BEHAT_ENV" >"$ENV_LOCAL"
+if ! mv -f "$ENV_LOCAL_NEXT" "$ENV_LOCAL"; then
+  trap release_lock EXIT
+  rm -f "$ENV_LOCAL_NEXT"
+  echo "==> with-behat-base: ABANDON — mise en place du .env.local de Behat impossible. Rien n'est effacé ni écrit." >&2
+  exit 1
+fi
 restart_workers
 echo "==> with-behat-base: bascule vers amateo_behat (stack précédente : « $BEFORE_DB »)." >&2
 
@@ -147,14 +190,22 @@ for conn in "" "--connection=admin"; do
   fi
 done
 
-ADMIN_URL="$(printf '%s\n' "$BEHAT_ENV" | sed -n 's/^DATABASE_ADMIN_URL=//p' | tr -d '"')"
+# Gestes destructeurs : la cible est figée par les variables d'environnement (elles priment sur
+# .env.local), pas relue dans un fichier qu'un autre terminal peut réécrire après la preuve.
+behat_console() { # behat_console <URL de DATABASE_URL> <arguments de bin/console…>
+  local url=$1
+  shift
+  compose exec -T -e APP_ENV=dev -e DATABASE_URL="$url" -e DATABASE_ADMIN_URL="$ADMIN_URL" \
+    -u "$(id -u):$(id -g)" php-fpm php bin/console "$@"
+}
+
 echo "==> with-behat-base: amateo_behat recréée de zéro (drop, create, migrations, seeds)…" >&2
-console doctrine:database:drop --force --if-exists --connection admin >&2 || exit 1
-console doctrine:database:create --connection admin >&2 || exit 1
-console doctrine:migrations:migrate --no-interaction >&2 || exit 1
-compose exec -T -e APP_ENV=dev -e DATABASE_URL="$ADMIN_URL" -u "$(id -u):$(id -g)" php-fpm php bin/console app:bccl:seed --no-interaction >&2 || exit 1
-console app:school-holidays:seed --no-interaction >&2 || exit 1
-console app:public-holidays:seed --no-interaction >&2 || exit 1
+behat_console "$APP_URL" doctrine:database:drop --force --if-exists --connection admin >&2 || exit 1
+behat_console "$APP_URL" doctrine:database:create --connection admin >&2 || exit 1
+behat_console "$APP_URL" doctrine:migrations:migrate --no-interaction >&2 || exit 1
+behat_console "$ADMIN_URL" app:bccl:seed --no-interaction >&2 || exit 1
+behat_console "$APP_URL" app:school-holidays:seed --no-interaction >&2 || exit 1
+behat_console "$APP_URL" app:public-holidays:seed --no-interaction >&2 || exit 1
 
 "$@"
 exit $?
