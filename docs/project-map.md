@@ -68,7 +68,7 @@ All services share the Docker network `amateo_network`.
   | Controller | Route | Action |
   |-----------|-------|--------|
   | `GenerateScheduleController` | `POST /api/schedules/{id}/generate` | dispatch `GenerateScheduleMessage` |
-  | `ValidateScheduleController` / `ReopenScheduleController` | `POST /api/schedules/{id}/{validate,reopen}` | planning lifecycle (ADR-0002): validate = the plan **points** at the version + its siblings are **deleted**; reopen = the plan **un-points** it (period plans only: a season plan answers 409, it is reworked via `ReworkScheduleController`, `POST /api/schedules/{id}/rework`) |
+  | `ValidateScheduleController` / `ReworkScheduleController` | `POST /api/schedules/{id}/{validate,rework}` | planning lifecycle (ADR-0002): validate = the plan **points** at the version + its siblings are **deleted**; rework = a working copy of the version in force, season or period plan alike, the pointer does not move until the copy is validated (there is no reopen) |
   | `ApplyPendingChangesController` / `SchedulePlanPendingImpactController` | `POST /api/schedule_plans/{id}/apply-pending-changes` · `GET …/pending-impact` | « Valider ces modifications » : the in-force season version adopts the pending cold changes without regenerating (`App\Plans\PendingChanges`); the announcement carries the coherence check against the in-force planning (`App\Plans\InForceCoherence`) |
   | `ExportPdfController` | `POST /api/schedules/{id}/export-pdf` | dispatch `ExportPdfMessage` |
   | `ImportController` | `POST /api/clubs/{id}/import-teams` | XLSX import via `FfbbExcelImporter` |

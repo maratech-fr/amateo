@@ -39,7 +39,7 @@ travail préliminaire des calendriers secondaires.
    │   COCKPIT (accueil) — débloqué par la génération    │
    │   bandeau (socle) · calendrier d'exceptions · radar  │
    └──────┬───────────────────────────────┬──────────────┘
-          │ clic date / « Adapter »         │ « Rouvrir » le socle
+          │ clic date / « Adapter »         │ « Retravailler » le socle
           ▼                                 ▼
    ┌──────────────────────┐      ┌──────────────────────────────┐
    │  WIZARD mode PÉRIODE   │      │  WIZARD mode LIBRE            │
@@ -85,7 +85,7 @@ adapté, borné à une période**, qui **surcharge** la base uniquement sur ces 
 **Conséquence : un planning de période naît d'une copie du socle, puis vit dans sa bulle**
 ([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Modifier ou valider le socle
 ensuite ne supprime aucun planning de période et n'en change ni les séances ni la grille. Il n'y a
-donc ni gel du socle, ni confirmation destructive : « Rouvrir » le socle n'existe plus (le socle se
+donc ni gel du socle, ni confirmation destructive : « Rouvrir » n'existe plus (un planning validé se
 retravaille), et la validation d'un planning de saison annonce ce qui change, sans rien supprimer.
 
 > Au dialogue de validation du planning de saison, une phrase dit que les plannings de période
@@ -94,7 +94,7 @@ retravaille), et la validation d'un planning de saison annonce ce qui change, sa
 > des passerelles, prise à sa naissance : rien de ce que le planning de saison devient ensuite ne la change.
 
 **Ça réutilise le cycle de vie existant** (`planning-lifecycle-validated.md`) : le socle en vigueur
-se **retravaille** (`rework`, version de travail ; « Rouvrir » n'existe plus pour le socle). Ce que change
+se **retravaille** (`rework`, version de travail ; « Rouvrir » n'existe plus, pour aucun plan). Ce que change
 la validation est annoncé (`validate-impact`), sans jamais supprimer un **plan
 de période** : ni jeton ni confirmation, chaque planning vit dans sa bulle
 ([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Rien ne se détruit : les
@@ -115,7 +115,7 @@ D'où le parcours, en **deux seuils** (ADR-0002 — `/api/me` les expose ensembl
   jusqu'à ce que le plan de saison porte **au moins une version terminée**
   (`seasonPlan.hasFinishedVersion`, inv. 8/16).
 - **Seuil 1 — le plan a généré → l'accueil devient le cockpit.** Le critère est **dérivé** des
-  versions du plan et **indépendant du pointeur** : rouvrir un planning ne re-verrouille donc
+  versions du plan et **indépendant du pointeur** : retravailler un planning ne re-verrouille donc
   **jamais** le cockpit et ne renvoie personne à l'onboarding.
 - **Seuil 2 — le plan pointe une version** (`seasonPlan.chosenScheduleId ≠ null`, inv. 13) → les
   fonctions qui se **bâtissent sur le calendrier de base** se débloquent : **matchs** et
@@ -217,8 +217,8 @@ secondaire.
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
 │  BANDEAU · Planning de saison — Validé   [ Ouvrir ▸ ] [ Modifier les données du club ] │
-│  (Ouvrir = grille en lecture seule, avec son propre « Rouvrir » ·                    │
-│   Modifier les données du club = complète équipes/gymnases/coachs SANS rouvrir)      │
+│  (Ouvrir = grille en lecture seule, avec son propre « Retravailler » ·                  │
+│   Modifier les données du club = complète équipes/gymnases/coachs SANS retravailler)  │
 ├──────────────────────────────────────────────┬────────────────────────────┤
 │  CALENDRIER (mois entier · jour courant ⭕ · navigable) │  RADAR — à traiter │
 │  (montre les ÉVÉNEMENTS, pas la semaine type)  │                             │
@@ -239,15 +239,15 @@ secondaire.
 score du solveur ne s'affiche nulle part** (décision fermée, `etat-des-lieux.md` §2).
 - **« Ouvrir »** → l'**écran de consultation** (grille lecture seule) — **le même écran** qui
   sert aussi à consulter les calendriers secondaires (§6ter). Pas de zones d'édition ; les entités
-  sont visibles, non modifiables. C'est là, et seulement là, que vit **« Rouvrir »** pour changer
+  sont visibles, non modifiables. C'est là, et seulement là, que vit **« Retravailler »** pour changer
   le socle (mode libre) ; il ne supprime aucun calendrier secondaire (§2bis). En routine
   (saison lancée), on n'y touche plus.
 - **« Modifier les données du club »** (P4-268, rendu **seulement socle validé**) → ouvre le
-  wizard sur l'étape Équipes **sans rouvrir** : un geste **séparé et non destructeur**, pour
+  wizard sur l'étape Équipes **sans retravailler** : un geste **séparé et non destructeur**, pour
   compléter le modèle (coach déclaré tard, équipe, gymnase) pendant que le planning de saison
   reste en vigueur. Contraintes et Génération y restent verrouillées, et la grille des créneaux
   d'entraînement passe en lecture seule — les créneaux et les contraintes sont ce qui reste
-  derrière « Rouvrir ». Détail mécanique : `frontend/docs/frontend-features.md` §6.6bis.
+  derrière « Retravailler ». Détail mécanique : `frontend/docs/frontend-features.md` §6.6bis.
 
 **Calendrier** = **la couche des événements / exceptions**, **PAS la semaine type** (elle est la
 base, accessible derrière le bandeau — inutile de la redessiner). Il montre **uniquement ce qui
@@ -465,7 +465,7 @@ saison en cours.
     que de partir en bloc en silence ; le plan de bloc porte déjà une version → le picker le
     **nomme**, garde « Continuer d'un bloc », et — si ce bloc n'est **pas validé** — propose une
     découpe destructive confirmée qui nomme sa portée (versions supprimées, réglages qui repartent
-    de la saison) ; un bloc **validé** n'offre pas ce bouton et renvoie vers Rouvrir→Supprimer ; le
+    de la saison) ; un bloc **validé** n'offre pas ce bouton : son texte d'aide dit de supprimer d'abord la période (la suppression annonce l'effacement du planning validé) puis de la recréer ; le
     bouton est désactivé, avec sa raison, pendant une génération en vol. Les deux surfaces qui
     ouvrent ce picker (« Ajuster »/« Adapter » une fermeture depuis la liste du jour, la carte
     d'indisponibilité du gymnase du radar) matérialisent l'entrée SEULEMENT à la confirmation —
@@ -539,7 +539,7 @@ saison en cours.
     changée (empreinte ≠ snapshot — contrainte, gymnase, coach, créneau, équipe… une seule cause
     recouvre tout ce qui nourrit le solveur, y compris **rattacher un coach à une équipe**, qui
     entre désormais dans le payload). Un planning **VALIDÉ** (en vigueur, lecture seule) est
-    **MUET** : aucun signal, ni bandeau ni pastille — on le rouvre avant de régénérer
+    **MUET** : aucun signal, ni bandeau ni pastille — on le retravaille avant de régénérer
     (`stalenessMessage`, `frontend/src/features/planning/lib/staleness.ts`, consommé par
     `PlanningPage.tsx`). Le même hash grise le bouton « Régénérer » quand il égale le snapshot.
   - **Sur une indisponibilité déjà découpée** (mère `closure` segmentée en début/milieu/fin,
@@ -713,7 +713,7 @@ endroits** seulement.
         │   ACCUEIL    │ ─────────────────────────────▸ │  CONSULTATION  │
         │  (cockpit)   │ ◀───────── « Accueil » ─────── │ (grille R/O)   │
         └──────┬───────┘                                 └───────┬────────┘
-               │  Modifier les données / Adapter / Créer période  │ Rouvrir
+               │  Modifier les données / Adapter / Créer période  │ Retravailler
                ▼                                                  ▼
         ┌────────────────────────────────────────────────────────────────┐
         │      WIZARD  (onboarding · libre · période — mêmes 6 écrans)     │
@@ -729,7 +729,7 @@ endroits** seulement.
 > désorientation.
 
 > **Ex.** Je consulte le planning principal (grille R/O), « Accueil », je clique la période
-> Toussaint → **la même grille R/O** pour son overlay. Je clique « Rouvrir » → **le même
+> Toussaint → **la même grille R/O** pour son overlay. Je clique « Retravailler » → **le même
 > enchaînement wizard** qu'à l'inscription (en mode période). **Aucun écran neuf** dans tout le
 > parcours.
 

@@ -1,11 +1,11 @@
 # ADR-0002 — Pattern « Plan » : un plan nommé, des versions, un pointeur
 
 - **Status**: accepted — Date: 2026-07-12 — **remplacé partiellement par [ADR-0007](adr-0007-cold-socle-in-force.md)**
-  pour le cycle de vie du plan de SAISON : valider/rouvrir le socle (inv. 1 pour la garde « tant que le plan pointe »,
+  pour le cycle de vie du plan de SAISON : valider le socle (inv. 1 pour la garde « tant que le plan pointe »,
   inv. 2 pour la réouverture du socle, inv. 14 pour ce qui détruit les plans de période), la photo de structure et
   « Charger » (inv. 6, 7, 17, 21 pour la restauration), ce que lisent matchs, radar et plans de période (inv. 15).
-  Restent en vigueur ici : le modèle Plan → Versions → Pointeur, « valider = pointer », le « Rouvrir » d'un plan de
-  PÉRIODE, la règle de la version chargée (amendement 2026-11-03, avec l'exception nommée de l'ADR-0007), la grille
+  Restent en vigueur ici : le modèle Plan → Versions → Pointeur, « valider = pointer », « Retravailler » pour un plan de
+  PÉRIODE (le « Rouvrir » n'existe plus), la règle de la version chargée (amendement 2026-11-03, avec l'exception nommée de l'ADR-0007), la grille
   et les règles de bien-être possédées par la période, les verrous d'une période, les amendements de fermeture.
 - **Invariant 14 remplacé par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) : toucher au socle ne supprime plus aucun plan de période, la structure informe les plannings.
 - **Décidé avec le fondateur** point par point (session 2026-07-12) ; référence produit :
@@ -62,7 +62,7 @@ Schedule (= Version)                    ← existant, recentré
 
    **Exception (pointage automatique d'une période, fondateur 2026-11-03/11) :** la validation
    automatique d'un planning de période (inv. 2, amendement) ne supprime PAS les sœurs : elles
-   sont gardées, `Rouvrir` les rend au gestionnaire ; seule la validation MANUELLE les supprime.
+   sont gardées, `Retravailler` puis « Charger » les rend au gestionnaire ; seule la validation MANUELLE les supprime.
 
    **Ce que l'invariant NE dit PAS** : la structure du club (équipes, gymnases, coachs, contraintes
    permanentes) reste modifiable toute l'année — c'est l'objet de la comparaison
@@ -70,9 +70,9 @@ Schedule (= Version)                    ← existant, recentré
    P4-266), pas de son gel. Un plan de saison en vigueur autorise générer, régénérer, charger et
    préparer une version de plus ([ADR-0007](adr-0007-cold-socle-in-force.md) décision 5) ; générer la
    version même que le plan pointe reste refusé.
-2. **Pointeur NULL = espace de travail.** Pour un plan de PÉRIODE : on (re)travaille ⇒ pointeur remis à null, on
-   génère des versions (V4, V5…), on choisira ; le plan de SAISON ne se rouvre plus, il se retravaille
-   ([ADR-0007](adr-0007-cold-socle-in-force.md)). **Aucun pointage automatique** (l'auto-baseline
+2. **Pointeur NULL = espace de travail.** Un plan validé, de saison comme de période, ne se rouvre pas : il se
+   retravaille (copie de travail, la version validée reste en vigueur et non modifiable tant que la copie n'est pas
+   validée ; [ADR-0007](adr-0007-cold-socle-in-force.md), étendu aux périodes). Aucune route ne remet le pointeur à null. **Aucun pointage automatique** (l'auto-baseline
    au 1er COMPLETED disparaît) — seul le gestionnaire pointe.
 
    **Amendement (pointage automatique d'une période, fondateur 2026-11-03) :** un planning de
@@ -80,10 +80,10 @@ Schedule (= Version)                    ← existant, recentré
    période** est pointé seul, une fois, sur sa version chargée (`PeriodPlanAutoValidator`, tâche
    `app:period-plans:auto-validate`, 00:15 Europe/Paris, chaque club à son jour). **Jamais le plan
    SEASON** (le socle reste un geste du gestionnaire), jamais un plan déjà validé une fois (même
-   rouvert : `auto_validated_date` / `first_chosen_at`), jamais une entrée `ignored`, une mère
+   retravaillé : `auto_validated_date` / `first_chosen_at`), jamais une entrée `ignored`, une mère
    découpée ou une saison archivée. Rien d'autre ne bouge (ni matchs, ni e-mail, ni Mercure) ;
    `first_chosen_at` n'est pas posé (la stat « temps de clôture » reste humaine). Réversible par
-   `Rouvrir`.
+   `Retravailler`.
 
    **Amendement (version chargée, fondateur 2026-11-03) :** dans un plan, **seule la version
    chargée** (l'étoile = la source des verrous, `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan`)
@@ -226,7 +226,9 @@ Schedule (= Version)                    ← existant, recentré
    seuls SEASON/CLOSURE/HOLIDAY portent des plans.
 10. **Suppressions** : les vacances (référentiel) ne se suppriment pas ; supprimer une
     **indisponibilité** supprime ses plans et leurs versions (cascade complète :
-    slots, diagnostics, photos, réglages).
+    slots, diagnostics, photos, réglages). Une période dont le planning est **validé** (le sien ou celui d'une de ses
+    semaines) se supprime AVEC ANNONCE : `GET /api/calendar_entries/{id}/deletion-impact` (ligne
+    `validated_period_plan`), jeton `?confirm=` exigé sur le `DELETE` (409 `impact_to_confirm` sinon).
 11. **Exports** : nom de fichier = **nom du Plan**.
 12. **Défauts de nom** (à la création du plan, `SchedulePlanProvisioner` — source unique) :
     SEASON `Planning de la saison {saison}` · CLOSURE et HOLIDAY : **le titre de l'entrée** (2026-08-23 ; anciens gabarits supprimés, plans anciens non migrés) ·
@@ -366,7 +368,7 @@ correspondance pour relire du code ou des specs antérieurs.
 
 ## Conséquences
 
-- **Refactor structurant** (axe §7.1 planning lifecycle) : ValidateSchedule/Reopen/Regenerate,
+- **Refactor structurant** (axe §7.1 planning lifecycle) : ValidateSchedule/Rework/Regenerate,
   guards read-only, cockpit (radar, DayDialog, SeasonSchedulesModal), écran planning
   (sélecteur de versions, pinceau), GenerateStep, `/api/me`, exports, purges/cascades — à
   découper **en lots** avec NR phase1 à chaque lot.

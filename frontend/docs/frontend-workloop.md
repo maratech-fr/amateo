@@ -481,7 +481,7 @@ PÉRIODE** (le socle se comporte comme la saison, décision fondateur 2026-10-13
 décisions : [`mutualisation.md`](../../specs/courantes/mutualisation.md)), le bouton
 **« Mutualiser… »** de `SlotDetail` (`onMutualize`, fourni dès que `PlanningPage` affiche un
 planning) ouvre `MutualizeDialog` (`features/planning/MutualizeDialog.tsx`) — **désactivé avec
-motif découvrable** (`disabledReason`) si le planning est **validé** (« Planning validé — rouvrez-le
+motif découvrable** (`disabledReason`) si le planning est **validé** (« Planning validé — retravaillez-le
 pour mutualiser ce créneau. ») ou si la séance est **déjà membre d'un groupe** (« Cette séance fait
 déjà partie d'un groupe de mutualisation. »).
 
