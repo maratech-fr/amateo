@@ -11,12 +11,16 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Service\ClubGenerationLock;
+use App\Service\MatchPlacementLock;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
+use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\SeasonPlanOf;
 use App\Tests\StrongDeletionDecorTrait;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
+use Redis;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
@@ -28,7 +32,14 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * compris quand l'en-tête nomme une saison ouverte et que le plan visé est celui de la saison archivée ; l'ancienne
  * route des coches de période, `/api/constraint_period_overrides`, n'existe plus (404). Rien n'est écrit sur un refus.
  *
- * Six cas. Le geste de bout en bout (modifier, éteindre, supprimer une règle dans une période, et la génération qui en
+ * Lot 6, PR 8b2 (ligne 52 du plan, contrat A3) : « Reprendre les règles du planning de saison »
+ * (`POST /api/schedule_plans/{id}/retake-season-rules`) suit les mêmes gardes — plan d'un autre club 404 identique, Membre
+ * 403, saison archivée 409 — plus le planning de saison lui-même (422) et une génération ou un placement en cours (409
+ * `generation_in_progress`) ; seul ce que le planning de saison a validé est repris. Le geste de bout en bout (février
+ * remis au planning de saison, sa fermeture datée gardée, Pâques intactes, la génération qui en tient compte) :
+ * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « Reprendre les règles du planning de saison… ».
+ *
+ * Le geste de bout en bout (modifier, éteindre, supprimer une règle dans une période, et la génération qui en
  * tient compte) : `chaque-planning-vit-dans-sa-bulle.feature` ; les passerelles d'une période, au plan :
  * `Integration/Plans/PeriodLinksAreItsOwnTest`. Les sweeps d'accès (`MemberWriteSweepTest`,
  * `AccessDeclarationSweepTest`) couvrent toute route d'écriture ; celui-ci fixe le contrat des routes par plan.
@@ -44,9 +55,13 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class PlanRulesApiTest extends WebTestCase
 {
+    use ChoosesPlanVersionTrait;
     use StrongDeletionDecorTrait;
 
     private const string UNKNOWN = '00000000-0000-4000-8000-0000000000cd';
+
+    /** « Reprendre les règles du planning de saison » (lot 6, PR 8b2, contrat A3). */
+    private const string RETAKE = '/api/schedule_plans/%s/retake-season-rules';
 
     private KernelBrowser $client;
 
@@ -250,6 +265,145 @@ final class PlanRulesApiTest extends WebTestCase
         self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
     }
 
+    /**
+     * Lot 6, PR 8b2 (ligne 52 du plan, abus) : « Reprendre les règles du planning de saison » sur le plan d'un autre club
+     * répond le même 404 qu'un plan inconnu, et rien n'est écrit, ni chez lui ni chez celui qui essaie.
+     */
+    public function testRetakingSeasonRulesInAnotherClubsPlanAnswersTheSame404AndWritesNothing(): void
+    {
+        $victim = $this->club;
+        $this->dimTheFebruaryCopy();
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+        $this->seedDeletionClub('regles-du-plan-repreneur');
+        $attackerPlan = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        $attackerBefore = $this->rulesAndLinksOf([$attackerPlan]);
+
+        $this->send('POST', \sprintf(self::RETAKE, self::UNKNOWN), []);
+        $unknown = $this->answerWithoutTrace();
+        self::assertSame(404, $unknown[0], 'reprendre dans un plan inconnu répond 404');
+        foreach ([$this->february, $this->seasonPlanId] as $theirs) {
+            $this->send('POST', \sprintf(self::RETAKE, $theirs), []);
+            self::assertSame($unknown, $this->answerWithoutTrace(), 'reprendre dans le plan d\'un autre club répond comme dans un plan inconnu');
+        }
+        self::assertSame($attackerBefore, $this->rulesAndLinksOf([$attackerPlan]), 'rien n\'est écrit chez celui qui essaie');
+
+        $this->club = $victim;
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit chez le club visé');
+    }
+
+    /** Lot 6, PR 8b2 (ligne 52) : un Membre ne reprend pas les règles du planning de saison (403), et rien n'est écrit. */
+    public function testAMemberCannotRetakeSeasonRules(): void
+    {
+        $member = $this->memberOfClub();
+        $this->dimTheFebruaryCopy();
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        $this->send('POST', \sprintf(self::RETAKE, $this->february), [], $member);
+
+        self::assertSame(403, $this->httpStatus(), 'un Membre ne reprend pas les règles');
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+    }
+
+    /** Lot 6, PR 8b2 (ligne 52) : reprendre les règles du planning de saison dans le planning de saison lui-même n'a pas de sens : 422, rien n'est écrit. */
+    public function testRetakingSeasonRulesIntoTheSeasonPlanIsRefused(): void
+    {
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        $this->send('POST', \sprintf(self::RETAKE, $this->seasonPlanId), []);
+
+        self::assertSame(422, $this->httpStatus(), 'le planning de saison ne reprend pas ses propres règles — ' . $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+    }
+
+    /**
+     * Lot 6, PR 8b2 (ligne 52) : dans une saison archivée, reprendre est refusé (409), que l'en-tête nomme la saison
+     * archivée ou la saison ouverte ; rien n'est écrit.
+     */
+    public function testAnArchivedSeasonRefusesToRetakeSeasonRules(): void
+    {
+        $this->dimTheFebruaryCopy();
+        $archived = $this->season;
+        $current = $this->openTheCurrentSeason();
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        $this->send('POST', \sprintf(self::RETAKE, $this->february), [], null, $archived);
+        self::assertSame(409, $this->httpStatus(), 'une saison archivée refuse la reprise — ' . $this->client->getResponse()->getContent());
+        $this->send('POST', \sprintf(self::RETAKE, $this->february), [], null, $current);
+        self::assertContains($this->httpStatus(), [404, 409], 'depuis la saison ouverte, reprendre dans une période de la saison archivée est refusé');
+
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+    }
+
+    /**
+     * Lot 6, PR 8b2 (ligne 51, variante de la ligne 52 ; décision 11) : seul ce que le planning de saison a VALIDÉ est
+     * repris. La règle et la passerelle validées reviennent dans février, telles qu'en saison (la copie éteinte et
+     * renommée dans février est remplacée) ; une règle saisie depuis au planning de saison, sans valider, n'arrive pas.
+     * La réponse compte ce qui est repris : 1 règle, 1 passerelle. Pâques et le planning de saison ne bougent pas.
+     */
+    public function testOnlyWhatTheSeasonPlanValidatedIsRetaken(): void
+    {
+        $this->settleSeasonPlan($this->season);
+        $this->dimTheFebruaryCopy();
+        $this->send('DELETE', '/api/team_links/' . $this->linkCopy, null);
+        self::assertSame(204, $this->httpStatus(), 'décor : la passerelle se supprime dans février');
+        $this->send('POST', '/api/constraints', [
+            'name' => 'Toutes les équipes · pas le samedi', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD',
+            'config' => ['forbiddenDays' => [6]], 'isActive' => true,
+        ]);
+        self::assertSame(201, $this->httpStatus(), 'décor : une règle se saisit au planning de saison, sans valider — ' . $this->client->getResponse()->getContent());
+        $pending = $this->createdId();
+        $untouched = $this->rulesAndLinksOf([$this->seasonPlanId, $this->easter]);
+
+        $this->send('POST', \sprintf(self::RETAKE, $this->february), []);
+
+        self::assertSame(200, $this->httpStatus(), 'reprendre les règles du planning de saison — ' . $this->client->getResponse()->getContent());
+        self::assertSame(['rules' => 1, 'links' => 1], $this->responseJson(), 'la reprise compte 1 règle et 1 passerelle');
+        self::assertSame('', $this->copyIn($this->february, 'constraint', $pending), 'la règle saisie sans valider n\'arrive pas dans février');
+        $copy = $this->itemWithId($this->listOf('constraints', $this->february), $this->ruleCopy);
+        self::assertNotNull($copy, 'février sert de nouveau la copie de la règle validée');
+        self::assertSame(['Toutes les équipes · pas le dimanche', true, $this->ruleId], [$copy['name'] ?? null, $copy['isActive'] ?? null, $copy['copiedFromId'] ?? null], 'la copie reprend le nom et la coche du planning de saison');
+        self::assertSame([$this->linkCopy], array_column($this->listOf('team_links', $this->february), 'id'), 'la passerelle supprimée dans février revient, seule');
+        self::assertSame($untouched, $this->rulesAndLinksOf([$this->seasonPlanId, $this->easter]), 'ni le planning de saison ni Pâques ne changent');
+    }
+
+    /**
+     * Lot 6, PR 8b2 (contrat A3) : une génération ou un placement de matchs du club en cours refuse la reprise (409
+     * `generation_in_progress`), rien n'est écrit et le verrou reste à qui le tient.
+     */
+    public function testRetakingSeasonRulesIsRefusedWhileAGenerationOrAPlacementRuns(): void
+    {
+        $this->settleSeasonPlan($this->season);
+        $this->dimTheFebruaryCopy();
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+        $clubId = $this->club->getId();
+        $locks = [
+            'schedule_generation:club:' . $clubId => static fn (): ?string => self::getContainer()->get(ClubGenerationLock::class)->acquire($clubId, 60),
+            'match_placement:club:' . $clubId => static fn (): ?string => self::getContainer()->get(MatchPlacementLock::class)->acquire($clubId, 60),
+        ];
+        foreach ($locks as $key => $acquire) {
+            $held = $acquire();
+            self::assertIsString($held, 'décor : le verrou ' . $key . ' est libre');
+
+            $this->send('POST', \sprintf(self::RETAKE, $this->february), []);
+
+            self::assertSame(409, $this->httpStatus(), $key . ' tenu : la reprise est refusée — ' . $this->client->getResponse()->getContent());
+            self::assertSame('generation_in_progress', $this->responseJson()['code'] ?? null);
+            self::assertSame($held, $this->redis()->get($key), 'le verrou reste à qui le tient');
+            $this->redis()->del($key);
+        }
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->club)) {
+            // DEL ciblé des seules clés du club du décor — jamais FLUSHALL.
+            $this->redis()->del('schedule_generation:club:' . $this->club->getId());
+            $this->redis()->del('match_placement:club:' . $this->club->getId());
+        }
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -292,6 +446,35 @@ final class PlanRulesApiTest extends WebTestCase
         $this->em()->flush();
 
         return $planId;
+    }
+
+    /**
+     * Février s'écarte du planning de saison : sa copie de la règle est renommée et éteinte. Une reprise l'y ramènerait ;
+     * un refus la laisse ainsi (témoin de « rien n'est écrit »).
+     */
+    private function dimTheFebruaryCopy(): void
+    {
+        $this->send('PUT', '/api/constraints/' . $this->ruleCopy, $this->ruleBody(['name' => 'Février · pas le dimanche', 'isActive' => false]));
+        self::assertSame(200, $this->httpStatus(), 'décor : la copie de février se modifie — ' . $this->client->getResponse()->getContent());
+        self::assertFalse($this->isActive($this->ruleCopy), 'décor : la copie de février est éteinte');
+    }
+
+    /** Lecture DIRECTE de Redis : la sonde ne dépend pas du code des verrous qu'elle surveille. */
+    private function redis(): Redis
+    {
+        $parts = parse_url((string) ($_SERVER['REDIS_URL'] ?? $_ENV['REDIS_URL'] ?? 'redis://redis:6379/0'));
+        \assert(\is_array($parts) && isset($parts['host']));
+        $redis = new Redis;
+        $redis->connect($parts['host'], (int) ($parts['port'] ?? 6379));
+        if (isset($parts['pass'])) {
+            $redis->auth($parts['pass']);
+        }
+        $database = ltrim((string) ($parts['path'] ?? ''), '/');
+        if (ctype_digit($database)) {
+            $redis->select((int) $database);
+        }
+
+        return $redis;
     }
 
     /** La saison qui contient aujourd'hui : la saison du décor devient alors archivée (lecture seule). */
