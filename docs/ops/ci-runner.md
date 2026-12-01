@@ -201,8 +201,12 @@ sur les autres, à enchaîner VM allumée.
   --until AAAA-MM-JJ --branch B --json CHEMIN --no-cache"`) dit POURQUOI chaque job rouge de `ci.yml`
   l'a été, sans ouvrir un log. Il lit l'API GitHub par le `gh` du poste (lecture seule, jamais Docker,
   donc lançable depuis toute copie, worktree nu compris) ; code retour 0, 2 si `gh` est absent ou non
-  authentifié ou si Python < 3.10. Six causes : vrai bug, instable, infra, externe-CVE, Dependabot,
-  inconnu. **Les règles de classement, leurs précédences, la découpe de la section du step échoué et
+  authentifié ou si Python < 3.10. Sept causes : vrai bug, instable, infra, externe-CVE, Dependabot,
+  inconnu, plafond. **« plafond »** : le job n'est rouge que parce que sa suite a dépassé son plafond de
+  temps (ligne de refus de `scripts/suite-time.py`, ci-dessous) ; le relevé nomme suite, durée, plafond
+  et écart. Ce n'est ni un test cassé ni une instabilité : c'est une suite trop longue ou une VM
+  chargée, jamais requalifié « instable », récurrence comptée par suite. Elle ne joue que pour un step
+  d'outil, après les extracteurs. **Les règles de classement, leurs précédences, la découpe de la section du step échoué et
   l'assainissement des lignes : docstring de `classify` et de `step_section` dans
   `scripts/ci-releve.py` — maison unique, rien n'est recopié ici.** Il ne lit jamais que la section du
   step échoué (ni le step voisin, ni le corps recopié du `run:`) ; toute ligne portant un mot sensible
@@ -242,7 +246,8 @@ sur les autres, à enchaîner VM allumée.
   base a dérivé, si la suite est au plafond par accumulation, ou si c'est du bruit (relancer une
   fois) ou la PR elle-même.
 - **Compteur** : `make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>] [CYCLE_DAY=<jour>]`, lecture
-  seule (`gh` du poste). Il imprime les minutes « Actions Linux » facturées depuis le jour de
+  seule (`gh` du poste ; `python3 -I scripts/ci-mesure.py --today AAAA-MM-JJ` fixe le jour de référence,
+  seule horloge du cycle et de la fenêtre des runs, que le `Makefile` ne passe pas). Il imprime les minutes « Actions Linux » facturées depuis le jour de
   renouvellement contre 3 000 (ligne de facturation de l'organisation, jamais une somme recalculée ;
   sortie en erreur, code 2, si le jeton ne lit pas la facturation), le stockage « Actions storage »,
   le rappel des variables de réserve encore posées, la médiane et le 9ᵉ décile facturés de « Lot Gate »,
@@ -438,7 +443,7 @@ avant son renouvellement empêche tout déploiement, d'où la réserve. Le compt
 - **À lire une fois sur la page de facturation (Settings → Billing)** : le jour de renouvellement du
   quota, le tarif des runners auto-hébergés en dépôt privé et le stockage inclus. Tant que le jour
   n'est pas lu, `make ci-mesure` compte depuis le 1ᵉʳ du mois (`CYCLE_DAY ?= 1`, `Makefile`) : le lire,
-  puis le poser dans le `Makefile` (valeur de 1 à 28) ou à la volée, `make ci-mesure CYCLE_DAY=<jour>`.
+  puis le poser dans le `Makefile` (valeur de 1 à 31 ; un jour absent du mois est calé sur son dernier jour) ou à la volée, `make ci-mesure CYCLE_DAY=<jour>`.
 - **À 75 % du quota (2 250 minutes)** : l'orchestrateur n'ouvre plus de PR de lot et le dit ;
   `gh variable set CI_RUNS_ON_LOT --body amateo`, VM allumée (« Lot Gate » en file si elle est
   éteinte, §6). Preuve : le run de lot suivant affiche « amateo-ci-N » comme runner.
