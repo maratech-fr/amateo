@@ -398,7 +398,7 @@ chantiers à comportement serveur avancent en parallèle.
   `make -C backend behat SUITE=<nom>` (sans `SUITE`, il joue tout) ; la base `amateo_behat` est
   recréée à chaque run et `vendor/bin/behat` lancé à la main est refusé par la garde de Behat.
 - **Rendre** : aucun run Behat en cours (on attend sa fin : un run tué laisse des générations
-  fantômes et un `backend/.env.local` marqué, `make play` — `backend/docs/commands.md` §Behat a sa base) ; `make epreuve-down` ; son travail commité dans son worktree ; une ligne au rapport —
+  fantômes, un verrou et un `backend/.env.local` marqué — gestes dans `backend/docs/commands.md` §Behat a sa base) ; `make epreuve-down` ; son travail commité dans son worktree ; une ligne au rapport —
   suite jouée, verdict, durée. L'occupant suivant repart d'une base PostgreSQL vide et reseedée
   (`epreuve-up` la refait à chaque montée).
 - **Redis garde ses volumes à la descente** : file Messenger et verrous de génération et de

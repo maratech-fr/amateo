@@ -49,17 +49,19 @@ Une stack pointe **une base à la fois**. Le défaut committé est le **bac à s
 
 `make -C backend behat [SUITE=…]` passe par `backend/scripts/with-behat-base.sh` ; `with-sandbox.sh` n'est plus nécessaire autour. Le script :
 
-1. refuse en worktree nu (Behat vit sur la stack d'épreuve ou celle du dépôt principal) ;
+1. refuse en worktree nu (Behat vit sur la stack d'épreuve ou celle du dépôt principal), puis prend le verrou `backend/var/with-behat-base/run.lock` : **un seul run Behat à la fois par copie du dépôt**, un second lancement est refusé (« un run Behat est en cours ») sans rien écrire ;
 2. met de côté le `backend/.env.local` du mode jeu (copie sous `backend/var/with-behat-base/`), écrit le sien — une ligne de marque, puis les deux URL de `backend/.env` réécrites vers `amateo_behat` (`backend/scripts/lib/behat-base-env.sh`, maison du nom, aussi lue par la CI) — et redémarre `messenger-worker` et `cron-runner` ;
 3. prouve par `current_database()`, connexions applicative ET admin, que la base visée est `amateo_behat` — sinon abandon, rien n'est effacé ni écrit ;
-4. recrée `amateo_behat` de zéro (drop, create, migrations, seeds BCCL, vacances scolaires, jours fériés), puis lance Behat ;
-5. à la sortie — succès, échec, Ctrl-C — attend (borné) la file Messenger vide, rend le `.env.local` du mode jeu, redémarre les workers et prouve que la base visée est celle d'avant le run.
+4. recrée `amateo_behat` de zéro (drop, create, migrations, seeds BCCL, vacances scolaires, jours fériés), puis lance Behat. Ces gestes destructeurs reçoivent leur cible (les deux URL) par variables d'environnement, qui priment sur `.env.local` : rejouer `make play` pendant un run ne peut pas les détourner vers la base de jeu ;
+5. à la sortie — succès, échec, Ctrl-C — attend (borné, 60 s) la file Messenger vide, rend le `.env.local` du mode jeu, redémarre les workers, prouve que la base visée est celle d'avant le run, puis relâche le verrou. Un second Ctrl-C (ou signal) pendant cette remise en place est ignoré : elle peut donc durer jusqu'à ce délai.
 
-`BaseContext::guardSandbox()` refuse toute autre base que `amateo_behat`. CI, job `functional-tests` : le même `behat-base-env.sh` écrit le `.env.local`, et la base est créée avant la première migration.
+⚠ **Limite** : si la file n'est pas vide au bout du délai, le mode jeu est rendu quand même et un message resté en file est alors traité sur la base du mode jeu. Les messages retardés (réessais) ne sont pas comptés dans la file.
+
+`BaseContext::guardSandbox()` refuse toute autre base que `amateo_behat`, sur les deux connexions (applicative et admin). CI, job `functional-tests` : le même `behat-base-env.sh` écrit le `.env.local`, et la base est créée avant la première migration.
 
 À savoir :
 
-- **Run TUÉ** (`kill -9`, fermeture de WSL) : le `.env.local` marqué reste ; le run suivant refuse (« un run Behat précédent a été interrompu ; `make play` pour revenir au mode jeu »). Remède : `make play` (ou `make sandbox` si la stack était en bac à sable).
+- **Run TUÉ** (`kill -9`, fermeture de WSL) : le verrou et le `.env.local` marqué restent. Le run suivant refuse d'abord sur le verrou ; le message donne le geste : s'assurer qu'aucun run ne tourne, puis `rmdir backend/var/with-behat-base/run.lock`. Il refuse ensuite sur la marque (« un run Behat précédent a été interrompu ; `make play` pour revenir au mode jeu ») : `make play` (ou `make sandbox` si la stack était en bac à sable). Jamais `rmdir` pendant qu'un run tourne : deux runs détruiraient la base l'un sous l'autre.
 - **`make play` / `make sandbox` pendant un run** : à la sortie, le script voit que le `.env.local` n'est plus le sien et ne l'écrase pas.
 - **Pendant un run**, l'écran du poste montre la base de Behat, pas la base de jeu.
 - **`make epreuve-check` ne se lance pas pendant un run** : `stack-check.sh` refuse un `backend/.env.local` présent.
