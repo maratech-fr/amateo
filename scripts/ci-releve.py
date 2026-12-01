@@ -594,8 +594,10 @@ def classify(job: dict, log_lines: list[str] | None, branch: str) -> Verdict:
        réussi compris) et `Allowed memory size` (déterministe) n'en sont PAS ;
     2. `did not complete successfully: exit code` (Dockerfile, npm ci, pip --require-hashes) →
        vrai bug, quelle que soit la famille du step (EXTERNE et INFRA compris) ;
-    3. famille OUTIL → vrai bug ; détail par outil (`TOOL_EXTRACTORS`), sinon
-       `exit code N (identifiant non lu)` ;
+    3. famille OUTIL → vrai bug ; détail par outil (`TOOL_EXTRACTORS`), sinon, si la section porte
+       la ligne de refus de `scripts/suite-time.py` (« Plafond de temps : la suite S a duré N s »)
+       → plafond (suite, durée, plafond, écart ; jamais requalifié « instable » ; clé de
+       récurrence `plafond <suite>`), sinon `exit code N (identifiant non lu)` ;
     4. famille APPLI → vrai bug ; `Install PHP deps` : composer insoluble → vrai bug, sinon inconnu
        (le réseau est déjà pris par la règle 1) ;
     5. famille EXTERNE → externe-CVE, ≤ 3 identifiants GHSA/CVE/PYSEC ou `audit rouge, identifiant

@@ -2,7 +2,9 @@
 
 Usage : `make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>] [CYCLE_DAY=N]`
 (= `python3 -I scripts/ci-mesure.py --cycle-day N --days N [--part REF] [--run ID]`). Lecture seule
-de l'API GitHub par le `gh` du poste ; stdlib seule ; Python 3.10 ou plus.
+de l'API GitHub par le `gh` du poste ; stdlib seule ; Python 3.10 ou plus. `--cycle-day` va de 1 à
+31 (un jour absent du mois est calé sur son dernier jour) ; `--today AAAA-MM-JJ` (défaut : jour UTC)
+est la seule horloge du cycle et de la fenêtre des runs (appel direct, le `Makefile` ne le passe pas).
 
 Six sections, sur stdout :
 1. minutes facturées depuis le jour de renouvellement (`--cycle-day`), ligne « Actions Linux » de
