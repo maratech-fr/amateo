@@ -162,6 +162,25 @@ case "${1:-}" in
         *" down "* | *" down") : >"$FAKE_DOCKER_STATE" ;;
       esac
     fi
+    # Section G, témoin : sous pkill, pgrep et cache:clear, une ligne « ↳ env=<…> verrou=<…> » dit
+    # ce que backend/.env.local visait (amateo_behat ou autre) et si le verrou du run était tenu à
+    # cet instant — l'ordre face à la remise du mode jeu (un mv, invisible au journal) se lit là.
+    if [[ -n "${FAKE_ENV_LOCAL:-}" && ("$all" == *pkill* || "$all" == *pgrep* || "$all" == *cache:clear*) ]]; then
+      if grep -q amateo_behat "$FAKE_ENV_LOCAL" 2>/dev/null; then t_env=amateo_behat; else t_env=autre; fi
+      if [[ -n "${FAKE_BEHAT_LOCK:-}" && -d "$FAKE_BEHAT_LOCK" ]]; then t_lock=oui; else t_lock=non; fi
+      printf '  ↳ env=%s verrou=%s\n' "$t_env" "$t_lock" >>"$FAKE_DOCKER_LOG"
+    fi
+    # Section G, Behat dans php-fpm : comme procps, pgrep/pkill sans processus trouvé rendent 1 (rien
+    # sur la sortie). FAKE_BEHAT_UNDYING=1 : un Behat qui ne meurt pas — pgrep rend toujours un PID,
+    # pkill « réussit » sans effet.
+    if [[ "$all" == *pgrep*vendor/bin/behat* ]]; then
+      if [[ "${FAKE_BEHAT_UNDYING:-0}" == "1" ]]; then printf '4242\n'; exit 0; fi
+      exit 1
+    fi
+    if [[ "$all" == *pkill*vendor/bin/behat* ]]; then
+      [[ "${FAKE_BEHAT_UNDYING:-0}" == "1" ]] && exit 0
+      exit 1
+    fi
     # Section G : la base vue par l'application suit le backend/.env.local nommé par FAKE_ENV_LOCAL
     # (amateo_behat, amateo_local, sinon amateo_dev) ; FAKE_DB_FORCE l'impose (montage WSL figé dès
     # le départ) ; FAKE_DB_FROZEN nomme un fichier qui, non vide, dit la base vue quel que soit
@@ -1039,10 +1058,12 @@ G_SENTINEL="$tmp/g-commande-lancee"
 G_VAR_CAPTURE="$tmp/g-var-pendant-le-run"
 G_FROZEN="$tmp/g-montage-fige"
 G_PIDFILE="$tmp/g-pid-du-script"
+G_CHILD_PIDFILE="$tmp/g-pid-de-la-commande"
 : >"$G_FROZEN"
 export FAKE_DB_FROZEN="$G_FROZEN"
 mkdir -p "$G_TMPDIR"
 export FAKE_ENV_LOCAL="$G_ENV_LOCAL"
+export FAKE_BEHAT_LOCK="$MAIN/backend/var/with-behat-base/run.lock"
 # La commande enveloppée : relève ce que voit le run (son .env.local, la copie du mode jeu sous
 # backend/var/), puis sort avec le code demandé, ou joue le geste demandé.
 G_CMD="$tmp/g-cmd.sh"
@@ -1058,6 +1079,7 @@ case "\${1:-0}" in
   term2) printf '%s\n' "\$PPID" >"$G_PIDFILE"; kill -TERM "\$PPID"; exit 0 ;;
   frozen) printf 'amateo_behat\n' >"$G_FROZEN"; exit 0 ;;
   play) printf 'DATABASE_URL="postgresql://amateo_app:x@postgres:5432/amateo_local?serverVersion=16"\n# make play rejoué pendant le run\n' >"$G_ENV_LOCAL"; exit 0 ;;
+  dort) printf '%s\n' "\$\$" >"$G_CHILD_PIDFILE"; exec sleep 120 ;;
   *) exit "\$1" ;;
 esac
 EOF
@@ -1169,6 +1191,7 @@ check "G6 : commande non lancée" test ! -e "$G_SENTINEL"
 if [[ "$(sha1sum "$G_ENV_LOCAL")" == "$marked_before" ]]; then pass; else fail "G6 : le .env.local marqué ne doit pas être touché"; fi
 if [[ "$(cd "$G_VAR" 2>/dev/null && find . -type f -exec sha1sum {} + | sort)" == "$var_before" ]]; then pass; else fail "G6 : la copie du mode jeu sous backend/var/ ne doit pas être écrasée"; fi
 if grep -qE ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G6 : rien ne s'exécute avant le refus : $(grep -m1 -E ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
+check "G6 : aucun cache:clear avant le refus (il suit le test de la marque)" log_lacks cache:clear
 
 # G7 — le fondateur a refait `make play` pendant le run : le .env.local n'est plus celui de Behat
 # (marque absente), le trap n'y touche pas.
@@ -1246,6 +1269,10 @@ if [[ "$(stat -c %Y "$G_ENV_LOCAL" 2>/dev/null)" == "$G_PLAY_MTIME" ]]; then pas
 if [[ "$(g_var_snapshot)" == "$var_before" ]]; then pass; else fail "G12 : la copie du mode jeu sous backend/var/ ne doit pas être touchée"; fi
 check "G12 : le verrou d'autrui reste en place" test -d "$G_LOCK"
 if grep -qE ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G12 : rien ne s'exécute avant le refus : $(grep -m1 -E ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
+# Un second lancement refusé ne touche à rien du premier : ni cache vidé, ni service relancé, ni
+# Behat tué — aucun appel compose.
+check "G12 : second lancement refusé, aucun cache:clear" log_lacks cache:clear
+check "G12 : second lancement refusé, aucun geste compose" no_compose_called
 # Le run en cours a marqué .env.local : le verrou passe avant la marque (« en cours », pas « interrompu »).
 cp -p "$G_CAPTURE.g2" "$G_ENV_LOCAL"
 g_run 0
@@ -1254,6 +1281,7 @@ if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'un run Behat est en
 else
   fail "G12 : verrou présent et .env.local marqué, refus « un run Behat est en cours » attendu (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 2)"
 fi
+check "G12 : verrou présent et .env.local marqué, aucun geste compose" no_compose_called
 rmdir "$G_LOCK"
 # Pris pendant le run, relâché à la sortie (succès comme échec de la commande).
 g_play
@@ -1480,8 +1508,147 @@ for svc in messenger-worker cron-runner; do
 done
 rm -rf "$G_LOCK"
 
+# G21 à G24 — le mode jeu n'est jamais rendu tant qu'un Behat lancé par ce run tourne encore dans
+# php-fpm : Behat appelle l'API en HTTP réel et php-fpm relit .env.local à chaque requête, ses
+# étapes restantes écriraient dans la base du mode jeu. À la sortie, AVANT la remise : `pkill -f
+# vendor/bin/behat` dans php-fpm (TERM, puis KILL), puis `pgrep -f vendor/bin/behat` qui ne trouve
+# plus rien ; s'il en reste un, le mode jeu n'est PAS rendu, et le script le dit.
+g_pkills() { grep -nE ' exec .*php-fpm.* pkill .*vendor/bin/behat' "$FAKE_DOCKER_LOG" | cut -d: -f1; }
+g_pgreps() { grep -nE ' exec .*php-fpm.* pgrep .*vendor/bin/behat' "$FAKE_DOCKER_LOG" | cut -d: -f1; }
+g_is_kill() { sed -n "${1}p" "$FAKE_DOCKER_LOG" | grep -qE -- ' pkill .*(-KILL|-9|-SIGKILL|--signal[ =](SIG)?KILL|--signal[ =]9|-s (SIG)?KILL)( |$)'; }
+g_witness() { sed -n "$(($1 + 1))p" "$FAKE_DOCKER_LOG"; } # témoin « ↳ env=… verrou=… » de la ligne n
+g_play_copy_kept() { # la copie du mode jeu, contenu ET date, est encore sous backend/var/with-behat-base/
+  local f
+  for f in "$G_VAR"/with-behat-base/*; do
+    [[ -f "$f" && "$(cat "$f")" == "$(printf '%s' "$PLAY_ENV")" && "$(stat -c %Y "$f")" == "$G_PLAY_MTIME" ]] && return 0
+  done
+  return 1
+}
+# Run en arrière-plan, commande factice qui dort (le Behat en cours) ; TERM au SEUL script dès
+# qu'elle tourne. Un veilleur tue la commande factice après 15 s : un script qui attend la fin de sa
+# commande sort alors à 15 s (rouge), jamais au bout des 120 s. La commande factice est toujours
+# tuée à la fin (elle tient la place du client `docker exec`, que le banc ne laisse pas derrière).
+g_run_term_bg() {
+  local pid watcher
+  rm -f "$G_SENTINEL" "$G_CAPTURE" "$G_CHILD_PIDFILE"
+  reset_log
+  TMPDIR="$G_TMPDIR" PATH="$bin:$PATH" bash "$MAIN/$WBB_REL" bash "$G_CMD" dort >"$tmp/g-bg-out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 300; i++)); do
+    [[ -s "$G_CHILD_PIDFILE" ]] && break
+    sleep 0.1
+  done
+  g_bg_started=0
+  [[ -s "$G_CHILD_PIDFILE" ]] && g_bg_started=1
+  local t0=$SECONDS
+  kill -TERM "$pid" 2>/dev/null
+  (
+    sleep 15
+    [[ -s "$G_CHILD_PIDFILE" ]] && kill "$(cat "$G_CHILD_PIDFILE")" 2>/dev/null
+    sleep 30
+    kill -KILL "$pid" 2>/dev/null
+  ) >/dev/null 2>&1 &
+  watcher=$!
+  wait "$pid"
+  mk_rc=$?
+  g_bg_seconds=$((SECONDS - t0))
+  kill "$watcher" 2>/dev/null
+  [[ -s "$G_CHILD_PIDFILE" ]] && kill "$(cat "$G_CHILD_PIDFILE")" 2>/dev/null
+  mk_out=$(cat "$tmp/g-bg-out")
+}
+
+# G21 — TERM au script pendant la commande : pkill (TERM d'abord) puis pgrep dans php-fpm, les deux
+# APRÈS le lancement de la commande et AVANT la remise (.env.local vise encore amateo_behat à cet
+# instant) ; mode jeu rendu ; code 143.
+g_play
+g_run_term_bg
+check "G21 banc : la commande factice tournait au moment du TERM" test "$g_bg_started" -eq 1
+if [[ "$mk_rc" -eq 143 ]]; then pass; else fail "G21 : TERM pendant la commande, code 143 attendu, obtenu $mk_rc : $(printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G21 : TERM pendant la commande, mode jeu rendu à l'identique" g_same_as_play
+cmd_at=$(g_line_of commande-enveloppee)
+pkill_at=$(g_pkills | head -n 1)
+pgrep_at=$(g_pgreps | tail -n 1)
+if [[ -n "$cmd_at" && -n "$pkill_at" && -n "$pgrep_at" && "$cmd_at" -lt "$pkill_at" && "$pkill_at" -lt "$pgrep_at" ]]; then
+  pass
+else
+  fail "G21 : à la sortie, « compose exec … php-fpm pkill -f vendor/bin/behat » puis « … pgrep -f vendor/bin/behat » (commande ${cmd_at:-absente} < pkill ${pkill_at:-absent} < pgrep ${pgrep_at:-absent})"
+fi
+if [[ -n "$pkill_at" ]] && ! g_is_kill "$pkill_at"; then pass; else fail "G21 : le premier pkill envoie TERM (pas KILL) : « $(sed -n "${pkill_at:-0}p" "$FAKE_DOCKER_LOG") »"; fi
+for at in $pkill_at $pgrep_at; do
+  if g_witness "$at" | grep -qF 'env=amateo_behat'; then pass; else fail "G21 : ligne $at, pkill/pgrep doivent précéder la remise du mode jeu (témoin « $(g_witness "$at") »)"; fi
+done
+[[ -z "$pkill_at$pgrep_at" ]] && fail "G21 : ni pkill ni pgrep, aucun témoin à lire"
+check "G21 : verrou relâché" test ! -e "$G_LOCK"
+rm -rf "$G_LOCK"
+
+# G22 — le signal est traité tout de suite : la commande est lancée en arrière-plan et attendue par
+# `wait`, le script sort en quelques secondes alors que la commande dort encore (borne large, 10 s ;
+# sans `wait`, bash attend la fin de la commande avant le trap : sortie au veilleur, 15 s).
+if [[ "$g_bg_seconds" -le 10 ]]; then pass; else fail "G22 : TERM au script pendant la commande, sortie en ≤ 10 s attendue, obtenue en $g_bg_seconds s (le script attendait la fin de sa commande)"; fi
+
+# G23 — un Behat qui ne meurt pas (pgrep le trouve encore après TERM puis KILL) : le mode jeu N'EST
+# PAS rendu — .env.local reste celui de Behat (marqué), la copie du mode jeu reste intacte sous
+# backend/var/ — erreur « Behat tourne encore » qui donne le geste (`make play`), code non nul même
+# si la commande a réussi, verrou relâché, worker et cron relancés.
+g_play
+FAKE_BEHAT_UNDYING=1 g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G23 : Behat encore vivant, code retour non nul attendu (obtenu 0)"; fi
+if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore' && printf '%s' "$mk_out" | grep -qF 'make play'; then
+  pass
+else
+  fail "G23 : erreur « Behat tourne encore … make play » attendue : $(printf '%s' "$mk_out" | tail -n 2)"
+fi
+check "G23 : .env.local reste celui de Behat (marqué)" grep -qxF -- "$G_MARK" "$G_ENV_LOCAL"
+check "G23 : copie du mode jeu intacte (contenu et date)" g_play_copy_kept
+check "G23 : verrou relâché" test ! -e "$G_LOCK"
+for svc in messenger-worker cron-runner; do
+  check "G23 : $svc arrêté à la bascule puis relancé à la sortie" g_left_running "$svc"
+done
+kill_at=""
+for at in $(g_pkills); do g_is_kill "$at" && kill_at=$at; done
+if [[ -n "$kill_at" && -n "$(g_pgreps | awk -v k="$kill_at" '$1 > k')" ]]; then
+  pass
+else
+  fail "G23 : pkill -KILL puis pgrep encore, avant de conclure (KILL ${kill_at:-absent})"
+fi
+rm -rf "$G_LOCK"
+
+# G24 — sortie normale (commande finie) : pgrep consulté après la commande, AVANT la remise.
+# Même run, défaut B : `cache:clear` (env dev) est joué PAR LE SCRIPT, verrou tenu, avant le
+# démarrage de worker et cron qui précède la commande (ils chargent le conteneur reconstruit) et
+# avant la commande ; la recette `make -C backend behat` ne fait plus aucun geste Docker avant le
+# script (Unit/Scripts/WorktreeTestRoutingTest::testBehatRecipeRunsOnItsOwnBase).
+g_play
+g_run 0
+if [[ "$mk_rc" -eq 0 ]]; then pass; else fail "G24 : sortie normale, code 0 attendu, obtenu $mk_rc : $(printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G24 : mode jeu rendu à l'identique" g_same_as_play
+cmd_at=$(g_line_of commande-enveloppee)
+pgrep_at=$(g_pgreps | tail -n 1)
+if [[ -n "$cmd_at" && -n "$pgrep_at" && "$cmd_at" -lt "$pgrep_at" ]] && g_witness "$pgrep_at" | grep -qF 'env=amateo_behat'; then
+  pass
+else
+  fail "G24 : sortie normale, pgrep -f vendor/bin/behat après la commande et avant la remise (commande ${cmd_at:-absente}, pgrep ${pgrep_at:-absent}, témoin « $([[ -n "$pgrep_at" ]] && g_witness "$pgrep_at") »)"
+fi
+cc_at=$(grep -nF 'cache:clear' "$FAKE_DOCKER_LOG" | head -n 1 | cut -d: -f1)
+if [[ -n "$cc_at" ]] && sed -n "${cc_at}p" "$FAKE_DOCKER_LOG" | grep -qE -- '--env=dev|APP_ENV=dev' && g_witness "$cc_at" | grep -qF 'verrou=oui'; then
+  pass
+else
+  fail "G24 : cache:clear (env dev) joué par le script, verrou tenu : « $([[ -n "$cc_at" ]] && sed -n "${cc_at}p" "$FAKE_DOCKER_LOG") » $([[ -n "$cc_at" ]] && g_witness "$cc_at")"
+fi
+for svc in messenger-worker cron-runner; do
+  stop_at=$(g_first "$svc" stop)
+  start_at=""
+  [[ -n "$stop_at" ]] && start_at=$(g_first "$svc" start "$stop_at")
+  if [[ -n "$cc_at" && -n "$start_at" && -n "$cmd_at" && "$cc_at" -lt "$start_at" && "$start_at" -lt "$cmd_at" ]]; then
+    pass
+  else
+    fail "G24 : cache:clear avant le démarrage de $svc qui précède la commande (cache:clear ${cc_at:-absent} < démarrage ${start_at:-absent} < commande ${cmd_at:-absente})"
+  fi
+done
+rm -rf "$G_LOCK"
+
 rm -f "$G_ENV_LOCAL"
-unset FAKE_ENV_LOCAL FAKE_DB_FROZEN
+unset FAKE_ENV_LOCAL FAKE_DB_FROZEN FAKE_BEHAT_LOCK
 
 # ==============================================================================
 printf '%d vérifications passées, %d échouées\n' "$passes" "$failures"

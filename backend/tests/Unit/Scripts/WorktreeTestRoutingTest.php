@@ -137,9 +137,12 @@ final class WorktreeTestRoutingTest extends TestCase
     /**
      * `make -C backend behat` joue Behat sur SA base, amateo_behat, par `with-behat-base.sh` — et
      * n'appelle plus `sandbox-guard.sh`, qui refuse amateo_behat (seuls amateo_dev et *_test y
-     * passent) : la recette mourrait au départ. Angle nommé : le texte de la recette ; le
-     * comportement du script (bascule, remise du mode jeu, refus) : section G de
-     * `backend/scripts/lib/stack-resolve-test.sh`.
+     * passent) : la recette mourrait au départ. Et un second `make behat`, refusé par le verrou du
+     * script, ne touche à rien du premier : la recette ne fait AUCUN geste Docker avant le script
+     * (un `cache:clear` ou un `restart` de worker et cron joué avant le verrou viderait le cache du
+     * run en cours et relancerait les services qu'il vient d'arrêter). Angle nommé : le texte de la
+     * recette ; le comportement du script (bascule, `cache:clear` sous verrou, remise du mode jeu,
+     * refus) : section G de `backend/scripts/lib/stack-resolve-test.sh` (G12, G24).
      */
     public function testBehatRecipeRunsOnItsOwnBase(): void
     {
@@ -147,6 +150,21 @@ final class WorktreeTestRoutingTest extends TestCase
 
         self::assertStringContainsString('with-behat-base.sh', $recipe, 'La recette `behat` passe par `scripts/with-behat-base.sh`.');
         self::assertStringNotContainsString('sandbox-guard.sh', $recipe, 'La recette `behat` n\'appelle plus `sandbox-guard.sh` (il refuse amateo_behat).');
+
+        $before = [];
+        foreach (explode("\n", $recipe) as $line) {
+            if (str_contains($line, 'with-behat-base.sh')) {
+                break;
+            }
+            if (!str_starts_with(ltrim($line), '#')) {
+                $before[] = $line;
+            }
+        }
+        self::assertDoesNotMatchRegularExpression(
+            '/\$\((EXEC|EXECROOT|FIG|COMPOSE|STACK_COMPOSE)\)|\bdocker\b/',
+            implode("\n", $before),
+            'La recette `behat` ne fait aucun geste Docker avant `with-behat-base.sh` : un second lancement, refusé par le verrou, ne doit rien toucher du premier.',
+        );
     }
 
     /** La purge des transactions zombies et la cible amateo_test restent le rail de la base de test. */
