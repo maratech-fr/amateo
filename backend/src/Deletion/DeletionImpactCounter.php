@@ -105,11 +105,15 @@ final readonly class DeletionImpactCounter
      */
     public function forCalendarEntry(CalendarEntry $entry): DeletionImpact
     {
-        $count = (int) $this->entityManager->getConnection()->fetchOne(
-            'SELECT COUNT(*) FROM schedule_plan p JOIN calendar_entry e ON e.id = p.calendar_entry_id'
-            . ' WHERE (e.id = :id OR e.parent_entry_id = :id) AND e.club_id = :club AND p.chosen_schedule_id IS NOT NULL',
+        // Le jeton engage les plannings validés eux-mêmes (plan et version retenue), pas leur nombre : une autre semaine
+        // validée à la place de l'annoncée l'invalide. Une seule requête : le compte et l'empreinte lisent les mêmes lignes.
+        $validated = $this->entityManager->getConnection()->fetchAllNumeric(
+            'SELECT p.id, p.chosen_schedule_id FROM schedule_plan p JOIN calendar_entry e ON e.id = p.calendar_entry_id'
+            . ' WHERE (e.id = :id OR e.parent_entry_id = :id) AND e.club_id = :club AND p.chosen_schedule_id IS NOT NULL'
+            . ' ORDER BY p.id',
             ['id' => $entry->getId(), 'club' => $entry->getClubId()],
         );
+        $count = \count($validated);
         $lines = 0 === $count ? [] : [['key' => 'validated_period_plan', 'count' => $count, 'one' => 'planning validé effacé', 'many' => 'plannings validés effacés']];
         $strong = $count > 0;
 
@@ -121,7 +125,7 @@ final readonly class DeletionImpactCounter
             placedFixtures: 0,
             declaredFixtures: 0,
             strong: $strong,
-            confirmToken: $this->fingerprint('calendar_entry', $entry->getId(), [$lines, $strong]),
+            confirmToken: $this->fingerprint('calendar_entry', $entry->getId(), [$lines, $strong, $validated]),
         );
     }
 
