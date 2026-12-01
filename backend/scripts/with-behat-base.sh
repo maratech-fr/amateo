@@ -10,6 +10,9 @@
 #      relâché à toute sortie par le run qui l'a pris ; présent → refus, rien n'est touché ;
 #   3. refus si backend/.env.local porte la MARQUE de ce script : un run précédent a été tué
 #      (kill -9, WSL fermé) avant sa remise en place — le prendre pour le mode jeu l'y figerait ;
+#      puis contrôle de départ, avant toute écriture, par pgrep dans php-fpm : outil introuvable ou
+#      en échec (image php sans procps → make build) ou Behat déjà vivant (pas tué) = abandon,
+#      rien n'est écrit ni arrêté ;
 #   4. copie du backend/.env.local présent (mode jeu) dans un chemin FIXE sous backend/var/ (contenu
 #      et date préservés ; une copie marquée = abandon), écriture du sien (marque +
 #      lib/behat-base-env.sh) par fichier voisin puis mv (écriture ratée = abandon, .env.local
@@ -157,6 +160,22 @@ if [[ -z "$BEFORE_DB" ]]; then
   echo "==> with-behat-base: ABANDON — base visée non résolue (stack à l'arrêt ? make start). Rien n'a été écrit." >&2
   exit 1
 fi
+
+# Contrôle de départ, avant toute écriture : sans pgrep (image php périmée, sans procps) la sortie
+# ne saurait pas prouver Behat arrêté et ne rendrait jamais le mode jeu ; un Behat déjà vivant
+# n'est pas celui de ce run (il n'est pas tué).
+behat_state
+case $? in
+  0) ;;
+  1)
+    echo "==> with-behat-base: ABANDON — Behat tourne encore dans php-fpm (un autre run ?). Rien n'a été écrit." >&2
+    exit 1
+    ;;
+  *)
+    echo "==> with-behat-base: ABANDON — pgrep introuvable ou en échec dans php-fpm : image php périmée (sans procps), reconstruis-la (make build). Rien n'a été écrit." >&2
+    exit 1
+    ;;
+esac
 
 on_exit() {
   local rc=$? after
