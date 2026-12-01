@@ -17,6 +17,7 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesReferencedStructureTrait;
@@ -171,16 +172,22 @@ final class OverlayVersionsTest extends WebTestCase
             $this->choosePlanVersion($inForce);
         }
         $planId = $inForce->getSchedulePlanId();
+        self::assertIsString($planId);
+        // L'autre version porte sa copie d'état, comme toute version générée : sans le refus, « Retravailler » irait au
+        // bout (201, une copie de plus) — le test rougit alors sur ses effets, jamais sur une copie d'état absente (500).
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($other, $states->capture($planId));
         $versionsBefore = \count($this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]));
 
         $this->post($user, $club, "/api/schedules/{$other->getId()}/rework");
-        self::assertResponseStatusCodeSame(409, (string) $this->client->getResponse()->getContent());
+        $response = $this->client->getResponse();
 
         $this->em->clear();
         $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
         $chosen = $entry instanceof CalendarEntry ? $provisioner->chosenOfPeriodPlan($entry->getId()) : $this->chosenPlanVersion($season);
         self::assertSame($inForce->getId(), $chosen, 'la version en vigueur ne bouge pas');
         self::assertCount($versionsBefore, $this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]), 'aucune copie de travail n\'est créée');
+        self::assertSame(409, $response->getStatusCode(), (string) $response->getContent());
     }
 
     /**
