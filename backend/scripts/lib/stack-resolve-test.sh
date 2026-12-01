@@ -64,6 +64,18 @@ all="$*"
 if [[ -n "${FAKE_DOCKER_FAIL_ON:-}" && "$all" == *"$FAKE_DOCKER_FAIL_ON"* ]]; then
   exit 1
 fi
+# Section G, FAKE_DB_IN_USE=1 : la base est « utilisée » tant qu'un consommateur long-vivant y est
+# connecté — comme Postgres, le drop est refusé. La stack est montée : messenger-worker et
+# cron-runner tournent, sauf si la dernière ligne compose qui les arrête ou (re)démarre est un stop.
+if [[ "${FAKE_DB_IN_USE:-0}" == "1" && "$all" == *doctrine:database:drop* ]]; then
+  for svc in messenger-worker cron-runner; do
+    last=$(head -n -1 "$FAKE_DOCKER_LOG" | grep -E "^compose( .*)? (stop|start|restart|up)( .*)? $svc( |$)" | grep -v ' exec ' | tail -n 1)
+    if [[ " $last " != *" stop "* ]]; then
+      printf 'SQLSTATE[55006]: Object in use: 7 ERROR:  database "amateo_behat" is being accessed by other users (%s)\nDETAIL:  There is 1 other session using the database.\n' "$svc" >&2
+      exit 1
+    fi
+  done
+fi
 objects() { # objects <type> [<projet>] : lignes « projet nom » du fichier d'état
   [[ -n "${FAKE_DOCKER_PROJECTS:-}" && -s "$FAKE_DOCKER_PROJECTS" ]] || return 0
   awk -v t="$1" -v p="${2:-}" '$1 == t && (p == "" || $2 == p) { print $2, ($3 == "" ? "x" : $3) }' "$FAKE_DOCKER_PROJECTS"
@@ -1037,6 +1049,7 @@ G_CMD="$tmp/g-cmd.sh"
 cat >"$G_CMD" <<EOF
 #!/usr/bin/env bash
 touch "$G_SENTINEL"
+printf 'commande-enveloppee\n' >>"$FAKE_DOCKER_LOG"
 cp -p "$G_ENV_LOCAL" "$G_CAPTURE" 2>/dev/null || : >"$G_CAPTURE"
 rm -rf "$G_VAR_CAPTURE"
 cp -a "$G_VAR" "$G_VAR_CAPTURE" 2>/dev/null || mkdir -p "$G_VAR_CAPTURE"
@@ -1116,7 +1129,7 @@ check "G2 : create par la connexion admin" grep -qE 'doctrine:database:create.*-
 for seed in app:bccl:seed app:school-holidays:seed app:public-holidays:seed; do
   check "G2 : seed $seed" log_has "$seed"
 done
-if [[ "$(grep -cE '^compose .*restart.*messenger-worker' "$FAKE_DOCKER_LOG")" -ge 2 ]]; then pass; else fail "G2 : worker et cron redémarrés aux deux bascules"; fi
+if [[ "$(grep -cE '^compose .* (restart|start|up) .*messenger-worker' "$FAKE_DOCKER_LOG")" -ge 2 ]]; then pass; else fail "G2 : worker et cron (re)démarrés aux deux bascules"; fi
 
 # G3 — Ctrl-C (TERM) en plein run : le mode jeu revient quand même.
 g_play
@@ -1155,7 +1168,7 @@ fi
 check "G6 : commande non lancée" test ! -e "$G_SENTINEL"
 if [[ "$(sha1sum "$G_ENV_LOCAL")" == "$marked_before" ]]; then pass; else fail "G6 : le .env.local marqué ne doit pas être touché"; fi
 if [[ "$(cd "$G_VAR" 2>/dev/null && find . -type f -exec sha1sum {} + | sort)" == "$var_before" ]]; then pass; else fail "G6 : la copie du mode jeu sous backend/var/ ne doit pas être écrasée"; fi
-if grep -qE 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G6 : rien ne s'exécute avant le refus : $(grep -m1 -E 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
+if grep -qE ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G6 : rien ne s'exécute avant le refus : $(grep -m1 -E ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
 
 # G7 — le fondateur a refait `make play` pendant le run : le .env.local n'est plus celui de Behat
 # (marque absente), le trap n'y touche pas.
@@ -1232,7 +1245,7 @@ check "G12 : .env.local intact" g_same_as_play
 if [[ "$(stat -c %Y "$G_ENV_LOCAL" 2>/dev/null)" == "$G_PLAY_MTIME" ]]; then pass; else fail "G12 : .env.local intact (date)"; fi
 if [[ "$(g_var_snapshot)" == "$var_before" ]]; then pass; else fail "G12 : la copie du mode jeu sous backend/var/ ne doit pas être touchée"; fi
 check "G12 : le verrou d'autrui reste en place" test -d "$G_LOCK"
-if grep -qE 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G12 : rien ne s'exécute avant le refus : $(grep -m1 -E 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
+if grep -qE ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G12 : rien ne s'exécute avant le refus : $(grep -m1 -E ' (stop|start|restart|up) |doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
 # Le run en cours a marqué .env.local : le verrou passe avant la marque (« en cours », pas « interrompu »).
 cp -p "$G_CAPTURE.g2" "$G_ENV_LOCAL"
 g_run 0
@@ -1362,6 +1375,109 @@ if [[ "$(printf '%s\n' "$proof_lines" | grep -c .)" -eq 2 ]] \
 else
   fail "G17 : preuve lue via .env.local (sans -e), connexion applicative puis admin : « $proof_lines »"
 fi
+rm -rf "$G_LOCK"
+
+# G18 à G20 — aucun consommateur (messenger-worker, cron-runner) n'est connecté à amateo_behat
+# pendant qu'elle est détruite et refaite : à la bascule `compose stop` des deux, arrêtés pendant
+# naissance, preuve, drop, create, migrate, seeds ; démarrés après le dernier seed et avant la
+# commande (ils lisent alors le .env.local de Behat) ; relancés à la sortie, abandon compris.
+g_ctl() { # g_ctl <service> : « <n° de ligne> stop|start » des lignes compose qui l'arrêtent ou le (re)démarrent
+  grep -nE "^compose( .*)? (stop|start|restart|up)( .*)? $1( |\$)" "$FAKE_DOCKER_LOG" | grep -v ' exec ' \
+    | while IFS=: read -r n l; do
+      if [[ " $l " == *" stop "* ]]; then printf '%s stop\n' "$n"; else printf '%s start\n' "$n"; fi
+    done
+}
+g_first() { # g_first <service> <stop|start> [<n° de ligne>] : premier geste de ce verbe après la ligne
+  g_ctl "$1" | awk -v v="$2" -v after="${3:-0}" '$2 == v && $1 > after { print $1; exit }'
+}
+g_left_running() { # g_left_running <service> : arrêté pendant le run, et la dernière ligne le (re)démarre
+  [[ -n "$(g_first "$1" stop)" && "$(g_ctl "$1" | tail -n 1 | cut -d' ' -f2)" == start ]]
+}
+
+# G18 banc — le crochet FAKE_DB_IN_USE reproduit la panne : stack montée (worker et cron tournent),
+# ou relancés sans stop postérieur → drop refusé ; les deux arrêtés → drop accepté.
+g_drop_direct() {
+  mk_out=$(FAKE_DB_IN_USE=1 PATH="$bin:$PATH" docker compose exec -T php-fpm php bin/console doctrine:database:drop --force --if-exists --connection admin 2>&1)
+  mk_rc=$?
+}
+reset_log
+g_drop_direct
+if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'is being accessed by other users'; then pass; else fail "G18 banc : stack montée, le drop doit être refusé (rc=$mk_rc)"; fi
+reset_log
+PATH="$bin:$PATH" docker compose stop messenger-worker cron-runner >/dev/null
+PATH="$bin:$PATH" docker compose restart messenger-worker cron-runner >/dev/null
+g_drop_direct
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G18 banc : worker et cron relancés après le stop, le drop doit être refusé"; fi
+reset_log
+PATH="$bin:$PATH" docker compose stop messenger-worker cron-runner >/dev/null
+g_drop_direct
+if [[ "$mk_rc" -eq 0 ]]; then pass; else fail "G18 banc : worker et cron arrêtés, le drop doit passer : $mk_out"; fi
+
+# G18 — base de Behat déjà là (second run) : le drop n'est accepté que si worker et cron sont
+# arrêtés ; le run va au bout, dans l'ordre stop < naissance < drop … dernier seed < démarrage <
+# commande < relance à la sortie.
+g_play
+FAKE_DB_IN_USE=1 g_run 4
+if [[ "$mk_rc" -eq 4 ]]; then pass; else fail "G18 : base existante, code retour de la commande (4) attendu, obtenu $mk_rc : $(printf '%s' "$mk_out" | grep -m1 -E 'accessed by other users|ABANDON|ERREUR' || printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G18 : base existante, la commande a été lancée" test -e "$G_SENTINEL"
+for gesture in doctrine:database:drop doctrine:migrations:migrate app:bccl:seed app:school-holidays:seed app:public-holidays:seed; do
+  check "G18 : base existante, geste $gesture" log_has "$gesture"
+done
+check "G18 : base existante, create de recréation (sans --if-not-exists)" test -n "$(g_recreate_at)"
+check "G18 : base existante, mode jeu rendu à l'identique" g_same_as_play
+check "G18 : base existante, verrou relâché" test ! -e "$G_LOCK"
+birth_at=$(grep -nE -- "$G_BIRTH_RE" "$FAKE_DOCKER_LOG" | head -n 1 | cut -d: -f1)
+drop_at=$(g_line_of 'doctrine:database:drop')
+last_seed_at=$(grep -nE ':seed' "$FAKE_DOCKER_LOG" | tail -n 1 | cut -d: -f1)
+cmd_at=$(g_line_of commande-enveloppee)
+for svc in messenger-worker cron-runner; do
+  stop_at=$(g_first "$svc" stop)
+  if [[ -n "$stop_at" && -n "$birth_at" && -n "$drop_at" && "$stop_at" -lt "$birth_at" && "$stop_at" -lt "$drop_at" ]]; then
+    pass
+  else
+    fail "G18 : $svc arrêté (compose stop) avant la naissance et avant le drop (stop ${stop_at:-absent} < naissance ${birth_at:-absente}, drop ${drop_at:-absent})"
+  fi
+  early=""
+  [[ -n "$stop_at" ]] && early=$(g_first "$svc" start "$stop_at")
+  if [[ -n "$stop_at" && -n "$last_seed_at" && (-z "$early" || "$early" -gt "$last_seed_at") ]]; then
+    pass
+  else
+    fail "G18 : $svc ni démarré ni relancé entre son stop (${stop_at:-absent}) et le dernier seed (${last_seed_at:-absent}) : ligne ${early:-?}"
+  fi
+  if [[ -n "$early" && -n "$last_seed_at" && -n "$cmd_at" && "$early" -gt "$last_seed_at" && "$early" -lt "$cmd_at" ]]; then
+    pass
+  else
+    fail "G18 : $svc démarré après le dernier seed et avant la commande (seed ${last_seed_at:-absent} < démarrage ${early:-absent} < commande ${cmd_at:-absente})"
+  fi
+  if [[ -n "$cmd_at" && -n "$(g_first "$svc" start "$cmd_at")" ]]; then pass; else fail "G18 : $svc relancé à la sortie, après la commande"; fi
+done
+rm -rf "$G_LOCK"
+
+# G19 — abandon APRÈS l'arrêt : la preuve répond une autre base (connexion admin) ; worker et cron,
+# arrêtés à la bascule, sont relancés à la sortie — jamais laissés à l'arrêt.
+g_play
+FAKE_DB_ADMIN_FORCE=amateo_local g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G19 : preuve sur amateo_local, le script doit abandonner"; fi
+check "G19 : commande non lancée" test ! -e "$G_SENTINEL"
+check "G19 : mode jeu rendu à l'identique" g_same_as_play
+check "G19 : verrou relâché" test ! -e "$G_LOCK"
+for svc in messenger-worker cron-runner; do
+  check "G19 : $svc arrêté à la bascule puis relancé à la sortie" g_left_running "$svc"
+done
+rm -rf "$G_LOCK"
+
+# G20 — le drop échoue quand même : abandon propre (rien de recréé, commande non lancée), mode jeu
+# rendu, verrou relâché, worker et cron relancés, code retour non nul.
+g_play
+FAKE_DOCKER_FAIL_ON=doctrine:database:drop g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G20 : drop en échec, code retour non nul attendu"; fi
+check "G20 : commande non lancée" test ! -e "$G_SENTINEL"
+check "G20 : rien de recréé après le drop raté" test -z "$(g_recreate_at)"
+check "G20 : mode jeu rendu à l'identique" g_same_as_play
+check "G20 : verrou relâché" test ! -e "$G_LOCK"
+for svc in messenger-worker cron-runner; do
+  check "G20 : $svc arrêté à la bascule puis relancé à la sortie" g_left_running "$svc"
+done
 rm -rf "$G_LOCK"
 
 rm -f "$G_ENV_LOCAL"
