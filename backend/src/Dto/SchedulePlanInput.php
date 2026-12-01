@@ -11,7 +11,7 @@ use Symfony\Component\Validator\Constraints as Assert;
  * ADR-0002 : le nom PUBLIC du planning vit sur le Plan (inv. 12) — seul champ que
  * le gestionnaire édite. Type, période, déclencheur et pointeur ne sont jamais
  * pilotés par le client : le plan naît par provisioning et son pointeur bouge en
- * validant/rouvrant une version.
+ * validant une version.
  */
 class SchedulePlanInput
 {

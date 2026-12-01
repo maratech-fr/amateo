@@ -130,7 +130,7 @@ export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy,
       <p className="mt-2 text-sm text-muted-foreground">
         {hasAlerts
           ? "Ce planning présente des alertes du système (créneaux non placés, contraintes non satisfaites…). En le validant, vous assumez ces contre-indications sous votre responsabilité. Le planning passera en lecture seule."
-          : PLANNING_TEXTS.validateReadOnlyNote(isSeason)}
+          : PLANNING_TEXTS.validateReadOnlyNote}
       </p>
       {missingSessions.length > 0 ? (
         <ul className="mt-2 list-disc pl-5 text-sm text-foreground">

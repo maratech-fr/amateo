@@ -24,7 +24,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 /**
  * NR — planning lifecycle guards (§7.1): the version a plan POINTS at is read-only
  * (no delete, no free-form PUT), and status never changes through PUT (transitions
- * belong to generate/validate/reopen). ADR-0002: "baseline" and "validated" used to
+ * belong to generate/validate/rework). ADR-0002: "baseline" and "validated" used to
  * be two guards over two mirrors — they are now one, keyed on the pointer alone.
  */
 #[Group('phase1')]
@@ -45,7 +45,7 @@ final class ScheduleLifecycleGuardTest extends WebTestCase
     public function testTheChosenVersionCannotBeDeleted(): void
     {
         // The season's calendar cannot be deleted out from under the club: it is
-        // the version the plan points at. Reopen first, then delete.
+        // the version the plan points at. Validate another version first.
         [$user, $club, $season] = $this->seed('SLG1');
         $schedule = $this->makeSchedule($club, $season, ScheduleStatus::COMPLETED);
         $this->choosePlanVersion($schedule);

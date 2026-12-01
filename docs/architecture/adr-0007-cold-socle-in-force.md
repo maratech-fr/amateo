@@ -1,9 +1,9 @@
 # ADR-0007 — Le socle froid : une version en vigueur, un état de travail, une copie du froid par version
 
 - **Status**: accepted — Date: 2026-11-28 — **remplace partiellement l'[ADR-0002](adr-0002-pattern-plan.md)** pour le cycle de
-  vie du plan de SAISON (valider, rouvrir, charger, ce que lisent matchs, radar et plans de période). Le modèle
+  vie du plan de SAISON (valider, retravailler, charger, ce que lisent matchs, radar et plans de période). Le modèle
   Plan → Versions → Pointeur, la grille possédée par la période, les verrous d'une période, la règle de la version
-  chargée et le « Rouvrir » d'un plan de PÉRIODE restent ceux de l'ADR-0002.
+  chargée restent ceux de l'ADR-0002 ; « Retravailler » vaut pour tout plan validé, période comprise, et « Rouvrir » n'existe plus.
 - **Décisions 6 et 10 remplacées par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) — valider ne supprime plus aucun plan de période, les lignes de règle ne se propagent plus aux périodes.
 - Produit : [`specs/courantes/planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md).
 
@@ -39,8 +39,8 @@ renommage comme un changement de séances.
    lever la porte.
 5. **Retravailler ne détruit rien.** « Retravailler » (`POST /api/schedules/{id}/rework`) copie la version en vigueur en
    version de travail, avec sa copie d'état, son entrée figée et son empreinte, et y pose l'étoile ; le pointeur ne bouge
-   pas, la copie n'a aucun effet tant qu'elle n'est pas validée. « Rouvrir » un plan de saison répond 409 ; il reste le
-   geste des plans de PÉRIODE. Générer, régénérer, charger et importer le parc sont permis avec un socle en vigueur.
+   pas, la copie n'a aucun effet tant qu'elle n'est pas validée. « Rouvrir » n'existe plus (`/reopen` répond 404) : « Retravailler » accepte tout plan validé, période comprise (409 si la version n'est pas
+   en vigueur, relue sous le verrou du plan). Générer, régénérer, charger et importer le parc sont permis avec un socle en vigueur.
 6. **Seul le froid supprime.** Valider une version compare sa copie à celle en vigueur ; un champ froid qui diffère
    supprime les plans de période PAS COMMENCÉS (critère : la date de début), après une confirmation qui porte le jeton de la
    liste vue (409 `changes_to_confirm`). Une séance déplacée figure dans la liste à titre d'information

@@ -17,7 +17,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
  *                       version chargée d'où repart une génération en cours)
  *  - canValidate     ⇄ ValidateScheduleController (terminée, aucune sœur en vol, version chargée ; la
  *                       version CHOISIE reste validable — re-pointage no-op accepté)
- *  - canLoad         ⇄ LoadVersionController (« Charger », tout plan) : version terminée, plan non validé,
+ *  - canLoad         ⇄ LoadVersionController (« Charger », tout plan, validé ou non) : version terminée,
  *                       aucune génération en cours dans la saison, chargeable (LoadFeasibility : copie
  *                       présente, niveau des équipes engagées intact) ET pas DÉJÀ la version chargée (le
  *                       geste ne changerait rien — on ne l'offre pas) ; loadBlockedReason dit le motif d'une

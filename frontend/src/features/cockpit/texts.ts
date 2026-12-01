@@ -49,7 +49,7 @@ export const COCKPIT_TEXTS = {
   planningDeleted: "Planning supprimé",
   deletePlanningAria: (title: string) => `Supprimer ${title}`,
   delete: "Supprimer",
-  deletePlanningTitle: (title: string) => `Supprimer « ${title} » ?`,
+  deletePlanningTitle: (title: string) => `Supprimer «\u00A0${title}\u00A0»\u00A0?`,
   deletePlanningWithVersions: "Supprimer ce planning supprime aussi son plan et toutes ses versions générées. Une vacance, elle, reste au calendrier (recréable via « Adapter »).",
   deletePeriodPlanning: "Ce planning de période sera retiré. Une vacance, elle, reste au calendrier.",
   loadingItemsToHandle: "Chargement des éléments à traiter…",
@@ -100,7 +100,7 @@ export const COCKPIT_TEXTS = {
   multiWeekPedagogy: "Des semaines identiques donnent un planning exact ; si elles diffèrent, la fermeture la plus large s'applique à toutes.",
   chooseWeeksOutsideHoliday: "Choisissez les semaines à ajuster, hors vacances. Chaque segment coché devient un planning indépendant.",
   allWeeksUnderHoliday: "Toutes les semaines de cette indisponibilité sont couvertes par des vacances — il n'y a rien à ajuster en dehors.",
-  blockValidatedHint: "Ce planning de bloc est validé. Pour le découper en semaines, rouvrez-le puis supprimez-le d'abord (depuis « Voir le planning »), puis revenez adapter.",
+  blockValidatedHint: "Ce planning de bloc est validé. Pour le découper en semaines, supprimez d'abord cette période (la suppression annonce l'effacement du planning validé), puis recréez-la et adaptez.",
   someVersionsNotDeleted: "Certaines versions n'ont pas pu être supprimées — réessayez.",
   deleteVersionsAndSplit: "Supprimer les versions et découper en semaines",
   generationInFlightHint: "Une génération est en cours — la découpe sera possible ensuite.",
@@ -206,7 +206,7 @@ export const COCKPIT_TEXTS = {
   // d'alerte du radar (PeriodPlanAlertCard) et marque de « Tous les plannings ».
   periodStartedWithoutPlan: "La période a commencé sans planning.",
   autoValidatedDetail: (version: number, kept: number) =>
-    `Période commencée : V${version} validée automatiquement, ${kept} ${plural(kept, "autre version gardée", "autres versions gardées")}. Rouvrez le planning pour choisir.`,
+    `Période commencée : V${version} validée automatiquement, ${kept} ${plural(kept, "autre version gardée", "autres versions gardées")}. Ouvrez le planning pour en charger une autre.`,
   seen: "J'ai vu",
   seenFor: (title: string) => `J'ai vu — ${title}`,
   // Chantier « bulle », PR 2 — carte de l'accueil et bandeau de /planning d'un planning marqué par le serveur.
@@ -225,7 +225,7 @@ export const COCKPIT_TEXTS = {
   completedToValidate: "Terminé · à valider",
   generationInProgress: "Une génération est en cours pour ce club : réessayez quand elle est terminée.",
   openPlanCta: "Ouvrir le plan",
-  deleteClosureTitle: (title: string) => `Supprimer « ${title} » ?`,
+  deleteClosureTitle: (title: string) => `Supprimer «\u00A0${title}\u00A0»\u00A0?`,
   deleteClosureWithPlan: (versions: number) => `Son planning de période (validé, ${versions} ${plural(versions, "version", "versions")}) sera supprimé aussi.`,
   deleteClosureInProgress: (versions: number) => `Son planning de période (en cours, ${versions} ${plural(versions, "version", "versions")}) sera supprimé aussi.`,
   deleteClosureSplit: (weeks: number) => (1 === weeks ? "Sa semaine et son planning seront supprimés aussi." : `Ses ${weeks} semaines et leurs plannings seront supprimés aussi.`),

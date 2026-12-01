@@ -988,7 +988,7 @@ docker exec amateo-php-fpm php bin/console app:period-plans:auto-validate       
 - **Un plan validé puis rouvert avant le 2026-07-18** a `first_chosen_at` NULL (le rattrapage de
   l'époque ne couvrait que les plans alors pointés) : il peut figurer dans la liste alors qu'un
   gestionnaire l'avait déjà validé ; le lire avant d'appliquer.
-- **Réversible** : « Rouvrir » dépointe, et la tâche ne revalide jamais un plan déjà passé par elle.
+- **Réversible** : « Retravailler » crée une copie de travail (la version validée reste en vigueur jusqu'à la validation de la copie), et la tâche ne revalide jamais un plan déjà passé par elle.
 - Un club en échec n'arrête pas les autres mais la commande sort en `FAILURE` : la rejouer.
 - Une version en cours de génération diffère le plan au passage suivant, sans rien écrire.
 

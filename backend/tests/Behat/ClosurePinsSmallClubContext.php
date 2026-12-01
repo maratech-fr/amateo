@@ -20,12 +20,15 @@ use RuntimeException;
  * gymnase ce jour-là, et le verrou de l'AUTRE jour revient HARD à la même case.
  *
  * Jumeaux PHPUnit (gates) : `Security/ClosureRemovesPinsAtomicallyTest` (le retrait ligne à ligne),
- * `Security/StalePeriodPlanRegenerationTest` (payload sans le gymnase, 409 avant Rouvrir, 202 après).
- * Ce context ne prouve que ce qu'eux ne peuvent pas : le moteur réel honore le retrait.
+ * `Security/StalePeriodPlanRegenerationTest` (payload sans le gymnase, 409 avant Retravailler, 202 après),
+ * `Security/LoadedVersionIsTheOnlyEditableTest` (période retravaillée : la version en vigueur reste fermée).
+ * Ce context ne prouve que ce qu'eux ne peuvent pas : le moteur réel honore le retrait, et une période
+ * retravaillée (lot 6, PR 9) garde sa version validée en vigueur jusqu'à ce que la régénération validée
+ * la remplace.
  *
- * Servi par la suite `overlay` (plan VALIDÉ : périmé → Rouvrir → Régénérer). Le cas du plan
- * non validé (sans Rouvrir) n'a plus de scénario : le retrait et le payload sont gardés par les
- * deux jumeaux PHPUnit, le vrai solve par le scénario du plan validé.
+ * Servi par la suite `overlay` (plan VALIDÉ : périmé → Retravailler → Régénérer → Valider). Le cas du
+ * plan non validé n'a plus de scénario : le retrait et le payload sont gardés par les deux jumeaux
+ * PHPUnit, le vrai solve par le scénario du plan validé.
  */
 final class ClosurePinsSmallClubContext extends BaseContext
 {
@@ -44,6 +47,8 @@ final class ClosurePinsSmallClubContext extends BaseContext
     private string $windowStart = '';
 
     private string $hashBeforeClosure = '';
+
+    private string $workCopyId = '';
 
     private string $regeneratedId = '';
 
@@ -92,14 +97,55 @@ final class ClosurePinsSmallClubContext extends BaseContext
         }
     }
 
-    #[When('je rouvre puis régénère le plan de période')]
-    public function jeRouvrePuisRegenere(): void
+    #[When('je retravaille le planning de la période')]
+    public function jeRetravailleLePlanningDeLaPeriode(): void
     {
-        $reopened = $this->apiPost(\sprintf('schedules/%s/reopen', $this->versionId), [], $this->smallClubToken);
-        if (200 !== $reopened['status']) {
-            throw new RuntimeException(\sprintf('« Rouvrir » a répondu %d (200 attendu)', $reopened['status']));
+        $reworked = $this->apiPost(\sprintf('schedules/%s/rework', $this->versionId), [], $this->smallClubToken);
+        if (201 !== $reworked['status']) {
+            throw new RuntimeException(\sprintf('« Retravailler » la période validée a répondu %d (201 attendu) — corps : %s', $reworked['status'], json_encode($reworked['json'], \JSON_UNESCAPED_UNICODE)));
         }
+        $this->workCopyId = $this->smallClubStringField($reworked['json'], 'id');
+    }
+
+    /**
+     * « En vigueur » = ce que lit le radar des matchs : `TrainingCalendarContext` prend la version que le plan de la
+     * période POINTE (`schedule_plan.chosen_schedule_id`) ; la copie de travail, elle, est seulement chargée.
+     */
+    #[Then('sa version validée reste en vigueur')]
+    public function saVersionValideeResteEnVigueur(): void
+    {
+        if ($this->versionId !== $this->chosenOfPeriodPlan()) {
+            throw new RuntimeException(\sprintf('pendant le travail, le plan de période aurait dû pointer encore sa version validée (%s), il pointe « %s »', $this->versionId, $this->chosenOfPeriodPlan()));
+        }
+        if ($this->workCopyId === $this->versionId || '' === $this->workCopyId) {
+            throw new RuntimeException('« Retravailler » aurait dû rendre une copie de travail distincte de la version validée');
+        }
+        $loaded = $this->dbalScalar(\sprintf('SELECT COALESCE(lock_source_schedule_id::text, \'\') AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->periodPlanId), admin: true);
+        if ($this->workCopyId !== $loaded) {
+            throw new RuntimeException(\sprintf('la copie de travail (%s) aurait dû être la version chargée, la chargée est « %s »', $this->workCopyId, $loaded));
+        }
+    }
+
+    #[When('je régénère puis valide le planning de la période')]
+    public function jeRegenerePuisValide(): void
+    {
         $this->jeRegenereApresLaFermeture();
+        if ('COMPLETED' !== $this->regeneratedStatus) {
+            throw new RuntimeException(\sprintf('la régénération aurait dû aboutir (COMPLETED), obtenu « %s »', $this->regeneratedStatus));
+        }
+        $this->validateSmallClubSchedule($this->regeneratedId);
+    }
+
+    #[Then('la nouvelle version est en vigueur et l\'ancienne a disparu')]
+    public function laNouvelleVersionEstEnVigueur(): void
+    {
+        if ($this->regeneratedId !== $this->chosenOfPeriodPlan()) {
+            throw new RuntimeException(\sprintf('après validation, le plan de période aurait dû pointer la version régénérée (%s), il pointe « %s »', $this->regeneratedId, $this->chosenOfPeriodPlan()));
+        }
+        $old = (int) $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE id IN (\'%s\', \'%s\')', $this->versionId, $this->workCopyId), admin: true);
+        if (0 !== $old) {
+            throw new RuntimeException(\sprintf('valider la régénération aurait dû supprimer l\'ancienne version validée et la copie de travail (%d restante(s))', $old));
+        }
     }
 
     #[Then('la régénération aboutit sans aucune séance à ce gymnase ce jour-là, et la séance verrouillée de l\'autre jour revient verrouillée à la même case')]
@@ -193,6 +239,11 @@ final class ClosurePinsSmallClubContext extends BaseContext
         }
 
         return ['slotId' => $cols[0], 'teamId' => $cols[1], 'venueId' => $cols[2], 'day' => (int) $cols[3], 'start' => $cols[4]];
+    }
+
+    private function chosenOfPeriodPlan(): string
+    {
+        return $this->dbalScalar(\sprintf('SELECT COALESCE(chosen_schedule_id::text, \'\') AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->periodPlanId), admin: true);
     }
 
     private function lockLevelOf(string $slotId): string

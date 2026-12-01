@@ -197,6 +197,68 @@ final class LoadedVersionIsTheOnlyEditableTest extends WebTestCase
     }
 
     /**
+     * Lot 6, PR 9, lignes 38 et 40 du plan : une période validée se retravaille comme le planning de saison. Le geste
+     * répond 201 avec une copie de travail, le pointeur de la période ne bouge pas (la version validée reste celle que
+     * lisent les matchs), et cette version reste refusée par chacun des neuf guichets pendant que la copie passe la garde.
+     * Jumeau de bout en bout (vrai solve, puis validation qui la remplace) : `plan-de-periode-en-overlay.feature`, scénario
+     * de la fermeture déclarée pendant un plan validé.
+     */
+    #[DataProvider('guichets')]
+    public function testAfterReworkingAValidatedPeriodItsVersionInForceIsStillRefusedAndTheWorkCopyIsEditable(string $guichet): void
+    {
+        $entry = $this->period();
+        $inForce = $this->periodVersion($entry);
+        $this->choosePlanVersion($inForce);
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $provisioner->pointLockSource($inForce->getSchedulePlanId(), $inForce->getId());
+
+        $this->post('/api/schedules/' . $inForce->getId() . '/rework', []);
+        self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'retravailler une période validée : ' . $this->client->getResponse()->getContent());
+        $workId = $this->decode()['id'] ?? null;
+        self::assertIsString($workId);
+        self::assertNotSame($inForce->getId(), $workId, 'le geste rend une copie, pas la version en vigueur');
+        $this->em->clear();
+        self::assertSame($inForce->getId(), $provisioner->chosenOfPeriodPlan($entry->getId()), 'la version validée reste en vigueur pendant le travail');
+        self::assertSame($workId, $provisioner->lockSourceScheduleIdOfPlan($inForce->getSchedulePlanId()), 'la copie de travail est la version chargée');
+        $work = $this->em->getRepository(Schedule::class)->find($workId);
+        self::assertInstanceOf(Schedule::class, $work);
+
+        [$s1, $s2] = $this->slotsOf($inForce);
+        $before = $this->em->getConnection()->fetchAllAssociative('SELECT id, team_id, venue_id, day_of_week, start_time, lock_level FROM schedule_slot_template WHERE schedule_id = ? ORDER BY id', [$inForce->getId()]);
+        $this->call($guichet, $inForce, $s1, $s2);
+        $this->assertRefused('chosen_version', $guichet);
+        self::assertSame($before, $this->em->getConnection()->fetchAllAssociative('SELECT id, team_id, venue_id, day_of_week, start_time, lock_level FROM schedule_slot_template WHERE schedule_id = ? ORDER BY id', [$inForce->getId()]), 'rien n\'est écrit sur les séances en vigueur');
+
+        [$w1, $w2] = $this->slotsOf($work);
+        $this->call($guichet, $work, $w1, $w2);
+        $this->assertGuardLetThrough($guichet);
+    }
+
+    /**
+     * Lot 6, PR 9, ligne 40 du plan : « Charger » une autre version d'une période validée est permis (plus de « rouvrez-le
+     * d'abord ») ; elle devient la chargée, la version validée reste en vigueur et reste fermée aux guichets.
+     */
+    public function testLoadingAnotherVersionOfAValidatedPeriodKeepsItInForceAndNotEditable(): void
+    {
+        $entry = $this->period();
+        $inForce = $this->periodVersion($entry);
+        $sibling = $this->periodVersion($entry);
+        $this->choosePlanVersion($inForce);
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $provisioner->pointLockSource($inForce->getSchedulePlanId(), $inForce->getId());
+
+        $this->client->request('POST', '/api/schedules/' . $sibling->getId() . '/load', [], [], $this->headers());
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'charger sur une période validée : ' . $this->client->getResponse()->getContent());
+
+        $this->em->clear();
+        self::assertSame($sibling->getId(), $provisioner->lockSourceScheduleIdOfPlan($inForce->getSchedulePlanId()), 'la version chargée est la sœur');
+        self::assertSame($inForce->getId(), $provisioner->chosenOfPeriodPlan($entry->getId()), 'la version validée reste en vigueur');
+        [$s1, $s2] = $this->slotsOf($inForce);
+        $this->call('lock', $inForce, $s1, $s2);
+        $this->assertRefused('chosen_version', 'la version en vigueur reste non modifiable');
+    }
+
+    /**
      * Lot 5, PR 6, ligne 46 du plan (exception E6) : « Valider ces modifications » est le seul guichet qui écrit la
      * version en vigueur, et seulement le coach de ses séances (celles que tenait l'ancien coach principal passent au
      * nouveau), son entrée figée et son empreinte (sa copie du froid adopte l'état de travail). Avant et après le geste,

@@ -2,6 +2,7 @@ import { HTTPError } from "ky";
 
 import { api } from "@/shared/api/client";
 import { collectionAll } from "@/shared/api/collection";
+import type { DeletionImpact } from "@/shared/api/deletionImpact";
 import { errorMessage } from "@/shared/lib/errorMessage";
 
 /**
@@ -298,7 +299,14 @@ export const createCalendarEntry = (json: Record<string, unknown>): Promise<Cale
   api.post("calendar_entries", { json }).json();
 
 /** 204 sans corps : jamais de `.json()` (ky lèverait sur `JSON.parse('')` et un succès passerait pour un échec). */
-export const deleteCalendarEntry = (id: string): Promise<void> => api.delete(`calendar_entries/${id}`).then(() => undefined);
+export const deleteCalendarEntry = (id: string, confirm?: string): Promise<void> =>
+  api.delete(`calendar_entries/${id}`, undefined === confirm || "" === confirm ? undefined : { searchParams: { confirm } }).then(() => undefined);
+
+/**
+ * Lot 6, PR 9 — ce que supprimer cette période emporte, annoncé par le serveur : le planning validé (le sien ou celui
+ * d'une semaine) qui sera effacé. `strong` → la suppression exige `confirmToken` ({@link deleteCalendarEntry}).
+ */
+export const getCalendarEntryDeletionImpact = (id: string): Promise<DeletionImpact> => api.get(`calendar_entries/${id}/deletion-impact`).json();
 
 /**
  * D3 v1 PR-2 — RE-DATER une racine fermeture à plan (PUT). Corps MINIMAL mais complet : le DTO

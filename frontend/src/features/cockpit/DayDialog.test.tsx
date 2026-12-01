@@ -71,6 +71,7 @@ vi.mock("./queries", () => ({
   useRedateEntry: () => ({ mutateAsync: redateMutateAsync, isPending: false }),
   useRedatePreview: () => ({ mutateAsync: previewMutateAsync, isPending: false }),
   useDeleteEntry: () => ({ mutate: deleteMutate, isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useSchedulePlanForEntry: (id: string | null) => ({ data: null !== id && !queriesNoData ? (plansByEntry[id] ?? null) : undefined }),
   // P2-5 E1 : enfants de semaine — aucun par défaut dans ces tests (mutable pour l'encart).
   useCalendarEntries: () => ({ data: childEntriesData }),
@@ -162,7 +163,7 @@ describe("DayDialog — deletion is always confirmed", () => {
     expect(screen.getByText(/Supprimer « AG du club » \?/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
-    expect(deleteMutate).toHaveBeenCalledWith("e1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "e1", confirm: undefined }, expect.anything());
   });
 
   it("cancel closes the confirmation without deleting", async () => {
@@ -677,7 +678,7 @@ describe("DayDialog — holiday block chips (3 states) and integrated week delet
     await userEvent.click(await screen.findByRole("button", { name: "Supprimer la semaine du 11 mai 2026" }));
     expect(deleteMutate).not.toHaveBeenCalled(); // jamais sans confirmation
     await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
-    expect(deleteMutate).toHaveBeenCalledWith("wk1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "wk1", confirm: undefined }, expect.anything());
   });
 });
 

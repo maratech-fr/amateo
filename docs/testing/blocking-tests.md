@@ -213,10 +213,17 @@ sous trois `TimeZone` de session ; jamais le socle, une entrée ignorée, une m�
 déjà validé une fois, une saison archivée au jour du club ; une génération en vol saute le plan ;
 les gardes de l'UPDATE sous verrou [version supprimée, fenêtre re-datée, période découpée,
 validation manuelle concurrente → 0 ligne] ; un passage juge chaque club à son jour, un club en
-échec n'arrête jamais les autres et relâche le GUC ; Rouvrir puis Valider à la main ; matchs
+échec n'arrête jamais les autres et relâche le GUC ; Retravailler puis Valider à la main ; matchs
 jamais touchés) ·
+`Security/ValidatedPeriodDeletionTest` (axes *planning lifecycle* + *tenant isolation*, lot
+conception 6 PR 9 : une période au planning validé se supprime avec annonce — l'annonce dit que le
+planning validé sera effacé et sert un jeton ; sans lui, ou avec celui d'une autre période, 409
+`impact_to_confirm` et rien n'est effacé ; avec lui la période, son plan et toutes ses versions
+partent, semaine validée d'une mère découpée comprise, le planning de la saison reste en vigueur ;
+une période non validée se supprime sans jeton ; la période d'un autre club répond le même 404
+qu'une période inconnue) ·
 `Security/SeasonVersionUniquenessTest` (socle en vigueur unique : préparer une version de saison, socle validé, ne déplace pas le pointeur — lot conception 5 PR 5) ·
-`Security/SeasonPlanInForceTest` (lot conception 5 PR 5 — socle validé : générer, régénérer, charger restent permis sans toucher à l'en vigueur ; « Rouvrir » un plan de saison est refusé 409) ·
+`Security/SeasonPlanInForceTest` (lot conception 5 PR 5 — socle validé : générer, régénérer, charger restent permis sans toucher à l'en vigueur ; « Rouvrir » n'existe plus : `/reopen` répond 404 et le pointeur ne se vide pas) ·
 `Security/PeriodGatePayloadParityTest` (gate pré-solve == payload) ·
 `Security/RecapCapacityWarningTest` (capacité du récap lue du payload) ·
 `Security/CoachDoubleBookingTest` (verrous HARD dédoublant un coach) ·

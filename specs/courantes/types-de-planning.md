@@ -79,8 +79,8 @@ début·milieu·fin) et `accueil-cockpit-temporel.md` §5bis.
 - **Contenu** : toute la structure du club (équipes, gymnases + créneaux, coachs, liens,
   contraintes permanentes) → génération CP-SAT → plan de saison.
 - **Cycle de vie (ADR-0002, livré)** : des **versions** (V1, V2… nom auto) ; **valider = le
-  plan pointe** sur la version choisie et les autres sont **supprimées** ; **rouvrir =
-  dépointer**, la version survit ; **pointeur null = espace de travail**. Générer ne pointe
+  plan pointe** sur la version choisie et les autres sont **supprimées** ; **retravailler =
+  une copie de travail**, la version validée reste en vigueur (plus de « Rouvrir ») ; **pointeur null = espace de travail**. Générer ne pointe
   jamais — seul le gestionnaire choisit. Modifier le socle invalide les plans construits
   dessus (confirmation proportionnée).
 - **État** : le flux de référence, le mieux rodé — cycle de vie porté par le pointeur du plan ([ADR-0002](../../docs/architecture/adr-0002-pattern-plan.md)).

@@ -13,7 +13,7 @@ import { useMe } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
 import type { LockLevel, MutualizeAtCaseBody, MutualizeBody, PlaceSlotBody, SlotMovePatch, SwapBody } from "./api";
-import { ChangesToConfirmError, EngineTimeoutError, GenerationInProgressError, MoveRejectedError, MutualizationRefusedError, OverlaysExistError, SlotEditError, TargetLockedError, VerdictAbandonedError } from "./api";
+import { ChangesToConfirmError, EngineTimeoutError, GenerationInProgressError, MoveRejectedError, MutualizationRefusedError, SlotEditError, TargetLockedError, VerdictAbandonedError } from "./api";
 import { PLANNING_TEXTS } from "./texts";
 import * as planningApi from "./api";
 
@@ -284,7 +284,7 @@ export function useLockSlot() {
       void queryClient.invalidateQueries({ queryKey: ["socle-deviation"] });
     },
     // Un verrouillage qui échoue (moteur/réseau) restait MUET : le cadenas ne bougeait pas
-    // sans un mot. On remonte le motif du serveur (patron useReopenSchedule/useRegenerate), et la liste
+    // sans un mot. On remonte le motif du serveur (patron useRegenerate), et la liste
     // des versions est relue : un refus « version plus chargée » regrise l'écran (deux onglets).
     onError: (error) => {
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
@@ -669,37 +669,8 @@ export function useApplyPendingChanges() {
   });
 }
 
-/** Reopen the version the plan points at → editable again. Accepts the overlay-delete confirm flag. */
-export function useReopenSchedule() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, confirmDeleteOverlays }: { id: string; confirmDeleteOverlays?: boolean }) =>
-      planningApi.reopenSchedule(id, { confirmDeleteOverlays }),
-    // Hook-level = unmount-safe. OverlaysExistError is UI state (escalation
-    // dialog, handled by the caller's mutate-level onError); everything else
-    // toasts here so a failure is never silent.
-    onError: (error) => {
-      if (!(error instanceof OverlaysExistError)) {
-        toast.error("Réouverture impossible");
-      }
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["schedules"] });
-      void queryClient.invalidateQueries({ queryKey: ["calendar-entries"] });
-      // Rouvrir DÉPOINTE le plan (inv. 2), donc /me.seasonPlan.chosenScheduleId
-      // passe à null — et c'est lui qui verrouille le module matchs côté client.
-      // Sans ça, useMe (staleTime 60 s) laisse l'onglet Matchs ouvert pendant une
-      // minute alors que le serveur refuse déjà les écritures (SocleGuard, 409).
-      void queryClient.invalidateQueries({ queryKey: ["me"] });
-      // Même raison que pour la validation : le radar dérive du pointeur, qui vient
-      // de tomber — ses conflits deviennent « impact non évalué ».
-      void queryClient.invalidateQueries({ queryKey: ["entry-conflicts"] });
-    },
-  });
-}
-
 /**
- * Lot 5 — « Retravailler » le planning de saison : une version de travail naît de la version en vigueur et devient la
+ * « Retravailler » le planning en vigueur, de saison (lot 5) ou de période (lot 6) : une version de travail naît de la version en vigueur et devient la
  * chargée ; le pointeur ne bouge pas. Le refus du serveur est dit tel quel.
  */
 export function useReworkSchedule() {

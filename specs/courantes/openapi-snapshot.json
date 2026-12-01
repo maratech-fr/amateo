@@ -10186,6 +10186,26 @@
                 "summary": "Advisory gate \u2014 never writes, and does NOT run on generate/regenerate"
             }
         },
+        "/api/calendar_entries/{id}/deletion-impact": {
+            "get": {
+                "operationId": "getApiCalendarEntryDeletionImpact",
+                "tags": [
+                    "Deletion"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "What deleting this period would destroy \u2014 announced BEFORE confirmation. One line at most, `validated_period_plan`: the validated plannings the deletion erases (the period own plan and those of its weeks), absent when there is none. `strong` = at least one validated planning goes: `DELETE /api/calendar_entries/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `blocked` false, `reason` null, `plans` empty, fixture counts zero. Read-only."
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "404": {
+                        "description": "Resource not found"
+                    }
+                },
+                "summary": "Impact of deleting this period, computed server-side"
+            }
+        },
         "/api/coaches/{id}/deletion-impact": {
             "get": {
                 "operationId": "getApiCoachDeletionImpact",
@@ -22351,7 +22371,7 @@
                         "description": "Resource not found"
                     },
                     "409": {
-                        "description": "Version not completed, a generation is running (code=generation_in_progress), the period plan is validated (reopen first), or the version cannot be loaded (code=load_blocked, error names the reason)"
+                        "description": "Version not completed, a generation is running (code=generation_in_progress), or the version cannot be loaded (code=load_blocked, error names the reason)"
                     }
                 },
                 "summary": "Load a version: put the plan settings back to those of this version (no solve)"
@@ -22380,26 +22400,6 @@
                 "summary": "Regenerate this version in place"
             }
         },
-        "/api/schedules/{id}/reopen": {
-            "post": {
-                "operationId": "postApiScheduleReopen",
-                "tags": [
-                    "Schedules"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Period plan un-pointed: the period has no version in force again"
-                    },
-                    "401": {
-                        "description": "Unauthorized"
-                    },
-                    "409": {
-                        "description": "A season plan (it no longer reopens: rework it), or this version is not the one in force"
-                    }
-                },
-                "summary": "Un-point a period plan so it can be regenerated"
-            }
-        },
         "/api/schedules/{id}/rework": {
             "post": {
                 "operationId": "postApiScheduleRework",
@@ -22408,7 +22408,7 @@
                 ],
                 "responses": {
                     "201": {
-                        "description": "A work copy of the season version in force (its sessions, frozen input and settings copy) is now the loaded version of the plan. The version in force stays in force until the copy is validated; pending changes are kept.",
+                        "description": "A work copy of the version in force, season or period (its sessions, frozen input and settings copy) is now the loaded version of the plan. The version in force stays in force until the copy is validated; pending changes are kept.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -22430,10 +22430,10 @@
                         "description": "Resource not found"
                     },
                     "409": {
-                        "description": "Not the version in force of a season plan, or a generation is running (code=generation_in_progress)"
+                        "description": "Not the version in force of its plan, or a generation is running (code=generation_in_progress)"
                     }
                 },
-                "summary": "Rework the season plan in force: copy it into a loaded work version"
+                "summary": "Rework a validated plan: copy its version in force into a loaded work version"
             }
         },
         "/api/schedules/{id}/socle-deviation": {

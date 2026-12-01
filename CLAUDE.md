@@ -113,7 +113,7 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   EN VIGUEUR du socle, et seulement sa copie du froid, le coach de ses séances, son entrée figée et
   son empreinte — aucune séance ne bouge, aucune version ne naît.
 - **Socle froid** (ADR-0007, remplace l'ADR-0002 pour le plan de saison) : le planning de saison se
-  **retravaille** (copie), il ne se rouvre pas ; chaque version porte la **copie de son froid**
+  **retravaille** (copie), comme tout planning validé, il ne se rouvre pas ; chaque version porte la **copie de son froid**
   (`schedule_state`) ; matchs, radar, plans de période et saison suivante lisent l'en vigueur **par
   une seule porte, `App\Plans\InForce`** — les lecteurs nommés ne lisent ni le pointeur ni une famille froide en direct
   (`InForceDoorTest`). Un champ ajouté à une entité de saison ou de plan se déclare froid ou libre
@@ -126,7 +126,7 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   SOURCE du plan, `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan` ; « Charger » les pose).
 - **Chaque planning vit dans sa bulle** (ADR-0008, remplace « le socle commande les plans de
   période ») : une période reçoit à sa naissance une **copie** de ses règles et de ses passerelles
-  (comme de sa grille) et ne suit plus le planning de saison ; **valider ou rouvrir le socle ne
+  (comme de sa grille) et ne suit plus le planning de saison ; **valider le socle ne
   supprime aucun plan de période**, un changement de structure (équipes, gymnases, coachs, coach
   principal) INFORME (« à revoir », `StructureMark`). « Garder ses créneaux de saison » retient une
   **photo**, jamais relue au socle. Reste vrai : **aucune génération de période sans socle EN

@@ -16,6 +16,7 @@ vi.mock("./queries", () => ({
   useCreateVenueClosure: () => ({ mutate: vi.fn(), isPending: false }),
   useCreateCutoff: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteEntry: () => ({ mutate: vi.fn(), isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   // P2-36 tranche 2 — DayList passe par useWeekAdapt (sélecteur de semaines), qui lit ces hooks.
   useCreateHolidayPeriod: () => ({ mutate: vi.fn(), mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   useCreateWeekChildren: () => ({ mutate: vi.fn(), isPending: false }),

@@ -34,8 +34,7 @@ use Throwable;
  * (★) — sans rien générer. La prochaine « Régénérer » repart d'elle, ses verrous compris.
  *
  * Refus nommés, tous avant la moindre écriture : version inconnue ou d'un autre club (le même 404) ; version non
- * terminée ; génération en cours dans la saison ; plan de période validé (il se rouvre d'abord) ; version qui ne se
- * charge pas ({@see LoadFeasibility} : sans copie, ou niveau d'une équipe engagée), `{code: 'load_blocked', error}`
+ * terminée ; génération en cours dans la saison ; version qui ne se charge pas ({@see LoadFeasibility} : sans copie, ou niveau d'une équipe engagée), `{code: 'load_blocked', error}`
  * — le même texte que la capacité `loadBlockedReason`. Écrit une trace `lock.changed` agrégée (le nombre de verrous
  * de la version, jamais une ligne par verrou).
  */
@@ -88,13 +87,8 @@ final class LoadVersionController extends AbstractController implements SeasonSc
             return $this->json(['code' => 'generation_in_progress', 'error' => 'Une génération est en cours — attendez sa fin avant de charger une autre version.'], Response::HTTP_CONFLICT);
         }
 
-        // Un socle en vigueur se charge comme tout plan (lot 5) : sa version en vigueur comprise (« Revenir au
-        // planning en vigueur »), le pointeur ne bouge pas. Un plan de période validé se rouvre d'abord.
-        $isSeason = $this->schedulePlanProvisioner->isSeasonSchedule($version);
-        if (!$isSeason && null !== $this->schedulePlanProvisioner->chosenScheduleIdOfPlan($version->getSchedulePlanId())) {
-            return $this->json(['error' => 'Ce planning de période est validé. Rouvrez-le avant de charger une autre version.'], Response::HTTP_CONFLICT);
-        }
-
+        // Un plan validé se charge comme tout plan, de saison (lot 5) comme de période (lot 6) : sa version en vigueur
+        // comprise (« Revenir au planning en vigueur »), le pointeur ne bouge pas.
         $blocked = $this->loadFeasibility->blockedReason($version);
         if (null !== $blocked) {
             return $this->json(['code' => 'load_blocked', 'error' => $blocked], Response::HTTP_CONFLICT);
