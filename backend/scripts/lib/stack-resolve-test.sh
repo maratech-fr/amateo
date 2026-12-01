@@ -56,6 +56,9 @@ cat >"$bin/docker" <<'EOF'
 # `label=com.docker.compose.project=<p>` en `-q`, ils rendent les objets de <p> (ctr-<p>-<nom>,
 # <p>_<nom>) ; `images -q --filter reference=<p>-*` rend <p>-<nom>. Les retraits (rm, volume rm,
 # network rm, rmi, builder prune…) sont seulement journalisés : rien n'est jamais retiré.
+# Le banc M1 borne la taille des fichiers écrits par le script (ulimit -S -f 0) : le faux docker,
+# lui, journalise toujours.
+ulimit -S -f unlimited 2>/dev/null || true
 printf '%s\n' "$*" >>"${FAKE_DOCKER_LOG:?}"
 all="$*"
 if [[ -n "${FAKE_DOCKER_FAIL_ON:-}" && "$all" == *"$FAKE_DOCKER_FAIL_ON"* ]]; then
@@ -151,8 +154,16 @@ case "${1:-}" in
     # (amateo_behat, amateo_local, sinon amateo_dev) ; FAKE_DB_FORCE l'impose (montage WSL figé dès
     # le départ) ; FAKE_DB_FROZEN nomme un fichier qui, non vide, dit la base vue quel que soit
     # .env.local (montage figé pendant le run, qui survit à la remise en place).
+    # FAKE_DB_ADMIN_FORCE : la seule connexion admin répond cette base (preuve admin falsifiée).
+    # Second acteur (fichiers à usage unique, déplacés sur FAKE_ENV_LOCAL) : FAKE_ENV_MARK_ON_READ à la
+    # première lecture de la base ; FAKE_ENV_REWRITE juste après la preuve admin réussie.
     if [[ "$all" == *current_database* && -n "${FAKE_DB_FORCE:-}${FAKE_ENV_LOCAL:-}" ]]; then
-      if [[ -n "${FAKE_DB_FORCE:-}" ]]; then
+      if [[ -n "${FAKE_ENV_MARK_ON_READ:-}" && -s "$FAKE_ENV_MARK_ON_READ" ]]; then
+        mv -f "$FAKE_ENV_MARK_ON_READ" "$FAKE_ENV_LOCAL"
+      fi
+      if [[ -n "${FAKE_DB_ADMIN_FORCE:-}" && "$all" == *connection*admin* ]]; then
+        db=$FAKE_DB_ADMIN_FORCE
+      elif [[ -n "${FAKE_DB_FORCE:-}" ]]; then
         db=$FAKE_DB_FORCE
       elif [[ -n "${FAKE_DB_FROZEN:-}" && -s "$FAKE_DB_FROZEN" ]]; then
         db=$(cat "$FAKE_DB_FROZEN")
@@ -164,6 +175,17 @@ case "${1:-}" in
         db=amateo_dev
       fi
       if [[ "$all" == *psql* ]]; then printf '%s\n' "$db"; else printf ' db\n----\n%s\n' "$db"; fi
+      if [[ -n "${FAKE_ENV_REWRITE:-}" && -s "$FAKE_ENV_REWRITE" && "$all" == *connection*admin* && "$db" == amateo_behat ]]; then
+        mv -f "$FAKE_ENV_REWRITE" "$FAKE_ENV_LOCAL"
+      fi
+      exit 0
+    fi
+    # Second signal : à la lecture de la file Messenger (remise en place), le PID nommé par
+    # FAKE_SECOND_SIGNAL_PIDFILE (à usage unique) reçoit FAKE_SECOND_SIGNAL, puis la file est vide.
+    if [[ "$all" == *XLEN* && -n "${FAKE_SECOND_SIGNAL:-}" && -s "${FAKE_SECOND_SIGNAL_PIDFILE:-}" ]]; then
+      kill -"$FAKE_SECOND_SIGNAL" "$(cat "$FAKE_SECOND_SIGNAL_PIDFILE")"
+      rm -f "$FAKE_SECOND_SIGNAL_PIDFILE"
+      printf '0\n'
       exit 0
     fi
     case "$all" in
@@ -997,6 +1019,7 @@ G_CAPTURE="$tmp/g-capture"
 G_SENTINEL="$tmp/g-commande-lancee"
 G_VAR_CAPTURE="$tmp/g-var-pendant-le-run"
 G_FROZEN="$tmp/g-montage-fige"
+G_PIDFILE="$tmp/g-pid-du-script"
 : >"$G_FROZEN"
 export FAKE_DB_FROZEN="$G_FROZEN"
 mkdir -p "$G_TMPDIR"
@@ -1012,6 +1035,7 @@ rm -rf "$G_VAR_CAPTURE"
 cp -a "$G_VAR" "$G_VAR_CAPTURE" 2>/dev/null || mkdir -p "$G_VAR_CAPTURE"
 case "\${1:-0}" in
   term) kill -TERM "\$PPID"; exit 0 ;;
+  term2) printf '%s\n' "\$PPID" >"$G_PIDFILE"; kill -TERM "\$PPID"; exit 0 ;;
   frozen) printf 'amateo_behat\n' >"$G_FROZEN"; exit 0 ;;
   play) printf 'DATABASE_URL="postgresql://amateo_app:x@postgres:5432/amateo_local?serverVersion=16"\n# make play rejoué pendant le run\n' >"$G_ENV_LOCAL"; exit 0 ;;
   *) exit "\$1" ;;
@@ -1147,6 +1171,134 @@ if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'cible refusée « a
 else
   fail "G10 : sandbox-guard doit refuser amateo_behat (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 1)"
 fi
+
+# G11 à G16 — un second acteur (autre terminal, second lancement, second signal) ne déplace jamais la
+# cible d'un geste destructeur, et ne laisse jamais le poste sur amateo_behat sans le dire.
+G_MARK=$(head -n 1 "$G_CAPTURE.g2")
+G_LOCK="$G_VAR/with-behat-base/run.lock"
+g_no_mutation() { ! grep -qE 'doctrine:database:(drop|create)|doctrine:migrations:migrate|:seed' "$FAKE_DOCKER_LOG"; }
+g_var_snapshot() { (cd "$G_VAR" 2>/dev/null && find . -type f -exec sha1sum {} + | sort); }
+
+# G11 — cible figée : `.env.local` réécrit par un autre terminal juste après la preuve (sans marque,
+# vers une autre base) ; drop, create, migrate et les trois seeds reçoivent quand même les URL de
+# Behat en variables d'environnement (`-e DATABASE_URL=…amateo_behat… -e DATABASE_ADMIN_URL=…`).
+g_play
+printf 'DATABASE_URL="postgresql://amateo_app:x@postgres:5432/amateo_autre?serverVersion=16"\nDATABASE_ADMIN_URL="postgresql://amateo_owner:x@postgres:5432/amateo_autre?serverVersion=16"\n' >"$tmp/g-reecriture"
+FAKE_ENV_REWRITE="$tmp/g-reecriture" g_run 0
+check "G11 banc : .env.local réécrit après la preuve" grep -q amateo_autre "$G_ENV_LOCAL"
+for gesture in doctrine:database:drop doctrine:database:create doctrine:migrations:migrate app:bccl:seed app:school-holidays:seed app:public-holidays:seed; do
+  line=$(grep -F -- "$gesture" "$FAKE_DOCKER_LOG" | head -n 1)
+  if [[ -n "$line" ]] \
+    && printf '%s' "$line" | grep -qE -- '-e DATABASE_URL=[^ ]*/amateo_behat\?' \
+    && printf '%s' "$line" | grep -qE -- '-e DATABASE_ADMIN_URL=[^ ]*/amateo_behat\?'; then
+    pass
+  else
+    fail "G11 : $gesture doit porter -e DATABASE_URL et -e DATABASE_ADMIN_URL vers amateo_behat : « ${line:-absent} »"
+  fi
+done
+
+# G12 — un seul run à la fois : verrou (répertoire) backend/var/with-behat-base/run.lock, pris avant
+# le test de la marque. Verrou d'un autre run présent : refus « un run Behat est en cours », rien
+# d'écrit, commande non lancée, .env.local et copie intacts, verrou d'autrui laissé en place.
+g_play
+mkdir -p "$G_LOCK"
+var_before=$(g_var_snapshot)
+g_run 0
+if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'un run Behat est en cours'; then
+  pass
+else
+  fail "G12 : verrou présent, refus « un run Behat est en cours » attendu (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 2)"
+fi
+check "G12 : commande non lancée" test ! -e "$G_SENTINEL"
+check "G12 : .env.local intact" g_same_as_play
+if [[ "$(stat -c %Y "$G_ENV_LOCAL" 2>/dev/null)" == "$G_PLAY_MTIME" ]]; then pass; else fail "G12 : .env.local intact (date)"; fi
+if [[ "$(g_var_snapshot)" == "$var_before" ]]; then pass; else fail "G12 : la copie du mode jeu sous backend/var/ ne doit pas être touchée"; fi
+check "G12 : le verrou d'autrui reste en place" test -d "$G_LOCK"
+if grep -qE 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G12 : rien ne s'exécute avant le refus : $(grep -m1 -E 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
+# Le run en cours a marqué .env.local : le verrou passe avant la marque (« en cours », pas « interrompu »).
+cp -p "$G_CAPTURE.g2" "$G_ENV_LOCAL"
+g_run 0
+if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'un run Behat est en cours'; then
+  pass
+else
+  fail "G12 : verrou présent et .env.local marqué, refus « un run Behat est en cours » attendu (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 2)"
+fi
+rmdir "$G_LOCK"
+# Pris pendant le run, relâché à la sortie (succès comme échec de la commande).
+g_play
+g_run 0
+check "G12 : verrou tenu pendant la commande" test -d "$G_VAR_CAPTURE/with-behat-base/run.lock"
+check "G12 : verrou relâché après un succès" test ! -e "$G_LOCK"
+g_play
+g_run 7
+if [[ "$mk_rc" -eq 7 ]]; then pass; else fail "G12 : code retour de la commande (7) attendu, obtenu $mk_rc"; fi
+check "G12 : verrou relâché après un échec" test ! -e "$G_LOCK"
+rm -rf "$G_LOCK"
+
+# G13 — un .env.local marqué n'est jamais copié comme mode jeu : un autre acteur pose le .env.local de
+# Behat à la première lecture de la base ; aucun fichier sous backend/var/with-behat-base/ ne porte
+# la marque, ni pendant le run ni après.
+g_play
+cp -p "$G_CAPTURE.g2" "$tmp/g-marque-posee"
+rm -rf "$G_VAR_CAPTURE"
+FAKE_ENV_MARK_ON_READ="$tmp/g-marque-posee" g_run 0
+if grep -rqxF -- "$G_MARK" "$G_VAR/with-behat-base" "$G_VAR_CAPTURE/with-behat-base" 2>/dev/null; then
+  fail "G13 : un .env.local marqué a été copié comme mode jeu : $(grep -rlxF -- "$G_MARK" "$G_VAR/with-behat-base" "$G_VAR_CAPTURE/with-behat-base" 2>/dev/null | head -n 1)"
+else
+  pass
+fi
+rm -rf "$G_LOCK"
+
+# G14 — second signal pendant la remise en place (TERM pendant la commande, puis TERM ou HUP pendant
+# l'attente de la file) : ignoré, le mode jeu est rendu quand même.
+for sig in TERM HUP; do
+  g_play
+  rm -f "$G_PIDFILE"
+  FAKE_SECOND_SIGNAL=$sig FAKE_SECOND_SIGNAL_PIDFILE="$G_PIDFILE" g_run term2
+  check "G14 banc ($sig) : la commande a été lancée" test -e "$G_SENTINEL"
+  check "G14 banc ($sig) : le second signal a été envoyé" test ! -e "$G_PIDFILE"
+  check "G14 : second $sig pendant la remise en place, mode jeu rendu à l'identique" g_same_as_play
+  rm -rf "$G_LOCK"
+done
+
+# G15 — l'écriture du .env.local de Behat échoue (taille de fichier bornée à 0 : écriture tronquée,
+# comme un disque plein) : abandon, commande non lancée, aucun geste mutateur, le .env.local d'avant
+# rendu à l'identique (absent reste absent ; vide reste vide, date comprise, depuis la copie).
+g_run_nowrite() {
+  rm -f "$G_SENTINEL" "$G_CAPTURE"
+  reset_log
+  mk_out=$(TMPDIR="$G_TMPDIR" PATH="$bin:$PATH" bash -c 'trap "" XFSZ; ulimit -S -f 0; exec bash "$@"' _ "$MAIN/$WBB_REL" bash "$G_CMD" 0 2>&1)
+  mk_rc=$?
+}
+rm -f "$G_ENV_LOCAL"
+g_run_nowrite
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G15 : écriture impossible, le script doit abandonner"; fi
+check "G15 : commande non lancée" test ! -e "$G_SENTINEL"
+check "G15 : aucun geste mutateur" g_no_mutation
+check "G15 : .env.local absent avant, absent après" test ! -e "$G_ENV_LOCAL"
+rm -rf "$G_LOCK"
+: >"$G_ENV_LOCAL"
+touch -t 202601020304.05 "$G_ENV_LOCAL"
+empty_mtime=$(stat -c %Y "$G_ENV_LOCAL")
+g_run_nowrite
+check "G15 : commande non lancée (mode jeu vide)" test ! -e "$G_SENTINEL"
+if [[ -f "$G_ENV_LOCAL" && ! -s "$G_ENV_LOCAL" && "$(stat -c %Y "$G_ENV_LOCAL")" == "$empty_mtime" ]]; then
+  pass
+else
+  fail "G15 : le .env.local vide d'avant doit être rendu depuis la copie, date comprise"
+fi
+rm -rf "$G_LOCK"
+
+# G16 — preuve admin falsifiée : seule la connexion admin vise une autre base ; abandon, aucun geste
+# mutateur, commande non lancée, mode jeu rendu.
+g_play
+FAKE_DB_ADMIN_FORCE=amateo_local g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G16 : connexion admin sur amateo_local, le script doit abandonner"; fi
+check "G16 : commande non lancée" test ! -e "$G_SENTINEL"
+if g_no_mutation; then pass; else fail "G16 : geste mutateur malgré une connexion admin hors amateo_behat : $(grep -m1 -E 'database:|migrations:|:seed' "$FAKE_DOCKER_LOG")"; fi
+check "G16 : mode jeu rendu à l'identique" g_same_as_play
+rm -rf "$G_LOCK"
+
 rm -f "$G_ENV_LOCAL"
 unset FAKE_ENV_LOCAL FAKE_DB_FROZEN
 
