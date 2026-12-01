@@ -14,6 +14,7 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
+use App\Entity\TeamLink;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
@@ -23,6 +24,7 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\RuleIntensity;
 use App\Enum\TeamLevel;
+use App\Enum\TeamLinkType;
 use App\Plans\PlanBirth;
 use App\Plans\PlanStates;
 use App\Tests\ConfirmsStrongDeletionTrait;
@@ -344,6 +346,40 @@ final class LoadVersionTest extends WebTestCase
 
         $this->assertLoadAccepted('charger l\'ancienne version de février');
         self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$fevrier]), 'la copie emportée ne revient pas');
+    }
+
+    /**
+     * Lot 6, PR 8b (annexe de la v4, point 1) : dans une période, supprimer une passerelle est définitif pour ce planning.
+     * La passerelle SM1 ↔ U15, copiée dans février à sa naissance, y est supprimée par la route des passerelles ; charger
+     * ensuite la version de février d'avant la suppression ne la ramène pas, et le planning de saison garde la sienne.
+     * Jumeau côté règles : {@see testACopyGoneWithItsVenueDoesNotComeBackWhenLoadingAnOlderPeriodVersion}.
+     */
+    public function testALinkRemovedFromAPeriodDoesNotComeBackWhenLoadingAnOlderVersionOfIt(): void
+    {
+        $sm1 = $this->loadTeam('SM1');
+        $u15 = $this->loadTeam('U15', 'U15', 3);
+        $pair = [$sm1->getId(), $u15->getId()];
+        sort($pair);
+        $this->scopeGucToClub($this->clubId);
+        $link = (new TeamLink)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setSchedulePlanId($this->soclePlanId)
+            ->setTeamAId($pair[0])->setTeamBId($pair[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS)->setTrainingIntensity(RuleIntensity::PREFERRED);
+        $this->em->persist($link);
+        $this->em->flush();
+        $fevrier = $this->bornPeriodPlan('Vacances de février', '2027-02-13', '2027-02-28');
+        $copy = $this->loadScalar('SELECT id FROM team_link WHERE schedule_plan_id = ? AND copied_from_id = ?', [$fevrier, $link->getId()]);
+        self::assertIsString($copy, 'témoin : février porte la copie de la passerelle');
+        $f1 = $this->loadVersionOf($fevrier);
+
+        $this->client->request('DELETE', '/api/team_links/' . $copy, [], [], $this->jsonHeaders());
+        self::assertSame(204, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $f2 = $this->loadVersionOf($fevrier);
+        $this->makeLoaded($f2);
+
+        $this->loadVersion($f1->getId());
+
+        $this->assertLoadAccepted('charger la version de février d\'avant la suppression');
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = ?', [$fevrier]), 'la passerelle supprimée dans février ne revient pas');
+        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM team_link WHERE id = ?', [$link->getId()]), 'le planning de saison garde sa passerelle');
     }
 
     /**

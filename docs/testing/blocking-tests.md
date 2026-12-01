@@ -578,15 +578,16 @@ les équipes d'un plan ne traversent jamais la frontière d'un club : `/api/team
 ou le plan d'un autre club sans rien écrire, les réglages d'un autre club ne se lisent pas ; en base, `plan_team`
 est sous RLS [lignes d'un autre club invisibles, ni modifiées ni effacées] et sa clé composée (plan, club) refuse
 une ligne vers le plan d'un autre club ; PR 3b : `/api/venue_period_overrides` refuse de même le gymnase ou le
-plan d'un autre club sans rien écrire ; PR 4 : `/api/constraint_period_overrides` refuse de même la règle ou le
-plan d'un autre club sans rien écrire, et les coches d'un autre club ne se lisent pas. Chute attendue si la route
+plan d'un autre club sans rien écrire ; PR 4 (route par plan depuis le lot 6 PR 8b : `/api/constraints?schedulePlanId=`) :
+la copie de règle ou le plan d'un autre club se refusent de même sans rien écrire, et les règles d'un autre club ne se lisent pas. Chute attendue si la route
 cherche l'équipe, le gymnase, la règle ou le plan hors du club, ou si la clé vers le plan perd le club ; chantier « bulle »
 PR 2 — la marque « à revoir » (`schedule_plan.structure_changed_at`) ne franchit pas la frontière : une suppression dans un
 club ne marque aucun plan d'un autre, et l'écrivain de la marque, nourri des plans d'un autre club, ne marque que ceux du
 club du contexte ; la clause club du SQL est une ceinture non isolable ici, la RLS reste la garde ; chantier « bulle »
 PR 3a — une règle ou une passerelle rangée dans son plan ne désigne jamais le plan d'un autre club [clé composée (plan,
-club) en base], et `/api/constraints` comme `/api/team_links` ignorent ou refusent un plan glissé dans le corps : la ligne
-écrite est rangée dans le planning de saison du club appelant) ·
+club) en base], et `/api/constraints` ignore ou refuse un plan glissé dans le corps : la règle écrite est rangée dans
+le planning de saison du club appelant ; lot 6 PR 8b — `/api/team_links` range la passerelle dans le plan nommé s'il est
+du club appelant, et répond 404 pour un plan d'un autre club sans rien écrire nulle part) ·
 `Api/ConstraintScopeChangeTest` (axes *constraint semantics* et *planning lifecycle*, lot conception 4 PR 4,
 chantier « Les plannings dans leur bulle » PR 1 — élargir ou restreindre la portée d'une règle du planning de saison
 ne touche aucune ligne d'un plan de période déjà né, ni avant ni après la validation, première validation comprise ;

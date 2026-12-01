@@ -53,6 +53,8 @@ final class UuidQueryParamGuardTest extends WebTestCase
         yield 'venue_period_overrides / venueId' => ['/api/venue_period_overrides', 'venueId'];
         // Les règles d'un planning se lisent par plan (lot 6, PR 8b).
         yield 'constraints / schedulePlanId' => ['/api/constraints', 'schedulePlanId'];
+        // Les passerelles d'un planning se lisent par plan (lot 6, PR 8b, fenêtre « Liens »).
+        yield 'team_links / schedulePlanId' => ['/api/team_links', 'schedulePlanId'];
         yield 'schedule_plans / calendarEntryId' => ['/api/schedule_plans', 'calendarEntryId'];
         yield 'constraints / calendarEntryId' => ['/api/constraints', 'calendarEntryId'];
         yield 'coach_wishes / calendarEntryId' => ['/api/coach_wishes', 'calendarEntryId'];

@@ -1071,8 +1071,8 @@ describe("ConstraintsStep — Réserver tab (slot grid + modal)", () => {
 });
 
 
-// ── #9 (fondateur 2026-07-24) : la section héritée vit DANS l'onglet de sa famille ──
-describe("ConstraintsStep — inherited section lives inside the family tabs (period mode)", () => {
+// ── Période : réserver et régler le bien-être sur le plan de la période, jamais sur le socle ──
+describe("ConstraintsStep — period mode : the period plan is the anchor", () => {
   beforeEach(() => {
     h.travelMatrix = [];
     h.travelReads = [];
@@ -1085,34 +1085,6 @@ describe("ConstraintsStep — inherited section lives inside the family tabs (pe
     useWizardStore.getState().exitPeriodMode();
     h.travelMatrix = [];
   });
-
-  it("renders the inherited section inside the ACTIVE family tab and follows tab changes", async () => {
-    renderWithProviders(<ConstraintsStep />);
-
-    // Onglet par défaut = Horaires (TIME).
-    expect(screen.getByTestId("inherited-section")).toHaveTextContent("TIME");
-
-    await userEvent.click(screen.getByRole("button", { name: "Jours" }));
-    expect(screen.getByTestId("inherited-section")).toHaveTextContent("DAY");
-
-    // Onglet Réserver : la section est MASQUÉE (aria-hidden) mais reste MONTÉE — la
-    // démonter perdrait la sérialisation des écritures d'override en vol (revue #284 R1).
-    await userEvent.click(screen.getByRole("button", { name: /Réserver/ }));
-    const section = screen.getByTestId("inherited-section");
-    expect(section).toBeInTheDocument();
-    expect(section.parentElement).toHaveAttribute("aria-hidden", "true");
-    expect(section.parentElement).toHaveClass("hidden");
-  });
-
-  it("keeps the inherited section MOUNTED across tab switches (inflight write serialization)", async () => {
-    renderWithProviders(<ConstraintsStep />);
-    const before = screen.getByTestId("inherited-section");
-    await userEvent.click(screen.getByRole("button", { name: /Réserver/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Horaires" }));
-    // Même noeud DOM de bout en bout : aucun démontage/remontage entre les onglets.
-    expect(screen.getByTestId("inherited-section")).toBe(before);
-  });
-
 
   it("réserve sur la grille de la PÉRIODE, jamais sur celle de la saison", async () => {
     // Revue #8 round 4 — l'onglet listait les créneaux de SAISON tout en écrivant la
@@ -1165,12 +1137,6 @@ describe("ConstraintsStep — inherited section lives inside the family tabs (pe
     renderWithProviders(<ConstraintsStep />);
     await userEvent.click(screen.getByRole("button", { name: "Bien-être" }));
     expect(screen.getByRole("group", { name: "Intensité — Chaque coach garde un jour de repos" })).toBeInTheDocument();
-  });
-
-  it("renders NO inherited section outside period mode", () => {
-    useWizardStore.getState().exitPeriodMode();
-    renderWithProviders(<ConstraintsStep />);
-    expect(screen.queryByTestId("inherited-section")).toBeNull();
   });
 });
 
@@ -1995,6 +1961,23 @@ describe("ConstraintsStep — période : les règles du plan, avec les gestes du
 
     expect(h.updateMut).toHaveBeenCalledTimes(1);
     expect(h.updateMut).toHaveBeenCalledWith(expect.objectContaining({ id: COPY.id, body: expect.objectContaining({ isActive: false }) }), expect.anything());
+  });
+
+  // Reprend la promesse du placement « monté en permanence » de l'ancien panneau des copies (revue #284 round 1) : une
+  // seule écriture de coche à la fois. La mutation est un observateur partagé : une seconde écriture lancée avant la fin
+  // de la première perdrait son retour, et la case semblerait ignorer le clic. Le double ne rend jamais la main
+  // (`onSettled` jamais appelé) : la première écriture reste en vol.
+  it("n'écrit qu'une coche à la fois : tant que la première est en vol, une seconde case ne publie rien", async () => {
+    const user = userEvent.setup();
+    const other = { ...COPY, id: "cp-fanion", name: "Fanion · pas avant 19:00", scopeTargetId: "t2", config: { minStartTime: "19:00" }, copiedFromId: "r-fanion" } as Constraint;
+    h.byEntry = { [PERIOD_PLAN]: [COPY, other] };
+    renderWithProviders(<ConstraintsStep />);
+
+    await user.click(within(rowOf(COPY.id) as HTMLElement).getByRole("checkbox"));
+    await user.click(within(rowOf(other.id) as HTMLElement).getByRole("checkbox"));
+
+    expect(h.updateMut).toHaveBeenCalledTimes(1);
+    expect(h.updateMut.mock.calls[0][0]).toMatchObject({ id: COPY.id });
   });
 });
 
