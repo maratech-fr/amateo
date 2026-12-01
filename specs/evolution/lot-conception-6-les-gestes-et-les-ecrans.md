@@ -662,6 +662,17 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 - (j) **`--no-grace` le dit** : son aide annonce que la saison quittée perd aussitôt ses contacts.
 - (k) **La nuit qui supprime aussi une saison N-2** : `SeasonDataPurger::purge` vide l'unité de travail Doctrine, la saison quittée chargée avant serait détachée et son drapeau `contactsClearedAt` jamais écrit ; `PurgeSeasonsCommand` la recharge avant l'écriture. Cas de test : `QuittedSeasonContactsTest::testTheNightThatAlsoDeletesAnOlderSeasonStillMarksTheQuittedSeasonCleared`.
 
+**Livrée le 2026-12-01 (PR 8a), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées :
+- (a) **`openSeasonPlan()` du contrat §5 non écrit** : `exitPeriodMode` remet `planId` à `null` (le planning de saison), et les dix appelants restent inchangés.
+- (b) **`PeriodPlanOpener`** résout le plan de l'entrée ouverte par `startPeriodMode(entryId)` puis appelle `openPlan` ; il évite de réécrire les appelants de `startPeriodMode`. Tant que `planId` est `null` en période, l'étape ne rend que l'état de la résolution et n'écrit rien.
+- (c) **Préréglages (« Fanion seul », « + importantes », « Tout le club ») et « garde ses créneaux de saison » gardés** sur l'étape Équipes d'une période (ligne 28).
+- (d) **Les passerelles d'une période restent en lecture** : leur écriture par plan est la PR 8b.
+- (e) **Masque de jours et gestes de grille d'une période restent sur leurs hooks actuels** : la PR 8c retire les tables d'exceptions.
+- (f) **La corbeille est réservée au parcours guidé, pour les gymnases aussi** ; ensuite un lien mène à « Structure du club » (`/structure`).
+- (g) **La clé de cache des lignes du plan inclut les identifiants** : une équipe créée reçoit sa case aussitôt.
+- (h) **`TEAM_COLUMNS.name` passe de `min-w-40` à `min-w-32`** : constante partagée avec le formulaire d'ajout, le plancher tient la ligne la plus chargée sur une rangée à 1280 px.
+- (i) **Limite écrite** : un `planId` périmé en mémoire (plan détruit puis recréé) n'est pas recalé ; la lecture échoue avec « Réessayer ». Disparaît en 8c.
+
 **PR 8d, contenu.** Route d'annonce ; `PUT /api/plan_teams/{id}` avec `participates: false` retire les réservations de l'équipe dans ce plan ; les séances verrouillées d'une équipe décochée ne partent plus au moteur ; réserver pour une équipe décochée est refusé ; fenêtre montée sur la case de l'étape Équipes unique (PR 8a).
 
 ### A3. Contrats nouveaux (remplacent ou complètent le §5)
@@ -962,6 +973,7 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - PR 5 — `backend/tests/CrossStack/TsFieldsMatchOpenApiSchemaTest.php:33` : le docblock cite encore « `planning/Team` » (code de test, hors de la passe de doc).
 - PR 6 — **OBLIGATOIRE avant la PR finale** : régénérer la référence visuelle « wizard coachs » (`visual-reference.spec.ts`), une seule fois après les PR 8a et 8b ; elle est rouge depuis le bandeau du Wizard sur deux lignes.
 - PR 6 — les boutons de défilement flottants du Wizard recouvrent « Ajouter l'équipe » à 768 (déjà connu).
+- PR 8a — contrôle visuel : fond atténué d'une ligne décochée en retrait des bords ; atténuation discrète d'un gymnase décoché en saison ; identité d'un gymnase en période d'aspect modifiable ; « Réessayer » sans apparence de bouton ; barré lourd du gymnase désactivé en période ; nom du gymnase répété en période ; lignes éditables pendant un échec de lecture en saison ; deux paragraphes empilés avant la liste en période ; à 1024 « Ajouter l'équipe » sous les boutons flottants de défilement ; pastille « Démo » recouverte par « Horloge » ; boutons `size-8` (32 px) de corbeille et « Liens », antérieurs ; lignes sans rang (seau « Autres ») : l'en-tête réserve la place des flèches.
 - PR 7a — `PersonEraser::sameNameCoachIds` ne signale pas une ligne d'une autre saison dont le nom a été corrigé entre-temps ; signaler aussi les lignes qui partagent l'e-mail ou le téléphone d'une ligne désignée (relecture de sécurité, confiance moyenne ; limite écrite dans `docs/security/rgpd.md`).
 - PR 7a — le motif de nom de `PersonEraser` réécrit aussi le texte des versions figées et des diagnostics pour un homonyme non désigné (perte de texte, pas une fuite).
 - PR 4 — `PlanComposition::uncheckedOf` et `noneChecked` : borne `club_id` explicite à ajouter (relecture de sécurité).
