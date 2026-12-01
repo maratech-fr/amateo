@@ -147,6 +147,26 @@ case "${1:-}" in
         *" down "* | *" down") : >"$FAKE_DOCKER_STATE" ;;
       esac
     fi
+    # Section G : la base vue par l'application suit le backend/.env.local nommé par FAKE_ENV_LOCAL
+    # (amateo_behat, amateo_local, sinon amateo_dev) ; FAKE_DB_FORCE l'impose (montage WSL figé dès
+    # le départ) ; FAKE_DB_STICKY nomme un fichier d'état : une fois amateo_behat vue, elle reste
+    # vue (montage figé APRÈS la remise en place).
+    if [[ "$all" == *current_database* && -n "${FAKE_DB_FORCE:-}${FAKE_ENV_LOCAL:-}" ]]; then
+      if [[ -n "${FAKE_DB_FORCE:-}" ]]; then
+        db=$FAKE_DB_FORCE
+      elif [[ -n "${FAKE_DB_STICKY:-}" && -s "$FAKE_DB_STICKY" ]]; then
+        db=$(cat "$FAKE_DB_STICKY")
+      elif grep -q amateo_behat "$FAKE_ENV_LOCAL" 2>/dev/null; then
+        db=amateo_behat
+      elif grep -q amateo_local "$FAKE_ENV_LOCAL" 2>/dev/null; then
+        db=amateo_local
+      else
+        db=amateo_dev
+      fi
+      if [[ -n "${FAKE_DB_STICKY:-}" && "$db" == amateo_behat ]]; then printf '%s\n' "$db" >"$FAKE_DB_STICKY"; fi
+      if [[ "$all" == *psql* ]]; then printf '%s\n' "$db"; else printf ' db\n----\n%s\n' "$db"; fi
+      exit 0
+    fi
     case "$all" in
       *pg_database*) printf 'amateo_dev\namateo_test\npostgres\n' ;;
       *psql*current_database*) printf 'amateo_dev\n' ;;
@@ -179,7 +199,7 @@ seed_repo() { # seed_repo <dossier> : un dépôt qui porte les vrais Makefiles e
   mkdir -p "$dest"
   for f in Makefile backend/Makefile engine/Makefile frontend/Makefile docker-compose.yml \
     docker-compose.test.yml docker-compose.worktree.yml .env.dist .env.epreuve.dist .gitignore backend/.env \
-    backend/scripts/with-sandbox.sh; do
+    backend/scripts/with-sandbox.sh backend/scripts/with-behat-base.sh; do
     if [[ -f "$SRC/$f" ]]; then
       mkdir -p "$dest/$(dirname "$f")"
       cp -p "$SRC/$f" "$dest/$f"
@@ -954,6 +974,172 @@ sweep "$MAIN"
 assert_sweep_ran "F8"
 assert_removed "F8 worktree supprimé à la main" "amateo-test-$H_E"
 assert_err_line "F8 compte" "test-sweep : 3 stacks orphelines retirées"
+
+# ============================================================================== G. base de Behat
+# Promesse : Behat a sa base, amateo_behat, qui ne contient jamais rien au fondateur ; un run, réussi,
+# raté, interrompu ou tué, ne laisse jamais le poste pointé sur la mauvaise base sans le dire.
+# `with-behat-base.sh` bascule l'application sur amateo_behat le temps d'une commande et rend le mode
+# jeu (backend/.env.local) à l'identique ; les autres scripts mutateurs refusent amateo_behat.
+# Le refus côté scénario (BaseContext::refusalFor) : Unit/Behat/BehatBaseGuardTest ; la recette
+# `make -C backend behat` : Unit/Scripts/WorktreeTestRoutingTest::testBehatRecipeRunsOnItsOwnBase.
+# Hors banc (faux docker sans Redis ni Postgres) : l'attente de la file Redis vide avant de rendre le
+# mode jeu, et le run entier — stack d'épreuve.
+section "G. with-behat-base : Behat sur sa base, le mode jeu rendu (exécution réelle sous faux docker)"
+unset FAKE_DOCKER_PROJECTS
+
+WBB_REL=backend/scripts/with-behat-base.sh
+check "with-behat-base.sh doit exister" test -f "$SRC/$WBB_REL"
+check "behat-base-env.sh doit exister" test -f "$SRC/backend/scripts/lib/behat-base-env.sh"
+
+G_ENV_LOCAL="$MAIN/backend/.env.local"
+G_VAR="$MAIN/backend/var"
+G_TMPDIR="$tmp/g-tmpdir"
+G_CAPTURE="$tmp/g-capture"
+G_SENTINEL="$tmp/g-commande-lancee"
+mkdir -p "$G_TMPDIR"
+export FAKE_ENV_LOCAL="$G_ENV_LOCAL"
+# La commande enveloppée : relève ce que voit le run (son .env.local, la copie du mode jeu sous
+# backend/var/), puis sort avec le code demandé, ou joue le geste demandé.
+G_CMD="$tmp/g-cmd.sh"
+cat >"$G_CMD" <<EOF
+#!/usr/bin/env bash
+touch "$G_SENTINEL"
+cp -p "$G_ENV_LOCAL" "$G_CAPTURE" 2>/dev/null || : >"$G_CAPTURE"
+case "\${1:-0}" in
+  term) kill -TERM "\$PPID"; exit 0 ;;
+  play) printf 'DATABASE_URL="postgresql://amateo_app:x@postgres:5432/amateo_local?serverVersion=16"\n# make play rejoué pendant le run\n' >"$G_ENV_LOCAL"; exit 0 ;;
+  *) exit "\$1" ;;
+esac
+EOF
+chmod +x "$G_CMD"
+PLAY_ENV='# édité à la main par le fondateur
+DATABASE_URL="postgresql://amateo_app:app_user_password@postgres:5432/amateo_local?serverVersion=16&charset=utf8"
+'
+g_play() { printf '%s' "$PLAY_ENV" >"$G_ENV_LOCAL"; touch -d '2026-01-02 03:04:05' "$G_ENV_LOCAL"; }
+g_run() { # g_run <argument de la commande enveloppée> : depuis le principal, journal remis à zéro
+  rm -f "$G_SENTINEL" "$G_CAPTURE"
+  reset_log
+  mk_out=$(TMPDIR="$G_TMPDIR" PATH="$bin:$PATH" bash "$MAIN/$WBB_REL" bash "$G_CMD" "$1" 2>&1)
+  mk_rc=$?
+}
+g_same_as_play() { [[ -f "$G_ENV_LOCAL" && "$(cat "$G_ENV_LOCAL")" == "$(printf '%s' "$PLAY_ENV")" ]]; }
+g_line_of() { grep -nF -- "$1" "$FAKE_DOCKER_LOG" | head -n 1 | cut -d: -f1; }
+clear_label
+
+# G1 — behat-base-env.sh : les deux URL de backend/.env (mêmes rôles), vers amateo_behat seulement.
+want=$(grep -E '^DATABASE_(ADMIN_)?URL=' "$MAIN/backend/.env" | sed 's#/amateo_dev?#/amateo_behat?#')
+got=$(bash "$MAIN/backend/scripts/lib/behat-base-env.sh" 2>/dev/null)
+if [[ -n "$want" && "$got" == "$want" ]]; then pass; else fail "G1 behat-base-env.sh : attendu « $want », obtenu « $got »"; fi
+
+# G2 — mode jeu, commande en échec : la commande voit amateo_behat, son code retour sort, le mode jeu
+# revient à l'identique, la copie est sous backend/var/ (jamais un mktemp), la base est recréée de
+# zéro puis migrée et seedée, les consommateurs long-vivants rechargent aux deux bascules.
+g_play
+g_run 3
+if [[ "$mk_rc" -eq 3 ]]; then pass; else fail "G2 : code retour de la commande (3) attendu, obtenu $mk_rc : $(printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G2 : la commande a été lancée" test -e "$G_SENTINEL"
+cp -p "$G_CAPTURE" "$G_CAPTURE.g2" 2>/dev/null || : >"$G_CAPTURE.g2"
+if grep -q amateo_behat "$G_CAPTURE" 2>/dev/null && ! grep -q amateo_local "$G_CAPTURE"; then pass; else fail "G2 : pendant la commande, backend/.env.local doit viser amateo_behat seulement"; fi
+check "G2 : mode jeu rendu à l'identique (contenu)" g_same_as_play
+if [[ "$(stat -c %Y "$G_ENV_LOCAL" 2>/dev/null)" == "$(date -d '2026-01-02 03:04:05' +%s)" ]]; then pass; else fail "G2 : mode jeu rendu à l'identique (date conservée, jamais réécrit)"; fi
+if grep -rqxF -- 'DATABASE_URL="postgresql://amateo_app:app_user_password@postgres:5432/amateo_local?serverVersion=16&charset=utf8"' "$G_VAR" 2>/dev/null; then
+  pass
+else
+  fail "G2 : la copie du mode jeu va sous backend/var/ (chemin fixe), introuvable"
+fi
+if [[ -z "$(ls -A "$G_TMPDIR")" ]]; then pass; else fail "G2 : rien ne s'écrit sous TMPDIR (copie dans un mktemp ?) : $(ls -A "$G_TMPDIR")"; fi
+drop_at=$(g_line_of 'doctrine:database:drop')
+create_at=$(g_line_of 'doctrine:database:create')
+migrate_at=$(g_line_of 'doctrine:migrations:migrate')
+if [[ -n "$drop_at" && -n "$create_at" && -n "$migrate_at" && "$drop_at" -lt "$create_at" && "$create_at" -lt "$migrate_at" ]]; then
+  pass
+else
+  fail "G2 : amateo_behat recréée de zéro (drop ${drop_at:-absent} < create ${create_at:-absent} < migrate ${migrate_at:-absent})"
+fi
+check "G2 : create par la connexion admin" grep -qE 'doctrine:database:create.*--connection admin' "$FAKE_DOCKER_LOG"
+for seed in app:bccl:seed app:school-holidays:seed app:public-holidays:seed; do
+  check "G2 : seed $seed" log_has "$seed"
+done
+if [[ "$(grep -cE '^compose .*restart.*messenger-worker' "$FAKE_DOCKER_LOG")" -ge 2 ]]; then pass; else fail "G2 : worker et cron redémarrés aux deux bascules"; fi
+
+# G3 — Ctrl-C (TERM) en plein run : le mode jeu revient quand même.
+g_play
+g_run term
+check "G3 : la commande a été lancée" test -e "$G_SENTINEL"
+check "G3 : TERM en plein run, mode jeu rendu à l'identique" g_same_as_play
+
+# G4 — sans mode jeu : .env.local absent avant, absent après ; code retour 0 propagé.
+rm -f "$G_ENV_LOCAL"
+g_run 0
+if [[ "$mk_rc" -eq 0 ]]; then pass; else fail "G4 : sans mode jeu, la commande réussie rend 0, obtenu $mk_rc : $(printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G4 : .env.local absent avant, absent après" test ! -e "$G_ENV_LOCAL"
+
+# G5 — la base RÉELLEMENT visée n'est pas amateo_behat (montage WSL figé) : abandon, rien d'écrit,
+# commande non lancée, mode jeu rendu.
+g_play
+FAKE_DB_FORCE=amateo_local g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G5 : base visée amateo_local, le script doit abandonner"; fi
+check "G5 : commande non lancée" test ! -e "$G_SENTINEL"
+if grep -qE 'doctrine:database:(drop|create)|doctrine:migrations:migrate|:seed' "$FAKE_DOCKER_LOG"; then
+  fail "G5 : écriture malgré une base visée autre qu'amateo_behat : $(grep -m1 -E 'database:|migrations:|:seed' "$FAKE_DOCKER_LOG")"
+else
+  pass
+fi
+check "G5 : mode jeu rendu à l'identique" g_same_as_play
+
+# G6 — un run tué (kill -9) a laissé le .env.local de Behat : au départ, refus nommé, rien d'écrit,
+# commande non lancée, la copie du mode jeu sous backend/var/ intacte. Le .env.local marqué est
+# celui que le script a lui-même écrit (G2), le texte de la marque n'est pas figé ici.
+cp -p "$G_CAPTURE.g2" "$G_ENV_LOCAL"
+check "G6 banc : le .env.local de Behat relevé en G2 vise amateo_behat" grep -q amateo_behat "$G_ENV_LOCAL"
+var_before=$(cd "$G_VAR" 2>/dev/null && find . -type f -exec sha1sum {} + | sort)
+marked_before=$(sha1sum "$G_ENV_LOCAL")
+g_run 0
+if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'un run Behat précédent a été interrompu' && printf '%s' "$mk_out" | grep -qF 'make play'; then
+  pass
+else
+  fail "G6 : .env.local marqué au départ, refus « un run Behat précédent a été interrompu ; make play … » attendu (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 2)"
+fi
+check "G6 : commande non lancée" test ! -e "$G_SENTINEL"
+if [[ "$(sha1sum "$G_ENV_LOCAL")" == "$marked_before" ]]; then pass; else fail "G6 : le .env.local marqué ne doit pas être touché"; fi
+if [[ "$(cd "$G_VAR" 2>/dev/null && find . -type f -exec sha1sum {} + | sort)" == "$var_before" ]]; then pass; else fail "G6 : la copie du mode jeu sous backend/var/ ne doit pas être écrasée"; fi
+if grep -qE 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG"; then fail "G6 : rien ne s'exécute avant le refus : $(grep -m1 -E 'restart|doctrine:|:seed' "$FAKE_DOCKER_LOG")"; else pass; fi
+
+# G7 — le fondateur a refait `make play` pendant le run : le .env.local n'est plus celui de Behat
+# (marque absente), le trap n'y touche pas.
+g_play
+g_run play
+if grep -qF 'make play rejoué pendant le run' "$G_ENV_LOCAL" 2>/dev/null; then pass; else fail "G7 : un .env.local réécrit pendant le run (make play) ne doit pas être remplacé à la sortie"; fi
+
+# G8 — après remise en place, la base visée n'est pas celle d'avant (montage figé sur amateo_behat) :
+# erreur bruyante qui nomme la base attendue, code retour non nul même si la commande a réussi.
+g_play
+: >"$tmp/g-sticky"
+FAKE_DB_STICKY="$tmp/g-sticky" g_run 0
+if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'amateo_local'; then
+  pass
+else
+  fail "G8 : après remise en place la base visée reste amateo_behat, erreur nommant amateo_local attendue (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 2)"
+fi
+
+# G9 — worktree nu : refus avant toute écriture (modèle backend/Makefile, liste fermée du mode nu).
+write_nu_env "$WT_A"
+rm -f "$WT_A/backend/.env.local" "$G_SENTINEL"
+run_tool bash "$WT_A/$WBB_REL" bash "$G_CMD" 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G9 : with-behat-base.sh doit refuser un worktree nu"; fi
+check "G9 : commande non lancée" test ! -e "$G_SENTINEL"
+check "G9 : aucun .env.local écrit" test ! -e "$WT_A/backend/.env.local"
+check "G9 : aucun appel compose" no_compose_called
+
+# G10 — les autres scripts mutateurs refusent amateo_behat (seuls amateo_dev et *_test passent).
+FAKE_DB_FORCE=amateo_behat run_tool bash "$MAIN/backend/scripts/lib/sandbox-guard.sh"
+if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'cible refusée « amateo_behat »'; then
+  pass
+else
+  fail "G10 : sandbox-guard doit refuser amateo_behat (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 1)"
+fi
+rm -f "$G_ENV_LOCAL"
+unset FAKE_ENV_LOCAL
 
 # ==============================================================================
 printf '%d vérifications passées, %d échouées\n' "$passes" "$failures"

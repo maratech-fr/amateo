@@ -977,6 +977,31 @@ final class CiWorkflowRegimeTest extends TestCase
     }
 
     /**
+     * Promesse : en CI, Behat tourne sur SA base `amateo_behat`, jamais sur `amateo_dev` — le step
+     * « Prepare .env » écrit `backend/.env.local` par la maison unique du nom
+     * (`backend/scripts/lib/behat-base-env.sh`), et la base est créée par la connexion admin AVANT
+     * la première migration (une base neuve n'existe pas sur le serveur). Le refus de toute autre
+     * base au premier scénario : `Unit/Behat/BehatBaseGuardTest`.
+     */
+    public function testBehatRunsOnItsOwnBaseCreatedBeforeTheFirstMigration(): void
+    {
+        $job = $this->job('.github/workflows/ci.yml', 'functional-tests');
+
+        $prepare = $this->str($this->namedStep($job, 'functional-tests', 'Prepare .env')['run'] ?? null);
+        self::assertStringContainsString('bash backend/scripts/lib/behat-base-env.sh > backend/.env.local', $prepare, '`functional-tests` « Prepare .env » : `backend/.env.local` s\'écrit par `behat-base-env.sh` (Behat vise amateo_behat).');
+
+        $runs = implode("\n", array_map(fn (array $step): string => $this->str($step['run'] ?? null), $this->steps($job, 'functional-tests')));
+        $envAt = strpos($runs, 'behat-base-env.sh');
+        $createAt = strpos($runs, 'doctrine:database:create --if-not-exists --connection admin');
+        $migrateAt = strpos($runs, 'doctrine:migrations:migrate');
+
+        self::assertNotFalse($createAt, '`functional-tests` : la base de Behat se crée par `doctrine:database:create --if-not-exists --connection admin`.');
+        self::assertNotFalse($migrateAt, '`functional-tests` : témoin — aucune migration dans le job.');
+        self::assertLessThan($migrateAt, $createAt, '`functional-tests` : la base se crée AVANT la première migration.');
+        self::assertLessThan($createAt, (int) $envAt, '`functional-tests` : `.env.local` pointe sur amateo_behat AVANT la création de la base.');
+    }
+
+    /**
      * R8 — Promesse : les hooks du runner nettoient ce qu'un job a laissé (stack, volumes,
      * réseaux, tags, fichiers root) sans JAMAIS faire échouer un job, et la configuration copiée
      * dans la VM est complète et lisible.

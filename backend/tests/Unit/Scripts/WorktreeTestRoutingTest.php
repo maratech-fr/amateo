@@ -134,6 +134,21 @@ final class WorktreeTestRoutingTest extends TestCase
         self::assertMatchesRegularExpression('/^ test-sweep /', $prerequisites[1] ?? '', 'Premier prérequis de tests-complete.');
     }
 
+    /**
+     * `make -C backend behat` joue Behat sur SA base, amateo_behat, par `with-behat-base.sh` — et
+     * n'appelle plus `sandbox-guard.sh`, qui refuse amateo_behat (seuls amateo_dev et *_test y
+     * passent) : la recette mourrait au départ. Angle nommé : le texte de la recette ; le
+     * comportement du script (bascule, remise du mode jeu, refus) : section G de
+     * `backend/scripts/lib/stack-resolve-test.sh`.
+     */
+    public function testBehatRecipeRunsOnItsOwnBase(): void
+    {
+        $recipe = $this->recipe('backend/Makefile', 'behat');
+
+        self::assertStringContainsString('with-behat-base.sh', $recipe, 'La recette `behat` passe par `scripts/with-behat-base.sh`.');
+        self::assertStringNotContainsString('sandbox-guard.sh', $recipe, 'La recette `behat` n\'appelle plus `sandbox-guard.sh` (il refuse amateo_behat).');
+    }
+
     /** La purge des transactions zombies et la cible amateo_test restent le rail de la base de test. */
     public function testDbInitTestIsUnchanged(): void
     {
