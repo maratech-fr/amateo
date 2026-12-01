@@ -780,6 +780,21 @@ class T7FamiliesMatchCi(ReleveCase):
             with self.subTest(step=name):
                 self.assertEqual(VRAI_BUG, self.classify(synth_job(name), synth(["some output line"])).cause)
 
+    def test_steps_of_the_volume_ratchet_are_classified_in_their_family(self):
+        """Steps nés ou renommés avec le cliquet de volume et l'image e2e (lot ci-stable, PR 10) :
+        la garde du volume et son self-test sont des outils, le seed de la base Behat est de
+        l'appli, l'image e2e se construit comme les autres images (infra). Un nom hors table
+        tomberait en « inconnu » ; l'existence de chaque préfixe dans ci.yml est gardée par T7."""
+        cases = {
+            "Test volume never rises": M.OUTIL,
+            "test-volume self-test": M.OUTIL,
+            "Seed the Behat base": M.APPLI,
+            "Build the e2e image": M.INFRA_STEP,
+        }
+        for name, family in cases.items():
+            with self.subTest(step=name):
+                self.assertEqual(family, M.step_family(name))
+
     def test_step_outside_the_table_is_unknown_with_its_name(self):
         """Ancien nom de step du lot des 71 (Blocking Tests, job 125032935526)."""
         v = self.classify(synth_job("PeriodPlanBirthTest"), synth(["some output line"]))
