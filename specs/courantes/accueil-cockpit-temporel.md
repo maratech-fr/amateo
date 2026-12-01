@@ -541,7 +541,7 @@ saison en cours.
     entre désormais dans le payload). Un planning **VALIDÉ** (en vigueur, lecture seule) est
     **MUET** : aucun signal, ni bandeau ni pastille — on le retravaille avant de régénérer
     (`stalenessMessage`, `frontend/src/features/planning/lib/staleness.ts`, consommé par
-    `PlanningPage.tsx`). Le même hash grise le bouton « Régénérer » quand il égale le snapshot.
+    `PlanningBanners.tsx`). Le même hash grise le bouton « Régénérer » quand il égale le snapshot.
   - **Sur une indisponibilité déjà découpée** (mère `closure` segmentée en début/milieu/fin,
     exclusif de `redatable`), « Modifier les dates de … » passe par un **aperçu puis
     confirmation** : le bouton s'intitule « Voir les effets » tant qu'aucun aperçu n'est chargé,

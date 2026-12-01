@@ -65,7 +65,7 @@ via `POST /generate` ; backend → frontend via Mercure SSE `/clubs/{clubId}/sch
   (`seasonPlan.chosenScheduleId`, ADR-0002, via `pickLandingScheduleId`) ne l'emporte QUE sur la
   page `/planning` autonome et au cockpit ; il ne pilote **plus** l'atterrissage embarqué
   (`pickLanding.test.ts` garde le chemin autonome, `PlanningPage.test.tsx` l'embarqué — la
-  préférence est dérivée de `embedded` dans `PlanningPage.tsx`, pas un one-shot). **En mode
+  préférence est dérivée de `embedded` dans `lib/useVersionLanding.ts`, pas un one-shot). **En mode
   saison**, `scopePlanId` est `null` : l'embarqué se pose sur la version chargée (règle ci-dessus),
   l'autonome sur celle que le plan SEASON pointe (sinon la dernière terminée). **En mode
   période**, `scopePlanId` porte l'id du plan de période : l'écran embarqué ne connaît QUE les
