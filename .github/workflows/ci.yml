@@ -2122,14 +2122,18 @@ jobs:
           python3 -I scripts/suite-time.py --suite behat --seconds "$SECONDS"
 
       # Un export PDF qui échoue en DÉBUT de suite sort de la queue de 120 lignes : ses lignes
-      # (`PDF export failed` côté handler, `Generation error` côté pdf-worker) sont extraites
-      # à part, sur tout le journal. `|| true` : grep rend 1 quand rien ne correspond.
+      # (`PDF export failed` et le réessai `PDF export attempt failed` côté handler, `Generation
+      # error` côté pdf-worker) sont extraites à part, sur tout le journal, avec leur trace ; les
+      # durées par phase de chaque rendu (`PDF render ok|failed`, une ligne) suivent, sans contexte.
+      # `|| true` : grep rend 1 quand rien ne correspond.
       - name: Dump service logs on failure
         if: failure()
         run: |
           docker compose logs --tail 120 php-fpm engine messenger-worker pdf-worker
           echo '--- PDF export failures (whole log) ---'
-          docker compose logs --no-color messenger-worker pdf-worker | grep -E -A20 'PDF export failed|Generation error' || true
+          docker compose logs --no-color messenger-worker pdf-worker | grep -E -A20 'PDF export failed|PDF export attempt failed|Generation error' || true
+          echo '--- PDF render durations (whole log) ---'
+          docker compose logs --no-color pdf-worker | grep -E 'PDF render (ok|failed)' || true
 
       # Démonte TOUJOURS la stack du job (conteneurs, volumes, images locales, orphelins) — même
       # job rouge ou annulé en cours : le démon du runner auto-hébergé est partagé et persistant.

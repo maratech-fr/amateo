@@ -15,6 +15,7 @@ use LogicException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Mercure\HubInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as HttpClientExceptionInterface;
 use Throwable;
 
 #[AsMessageHandler]
@@ -68,15 +69,17 @@ final readonly class ExportPdfHandler
         $this->entityManager->flush();
 
         try {
-            $result = $this->pdfGenerator->generate($schedule, $message->getVenueId(), $message->getShowCoaches(), $message->getShowOccupancies());
+            $result = $this->renderRetryingOnce($schedule, $message, $clubId);
             $schedule->setPdfExportStatus('completed');
             $schedule->setPdfExportUrl($result['pdf']);
         } catch (Throwable $e) {
             // Without this line a failed export leaves no trace: which timeout
             // fired (HTTP to pdf-worker, browser launch, page load) is in $e.
+            // `error` carries the message as a string: console output folds the object.
             $this->logger->error('PDF export failed', [
                 'scheduleId' => $schedule->getId(),
                 'clubId' => $clubId,
+                'error' => $e->getMessage(),
                 'exception' => $e,
             ]);
             $schedule->setPdfExportStatus('failed');
@@ -85,6 +88,50 @@ final readonly class ExportPdfHandler
 
         $this->entityManager->flush();
         $this->publishProgress($schedule);
+    }
+
+    /**
+     * A render that fails because the exchange with pdf-worker failed (unreachable, 30 s idle
+     * timeout) is retried once. Any other failure is deterministic: a second identical render
+     * would change nothing, so it is rethrown at once.
+     *
+     * @return array{pdf: string}
+     */
+    private function renderRetryingOnce(Schedule $schedule, ExportPdfMessage $message, string $clubId): array
+    {
+        try {
+            return $this->render($schedule, $message);
+        } catch (Throwable $e) {
+            if (!$this->isHttpClientFailure($e)) {
+                throw $e;
+            }
+            $this->logger->warning('PDF export attempt failed, retrying once', [
+                'scheduleId' => $schedule->getId(),
+                'clubId' => $clubId,
+                'error' => $e->getMessage(),
+                'attempt' => 1,
+            ]);
+        }
+
+        return $this->render($schedule, $message);
+    }
+
+    /** @return array{pdf: string} */
+    private function render(Schedule $schedule, ExportPdfMessage $message): array
+    {
+        return $this->pdfGenerator->generate($schedule, $message->getVenueId(), $message->getShowCoaches(), $message->getShowOccupancies());
+    }
+
+    /** True when an HTTP client exception (pdf-worker unreachable, idle timeout) is in the cause chain. */
+    private function isHttpClientFailure(Throwable $e): bool
+    {
+        for ($cause = $e; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
+            if ($cause instanceof HttpClientExceptionInterface) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function findSchedule(string $scheduleId): ?Schedule
