@@ -13,7 +13,8 @@
 #   4. copie du backend/.env.local présent (mode jeu) dans un chemin FIXE sous backend/var/ (contenu
 #      et date préservés ; une copie marquée = abandon), écriture du sien (marque +
 #      lib/behat-base-env.sh) par fichier voisin puis mv (écriture ratée = abandon, .env.local
-#      intact), worker et cron redémarrés (ils tiennent la base en mémoire) ;
+#      intact), puis worker et cron ARRÊTÉS (compose stop ; ils se reconnectent à la base visée et
+#      bloqueraient le drop de amateo_behat ; arrêt raté = abandon) ;
 #   5. naissance de amateo_behat si elle n'existe pas (create --if-not-exists, connexion admin,
 #      cible figée par les URL de Behat en variables d'environnement ; non destructeur ; échec =
 #      abandon), puis preuve par current_database(), lue via .env.local, connexions applicative ET
@@ -21,12 +22,14 @@
 #      n'est pas lancée ;
 #   6. amateo_behat recréée de zéro (drop, create admin, migrations, trois seeds), chaque geste
 #      portant les URL de Behat en variables d'environnement (un .env.local réécrit par un autre
-#      terminal après la preuve ne déplace pas la cible), puis la commande ;
-#   7. à la sortie (succès, échec, TERM/INT/HUP ; un second signal est ignoré) : attente bornée de
-#      la file Messenger vide, remise du mode jeu SEULEMENT si backend/.env.local porte encore la
-#      marque (sinon `make play`/`make sandbox` a été rejoué pendant le run : rien n'est écrasé),
-#      worker et cron redémarrés, puis preuve que la base visée est celle d'avant le run — sinon
-#      erreur et code retour non nul.
+#      terminal après la preuve ne déplace pas la cible), puis worker et cron démarrés (compose
+#      start, ils lisent le .env.local de Behat), puis la commande ;
+#   7. à la sortie (succès, échec, abandon, TERM/INT/HUP ; un second signal est ignoré) : attente
+#      bornée de la file Messenger vide, remise du mode jeu SEULEMENT si backend/.env.local porte
+#      encore la marque (sinon `make play`/`make sandbox` a été rejoué pendant le run : rien n'est
+#      écrasé), worker et cron relancés dans les deux cas dès que le script les a arrêtés, puis
+#      (mode jeu remis) preuve que la base visée est celle d'avant le run — sinon erreur et code
+#      retour non nul.
 # Code retour : celui de la commande, sauf abandon ou remise en place non prouvée.
 #
 # Ne source pas sandbox-guard.sh : elle refuse amateo_behat (seuls amateo_dev et *_test y passent).
@@ -92,6 +95,9 @@ restart_workers() {
   compose restart messenger-worker cron-runner >/dev/null 2>&1 || true
 }
 
+# 1 dès que le script tente d'arrêter worker et cron : la sortie les relance alors dans tous les cas.
+WORKERS_STOPPED=0
+
 # Base RÉELLEMENT visée (toute la précédence dotenv, .env.local compris) — idiome de sandbox-guard.sh.
 # Vide si la stack est à l'arrêt. `target_db --connection admin` lit la connexion admin.
 target_db() {
@@ -133,7 +139,7 @@ on_exit() {
     else
       rm -f "$ENV_LOCAL"
     fi
-    restart_workers
+    [[ "$WORKERS_STOPPED" -eq 1 ]] && restart_workers
     after="$(target_db || true)"
     if [[ "$after" != "$BEFORE_DB" ]]; then
       echo "==> with-behat-base: ERREUR — après remise en place, l'application vise « ${after:-non résolue} », pas « $BEFORE_DB » comme avant le run." >&2
@@ -144,6 +150,7 @@ on_exit() {
     fi
   else
     echo "==> with-behat-base: backend/.env.local n'est plus celui de Behat (make play ou make sandbox rejoué pendant le run) : il n'est pas touché." >&2
+    [[ "$WORKERS_STOPPED" -eq 1 ]] && restart_workers
   fi
   release_lock
   exit "$rc"
@@ -180,7 +187,13 @@ if ! mv -f "$ENV_LOCAL_NEXT" "$ENV_LOCAL"; then
   echo "==> with-behat-base: ABANDON — mise en place du .env.local de Behat impossible. Rien n'est effacé ni écrit." >&2
   exit 1
 fi
-restart_workers
+# Worker et cron se reconnectent à la base visée : connectés à amateo_behat, ils bloqueraient son
+# drop (« being accessed by other users »). Arrêtés jusqu'après le dernier seed.
+WORKERS_STOPPED=1
+if ! compose stop messenger-worker cron-runner >&2; then
+  echo "==> with-behat-base: ABANDON — arrêt de messenger-worker et cron-runner impossible. Rien n'est effacé." >&2
+  exit 1
+fi
 echo "==> with-behat-base: bascule vers amateo_behat (stack précédente : « $BEFORE_DB »)." >&2
 
 # Gestes sur amateo_behat (naissance ci-dessous, puis recréation après la preuve) : la cible est
@@ -217,6 +230,8 @@ behat_console "$APP_URL" doctrine:migrations:migrate --no-interaction >&2 || exi
 behat_console "$ADMIN_URL" app:bccl:seed --no-interaction >&2 || exit 1
 behat_console "$APP_URL" app:school-holidays:seed --no-interaction >&2 || exit 1
 behat_console "$APP_URL" app:public-holidays:seed --no-interaction >&2 || exit 1
+# Démarrés sur la base prête : ils lisent le .env.local de Behat.
+compose start messenger-worker cron-runner >&2 || exit 1
 
 "$@"
 exit $?
