@@ -89,11 +89,12 @@ final readonly class TeamUncheck
         $connection = $this->entityManager->getConnection();
         $params = ['p' => $planId, 't' => $teamId];
         [$groups, $groupsLeft] = $this->groups($planId, $teamId);
+        $lockedSessions = $this->lockedSessions($planId, $teamId);
 
         $counts = [
             'plan_team_reservation' => \count($own),
             'plan_team_group_reservation' => \count($group),
-            'plan_team_locked_session' => \count($this->lockedSessions($planId, $teamId)),
+            'plan_team_locked_session' => \count($lockedSessions),
             'plan_team_rule' => (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = :p AND scope = \'TEAM\' AND scope_target_id = :t AND is_active', $params),
             'plan_team_link' => (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = :p AND (team_a_id = :t OR team_b_id = :t)', $params),
             'plan_team_group' => $groups,
@@ -108,9 +109,15 @@ final readonly class TeamUncheck
             }
         }
 
+        // Le jeton engage les objets retirés, pas leur nombre : une réservation remplacée par une autre l'invalide.
+        $reservationIds = array_map(static fn (Reservation $reservation): string => $reservation->getId(), array_merge($own, $group));
+        $sessionIds = array_map(static fn (ScheduleSlotTemplate $slot): string => $slot->getId(), $lockedSessions);
+        sort($reservationIds);
+        sort($sessionIds);
+
         return [
             'lines' => $lines,
-            'confirmToken' => hash_hmac('sha256', json_encode(['plan_team_uncheck', $planId, $teamId, $lines], \JSON_THROW_ON_ERROR), $this->secret),
+            'confirmToken' => hash_hmac('sha256', json_encode(['plan_team_uncheck', $planId, $teamId, $lines, $reservationIds, $sessionIds], \JSON_THROW_ON_ERROR), $this->secret),
         ];
     }
 
