@@ -246,7 +246,7 @@ export const WIZARD_TEXTS = {
   occupancyDayLabel: "Jour",
   occupancyStartLabel: "Début",
   occupancyDurationLabel: "Durée",
-  occupancyDeleteTitle: (label: string) => `Supprimer l'occupation « ${label} » ?`,
+  occupancyDeleteTitle: (label: string) => `Supprimer l'occupation «\u00A0${label}\u00A0»\u00A0?`,
   occupancyDeleteDescription: "Elle disparaît de la grille et des exports. Le planning ne change pas.",
   matchAccessHint: "accès match modifiable en bas de l'écran uniquement",
   matchAccessHeading: (name: string) => `Accès match de « ${name} » (créneaux accordés les jours de match)`,

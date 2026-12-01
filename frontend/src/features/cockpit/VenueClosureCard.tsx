@@ -8,6 +8,7 @@ import { Button } from "@/shared/components/ui/button";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { Modal } from "@/shared/components/ui/modal";
+import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { toast } from "@/shared/stores/toastStore";
 
@@ -70,9 +71,6 @@ export function VenueClosureCard() {
     } else {
       lines.push(COCKPIT_TEXTS.deleteClosureBare);
     }
-    for (const line of deletionImpact.data?.lines ?? []) {
-      lines.push(`${line.count} ${line.count > 1 ? line.many : line.one}`);
-    }
     if (true === impact?.removedAtDeclaration) {
       lines.push(COCKPIT_TEXTS.deleteClosureNothingRestored);
     }
@@ -83,6 +81,29 @@ export function VenueClosureCard() {
       }
     }
     return lines;
+  };
+  const impactLines = (deletionImpact.data?.lines ?? []).map((line) => `${line.count} ${line.count > 1 ? line.many : line.one}`);
+
+  // L'annonce du serveur suit la ligne du planning ; forte, elle se lit comme destructive.
+  const deletionDescription = (entry: CalendarEntry) => {
+    const [head, ...tail] = deletionLines(entry);
+    return (
+      <div className="flex flex-col gap-1">
+        <span>{head}</span>
+        {impactLines.length > 0 && strongDeletion ? (
+          <NoticeBanner tone="destructive">
+            {impactLines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </NoticeBanner>
+        ) : (
+          impactLines.map((line) => <span key={line}>{line}</span>)
+        )}
+        {tail.map((line) => (
+          <span key={line}>{line}</span>
+        ))}
+      </div>
+    );
   };
 
   const confirmDelete = () => {
@@ -154,15 +175,7 @@ export function VenueClosureCard() {
       <ConfirmDialog
         open={null !== pendingDelete}
         title={COCKPIT_TEXTS.deleteClosureTitle(pendingDelete?.title ?? "")}
-        description={
-          null !== pendingDelete ? (
-            <span className="flex flex-col gap-1">
-              {deletionLines(pendingDelete).map((line) => (
-                <span key={line}>{line}</span>
-              ))}
-            </span>
-          ) : null
-        }
+        description={null !== pendingDelete ? deletionDescription(pendingDelete) : null}
         confirmLabel={COCKPIT_TEXTS.deleteCta}
         destructive
         confirmDisabled={deletionImpact.isLoading || deletionImpact.isError}

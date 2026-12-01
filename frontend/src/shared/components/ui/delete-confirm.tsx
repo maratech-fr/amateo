@@ -1,6 +1,7 @@
 import type { DeletionImpact, DeletionImpactPlan } from "@/shared/api/deletionImpact";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
+import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 
 /** « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». */
 function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean): string {
@@ -89,6 +90,18 @@ export function DeleteConfirm({
   // porté par le serveur). placedFixtures = 0 → la puce n'existe de toute façon pas.
   const lines = (impact?.lines ?? []).filter((line) => !(placedFixtures > 0 && "venue_fixture" === line.key));
   const plans = impact?.plans ?? [];
+  const impactLines = (
+    <>
+      La suppression de « {entityName} » retirera aussi&nbsp;:
+      <ul className="mt-2 list-disc space-y-0.5 pl-5">
+        {lines.map((line) => (
+          <li key={line.one}>
+            {line.count} {line.count > 1 ? line.many : line.one}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
   const description = (
     <>
       {undefined !== note ? <p className="mb-3 text-foreground">{note}</p> : null}
@@ -101,18 +114,8 @@ export function DeleteConfirm({
             // Ne JAMAIS présenter un impact inconnu comme un impact vide.
             <p className="font-medium text-foreground">Impossible de vérifier ce que cette suppression emportera. Réessayez plus tard.</p>
           ) : null}
-          {lines.length > 0 ? (
-            <>
-              La suppression de « {entityName} » retirera aussi&nbsp;:
-              <ul className="mt-2 list-disc space-y-0.5 pl-5">
-                {lines.map((line) => (
-                  <li key={line.one}>
-                    {line.count} {line.count > 1 ? line.many : line.one}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
+          {/* Une annonce forte (le serveur le dit) se lit comme destructive ; une annonce faible reste neutre. */}
+          {lines.length > 0 ? strong ? <NoticeBanner tone="destructive">{impactLines}</NoticeBanner> : impactLines : null}
           {/* Bulle, PR 2 — chaque planning touché, servi par le serveur, période terminée comprise ; après la
               suppression, ceux qui ne sont pas terminés se diront « à revoir ». */}
           {plans.length > 0 ? (
@@ -167,7 +170,7 @@ export function DeleteConfirm({
   return (
     <ConfirmDialog
       open={open}
-      title={`Supprimer « ${entityName} » ?`}
+      title={`Supprimer «\u00A0${entityName}\u00A0»\u00A0?`}
       description={description}
       confirmLabel={confirmLabel}
       destructive
