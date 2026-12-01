@@ -18,7 +18,30 @@ const MARGIN = 24;
 // the plain 24px. availH shrinks by the same amount so the grid never spills onto page 2.
 const FOOTER_MARGIN = 40;
 
-async function generateFiles(html, filename, landscape, multiSection, footerTemplate) {
+// Durées (ms) des phases d'un rendu — lancement du navigateur, chargement de la page, impression
+// — pour nommer la phase lente d'un rendu qui traîne. Ne porte que des mesures, aucune donnée du
+// club. `current` reste sur la phase en cours si elle lève.
+function phaseTimer() {
+  const startedAt = Date.now();
+  const durations = {};
+  const timer = {
+    current: null,
+    async run(name, fn) {
+      timer.current = name;
+      const t = Date.now();
+      const result = await fn();
+      durations[`${name}Ms`] = Date.now() - t;
+      timer.current = null;
+      return result;
+    },
+    summary() {
+      return { ...durations, totalMs: Date.now() - startedAt };
+    },
+  };
+  return timer;
+}
+
+async function generateFiles(html, filename, landscape, multiSection, footerTemplate, timer) {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 
   const pageW = landscape ? A4.h : A4.w;
@@ -30,19 +53,19 @@ async function generateFiles(html, filename, landscape, multiSection, footerTemp
   const availW = pageW - 2 * MARGIN;
   const availH = pageH - MARGIN - bottomMargin;
 
-  const browser = await puppeteer.launch({
+  const browser = await timer.run('launch', () => puppeteer.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
-  });
+  }));
 
   try {
     const page = await browser.newPage();
     // Lay the content out at the printable width so the measured size reflects
     // the real page.
     await page.setViewport({ width: availW, height: availH });
-    await page.setContent(html, { waitUntil: 'networkidle0' });
+    await timer.run('setContent', () => page.setContent(html, { waitUntil: 'networkidle0' }));
 
-    const geom = { pageW, pageH, availW, availH, bottomMargin, footerTemplate };
+    const geom = { pageW, pageH, availW, availH, bottomMargin, footerTemplate, timer };
     if (multiSection) {
       await renderMultiSection(page, filename, landscape, geom);
     } else {
@@ -70,7 +93,7 @@ function footerOptions(footerTemplate) {
 // Historical one-page export (unchanged): the whole document is scaled so the
 // WHOLE week fits ONE A4 page, and the PNG frames the same single page. Every
 // single-section call takes this path and gets exactly the file it got before.
-async function renderSinglePage(page, filename, landscape, { pageW, pageH, availW, availH, bottomMargin, footerTemplate }) {
+async function renderSinglePage(page, filename, landscape, { pageW, pageH, availW, availH, bottomMargin, footerTemplate, timer }) {
   const { contentH, contentW } = await page.evaluate(() => ({
     contentH: document.documentElement.scrollHeight,
     contentW: document.documentElement.scrollWidth,
@@ -85,7 +108,7 @@ async function renderSinglePage(page, filename, landscape, { pageW, pageH, avail
   // traversée (../../) même si l'appelant interne était compromis.
   // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- basename() interdit la traversée
   const pdfPath = path.join(OUTPUT_DIR, path.basename(filename));
-  await page.pdf({
+  await timer.run('pdf', () => page.pdf({
     path: pdfPath,
     format: 'A4',
     landscape,
@@ -94,7 +117,7 @@ async function renderSinglePage(page, filename, landscape, { pageW, pageH, avail
     pageRanges: '1',
     margin: { top: `${MARGIN}px`, bottom: `${bottomMargin}px`, left: `${MARGIN}px`, right: `${MARGIN}px` },
     ...footerOptions(footerTemplate),
-  });
+  }));
 
   // PNG — same one-page framing: scale the body, shoot the page rectangle.
   await page.evaluate((s) => {
@@ -108,7 +131,7 @@ async function renderSinglePage(page, filename, landscape, { pageW, pageH, avail
 // page 1 exactly like the single-page path — and section 2 (`.page-matrix`, forced
 // onto a new page by CSS `break-before: page`) is the team × day matrix, which
 // flows onto page(s) 2+ at natural size.
-async function renderMultiSection(page, filename, landscape, { pageW, pageH, availW, availH, bottomMargin, footerTemplate }) {
+async function renderMultiSection(page, filename, landscape, { pageW, pageH, availW, availH, bottomMargin, footerTemplate, timer }) {
   // Measure the GRID section AND the header above it : page 1 carries the document
   // header (club title bar) THEN the grid, and both must fit one page. Measuring the
   // grid alone let the header's height spill the grid's tail onto page 2.
@@ -154,14 +177,14 @@ async function renderMultiSection(page, filename, landscape, { pageW, pageH, ava
   // kept whole by `break-inside: avoid`.
   // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- basename() interdit la traversée
   const pdfPath = path.join(OUTPUT_DIR, path.basename(filename));
-  await page.pdf({
+  await timer.run('pdf', () => page.pdf({
     path: pdfPath,
     format: 'A4',
     landscape,
     printBackground: true,
     margin: { top: `${MARGIN}px`, bottom: `${bottomMargin}px`, left: `${MARGIN}px`, right: `${MARGIN}px` },
     ...footerOptions(footerTemplate),
-  });
+  }));
 }
 
 const server = http.createServer(async (req, res) => {
@@ -175,6 +198,7 @@ const server = http.createServer(async (req, res) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
+      const timer = phaseTimer();
       try {
         const { html, filename, landscape, multiSection, footerTemplate } = JSON.parse(body);
 
@@ -190,12 +214,16 @@ const server = http.createServer(async (req, res) => {
           landscape === true,
           multiSection === true,
           typeof footerTemplate === 'string' ? footerTemplate : '',
+          timer,
         );
 
+        console.log(`PDF render ok ${JSON.stringify(timer.summary())}`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: true }));
       } catch (err) {
-        console.error('Generation error:', err);
+        const phase = timer.current ?? 'other';
+        console.log(`PDF render failed ${JSON.stringify({ phase, ...timer.summary() })}`);
+        console.error(`Generation error (phase: ${phase}):`, err);
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, error: err.message }));
       }
