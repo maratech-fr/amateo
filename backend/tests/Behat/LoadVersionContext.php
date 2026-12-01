@@ -89,7 +89,7 @@ final class LoadVersionContext extends BaseContext
 
         // Entre les deux versions : les gestes de l'API, une famille après l'autre.
         $slot = $this->apiPost('venue_training_slots', [
-            'venueId' => $this->smallClubVenueIds['Gymnase Centre'],
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $this->smallClubVenueIds['Gymnase Centre'],
             'dayOfWeek' => 5,
             'startTime' => '18:00',
             'durationMinutes' => 90,
@@ -160,14 +160,14 @@ final class LoadVersionContext extends BaseContext
         $this->buildSmallClub();
         $this->reserve('SF1', 'Gymnase Centre', 1, '18:00');
         $this->linkId = $this->createdId($this->apiPost('team_links', [
-            'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['U20M1'], 'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['U20M1'], 'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
         ], $this->smallClubToken), 'la passerelle SM1 – U20M1');
         $this->rulePreferenceId = $this->addRule('U15F1 pas le mardi', 'U15F1', 'DAY', ['forbiddenDays' => [2]]);
         $this->blockId = $this->createdId($this->apiPost('shared_training_blocks', [
-            'teamIds' => [$this->smallClubTeamIds['U17F1'], $this->smallClubTeamIds['U15F1']], 'commonSessions' => 1, 'schedulePlanId' => null,
+            'teamIds' => [$this->smallClubTeamIds['U17F1'], $this->smallClubTeamIds['U15F1']], 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken), 'le groupe U17F1 + U15F1');
-        $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['intensity' => 'OFF'], $this->smallClubToken), [200], 'la règle de bien-être');
-        $this->expectStatus($this->apiPut('venue_travel_rule_settings/travelTime', ['intensity' => 'HARD', 'toleranceMinutes' => 15, 'defaultMinutes' => 25], $this->smallClubToken), [200], 'la règle de trajet');
+        $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => 'OFF'], $this->smallClubToken), [200], 'la règle de bien-être');
+        $this->expectStatus($this->apiPut('venue_travel_rule_settings/travelTime', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => 'HARD', 'toleranceMinutes' => 15, 'defaultMinutes' => 25], $this->smallClubToken), [200], 'la règle de trajet');
         $this->playerId = $this->createdId($this->apiPost('coach_player_memberships', [
             'coachId' => $this->smallClubCoachIds['Dominique'], 'teamId' => $this->smallClubTeamIds['U20M1'], 'isActive' => true,
         ], $this->smallClubToken), 'Dominique joue en U20M1');
@@ -181,8 +181,8 @@ final class LoadVersionContext extends BaseContext
         $this->expectStatus($this->apiDelete(\sprintf('team_links/%s', $this->linkId), $this->smallClubToken), [200, 204], 'le retrait de la passerelle');
         $this->putBack('constraints', $this->rulePreferenceId, ['config' => ['forbiddenDays' => [2, 4]], 'ruleType' => 'HARD']);
         $this->putBack('shared_training_blocks', $this->blockId, ['commonSessions' => 2]);
-        $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['intensity' => 'PREFERRED'], $this->smallClubToken), [200], 'la règle de bien-être changée');
-        $this->expectStatus($this->apiPut('venue_travel_rule_settings/travelTime', ['intensity' => 'PREFERRED', 'toleranceMinutes' => 20, 'defaultMinutes' => 20], $this->smallClubToken), [200], 'la règle de trajet changée');
+        $this->expectStatus($this->apiPut('implicit_rule_settings/ageAscending', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => 'PREFERRED'], $this->smallClubToken), [200], 'la règle de bien-être changée');
+        $this->expectStatus($this->apiPut('venue_travel_rule_settings/travelTime', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => 'PREFERRED', 'toleranceMinutes' => 20, 'defaultMinutes' => 20], $this->smallClubToken), [200], 'la règle de trajet changée');
         $sacha = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM team_coach WHERE team_id = \'%s\' AND coach_id = \'%s\'', $this->smallClubTeamIds['U17M1'], $this->smallClubCoachIds['Sacha']), admin: true);
         $this->expectStatus($this->apiDelete(\sprintf('team_coaches/%s', $sacha), $this->smallClubToken), [200, 204], 'Sacha quitte les U17M1');
         $this->assignSmallClubCoach('Alex', 'U17M1');
@@ -551,7 +551,7 @@ final class LoadVersionContext extends BaseContext
             'dayOfWeek' => $day,
             'startTime' => $start,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         $this->expectStatus($created, [200, 201], \sprintf('la réservation de %s', $team));
 

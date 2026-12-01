@@ -95,7 +95,8 @@ final class RulesOwnedByPlanTest extends WebTestCase
     /** Une passerelle écrite par l'API, puis sa copie dans la saison suivante : chacune porte le planning de saison de sa saison. */
     public function testEveryCreatorStoresALinkInTheSeasonPlanOfItsSeason(): void
     {
-        $this->post('/api/team_links', ['teamAId' => $this->teams[0], 'teamBId' => $this->teams[1], 'linkType' => 'NOT_SIMULTANEOUS']);
+        $this->scopeGucToClub($this->club->getId());
+        $this->post('/api/team_links', ['teamAId' => $this->teams[0], 'teamBId' => $this->teams[1], 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $this->season->getId())]);
 
         $next = $this->transition();
 

@@ -161,7 +161,7 @@ final class DeletionCascadeContext extends BaseContext
             foreach ([1, 2, 4] as $day) {
                 foreach (['18:00', '19:30'] as $start) {
                     $this->createdId($this->apiPost('venue_training_slots', [
-                        'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
+                        'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
                     ], $this->smallClubToken), 'créneau de ' . $venue);
                 }
             }
@@ -185,7 +185,7 @@ final class DeletionCascadeContext extends BaseContext
     {
         $this->createdId($this->apiPost('reservations', [
             'teamId' => $this->smallClubTeamIds[$team], 'venueId' => $this->smallClubVenueIds[$venue],
-            'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+            'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken), 'réservation de ' . $team);
         $this->ruleIds['équipe'] = $this->createdId($this->apiPost('constraints', [
             'name' => $team . ' · pas avant 18:00', 'scope' => 'TEAM', 'scopeTargetId' => $this->smallClubTeamIds[$team],
@@ -198,7 +198,7 @@ final class DeletionCascadeContext extends BaseContext
     {
         $this->createdId($this->apiPost('reservations', [
             'teamId' => $this->smallClubTeamIds[$team], 'venueId' => $this->smallClubVenueIds[$venue],
-            'dayOfWeek' => 2, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+            'dayOfWeek' => 2, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken), 'réservation de ' . $team);
     }
 
@@ -1082,14 +1082,14 @@ final class DeletionCascadeContext extends BaseContext
             $this->smallClubVenueIds[$venue] = $venueId;
             foreach ($slots as [$day, $start]) {
                 $this->createdId($this->apiPost('venue_training_slots', [
-                    'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
+                    'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
                 ], $this->smallClubToken), 'créneau de ' . $venue);
             }
         }
         foreach ([1, 2] as $day) {
             $this->createdId($this->apiPost('reservations', [
                 'teamId' => $this->smallClubTeamIds['U13M1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'],
-                'dayOfWeek' => $day, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+                'dayOfWeek' => $day, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
             ], $this->smallClubToken), 'réservation de U13M1');
         }
         $this->scheduleId = $this->generateAndValidateSmallClubSocle();

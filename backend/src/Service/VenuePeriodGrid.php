@@ -42,6 +42,14 @@ final class VenuePeriodGrid
      */
     public function clear(string $schedulePlanId, string $venueId): void
     {
+        // Le plan nommé porte sa saison, qui n'est pas forcément celle que la requête a posée sur le `season_filter`
+        // (une période de la saison suivante, sans en-tête de saison) : il épinglerait la lecture à cette autre saison et
+        // « vider » ne viderait rien. Le filtre de club et la RLS restent posés. Pas de réactivation (patron
+        // `VenueTravelTimeAutofillService::autofill`).
+        $filters = $this->entityManager->getFilters();
+        if ($filters->isEnabled('season_filter')) {
+            $filters->disable('season_filter');
+        }
         $slots = $this->entityManager->getRepository(VenueTrainingSlot::class)
             ->findBy(['schedulePlanId' => $schedulePlanId, 'venueId' => $venueId]);
         foreach ($slots as $slot) {

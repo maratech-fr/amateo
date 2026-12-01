@@ -211,7 +211,7 @@ final class SeasonWorkLoopContext extends BaseContext
             'dayOfWeek' => $this->reservedDay,
             'startTime' => $this->reservedStart,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la pose du créneau libre a répondu %d (201 attendu) — corps : %s', $created['status'], json_encode($created['json'], \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES)));
@@ -296,7 +296,7 @@ final class SeasonWorkLoopContext extends BaseContext
             'dayOfWeek' => $this->sf1HeldDay,
             'startTime' => $this->sf1HeldStart,
             'durationMinutes' => (int) $duration,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la réservation de SF1 à la case de sa séance a répondu %d (201 attendu) : %s', $created['status'], $this->encoded($created['json'])));
@@ -532,7 +532,7 @@ final class SeasonWorkLoopContext extends BaseContext
     #[When('j\'essaie de régler la présence d\'un salarié sur Obligatoire')]
     public function jEssaieDeRendreLeSalarieObligatoire(): void
     {
-        $response = $this->apiPut('implicit_rule_settings/salarieDistribution', ['intensity' => 'HARD'], $this->smallClubToken);
+        $response = $this->apiPut('implicit_rule_settings/salarieDistribution', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => 'HARD'], $this->smallClubToken);
         $this->ruleStatus = $response['status'];
         $this->ruleJson = $response['json'];
     }
@@ -730,7 +730,7 @@ final class SeasonWorkLoopContext extends BaseContext
     public function jAjouteUnCreneauAuGymnaseSudLeVendredi(): void
     {
         $created = $this->apiPost('venue_training_slots', [
-            'venueId' => $this->smallClubVenueIds['Gymnase Sud'],
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $this->smallClubVenueIds['Gymnase Sud'],
             'dayOfWeek' => 5,
             'startTime' => '18:00',
             'durationMinutes' => 90,
@@ -982,7 +982,7 @@ final class SeasonWorkLoopContext extends BaseContext
             'dayOfWeek' => $day,
             'startTime' => $start,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la réservation de %s a répondu %d (201 attendu) : %s', self::COUNTED_TEAM, $created['status'], $this->encoded($created['json'])));
@@ -1129,7 +1129,7 @@ final class SeasonWorkLoopContext extends BaseContext
 
     private function putAgeAscending(string $intensity): void
     {
-        $written = $this->apiPut('implicit_rule_settings/ageAscending', ['intensity' => $intensity], $this->smallClubToken);
+        $written = $this->apiPut('implicit_rule_settings/ageAscending', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => $intensity], $this->smallClubToken);
         if (200 !== $written['status']) {
             throw new RuntimeException(\sprintf('régler « Les jeunes avant les grands » sur %s a répondu %d (200 attendu) : %s', $intensity, $written['status'], $this->encoded($written['json'])));
         }

@@ -47,6 +47,8 @@ final class VenueTrainingSlotApiTest extends WebTestCase
 
     private string $token;
 
+    private ?string $seasonPlanId = null;
+
     /** @return array<string, array{0: int, 1: bool, 2: int}> */
     public static function capacityCases(): array
     {
@@ -68,6 +70,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ], json_encode([
+            'schedulePlanId' => $this->seasonPlan(),
             'venueId' => $venue->getId(),
             'dayOfWeek' => 1,
             'startTime' => '18:00',
@@ -201,6 +204,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         $guc = self::getContainer()->get(TenantConnectionContext::class);
         $guc->setClubId($this->club->getId());
         try {
+            $this->seasonPlan();
             for ($i = 0; $i < 35; ++$i) {
                 $slot = (new VenueTrainingSlot)
                     ->setClubId($this->club->getId())
@@ -219,7 +223,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
 
         $ids = [];
         foreach ([1, 2] as $page) {
-            $this->client->request('GET', '/api/venue_training_slots?page=' . $page, [], [], [
+            $this->client->request('GET', '/api/venue_training_slots?schedulePlanId=' . $this->seasonPlan() . '&page=' . $page, [], [], [
                 'HTTP_X-Season-Id' => $this->season->getId(),
                 'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             ]);
@@ -244,8 +248,8 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         $this->postPeriodSlot($venue->getId(), 1, '20:00', 90, $period);
         self::assertResponseStatusCodeSame(201);
 
-        // Default listing = SEASONAL only (the wizard's seasonal editor).
-        self::assertSame([null], $this->listPlanIds(''), 'default listing excludes period slots');
+        // Season plan listing = SEASONAL only (the wizard's seasonal editor).
+        self::assertSame([$this->seasonPlan()], $this->listPlanIds('?schedulePlanId=' . $this->seasonPlan()), 'default listing excludes period slots');
         // Period listing = that period's slots only.
         self::assertSame([$period], $this->listPlanIds('?schedulePlanId=' . $period), 'period listing returns only period slots');
     }
@@ -311,11 +315,12 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
         self::assertStringContainsString('Le libellé de groupe appartient au planning de saison.', (string) $this->client->getResponse()->getContent());
 
-        // Contrôle : la SAISON (schedulePlanId absent) accepte toujours le même libellé.
+        // Contrôle : la SAISON (son plan nommé) accepte toujours le même libellé.
         $this->client->request('POST', '/api/venue_training_slots', [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ], json_encode([
+            'schedulePlanId' => $this->seasonPlan(),
             'venueId' => $venue->getId(),
             'dayOfWeek' => 2,
             'startTime' => '20:00',
@@ -416,6 +421,12 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         $this->token = self::getContainer()->get(JWTTokenManagerInterface::class)->create($this->user);
     }
 
+    /** Le planning de saison (lot 6, PR 8c : le planning visé se nomme), lu une fois : un refus peut fermer l'unité de travail. */
+    private function seasonPlan(): string
+    {
+        return $this->seasonPlanId ??= SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+    }
+
     private function postPeriodSlot(string $venueId, int $day, string $start, int $duration, string $schedulePlanId): void
     {
         $this->client->request('POST', '/api/venue_training_slots', [], [], [
@@ -425,7 +436,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
     }
 
     /**
-     * @return list<string|null> the schedulePlanId of every listed slot (null = créneau saisonnier)
+     * @return list<string|null> the schedulePlanId of every listed slot
      */
     private function listPlanIds(string $query): array
     {
@@ -446,6 +457,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ], json_encode([
+            'schedulePlanId' => $this->seasonPlan(),
             'venueId' => $venueId,
             'dayOfWeek' => $day,
             'startTime' => $start,

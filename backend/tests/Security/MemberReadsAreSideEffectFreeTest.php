@@ -289,9 +289,10 @@ final class MemberReadsAreSideEffectFreeTest extends WebTestCase
     {
         $token = $this->registerManager('mr');
         $categoryId = $this->api($token, 'GET', '/api/sport_categories')['member'][0]['id'];
+        $this->ids['season_plan'] = (string) $this->api($token, 'GET', '/api/me')['seasonPlan']['id'];
         $this->ids['team'] = $this->create($token, '/api/teams', ['name' => 'MR1', 'sportCategoryId' => $categoryId, 'priorityTierId' => 1]);
         $this->ids['venue'] = $this->create($token, '/api/venues', ['name' => 'Gym MR', 'source' => 'manual']);
-        $this->create($token, '/api/venue_training_slots', ['venueId' => $this->ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1]);
+        $this->create($token, '/api/venue_training_slots', ['venueId' => $this->ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $this->ids['season_plan']]);
         $this->ids['coach'] = $this->create($token, '/api/coaches', ['firstName' => 'Jean', 'lastName' => 'Coach', 'email' => 'coach-' . substr(md5(uniqid('', true)), 0, 8) . '@test.fr', 'isEmployee' => true]);
         $this->create($token, '/api/team_coaches', ['teamId' => $this->ids['team'], 'coachId' => $this->ids['coach'], 'role' => 'MAIN']);
         $this->create($token, '/api/constraints', ['name' => 'MR', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [6]], 'isActive' => true, 'sortOrder' => 1]);

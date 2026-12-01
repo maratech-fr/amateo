@@ -130,12 +130,8 @@ final class PlanTeamsSmallClubContext extends BaseContext
     #[When('/^j\'écarte les (?P<team>\S+) des vacances$/u')]
     public function jEcarte(string $team): void
     {
-        $published = $this->apiPost('team_period_overrides', [
-            'schedulePlanId' => $this->holidayPlanId,
-            'teamId' => $this->teamId($team),
-            'isActive' => false,
-            'sessionsPerWeek' => null,
-        ], $this->smallClubToken);
+        $line = $this->planLine('plan_teams', $this->holidayPlanId, $this->teamId($team), $this->smallClubToken);
+        $published = $this->apiPut(\sprintf('plan_teams/%s', (string) $line['id']), ['participates' => false], $this->smallClubToken);
         if (!\in_array($published['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('écarter l\'équipe des vacances a été refusé (HTTP %d) — %s', $published['status'], json_encode($published['json'], \JSON_UNESCAPED_UNICODE)));
         }
@@ -147,10 +143,9 @@ final class PlanTeamsSmallClubContext extends BaseContext
     public function jeDonneDesSeances(string $count, string $team): void
     {
         $this->settingIdOrFail();
-        $updated = $this->apiPut(\sprintf('team_period_overrides/%s', $this->settingId), [
-            'schedulePlanId' => $this->holidayPlanId,
-            'teamId' => $this->teamId($team),
-            'isActive' => true,
+        $this->teamId($team);
+        $updated = $this->apiPut(\sprintf('plan_teams/%s', $this->settingId), [
+            'participates' => true,
             'sessionsPerWeek' => (int) $count,
         ], $this->smallClubToken);
         if (200 !== $updated['status']) {
@@ -162,9 +157,8 @@ final class PlanTeamsSmallClubContext extends BaseContext
     #[When('/^je rends aux (?P<team>\S+) leurs réglages de saison$/u')]
     public function jeRendsLesReglagesDeSaison(string $team): void
     {
-        $this->teamId($team);
-        $deleted = $this->apiDelete(\sprintf('team_period_overrides/%s', $this->settingIdOrFail()), $this->smallClubToken);
-        if (204 !== $deleted['status']) {
+        $deleted = $this->restoreSeasonSettings($this->settingIdOrFail(), $this->teamId($team));
+        if (200 !== $deleted['status']) {
             throw new RuntimeException(\sprintf('rendre les réglages de saison a été refusé (HTTP %d)', $deleted['status']));
         }
     }
@@ -217,12 +211,12 @@ final class PlanTeamsSmallClubContext extends BaseContext
     #[Then('/^les (?P<team>\S+) y figurent parmi les équipes au réglage propre, avec (?P<count>\d+) séances$/u')]
     public function auReglagePropre(string $team, string $count): void
     {
-        $listed = $this->apiGet(\sprintf('team_period_overrides?schedulePlanId=%s', $this->holidayPlanId), $this->smallClubToken);
+        $listed = $this->apiGet(\sprintf('plan_teams?schedulePlanId=%s', $this->holidayPlanId), $this->smallClubToken);
         $members = \is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [];
         $teamId = $this->teamId($team);
         foreach ($members as $member) {
             if (\is_array($member) && $teamId === ($member['teamId'] ?? null)) {
-                if ((int) $count !== (int) ($member['sessionsPerWeek'] ?? -1) || true !== ($member['isActive'] ?? null)) {
+                if ((int) $count !== (int) ($member['sessionsPerWeek'] ?? -1) || true !== ($member['participates'] ?? null)) {
                     throw new RuntimeException(\sprintf('le réglage propre des %s dit %s', $team, json_encode($member, \JSON_UNESCAPED_UNICODE)));
                 }
 
@@ -241,11 +235,8 @@ final class PlanTeamsSmallClubContext extends BaseContext
         if ($this->venueGridBefore <= 0) {
             throw new RuntimeException(\sprintf('témoin : le %s doit avoir des créneaux dans la grille des vacances', $venue));
         }
-        $published = $this->apiPost('venue_period_overrides', [
-            'schedulePlanId' => $this->holidayPlanId,
-            'venueId' => $this->venueId($venue),
-            'mode' => 'DISABLED',
-        ], $this->smallClubToken);
+        $line = $this->planLine('plan_venues', $this->holidayPlanId, $this->venueId($venue), $this->smallClubToken);
+        $published = $this->apiPut(\sprintf('plan_venues/%s', (string) $line['id']), ['participates' => false], $this->smallClubToken);
         if (!\in_array($published['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('mettre le gymnase hors service a été refusé (HTTP %d) — %s', $published['status'], json_encode($published['json'], \JSON_UNESCAPED_UNICODE)));
         }
@@ -283,8 +274,8 @@ final class PlanTeamsSmallClubContext extends BaseContext
         if ('' === $this->venueSettingId) {
             throw new RuntimeException('aucun réglage du gymnase dans les vacances : le scénario le met d\'abord hors service');
         }
-        $deleted = $this->apiDelete(\sprintf('venue_period_overrides/%s', $this->venueSettingId), $this->smallClubToken);
-        if (204 !== $deleted['status']) {
+        $deleted = $this->apiPut(\sprintf('plan_venues/%s', $this->venueSettingId), ['participates' => true, 'closureLifted' => false, 'dayOverrides' => null], $this->smallClubToken);
+        if (200 !== $deleted['status']) {
             throw new RuntimeException(\sprintf('remettre le gymnase en service a été refusé (HTTP %d)', $deleted['status']));
         }
     }
@@ -297,12 +288,13 @@ final class PlanTeamsSmallClubContext extends BaseContext
         if ($this->venueGridBefore !== $grid) {
             throw new RuntimeException(\sprintf('le %s a %d créneau(x) dans la grille des vacances, %d avant de le mettre hors service', $venue, $grid, $this->venueGridBefore));
         }
-        $listed = $this->apiGet(\sprintf('venue_period_overrides?schedulePlanId=%s', $this->holidayPlanId), $this->smallClubToken);
+        $listed = $this->apiGet(\sprintf('plan_venues?schedulePlanId=%s', $this->holidayPlanId), $this->smallClubToken);
         if (200 !== $listed['status']) {
             throw new RuntimeException(\sprintf('la liste des réglages de gymnase des vacances a été refusée (HTTP %d)', $listed['status']));
         }
         foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $member) {
-            if (\is_array($member) && $this->venueId($venue) === ($member['venueId'] ?? null)) {
+            if (\is_array($member) && $this->venueId($venue) === ($member['venueId'] ?? null)
+                && [true, false, null] !== [$member['participates'] ?? null, $member['closureLifted'] ?? null, $member['dayOverrides'] ?? null]) {
                 throw new RuntimeException(\sprintf('le %s figure encore parmi les réglages des vacances : %s', $venue, json_encode($member, \JSON_UNESCAPED_UNICODE)));
             }
         }
@@ -332,9 +324,9 @@ final class PlanTeamsSmallClubContext extends BaseContext
     #[Given('une version 2 des vacances générée après avoir rendu aux SF1 et aux U17M1 leurs réglages de saison, remis le Gymnase Sud en service et retiré un créneau du Gymnase Nord')]
     public function uneVersion2DesVacances(): void
     {
-        foreach ([$this->sf1SettingId, $this->u17SettingId] as $setting) {
-            $deleted = $this->apiDelete(\sprintf('team_period_overrides/%s', $setting), $this->smallClubToken);
-            if (204 !== $deleted['status']) {
+        foreach (['SF1' => $this->sf1SettingId, 'U17M1' => $this->u17SettingId] as $team => $setting) {
+            $deleted = $this->restoreSeasonSettings($setting, $this->teamId($team));
+            if (200 !== $deleted['status']) {
                 throw new RuntimeException(\sprintf('rendre les réglages de saison a été refusé (HTTP %d)', $deleted['status']));
             }
         }
@@ -507,12 +499,28 @@ final class PlanTeamsSmallClubContext extends BaseContext
         $this->teardownSmallClub();
     }
 
+    /**
+     * « Rendre les réglages de saison » sur la ligne de l'équipe dans les vacances : elle reprend la coche et les séances de
+     * sa ligne du planning de saison (lot 6, PR 8c : la route d'exception qui le faisait par un DELETE est retirée).
+     *
+     * @return array{status: int, json: array<mixed>}
+     */
+    private function restoreSeasonSettings(string $lineId, string $teamId): array
+    {
+        $season = $this->planLine('plan_teams', $this->seasonPlanIdFor($this->smallClubToken), $teamId, $this->smallClubToken);
+
+        return $this->apiPut(\sprintf('plan_teams/%s', $lineId), [
+            'participates' => true,
+            'sessionsPerWeek' => $season['sessionsPerWeek'] ?? null,
+            'maxSessionsPerDay' => $season['maxSessionsPerDay'] ?? null,
+        ], $this->smallClubToken);
+    }
+
     /** Publie le réglage d'une équipe pour les vacances (le geste de l'étape Équipes) ; garde son id. */
     private function publishTeamSetting(string $team, bool $active, int $sessions): void
     {
-        $published = $this->apiPost('team_period_overrides', [
-            'schedulePlanId' => $this->holidayPlanId, 'teamId' => $this->teamId($team), 'isActive' => $active, 'sessionsPerWeek' => $sessions,
-        ], $this->smallClubToken);
+        $line = $this->planLine('plan_teams', $this->holidayPlanId, $this->teamId($team), $this->smallClubToken);
+        $published = $this->apiPut(\sprintf('plan_teams/%s', (string) $line['id']), ['participates' => $active, 'sessionsPerWeek' => $sessions], $this->smallClubToken);
         if (!\in_array($published['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('régler les %s pour les vacances a été refusé (HTTP %d) — %s', $team, $published['status'], json_encode($published['json'], \JSON_UNESCAPED_UNICODE)));
         }

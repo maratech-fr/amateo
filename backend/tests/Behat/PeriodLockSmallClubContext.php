@@ -69,6 +69,9 @@ final class PeriodLockSmallClubContext extends BaseContext
 
     private string $reductionId = '';
 
+    /** Les séances de l'équipe réduite dans la période, avant la réduction (lot 6, PR 8c : « rendre » les reprend). */
+    private int $sessionsBeforeReduction = 0;
+
     private string $periodBlocker = '';
 
     /** @var array{created: int, generate: int, json: array<mixed>, statusBeforeRemoval: string, removed: int} */
@@ -109,7 +112,7 @@ final class PeriodLockSmallClubContext extends BaseContext
             'dayOfWeek' => $this->reservedCell['day'],
             'startTime' => $this->reservedCell['start'],
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($reserved['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la réservation de %s au planning de saison a répondu %d (201 attendu) : %s', self::RESERVED_TEAM, $reserved['status'], json_encode($reserved['json'], \JSON_UNESCAPED_UNICODE)));
@@ -232,10 +235,11 @@ final class PeriodLockSmallClubContext extends BaseContext
             throw new RuntimeException(\sprintf('décor : %s devrait avoir ses deux séances verrouillées dans la version chargée (trouvées : %d)', self::REDUCED_TEAM, $locked));
         }
 
-        $created = $this->apiPost('team_period_overrides', [
-            'schedulePlanId' => $this->periodPlanId,
-            'teamId' => $this->smallClubTeamIds[self::REDUCED_TEAM],
-            'isActive' => true,
+        // Lot 6, PR 8c : la réduction s'écrit sur la ligne de l'équipe dans le plan de la période.
+        $line = $this->planLine('plan_teams', $this->periodPlanId, $this->smallClubTeamIds[self::REDUCED_TEAM], $this->smallClubToken);
+        $this->sessionsBeforeReduction = (int) $line['sessionsPerWeek'];
+        $created = $this->apiPut(\sprintf('plan_teams/%s', (string) $line['id']), [
+            'participates' => true,
             'sessionsPerWeek' => 1,
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
@@ -311,7 +315,7 @@ final class PeriodLockSmallClubContext extends BaseContext
     #[When('je lui rends sa seconde séance pour cette période')]
     public function jeLuiRendsSaSeconde(): void
     {
-        $removed = $this->apiDelete(\sprintf('team_period_overrides/%s', $this->reductionId), $this->smallClubToken);
+        $removed = $this->apiPut(\sprintf('plan_teams/%s', $this->reductionId), ['sessionsPerWeek' => $this->sessionsBeforeReduction], $this->smallClubToken);
         if (!\in_array($removed['status'], [200, 204], true)) {
             throw new RuntimeException(\sprintf('le retrait de la réduction a répondu %d (204 attendu)', $removed['status']));
         }

@@ -70,7 +70,7 @@ final class VenueOccupancyContext extends BaseContext
     public function jePoseUnCreneau(string $jour, string $debut): void
     {
         $this->lastResponse = $this->apiPost('venue_training_slots', [
-            'venueId' => $this->venueId,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $this->venueId,
             'dayOfWeek' => $this->day($jour),
             'startTime' => $debut,
             'durationMinutes' => 90,

@@ -221,6 +221,8 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
 
     private function post(SharedTrainingBlockInput $input, Club $club, Season $season): SharedTrainingBlockResource
     {
+        // Lot 6, PR 8c : le planning visé se nomme ; `null` dans ces cas veut dire le planning de saison.
+        $input->schedulePlanId ??= SeasonPlanOf::id(self::getContainer(), $season->getId());
         $method = new ReflectionMethod($this->processor, 'processPost');
         $result = $method->invoke($this->processor, $input, $club->getId(), $season->getId());
         self::assertInstanceOf(SharedTrainingBlockResource::class, $result);

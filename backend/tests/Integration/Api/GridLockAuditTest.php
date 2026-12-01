@@ -474,6 +474,7 @@ final class GridLockAuditTest extends WebTestCase
     private function postSlot(string $venueId, int $day, string $start, int $duration): void
     {
         $this->client->request('POST', '/api/venue_training_slots', [], [], $this->headers(), json_encode([
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $this->season->getId()),
             'venueId' => $venueId,
             'dayOfWeek' => $day,
             'startTime' => $start,
