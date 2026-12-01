@@ -719,6 +719,13 @@ jobs:
           # venue_a_id → venue(id) laisserait le club A relier un gymnase du club B : une vérification de
           # clé étrangère ignore la RLS.
           FILES="$FILES tests/Security/VenueTravelTimeTenantIsolationTest.php"
+          # Test d'abus RGPD, axe TENANT ISOLATION (lot conception 6, PR 7c) — la tâche de nuit qui vide une
+          # saison quittée de ses contacts (téléphone et e-mail des coachs, adresse et position des
+          # gymnases) ne touche jamais un autre club, la saison en cours, une saison future, un club sans
+          # saison suivante ni une démonstration à sa date simulée ; rejouée, elle n'écrit rien ; --dry-run
+          # n'écrit rien ; sa trace ne porte ni nom ni adresse. Sans ce gate, un filtre de saison ou de club
+          # perdu effacerait chaque nuit, sans retour, les contacts de saisons vivantes.
+          FILES="$FILES tests/Security/QuittedSeasonContactsTest.php"
           # Test d'abus RGPD (lot conception 3, PR 3) — après l'effacement d'une personne (art. 17),
           # aucune colonne vue par son club ne garde son nom, son mail, son téléphone ni son commentaire
           # (demande figée, photo, diagnostics, signalements dont celui d'un échec de génération, boîte

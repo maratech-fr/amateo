@@ -4,8 +4,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { ArrowUpDown, ChevronDown, ChevronUp, FileUp, GripVertical, Link2, Lock, Plus, Sparkles, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ManagerOnly } from "@/shared/session/ManagerOnly";
-import { useCanManage, useMe, useWorkingSeason } from "@/shared/session/queries";
+import { SeasonWriteOnly } from "@/shared/session/ManagerOnly";
+import { useCanWrite } from "@/shared/session/canWrite";
+import { useMe, useWorkingSeason } from "@/shared/session/queries";
 import { useTeamLinks } from "@/features/matches/queries";
 import { INTENSITY_LABEL } from "@/features/matches/lib/teamLinkLabel";
 import { Button } from "@/shared/components/ui/button";
@@ -111,7 +112,7 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
   // Le serveur le dit (TeamResource.isEngaged) — on ne le recalcule pas ici.
   const engaged = true === team.isEngaged;
   // Un Membre lit la ligne : champs en lecture, ni flèches, ni suppression (« Liens » reste, en lecture).
-  const canManage = useCanManage();
+  const canWrite = useCanWrite();
   const dailyCap = team.maxSessionsPerDay ?? 1;
 
   return (
@@ -127,7 +128,7 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
         {/* Les flèches ne servent QUE dans l'ordre par rang : elles déplacent au sein d'un
             rang, notion qui n'a pas de sens dans une liste triée par catégorie. Absentes
             plutôt qu'inertes — un bouton désactivé sans raison lisible est pire. */}
-        {undefined !== onMove && canManage ? (
+        {undefined !== onMove && canWrite ? (
           <span className="flex shrink-0">
             <Button size="icon" variant="ghost" className="size-7" aria-label={TEAMS_TEXTS.moveUpTeam(team.name)} disabled={true !== canUp} onClick={() => onMove(-1)}>
               <ChevronUp className="size-4" />
@@ -142,7 +143,7 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
         {/* `grow basis-0` dès `sm` : la zone de saisie prend la place restante au lieu de se
             dimensionner sur son contenu — sinon le `pr-16` du champ du nom (repère « N/jour »)
             élargit la zone de 52 px et renvoie la corbeille à la ligne. Sous `sm`, pleine ligne. */}
-        <ReadOnlyFieldset readOnly={!canManage || structureReadOnly} className="flex grow basis-full flex-wrap items-center gap-2 sm:basis-0">
+        <ReadOnlyFieldset readOnly={!canWrite || structureReadOnly} className="flex grow basis-full flex-wrap items-center gap-2 sm:basis-0">
         {/* Repère « N/jour » (plus d'une séance le même jour, réglé dans Liens) : posé DANS la
             colonne du nom, à droite du champ, le texte coupé avant lui. */}
         <div className={cn("relative", TEAM_COLUMNS.name)}>
@@ -217,11 +218,11 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
           <Link2 className="size-4" />
         </Button>
         {canDelete ? (
-          <ManagerOnly>
+          <SeasonWriteOnly>
             <Button size="icon" variant="ghost" className="size-8 text-destructive" aria-label={TEAMS_TEXTS.deleteTeam(team.name)} onClick={() => onDelete(team)}>
               <Trash2 className="size-4" />
             </Button>
-          </ManagerOnly>
+          </SeasonWriteOnly>
         ) : null}
       </div>
       {linksLabel ? <p className="ml-8 mt-1 text-xs text-muted-foreground">{linksLabel}</p> : null}
@@ -326,8 +327,8 @@ interface SortRowProps {
 /** Compact sortable row: drag handle + name + up/down arrows (a11y fallback). No delete/edit. */
 function SortableTeamRow({ team, canUp, canDown, onArrow }: SortRowProps) {
   // Glisser-déposer inerte pour un Membre : il ne réordonne rien.
-  const canManage = useCanManage();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: team.id, disabled: !canManage });
+  const canWrite = useCanWrite();
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: team.id, disabled: !canWrite });
   const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 };
   return (
     <div ref={setNodeRef} style={style} className="flex items-center gap-2 rounded-md border border-border bg-background px-2 py-2">
@@ -402,7 +403,7 @@ interface TeamsEditorProps {
 /**
  * L'éditeur des équipes du club, monté par « Structure du club » (onglet Équipes) et par l'étape
  * Équipes du Wizard du planning de saison. Un Membre le lit : chaque geste d'écriture est réservé
- * au gestionnaire (`useCanManage`, `ManagerOnly`). Le bouton « Trier » se pose dans le pied de page
+ * au gestionnaire dans une saison non archivée (`useCanWrite`, `SeasonWriteOnly`). Le bouton « Trier » se pose dans le pied de page
  * du Wizard (`useWizardFooter`) : hors Wizard, il n'est pas offert.
  */
 export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorProps) {
@@ -449,7 +450,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
   // bloquait chaque spec e2e (CI suspendue 30 min, 2026-08-04). Le flag
   // localStorage ne sert plus qu'à la rendre one-shot par club.
   const { data: me } = useMe();
-  const canManage = useCanManage();
+  const canWrite = useCanWrite();
   const clubId = me?.club?.id;
   const imported = true === me?.club?.ffbbTeamsImported;
   const onboarding = undefined !== me && !me.seasonPlan?.hasFinishedVersion;
@@ -460,7 +461,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
     () => (undefined === clubId ? true : null !== window.localStorage.getItem(`ffbb-teams-import-notice-${clubId}`)),
     [clubId],
   );
-  const importNotice = canManage && imported && onboarding && teams.length > 0 && !noticeSeen && !noticeDismissed;
+  const importNotice = canWrite && imported && onboarding && teams.length > 0 && !noticeSeen && !noticeDismissed;
   const dismissImportNotice = () => {
     setNoticeDismissed(true);
     if (undefined !== clubId) {
@@ -674,7 +675,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
   useEffect(() => {
     setFooterExtra(
       // « Trier » réordonne (écriture) : jamais offert à un Membre.
-      teams.length > 0 && canManage ? (
+      teams.length > 0 && canWrite ? (
         <Button size="sm" variant={sortMode ? "default" : "outline"} onClick={toggleSort}>
           <ArrowUpDown className="size-4" />
           {sortMode ? TEAMS_TEXTS.sortFinish : TEAMS_TEXTS.sortTrier}
@@ -682,7 +683,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
       ) : null,
     );
     return () => setFooterExtra(null);
-  }, [sortMode, teams.length, canManage, toggleSort, setFooterExtra]);
+  }, [sortMode, teams.length, canWrite, toggleSort, setFooterExtra]);
 
   // Hide the floating scroll-jump arrows during drag-reorder (they'd sit over
   // the drop zones and a mis-click would scroll-jump mid-sort).
@@ -816,7 +817,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
               vide OU pleine ; hors mode « Trier ». Par construction absent en mode période
               (TeamsStep bascule alors sur PeriodTeams, qui ne rend jamais ce bouton). */}
           {structureReadOnly ? null : (
-          <ManagerOnly>
+          <SeasonWriteOnly>
           <div className="mb-4 flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
               <FileUp className="size-4" />
@@ -923,7 +924,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
               </Button>
             </div>
           </form>
-          </ManagerOnly>
+          </SeasonWriteOnly>
           )}
           {/* AUD-A11Y-13 — `aria-invalid` disait « ce champ est fautif » sans jamais dire
           POURQUOI : le message existait à côté, non relié. Un lecteur d'écran l'annonce
@@ -971,9 +972,9 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
                 <SortHeader column="sessions" sort={sort} onSort={setSort} className={TEAM_COLUMNS.sessions} label={TEAMS_TEXTS.colSessions} />
                 <span aria-hidden="true" className="w-4 shrink-0" />
                 {canDelete ? (
-                  <ManagerOnly>
+                  <SeasonWriteOnly>
                     <span className="w-8 text-right">{TEAMS_TEXTS.colDelete}</span>
-                  </ManagerOnly>
+                  </SeasonWriteOnly>
                 ) : null}
               </div>
               {byRank ? (

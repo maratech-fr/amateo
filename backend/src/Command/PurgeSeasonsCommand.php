@@ -11,6 +11,7 @@ use App\Service\AuditTrail;
 use App\Service\SeasonDataPurger;
 use App\Service\SeasonResolver;
 use App\Service\TenantConnectionContext;
+use App\Structure\QuittedSeasonContacts;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Clock\ClockInterface;
@@ -47,6 +48,7 @@ final class PurgeSeasonsCommand extends Command
         private readonly SeasonDataPurger $seasonDataPurger,
         private readonly AuditTrail $auditTrail,
         private readonly ClockInterface $clock,
+        private readonly QuittedSeasonContacts $quittedSeasonContacts,
     ) {
         parent::__construct();
     }
@@ -59,7 +61,7 @@ final class PurgeSeasonsCommand extends Command
         // SA4 : la grâce post-pivot protège le cron AUTOMATIQUE d'une purge sans préavis ;
         // un geste HUMAIN explicite (action support confirmée nominativement) ne doit pas
         // être un no-op silencieux pendant 30 jours chaque été (revue SA4, finding 1).
-        $this->addOption('no-grace', null, InputOption::VALUE_NONE, 'Skip the 30-day post-pivot grace window (explicit support gesture).');
+        $this->addOption('no-grace', null, InputOption::VALUE_NONE, 'Skip the 30-day post-pivot grace window (explicit support gesture): old seasons are purged and the quitted season loses its contacts (phones, e-mails, addresses) right away.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -139,6 +141,33 @@ final class PurgeSeasonsCommand extends Command
                 $this->auditTrail->record(AuditAction::SEASON_PURGED, null, $clubId, 'Season', $season->getId());
             }
             ++$purged;
+        }
+
+        // ADR-0010 : la saison quittée (N-1) ne garde que les noms, après la même grâce. Une seule fois par saison :
+        // `contactsClearedAt` posé au premier passage réel, même sans rien à vider ; jamais en --dry-run.
+        foreach ($seasons as $season) {
+            if (SeasonResolver::seasonYear($season->getStartDate()) !== $currentYear - 1
+                || \array_key_exists(QuittedSeasonContacts::CLEARED_AT, $season->getTransitionData())) {
+                continue;
+            }
+            $counts = $this->quittedSeasonContacts->clear($clubId, $season->getId(), $dryRun);
+            $io->writeln(\sprintf('  %s clear contacts of season %s (club %s): %d coach(es), %d venue(s)', $dryRun ? '<comment>would</comment>' : '<info>✓</info>', $season->getId(), $clubId, $counts['coaches'], $counts['venues']));
+            if ($dryRun) {
+                continue;
+            }
+            // Rechargée : une purge N-2 plus haut a vidé l'unité de travail (`clear()`), l'objet
+            // chargé avant serait détaché et le drapeau jamais écrit.
+            $managed = $this->entityManager->find(Season::class, $season->getId());
+            if (!$managed instanceof Season) {
+                continue;
+            }
+            $managed->setTransitionData(array_merge($managed->getTransitionData(), [QuittedSeasonContacts::CLEARED_AT => $today->format(\DATE_ATOM)]));
+            $this->entityManager->flush();
+            $this->auditTrail->record(AuditAction::SEASON_CONTACTS_CLEARED, null, $clubId, 'Season', $season->getId(), [
+                'seasonId' => $season->getId(),
+                'coaches' => $counts['coaches'],
+                'venues' => $counts['venues'],
+            ]);
         }
 
         return $purged;

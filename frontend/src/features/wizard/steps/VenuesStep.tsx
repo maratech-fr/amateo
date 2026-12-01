@@ -16,7 +16,7 @@ import { matchVenueIds } from "@/features/matches/lib/matchAccess";
 import { useVenueMatchWindows } from "@/features/matches/queries";
 import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
-import { useCanManage } from "@/shared/session/queries";
+import { useCanWrite } from "@/shared/session/canWrite";
 
 import type { VenueOccupancy, VenueTrainingSlot } from "../api";
 import { useVenues, type Venue } from "@/shared/structure/venues";
@@ -191,8 +191,8 @@ function VenuesEditor() {
   // Occupations de la grille de SAISON (un moment où le gymnase n'est pas au club).
   const { data: occupancies = [] } = useVenueOccupancies();
   const addOccupancy = useCreateVenueOccupancy();
-  // Un Membre lit la grille : il ne pose rien.
-  const canManage = useCanManage();
+  // Un Membre, ou une saison archivée, lit la grille : rien ne s'y pose.
+  const canWrite = useCanWrite();
 
   // Le gymnase choisi est tenu ici : le lien profond vers un créneau et la matrice des trajets le changent.
   const [selectedId, setSelectedId] = useState("");
@@ -292,7 +292,7 @@ function VenuesEditor() {
 
     return (
       <>
-        {!canManage ? null : (
+        {!canWrite ? null : (
         /* Slot-placement toolbar — what the click places, then the duration of the next
             dropped block. Capacity is set per-slot in the edit panel (a new slot is always 1). */
         <>
@@ -332,9 +332,9 @@ function VenuesEditor() {
           matchWindows={venueMatchWindows}
           selectedSlotId={editingSlot?.id ?? null}
           // Un Membre ne pose rien.
-          readOnly={!canManage}
+          readOnly={!canWrite}
           occupancies={venueOccupancies}
-          onSelectOccupancy={canManage ? (occupancy) => setEditingOccupancy(occupancy) : undefined}
+          onSelectOccupancy={canWrite ? (occupancy) => setEditingOccupancy(occupancy) : undefined}
           onAdd={(dayOfWeek, startTime) => {
             if ("occupancy" === placementKind) {
               const label = occupancyLabel.trim();
@@ -358,7 +358,7 @@ function VenuesEditor() {
 
         <OccupancyOverlapNotice slots={venueSlots} occupancies={venueOccupancies} />
 
-        {null !== editingOccupancy && canManage ? (
+        {null !== editingOccupancy && canWrite ? (
           <OccupancyEditor
             key={editingOccupancy.id}
             occupancy={editingOccupancy}
@@ -368,7 +368,7 @@ function VenuesEditor() {
           />
         ) : null}
 
-        {null !== editingSlot && canManage ? (
+        {null !== editingSlot && canWrite ? (
           <SlotEditor
             key={editingSlot.id}
             slot={editingSlot}
