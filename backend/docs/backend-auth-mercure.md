@@ -174,7 +174,7 @@ consommateur borné par le sélecteur JWT ci-dessus) :
   état terminal (succès, échec, timeout), pas seulement après import.
 - **`ExportPdfHandler`** publie directement sur le hub (`{pdfExportStatus, pdfExportUrl,
   }`) après génération du PDF, et une fois sur échec (planning devenu invisible
-  sous RLS — pour ne pas laisser le front tourner en boucle sur `pdfExportStatus`).
+  sous RLS, ou rendu raté après son réessai — pour ne pas laisser le front tourner en boucle sur `pdfExportStatus`).
 
 La ressource `ScheduleResource` déclare `mercure: true` au niveau de l'attribut `#[ApiResource]`,
 ce qui active la diffusion Mercure pour les opérations CRUD standard sur les schedules. La
