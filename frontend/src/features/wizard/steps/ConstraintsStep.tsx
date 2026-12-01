@@ -159,7 +159,7 @@ export function ConstraintsStep() {
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
   // Lot 6, PR 8b — repris de l'ancien panneau des copies d'une période. ⚠️ MIROIR DÉCLARÉ (régime 2, foyer
-  // `shared/lib/tagTeamIds.ts`, registre `FrontRederivationRegistryTest`) de ce que la demande de la période écarte :
+  // `shared/lib/tagTeamIds.ts`, inscrit au registre des miroirs) de ce que la demande de la période écarte :
   //  - `notApplicable` : une règle d'équipe dont l'équipe ne participe pas au planning ne part pas — listée, non cochée,
   //    désactivée ; tant que les équipes du planning ne sont pas lues, une règle d'équipe reste verrouillée ;
   //  - `hiddenInPeriod` : une règle de club qui vise un groupe sans AUCUNE équipe participante n'a aucun effet — non listée.

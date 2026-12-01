@@ -7,7 +7,10 @@ namespace App\Controller;
 use App\Access\Audience;
 use App\Access\ClubFunction;
 use App\Access\Module;
+use App\Entity\User;
+use App\Enum\AuditAction;
 use App\Plans\SoclePlan;
+use App\Service\AuditTrail;
 use App\Service\VenuePeriodGrid;
 use App\Service\WriteTargetSeasonResolver;
 use Doctrine\ORM\EntityManagerInterface;
@@ -46,6 +49,7 @@ final class VenuePeriodGridActionController extends AbstractController implement
         private readonly SoclePlan $soclePlan,
         private readonly VenuePeriodGrid $venuePeriodGrid,
         private readonly WriteTargetSeasonResolver $writeTargetSeasonResolver,
+        private readonly AuditTrail $auditTrail,
     ) {}
 
     /** SEC-13 — la saison de la ligne visée (dans l'URL), résolue hors filtres. */
@@ -60,9 +64,10 @@ final class VenuePeriodGridActionController extends AbstractController implement
     {
         // SQL hors filtre de saison (la ligne d'une période de la saison suivante se vise sans en-tête de saison), le club
         // en clause explicite (et sous la RLS) : la ligne d'un autre club est introuvable.
+        $clubId = $this->resolveCurrentClubId($this->requestStack);
         $line = $this->entityManager->getConnection()->fetchAssociative(
             'SELECT schedule_plan_id, venue_id FROM plan_venue WHERE id = :id AND club_id = :club',
-            ['id' => $id, 'club' => $this->resolveCurrentClubId($this->requestStack)],
+            ['id' => $id, 'club' => $clubId],
         );
         if (false === $line) {
             return $this->json(['error' => 'Ressource introuvable.'], Response::HTTP_NOT_FOUND);
@@ -76,11 +81,23 @@ final class VenuePeriodGridActionController extends AbstractController implement
             return $this->json(['error' => 'La grille se règle sur une période, pas sur le planning de la saison.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        if ('reset_plan_venue_grid' === $this->requestStack->getCurrentRequest()?->attributes->get('_route')) {
+        $reset = 'reset_plan_venue_grid' === $this->requestStack->getCurrentRequest()?->attributes->get('_route');
+        if ($reset) {
             $this->venuePeriodGrid->resetFromSeason($planId, $venueId);
         } else {
             $this->venuePeriodGrid->clearInTransaction($planId, $venueId);
         }
+
+        // RGPD — le geste de grille laisse UNE trace `grid.changed` sur la ligne, qui le nomme ; ids seuls.
+        $actor = $this->getUser();
+        $this->auditTrail->record(
+            AuditAction::GRID_CHANGED,
+            $actor instanceof User ? $actor->getId() : null,
+            $clubId,
+            'PlanVenue',
+            $id,
+            ['venueId' => $venueId, 'schedulePlanId' => $planId, 'action' => $reset ? 'reset-grid' : 'clear-grid'],
+        );
 
         return $this->json(['schedulePlanId' => $planId, 'venueId' => $venueId], Response::HTTP_OK);
     }

@@ -8,6 +8,8 @@ use App\ApiResource\PlanVenueResource;
 use App\Controller\VenuePeriodGridActionController;
 use App\Dto\PlanVenueInput;
 use App\Entity\PlanVenue;
+use App\Entity\User;
+use App\Enum\AuditAction;
 use LogicException;
 
 /**
@@ -26,6 +28,36 @@ class PlanVenueStateProcessor extends AbstractStateProcessor
     protected function getEntityClass(): string
     {
         return PlanVenue::class;
+    }
+
+    /**
+     * RGPD — le réglage d'un gymnase dans une PÉRIODE laisse UNE trace `grid.changed` sur la ligne, avec le réglage avant
+     * (relevé en valeurs avant que le parent ne mute l'entité) et après ; ids et réglages seuls.
+     *
+     * @param PlanVenueInput       $input
+     * @param array<string, mixed> $uriVariables
+     */
+    protected function processPut(object $input, array $uriVariables, ?string $clubId, ?string $seasonId): object
+    {
+        $id = $uriVariables['id'] ?? null;
+        $current = \is_string($id) ? $this->entityManager->find(PlanVenue::class, $id) : null;
+        $before = $current instanceof PlanVenue ? $this->settingsOf(PlanVenueResource::fromEntity($current)) : null;
+
+        $output = parent::processPut($input, $uriVariables, $clubId, $seasonId);
+
+        if (null !== $before && !$this->soclePlanService()->isSeasonPlan($output->schedulePlanId)) {
+            $actor = $this->actorSecurity?->getUser();
+            $this->auditTrail?->record(
+                AuditAction::GRID_CHANGED,
+                $actor instanceof User ? $actor->getId() : null,
+                $clubId,
+                'PlanVenue',
+                $output->id,
+                ['venueId' => $output->venueId, 'schedulePlanId' => $output->schedulePlanId, 'before' => $before, 'after' => $this->settingsOf($output)],
+            );
+        }
+
+        return $output;
     }
 
     /**
@@ -68,5 +100,11 @@ class PlanVenueStateProcessor extends AbstractStateProcessor
     protected function mapEntityToOutput(object $entity): PlanVenueResource
     {
         return PlanVenueResource::fromEntity($entity);
+    }
+
+    /** @return array{participates: bool, closureLifted: bool, dayOverrides: array<int|string, string>|null} */
+    private function settingsOf(PlanVenueResource $line): array
+    {
+        return ['participates' => $line->participates, 'closureLifted' => $line->closureLifted, 'dayOverrides' => $line->dayOverrides];
     }
 }

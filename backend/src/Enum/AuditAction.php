@@ -23,7 +23,8 @@ enum AuditAction: string
     // P4-320 — gestes de GRILLE et de VERROU du plan : accountability RGPD (art. 5.2) sur qui a
     // touché quoi, quand, SANS PII. `lock.changed` = pose/retrait d'un verrou (ou « Charger »,
     // agrégé en un seul événement à compteur) ; `grid.changed` = création/édition d'un créneau de
-    // grille ou d'un réglage de gymnase de période. Une suppression reste `entity.deleted`.
+    // grille, réglage de la ligne d'un gymnase ou d'une équipe dans une période, ou geste « vider » /
+    // « reprendre » la grille d'un gymnase de période. Une suppression reste `entity.deleted`.
     case LOCK_CHANGED = 'lock.changed';
     case GRID_CHANGED = 'grid.changed';
     // P2-4 — le raccourci démo du register : émission d'une session démo + remplacement
