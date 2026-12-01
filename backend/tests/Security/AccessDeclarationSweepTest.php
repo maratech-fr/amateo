@@ -239,7 +239,7 @@ final class AccessDeclarationSweepTest extends WebTestCase
         'calendar_entries' => 'calendar_entry', 'club_league_windows' => 'club_league_window', 'clubs' => 'club',
         'coach_player_memberships' => 'coach_player_membership', 'coaches' => 'coach', 'coach_wish_campaigns' => 'coach_wish_campaign',
         'coach_wish_mutualizations' => 'coach_wish_mutualization', 'coach_wishes' => 'coach_wish', 'competitions' => 'competition',
-        'constraint_period_overrides' => 'constraint_period_override', 'constraints' => 'constraint', 'fixtures' => 'fixture',
+        'constraints' => 'constraint', 'fixtures' => 'fixture',
         'implicit_rule_settings' => 'rule_key', 'match_constraints' => 'match_constraint', 'priority_tiers' => 'priority_tier',
         'plan_teams' => 'plan_team', 'plan_venues' => 'plan_venue',
         'reservations' => 'reservation', 'schedule_plans' => 'schedule_plan', 'schedules' => 'schedule',
@@ -311,7 +311,7 @@ final class AccessDeclarationSweepTest extends WebTestCase
         'planning' => [
             'ApiResource\CalendarEntryResource', 'ApiResource\CoachPlayerMembershipResource', 'ApiResource\CoachResource',
             'ApiResource\CoachWishCampaignResource', 'ApiResource\CoachWishMutualizationResource', 'ApiResource\CoachWishResource',
-            'ApiResource\ConstraintPeriodOverrideResource', 'ApiResource\ConstraintResource', 'ApiResource\ImplicitRuleSettingResource',
+            'ApiResource\ConstraintResource', 'ApiResource\ImplicitRuleSettingResource',
             'ApiResource\PlanTeamResource', 'ApiResource\PlanVenueResource',
             'ApiResource\PriorityTierResource', 'ApiResource\ReservationResource', 'ApiResource\ScheduleDiagnosticResource',
             'ApiResource\SchedulePlanResource', 'ApiResource\ScheduleResource', 'ApiResource\ScheduleSlotTemplateResource',

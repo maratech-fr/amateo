@@ -30,6 +30,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -48,7 +49,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * reçoit jamais le réglage d'un gymnase d'un autre club, un gymnase d'un club n'atteint jamais le plan d'un autre.
  *
  * Lot 4, PR 4 (ligne 33 du plan) : même frontière pour les règles appliquées par un plan de période
- * (`/api/constraint_period_overrides`) — un plan d'un club ne coche jamais la règle d'un autre club, une règle d'un club
+ * (`/api/constraints?schedulePlanId=`) — un plan d'un club ne coche jamais la règle d'un autre club, une règle d'un club
  * n'atteint jamais le plan d'un autre, et les coches d'un autre club ne se lisent pas.
  *
  * Jumeaux cités : la structure des tables (unicité, clé composée en cascade, RLS forcée) à la conversion,
@@ -91,6 +92,13 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
     /** @var array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} */
     private array $b;
+
+    /** @return iterable<string, array{0: string}> la route par plan */
+    public static function rulesAndLinksRoutes(): iterable
+    {
+        yield 'règles' => ['constraints'];
+        yield 'passerelles' => ['team_links'];
+    }
 
     /** Abus : le gestionnaire du club A règle, dans son plan de vacances, l'équipe du club B. Refusé, rien n'est écrit. */
     public function testAPlanOfOneClubNeverTakesTheTeamOfAnother(): void
@@ -170,19 +178,19 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertIsString($bCopy, 'témoin : les vacances du club B portent la copie de sa règle');
         $bBefore = $this->copiesOfClub($this->b);
 
-        $this->client->request('PUT', '/api/constraint_period_overrides/' . $bCopy, [], [], $this->headers($this->a), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/constraints/' . $bCopy, [], [], $this->headers($this->a), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(404, 'la copie d\'un autre club est introuvable : ' . $this->client->getResponse()->getContent());
         self::assertSame($bBefore, $this->copiesOfClub($this->b), 'les copies du club B sont intactes, coche comprise');
 
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $bHoliday, [], [], $this->headers($this->a));
+        $this->client->request('GET', '/api/constraints?schedulePlanId=' . $bHoliday, [], [], $this->headers($this->a));
         self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'aucune copie du club B ne sort vers le club A');
 
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $aHoliday, [], [], $this->headers($this->a));
+        $this->client->request('GET', '/api/constraints?schedulePlanId=' . $aHoliday, [], [], $this->headers($this->a));
         self::assertResponseIsSuccessful();
         $served = array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'id');
         self::assertNotSame([], $served, 'témoin : le club A lit les copies de ses vacances');
         self::assertNotContains($bCopy, $served, 'la liste du club A ne sert aucune copie du club B');
-        self::assertContains($aRule, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'constraintId'), 'témoin : la copie de sa propre règle y est');
+        self::assertContains($aRule, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'copiedFromId'), 'témoin : la copie de sa propre règle y est');
     }
 
     /**
@@ -269,39 +277,71 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
-     * Abus (bulle, PR 3a, ligne 19 du plan) : `/api/constraints` et `/api/team_links` n'exposent aucun champ de plan. Le
-     * gestionnaire du club A qui en glisse un (le planning de saison du club B, ou ses propres vacances) n'obtient jamais
-     * qu'une ligne rangée dans son propre planning de saison : aucune ligne ne nomme le plan forgé.
+     * Abus (bulle, PR 3a, ligne 19 du plan) : `/api/constraints` n'expose aucun champ de plan (une règle saisie dans une
+     * période naît datée de son entrée, lot 6 PR 8b). Le gestionnaire du club A qui en glisse un (le planning de saison du
+     * club B, ou ses propres vacances) n'obtient jamais qu'une règle rangée dans son propre planning de saison : aucune
+     * ligne ne nomme le plan forgé.
      */
-    public function testNoRuleOrLinkApiLetsTheCallerChooseThePlan(): void
+    public function testTheRuleApiNeverLetsTheCallerChooseThePlan(): void
     {
         $aSeasonPlan = $this->seasonPlanOf($this->a);
         $bSeasonPlan = $this->seasonPlanOf($this->b);
-        $secondTeam = $this->secondTeamOf($this->a);
-        $bodies = [
-            'constraints' => ['name' => 'Toutes les équipes · pas le vendredi', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [5]], 'isActive' => true],
-            'team_links' => ['teamAId' => $this->a['team'], 'teamBId' => $secondTeam, 'linkType' => 'NOT_SIMULTANEOUS'],
-        ];
+        $body = ['name' => 'Toutes les équipes · pas le vendredi', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [5]], 'isActive' => true];
 
-        foreach ($bodies as $route => $body) {
-            foreach ([$bSeasonPlan, $this->a['holiday']] as $forged) {
-                $this->post($this->a, [...$body, 'schedulePlanId' => $forged], $route);
-                $status = $this->client->getResponse()->getStatusCode();
-                self::assertContains($status, [201, 400, 422], \sprintf('%s : un plan forgé est ignoré ou refusé : %s', $route, $this->client->getResponse()->getContent()));
-                if (201 === $status) {
-                    $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
-                    self::assertIsString($id);
-                    $table = 'constraints' === $route ? '"constraint"' : 'team_link';
-                    self::assertSame($aSeasonPlan, $this->planOfRow($table, $id), \sprintf('%s : la ligne écrite est rangée dans le planning de saison du club A', $route));
-                    // La passerelle suivante, même couple, se refuserait comme doublon : celle-ci part.
-                    $this->scopeGucToClub($this->a['club']->getId());
-                    self::getContainer()->get(Connection::class)->executeStatement(\sprintf('DELETE FROM %s WHERE id = ?', $table), [$id]);
-                    $this->clearGuc();
-                }
+        foreach ([$bSeasonPlan, $this->a['holiday']] as $forged) {
+            $this->post($this->a, [...$body, 'schedulePlanId' => $forged], 'constraints');
+            $status = $this->client->getResponse()->getStatusCode();
+            self::assertContains($status, [201, 400, 422], \sprintf('un plan forgé est ignoré ou refusé : %s', $this->client->getResponse()->getContent()));
+            if (201 === $status) {
+                $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
+                self::assertIsString($id);
+                self::assertSame($aSeasonPlan, $this->planOfRow('"constraint"', $id), 'la règle écrite est rangée dans le planning de saison du club A');
             }
-            $table = 'constraints' === $route ? '"constraint"' : 'team_link';
-            self::assertSame(0, $this->countUnscoped(\sprintf('SELECT COUNT(*) FROM %s WHERE schedule_plan_id IN (?, ?)', $table), [$bSeasonPlan, $this->a['holiday']]), \sprintf('%s : aucune ligne ne nomme le plan forgé', $route));
         }
+        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id IN (?, ?)', [$bSeasonPlan, $this->a['holiday']]), 'aucune règle ne nomme le plan forgé');
+    }
+
+    /**
+     * Abus (lot 6, PR 8b) : le club A qui lit les règles ou les passerelles d'un plan du club B, par
+     * `?schedulePlanId=`, reçoit 404 et aucune ligne. La lecture est ici la PREMIÈRE requête du test : le plan du club B,
+     * posé au décor, est encore en mémoire du gestionnaire d'entités. Un plan cherché par `find()` y serait trouvé sans le
+     * filtre du club ; la garde le cherche sous ce filtre (`findOneBy`). Jumeau en écriture :
+     * {@see testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub}.
+     */
+    #[DataProvider('rulesAndLinksRoutes')]
+    public function testAPlanOfAnotherClubIsNeverReadByItsRulesOrLinks(string $route): void
+    {
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
+
+        self::assertResponseStatusCodeSame(404, $route . ' : un plan du club B est introuvable pour le club A : ' . $this->client->getResponse()->getContent());
+        self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], $route . ' : aucune ligne du club B ne sort');
+    }
+
+    /**
+     * Abus (lot 6, PR 8b, contrat §5) : `/api/team_links` range une passerelle dans le plan qu'elle nomme, mais seulement
+     * dans un plan du club appelant. Le gestionnaire du club A qui nomme le planning de saison ou les vacances du club B
+     * reçoit 404, et aucune passerelle ne nomme un plan du club B ; témoin : nommer ses propres vacances y range la
+     * passerelle, et nulle part ailleurs. Jumeau (même 404 qu'un plan inconnu, au corps près) : `Api/PlanRulesApiTest`.
+     */
+    public function testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub(): void
+    {
+        $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $bSeasonPlan = $this->seasonPlanOf($this->b);
+        $body = ['teamAId' => $this->a['team'], 'teamBId' => $this->secondTeamOf($this->a), 'linkType' => 'NOT_SIMULTANEOUS'];
+        $bLinksBefore = $this->countUnscoped('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id IN (?, ?)', [$bSeasonPlan, $this->b['holiday']]);
+
+        foreach ([$bSeasonPlan, $this->b['holiday']] as $forged) {
+            $this->post($this->a, [...$body, 'schedulePlanId' => $forged], 'team_links');
+            self::assertResponseStatusCodeSame(404, 'un plan du club B est introuvable pour le club A : ' . $this->client->getResponse()->getContent());
+        }
+        self::assertSame($bLinksBefore, $this->countUnscoped('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id IN (?, ?)', [$bSeasonPlan, $this->b['holiday']]), 'aucune passerelle n\'entre dans un plan du club B');
+        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = ?', [$aSeasonPlan]), 'la passerelle refusée n\'est pas rangée ailleurs, au planning de saison du club A');
+
+        $this->post($this->a, [...$body, 'schedulePlanId' => $this->a['holiday']], 'team_links');
+        self::assertResponseStatusCodeSame(201, 'témoin : le club A crée une passerelle dans ses vacances : ' . $this->client->getResponse()->getContent());
+        $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
+        self::assertIsString($id);
+        self::assertSame($this->a['holiday'], $this->planOfRow('team_link', $id), 'la passerelle est rangée dans les vacances du club A, le plan nommé');
     }
 
     protected function setUp(): void

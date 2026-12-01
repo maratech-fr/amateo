@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/utils";
 
 import type { TeamLink } from "@/features/matches/api";
+import { MATCHES_TEAM_LINKS_TEXTS } from "@/features/matches/texts/teamLinks";
 import type { Team } from "@/shared/structure/teams";
 
 import type { Constraint, SharedTrainingBlock } from "../api";
@@ -61,6 +62,9 @@ const h = vi.hoisted(() => ({
   canManage: { value: true },
   sharedBlocks: [] as unknown[],
   teamLinks: [] as unknown[],
+  // Lot 6, PR 8b : les passerelles du planning de saison, servies quand le plan demandé n'est pas « plan-1 ».
+  seasonLinks: [] as unknown[],
+  deleteLink: vi.fn(),
   constraints: [] as unknown[],
   updatePlanTeam: vi.fn(),
   stbCreate: vi.fn(),
@@ -97,7 +101,7 @@ vi.mock("../queries", async () => {
     useCreateSharedTrainingBlock: () => ({ mutateAsync: h.stbCreate, isPending: false }),
     useUpdateSharedTrainingBlock: () => ({ mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
     useDeleteSharedTrainingBlock: () => ({ mutate: vi.fn() }),
-    useWizardConstraints: () => ({ data: h.constraints, isLoading: false, isError: false }),
+    useEntryConstraints: () => ({ data: h.constraints, isLoading: false, isError: false }),
     useDeleteConstraint: () => ({ mutate: h.deleteConstraint, mutateAsync: h.deleteConstraint, isPending: false }),
     // Contrat PR 8a (plan, §5) : la ligne de chaque équipe dans le planning ouvert. Comme le vrai hook, la liste se
     // relit après une écriture (le double se re-rend sur demande) et l'ancre reçue est capturée.
@@ -137,10 +141,11 @@ vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
   useCoachPlayers: () => ({ data: [] }),
 }));
 vi.mock("@/features/matches/queries", () => ({
-  useTeamLinks: () => ({ data: h.teamLinks, isError: false }),
+  // Le double HONORE le plan demandé : « plan-1 » (la période ouverte) sert `teamLinks`, tout autre plan `seasonLinks`.
+  useTeamLinks: (planId?: string | null) => ({ data: "plan-1" === planId ? h.teamLinks : h.seasonLinks, isError: false }),
   useCreateTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteTeamLink: () => ({ mutate: h.deleteLink, isPending: false }),
 }));
 vi.mock("../parcImport/ParcImportModal", () => ({ ParcImportModal: () => null }));
 
@@ -188,6 +193,8 @@ beforeEach(() => {
   h.linesFailed.value = false;
   h.sharedBlocks = [];
   h.teamLinks = [];
+  h.seasonLinks = [];
+  h.deleteLink.mockClear();
   h.constraints = [];
   openPlanInStore(null);
 });
@@ -341,17 +348,24 @@ describe("étape Équipes unique — ce que la période faisait déjà", () => {
     expect(h.stbCreate.mock.calls[0][0]).toMatchObject({ schedulePlanId: "plan-1" });
   });
 
-  /** Porté de « PeriodTeams — liens par équipe » (falsification #5) ; la PR 8b les rendra modifiables (ligne 381 du plan). */
-  it("période : les passerelles se lisent avec leur intensité, sans contrôle d'édition", async () => {
+  /**
+   * Lot 6, PR 8b (ligne 32 du plan, parcours « Voir et retirer une passerelle dans une période ») : l'étape Équipes d'une
+   * période et sa fenêtre « Liens » lisent les passerelles de la PÉRIODE, avec leur intensité — ici une passerelle que
+   * le planning de saison n'a plus — et elles s'y retirent : la suppression vise la passerelle de la période. Jumeau
+   * côté serveur (la suppression ne retire que celle de la période) : `backend/tests/Integration/Plans/PeriodLinksAreItsOwnTest.php`.
+   */
+  it("période : les passerelles de la période se lisent avec leur intensité et s'y retirent", async () => {
     const user = userEvent.setup();
     openPeriod();
-    h.teamLinks = [{ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }] satisfies TeamLink[];
+    h.seasonLinks = [];
+    h.teamLinks = [{ id: "l1-fevrier", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }] satisfies TeamLink[];
     renderWithProviders(<TeamsStep />);
 
     expect(screen.getByText(/Passerelle avec U13 \(Préféré\)/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: TEAMS_TEXTS.linksOfTeam("SM1") }));
-    expect(screen.getByText(/Entraînement\s*:\s*Préféré/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Ajouter la passerelle" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.deleteAria("SM1", "U13") }));
+    await user.click(within(screen.getByRole("dialog", { name: MATCHES_TEAM_LINKS_TEXTS.deleteTitle })).getByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.deleteConfirm }));
+    expect(h.deleteLink).toHaveBeenCalledWith("l1-fevrier");
   });
 
   /** Porté de « PeriodTeams — garder ses créneaux de saison » (PR 6 / lot 8, décision 9 A). */

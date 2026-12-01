@@ -30,8 +30,8 @@ import { TeamDailyCapPanel } from "./TeamDailyCapPanel";
  * panneaux restent montés (l'inactif est `hidden`), chacun garde son propre état.
  *
  * Trois onglets :
- *  - les PASSERELLES sont de la structure de SAISON — éditables en saison, LECTURE SEULE en
- *    période/vacances (`readOnlyLinks`), filtrées à l'équipe d'ouverture ;
+ *  - les PASSERELLES sont celles du PLAN ouvert (`schedulePlanId`, lot 6 PR 8b) : une période lit et
+ *    écrit les siennes ; `readOnlyLinks` les met en lecture seule ; filtrées à l'équipe d'ouverture ;
  *  - la MUTUALISATION (rendue par `SharedTrainingBlockPanel` — « bloc » est l'image interne côté
  *    backend) est ancrée au PLAN (`schedulePlanId` : `null` = socle, un UUID = période), donc
  *    éditable partout. L'équipe d'ouverture y est pré-cochée (`initialTeamId`) ;
@@ -53,14 +53,14 @@ export function TeamLinksModal({
   team: Pick<Team, "id" | "name">;
   teams: Team[];
   tiers: PriorityTier[];
-  /** `null` = socle (saison) ; un UUID = plan de période. Gouverne l'écriture de la mutualisation. */
+  /** `null` = socle (saison) ; un UUID = plan de période. Gouverne les passerelles et la mutualisation lues et écrites. */
   schedulePlanId: string | null;
   pausedTeamIds?: ReadonlySet<string>;
-  /** Passerelles en lecture seule (période/vacances) : la saison seule les déclare. */
+  /** Passerelles en lecture seule. */
   readOnlyLinks: boolean;
   onClose: () => void;
 }) {
-  const linksRead = useTeamLinks();
+  const linksRead = useTeamLinks(schedulePlanId);
   const blocksRead = useSharedTrainingBlocks(schedulePlanId);
   const pending = linksRead.isPending || blocksRead.isPending;
   const openingTab = linksRead.isError || blocksRead.isError ? "passerelles" : initialLinksTab(team.id, linksRead.data ?? [], blocksInScope(blocksRead.data ?? [], schedulePlanId));
@@ -109,7 +109,7 @@ function TeamLinksTabs({
         idPrefix="team-links"
       />
       <TabPanel tabId="passerelles" idPrefix="team-links" active={"passerelles" === activeTab}>
-        <TeamLinksSection teams={teams} tiers={tiers} filterTeamId={team.id} readOnly={readOnlyLinks} />
+        <TeamLinksSection teams={teams} tiers={tiers} filterTeamId={team.id} schedulePlanId={schedulePlanId} readOnly={readOnlyLinks} />
       </TabPanel>
       <TabPanel tabId="mutualisation" idPrefix="team-links" active={"mutualisation" === activeTab}>
         <SharedTrainingBlockPanel teams={teams} tiers={tiers} pausedTeamIds={pausedTeamIds} schedulePlanId={schedulePlanId} initialTeamId={team.id} />

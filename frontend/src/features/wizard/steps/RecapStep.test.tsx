@@ -23,7 +23,7 @@ const deleteReservationAsyncMock = vi.hoisted(() => vi.fn(() => Promise.resolve(
 const { recapLayer, anchorState, storeState, constraintsState, constraintsArg, constraintsByEntry, calendarEntryState, calendarEntryById, conflictsState } = vi.hoisted(() => ({
   anchorState: { value: { state: "period", planId: "plan-1" } as { state: string; planId: string | null } },
   storeState: { value: { mode: "season", calendarEntryId: null } as { mode: string; calendarEntryId: string | null } },
-  // P2-22 / P2-59 — les contraintes affichées (D4) + le dernier id passé à useWizardConstraints.
+  // P2-22 / P2-59 — les contraintes affichées (D4) + le dernier id passé à useEntryConstraints.
   constraintsState: { data: [] as Array<Record<string, unknown>> },
   constraintsArg: { value: undefined as string | null | undefined },
   // P2-59 — genèses/faits lus PAR entrée : la semaine pour ses genèses, la mère pour ses faits.
@@ -60,7 +60,7 @@ vi.mock("../queries", () => ({
   useActiveTeams: () => ({ teams: recapLayer.teams, pausedIds: new Set(recapLayer.pausedIds), layerRead: recapLayer.teamsRead }),
   useGridSlots: () => ({ data: recapLayer.slots }),
   useVenueSlots: () => ({ data: [] }),
-  useWizardConstraints: (entryId?: string | null, enabled = true) => {
+  useEntryConstraints: (entryId?: string | null, enabled = true) => {
     constraintsArg.value = entryId;
     if (false === enabled) {
       return { data: [] };

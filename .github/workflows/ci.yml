@@ -1603,6 +1603,13 @@ jobs:
           # 500, sans rien écrire. Sans ce gate, une route laisserait remonter la violation de clé (500, détail SQL) et
           # distinguerait « n'existe pas » de « n'est pas à vous » en passant le Lot Gate.
           FILES="$FILES tests/Security/StructureReferenceWriteRouteTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 8b) — les règles et les passerelles d'un
+          # planning se lisent et s'écrivent par plan (`/api/constraints`, `/api/team_links`, `?schedulePlanId=`) : le
+          # plan ou la copie d'un autre club répond le même 404 qu'un plan inconnu, en lecture comme en écriture ; un
+          # Membre lit sans écrire ; une saison archivée refuse, même nommée par le plan sous l'en-tête d'une saison
+          # ouverte ; l'ancienne route des coches de période répond 404. Sans ce gate, un plan forgé ferait lire ou
+          # écrire les règles d'un autre club, ou d'une saison archivée, en passant le Lot Gate.
+          FILES="$FILES tests/Api/PlanRulesApiTest.php"
           # NR d'axe PLANNING LIFECYCLE (lot conception 6, PR 4) — la conversion qui donne au planning de saison une
           # ligne cochée par gymnase porte la même ligne, au même identifiant, dans la copie de chaque version du
           # planning de saison, et retire `isActive` de ses gymnases : après la conversion, le planning de saison

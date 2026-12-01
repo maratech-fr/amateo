@@ -105,7 +105,7 @@ vi.mock("../queries", () => ({
   },
   useUpdatePlanTeam: () => ({ mutate: updatePlanTeam, mutateAsync: updatePlanTeam, isPending: false }),
   // Une période lit aussi ses règles datées (« garder ses créneaux de saison ») : aucune ici.
-  useWizardConstraints: () => ({ data: [] }),
+  useEntryConstraints: () => ({ data: [] }),
   useDeleteConstraint: () => ({ mutate: vi.fn() }),
 }));
 vi.mock("@/shared/structure/coaches", async (importOriginal) => ({

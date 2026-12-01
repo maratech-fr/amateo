@@ -21,7 +21,7 @@ import { type Team, useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
 
 import type { PlanTeam, PlanTeamPayload } from "../api";
-import { useDeleteConstraint, usePlanTeams, usePriorityTiers, useUpdatePlanTeam, useWizardConstraints } from "../queries";
+import { useDeleteConstraint, usePlanTeams, usePriorityTiers, useUpdatePlanTeam, useEntryConstraints } from "../queries";
 import { useWizardStore } from "../store";
 import { WIZARD_TEXTS } from "../texts";
 import { TEAMS_TEXTS } from "../texts/teams";
@@ -160,7 +160,7 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
   const [busy, setBusy] = useState(false);
   // « Garder ses créneaux de saison » se voit et s'enlève ici : la règle datée de CETTE entrée, posée par le transfert
   // des doléances (une seule active par équipe), lue telle que servie.
-  const { data: datedConstraints = [] } = useWizardConstraints(calendarEntryId);
+  const { data: datedConstraints = [] } = useEntryConstraints(calendarEntryId);
   const deleteConstraint = useDeleteConstraint();
   const { data: venues = [] } = useVenues();
   const [removeSeasonSlots, setRemoveSeasonSlots] = useState<{ constraintId: string; teamName: string } | null>(null);

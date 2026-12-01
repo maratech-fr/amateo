@@ -9,12 +9,8 @@
  * est alors « aucune équipe », comme le NO-OP du backend (`ScheduleConstraintBuilder` saute
  * la contrainte quand `resolveTagToTeamIds` rend une liste vide).
  *
- * FOYER UNIQUE (P4-88) : cette résolution existait en DEUX exemplaires côté front —
- * `applicableConstraints.buildTagTeamIds` (panneau planning) et une copie inline dans
- * `wizard/steps/PeriodConstraints.tsx` (masquage d'une CLUB+tag sans équipe active),
- * commentée « mirrored server-side » sans garde. Deux copies du même calcul = la dérive
- * garantie ; elle ne vit plus qu'ici. `PeriodConstraints` compose PAR-DESSUS un filtre
- * « équipes actives cette période » — un raffinement d'overlay, pas une seconde résolution.
+ * FOYER UNIQUE (P4-88) : deux copies du même calcul côté front = la dérive garantie ; la
+ * résolution ne vit qu'ici.
  *
  * P2-29 (lot tags PR 3) — une contrainte CLUB peut cibler PLUSIEURS tags (`targetTags`,
  * INTERSECTION) ou en exclure (`excludeTags`, union soustraite) ; le legacy `targetTag`
@@ -27,7 +23,7 @@
  * ⚠️ MIROIR DÉCLARÉ (régime 2) — parité MÉCANIQUE avec `App\Service\TeamTagResolver`
  * (`teamIdsByTagName` pour le groupement, `intersectMinusExclude` pour l'algèbre d'ensembles),
  * cas partagés `tagTeamIds.parity.json`, gardée par `TagTeamIdsMirrorParityTest`. Ce foyer, et
- * les modules qui le consomment (applicableConstraints, PeriodConstraints), figurent au registre
+ * le module qui le consomme (applicableConstraints), figurent au registre
  * `FrontRederivationRegistryTest`.
  */
 export function buildTagTeamIds(

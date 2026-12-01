@@ -350,25 +350,6 @@ export const listPlanVenues = (schedulePlanId: string): Promise<PlanVenue[]> => 
 export const updatePlanVenue = (id: string, body: { participates: boolean }): Promise<PlanVenue> => api.put(`plan_venues/${id}`, { json: body }).json();
 
 /**
- * La copie d'une règle dans un plan de période (chantier « bulle », PR 3b) : prise à la naissance de la période, avec
- * sa coche. `id` = la copie ; `constraintId` = l'identifiant émis au moteur, celui de la règle d'origine. Une ligne par
- * copie du plan ; seule la coche se publie (`PUT`).
- */
-export type PeriodConstraintOverride = {
-  id: string;
-  schedulePlanId: string;
-  constraintId: string;
-  isActive: boolean;
-} & Pick<Constraint, "name" | "scope" | "scopeTargetId" | "family" | "ruleType" | "config">;
-
-export interface PeriodConstraintOverridePayload {
-  isActive: boolean;
-}
-
-export const listConstraintPeriodOverrides = (schedulePlanId: string): Promise<PeriodConstraintOverride[]> => collectionAll<PeriodConstraintOverride>("constraint_period_overrides", { schedulePlanId });
-export const updateConstraintPeriodOverride = (id: string, body: PeriodConstraintOverridePayload): Promise<PeriodConstraintOverride> => api.put(`constraint_period_overrides/${id}`, { json: body }).json();
-
-/**
  * A persistent HARD pin (base plan or a period overlay). Server-backed. Lot 4bis — une réservation
  * cible SOIT une équipe (`teamId`), SOIT un créneau LIBRE nommé (`label`, `teamId` null). Le front
  * n'invente pas la règle : un créneau libre retire une place à sa case, le backend l'honore.
@@ -644,6 +625,12 @@ export interface Constraint {
   ruleType: ActiveRuleIntensity;
   config: Record<string, unknown>;
   isActive: boolean;
+  /** L'entrée de calendrier d'une règle datée ; null pour une règle permanente ou une copie. */
+  calendarEntryId?: string | null;
+  /** Lot 6, PR 8b — le planning qui range la règle, la règle de saison dont une copie de période est née, et si elle est datée. */
+  schedulePlanId?: string;
+  copiedFromId?: string | null;
+  dated?: boolean;
 }
 
 export interface ConstraintPayload {
