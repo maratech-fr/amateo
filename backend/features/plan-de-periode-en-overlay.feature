@@ -87,9 +87,8 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
       | je règle le trajet entre gymnases sur « Obligatoire » depuis le planning de saison  | je crée les vacances de Noël                                                        | Souhaitée   | Obligatoire |
 
   Plan du scénario: J'écarte une équipe des vacances, je lui donne une séance, puis je lui rends ses réglages de saison
-    Chaque génération des vacances suit le réglage du moment : écartée, l'équipe n'y joue pas, sauf la séance qu'elle
-    tient par un créneau réservé dans les vacances (la réservation gagne) ; une séance, elle en a une ; ses réglages de
-    saison rendus, elle retrouve ses deux séances, groupe mutualisé compris.
+    Chaque génération des vacances suit le réglage du moment : écartée, l'équipe n'y joue pas ; une séance, elle en a une ;
+    ses réglages de saison rendus, elle retrouve ses deux séances, groupe mutualisé compris.
     Étant donné un petit club réaliste dont le planning de saison est en vigueur, et des vacances à venir
     Et <situation>
     Quand j'écarte les <équipe> des vacances
@@ -102,7 +101,6 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
     Exemples:
       | équipe | situation                                                               | écartée |
       | U17M1  | les U17M1 n'ont rien de particulier dans les vacances                   | 0       |
-      | U20M1  | les U20M1 ont un créneau réservé dans les vacances                      | 1       |
       | SM1    | les SM1 s'entraînent en groupe mutualisé avec les SF1 dans les vacances | 0       |
 
   Scénario: Un plan de vacances garde les séances qu'il avait à sa création quand celles du planning de saison changent

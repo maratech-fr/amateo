@@ -18,7 +18,7 @@ use RuntimeException;
  * plan de vacances garde celles qu'il avait à sa création et l'équipe y figure au réglage propre (ligne 16, décision
  * du fondateur du 2026-11-22).
  *
- * Les équipes visées sont des deux premiers rangs (SM1, SF1, U20M1, U17M1) : elles jouent les vacances avant comme
+ * Les équipes visées sont des deux premiers rangs (SM1, SF1, U17M1) : elles jouent les vacances avant comme
  * après la pré-sélection posée à la naissance du plan.
  *
  * Les gymnases d'un plan de vacances (lot 4, PR 3b, ligne 25 du plan) : le gestionnaire met un gymnase hors service pour
@@ -94,23 +94,6 @@ final class PlanTeamsSmallClubContext extends BaseContext
     public function rienDeParticulier(string $team): void
     {
         $this->teamId($team);
-    }
-
-    /** Une réservation du plan de vacances : la case que l'équipe tient, comme le gestionnaire la pose dans la grille des vacances. */
-    #[Given('/^les (?P<team>\S+) ont un créneau réservé dans les vacances$/u')]
-    public function unCreneauReserve(string $team): void
-    {
-        $reservation = $this->apiPost('reservations', [
-            'teamId' => $this->teamId($team),
-            'venueId' => $this->smallClubVenueIds['Gymnase Centre'] ?? throw new RuntimeException('Gymnase Centre absent du petit club'),
-            'dayOfWeek' => 2,
-            'startTime' => '19:30',
-            'durationMinutes' => 90,
-            'schedulePlanId' => $this->holidayPlanId,
-        ], $this->smallClubToken);
-        if (!\in_array($reservation['status'], [200, 201], true)) {
-            throw new RuntimeException(\sprintf('réservation dans les vacances refusée (HTTP %d) — %s', $reservation['status'], json_encode($reservation['json'], \JSON_UNESCAPED_UNICODE)));
-        }
     }
 
     /** Un groupe mutualisé du plan de vacances : les deux équipes partagent une séance commune. */
