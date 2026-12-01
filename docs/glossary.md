@@ -9,7 +9,8 @@
 | Terme | Définition |
 |-------|------------|
 | **Club** | Racine tenant. Un club = un espace de données isolé (RLS + `TenantFilter`). |
-| **Saison** | Cadre annuel d'un club (pivot calendaire **15 juillet**). Une saison archivée est en lecture seule (409 à l'écriture). |
+| **Saison** | Cadre annuel d'un club (pivot calendaire **15 juillet**). Une saison archivée est en lecture seule (409 à l'écriture ; l'écran n'y offre aucun geste d'écriture). |
+| **Saison quittée** | La saison précédente (N-1) d'un club qui a une saison en cours : consultable, mais 30 jours après le début de la saison en cours la tâche de nuit en efface les téléphones, e-mails, adresses et positions — les noms, plannings et trajets restent (ADR-0010, `docs/security/rgpd.md`). Un club à une seule saison n'en a pas. |
 | **Équipe** (`Team`) | Unité planifiée : catégorie d'âge (U9…U21, senior), genre, niveau, `sessionsPerWeek`. |
 | **Gymnase** (`Venue`) — *jamais « salle »* | Lieu d'entraînement, porte des créneaux (`trainingSlots`). Divisible via `canSplit`/capacité. Ligne de SAISON : l'usage d'un **lieu** dans cette saison. |
 | **Solveur** — *interne ; l'UI gestionnaire dit « le système »* | Le moteur CP-SAT. Règle de vocabulaire (fondateur, 2026-08-04) : dans tout libellé face au gestionnaire, écrire « le système » (« Rendre au système », « Diagnostics du système »…) — « solveur » reste le mot du code, des docs et de la console superadmin. |

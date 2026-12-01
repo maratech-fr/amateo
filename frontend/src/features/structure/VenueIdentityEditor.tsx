@@ -18,8 +18,9 @@ import { nextVenueColor } from "@/shared/lib/color";
 import { readState } from "@/shared/lib/readState";
 import { toast } from "@/shared/stores/toastStore";
 
-import { ManagerOnly } from "@/shared/session/ManagerOnly";
-import { useCanManage, useMe, useWorkingSeason } from "@/shared/session/queries";
+import { SeasonWriteOnly } from "@/shared/session/ManagerOnly";
+import { useCanWrite } from "@/shared/session/canWrite";
+import { useMe, useWorkingSeason } from "@/shared/session/queries";
 
 import type { FfbbSalle } from "@/features/wizard/api";
 import { useTeams } from "@/shared/structure/teams";
@@ -158,8 +159,8 @@ export function VenueIdentityEditor({ planColumns, structure, canDelete, selecte
   // --- Autocomplétion salles FFBB (P2-20) ---
   const { data: me } = useMe();
   // Un Membre lit les gymnases : aucune saisie, aucune recherche FFBB (appel sortant) déclenchée.
-  const canManage = useCanManage();
-  const canEdit = canManage && !structureReadOnly;
+  const canWrite = useCanWrite();
+  const canEdit = canWrite && !structureReadOnly;
   const parcClubId = me?.club?.id;
   // CP de recherche : celui du club par défaut, modifiable (une salle peut être
   // dans la commune voisine — l'index FFBB ne lie les salles qu'aux communes).
@@ -335,14 +336,14 @@ export function VenueIdentityEditor({ planColumns, structure, canDelete, selecte
     <div>
       {/* Chantier G — import du parc par IA (onboarding), même porte d'entrée que l'étape Équipes. */}
       {structureReadOnly ? null : (
-        <ManagerOnly>
+        <SeasonWriteOnly>
           <div className="mb-4">
             <Button variant="outline" size="sm" onClick={() => setParcOpen(true)}>
               <Sparkles className="size-4" />
               {WIZARD_TEXTS.importParcWithAi}
             </Button>
           </div>
-        </ManagerOnly>
+        </SeasonWriteOnly>
       )}
 
       {venuesLoaded && canEdit ? (
@@ -583,11 +584,11 @@ export function VenueIdentityEditor({ planColumns, structure, canDelete, selecte
                 {WIZARD_TEXTS.splitVenueLabel}
               </label>
               {canDelete ? (
-                <ManagerOnly>
+                <SeasonWriteOnly>
                   <Button size="icon" variant="ghost" className="ml-auto size-8 text-destructive" onClick={() => setPendingDeleteVenue(selected)} title={WIZARD_TEXTS.deleteVenueLabel} aria-label={WIZARD_TEXTS.deleteVenueLabel}>
                     <Trash2 className="size-4" />
                   </Button>
-                </ManagerOnly>
+                </SeasonWriteOnly>
               ) : null}
             </ReadOnlyFieldset>
             {/* P2-53 RMM-8 — adresse + géolocalisation. La géo alimente la matrice de trajet
@@ -610,7 +611,7 @@ export function VenueIdentityEditor({ planColumns, structure, canDelete, selecte
               {/* La salle FFBB se gère ici, sur le gymnase lui-même. Associer pose numéro fédéral + GPS + adresse
                   (si le gymnase n'en a pas) sans jamais renommer (le nom d'usage reste roi) ; Dissocier ne laisse que le nom. */}
               {structureReadOnly ? null : (
-              <ManagerOnly>
+              <SeasonWriteOnly>
               {null != selected.externalRef ? (
                 <div className="mb-3">
                   <Button variant="outline" size="sm" onClick={() => setPendingDissociate(selected)}>
@@ -624,7 +625,7 @@ export function VenueIdentityEditor({ planColumns, structure, canDelete, selecte
                   </Button>
                 </div>
               )}
-              </ManagerOnly>
+              </SeasonWriteOnly>
               )}
               {/* La clé porte aussi la salle : le champ garde son état local (repli, saisie) et doit
                   repartir de zéro après Associer, Dissocier ou leur « Annuler ». */}

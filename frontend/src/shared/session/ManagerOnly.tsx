@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { useCanWrite } from "./canWrite";
 import { useCanManage } from "./queries";
 
 /**
@@ -9,4 +10,13 @@ import { useCanManage } from "./queries";
  */
 export function ManagerOnly({ children }: { children: ReactNode }): ReactNode {
   return useCanManage() ? children : null;
+}
+
+/**
+ * Un geste d'ÉCRITURE dans la saison de travail : comme {@link ManagerOnly}, et masqué aussi quand
+ * la saison est archivée (`useCanWrite`). Pour les éditeurs de la structure d'une saison ; un geste
+ * qui ne dépend pas de la saison (réglages du club, membres) reste sous `ManagerOnly`.
+ */
+export function SeasonWriteOnly({ children }: { children: ReactNode }): ReactNode {
+  return useCanWrite() ? children : null;
 }

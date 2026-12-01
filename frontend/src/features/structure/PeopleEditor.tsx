@@ -12,7 +12,7 @@ import { TeamSelect } from "@/shared/components/ui/team-select";
 import { coachFullName } from "@/shared/lib/coachName";
 import { capitalizeWord, COACH_GENDER_OPTIONS, playerWord, salariedWord, vehicledWord } from "@/shared/lib/coachWording";
 import { stripDiacritics } from "@/shared/lib/utils";
-import { ManagerOnly } from "@/shared/session/ManagerOnly";
+import { SeasonWriteOnly } from "@/shared/session/ManagerOnly";
 
 import type { PriorityTier } from "@/features/wizard/api";
 import { type Coach, type CoachPlayerMembership, type TeamCoach, type TeamCoachRole, useCoaches, useCoachPlayers, useCreateCoach, useDeleteCoach, useTeamCoaches, useUpdateCoach } from "@/shared/structure/coaches";
@@ -111,7 +111,7 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
 
   // Éditer / supprimer : gestes de gestionnaire, absents pour un Membre (qui lit la carte).
   const actions = (
-    <ManagerOnly>
+    <SeasonWriteOnly>
     <div className="flex shrink-0 items-center gap-1">
       <Button size="sm" variant={editing ? "outline" : "ghost"} aria-label={editing ? "Terminer l'édition" : "Éditer le coach"} onClick={onToggleEdit}>
         {editing ? <Check className="size-4" /> : <Pencil className="size-4" />}
@@ -123,7 +123,7 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
         </Button>
       ) : null}
     </div>
-    </ManagerOnly>
+    </SeasonWriteOnly>
   );
 
   return (
@@ -340,7 +340,7 @@ function CoachCard({ coach, teams, tiers, teamName, coachLinks, playerLinks, edi
 /**
  * L'éditeur des coachs du club, monté par « Structure du club » (onglet Personnes) et par l'étape
  * Coachs du Wizard du planning de saison. Téléphone et e-mail se lisent sur chaque carte ; seul le
- * gestionnaire les saisit (édition de la carte, `ManagerOnly`).
+ * gestionnaire les saisit (édition de la carte, `SeasonWriteOnly`).
  */
 export function PeopleEditor({ canDelete }: { canDelete: boolean }) {
   const { data: coaches = [] } = useCoaches();
@@ -455,7 +455,7 @@ export function PeopleEditor({ canDelete }: { canDelete: boolean }) {
           (planning en vigueur), on le SIGNALE ici, rafraîchi après chaque mutation de lien. */}
       <PlacedConflictsNotice conflicts={placedConflicts?.conflicts ?? []} role="status" className="mb-4" />
 
-      <ManagerOnly>
+      <SeasonWriteOnly>
       <form onSubmit={add} className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
         <Input
           ref={firstRef}
@@ -483,7 +483,7 @@ export function PeopleEditor({ canDelete }: { canDelete: boolean }) {
           Ajouter le coach
         </Button>
       </form>
-      </ManagerOnly>
+      </SeasonWriteOnly>
 
       {/* AUD-A11Y-13 — `aria-invalid` disait « ce champ est fautif » sans jamais dire
           POURQUOI : le message existait à côté, non relié. Un lecteur d'écran l'annonce

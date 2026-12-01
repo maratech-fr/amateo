@@ -24,6 +24,8 @@ export interface MeSeason {
   endDate: string;
   isCurrent: boolean;
   isReadonly: boolean;
+  /** Saison quittée vidée de ses contacts par la tâche de nuit (téléphones, e-mails, adresses). */
+  contactsCleared: boolean;
 }
 
 /** THE season's plan and where it stands (ADR-0002). See `MeResponse.seasonPlan`. */
