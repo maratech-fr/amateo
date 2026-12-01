@@ -67,6 +67,21 @@ abstract class BaseContext implements Context
     }
 
     /**
+     * État de référence : au premier scénario du processus, garde, verrou du serveur et modèles
+     * d'un lancement précédent supprimés, puis la base telle que les seeds l'ont laissée est
+     * sauvegardée comme état `sans_club` (celui que rend la fin d'un scénario sur petit club).
+     */
+    #[BeforeScenario]
+    public function beginReferenceState(): void
+    {
+        $state = ReferenceState::shared();
+        $state->begin();
+        if (!$state->has(ReferenceStateName::SansClub)) {
+            $state->save(ReferenceStateName::SansClub, null);
+        }
+    }
+
+    /**
      * Forge un jeton de développement pour l'email donné, comme le smoke le
      * faisait via `lexik:jwt:generate-token`.
      */
