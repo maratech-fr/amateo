@@ -17,10 +17,11 @@ use RuntimeException;
  * là où le club de démonstration complet (BCCL, ~50 équipes) tient le palier 600 s : c'est
  * précisément cette lenteur qu'on retire des parcours.
  *
- * Préparation PAR L'API (register → verify → approve → saisie → génération → validation) ;
- * le SQL direct n'est utilisé que pour le NETTOYAGE (teardown via la purge canonique
- * `app:clubs:purge-erased`, gardée par PurgeCompletenessTest) et le POINTAGE (lecture des
- * tables pour les assertions). Un context qui `use` ce trait DOIT étendre {@see BaseContext}
+ * Préparation PAR L'API (register → verify → approve → saisie → génération → validation), une
+ * fois par lancement : le club est alors sauvegardé comme état de référence ({@see ReferenceState})
+ * et repris de là par chaque scénario ; la fin de scénario restaure la base sans petit club. Le
+ * SQL direct n'est utilisé que pour le POINTAGE (lecture des tables pour les assertions).
+ * Un context qui `use` ce trait DOIT étendre {@see BaseContext}
  * (pour `apiPost`/`publicPost`/`httpGet`/`mintToken`/`dbalExec`/`runConsole`) et appeler
  * `teardownSmallClub()` depuis son propre `#[AfterScenario]`.
  *
@@ -35,6 +36,9 @@ trait SmallClubFixtureTrait
     private string $smallClubUserId = '';
 
     private string $smallClubAra = '';
+
+    /** Vrai dès qu'un petit club est bâti ou repris dans ce scénario : la fin de scénario rend la base. */
+    private bool $smallClubPresent = false;
 
     /** @var array<string, string> nom d'équipe → id (pour cibler SM1, U13M1… dans les enchaînements) */
     private array $smallClubTeamIds = [];
@@ -73,11 +77,63 @@ trait SmallClubFixtureTrait
     }
 
     /**
-     * Bâtit le petit club complet, prêt à générer : club + saison (register/verify/approve),
-     * 11 équipes, 3 gymnases avec créneaux, coachs (un sur deux équipes). Ne génère PAS encore.
+     * Le petit club complet, prêt à générer, PREMIÈRE écriture de son scénario : repris de l'état
+     * de référence `nu` (mêmes identifiants tout le lancement). Sans état `nu`, il le fabrique.
      */
     private function buildSmallClub(): void
     {
+        $state = ReferenceState::shared();
+        if (!$state->has(ReferenceStateName::Nu)) {
+            $this->fabricateSmallClubReference();
+
+            return;
+        }
+
+        $this->smallClubPresent = true;
+        $facts = $state->recalled(ReferenceStateName::Nu);
+        $state->restore(ReferenceStateName::Nu, $facts['clubId']);
+        $this->smallClubId = $facts['clubId'];
+        $this->smallClubUserId = $facts['userId'];
+        $this->smallClubAra = $facts['ara'];
+        $this->smallClubTeamIds = $facts['teamIds'];
+        $this->smallClubVenueIds = $facts['venueIds'];
+        $this->smallClubCoachIds = $facts['coachIds'];
+        $this->smallClubToken = $this->mintToken($facts['email']);
+        fwrite(\STDERR, "\n[SmallClubFixture] état nu restauré\n");
+    }
+
+    /**
+     * Fabrique l'état `nu` : base rendue sans petit club (jamais les restes des suites
+     * précédentes), club bâti par l'API, file attendue vide, sauvegarde, mémoire sans jeton.
+     */
+    private function fabricateSmallClubReference(): void
+    {
+        $start = microtime(true);
+        $state = ReferenceState::shared();
+        $state->restore(ReferenceStateName::SansClub, '' === $this->smallClubId ? null : $this->smallClubId);
+        $this->buildSmallClubThroughApi();
+        $state->save(ReferenceStateName::Nu, $this->smallClubId);
+        $state->remember(ReferenceStateName::Nu, [
+            // L'adresse telle que l'application l'a enregistrée (normalisée), pour reforger le jeton.
+            'email' => $this->dbalScalar(\sprintf('SELECT email AS behatval FROM app_user WHERE id=\'%s\'', $this->smallClubUserId), admin: true),
+            'clubId' => $this->smallClubId,
+            'userId' => $this->smallClubUserId,
+            'ara' => $this->smallClubAra,
+            'teamIds' => $this->smallClubTeamIds,
+            'venueIds' => $this->smallClubVenueIds,
+            'coachIds' => $this->smallClubCoachIds,
+        ]);
+        fwrite(\STDERR, \sprintf("\n[SmallClubFixture] état nu fabriqué en %.1f s\n", microtime(true) - $start));
+    }
+
+    /**
+     * Bâtit le petit club complet PAR L'API, prêt à générer : club + saison (register/verify/approve),
+     * 11 équipes, 3 gymnases avec créneaux, coachs (un sur deux équipes). Ne génère PAS encore.
+     */
+    private function buildSmallClubThroughApi(): void
+    {
+        $this->smallClubPresent = true;
+        // Ancre remise à zéro ici (T7) : un club bâti par l'API ne sort d'aucun état de référence.
         $this->registerSmallClub();
         $this->seedSmallClubCategoriesTeamsVenuesCoaches();
     }
@@ -455,30 +511,20 @@ trait SmallClubFixtureTrait
     }
 
     /**
-     * Nettoyage : purge canonique du workspace (maison unique `app:clubs:purge-erased`,
-     * gardée par PurgeCompletenessTest), puis retrait du compte et de la coquille FFBB
-     * résiduelle. Tolérant : un échec de teardown ne doit pas faire rougir un scénario vert.
+     * Fin de scénario : la base est rendue sans petit club (restauration de `sans_club`). Sans
+     * effet au second appel. Une tâche de fond encore vivante après 30 s lève une erreur et la
+     * base n'est PAS restaurée : forcer tuerait une transaction en vol, que Messenger rejouerait
+     * sur le club repris, aux mêmes identifiants ; le scénario suivant repart d'une base non rendue.
      */
     private function teardownSmallClub(): void
     {
-        if ('' === $this->smallClubId) {
+        if (!$this->smallClubPresent) {
             return;
         }
+        $this->smallClubPresent = false;
+        // Ancre remise à zéro ici (T7).
 
-        // 1. Plus aucun membre actif → la purge ne s'auto-annule pas (revalidation du cron).
-        $this->dbalExec(\sprintf('UPDATE club_user SET is_active=false WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
-        // 2. Échéance d'effacement dans le passé ET rappel J-7 posé → éligible à la purge RGPD
-        //    (sans rappel parti, la purge est retenue et l'échéance repoussée de 7 jours).
-        $this->dbalExec(\sprintf('UPDATE club SET erasure_scheduled_at = now() - interval \'1 day\', erasure_reminder_sent_at = now() - interval \'8 days\' WHERE id=\'%s\'', $this->smallClubId), admin: true);
-        // 3. Purge canonique (vide toutes les tables tenant du workspace ; la coquille FFBB survit).
-        $this->runConsole(['php', 'bin/console', 'app:clubs:purge-erased']);
-        // 4. Retrait des résidus : coquille FFBB + audit + compte gestionnaire (hors purge RGPD).
-        $this->dbalExec(\sprintf('DELETE FROM club_user WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
-        $this->dbalExec(\sprintf('DELETE FROM audit_log WHERE club_id=\'%s\'', $this->smallClubId), admin: true);
-        $this->dbalExec(\sprintf('DELETE FROM club WHERE id=\'%s\'', $this->smallClubId), admin: true);
-        if ('' !== $this->smallClubUserId) {
-            $this->dbalExec(\sprintf('DELETE FROM app_user WHERE id=\'%s\'', $this->smallClubUserId), admin: true);
-        }
+        ReferenceState::shared()->restore(ReferenceStateName::SansClub, '' === $this->smallClubId ? null : $this->smallClubId);
     }
 
     private function pullSmallClubVerificationToken(string $email): string
