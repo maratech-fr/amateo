@@ -28,7 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_FILE = "ci.yml"
 MAX_DETAIL = 160
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 PAGE_SIZE = 100
 
 VRAI_BUG = "vrai bug"
@@ -37,7 +37,8 @@ INFRA = "infra"
 CVE = "externe-CVE"
 DEPENDABOT = "Dependabot"
 INCONNU = "inconnu"
-CAUSES = (VRAI_BUG, INSTABLE, INFRA, CVE, DEPENDABOT, INCONNU)
+PLAFOND = "plafond"
+CAUSES = (VRAI_BUG, INSTABLE, INFRA, CVE, DEPENDABOT, INCONNU, PLAFOND)
 
 UNAUTHENTICATED = "gh non authentifié : lance « gh auth login » puis relance."
 EXPIRED_SUFFIX = "(log expiré, > 90 j)"
@@ -528,6 +529,9 @@ def _python_lint(lines: list[str]) -> tuple[str, str] | None:
     return _compose([(f, "", "") for f in found]), " ".join(sorted(found))
 
 
+# Refus de `scripts/suite-time.py::verdict` (seule variante qui porte plafond ET écart).
+_CEILING_REFUSED = re.compile(r"Plafond de temps : la suite (\S+) a duré (\d+) s \(plafond (\d+) s, \+ (\d+) s\)")
+
 _PHPUNIT_CHAIN = (_php_fatal, _phpunit, _coverage_floor)
 TOOL_EXTRACTORS = {
     "Run Playwright suite": (_playwright,),
@@ -697,6 +701,11 @@ def classify(job: dict, log_lines: list[str] | None, branch: str) -> Verdict:
             found = extract(visible)
             if found:
                 return verdict(VRAI_BUG, found[0], found[1])
+        for text in visible:
+            m = _CEILING_REFUSED.search(text)
+            if m:
+                suite, seconds, ceiling, gap = m.groups()
+                return verdict(PLAFOND, f"{suite} : {seconds} s pour un plafond de {ceiling} s (+ {gap} s)", f"plafond {suite}")
         return verdict(VRAI_BUG, _fit(label, f" ; {exit_text} (identifiant non lu)"), "")
 
     if family == APPLI:
