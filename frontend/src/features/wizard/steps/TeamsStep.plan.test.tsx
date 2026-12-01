@@ -8,6 +8,7 @@ import type { TeamLink } from "@/features/matches/api";
 import type { Team } from "@/shared/structure/teams";
 
 import type { Constraint, SharedTrainingBlock } from "../api";
+import { WIZARD_TEXTS } from "../texts";
 import { TEAMS_TEXTS } from "../texts/teams";
 
 /**
@@ -20,8 +21,8 @@ import { TEAMS_TEXTS } from "../texts/teams";
  *
  * Non portés, et pourquoi : l'amorçage de la sélection (« closure », « already-init », rang hors des rangs chargés) n'existe
  * plus côté écran depuis le lot 4 (la naissance du plan coche, `PlanBirthTeamDefaultTest`) — « ouvrir n'écrit rien » le
- * garde ici ; l'ancre « plan pas encore résolu » disparaît, le store porte le plan (`planId`). L'échec de lecture des
- * lignes : `TeamsStep.test.tsx` (ligne 30 du plan).
+ * garde ici. Le store porte le plan (`planId`) ; tant que celui d'une période n'est pas résolu depuis son entrée, l'étape
+ * n'offre aucun geste (dernier bloc). L'échec de lecture des lignes : `TeamsStep.test.tsx` (ligne 30 du plan).
  */
 
 const T1 = { id: "t1", name: "SM1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, maxSessionsPerDay: 2 } as Team;
@@ -50,6 +51,9 @@ const h = vi.hoisted(() => ({
   teams: [] as unknown[],
   lines: [] as unknown[],
   anchor: { value: null as string | null },
+  // La résolution du plan d'une période depuis son entrée de calendrier (`usePeriodAnchor`), telle que servie.
+  periodAnchor: { value: { state: "period", planId: "plan-1" } as Record<string, unknown> },
+  anchorRetry: vi.fn(),
   rerender: { fn: () => {} },
   canManage: { value: true },
   sharedBlocks: [] as unknown[],
@@ -74,7 +78,7 @@ vi.mock("@/shared/session/canWrite", () => ({ useCanWrite: () => h.canManage.val
 vi.mock("@/shared/lib/socle", () => ({ useSocleValidated: () => true }));
 vi.mock("@/shared/stores/toastStore", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/features/cockpit/queries", () => ({
-  usePeriodAnchor: () => ({ state: "period", planId: "plan-1" }),
+  usePeriodAnchor: () => h.periodAnchor.value,
   useCalendarEntry: () => ({ data: { id: "e1", periodType: "holiday" }, isLoading: false }),
   useSchedulePlanForEntry: () => ({ data: { id: "plan-1" }, isLoading: false }),
 }));
@@ -174,6 +178,7 @@ beforeEach(() => {
   h.teams = [T1, T2];
   h.lines = [line(T1, "plan-1"), line(T2, "plan-1")];
   h.anchor.value = null;
+  h.periodAnchor.value = { state: "period", planId: "plan-1" };
   h.sharedBlocks = [];
   h.teamLinks = [];
   h.constraints = [];
@@ -361,5 +366,71 @@ describe("étape Équipes unique — ce que la période faisait déjà", () => {
     await user.click(screen.getByRole("button", { name: "Tout le club" }));
     expect(h.updatePlanTeam).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalledWith("Sélection appliquée");
+  });
+});
+
+/** Ouvre le Wizard d'une période par son entrée « e1 », son plan pas encore résolu (le store n'a pas de `planId`). */
+function openPeriodUnresolved(): void {
+  useWizardStore.setState({ planId: null, mode: "period", calendarEntryId: "e1" });
+}
+
+describe("étape Équipes unique — le Wizard d'une période avant que son plan soit résolu", () => {
+  /**
+   * Le Wizard d'une période s'ouvre par son entrée de calendrier ; le plan de l'entrée se résout d'abord
+   * (`PeriodPlanOpener`). Tant qu'il ne l'est pas, l'étape n'offre aucun geste d'écriture (aucune ne viserait le bon
+   * plan) et dit où en est la résolution : chargement, échec avec « Réessayer », période sans espace de travail. Jumeau
+   * navigateur du cas résolu : `tests/e2e/wizard-plan.spec.ts` (entrée par « Ajuster », lignes de la période écrites).
+   */
+  it.each([
+    {
+      cas: "chargement",
+      anchor: { state: "loading", planId: null },
+      dit: async () => {
+        expect(screen.getByText(WIZARD_TEXTS.periodPlanLoading)).toBeInTheDocument();
+      },
+    },
+    {
+      cas: "échec",
+      anchor: { state: "failed", planId: null, retry: h.anchorRetry },
+      dit: async () => {
+        const retry = screen.getByRole("button", { name: "Réessayer" });
+        expect(retry.closest('[role="alert"]'), "l'échec est annoncé").not.toBeNull();
+        expect(screen.getByText(WIZARD_TEXTS.periodPlanLoadError)).toBeInTheDocument();
+        await userEvent.click(retry);
+        expect(h.anchorRetry).toHaveBeenCalledOnce();
+      },
+    },
+    {
+      cas: "pas d'espace de travail",
+      anchor: { state: "absent", planId: null },
+      dit: async () => {
+        // Un état réglé, jamais un chargement sans fin ; le libellé de la porte n'a pas de clé centralisée.
+        expect(screen.queryByText(WIZARD_TEXTS.periodPlanLoading)).toBeNull();
+        expect(screen.getByText(/espace de travail/)).toBeInTheDocument();
+      },
+    },
+  ])("plan non résolu ($cas) : aucun geste d'écriture, l'état de la résolution est dit", async ({ anchor, dit }) => {
+    h.periodAnchor.value = anchor;
+    openPeriodUnresolved();
+    renderWithProviders(<TeamsStep />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await dit();
+    expect(screen.queryAllByRole("checkbox"), "aucune case à cocher").toHaveLength(0);
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.rampAll })).toBeNull();
+    expect(h.anchor.value, "aucune ligne lue, sur aucun plan").toBeNull();
+    expect(useWizardStore.getState().planId, "aucun plan ouvert").toBeNull();
+    expect(h.updatePlanTeam).not.toHaveBeenCalled();
+  });
+
+  it("plan résolu (témoin) : le Wizard s'ouvre sur le plan de l'entrée et l'étape en lit les lignes", async () => {
+    openPeriodUnresolved();
+    renderWithProviders(<TeamsStep />);
+
+    expect(await screen.findByRole("checkbox", { name: /^SM1/ })).toBeChecked();
+    expect(useWizardStore.getState().planId).toBe("plan-1");
+    expect(h.anchor.value).toBe("plan-1");
   });
 });
