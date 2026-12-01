@@ -287,8 +287,12 @@ describe("AdminDashboardPage", () => {
     useAdminStore.setState({ identity: { id: "admin-1", email: "ops@example.test" }, csrfToken: "csrf-123" });
   });
   // L'horloge partagée est un état de module : un test qui la fige la relâche, sinon les
-  // suivants héritent de la date posée.
-  afterEach(() => setTodayOverride(null));
+  // suivants héritent de la date posée. `cleanup()` d'abord : relâcher l'horloge notifie ses
+  // abonnés, et un écran encore monté se re-rendrait hors act().
+  afterEach(() => {
+    cleanup();
+    setTodayOverride(null);
+  });
 
   it("renders fleet, health and club data from the SA2 APIs", async () => {
     renderWithProviders(<AdminDashboardPage />, { route: "/admin" });
