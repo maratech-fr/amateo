@@ -40,7 +40,10 @@ const conflictState: {
 const overridesVenueState: { data: Array<{ id: string; schedulePlanId: string; venueId: string; mode: "DISABLED" | "BLANK" | null; dayOverrides?: Record<string, "OPEN" | "CLOSED"> | null }> } = { data: [] };
 interface PlanVenueLine { id: string; schedulePlanId: string; venueId: string; participates: boolean; closureLifted: boolean; dayOverrides: Record<string, "OPEN" | "CLOSED"> | null }
 /** `null` = une ligne cochée par gymnase du club. */
-const planVenuesState: { data: PlanVenueLine[] | null; anchor: string | null } = { data: null, anchor: null };
+const planVenuesState: { data: PlanVenueLine[] | null; anchor: string | null; failed: boolean } = { data: null, anchor: null, failed: false };
+const retryPlanVenues = vi.fn();
+// Le club a-t-il déjà généré (fin du parcours guidé) ? Servi par la session (`seasonPlan.hasFinishedVersion`).
+const meState = { hasFinishedVersion: true };
 const venueCanSplitState = { value: false };
 // Le club n'a QU'UN gymnase par défaut : la plupart des cas portent sur une grille, et un second gymnase changerait ce
 // que voient les assertions d'ensemble. Les rares cas qui ont besoin d'en changer l'ajoutent ici.
@@ -65,7 +68,7 @@ const linesOf = (planId: string): PlanVenueLine[] =>
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/session/queries")>()),
   useCanManage: () => true,
-  useMe: () => ({ data: { club: { id: "club-1", postalCode: "69100" }, seasonPlan: { id: "plan-saison", name: "Saison", chosenScheduleId: "v1", hasFinishedVersion: true } } }),
+  useMe: () => ({ data: { club: { id: "club-1", postalCode: "69100" }, seasonPlan: { id: "plan-saison", name: "Saison", chosenScheduleId: "v1", hasFinishedVersion: meState.hasFinishedVersion } } }),
   useWorkingSeason: () => undefined,
 }));
 vi.mock("@/shared/lib/socle", () => ({ useSocleValidated: () => true }));
@@ -122,6 +125,9 @@ vi.mock("../queries", () => ({
   useClearVenuePeriodGrid: () => ({ mutate: clearGrid, isPending: false }),
   usePlanVenues: (planId: string) => {
     planVenuesState.anchor = planId;
+    if (planVenuesState.failed) {
+      return { data: undefined, isError: true, isLoading: false, isPending: false, refetch: retryPlanVenues };
+    }
 
     return { data: linesOf(planId), isError: false, isLoading: false, isPending: false, refetch: vi.fn() };
   },
@@ -170,6 +176,7 @@ vi.mock("@/shared/stores/toastStore", () => ({ toast: { success: vi.fn(), error:
 import { toast } from "@/shared/stores/toastStore";
 
 import { useWizardStore } from "../store";
+import { WIZARD_TEXTS } from "../texts";
 import { VenuesStep } from "./VenuesStep";
 
 /** Ouvre le Wizard sur un planning (contrat PR 8a : `planId`, null = le planning de saison). */
@@ -209,6 +216,8 @@ afterEach(() => {
   overridesVenueState.data = [];
   planVenuesState.data = null;
   planVenuesState.anchor = null;
+  planVenuesState.failed = false;
+  meState.hasFinishedVersion = true;
   deletePeriodSlotImpl.value = deleteSlot;
   venueCanSplitState.value = false;
   reservationsState.data = [];
@@ -241,6 +250,65 @@ describe("étape Gymnases unique — la case « participe » de chaque planning"
 
     expect(planVenuesState.anchor, "les lignes sont lues par le plan de la période").toBe("plan-1");
     expect(screen.getByRole("checkbox", { name: /^Gymnase A/ })).not.toBeChecked();
+  });
+});
+
+/** Le lien qui mène à « Structure du club » (route `/structure`), s'il est rendu. */
+function structureLink(): HTMLElement | undefined {
+  return screen.queryAllByRole("link").find((link) => "/structure" === link.getAttribute("href"));
+}
+
+describe("étape Gymnases unique — ce que l'étape ne fait pas se fait dans « Structure du club » (lignes 29 et 30 du plan)", () => {
+  /**
+   * Ligne 29, site gymnases (jumeau équipes : `TeamsStep.test.tsx`, « la corbeille n'est offerte que pendant le parcours
+   * guidé ») : la corbeille d'un gymnase ne reste dans le Wizard que tant que le club n'a rien généré ; ensuite l'étape
+   * mène à la structure. Le nom se corrige toujours dans la fiche du planning de saison.
+   */
+  it("planning de saison : la corbeille d'un gymnase n'est offerte que pendant le parcours guidé", () => {
+    meState.hasFinishedVersion = false;
+    const guided = renderWithProviders(<VenuesStep />);
+    expect(screen.getByRole("button", { name: WIZARD_TEXTS.deleteVenueLabel }), "parcours guidé : la corbeille est là").toBeInTheDocument();
+    guided.unmount();
+
+    meState.hasFinishedVersion = true;
+    renderWithProviders(<VenuesStep />);
+    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.deleteVenueLabel }), "planning déjà généré : plus de corbeille dans le Wizard").toBeNull();
+    expect(structureLink(), "l'étape mène à « Structure du club » pour supprimer").toBeDefined();
+    expect(screen.getByRole("textbox", { name: WIZARD_TEXTS.renameVenueLabel }), "témoin : le nom se corrige encore").toBeEnabled();
+  });
+
+  /**
+   * Ligne 30, site gymnases (jumeau équipes : `TeamsStep.test.tsx`, « dans une période, ni création ni renommage ») :
+   * dans le Wizard d'une période, la structure des gymnases se lit — ni ajout, ni renommage, ni corbeille ; l'étape mène
+   * à la structure. La grille de la période, elle, reste modifiable (cas de la grille ci-dessous).
+   */
+  it("période : ni création ni renommage de gymnase, l'étape mène à la structure", () => {
+    renderPeriodStep();
+
+    expect(screen.getByRole("textbox", { name: WIZARD_TEXTS.renameVenueLabel }), "témoin : la fiche du gymnase est rendue, en lecture").toBeDisabled();
+    expect(screen.queryByText(WIZARD_TEXTS.addVenuesSectionTitle), "aucun ajout de gymnase").toBeNull();
+    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.deleteVenueLabel })).toBeNull();
+    expect(structureLink(), "créer, renommer, supprimer : l'étape mène à « Structure du club »").toBeDefined();
+  });
+
+  /**
+   * Ligne 30, sites gymnases (jumeau équipes : `TeamsStep.test.tsx`, « un échec de lecture des lignes du plan ») : sans
+   * ses lignes, la case « participe » retomberait sur un défaut crédible ou disparaîtrait en silence ; l'écran dit
+   * l'échec et offre de réessayer, sans rendre la case.
+   */
+  it.each([
+    { planning: "planning de saison", open: () => renderWithProviders(<VenuesStep />) },
+    { planning: "période", open: renderPeriodStep },
+  ])("$planning : un échec de lecture des lignes du plan s'affiche comme un échec, jamais comme une case", async ({ open }) => {
+    planVenuesState.failed = true;
+    open();
+
+    const retry = screen.getByRole("button", { name: "Réessayer" });
+    expect(retry.closest('[role="alert"]'), "l'échec est annoncé").not.toBeNull();
+    expect(screen.queryByRole("checkbox", { name: WIZARD_TEXTS.venueParticipatesAria("Gymnase A") }), "aucune case rendue sans sa ligne").toBeNull();
+    await userEvent.click(retry);
+    expect(retryPlanVenues).toHaveBeenCalled();
+    expect(updatePlanVenue).not.toHaveBeenCalled();
   });
 });
 

@@ -54,6 +54,9 @@ const h = vi.hoisted(() => ({
   // La résolution du plan d'une période depuis son entrée de calendrier (`usePeriodAnchor`), telle que servie.
   periodAnchor: { value: { state: "period", planId: "plan-1" } as Record<string, unknown> },
   anchorRetry: vi.fn(),
+  // La lecture des lignes du plan a échoué sans rien en cache.
+  linesFailed: { value: false },
+  linesRetry: vi.fn(),
   rerender: { fn: () => {} },
   canManage: { value: true },
   sharedBlocks: [] as unknown[],
@@ -102,6 +105,9 @@ vi.mock("../queries", async () => {
       const [, rerender] = useReducer((n: number) => n + 1, 0);
       h.rerender.fn = rerender;
       h.anchor.value = planId;
+      if (h.linesFailed.value) {
+        return { data: undefined, isError: true, isLoading: false, isPending: false, refetch: h.linesRetry };
+      }
       return { data: h.lines, isError: false, isLoading: false, isPending: false, refetch: vi.fn() };
     },
     useUpdatePlanTeam: () => ({ mutate: h.updatePlanTeam, mutateAsync: h.updatePlanTeam, isPending: false }),
@@ -179,6 +185,7 @@ beforeEach(() => {
   h.lines = [line(T1, "plan-1"), line(T2, "plan-1")];
   h.anchor.value = null;
   h.periodAnchor.value = { state: "period", planId: "plan-1" };
+  h.linesFailed.value = false;
   h.sharedBlocks = [];
   h.teamLinks = [];
   h.constraints = [];
@@ -261,6 +268,24 @@ describe("étape Équipes unique — la case « participe » de chaque planning"
     expect(box).toBeChecked();
     expect(box).toBeDisabled();
     await user.click(box);
+    expect(h.updatePlanTeam).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Ligne 30, site période (jumeau planning de saison : `TeamsStep.test.tsx`, « un échec de lecture des lignes du
+   * plan ») : sans ses lignes, chaque case disparaîtrait en silence ; l'écran dit l'échec et offre de réessayer.
+   */
+  it("période : un échec de lecture des lignes du plan s'affiche comme un échec, jamais comme des cases", async () => {
+    const user = userEvent.setup();
+    h.linesFailed.value = true;
+    openPeriod();
+    renderWithProviders(<TeamsStep />);
+
+    const retry = screen.getByRole("button", { name: "Réessayer" });
+    expect(retry.closest('[role="alert"]'), "l'échec est annoncé").not.toBeNull();
+    expect(screen.queryAllByRole("checkbox"), "aucune case rendue sans sa ligne").toHaveLength(0);
+    await user.click(retry);
+    expect(h.linesRetry).toHaveBeenCalled();
     expect(h.updatePlanTeam).not.toHaveBeenCalled();
   });
 });
