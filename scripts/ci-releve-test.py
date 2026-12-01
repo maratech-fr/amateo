@@ -1,5 +1,5 @@
 """Promesse : `make ci-releve` dit, sans ouvrir un log, POURQUOI chaque job CI rouge l'a été
-(vrai bug · instable · infra · externe-CVE · Dependabot · inconnu), sur une fenêtre cumulée,
+(vrai bug · instable · infra · externe-CVE · Dependabot · inconnu · plafond), sur une fenêtre cumulée,
 sans jamais recopier un secret ni écrire quoi que ce soit dans le dépôt ou sur GitHub.
 
 Lancé tel quel par le step `ci-releve self-test` du job `lint` : `python3 -I scripts/ci-releve-test.py`
@@ -71,6 +71,7 @@ INFRA = "infra"
 CVE = "externe-CVE"
 DEPENDABOT = "Dependabot"
 INCONNU = "inconnu"
+PLAFOND = "plafond"
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -1371,6 +1372,32 @@ class T14Cli(ReleveCase):
             self.assertNotIn("EventSubscriberToAttributeRector", text)
             self.assertNotIn("Pull complete", text)
 
+    def test_cache_of_an_older_version_is_reclassified(self):
+        """Un verdict mis en cache AVANT la cause plafond (version 1, « vrai bug ») n'est pas relu :
+        le job est reclassé « plafond ». Témoin : le même fichier à la version courante est relu."""
+        sha = "f" * 40
+        data = {
+            "runs": [gh_run(9101, sha=sha, branch="feat/lente", created="2026-12-01T00:19:00Z")],
+            "jobs": [gh_job(7101, 9101, "Functional Tests (Behat)", sha=sha, branch="feat/lente", failed=BEHAT_STEP_NAME, start="2026-12-01T00:21:24Z", end="2026-12-01T00:40:56Z")],
+            "logs": {"7101": "\n".join(behat_ceiling_log()) + "\n"},
+        }
+        stale = verdict(job="Functional Tests (Behat)", job_id=7101, run_id=9101, head_sha=sha, detail="VERDICT PERIME", detail_key="VERDICT PERIME")
+        stale_fields = {name: getattr(stale, name) for name in stale.__dataclass_fields__}
+        cache = Path(self.tmp.name) / "home" / ".cache" / "amateo" / "ci-releve" / "jobs"
+        cache.mkdir(parents=True)
+        for label, version, expect_stale in (("version courante", M.CACHE_VERSION, True), ("version 1", 1, False)):
+            with self.subTest(cache=label):
+                (cache / "7101.json").write_text(json.dumps({"version": version, "verdict": stale_fields}), encoding="utf-8")
+                done, _ = self.run_cli(data, "--since", "2026-11-25", "--until", "2026-12-01")
+                self.assertEqual(0, done.returncode, done.stderr)
+                rows = self.rows(done.stdout)
+                self.assertEqual(1, len(rows), rows)
+                if expect_stale:
+                    self.assertIn("VERDICT PERIME", rows[0])
+                else:
+                    self.assertNotIn("VERDICT PERIME", rows[0], "cache d'une version antérieure relu tel quel")
+                    self.assertIn(f"| {PLAFOND} |", rows[0])
+
     def test_zero_red_exits_zero(self):
         done, _ = self.run_cli({"runs": [], "jobs": [], "logs": {}}, "--days", "14", "--no-cache")
 
@@ -1449,6 +1476,143 @@ class T18Render(ReleveCase):
 
         self.assertEqual(9, len(re.findall(r"(?<!\\)\|", row)), row)
         self.assertNotIn("\x1b", md)
+
+
+# ---------------------------------------------------------------------------------------------
+# T19 — plafond de temps : une suite verte mais trop lente est un « plafond », jamais un bug
+# ---------------------------------------------------------------------------------------------
+# Les trois phrases de `scripts/suite-time.py::verdict`, recopiées : seule la REFUS (plafond et
+# écart entre parenthèses, code 1) dit « plafond » ; succès et runner hébergé impriment aussi
+# « Plafond de temps : la suite … » et ne doivent rien déclencher.
+def ceiling_refused(suite, seconds, ceiling):
+    return (
+        f"Plafond de temps : la suite {suite} a duré {seconds} s (plafond {ceiling} s, + {seconds - ceiling} s). "
+        "Lance make ci-mesure RUN=<id> : il dit si la base a dérivé, si la suite est au plafond, ou s'il faut relancer une fois. "
+        "Un plafond ne remonte que sur décision du fondateur, écrite et datée dans le corps de la PR."
+    )
+
+
+def ceiling_passed(suite, seconds, ceiling):
+    return f"Plafond de temps : la suite {suite} a duré {seconds} s (plafond {ceiling} s)."
+
+
+def ceiling_hosted(suite, seconds):
+    return f"Plafond de temps : la suite {suite} a duré {seconds} s sur un runner hébergé : indicatif, aucun verdict."
+
+
+BEHAT_STEP_NAME = "Functional tests (Behat, Gherkin FR — API-only, real async rail)"
+
+
+# Run 46544269473 (functional-tests, 2026-12-01) : 131 scénarios verts, la suite dure 1 172 s
+# pour un plafond de 950 s ; `suite-time.py` refuse, le step sort en code 1.
+def behat_ceiling_log(seconds=1172, ceiling=950):
+    return log(f"""
+        2026-12-01T00:21:24.6650095Z ##[group]Run docker compose exec -T -e APP_ENV=dev php-fpm vendor/bin/behat --format=pretty --no-interaction
+        2026-12-01T00:21:24.6651124Z \x1b[36;1mdocker compose exec -T -e APP_ENV=dev php-fpm vendor/bin/behat --format=pretty --no-interaction\x1b[0m
+        2026-12-01T00:21:24.6651954Z \x1b[36;1mpython3 -I scripts/suite-time.py --suite behat --seconds "$SECONDS"\x1b[0m
+        2026-12-01T00:21:24.6679035Z shell: /usr/bin/bash -e {{0}}
+        2026-12-01T00:21:24.6682638Z ##[endgroup]
+        2026-12-01T00:21:24.9171501Z Fonctionnalité: La génération du planning de saison aboutit
+        2026-12-01T00:21:25.1157771Z   Scénario: Le club de démonstration génère son planning de saison            # features/generation-du-planning-de-saison.feature:7
+        2026-12-01T00:40:46.1033535Z   Scénario: Un nouveau venu crée son compte et entre membre actif   # features/une-invitation-fait-entrer-dans-le-club.feature:10
+        2026-12-01T00:40:56.3476457Z
+        2026-12-01T00:40:56.3575567Z 131 scenarios (131 passed)
+        2026-12-01T00:40:56.3580996Z 871 steps (871 passed)
+        2026-12-01T00:40:56.3594643Z 19m31.44s (28.85Mb)
+        2026-12-01T00:40:56.6768419Z {ceiling_refused("behat", seconds, ceiling)}
+        2026-12-01T00:40:56.7303390Z ##[error]Process completed with exit code 1.
+        2026-12-01T00:40:56.8497038Z ##[group]Run docker compose logs --tail 120 php-fpm engine messenger-worker
+    """)
+
+
+def behat_ceiling_job(*, sha=SHA_A, job_id=129900000001):
+    return job("Functional Tests (Behat)", [step(BEHAT_STEP_NAME, "2026-12-01T00:21:24Z", "2026-12-01T00:40:56Z", "failure", 12)], job_id=job_id, sha=sha)
+
+
+class T19Ceiling(ReleveCase):
+    """Promesse : un job rouge UNIQUEMENT parce que sa suite a dépassé son plafond de temps (tous
+    les tests verts) est relevé « plafond » — suite, durée, plafond, écart — et non « vrai bug »
+    ni « instable » ; la phrase de plafond d'un succès ou d'un runner hébergé ne déclenche rien,
+    et un test rouge reste nommé par son extracteur."""
+
+    def test_plafond_is_the_seventh_cause(self):
+        """La cause existe, donc « Par cause » la compte (`render_markdown` itère `CAUSES`)."""
+        self.assertIn(PLAFOND, M.CAUSES)
+        self.assertEqual(7, len(M.CAUSES))
+
+    def test_behat_green_but_over_its_ceiling_is_plafond_with_suite_duration_ceiling_and_gap(self):
+        """Run 46544269473 : 131 scénarios verts, 1 172 s pour 950 s."""
+        v = self.classify(behat_ceiling_job(), behat_ceiling_log())
+
+        self.assertEqual(PLAFOND, v.cause, v.detail)
+        self.assertIn("behat", v.detail)
+        self.assertIn("1172 s", v.detail)
+        self.assertIn("plafond de 950 s", v.detail)
+        self.assertIn("+ 222 s", v.detail)
+        self.assertNotIn("identifiant non lu", v.detail)
+        self.assertEqual(BEHAT_STEP_NAME, v.step)
+
+    def test_key_is_stable_across_durations_so_recurrences_group_them(self):
+        """Deux dépassements de la même suite, durées différentes : une seule clé « plafond behat »."""
+        first = self.classify(behat_ceiling_job(), behat_ceiling_log(1172, 950))
+        second = self.classify(behat_ceiling_job(sha=SHA_B, job_id=129900000002), behat_ceiling_log(1003, 950))
+
+        self.assertEqual("plafond behat", first.detail_key)
+        self.assertEqual("plafond behat", second.detail_key)
+
+    def test_same_sha_green_later_stays_plafond_never_flaky(self):
+        """Relancer et passer sous le plafond ne fait pas d'un dépassement un test instable."""
+        v = M.classify(behat_ceiling_job(), behat_ceiling_log(), "feat/x")
+        after = M.apply_history([v], {(SHA_A, "Functional Tests (Behat)")})[0]
+
+        self.assertEqual(PLAFOND, after.cause, after.detail)
+        self.assertTrue(after.green_later)
+
+    def test_frontend_over_its_ceiling_is_plafond_too(self):
+        """La règle lit la phrase de `suite-time.py`, pas un step : Vitest 266 s pour 230 s."""
+        output = [" Test Files  449 passed (449)", "      Tests  2001 passed (2001)", ceiling_refused("frontend", 266, 230)]
+        v = self.classify(synth_job("Unit tests (Vitest)", job_name="Frontend (build + unit)"), synth(output, cmd="npm run test"))
+
+        self.assertEqual(PLAFOND, v.cause, v.detail)
+        self.assertIn("frontend", v.detail)
+        self.assertIn("266 s", v.detail)
+        self.assertIn("plafond de 230 s", v.detail)
+        self.assertIn("+ 36 s", v.detail)
+        self.assertEqual("plafond frontend", v.detail_key)
+
+    def test_success_or_hosted_ceiling_line_keeps_the_original_cause(self):
+        """Garde (vert avant la règle) : la phrase « Plafond de temps : la suite … » d'un succès,
+        d'un succès sous les trois quarts ou d'un runner hébergé ne vaut pas refus."""
+        success_lines = {
+            "succès": ceiling_passed("frontend", 200, 230),
+            "trois quarts": ceiling_passed("frontend", 100, 230) + " La durée est sous les trois quarts du plafond : abaisse-le au prochain bilan de lot.",
+            "hébergé": ceiling_hosted("frontend", 266),
+        }
+        for label, line in success_lines.items():
+            with self.subTest(ligne=label, rouge="test Vitest"):
+                output = [" FAIL  src/features/matches/ImportPage.test.tsx > ImportPage > Replacer", line]
+                v = self.classify(synth_job("Unit tests (Vitest)"), synth(output, cmd="npm run test"))
+                self.assertEqual(VRAI_BUG, v.cause, v.detail)
+                self.assertIn("src/features/matches/ImportPage.test.tsx", v.detail)
+            with self.subTest(ligne=label, rouge="code de sortie seul"):
+                v = self.classify(synth_job("Unit tests (Vitest)"), synth([line], error="Process completed with exit code 2.", cmd="npm run test"))
+                self.assertEqual(VRAI_BUG, v.cause, v.detail)
+                self.assertIn("identifiant non lu", v.detail)
+
+    def test_red_behat_scenario_stays_named_by_its_feature(self):
+        """Garde (vert avant la règle) : un scénario rouge est un vrai bug nommé par sa feature,
+        avec ou sans phrase de refus derrière (job 124857015585, plus la phrase de 2026-12-01)."""
+        with_refusal = BEHAT_LOG[:10] + [f"2026-11-01T13:19:35.9800000Z {ceiling_refused('behat', 1172, 950)}"] + BEHAT_LOG[10:]
+        for label, lines in (("sans", BEHAT_LOG), ("avec", with_refusal)):
+            with self.subTest(phrase_de_refus=label):
+                v = self.classify(BEHAT_JOB, lines)
+                self.assertEqual(VRAI_BUG, v.cause, v.detail)
+                self.assertIn("features/placement-des-matchs.feature:21", v.detail)
+
+    def test_render_counts_plafond_by_cause(self):
+        md = M.render_markdown([verdict(cause=PLAFOND, detail="behat : 1172 s pour un plafond de 950 s (+ 222 s)")], 14, date(2026, 11, 18), date(2026, 12, 1))
+
+        self.assertIn("- plafond : 1", md.split("### Par cause", 1)[1])
 
 
 if __name__ == "__main__":
