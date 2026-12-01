@@ -173,25 +173,46 @@ case "${1:-}" in
       if [[ -n "${FAKE_BEHAT_LOCK:-}" ]] && find "$(dirname "$FAKE_BEHAT_LOCK")" -maxdepth 1 -type f 2>/dev/null | grep -q .; then t_copy=oui; fi
       printf '  ↳ env=%s verrou=%s copie=%s\n' "$t_env" "$t_lock" "$t_copy" >>"$FAKE_DOCKER_LOG"
     fi
-    # Section G, image périmée (php-fpm sans procps) : FAKE_PGREP_MISSING=1 — pgrep et pkill
-    # introuvables, `docker exec` rend 127 comme sur une image non reconstruite.
-    if [[ "${FAKE_PGREP_MISSING:-0}" == "1" && ("$all" == *" pgrep "* || "$all" == *" pkill "*) ]]; then
-      printf 'OCI runtime exec failed: exec failed: unable to start container process: exec: "pgrep": executable file not found in $PATH: unknown\n' >&2
-      exit 127
+    # Section G, image périmée (php-fpm sans procps) : pgrep et pkill introuvables, `docker exec`
+    # rend 127. Forme RÉELLE (constatée en épreuve) : l'erreur OCI est écrite sur la SORTIE
+    # STANDARD, pas sur stderr — un `2>/dev/null` ne la fait pas taire. FAKE_PGREP_MISSING=1 : dès
+    # le départ ; FAKE_PGREP_MISSING=silent : 127 sans aucune sortie ; FAKE_PGREP_MISSING=after :
+    # l'outil disparaît une fois la commande enveloppée lancée (le contrôle de départ passe).
+    # FAKE_PGREP_NOISE=1 : pgrep sans Behat rend 1 mais écrit une ligne parasite sur sa sortie.
+    # FAKE_BEHAT_ALIVE=silent : Behat vivant, pgrep rend 0 SANS écrire de PID.
+    tool=""
+    [[ "$all" == *" pgrep "* ]] && tool=pgrep
+    [[ "$all" == *" pkill "* ]] && tool=pkill
+    if [[ -n "$tool" ]]; then
+      case "${FAKE_PGREP_MISSING:-0}" in
+        1) missing=oci ;;
+        silent) missing=silent ;;
+        after) if grep -qx commande-enveloppee "$FAKE_DOCKER_LOG"; then missing=oci; else missing=""; fi ;;
+        *) missing="" ;;
+      esac
+      if [[ "$missing" == oci ]]; then
+        printf 'OCI runtime exec failed: exec failed: unable to start container process: exec: "%s": executable file not found in $PATH: unknown\n' "$tool"
+        exit 127
+      fi
+      [[ "$missing" == silent ]] && exit 127
     fi
     # Section G, Behat dans php-fpm : comme procps, pgrep/pkill sans processus trouvé rendent 1 (rien
     # sur la sortie). FAKE_BEHAT_UNDYING=1 : le Behat lancé par CE run ne meurt pas — une fois la
     # commande enveloppée lancée, pgrep rend toujours un PID, pkill « réussit » sans effet (avant, rien
     # ne tourne : le contrôle de départ passe). FAKE_BEHAT_ALIVE=1 : un Behat tourne déjà AVANT le run
     # (et ne meurt pas).
-    if [[ "${FAKE_BEHAT_ALIVE:-0}" == "1" ]] \
+    if [[ "${FAKE_BEHAT_ALIVE:-0}" != "0" ]] \
       || { [[ "${FAKE_BEHAT_UNDYING:-0}" == "1" ]] && grep -qx commande-enveloppee "$FAKE_DOCKER_LOG"; }; then
       behat_alive=1
     else
       behat_alive=0
     fi
     if [[ "$all" == *pgrep*vendor/bin/behat* ]]; then
-      if [[ "$behat_alive" == "1" ]]; then printf '4242\n'; exit 0; fi
+      if [[ "$behat_alive" == "1" ]]; then
+        [[ "${FAKE_BEHAT_ALIVE:-0}" == silent ]] || printf '4242\n'
+        exit 0
+      fi
+      [[ "${FAKE_PGREP_NOISE:-0}" == "1" ]] && printf 'avertissement parasite sur la sortie standard\n'
       exit 1
     fi
     if [[ "$all" == *pkill*vendor/bin/behat* ]]; then
@@ -1698,8 +1719,44 @@ else
   fail "G25 : refus nommant l'image et « make build » attendu : $(printf '%s' "$mk_out" | tail -n 3)"
 fi
 if printf '%s' "$mk_out" | grep -qF "N'EST PAS rendu"; then fail "G25 : l'image périmée est refusée au départ, pas à la sortie (« mode jeu N'EST PAS rendu »)"; else pass; fi
+# Le diagnostic se lit au CODE RETOUR de pgrep (0 vivant, 1 aucun, autre inconnu), jamais à sa
+# sortie : l'erreur OCI écrite sur stdout n'est pas un PID.
+if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore'; then fail "G25 : pgrep introuvable (127, erreur OCI sur stdout) lu comme un Behat vivant : « $(printf '%s' "$mk_out" | grep -F 'Behat tourne encore' | head -n 1) »"; else pass; fi
 g_start_refused "G25"
 rm -rf "$G_LOCK"
+
+# G25b — même image périmée, forme sans sortie (127, rien sur stdout) : même refus « image … make build ».
+g_play
+find "$G_VAR/with-behat-base" -maxdepth 1 -type f -delete 2>/dev/null
+var_before=$(g_var_snapshot)
+FAKE_PGREP_MISSING=silent g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G25b : image sans pgrep (127 muet), code retour non nul attendu (obtenu 0)"; fi
+if printf '%s' "$mk_out" | grep -qF 'image' && printf '%s' "$mk_out" | grep -qF 'make build'; then
+  pass
+else
+  fail "G25b : refus nommant l'image et « make build » attendu : $(printf '%s' "$mk_out" | tail -n 3)"
+fi
+if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore'; then fail "G25b : pgrep introuvable lu comme un Behat vivant"; else pass; fi
+g_start_refused "G25b"
+rm -rf "$G_LOCK"
+
+# G25c — l'image perd pgrep/pkill PENDANT le run (le contrôle de départ est passé ; à la sortie,
+# 127 avec l'erreur OCI sur stdout) : « impossible de savoir », mode jeu NON rendu (.env.local
+# reste celui de Behat), jamais « Behat tourne encore malgré TERM puis KILL ».
+g_play
+find "$G_VAR/with-behat-base" -maxdepth 1 -type f -delete 2>/dev/null
+FAKE_PGREP_MISSING=after g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G25c : outil perdu en cours de run, code retour non nul attendu (obtenu 0)"; fi
+if printf '%s' "$mk_out" | grep -qF 'impossible de savoir' && printf '%s' "$mk_out" | grep -qF "N'EST PAS rendu"; then
+  pass
+else
+  fail "G25c : « impossible de savoir … N'EST PAS rendu » attendu : $(printf '%s' "$mk_out" | grep -F 'ERREUR' | head -n 1)"
+fi
+if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore'; then fail "G25c : pgrep introuvable à la sortie lu comme un Behat vivant : « $(printf '%s' "$mk_out" | grep -F 'Behat tourne encore' | head -n 1) »"; else pass; fi
+check "G25c : .env.local reste celui de Behat (marqué), mode jeu non rendu" grep -qxF -- "$G_MARK" "$G_ENV_LOCAL"
+check "G25c : verrou relâché" test ! -e "$G_LOCK"
+rm -rf "$G_LOCK"
+find "$G_VAR/with-behat-base" -maxdepth 1 -type f -delete 2>/dev/null
 
 # G26 — un Behat tourne déjà dans php-fpm au départ : refus « Behat tourne encore », rien d'écrit,
 # aucun geste (ni pkill : ce Behat n'est pas celui du run).
@@ -1711,6 +1768,26 @@ if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G26 : Behat vivant au départ, co
 if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore'; then pass; else fail "G26 : refus « Behat tourne encore » attendu : $(printf '%s' "$mk_out" | tail -n 2)"; fi
 if printf '%s' "$mk_out" | grep -qF "N'EST PAS rendu"; then fail "G26 : Behat vivant refusé au départ, pas constaté à la sortie (« mode jeu N'EST PAS rendu »)"; else pass; fi
 g_start_refused "G26"
+rm -rf "$G_LOCK"
+
+# G26b — pgrep rend 0 SANS écrire de PID : c'est le code qui dit « vivant » ; même refus que G26.
+g_play
+find "$G_VAR/with-behat-base" -maxdepth 1 -type f -delete 2>/dev/null
+var_before=$(g_var_snapshot)
+FAKE_BEHAT_ALIVE=silent g_run 0
+if [[ "$mk_rc" -ne 0 ]]; then pass; else fail "G26b : pgrep code 0 muet, code retour non nul attendu (obtenu 0)"; fi
+if printf '%s' "$mk_out" | grep -qF 'Behat tourne encore'; then pass; else fail "G26b : pgrep code 0 sans sortie, refus « Behat tourne encore » attendu : $(printf '%s' "$mk_out" | tail -n 2)"; fi
+g_start_refused "G26b"
+rm -rf "$G_LOCK"
+
+# G26c — pgrep rend 1 avec une ligne parasite sur sa sortie : c'est le code qui dit « aucun
+# Behat » ; le run se joue normalement et rend le mode jeu.
+g_play
+find "$G_VAR/with-behat-base" -maxdepth 1 -type f -delete 2>/dev/null
+FAKE_PGREP_NOISE=1 g_run 0
+if [[ "$mk_rc" -eq 0 ]]; then pass; else fail "G26c : pgrep code 1 avec sortie parasite = plus de Behat, code 0 attendu, obtenu $mk_rc : $(printf '%s' "$mk_out" | tail -n 2)"; fi
+check "G26c : commande lancée" test -e "$G_SENTINEL"
+check "G26c : mode jeu rendu à l'identique" g_same_as_play
 rm -rf "$G_LOCK"
 
 # G27 — chemin normal : le pgrep de contrôle est journalisé verrou tenu, .env.local encore celui du

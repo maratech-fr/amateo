@@ -156,7 +156,7 @@ final class WorktreeTestRoutingTest extends TestCase
             if (str_contains($line, 'with-behat-base.sh')) {
                 break;
             }
-            if (!str_starts_with(ltrim($line), '#')) {
+            if (!str_starts_with(ltrim($line), '#') && !str_starts_with(ltrim($line), '@#')) {
                 $before[] = $line;
             }
         }
@@ -165,6 +165,23 @@ final class WorktreeTestRoutingTest extends TestCase
             implode("\n", $before),
             'La recette `behat` ne fait aucun geste Docker avant `with-behat-base.sh` : un second lancement, refusé par le verrou, ne doit rien toucher du premier.',
         );
+    }
+
+    /**
+     * `make behat` n'affiche pas ses commentaires à chaque lancement : make écho chaque ligne de
+     * recette avant de la passer au shell, une ligne `\t# …` comprise. Un commentaire du corps de
+     * la recette est donc muet (`@#`) ou vit hors de la recette (au-dessus du target).
+     */
+    public function testBehatRecipeEchoesNoComment(): void
+    {
+        $recipe = $this->recipe('backend/Makefile', 'behat');
+
+        self::assertStringContainsString('with-behat-base.sh', $recipe, 'Témoin : la recette `behat` lue est la bonne.');
+        $echoed = array_values(array_filter(
+            explode("\n", $recipe),
+            static fn (string $line): bool => str_starts_with(ltrim($line), '#'),
+        ));
+        self::assertSame([], $echoed, 'La recette `behat` n\'a aucune ligne `# …` : make l\'afficherait à chaque lancement (`@#`, ou le commentaire au-dessus du target).');
     }
 
     /**
