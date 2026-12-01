@@ -120,6 +120,37 @@ final class ValidatedPeriodDeletionTest extends WebTestCase
     }
 
     /**
+     * Lot 6, PR 9 (revue de sécurité, F1) : le jeton engage les plannings validés annoncés, pas leur nombre — lu quand la
+     * semaine 1 de la fermeture était validée, il ne supprime pas la mère une fois la semaine 1 libérée et la semaine 2
+     * validée à sa place (même compte, « 1 planning validé effacé ») : 409 `impact_to_confirm`, rien n'est effacé.
+     * Jumeau du F2 de 8d : `Api/PlanLinesApiTest::testAnUncheckTokenDoesNotConfirmAnotherReservationOfTheSameCount`.
+     */
+    public function testAMothersTokenDoesNotConfirmAnotherValidatedWeekOfTheSameCount(): void
+    {
+        ['club' => $club, 'seasons' => [$season], 'manager' => $manager] = $this->seedDecorClub('SUPPV7');
+        ['entryId' => $mother] = $this->seedDecorPeriod($season, '2027-02-01', '2027-02-14', CalendarEntryPeriodType::CLOSURE, title: 'Gymnase fermé');
+        ['entryId' => $week1, 'planId' => $week1Plan] = $this->seedDecorPeriod($season, '2027-02-01', '2027-02-07', CalendarEntryPeriodType::CLOSURE, parentEntryId: $mother, title: 'Semaine 1');
+        $this->validatedVersion($season, $week1);
+        ['entryId' => $week2, 'planId' => $week2Plan] = $this->seedDecorPeriod($season, '2027-02-08', '2027-02-14', CalendarEntryPeriodType::CLOSURE, parentEntryId: $mother, title: 'Semaine 2');
+        $token = $this->decorToken($manager);
+        $stale = $this->confirmTokenOf($token, $mother);
+
+        $this->scopeGucToClub($club->getId());
+        self::getContainer()->get(EntityManagerInterface::class)->getConnection()
+            ->executeStatement('UPDATE schedule_plan SET chosen_schedule_id = NULL WHERE id = :id', ['id' => $week1Plan]);
+        self::assertNull($this->decorChosenOf($club->getId(), $week1Plan), 'décor : la semaine 1 est libérée');
+        $validatedWeek2 = $this->validatedVersion($season, $week2);
+        self::assertSame(1, $this->lineCount($this->impactOf($token, $mother), self::LINE_KEY), 'décor : l\'annonce dit toujours 1 planning validé effacé');
+
+        self::assertSame(409, $this->deleteEntry($token, $mother, $stale), 'un jeton lu pour une autre semaine validée ne supprime pas — ' . $this->shortBody());
+        self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null, 'même refus qu\'un jeton périmé');
+        self::assertTrue($this->rowExists($club->getId(), 'calendar_entry', $mother), 'la mère reste');
+        self::assertTrue($this->rowExists($club->getId(), 'calendar_entry', $week1), 'la semaine 1 reste');
+        self::assertTrue($this->rowExists($club->getId(), 'calendar_entry', $week2), 'la semaine 2 reste');
+        self::assertSame($validatedWeek2, $this->decorChosenOf($club->getId(), $week2Plan), 'la semaine 2, jamais annoncée, reste en vigueur');
+    }
+
+    /**
      * Le jeton d'une autre période ne confirme rien, même quand les deux annonces sont identiques ligne pour ligne (une
      * version validée chacune) — le cas qui fait rougir une empreinte qui oublie la période.
      */
