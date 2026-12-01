@@ -11,8 +11,9 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * Promesse : le relevé des jobs CI rouges (`make ci-releve`) se lance depuis toute copie du
- * dépôt sans Docker, son self-test rougit `lint` à chaque PR, et le script ne peut ni écrire dans
- * le dépôt, ni agir sur GitHub, ni recopier un secret.
+ * dépôt sans Docker, son self-test rougit `lint` à chaque PR (et le Lot Gate, car il est pur : sa
+ * dérive se voit au Lot Gate), le relevé lui-même ne tourne dans aucun job, et le script ne peut ni
+ * écrire dans le dépôt, ni agir sur GitHub, ni recopier un secret.
  *
  * Grep statique du câblage (Makefile, ci.yml, texte du script). Le comportement (classement,
  * assainissement, aucune valeur CLI dans un appel `gh`) : `scripts/ci-releve-test.py` (T12, T14).
@@ -95,14 +96,25 @@ final class CiReleveWiringTest extends TestCase
         self::assertStringContainsString('python3 -I scripts/ci-releve-test.py', $run);
     }
 
-    /** Aucun job ni workflow nouveau : le relevé ne vit que dans `lint` (aucun required check ajouté). */
+    /**
+     * Aucun job ni workflow nouveau : le relevé (`scripts/ci-releve.py`, `make ci-releve`, qui appelle
+     * `gh`) ne vit que dans `lint` (aucun required check ajouté) ; seule exception, le step
+     * « ci-releve self-test » du job `lot-gate` — le self-test est pur : sa dérive se voit au Lot Gate.
+     */
     public function testTheReleveLivesOnlyInLint(): void
     {
         foreach ($this->jobs() as $id => $job) {
             self::assertStringNotContainsString('releve', $id);
-            if ('lint' !== $id) {
-                self::assertStringNotContainsString(self::TARGET, (string) json_encode($job), \sprintf('Le job `%s` ne porte pas le relevé.', $id));
+            if ('lint' === $id) {
+                continue;
             }
+            if ('lot-gate' === $id) {
+                $job['steps'] = array_values(array_filter(
+                    $this->steps($job),
+                    static fn (array $step): bool => 'ci-releve self-test' !== ($step['name'] ?? null) || 'python3 -I scripts/ci-releve-test.py' !== trim((string) ($step['run'] ?? '')),
+                ));
+            }
+            self::assertStringNotContainsString(self::TARGET, (string) json_encode($job), \sprintf('Le job `%s` ne porte pas le relevé.', $id));
         }
 
         $workflows = glob(self::ROOT . '/.github/workflows/*.y*ml') ?: [];
