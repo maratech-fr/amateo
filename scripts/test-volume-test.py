@@ -227,7 +227,40 @@ Fonctionnalité: Le premier « Étant donné » décide, pas le texte libre
 """
 
 
+DOC_BLOCKS = '''# language: fr
+Fonctionnalité: Un bloc de texte ou de code dans un pas n'est pas du Gherkin
+  Scénario: un pas porte un corps
+    Étant donné le club complet du décor
+    Quand j'envoie le corps
+      """
+      Scénario: ce texte n'est pas un scénario
+      Étant donné un petit club cité dans un corps
+      """
+    Alors le planning existe
+
+  Plan du Scénario: une variante <cas>
+    Étant donné le club complet du décor
+    Quand j'envoie le gabarit
+      ```
+      Exemples:
+      | cas  |
+      | faux |
+      ```
+    Alors il tient
+
+    Exemples:
+      | cas     |
+      | réservé |
+'''
+
+
 class CountBehat(VolumeCase):
+    def test_doc_strings_and_code_blocks_are_not_counted(self):
+        """Ce qu'un bloc « \"\"\" » ou « ``` » contient est une donnée du pas : ni scénario, ni « Étant donné », ni ligne d'exemples."""
+        counted = self.count_of({"backend/features/blocs.feature": DOC_BLOCKS})
+        self.assertEqual(2, counted["behat-autre"])
+        self.assertEqual(0, counted["behat-petit-club"])
+
     def test_a_scenario_and_its_example_alias_count_one_each(self):
         """« Scénario: » et son alias « Exemple: » sont une exécution chacun."""
         counted = self.count_of({"backend/features/simple.feature": AUTRE_SCENARIO_AND_ALIAS})
@@ -483,6 +516,18 @@ class NeverRises(VolumeCase):
         del before["frontend-ecran"]
         self.assertEqual([], M.never_rises(before, entries(backend_noyau=500), ""))
 
+    def test_an_indicative_key_turned_verdict_is_born_and_asks_its_creation_line(self):
+        """Une clé indicative qui prend `verdict` vrai devient un plafond : c'est une naissance, elle demande sa ligne « créé à N »."""
+        after = entries()
+        after["backend-noyau"]["verdict"] = True
+        refused = (
+            "Volume de tests : la clé backend-noyau est créée à 403 classes sans la ligne "
+            "« Volume backend-noyau créé à 403 classes : décision du fondateur du AAAA-MM-JJ. » dans le corps de la PR."
+        )
+
+        self.assertEqual([refused], M.never_rises(entries(), after, "Corps de PR sans décision."))
+        self.assertEqual([], M.never_rises(entries(), after, "Volume backend-noyau créé à 403 classes : décision du fondateur du 2026-12-01."))
+
     def test_a_lowered_or_unchanged_ceiling_passes_without_any_line(self):
         """Baisser (bilan de lot) ou ne rien changer ne demande aucune décision."""
         self.assertEqual([], M.never_rises(entries(), entries(behat_autre=100, e2e=39), ""))
@@ -655,6 +700,17 @@ class Cli(VolumeCase):
         body = "\r\n".join(new_line(key, 2) for key in VERDICT_KEYS)
         allowed = self.run_cli("--never-rises", "origin/lot/x", body=body, cwd=self.repo)
         self.assertEqual(0, allowed.returncode, allowed.stdout + allowed.stderr)
+
+    def test_count_with_a_counted_key_missing_from_the_file_says_it_and_exits_two(self):
+        """Une clé comptée mais absente du fichier n'a pas de plafond : un message la nomme, code 2, jamais un vert silencieux."""
+        partial = dict(FAKE_CEILINGS)
+        del partial["e2e"]
+        self.write(partial)
+
+        done = self.run_cli("--count")
+
+        self.assertEqual(2, done.returncode, done.stdout + done.stderr)
+        self.assertIn("Volume de tests : e2e compte 2 exécutions, clé absente de test-volume-ceiling.json.", done.stdout)
 
     def test_an_unknown_reference_exits_two(self):
         """Référence introuvable (checkout incomplet) : code 2, jamais un vert sans comparaison."""
