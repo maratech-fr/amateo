@@ -65,6 +65,12 @@ const MIGRATED_FILES = [
   // PR2 « Modifier les dates d'une fermeture » — le dialogue naît migré (COCKPIT_TEXTS).
   "features/cockpit/ClosureWindowDialog.tsx",
   "features/planning/PlanningPage.tsx",
+  // La page du planning rangée (lot 6) — le JSX de PlanningPage découpé dans ces quatre composants
+  // reste policé comme l'était l'original. La migration ne recule jamais.
+  "features/planning/PlanningBanners.tsx",
+  "features/planning/PlanningWorkspace.tsx",
+  "features/planning/PlanningGridArea.tsx",
+  "features/planning/PlanningDialogs.tsx",
   "features/planning/PlanningToolbar.tsx",
   "features/planning/PlacedAbsencesNotice.tsx",
   // Chantier E — le menu d'export migré dans features/planning/texts.ts en même temps que la case

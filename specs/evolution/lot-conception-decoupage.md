@@ -295,7 +295,7 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
   gymnase, le pont manuel entre les clés en mémoire.
 - **Dépend de** : lot 5.
 - **Preuve** : scénarios de bout en bout ; contrôle visuel des écrans nouveaux.
-- **Plan et état** : [`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md) (v4, avenant du 2026-11-29, annexe 2 du 2026-11-30). Plan validé le 2026-11-30 : quinze PR, plus une ou deux PR « Restes » après la PR 10 ; rien de construit.
+- **Plan et état** : [`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md) (v4, avenant du 2026-11-29, annexe 2 du 2026-11-30). Plan validé le 2026-11-30 : quinze PR, plus une ou deux PR « Restes » après la PR 10. État : la PR 10 (la page du planning rangée, les documents) est faite ; reste la PR « Restes », puis la PR finale vers `main`.
 
 ### Lot 7 · Les matchs
 
@@ -429,7 +429,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, rien de construit ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le

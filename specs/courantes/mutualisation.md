@@ -57,7 +57,7 @@ groupe **ANCRÉ à cette case** : `MutualizeSlotService::mutualize()`
 **Disponible au planning de SAISON (socle) comme sur un plan de PÉRIODE** — le socle se comporte
 comme la saison (décision fondateur 2026-10-13, §4). Front : `PlanningPage` fournit le geste dès
 qu'un planning est affiché (`mutualizeAvailable = null !== selectedSchedule`,
-`frontend/src/features/planning/PlanningPage.tsx:598-603`) ; `SlotDetail` l'affiche systématiquement
+`frontend/src/features/planning/lib/usePlanningView.ts:309`) ; `SlotDetail` l'affiche systématiquement
 quand la page le fournit — désactivé AVEC MOTIF (découvrable au clavier) si le planning est validé
 (lecture seule) ou si la séance fait déjà partie d'un groupe
 (`frontend/src/features/planning/SlotDetail.tsx:362-374`).

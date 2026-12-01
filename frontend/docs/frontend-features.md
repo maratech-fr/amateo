@@ -131,7 +131,7 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   sont supprimées** (ADR-0002 inv. 1) ; le planning passe en **lecture seule** (grille non
   éditable, renommage et régénération masqués). Le statut, lui, **reste `COMPLETED`** : « validé »
   se lit sur le pointeur (`Schedule.isChosen`). Le succès navigue vers `/planning`
-  (`PlanningPage.tsx`, `validate()` `onSuccess`) — vaut pour le socle saison comme pour un plan
+  (`lib/useValidateReopen.ts`, `validate()` `onSuccess`) — vaut pour le socle saison comme pour un plan
   de période. **Effet de bord RMM-10 (P2-52)** : à l'ouverture de la modale, `useValidateImpact`
   interroge `GET /api/schedules/{id}/validate-impact` (armé seulement quand le geste est envisagé,
   `staleTime: 0`) — `ValidateDialog` n'affiche l'avertissement « salle perdue » que si l'impact est
@@ -159,9 +159,9 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   (planning de saison compris) ; « J'ai vu » (`useMarkStructureSeen`, `alert-seen {kind: structure_changed}`) est réservé
   au gestionnaire, un Membre lit.
 - « Retravailler » (`POST /api/schedules/{id}/rework`, tout planning validé, saison comme période, bouton `/planning`
-  autonome uniquement, `!embedded`, `PlanningPage.tsx` `rework()`) copie la version en vigueur en une
+  autonome uniquement, `!embedded`, `lib/usePlanningData.ts` `rework()`) copie la version en vigueur en une
   version de travail et y pose l'étoile ; le pointeur ne bouge pas, rien n'est détruit ; « Rouvrir » n'existe plus. Toute
-  navigation qui suit **déclare son mode** (`PlanningPage.tsx` `rework()`) — jamais un `jumpTo("generate")` nu qui laisserait le mode ambiant du `localStorage`
+  navigation qui suit **déclare son mode** (`lib/usePlanningData.ts` `rework()`) — jamais un `jumpTo("generate")` nu qui laisserait le mode ambiant du `localStorage`
   décider : la version retravaillée est résolue (`schedulePlanId` → plan → `calendarEntryId`) et le
   wizard s'ouvre en mode période (`startPeriodMode`) si ce plan n'est pas `SEASON`, en mode saison
   (`exitPeriodMode`) sinon.
@@ -216,7 +216,7 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   `representativeVersion(...)` sur la MÊME portée de plan que `scopeInFlight` (saison via
   `isSeasonPlanType`, sinon `schedulePlanId`) : `null` si `displayed` est déjà la plus récente
   terminée du plan (un échec tout frais n'est pas « antérieur ») ; sinon l'id de la dernière
-  `COMPLETED`. `PlanningPage.tsx` rend alors un `NoticeBanner` ton **muted** `role="status"`
+  `COMPLETED`. `PlanningBanners.tsx` rend alors un `NoticeBanner` ton **muted** `role="status"`
   (distinct du warning « périmé » ci-dessus) + bouton « Ouvrir la dernière version » —
   **sélection locale seule** (`setSelectedScheduleId`), aucune écriture serveur ni navigation : la
   version en vigueur reste le calendrier. Muet pendant une génération (`showGenerationWaiting`).

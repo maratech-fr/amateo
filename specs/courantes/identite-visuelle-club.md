@@ -43,5 +43,5 @@
   puis le blason du club (son `logoUrl`) juste après **s'il existe**, même taille (24 px) — pas de
   repli glyphe générique (détail de la composition : `identite-visuelle-produit.md`). L'écran
   d'attente de génération (`frontend/src/features/planning/GenerationWaiting.tsx`, consommé par
-  `GenerateStep.tsx` et `PlanningPage.tsx`) n'est **pas** une surface de marque au sens logo — elle
+  `GenerateStep.tsx` et `PlanningWorkspace.tsx`) n'est **pas** une surface de marque au sens logo — elle
   lit seulement l'accent via `--accent`.
