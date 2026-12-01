@@ -719,6 +719,7 @@ final class CiWorkflowRegimeTest extends TestCase
         }
         self::assertGreaterThanOrEqual(100, \count($paths), \sprintf('La suite bloquante doit nommer ≥ 100 fichiers de test (hors commentaires) ; %d trouvés.', \count($paths)));
         self::assertArrayHasKey('tests/Unit/Documentation/CiWorkflowRegimeTest.php', $paths, 'Ce NR doit GATER : ajoutez son chemin au step « Blocking suite » (et sa ligne dans docs/testing/blocking-tests.md).');
+        self::assertArrayHasKey('tests/Unit/Documentation/BehatHalvesCoverEverySuiteTest.php', $paths, 'La garde des deux moitiés de Behat doit GATER : sans elle, une suite oubliée par les deux moitiés sort du gate en silence. Ajoutez son chemin au step « Blocking suite » (et sa ligne dans docs/testing/blocking-tests.md).');
 
         self::assertIsString($filtered, 'Le NR tenant filtré doit rester un step à part.');
         self::assertStringContainsString('tests/Integration/Api/ParcImportExecuteTest.php', $filtered);
