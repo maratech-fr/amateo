@@ -1,8 +1,7 @@
 # ADR-0010 — La saison dans sa bulle : la personne et le lieu appartiennent à la saison
 
-- **Status**: accepted, réalisé en partie (personne, lieu et trajets) — Date: 2026-11-29 (décision fondateur 2026-11-29).
-  Reste à réaliser : la saison quittée ne garde que les noms (décision 6). Remplace l'[ADR-0006](adr-0006-person-role-place-at-club.md)
-  en entier.
+- **Status**: accepted, réalisé — Date: 2026-11-29 (décision fondateur 2026-11-29). Remplace
+  l'[ADR-0006](adr-0006-person-role-place-at-club.md) en entier.
 
 ## Contexte
 
@@ -36,9 +35,13 @@ naissance.
    `app:people:erase --coach` répété). Une ligne du même nom non désignée n'est jamais effacée (elle peut être celle
    d'une homonyme) : la commande la nomme par identifiant, aussi en `--dry-run`. Une ligne inconnue ou d'un autre
    club : code 1, rien ne bouge.
-6. **Une saison quittée ne garde que les noms** (décision 5 du fondateur) : la tâche de nuit qui purge les vieilles
-   saisons efface téléphones, mails, adresses et positions de la saison quittée, 30 jours après le début de la
-   suivante. Décidé, **pas encore réalisé**.
+6. **Une saison quittée ne garde que les noms** (décision 5 du fondateur) : la tâche de nuit `app:seasons:purge`
+   efface les téléphones et e-mails des coachs et les adresses et positions des gymnases de la saison quittée (N-1),
+   30 jours après le début de la saison en cours (`Structure/QuittedSeasonContacts::clear`, même grâce que la purge ;
+   `--no-grace` l'efface aussitôt). Noms, genre, séances, plannings et trajets restent : l'ancien planning s'affiche
+   encore. Un club à une seule saison n'est jamais vidé, une démonstration ne l'est qu'à la vraie date. Le drapeau
+   `season.transition_data.contactsClearedAt` rend la saison sautée ensuite ; la trace d'audit
+   `SEASON_CONTACTS_CLEARED` ne porte que des identifiants et des comptes.
 
 ## Conséquences
 

@@ -1022,6 +1022,16 @@ règle d'écriture des migrations) ; plus de `schema_filter` dans `doctrine.yaml
 - **Retour arrière** : le code d'avant ne lit déjà plus la table. Restaurer le dump d'avant migration
   (ci-dessus) ne sert que si l'on veut les anciennes lignes ; `down()` ne les rend pas.
 
+### Première nuit après le déploiement du lot « conception » — les saisons déjà quittées sont vidées de leurs contacts
+
+La tâche de nuit `app:seasons:purge` vide la saison quittée de chaque club (téléphone et mail des coachs, adresse et
+position des gymnases ; `docs/security/rgpd.md`). À la mise en production, **toutes les saisons déjà quittées**
+sont vidées dès la première nuit : aucune n'attend de passage manuel, et rien ne les rend (hors restauration d'une
+sauvegarde). **Avant de tagger**, `link` compte, en lecture seule, par club et démonstration exclue : les coachs d'une
+saison quittée qui portent un mail ou un téléphone, les gymnases d'une saison quittée qui portent une adresse ; le
+fondateur lit ce compte avant le déploiement. Mesure du 2026-11-30 : zéro saison quittée, la première nuit n'efface
+rien. `app:seasons:purge --dry-run` donne le même compte sur la VM, sans rien écrire.
+
 ### Rituel sécurité post-déploiement (ZAP + Nuclei) — obligatoire sauf correctif mineur
 
 **Correctif mineur** (seul cas dispensé) : aucun changement d'authentification, de dépendance,

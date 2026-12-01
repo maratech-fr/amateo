@@ -101,6 +101,20 @@ Le nom, le mail, le téléphone et le genre d'un coach vivent sur sa ligne `coac
   (`SeasonTransitionService::copyCoaches`), puis chaque saison vit seule. Supprimer un coach supprime son
   identité de la saison ; « Charger » une version d'avant ne la ramène pas. Rien à balayer : l'identité part avec
   sa ligne, par la purge de sa saison (`SeasonDataPurger`) ou l'effacement du club.
+- **Une saison quittée ne garde que les noms** (ADR-0010) : la tâche de nuit `app:seasons:purge` efface le
+  téléphone et le mail des coachs, et l'adresse et la position des gymnases, de la saison quittée (N-1),
+  **30 jours après le début de la saison en cours** (`Structure/QuittedSeasonContacts::clear`, appelée par
+  `PurgeSeasonsCommand`, même grâce que la purge des saisons plus vieilles ; `--no-grace` l'exécute aussitôt,
+  `--dry-run` compte sans écrire). Restent : noms, genre, séances, plannings, temps de trajet. Exemple : la saison
+  2027-2028 commence le 15 juillet 2027 ; le 14 août à 03:00, Paul garde son nom dans 2026-2027 et perd son 06 et
+  son mail. Bornes : un club à une seule saison n'est jamais vidé ; la saison en cours et une saison future gardent
+  tout ; un club de démonstration n'est vidé qu'à la vraie date (le jour de son horloge simulée ne compte pas).
+  La date du premier passage réel est posée une fois dans `season.transition_data.contactsClearedAt` (lue par
+  `/api/me`, `seasons[].contactsCleared`) : rejouée, la tâche n'écrit plus rien. Audit : `SEASON_CONTACTS_CLEARED`
+  (`season.contacts_cleared`), identifiants de saison et comptes seuls, jamais un nom ni une adresse. **Les
+  sauvegardes gardent les contacts effacés** pendant leur durée de conservation (§4 : 14 dumps locaux au plus,
+  copie hors site effacée au bout de 30 jours) ; aucune restauration sélective. Preuve :
+  `Security/QuittedSeasonContactsTest` (bloquant) et la feature `une-saison-quittee-ne-garde-que-les-noms.feature`.
 - **Effacement du club** : `ErasedClubPurger` efface d'abord, par `club_id`, les lignes de saison dont la
   saison n'existe plus (`season_id` n'a aucune clé étrangère : aucune purge de saison ne les voit), pour qu'un coach
   orphelin ne garde ni son nom ni ses contacts. Seules les familles `purgedWithSeason()` y passent, pas les
@@ -161,7 +175,9 @@ donnée de personne ; elle suit la vie de la saison :
 
 - **Conservation** : la purge d'une saison (remise à zéro, `app:seasons:purge`) emporte ses gymnases, adresse et
   temps de trajet compris ; « Dissocier » de la salle fédérale vide adresse, position et temps du gymnase dans sa
-  saison. Aucun balayage à part : rien n'est partagé entre saisons.
+  saison. Aucun balayage à part : rien n'est partagé entre saisons. L'adresse et la position de la saison quittée
+  partent plus tôt, 30 jours après le début de la saison suivante (voir « L'identité d'un coach », saison quittée) ;
+  le nom et les temps de trajet restent.
 - **Effacement du club** : `Venue` et `VenueTravelTime` sont de niveau saison (`#[Family(Level::SEASON)]`), purgés avec les
   lignes de saison orphelines comme les coachs ; gardé par `PurgeCompletenessTest`.
 - **Export** : `venue` et `venue_travel_time` sortent dans l'export des données du club (dérivées de

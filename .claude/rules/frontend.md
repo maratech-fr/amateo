@@ -277,6 +277,10 @@ Primitives dans `src/shared/session/` et `shared/components/ui/`, jamais réécr
   (`isManagementRole`), le serveur reste seul juge.
 - `ManagerOnly` — masque ses enfants (absents du DOM, jamais grisés) pour un Membre : boutons
   d'écriture, « Copier le lien », relance, envoi.
+- `useCanWrite()` / `SeasonWriteOnly` (`shared/session/canWrite.ts`, `ManagerOnly.tsx`) — comme
+  `useCanManage` / `ManagerOnly`, et masqués aussi dans une saison archivée (le serveur y refuse l'écriture, 409).
+  Pour tout geste d'écriture sur la structure d'une saison (équipes, gymnases, coachs, fenêtres de match) ;
+  `ManagerOnly` reste pour un geste qui ne dépend pas de la saison (réglages du club, membres).
 - `ReadOnlyNotice` — bandeau « Consultation : réservé aux gestionnaires » (texte dans
   `SESSION_TEXTS`) sur chaque écran de SAISIE ; pas sur les écrans de lecture (Accueil, Planning,
   Consulter, Conflits…).

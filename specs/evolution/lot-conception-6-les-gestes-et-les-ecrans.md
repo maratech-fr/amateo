@@ -649,6 +649,18 @@ La PR 7 du plan (« Effacer une personne depuis l'écran ») est retirée ; **7a
 
 **PR 7c, contenu.** `QuittedSeasonContacts::clear` appelé par `PurgeSeasonsCommand` pour la saison précédente, après la grâce de 30 jours (`:126`) ; trace d'audit en identifiants et comptes ; `--dry-run` compte ; un bandeau sur « Structure du club » d'une saison quittée.
 
+**Livrée le 2026-12-01 (PR 7c), sur `lot/conception`, non déployée.** Décisions prises pendant la PR, telles que livrées (ADR-0010 « réalisé » : toutes ses décisions) :
+- (a) **Contrat `/api/me`** : `seasons[].contactsCleared` (booléen, vrai dès que `season.transition_data.contactsClearedAt` existe) ; le bandeau de « Structure du club » exige en plus `isReadonly` : une saison en cours ne le dit jamais, même drapeau posé.
+- (b) **Stockage du drapeau** : la clé `contactsClearedAt` (date du premier passage réel) vit dans `transition_data`, sans colonne ni migration (A6 : « aucune ») ; elle est posée même quand rien n'était à vider, et la saison est ensuite sautée : rejouée, la tâche ne réécrit rien.
+- (c) **« Jour 30 » = la borne exacte de la grâce** : la purge saute tant que `startDate > aujourd'hui − 30 jours` ; au trentième jour exactement, la saison quittée est vidée (exemples du Behat : 10 et 30).
+- (d) **Variantes en PHPUnit, pas en scénarios de plus** (`QuittedSeasonContactsTest`) : club à une seule saison jamais vidé, saison future et saison en cours intactes, démonstration sous horloge simulée vidée seulement à la vraie date, autre club jamais touché (aussi par un appel désignant la saison d'un autre club), `--dry-run` sans écriture, trace d'audit en identifiants et comptes.
+- (e) **Correctifs de `neo` dans le test de `tank`** : l'identifiant de saison sort du balayage de la trace d'audit (un UUID aléatoire peut contenir « 06 ») ; le test du bandeau pose le drapeau sur une saison NON archivée pour prouver qu'elle ne l'affiche pas.
+- (f) **Aucun cache ne ressert un contact** : `ScheduleConstraintBuilder` ne lit ni e-mail, ni téléphone, ni adresse, donc aucune demande au moteur mise en cache n'en porte.
+- (g) **Une saison archivée n'offre plus aucun geste d'écriture** (défaut hérité de la PR 6 : un gestionnaire y voyait encore les boutons, le serveur refusait en 409). `useCanWrite()` (`shared/session/canWrite.ts` : gestionnaire ET saison non archivée) et `SeasonWriteOnly` (`shared/session/ManagerOnly.tsx`) gardent les éditeurs de « Structure du club » (équipes, gymnases, personnes) et l'étape Gymnases du Wizard. `ManagerOnly` reste pour les gestes qui ne dépendent pas de la saison (réglages du club, membres).
+- (h) **`MatchWindowsEditor` touché** : ses fenêtres de match et d'ouverture passent sous `SeasonWriteOnly`, même défaut.
+- (i) **Bandeau** : icône d'information, `tone="muted"`, `role="status"`, texte `STRUCTURE_TEXTS.quittedSeasonNotice` (A8).
+- (j) **`--no-grace` le dit** : son aide annonce que la saison quittée perd aussitôt ses contacts.
+
 **PR 8d, contenu.** Route d'annonce ; `PUT /api/plan_teams/{id}` avec `participates: false` retire les réservations de l'équipe dans ce plan ; les séances verrouillées d'une équipe décochée ne partent plus au moteur ; réserver pour une équipe décochée est refusé ; fenêtre montée sur la case de l'étape Équipes unique (PR 8a).
 
 ### A3. Contrats nouveaux (remplacent ou complètent le §5)
