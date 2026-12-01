@@ -69,6 +69,7 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   `lot/**`, pièges : **`docs/ops/ci-runner.md` § Branche de lot** ; jobs : `docs/testing/testing-strategy.md` §1.
 - **Un plafond de temps de suite** (`test-time-ceiling.json`) ne remonte que sur la ligne datée du
   fondateur dans le corps de la PR ; couverture hebdomadaire : `docs/testing/testing-strategy.md` §1.
+- **Un plafond de volume de tests** (`test-volume-ceiling.json` : scénarios Behat, tests e2e) suit la même règle, par exécution ajoutée ; `make test-volume`, détail `docs/ops/ci-runner.md` §8.
 - **Bloquant = chemin listé dans le step `Blocking suite` (ou le step filtré) du job
   `blocking-tests` dans `.github/workflows/ci.yml`** — jamais l'annotation `#[Group('phase1')]`
   (bien plus de fichiers la portent que le step n'en liste). Un test annoté mais non listé tourne
@@ -223,11 +224,13 @@ prouve sur la stack d'épreuve, `make -C backend tests-complete` tourne en local
    test que MÉCANIQUEMENT (renommage/signature), jamais n'en crée ni n'en supprime (option A, charte
    `docs/testing/tests-par-parcours.md`). Un plan de plus d'une tranche (découpage de `morpheus`)
    ne se confie jamais en entier à un seul `neo` ni `tank` : un agent NEUF par tranche, qui commite et rend la main.
+   Un agent arrêté à sa limite de tours est coupé net, sans tour de conclusion : avant de le relancer (SendMessage) ou de confier la suite à un autre, l'orchestrateur lit `git status` et `git log` de son worktree ; seul ce qui est commité est acquis.
 4. **NR obligatoire si axe §7.1 touché — même PR, porté par `tank`.** ⚠ `phase1` ne gate pas (§4) :
    un NR qui doit gater = step `ci.yml` **ET** ligne `docs/testing/blocking-tests.md`, même PR — sinon le dire.
 5. **« Résolu » ne se dit qu'après avoir JOUÉ les variantes du cas** (réservé, libre, période ; règle
-   fondateur 2026-10-30) : une variante qui change le résultat devient une ligne d'`Exemples` du
-   scénario, pas un test de plus.
+   fondateur 2026-10-30) ; où ranger chaque variante (ligne « Quand / Alors », ou ligne d'`Exemples`
+   comptée) : `docs/testing/tests-par-parcours.md` §0.
+   - **Pas de suite lourde en local pendant qu'un run de CI tourne dans la VM** (`tests-complete`, Behat, e2e, `make -C frontend test`, stack d'épreuve ; décision fondateur 2026-12-01) : on la lance avant de pousser, ou on attend la fin du run. Contrôle et raison : `docs/ops/ci-runner.md` §8.
    - **Tests verts en local avant de proposer le merge** : `/validation-runner` (suite ciblée +
      contrats cross-zone). Table feature↔zone d'un Behat rouge en CI : `.claude/skills/validation-runner/SKILL.md`.
    - **Behat** : le gate est le job CI `functional-tests` ; la suite entière ne se rejoue pas en
@@ -304,8 +307,8 @@ maison unique, c'est l'agent qui l'exécute. Tout plan produit doit la remplir l
 
 1. ⚠ **`make phpunit` = `--group phase1` seul (un fichier : `make -C backend phpunit F=tests/… [FILTER=…]`) · `make test` = testsuite `Unit` seule** — or la CI
    `backend-tests` lance `phpunit tests/` ENTIER. **`make -C backend tests-complete`
-   vert avant tout merge — PR vers `lot/<sujet>` comprise, où `backend-tests` ne tourne pas** (miroir CI — détail : `backend/docs/commands.md`) ; la PR
-   se pousse dès le rebase, cette suite tourne en parallèle de la CI (décision fondateur 2026-10-11). Chaque
+   vert avant tout merge — PR vers `lot/<sujet>` comprise, où `backend-tests` ne tourne pas** (miroir CI — détail : `backend/docs/commands.md`) ; vers `lot/<sujet>`, la PR
+   se pousse dès le rebase et cette suite tourne en parallèle du Lot Gate ; vers `main`, elle tourne AVANT de pousser (§7 étape 5). Chaque
    dossier de `tests/` est dans une testsuite (garde `TestsuitesCoverEveryTestDirectoryTest`).
 2. Pas de `contracts/` ni `tests/` à la racine du dépôt — les tests cross-stack vivent dans
    `backend/tests/`.

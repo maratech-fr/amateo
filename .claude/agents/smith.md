@@ -30,6 +30,7 @@ Quand on te rend un plan révisé avec ta revue précédente : lis sa liste « C
 5. **Conséquences** — Pour chaque comportement changé, cherche dans le code qui d'autre le lit ou le garde, et ce que devient le geste inverse. Tout lecteur ou garde absent de la carte des conséquences du plan est une objection.
 6. **À retirer** — Ce que le plan peut abandonner sans rater le but du fondateur. Relis aussi chaque texte visible : est-il vrai dans tous les cas où il s'affiche, et compréhensible par un gestionnaire ?
 7. **Tranché en silence** — Le plan tranche-t-il en silence un point que le fondateur devait valider ? Toute décision de produit ou de périmètre absente de ses « questions au fondateur » est une objection.
+8. **Volume caché** — Un pas Behat, ou un spec, qui boucle sur des variantes rejouant une mise en place est une exécution cachée au cliquet de volume (charte `docs/testing/tests-par-parcours.md` §0) : le dire.
 
 ## Output format
 - Skip any axis where you have nothing substantive — do not pad.
