@@ -56,12 +56,29 @@ export function TeamsStep() {
   return <SeasonPlanTeams planId={seasonPlanId} guided={guided} />;
 }
 
+/**
+ * Une colonne du planning ouvert : largeur fixe là où l'éditeur pose ses en-têtes ; sous ce palier les en-têtes se masquent
+ * et le libellé de la cellule reparaît (palier de `TeamsEditor`).
+ */
+const PLAN_CELL_CLASS = "flex shrink-0 items-center gap-1 text-xs text-muted-foreground @min-[62rem]:w-16 @min-[62rem]:justify-center";
+const PLAN_CELL_LABEL_CLASS = "@min-[62rem]:sr-only";
+
+/** Les en-têtes des colonnes du planning ouvert, à la largeur de leurs cellules. */
+function PlanHeaders({ withSessions }: { withSessions: boolean }) {
+  return (
+    <>
+      <span className="w-16 shrink-0 text-center">{TEAMS_TEXTS.participates}</span>
+      {withSessions ? <span className="w-16 shrink-0 text-center">{TEAMS_TEXTS.colSessions}</span> : null}
+    </>
+  );
+}
+
 /** La case « participe » d'une équipe dans le planning ouvert. */
 function ParticipatesBox({ team, line, disabled, onToggle }: { team: Team; line: PlanTeam; disabled: boolean; onToggle: (participates: boolean) => void }) {
   return (
-    <label className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+    <label className={PLAN_CELL_CLASS}>
       <input type="checkbox" checked={line.participates} disabled={disabled} onChange={(e) => onToggle(e.target.checked)} aria-label={TEAMS_TEXTS.participatesAria(team.name)} />
-      {TEAMS_TEXTS.participates}
+      <span className={PLAN_CELL_LABEL_CLASS}>{TEAMS_TEXTS.participates}</span>
     </label>
   );
 }
@@ -73,12 +90,13 @@ function usePlanTeamLines(planId: string) {
   const lineOf = new Map((query.data ?? []).map((line) => [line.teamId, line]));
   // Un échec d'écriture est dit par le filet global des mutations.
   const write = (line: PlanTeam, body: PlanTeamPayload) => update.mutate({ id: line.id, body });
+  const pausedTeamIds = new Set([...lineOf.values()].filter((line) => !line.participates).map((line) => line.teamId));
 
-  return { query, update, lineOf, write, loaded: undefined !== query.data };
+  return { query, update, lineOf, write, pausedTeamIds, loaded: undefined !== query.data };
 }
 
 function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }) {
-  const { query, lineOf, write, loaded } = usePlanTeamLines(planId);
+  const { query, lineOf, write, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
 
   return (
@@ -89,6 +107,8 @@ function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }
       <TeamsEditor
         structure="edit"
         canDelete={guided}
+        pausedTeamIds={pausedTeamIds}
+        planHeaders={loaded ? <PlanHeaders withSessions={false} /> : undefined}
         planColumns={
           loaded
             ? (team) => {
@@ -107,8 +127,8 @@ function PlanSessionsField({ team, line, disabled, onCommit }: { team: Team; lin
   const [value, setValue] = useState(String(line.sessionsPerWeek));
 
   return (
-    <label className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-      {TEAMS_TEXTS.planSessionsLabel}
+    <label className={PLAN_CELL_CLASS}>
+      <span className={PLAN_CELL_LABEL_CLASS}>{TEAMS_TEXTS.planSessionsLabel}</span>
       <Input
         type="number"
         min={1}
@@ -131,7 +151,7 @@ function PlanSessionsField({ team, line, disabled, onCommit }: { team: Team; lin
 }
 
 function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendarEntryId: string }) {
-  const { query, update, lineOf, write, loaded } = usePlanTeamLines(planId);
+  const { query, update, lineOf, write, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
   const { data: teams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
@@ -153,7 +173,6 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
   };
 
   const groups = groupTeamsByTier(teams, tiers);
-  const pausedTeamIds = new Set([...lineOf.values()].filter((line) => !line.participates).map((line) => line.teamId));
 
   // Préréglages : cocher chaque équipe jusqu'à un rang, décocher les autres. Seules les lignes qui changent s'écrivent ;
   // « appliquée » ne se dit que sur des écritures réelles, toutes réussies.
@@ -246,7 +265,9 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
         structure="read"
         canDelete={false}
         planColumns={loaded ? planColumns : undefined}
-        periodPlan={{ id: planId, sessionsOf: (team) => lineOf.get(team.id)?.sessionsPerWeek ?? team.sessionsPerWeek, pausedTeamIds }}
+        planHeaders={loaded ? <PlanHeaders withSessions /> : undefined}
+        pausedTeamIds={pausedTeamIds}
+        periodPlan={{ id: planId, sessionsOf: (team) => lineOf.get(team.id)?.sessionsPerWeek ?? team.sessionsPerWeek }}
       />
       <ConfirmDialog
         open={null !== removeSeasonSlots}

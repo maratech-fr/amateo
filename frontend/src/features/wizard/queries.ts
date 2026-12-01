@@ -605,6 +605,8 @@ export function usePlanTeams(planId: string) {
     enabled: undefined !== teamIds,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    // Chaque écran qui les lit DIT l'échec lui-même (`LoadErrorHint` + « Réessayer ») : pas de toast générique.
+    meta: { ownsError: true },
   });
 }
 
@@ -630,6 +632,8 @@ export function usePlanVenues(planId: string) {
     enabled: undefined !== venueIds,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    // Chaque écran qui les lit DIT l'échec lui-même (`LoadErrorHint` + « Réessayer ») : pas de toast générique.
+    meta: { ownsError: true },
   });
 }
 

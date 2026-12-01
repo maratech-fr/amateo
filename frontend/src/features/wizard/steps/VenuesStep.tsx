@@ -1,5 +1,5 @@
 import { Route, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { Button } from "@/shared/components/ui/button";
@@ -9,6 +9,7 @@ import { Input } from "@/shared/components/ui/input";
 import { Modal } from "@/shared/components/ui/modal";
 import { Select } from "@/shared/components/ui/select";
 import { useTravelStream } from "@/shared/lib/travelStream";
+import { cn } from "@/shared/lib/utils";
 import { toast } from "@/shared/stores/toastStore";
 
 import { MatchWindowsEditor } from "@/features/matches/MatchWindowsEditor";
@@ -192,18 +193,30 @@ export function VenuesStep() {
   return <VenuesEditor seasonPlanId={me?.seasonPlan?.id ?? null} guided={undefined !== me && true !== me.seasonPlan?.hasFinishedVersion} />;
 }
 
-/** La case « participe » du gymnase choisi dans le planning de saison ; un échec de lecture des lignes est dit. */
-function SeasonVenueParticipation({ planId, venue }: { planId: string; venue: Venue }) {
+/** Le bloc du gymnase choisi, comme en période : une carte, la case « participe » en tête. */
+const VENUE_BLOCK_CLASS = "rounded-lg border border-border p-3";
+
+/**
+ * Le bloc du gymnase choisi dans le planning de saison : la case « participe » en tête ; décoché, le bloc s'atténue (sa
+ * grille reste modifiable). Un échec de lecture des lignes est dit à la place de la case.
+ */
+function SeasonVenueBlock({ planId, venue, children }: { planId: string; venue: Venue; children: ReactNode }) {
   const lines = usePlanVenues(planId);
   const canWrite = useCanWrite();
   const line = lines.data?.find((l) => l.venueId === venue.id);
-  if (readFailed(lines)) {
-    return <LoadErrorHint className="mb-3" onRetry={() => void lines.refetch()}>{WIZARD_TEXTS.venuePlanLinesLoadError}</LoadErrorHint>;
-  }
-  return undefined === line ? null : (
-    <div className="mb-3">
-      <VenueParticipatesBox planId={planId} venue={venue} line={line} disabled={!canWrite} />
-    </div>
+  const paused = false === line?.participates;
+
+  return (
+    <section className={cn(VENUE_BLOCK_CLASS, paused ? "bg-surface-muted" : "bg-card")}>
+      {readFailed(lines) ? (
+        <LoadErrorHint className="mb-3" onRetry={() => void lines.refetch()}>{WIZARD_TEXTS.venuePlanLinesLoadError}</LoadErrorHint>
+      ) : undefined === line ? null : (
+        <header className="mb-3 flex items-center gap-2">
+          <VenueParticipatesBox planId={planId} venue={venue} line={line} disabled={!canWrite} />
+        </header>
+      )}
+      {children}
+    </section>
   );
 }
 
@@ -322,9 +335,8 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
     // et la grille peuvent finir par ne pas parler du même gymnase.
     const venueMatchWindows = (matchWindowsQuery.data ?? []).filter((w) => w.venueId === selected.id && null == w.openingDate);
 
-    return (
+    const block = (
       <>
-        {null === seasonPlanId ? null : <SeasonVenueParticipation planId={seasonPlanId} venue={selected} />}
         {!canWrite ? null : (
         /* Slot-placement toolbar — what the click places, then the duration of the next
             dropped block. Capacity is set per-slot in the edit panel (a new slot is always 1). */
@@ -418,6 +430,18 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
             }}
           />
         ) : null}
+      </>
+    );
+
+    return (
+      <>
+        {null === seasonPlanId ? (
+          <section className={cn(VENUE_BLOCK_CLASS, "bg-card")}>{block}</section>
+        ) : (
+          <SeasonVenueBlock planId={seasonPlanId} venue={selected}>
+            {block}
+          </SeasonVenueBlock>
+        )}
 
         {/* P1-4 PR B — accès MATCH du gymnase : le document qui donne les
             créneaux d'entraînement donne aussi les accès des jours de match —
