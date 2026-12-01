@@ -103,6 +103,14 @@ final class CiWorkflowRegimeTest extends TestCase
 
     private const string NEVER_RISES_COMMAND = 'python3 -I scripts/suite-time.py --never-rises "origin/${BASE_REF}"';
 
+    /** Garde « un plafond de volume de tests ne remonte que sur décision du fondateur » (PR 10), dans `lint` et `lot-gate`. */
+    private const string VOLUME_CEILING_STEP = 'Test volume never rises';
+
+    private const string VOLUME_NEVER_RISES_COMMAND = 'python3 -I scripts/test-volume.py --never-rises "origin/${BASE_REF}"';
+
+    /** Self-tests d'outils joués aussi au Lot Gate (PR 10, Q4) : un rouge s'y voit avant la PR finale. */
+    private const array LOT_GATE_SELF_TESTS = ['test-volume', 'ci-releve'];
+
     /**
      * Les cinq suites sous plafond de temps (plan § 8) : job → [préfixe du nom du step de la
      * suite, nom de la suite dans `test-time-ceiling.json`]. Préfixes, comme la table du relevé.
@@ -129,6 +137,9 @@ final class CiWorkflowRegimeTest extends TestCase
         'Login to ghcr.io (mirror pull)',
         'Run gitleaks (full history)',
         self::TIME_CEILING_STEP,
+        self::VOLUME_CEILING_STEP,
+        'test-volume self-test',
+        'ci-releve self-test',
         'Prepare .env',
         'Build engine',
         'Run pytest + coverage + cliquet',
@@ -1099,6 +1110,13 @@ final class CiWorkflowRegimeTest extends TestCase
         self::assertNotFalse($migrateAt, '`functional-tests-a` : témoin — aucune migration dans le job.');
         self::assertLessThan($migrateAt, $createAt, '`functional-tests-a` : la base se crée AVANT la première migration.');
         self::assertLessThan($createAt, (int) $envAt, '`functional-tests-a` : `.env.local` pointe sur amateo_behat AVANT la création de la base.');
+
+        // PR 10 : le seed de Behat dit la base qu'il remplit — « Seed dev data » reste le nom du
+        // seed du job e2e (amateo_dev) ; le relevé classe « Seed the Behat base » en appli.
+        $seed = $this->str($this->namedStep($job, 'functional-tests-a', 'Seed the Behat base')['run'] ?? null);
+        self::assertStringContainsString('app:bccl:seed', $seed, '`functional-tests-a` « Seed the Behat base » seede le club que la feature pilote.');
+        $names = array_map(fn (array $step): string => $this->str($step['name'] ?? null), $this->steps($job, 'functional-tests-a'));
+        self::assertNotContains('Seed dev data', $names, '`functional-tests-a` : le seed de Behat ne s\'appelle plus « Seed dev data » (il remplit amateo_behat, pas amateo_dev).');
     }
 
     /**
@@ -1646,6 +1664,50 @@ final class CiWorkflowRegimeTest extends TestCase
     }
 
     /**
+     * Promesse : un plafond de VOLUME de tests (`test-volume-ceiling.json`) ne remonte jamais sans
+     * la ligne datée du fondateur — `test-volume.py --never-rises` tourne dans `lint` et dans
+     * `lot-gate`, juste après la garde du plafond de temps, à chaque run, base et corps de PR par
+     * l'environnement (jamais interpolés dans le shell). Jumeau du plafond de temps :
+     * `testTheTimeCeilingNeverRisesWithoutTheFoundersDatedLine` ; la logique du refus est éprouvée
+     * par `scripts/test-volume-test.py`.
+     */
+    public function testTheVolumeCeilingNeverRisesWithoutTheFoundersDatedLine(): void
+    {
+        foreach (['lint', 'lot-gate'] as $id) {
+            $job = $this->job(self::CI, $id);
+            $step = $this->namedStep($job, $id, self::VOLUME_CEILING_STEP);
+            $run = $this->str($step['run'] ?? null);
+            self::assertSame(self::VOLUME_NEVER_RISES_COMMAND, trim($run), \sprintf('`%s` « %s » : commande exacte `%s`.', $id, self::VOLUME_CEILING_STEP, self::VOLUME_NEVER_RISES_COMMAND));
+            self::assertStringNotContainsString('${{', $run, \sprintf('`%s` : ni le corps de la PR ni la base ne sont interpolés dans le shell (injection).', $id));
+            $env = \is_array($step['env'] ?? null) ? $step['env'] : [];
+            self::assertSame('${{github.base_ref}}', $this->squash($env['BASE_REF'] ?? null), \sprintf('`%s` : la base passe par `env: BASE_REF`.', $id));
+            self::assertSame('${{github.event.pull_request.body}}', $this->squash($env['PR_BODY'] ?? null), \sprintf('`%s` : le corps de la PR passe par `env: PR_BODY`.', $id));
+            self::assertArrayNotHasKey('if', $step, \sprintf('`%s` : la garde tourne à chaque run.', $id));
+            self::assertArrayNotHasKey('continue-on-error', $step, \sprintf('`%s` : un refus fait échouer le job.', $id));
+
+            $names = array_map(fn (array $s): string => $this->str($s['name'] ?? null), $this->steps($job, $id));
+            $time = array_search(self::TIME_CEILING_STEP, $names, true);
+            self::assertIsInt($time);
+            self::assertSame(self::VOLUME_CEILING_STEP, $names[$time + 1] ?? null, \sprintf('`%s` : « %s » vient juste après « %s ».', $id, self::VOLUME_CEILING_STEP, self::TIME_CEILING_STEP));
+        }
+    }
+
+    /**
+     * Promesse : un self-test d'outil rouge se voit dès le Lot Gate, pas à la PR finale — les
+     * self-tests de `test-volume` et de `ci-releve` tournent aussi dans `lot-gate` (PR 10, Q4 :
+     * celui du relevé est resté rouge depuis #1522 sans que personne le voie). Leur place dans le
+     * job : `LOT_GATE_STEPS` ; dans `lint` : `testTheMeasureSelfTestsRunInLintBeforeTheVerdictSelfTest`.
+     */
+    public function testTheLotGatePlaysTheVolumeAndReleveSelfTests(): void
+    {
+        $job = $this->job(self::CI, 'lot-gate');
+        foreach (self::LOT_GATE_SELF_TESTS as $script) {
+            $step = $this->namedStep($job, 'lot-gate', $script . ' self-test');
+            self::assertSame(\sprintf('python3 -I scripts/%s-test.py', $script), trim($this->str($step['run'] ?? null)), \sprintf('`lot-gate` « %s self-test » lance `python3 -I scripts/%s-test.py`.', $script, $script));
+        }
+    }
+
+    /**
      * Promesse : couper Behat en deux ne relève pas son plafond en douce — la somme des plafonds des
      * deux moitiés (`behat` + `behat-b`) reste sous l'ancien plafond de la suite entière (950 s).
      * `--never-rises` garde chaque clé, pas la création de `behat-b` : cette borne-ci garde la création.
@@ -1674,9 +1736,10 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * M5 — Promesse : les gardes Python de la mesure et du frein sont éprouvées à chaque PR — les
-     * self-tests de `suite-time`, `ci-mesure` et `tests-retires` tournent dans `lint`, dans cet
-     * ordre, avant celui du verdict ; celui du relevé reste le dernier step (décision de
-     * l'orchestrateur sur la PR 2, `CiReleveWiringTest::testSelfTestIsTheLastStepOfLint`).
+     * self-tests de `suite-time`, `ci-mesure`, `tests-retires` et `test-volume` (PR 10, juste après
+     * `tests-retires`) tournent dans `lint`, dans cet ordre, avant celui du verdict ; celui du
+     * relevé reste le dernier step (décision de l'orchestrateur sur la PR 2,
+     * `CiReleveWiringTest::testSelfTestIsTheLastStepOfLint`).
      */
     public function testTheMeasureSelfTestsRunInLintBeforeTheVerdictSelfTest(): void
     {
@@ -1684,7 +1747,7 @@ final class CiWorkflowRegimeTest extends TestCase
         $names = array_map(fn (array $s): string => $this->str($s['name'] ?? null), $steps);
 
         $positions = [];
-        foreach (['suite-time', 'ci-mesure', 'tests-retires'] as $script) {
+        foreach (['suite-time', 'ci-mesure', 'tests-retires', 'test-volume'] as $script) {
             $position = array_search($script . ' self-test', $names, true);
             self::assertIsInt($position, \sprintf('`lint` porte le step « %s self-test ».', $script));
             self::assertSame(\sprintf('python3 -I scripts/%s-test.py', $script), trim($this->str($steps[$position]['run'] ?? null)), \sprintf('« %s self-test » lance `python3 -I scripts/%s-test.py`.', $script, $script));
@@ -1692,11 +1755,12 @@ final class CiWorkflowRegimeTest extends TestCase
         }
         $sorted = $positions;
         sort($sorted);
-        self::assertSame($sorted, $positions, '`lint` : suite-time, puis ci-mesure, puis tests-retires.');
+        self::assertSame($sorted, $positions, '`lint` : suite-time, puis ci-mesure, puis tests-retires, puis test-volume.');
+        self::assertSame($positions[2] + 1, $positions[3], '`lint` : « test-volume self-test » vient juste après « tests-retires self-test ».');
 
         $verdict = array_search('ci-verdict self-test', $names, true);
         self::assertIsInt($verdict);
-        self::assertLessThan($verdict, max($positions), 'Les trois self-tests viennent avant « ci-verdict self-test ».');
+        self::assertLessThan($verdict, max($positions), 'Les quatre self-tests viennent avant « ci-verdict self-test ».');
         self::assertSame('ci-releve self-test', end($names), '« ci-releve self-test » reste le dernier step de `lint`.');
     }
 

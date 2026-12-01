@@ -273,6 +273,38 @@ sur les autres, à enchaîner VM allumée.
   - **Relance** : « Re-run failed jobs » rejoue la moitié rouge et le chapeau.
   - **Retour arrière** : retirer la clé `behat-b` est refusé par `--never-rises` ; il demande une
     ligne du fondateur.
+- **Volume de tests (cliquet)** : `test-volume-ceiling.json` (racine) fixe, par clé, `ceiling` (nombre
+  d'exécutions), `seconds` (prix d'une exécution) et `verdict`. Trois clés à verdict : `behat-petit-club`
+  (scénarios dont le premier « Étant donné », celui du « Contexte » s'il en a un, cite « petit club »),
+  `behat-autre` (les autres) et `e2e` ; deux clés indicatives (`verdict` faux, jamais rouges, jamais de
+  ligne du fondateur) : `backend-noyau` (classes concrètes de `backend/tests` héritant, même
+  indirectement, de `WebTestCase`, `ApiTestCase` ou `KernelTestCase`) et `frontend-ecran` (fichiers
+  `*.test.tsx` de `frontend/src`). `seconds` est indicatif et sans garde : il ne sert qu'à chiffrer
+  le message (+ N exécutions, soit environ + N × `seconds` s de CI).
+  - **Ce qui compte** : Behat, un « Scénario » (ou « Exemple ») compte 1, un « Plan du Scénario »
+    compte ses lignes d'« Exemples » hors en-tête, une ligne commentée ne compte pas ; e2e, un `test(`
+    en début de ligne, et `test.skip(` / `test.fixme(` seulement quand le premier argument est une
+    chaîne (un saut conditionnel dans un test n'en est pas un ; `test.describe(` ne compte pas).
+    **Limite écrite** : un `test(` déclaré dans une boucle compte 1, quel que soit le nombre de tours,
+    et un pas Behat qui boucle sur des variantes est invisible. Aucun script ne le voit ; les plafonds
+    de temps restent le filet.
+  - **Garde** : `scripts/test-volume.py --never-rises origin/<base>`, dans `lint` et dans `lot-gate`,
+    refuse un plafond à verdict qui monte, sauf la ligne exacte « Volume <clé> remonté de A à B
+    exécutions : décision du fondateur du AAAA-MM-JJ. » dans le corps de la PR ; une clé à verdict qui
+    naît demande « Volume <clé> créé à N exécutions : décision du fondateur du AAAA-MM-JJ. » ; une clé
+    à verdict retirée du fichier, ou rendue indicative, est refusée sans ligne d'échappement. Aucun
+    agent n'écrit ces lignes sans réponse du fondateur. Fichier absent à la référence : toutes ses clés
+    sont neuves. Référence introuvable : code 2. Le step compte aussi, comme `--count`, et rougit si
+    une clé à verdict dépasse son plafond (un scénario ajouté sans que le fichier bouge est refusé).
+  - **Un plafond qui baisse ne demande aucune ligne, mais le cliquet ne descend jamais seul** : sous
+    le plafond, le message demande de l'abaisser à la valeur comptée, dans la PR ou au bilan de lot.
+  - **En local** : `make test-volume` (hors Docker, lecture seule) donne les mêmes messages, sans
+    référence git ni refus de montée. Self-test : `python3 -I scripts/test-volume-test.py`.
+  - **Règle de local : pas de suite lourde pendant qu'un gate complet tourne dans la VM.** Avant de
+    lancer `make -C backend tests-complete`, Behat, e2e, `make -C frontend test` ou la stack
+    d'épreuve, `gh run list --workflow ci.yml --status in_progress` doit être vide ; sinon on la
+    lance avant de pousser, ou on attend la fin du run. Raison : des runs concurrents sur la même VM
+    faussent les durées (plafonds de temps) et fabriquent des rouges.
 - **Compteur** : `make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>] [CYCLE_DAY=<jour>]`, lecture
   seule (`gh` du poste ; `python3 -I scripts/ci-mesure.py --today AAAA-MM-JJ` fixe le jour de référence,
   seule horloge du cycle et de la fenêtre des runs, que le `Makefile` ne passe pas). Il imprime les minutes « Actions Linux » facturées depuis le jour de
@@ -349,7 +381,10 @@ Hébergé par défaut ; la réserve de minutes (ci-dessous) le bascule sur la VM
 - **Steps, dans l'ordre** : garde fork (premier step, avant tout checkout) · checkout complet
   (`fetch-depth: 0` : gitleaks lit tout l'historique, `vitest --changed` compare l'arbre à
   `origin/<base>`) · isolation des identifiants Docker, logins Docker Hub et ghcr · gitleaks
-  (historique complet) · moteur : build, pytest + couverture + cliquet de couverture du moteur,
+  (historique complet) · les deux gardes de cliquet, temps puis volume (`--never-rises`, §8) · les
+  self-tests `test-volume` et `ci-releve` (un rouge d'outil se voit au Lot Gate, plus à la seule PR
+  finale ; `ci-releve self-test` n'y tournait pas, et un rouge de ce genre ne se découvrait qu'à la
+  PR d'essai) · moteur : build, pytest + couverture + cliquet de couverture du moteur,
   ruff, `ruff format --check`, mypy, bandit, deptry · front, **avant** la stack PHP (sur 2 vCPU,
   Vitest ne partage pas la machine avec elle) : Node, `npm ci`, build (`tsc -b` + vite), gardes
   statiques Vitest (`npx vitest run src/test/ tooling/ .guard.test`, à chaque run : elles lisent les
@@ -376,6 +411,14 @@ Hébergé par défaut ; la réserve de minutes (ci-dessous) le bascule sur la VM
   du moteur, lui, est joué), `dependency-audit`, `build-docker`, Behat, e2e, la perf. Ce qui le
   rattrape : les commandes locales avant le merge vers le lot (`CLAUDE.md` §7 étape 5), puis la PR
   finale vers `main` ; un rouge de fin de lot se diagnostique par `git bisect` (règles de geste).
+
+- **Cliquet de volume et lots qui ajoutent des exécutions** : une branche de lot qui ajoute des
+  exécutions Behat ou e2e est rouge sur « Test volume never rises » dès qu'elle dépasse le fichier
+  de sa base. Exemple : `lot/conception` compte 245 exécutions Behat contre 131 ; après son rebase,
+  toutes ses PR internes sont rouges jusqu'à sa PR de recalage, qui remonte les clés avec une ligne
+  datée du fondateur par clé (§8). Sur la PR finale vers `main`, la base est `main` : si le fichier
+  n'y existe pas encore, ses clés à verdict sont neuves et la PR redemande les trois lignes
+  « Volume <clé> créé à N exécutions : … » dans son corps.
 
 ### Le verdict de `main` (`main-verdict`, « Main Verdict »)
 
