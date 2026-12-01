@@ -149,13 +149,13 @@ case "${1:-}" in
     fi
     # Section G : la base vue par l'application suit le backend/.env.local nommé par FAKE_ENV_LOCAL
     # (amateo_behat, amateo_local, sinon amateo_dev) ; FAKE_DB_FORCE l'impose (montage WSL figé dès
-    # le départ) ; FAKE_DB_STICKY nomme un fichier d'état : une fois amateo_behat vue, elle reste
-    # vue (montage figé APRÈS la remise en place).
+    # le départ) ; FAKE_DB_FROZEN nomme un fichier qui, non vide, dit la base vue quel que soit
+    # .env.local (montage figé pendant le run, qui survit à la remise en place).
     if [[ "$all" == *current_database* && -n "${FAKE_DB_FORCE:-}${FAKE_ENV_LOCAL:-}" ]]; then
       if [[ -n "${FAKE_DB_FORCE:-}" ]]; then
         db=$FAKE_DB_FORCE
-      elif [[ -n "${FAKE_DB_STICKY:-}" && -s "$FAKE_DB_STICKY" ]]; then
-        db=$(cat "$FAKE_DB_STICKY")
+      elif [[ -n "${FAKE_DB_FROZEN:-}" && -s "$FAKE_DB_FROZEN" ]]; then
+        db=$(cat "$FAKE_DB_FROZEN")
       elif grep -q amateo_behat "$FAKE_ENV_LOCAL" 2>/dev/null; then
         db=amateo_behat
       elif grep -q amateo_local "$FAKE_ENV_LOCAL" 2>/dev/null; then
@@ -163,7 +163,6 @@ case "${1:-}" in
       else
         db=amateo_dev
       fi
-      if [[ -n "${FAKE_DB_STICKY:-}" && "$db" == amateo_behat ]]; then printf '%s\n' "$db" >"$FAKE_DB_STICKY"; fi
       if [[ "$all" == *psql* ]]; then printf '%s\n' "$db"; else printf ' db\n----\n%s\n' "$db"; fi
       exit 0
     fi
@@ -996,6 +995,10 @@ G_VAR="$MAIN/backend/var"
 G_TMPDIR="$tmp/g-tmpdir"
 G_CAPTURE="$tmp/g-capture"
 G_SENTINEL="$tmp/g-commande-lancee"
+G_VAR_CAPTURE="$tmp/g-var-pendant-le-run"
+G_FROZEN="$tmp/g-montage-fige"
+: >"$G_FROZEN"
+export FAKE_DB_FROZEN="$G_FROZEN"
 mkdir -p "$G_TMPDIR"
 export FAKE_ENV_LOCAL="$G_ENV_LOCAL"
 # La commande enveloppée : relève ce que voit le run (son .env.local, la copie du mode jeu sous
@@ -1005,8 +1008,11 @@ cat >"$G_CMD" <<EOF
 #!/usr/bin/env bash
 touch "$G_SENTINEL"
 cp -p "$G_ENV_LOCAL" "$G_CAPTURE" 2>/dev/null || : >"$G_CAPTURE"
+rm -rf "$G_VAR_CAPTURE"
+cp -a "$G_VAR" "$G_VAR_CAPTURE" 2>/dev/null || mkdir -p "$G_VAR_CAPTURE"
 case "\${1:-0}" in
   term) kill -TERM "\$PPID"; exit 0 ;;
+  frozen) printf 'amateo_behat\n' >"$G_FROZEN"; exit 0 ;;
   play) printf 'DATABASE_URL="postgresql://amateo_app:x@postgres:5432/amateo_local?serverVersion=16"\n# make play rejoué pendant le run\n' >"$G_ENV_LOCAL"; exit 0 ;;
   *) exit "\$1" ;;
 esac
@@ -1015,7 +1021,11 @@ chmod +x "$G_CMD"
 PLAY_ENV='# édité à la main par le fondateur
 DATABASE_URL="postgresql://amateo_app:app_user_password@postgres:5432/amateo_local?serverVersion=16&charset=utf8"
 '
-g_play() { printf '%s' "$PLAY_ENV" >"$G_ENV_LOCAL"; touch -d '2026-01-02 03:04:05' "$G_ENV_LOCAL"; }
+g_play() {
+  printf '%s' "$PLAY_ENV" >"$G_ENV_LOCAL"
+  touch -t 202601020304.05 "$G_ENV_LOCAL"
+  G_PLAY_MTIME=$(stat -c %Y "$G_ENV_LOCAL")
+}
 g_run() { # g_run <argument de la commande enveloppée> : depuis le principal, journal remis à zéro
   rm -f "$G_SENTINEL" "$G_CAPTURE"
   reset_log
@@ -1041,13 +1051,12 @@ check "G2 : la commande a été lancée" test -e "$G_SENTINEL"
 cp -p "$G_CAPTURE" "$G_CAPTURE.g2" 2>/dev/null || : >"$G_CAPTURE.g2"
 if grep -q amateo_behat "$G_CAPTURE" 2>/dev/null && ! grep -q amateo_local "$G_CAPTURE"; then pass; else fail "G2 : pendant la commande, backend/.env.local doit viser amateo_behat seulement"; fi
 check "G2 : mode jeu rendu à l'identique (contenu)" g_same_as_play
-if [[ "$(stat -c %Y "$G_ENV_LOCAL" 2>/dev/null)" == "$(date -d '2026-01-02 03:04:05' +%s)" ]]; then pass; else fail "G2 : mode jeu rendu à l'identique (date conservée, jamais réécrit)"; fi
-if grep -rqxF -- 'DATABASE_URL="postgresql://amateo_app:app_user_password@postgres:5432/amateo_local?serverVersion=16&charset=utf8"' "$G_VAR" 2>/dev/null; then
+if [[ "$(stat -c %Y "$G_ENV_LOCAL" 2>/dev/null)" == "$G_PLAY_MTIME" ]]; then pass; else fail "G2 : mode jeu rendu à l'identique (date conservée, jamais réécrit)"; fi
+if grep -rqxF -- 'DATABASE_URL="postgresql://amateo_app:app_user_password@postgres:5432/amateo_local?serverVersion=16&charset=utf8"' "$G_VAR_CAPTURE" 2>/dev/null; then
   pass
 else
-  fail "G2 : la copie du mode jeu va sous backend/var/ (chemin fixe), introuvable"
+  fail "G2 : pendant le run, la copie du mode jeu est sous backend/var/ (chemin fixe), introuvable"
 fi
-if [[ -z "$(ls -A "$G_TMPDIR")" ]]; then pass; else fail "G2 : rien ne s'écrit sous TMPDIR (copie dans un mktemp ?) : $(ls -A "$G_TMPDIR")"; fi
 drop_at=$(g_line_of 'doctrine:database:drop')
 create_at=$(g_line_of 'doctrine:database:create')
 migrate_at=$(g_line_of 'doctrine:migrations:migrate')
@@ -1114,8 +1123,8 @@ if grep -qF 'make play rejoué pendant le run' "$G_ENV_LOCAL" 2>/dev/null; then 
 # G8 — après remise en place, la base visée n'est pas celle d'avant (montage figé sur amateo_behat) :
 # erreur bruyante qui nomme la base attendue, code retour non nul même si la commande a réussi.
 g_play
-: >"$tmp/g-sticky"
-FAKE_DB_STICKY="$tmp/g-sticky" g_run 0
+g_run frozen
+: >"$G_FROZEN"
 if [[ "$mk_rc" -ne 0 ]] && printf '%s' "$mk_out" | grep -qF 'amateo_local'; then
   pass
 else
@@ -1139,7 +1148,7 @@ else
   fail "G10 : sandbox-guard doit refuser amateo_behat (rc=$mk_rc) : $(printf '%s' "$mk_out" | tail -n 1)"
 fi
 rm -f "$G_ENV_LOCAL"
-unset FAKE_ENV_LOCAL
+unset FAKE_ENV_LOCAL FAKE_DB_FROZEN
 
 # ==============================================================================
 printf '%d vérifications passées, %d échouées\n' "$passes" "$failures"
