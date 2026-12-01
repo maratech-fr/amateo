@@ -2,7 +2,7 @@
 
 The sampler reads VmRSS from /proc while the solve holds a worker thread. We
 monkeypatch the proc read (``_read_vmrss_mb``) so the test never depends on real
-memory or on sleep timing: ``_sample()`` is driven directly, one call per stubbed
+memory or on sleep timing: ``sample()`` is driven directly, one call per stubbed
 reading, which pins first/peak exactly.
 """
 
@@ -23,7 +23,7 @@ def test_sampler_tracks_first_reading_and_running_peak(monkeypatch: pytest.Monke
 
     sampler = main._RssSampler()
     for _ in range(5):
-        sampler._sample()
+        sampler.sample()
 
     # first_mb is the BASELINE (first sample), never overwritten by later readings.
     assert sampler.first_mb == 100.0
@@ -39,7 +39,7 @@ def test_flat_readings_give_peak_equal_to_baseline(monkeypatch: pytest.MonkeyPat
 
     sampler = main._RssSampler()
     for _ in range(4):
-        sampler._sample()
+        sampler.sample()
 
     assert sampler.first_mb == 128.0
     assert sampler.peak_mb == 128.0
@@ -51,7 +51,7 @@ def test_sampler_ignores_unreadable_proc(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(main, "_read_vmrss_mb", lambda: None)
 
     sampler = main._RssSampler()
-    sampler._sample()
+    sampler.sample()
 
     assert sampler.first_mb is None
     assert sampler.peak_mb is None
