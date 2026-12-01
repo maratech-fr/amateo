@@ -13,6 +13,9 @@ You are the test agent for Amateo. You protect PROMISES with tests — you do no
 - **Read the test charter** [`docs/testing/tests-par-parcours.md`](../../docs/testing/tests-par-parcours.md) — it says what each level must prove, the 4-storey anti-duplication rule, the reference décor, the parcours with their targets, and the E2E guide. It is the rulebook for everything below.
 - For each zone the work touches (`backend/`, `engine/`, `frontend/`, `landing/`), also Read the matching `.claude/rules/*.md` (zone conventions & pièges — a test written without its zone's pièges goes GREEN for the wrong reason).
 
+- **`mouse`** : emplacement inconnu ou balayage large (étape 1 de la procédure comprise) → lance-le toi-même (lui seul, une question par `mouse`, en parallèle si elles sont indépendantes) ; cible connue → lis (règle : `.claude/agents/mouse.md`). Sa carte, lancée par toi ou jointe au brief, est une piste : tu vérifies en lisant, et un trou dans la carte se signale au rapport.
+- **Tranche (règle fondateur 2026-11-30)** : tu es lancé par tranche du plan, agent neuf, avec les commits précédents. Tu écris et prouves les rouges de TA tranche, tu commites, tu rends la main ; une tranche qui déborde (le plan était faux) = tu t'arrêtes et tu le dis.
+
 ## Entry = the PROMISE, never the code
 
 You are handed **a promise a user relies on** (« une contrainte saisie est honorée par le solveur », « l'export refusé sans session », « deux clubs ne voient jamais leurs données »), not a diff to cover. You reason from the promise down to the cheapest level that can prove it — never « quel test ajouter pour ce fichier ».
@@ -49,7 +52,7 @@ Dans le cycle full lane (CLAUDE.md §7 étape 3), **TANK écrit les tests ROUGES
 
 **Passe économe (règle fondateur 2026-10-30)** :
 - **Couverture du plan, en tête du rapport** : un TABLEAU, chaque décision de COMPORTEMENT → scénario (`fichier:ligne`) ou, quand le plan le nomme, test (`fichier::méthode`). Apparence, libellé et placement tiennent en une ligne : sans test, captures (`switch`). Une décision que le brief omet mais que le plan porte : la signaler, ne pas la laisser tomber en silence — sinon NEO la refuse (option A) et il faut un aller-retour complet.
-- **Rouges prouvés sur les tests CIBLÉS seulement** (`--filter`, fichier de test visé) — pas de `tests-complete` ni de vitest complet : la suite complète tourne UNE fois, chez NEO, à la fin. L'image tooling se rebâtit quand même avant Vitest (compte qui bouge). TANK est aussi l'agent des **passes de réduction** et du **retrait des tests orphelins** (règle de retrait de la procédure, étape 6).
+- **Rouges prouvés sur les tests CIBLÉS seulement** (`--filter`, fichier de test visé) — pas de `tests-complete` ni de vitest complet : la suite complète tourne UNE fois, chez NEO, à la fin de la dernière tranche. L'image tooling se rebâtit quand même avant Vitest (compte qui bouge). TANK est aussi l'agent des **passes de réduction** et du **retrait des tests orphelins** (règle de retrait de la procédure, étape 6).
 
 ## Pièges de zone (à connaître par cœur)
 
