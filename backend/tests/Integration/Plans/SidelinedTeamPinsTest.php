@@ -30,12 +30,10 @@ use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 /**
- * Promesse (lot 6, PR 1, ligne 2 du plan) : relevé de l'ACTUEL — dans la demande au moteur d'une période, une équipe
- * décochée garde la séance de sa réservation et sa séance verrouillée ; un gymnase décoché perd les siennes.
- *
- * ⚠ Comportement voulu CHANGER : la PR 8d du lot 6 (plan, annexe 2, ligne 54 de l'avenant A4) retire la réservation et
- * la séance verrouillée d'une équipe décochée. Ce jour-là, les deux premiers cas s'inversent (pin ABSENT) : c'est
- * l'adaptation voulue, pas une régression. Le troisième cas (gymnase) reste tel quel.
+ * Promesse (lot 6, PR 8d, ligne 54 du plan, réécrit depuis la PR 1) : dans la demande au moteur d'une période, une équipe
+ * décochée n'envoie ni la séance de sa réservation ni sa séance verrouillée ; un gymnase décoché perd les siennes. La
+ * demande filtre d'elle-même : le décor décoche par l'entité, sans le geste qui retire les lignes (`PUT /api/plan_teams`,
+ * prouvé par `features/chaque-planning-vit-dans-sa-bulle.feature`, scénario « Décocher une équipe… »).
  *
  * Jumeaux, cités : l'équipe décochée sort du roster (`Integration/ScheduleConstraintBuilderOverlayTest::
  * testOverlayExcludesDeactivatedTeam`) ; le gymnase décoché sort du payload, créneaux et règles (`::
@@ -67,30 +65,41 @@ final class SidelinedTeamPinsTest extends KernelTestCase
 
     private int $versions = 0;
 
-    /** Une équipe décochée de la période garde, dans la demande, la séance de sa réservation. */
-    public function testASidelinedTeamKeepsItsReservedSession(): void
+    /**
+     * Une équipe décochée de la période n'envoie pas au moteur la séance de sa réservation, même si la ligne est restée
+     * en base (la demande filtre, quel que soit le geste qui a décoché) ; témoin : la réservation d'une équipe cochée part.
+     */
+    public function testASidelinedTeamSendsNoReservedSession(): void
     {
         $this->reservation($this->sidelined, $this->mainGym, 2, '18:00');
+        $this->reservation($this->stays, $this->mainGym, 3, '18:00');
         $this->teamLine($this->planId, $this->sidelined->getId())->setParticipating(false);
         $this->em->flush();
 
         $payload = $this->buildRegeneration();
+        $pins = $this->pins($payload);
 
         self::assertNotContains($this->sidelined->getId(), $this->teamIds($payload), 'témoin : l\'équipe est bien décochée de la période');
-        self::assertContains($this->pin($this->sidelined, $this->mainGym, 2, '18:00'), $this->pins($payload), 'l\'équipe décochée garde la séance de sa réservation');
+        self::assertContains($this->pin($this->stays, $this->mainGym, 3, '18:00'), $pins, 'témoin : la réservation d\'une équipe cochée part au moteur');
+        self::assertNotContains($this->pin($this->sidelined, $this->mainGym, 2, '18:00'), $pins, 'l\'équipe décochée n\'envoie pas la séance de sa réservation');
     }
 
-    /** Une équipe décochée de la période garde, dans la demande de « Régénérer », sa séance verrouillée. */
-    public function testASidelinedTeamKeepsItsLockedSession(): void
+    /**
+     * Une équipe décochée de la période n'envoie pas au moteur, avec « Régénérer », sa séance verrouillée ; témoin : la
+     * séance verrouillée d'une équipe cochée part.
+     */
+    public function testASidelinedTeamSendsNoLockedSession(): void
     {
-        $this->completedVersionLocking($this->sidelined, $this->mainGym, 4, '19:00');
+        $this->completedVersionLocking($this->sidelined, $this->mainGym, 4, '19:00', $this->stays, 1, '19:00');
         $this->teamLine($this->planId, $this->sidelined->getId())->setParticipating(false);
         $this->em->flush();
 
         $payload = $this->buildRegeneration();
+        $pins = $this->pins($payload);
 
         self::assertNotContains($this->sidelined->getId(), $this->teamIds($payload), 'témoin : l\'équipe est bien décochée de la période');
-        self::assertContains($this->pin($this->sidelined, $this->mainGym, 4, '19:00'), $this->pins($payload), 'l\'équipe décochée garde sa séance verrouillée');
+        self::assertContains($this->pin($this->stays, $this->mainGym, 1, '19:00'), $pins, 'témoin : la séance verrouillée d\'une équipe cochée part au moteur');
+        self::assertNotContains($this->pin($this->sidelined, $this->mainGym, 4, '19:00'), $pins, 'l\'équipe décochée n\'envoie pas sa séance verrouillée');
     }
 
     /** Un gymnase décoché de la période perd, dans la demande, la séance réservée et la séance verrouillée qu'il porte. */
@@ -173,15 +182,26 @@ final class SidelinedTeamPinsTest extends KernelTestCase
         $this->em->flush();
     }
 
-    /** Une version aboutie de la période, où le gestionnaire a verrouillé une séance (geste de la boucle de travail). */
-    private function completedVersionLocking(Team $team, Venue $venue, int $day, string $start): void
+    /**
+     * Une version aboutie de la période, où le gestionnaire a verrouillé une séance (geste de la boucle de travail) ; une
+     * seconde séance verrouillée, d'une autre équipe, quand le cas veut un témoin.
+     */
+    private function completedVersionLocking(Team $team, Venue $venue, int $day, string $start, ?Team $witness = null, int $witnessDay = 1, string $witnessStart = '19:00'): void
     {
         $version = $this->version(ScheduleStatus::COMPLETED);
+        $this->persistLock($version, $team, $venue, $day, $start);
+        if ($witness instanceof Team) {
+            $this->persistLock($version, $witness, $venue, $witnessDay, $witnessStart);
+        }
+        $this->em->flush();
+    }
+
+    private function persistLock(Schedule $version, Team $team, Venue $venue, int $day, string $start): void
+    {
         $this->em->persist((new ScheduleSlotTemplate)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setScheduleId($version->getId())->setTeamId($team->getId())->setVenueId($venue->getId())
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)
             ->setLockLevel(LockLevel::HARD)->setLockOrigin(LockOrigin::MANUAL));
-        $this->em->flush();
     }
 
     private function version(ScheduleStatus $status): Schedule
