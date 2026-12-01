@@ -101,7 +101,7 @@ trait SmallClubFixtureTrait
         $this->purgeAfterSmallClubRestore();
         $this->smallClubToken = $this->mintToken($facts['email']);
         fwrite(\STDERR, "\n[SmallClubFixture] état nu restauré\n");
-        // Ancre posée ici, en dernier geste (T7).
+        $state->anchor();
     }
 
     /**
@@ -144,6 +144,42 @@ trait SmallClubFixtureTrait
             'coachIds' => $this->smallClubCoachIds,
         ]);
         fwrite(\STDERR, \sprintf("\n[SmallClubFixture] état nu fabriqué en %.1f s\n", microtime(true) - $start));
+        $state->anchor();
+    }
+
+    /**
+     * Fabrique l'état `valide` depuis le club en base (repris de `nu` ou tout juste fabriqué) :
+     * génération réelle, validation, sauvegarde, mémoire de `nu` complétée du planning et de
+     * l'horloge de dev. Rend l'id du planning.
+     */
+    private function fabricateSmallClubSocleReference(): string
+    {
+        $start = microtime(true);
+        $state = ReferenceState::shared();
+        $scheduleId = $this->generateSmallClubSeason();
+        $this->validateSmallClubSchedule($scheduleId);
+        $state->save(ReferenceStateName::Valide, $this->smallClubId);
+        $state->remember(ReferenceStateName::Valide, [
+            ...$state->recalled(ReferenceStateName::Nu),
+            'scheduleId' => $scheduleId,
+            'devClock' => $this->smallClubDevClock(),
+        ]);
+        fwrite(\STDERR, \sprintf("\n[SmallClubFixture] état valide fabriqué en %.1f s\n", microtime(true) - $start));
+        $state->anchor();
+
+        return $scheduleId;
+    }
+
+    /** L'instant épinglé de l'horloge de dev (`GET /api/dev/clock`), nul en temps réel. */
+    private function smallClubDevClock(): ?string
+    {
+        $clock = $this->apiGet('dev/clock', $this->smallClubToken);
+        if (200 !== $clock['status']) {
+            throw new RuntimeException(\sprintf('lecture de l\'horloge de dev refusée (HTTP %d)', $clock['status']));
+        }
+        $now = $clock['json']['now'] ?? null;
+
+        return true === ($clock['json']['pinned'] ?? false) && \is_string($now) ? $now : null;
     }
 
     /**
@@ -153,7 +189,8 @@ trait SmallClubFixtureTrait
     private function buildSmallClubThroughApi(): void
     {
         $this->smallClubPresent = true;
-        // Ancre remise à zéro ici (T7) : un club bâti par l'API ne sort d'aucun état de référence.
+        // Un club bâti par l'API ne sort d'aucun état de référence.
+        ReferenceState::shared()->dropAnchor();
         $this->registerSmallClub();
         $this->seedSmallClubCategoriesTeamsVenuesCoaches();
     }
@@ -283,15 +320,47 @@ trait SmallClubFixtureTrait
     }
 
     /**
-     * Génère une version de saison, attend le statut terminal (mesure la durée du solve),
-     * et la VALIDE (socle en vigueur). Rend l'id de la version.
+     * Le planning de saison validé (socle en vigueur) ; rend l'id de la version. Repris de l'état
+     * `valide` (fabriqué au premier passage) si le club est celui de `nu`, restauré dans ce
+     * scénario et intact depuis ; sinon génération réelle et validation, cause au journal.
      */
     private function generateAndValidateSmallClubSocle(): string
     {
-        $scheduleId = $this->generateSmallClubSeason();
-        $this->validateSmallClubSchedule($scheduleId);
+        $state = ReferenceState::shared();
+        $cause = null;
+        if (!$state->anchored()) {
+            $cause = 'club bâti par l\'API, sans état de référence';
+        } else {
+            // La file vide d'abord : une tâche de fond qui écrit encore ferait avancer l'ancre après lecture.
+            $state->awaitQuiescence($this->smallClubId);
+            if (!$state->untouchedSinceRestore()) {
+                $cause = 'club modifié';
+            } elseif ($state->has(ReferenceStateName::Valide)
+                && ($state->recalled(ReferenceStateName::Valide)['devClock'] ?? null) !== $this->smallClubDevClock()) {
+                $cause = 'horloge de dev différente';
+            }
+        }
 
-        return $scheduleId;
+        if (null !== $cause) {
+            fwrite(\STDERR, \sprintf("\n[SmallClubFixture] génération réelle (%s)\n", $cause));
+            $scheduleId = $this->generateSmallClubSeason();
+            $this->validateSmallClubSchedule($scheduleId);
+
+            return $scheduleId;
+        }
+
+        if (!$state->has(ReferenceStateName::Valide)) {
+            return $this->fabricateSmallClubSocleReference();
+        }
+
+        $facts = $state->recalled(ReferenceStateName::Valide);
+        $state->restore(ReferenceStateName::Valide, $this->smallClubId);
+        $this->purgeAfterSmallClubRestore();
+        $this->smallClubToken = $this->mintToken($facts['email']);
+        fwrite(\STDERR, "\n[SmallClubFixture] état valide restauré\n");
+        $state->anchor();
+
+        return $facts['scheduleId'] ?? throw new RuntimeException('état de référence « valide » sans planning en mémoire');
     }
 
     /** Génère une version de saison et rend son id ; `$this->smallClubLastSolveSeconds` est posé. */
@@ -538,11 +607,11 @@ trait SmallClubFixtureTrait
      */
     private function teardownSmallClub(): void
     {
+        ReferenceState::shared()->dropAnchor();
         if (!$this->smallClubPresent) {
             return;
         }
         $this->smallClubPresent = false;
-        // Ancre remise à zéro ici (T7).
 
         ReferenceState::shared()->restore(ReferenceStateName::SansClub, '' === $this->smallClubId ? null : $this->smallClubId);
     }

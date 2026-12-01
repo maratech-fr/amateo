@@ -57,6 +57,9 @@ final class ReferenceState
 
     private ?Redis $redis = null;
 
+    /** Prochain identifiant de transaction du serveur au moment de l'ancre ; nul sans ancre. */
+    private ?string $anchor = null;
+
     /** @var array<string, array{email: string, clubId: string, userId: string, ara: string, teamIds: array<string,string>, venueIds: array<string,string>, coachIds: array<string,string>, scheduleId?: string, devClock?: ?string}> */
     private array $memory = [];
 
@@ -243,6 +246,33 @@ final class ReferenceState
     }
 
     /**
+     * Ancre posée en dernier geste d'une fabrication ou restauration : le prochain identifiant de
+     * transaction du serveur, lu sur la connexion de maintenance. Il est commun à tout le serveur :
+     * une écriture dans une autre base (cron, autovacuum, bases du poste) le fait avancer aussi, et
+     * le club passe pour modifié — une génération faite pour rien, jamais un état repris à tort.
+     */
+    public function anchor(): void
+    {
+        $this->anchor = $this->nextTransactionId();
+    }
+
+    public function dropAnchor(): void
+    {
+        $this->anchor = null;
+    }
+
+    public function anchored(): bool
+    {
+        return null !== $this->anchor;
+    }
+
+    /** Vrai si aucune transaction n'a écrit sur le serveur depuis l'ancre ; faux sans ancre. */
+    public function untouchedSinceRestore(): bool
+    {
+        return null !== $this->anchor && $this->anchor === $this->nextTransactionId();
+    }
+
+    /**
      * Ce que le scénario a besoin de retrouver d'un état restauré. Jamais de jeton : il est reforgé
      * à chaque restauration.
      *
@@ -263,6 +293,11 @@ final class ReferenceState
         }
 
         return $this->memory[$state->value];
+    }
+
+    private function nextTransactionId(): string
+    {
+        return (string) $this->maintenance()->query('SELECT pg_snapshot_xmax(pg_current_snapshot())::text')->fetchColumn();
     }
 
     private function maintenance(): PDO
