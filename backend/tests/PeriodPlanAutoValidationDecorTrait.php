@@ -17,6 +17,7 @@ use App\Enum\CalendarEntryStatus;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -208,7 +209,11 @@ trait PeriodPlanAutoValidationDecorTrait
         return ['entryId' => $entry->getId(), 'planId' => $plan->getId(), 'scheduleId' => $schedule->getId()];
     }
 
-    /** Une version du plan de la période, au statut donné ; rend son identifiant. */
+    /**
+     * Une version du plan de la période, au statut donné, qui porte la copie de l'état de son plan prise
+     * maintenant par le vrai {@see PlanStates::capture} — l'état que la génération lui aurait laissé
+     * (« Retravailler » la lit) ; rend son identifiant.
+     */
     private function seedDecorVersion(Season $season, string $entryId, ScheduleStatus $status = ScheduleStatus::COMPLETED, ?string $snapshotHash = null): string
     {
         $em = static::getContainer()->get(EntityManagerInterface::class);
@@ -222,6 +227,10 @@ trait PeriodPlanAutoValidationDecorTrait
             ->setSnapshotHash($snapshotHash);
         $this->linkSeededSchedule($schedule, $entryId);
         $em->flush();
+        $planId = $schedule->getSchedulePlanId();
+        Assert::assertIsString($planId, 'seed: la version doit appartenir au plan de la période');
+        $states = static::getContainer()->get(PlanStates::class);
+        $states->store($schedule, $states->capture($planId));
 
         return $schedule->getId();
     }

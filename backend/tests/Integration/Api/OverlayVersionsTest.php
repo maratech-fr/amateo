@@ -17,6 +17,7 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesReferencedStructureTrait;
@@ -24,6 +25,7 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -33,8 +35,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * follows the SAME version lifecycle as a season plan — validating one version
  * archives its siblings OF THE SAME PERIOD and makes it the active overlay, while
  * leaving other periods' overlays, season plans and the season baseline/socle
- * untouched; an in-flight sibling blocks validation; reopening does not
- * resurrect archived siblings.
+ * untouched; an in-flight sibling blocks validation; "reopen" no longer exists
+ * (404), a validated period stays in force.
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -49,6 +51,13 @@ final class OverlayVersionsTest extends WebTestCase
     private KernelBrowser $client;
 
     private JWTTokenManagerInterface $jwt;
+
+    /** @return iterable<string, array{string}> */
+    public static function scopes(): iterable
+    {
+        yield 'saison' => ['saison'];
+        yield 'période' => ['période'];
+    }
 
     public function testValidatingOverlayVersionDeletesSiblingsAndSetsActive(): void
     {
@@ -117,11 +126,13 @@ final class OverlayVersionsTest extends WebTestCase
         self::assertResponseStatusCodeSame(409, 'a sibling overlay still generating blocks validation');
     }
 
-    public function testReopeningAnOverlayReleasesItsPeriodPlan(): void
+    /**
+     * Lot 6, PR 9, ligne 40 du plan : « Rouvrir » n'existe plus — aucun geste ne vide le pointeur d'une période validée
+     * (elle se retravaille : `Security/LoadedVersionIsTheOnlyEditableTest`). L'ancienne route répond 404 et ne touche ni
+     * au plan de la période ni à celui de la saison. Jumeau saison : `Security/SeasonPlanInForceTest::testReopenNoLongerExists`.
+     */
+    public function testReopenNoLongerExistsAndAValidatedPeriodStaysInForce(): void
     {
-        // Il n'y a plus de sœur « archivée » à ressusciter : valider les supprime.
-        // Ce qui reste à garantir, c'est que rouvrir dépointe le plan de la période
-        // SANS toucher au plan de la saison (deux plans, deux pointeurs).
         [$user, $club, $season, $baseline] = $this->seed('OVV3');
         $entry = $this->period($club, $season, 'P');
         $chosen = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
@@ -129,13 +140,54 @@ final class OverlayVersionsTest extends WebTestCase
         $this->choosePlanVersion($chosen);
 
         $this->post($user, $club, "/api/schedules/{$chosen->getId()}/reopen");
-        self::assertResponseStatusCodeSame(200);
+        self::assertResponseStatusCodeSame(404);
 
         $this->em->clear();
-        self::assertSame(ScheduleStatus::COMPLETED, $this->em->getRepository(Schedule::class)->find($chosen->getId())?->getStatus(), 'la version survit : rouvrir lâche le pointeur, pas le travail');
-        // Rouvrir dépointe le plan de la période : plus de version active (on ajuste).
-        self::assertNull(self::getContainer()->get(SchedulePlanProvisioner::class)->chosenOfPeriodPlan($entry->getId()), 'rouvrir dépointe le plan de la période');
-        self::assertSame($baseline->getId(), $this->chosenPlanVersion($season), 'rouvrir un plan secondaire ne touche pas au plan de la saison');
+        self::assertSame($chosen->getId(), self::getContainer()->get(SchedulePlanProvisioner::class)->chosenOfPeriodPlan($entry->getId()), 'la période validée reste en vigueur');
+        self::assertSame($baseline->getId(), $this->chosenPlanVersion($season), 'le plan de la saison n\'est pas touché');
+    }
+
+    /**
+     * Lot 6, PR 9 : seule la version EN VIGUEUR se retravaille, en saison comme en période — « Retravailler » une autre
+     * version du plan répond 409, sans copie de travail ni pointeur déplacé. Garde le cas que portait l'ancien
+     * `ReopenScheduleTest` (version non pointée → 409). Le geste réussi : `Security/LoadedVersionIsTheOnlyEditableTest`
+     * (après « Retravailler », la version en vigueur reste refusée, la copie se modifie) et
+     * `features/plan-de-periode-en-overlay.feature` (période retravaillée, régénérée, validée).
+     */
+    #[DataProvider('scopes')]
+    public function testReworkingAVersionThatIsNotInForceIsRefused(string $scope): void
+    {
+        [$user, $club, $season, $baseline] = $this->seed('OVVRW' . strtoupper(substr($scope, 0, 1)));
+        $entry = null;
+        if ('saison' === $scope) {
+            $inForce = $baseline;
+            $other = $this->seasonPlan($club, $season, ScheduleStatus::COMPLETED);
+        } else {
+            $entry = $this->period($club, $season, 'P');
+            $inForce = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
+            $other = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
+        }
+        $this->em->flush();
+        if ($entry instanceof CalendarEntry) {
+            $this->choosePlanVersion($inForce);
+        }
+        $planId = $inForce->getSchedulePlanId();
+        self::assertIsString($planId);
+        // L'autre version porte sa copie d'état, comme toute version générée : sans le refus, « Retravailler » irait au
+        // bout (201, une copie de plus) — le test rougit alors sur ses effets, jamais sur une copie d'état absente (500).
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($other, $states->capture($planId));
+        $versionsBefore = \count($this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]));
+
+        $this->post($user, $club, "/api/schedules/{$other->getId()}/rework");
+        $response = $this->client->getResponse();
+
+        $this->em->clear();
+        $provisioner = self::getContainer()->get(SchedulePlanProvisioner::class);
+        $chosen = $entry instanceof CalendarEntry ? $provisioner->chosenOfPeriodPlan($entry->getId()) : $this->chosenPlanVersion($season);
+        self::assertSame($inForce->getId(), $chosen, 'la version en vigueur ne bouge pas');
+        self::assertCount($versionsBefore, $this->em->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]), 'aucune copie de travail n\'est créée');
+        self::assertSame(409, $response->getStatusCode(), (string) $response->getContent());
     }
 
     /**

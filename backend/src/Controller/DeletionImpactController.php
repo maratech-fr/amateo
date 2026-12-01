@@ -9,6 +9,7 @@ use App\Access\ClubFunction;
 use App\Access\Module;
 use App\Deletion\DeletionImpact;
 use App\Deletion\DeletionImpactCounter;
+use App\Entity\CalendarEntry;
 use App\Entity\Coach;
 use App\Entity\Team;
 use App\Entity\Venue;
@@ -98,6 +99,21 @@ final class DeletionImpactController extends AbstractController
         }
 
         return $this->serialize($this->counter->forSlot($slot));
+    }
+
+    /** Lot 6, PR 9 — la période : celle d'un autre club ne se voit pas (RLS + filtre), même 404 qu'une période inconnue. */
+    #[Route('/api/calendar_entries/{id}/deletion-impact', name: 'api_calendar_entry_deletion_impact', methods: ['GET'])]
+    public function calendarEntry(string $id): JsonResponse
+    {
+        $entry = $this->entityManager->getRepository(CalendarEntry::class)->find($id);
+        if (!$entry instanceof CalendarEntry) {
+            return $this->notFound();
+        }
+        if (($denied = $this->denyForeignClub($entry->getClubId())) instanceof JsonResponse) {
+            return $denied;
+        }
+
+        return $this->serialize($this->counter->forCalendarEntry($entry));
     }
 
     private function notFound(): JsonResponse

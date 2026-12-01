@@ -41,6 +41,8 @@ final class PeriodAutoValidationContext extends BaseContext
 
     private string $otherVersionId = '';
 
+    private string $workCopyId = '';
+
     #[Given('un petit club réaliste dont le planning de saison est en vigueur, avec une fermeture adaptée portant deux versions terminées, la première chargée')]
     public function unPetitClubAvecUneFermetureADeuxVersions(): void
     {
@@ -98,17 +100,18 @@ final class PeriodAutoValidationContext extends BaseContext
         $this->runConsole(['php', 'bin/console', 'app:period-plans:auto-validate', '--club=' . $this->smallClubId]);
     }
 
-    #[When('je rouvre le planning de cette fermeture')]
-    public function jeRouvreLePlanning(): void
+    #[When('je retravaille le planning de cette fermeture')]
+    public function jeRetravailleLePlanning(): void
     {
         $chosen = $this->chosenVersion();
         if (null === $chosen) {
-            throw new RuntimeException('décor : le planning de la fermeture aurait dû être validé avant d\'être rouvert');
+            throw new RuntimeException('décor : le planning de la fermeture aurait dû être validé avant d\'être retravaillé');
         }
-        $reopened = $this->apiPost(\sprintf('schedules/%s/reopen', $chosen), [], $this->smallClubToken);
-        if (200 !== $reopened['status']) {
-            throw new RuntimeException(\sprintf('« Rouvrir » a répondu %d (200 attendu)', $reopened['status']));
+        $reworked = $this->apiPost(\sprintf('schedules/%s/rework', $chosen), [], $this->smallClubToken);
+        if (201 !== $reworked['status']) {
+            throw new RuntimeException(\sprintf('« Retravailler » la fermeture validée a répondu %d (201 attendu) — corps : %s', $reworked['status'], json_encode($reworked['json'], \JSON_UNESCAPED_UNICODE)));
         }
+        $this->workCopyId = $this->smallClubStringField($reworked['json'], 'id');
     }
 
     #[Then('le planning de la fermeture est en vigueur sur la version chargée, l\'autre version est gardée, et il est marqué validé automatiquement')]
@@ -125,14 +128,15 @@ final class PeriodAutoValidationContext extends BaseContext
         }
     }
 
-    #[Then('le planning de la fermeture reste ouvert et ses deux versions sont gardées')]
-    public function lePlanningResteOuvert(): void
+    #[Then('le planning de la fermeture reste en vigueur sur la version validée automatiquement, sa copie de travail n\'est pas validée, et toutes ses versions sont gardées')]
+    public function lePlanningRetravailleResteEnVigueur(): void
     {
-        if (null !== $this->chosenVersion()) {
-            throw new RuntimeException('un planning rouvert après une validation automatique ne doit JAMAIS être revalidé automatiquement');
+        if ($this->loadedVersionId !== $this->chosenVersion()) {
+            throw new RuntimeException(\sprintf('un planning retravaillé garde sa version en vigueur (%s) et sa copie de travail (%s) n\'est JAMAIS validée automatiquement ; il pointe « %s »', $this->loadedVersionId, $this->workCopyId, $this->chosenVersion() ?? 'rien'));
         }
         $this->assertVersionKept($this->loadedVersionId);
         $this->assertVersionKept($this->otherVersionId);
+        $this->assertVersionKept($this->workCopyId);
     }
 
     #[AfterScenario]

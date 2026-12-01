@@ -6,7 +6,6 @@ namespace App\Service;
 
 use App\Dto\ScheduleCapabilities;
 use App\Entity\Schedule;
-use App\Entity\SchedulePlan;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Plans\LoadFeasibility;
@@ -129,9 +128,6 @@ final class ScheduleCapabilityResolver
             $planIds[$schedule->getSchedulePlanId()] = true;
         }
         $planStats = $this->planStats(array_keys($planIds));
-        // Les plans VALIDÉS (chosen_schedule_id non-null) du lot : « Charger » est refusé sur un plan validé
-        // (rouvrir d'abord), donc canLoad le lit par plan.
-        $validatedPlanIds = $this->validatedPlanIds(array_keys($planIds));
 
         // Motif pour lequel une version terminée non choisie ne se charge pas : une fois pour tout le lot.
         $loadReasons = $this->loadFeasibility->blockedReasons(
@@ -165,12 +161,11 @@ final class ScheduleCapabilityResolver
                 $seasonInFlight[$seasonId] = $this->inFlightInSeason($schedule->getClubId(), $seasonId);
             }
 
-            // « Charger » (tout plan) : version d'un plan (jamais une version anomale sans plan) TERMINÉE, plan de
-            // période NON validé (un socle en vigueur se charge, lot 5), aucune génération en cours dans la saison, chargeable (copie présente, niveau des
+            // « Charger » (tout plan, validé ou non) : version d'un plan (jamais une version anomale sans plan)
+            // TERMINÉE, aucune génération en cours dans la saison, chargeable (copie présente, niveau des
             // équipes engagées intact), ET pas DÉJÀ la version chargée (sinon le geste ne changerait rien — on
             // ne l'offre pas). Miroir des gardes de LoadVersionController.
             $hasPlan = null !== ($planTypeById[$id] ?? null);
-            $planValidated = isset($validatedPlanIds[$schedule->getSchedulePlanId()]);
 
             $loadedId = $loadedByPlan[$schedule->getSchedulePlanId()] ?? null;
             $editBlockedReason = VersionEditability::verdict($id, $isChosen, $loadedId);
@@ -181,8 +176,7 @@ final class ScheduleCapabilityResolver
                 canDelete: !$isChosen && !$isInFlight && !$isLastFinishedSeasonVersion
                     && !($isSeason && $isLoaded && $hasInFlightSibling),
                 canValidate: $isCompleted && !$hasInFlightSibling && VersionEditability::NOT_LOADED !== $editBlockedReason,
-                canLoad: $hasPlan && $isCompleted && ($isSeason || !$planValidated)
-                    && !$seasonInFlight[$seasonId] && null === $loadReason && !$isLoaded,
+                canLoad: $hasPlan && $isCompleted && !$seasonInFlight[$seasonId] && null === $loadReason && !$isLoaded,
                 versionsDeletedOnValidate: max(0, $stats['total'] - 1),
                 canEdit: null === $editBlockedReason,
                 editBlockedReason: $editBlockedReason,
@@ -235,38 +229,5 @@ final class ScheduleCapabilityResolver
         }
 
         return $stats;
-    }
-
-    /**
-     * V1bis — les plans VALIDÉS (chosen_schedule_id non-null) parmi `$planIds`, en UN batch.
-     * Tenant+season filtrés comme le reste des lectures ORM du provider (un plan appartient à UNE
-     * saison). Un plan absent de la carte est NON validé (espace de travail).
-     *
-     * @param list<string> $planIds
-     *
-     * @return array<string, true>
-     */
-    private function validatedPlanIds(array $planIds): array
-    {
-        if ([] === $planIds) {
-            return [];
-        }
-
-        /** @var list<array{id: string}> $rows */
-        $rows = $this->entityManager->createQueryBuilder()
-            ->select('p.id AS id')
-            ->from(SchedulePlan::class, 'p')
-            ->where('p.id IN (:planIds)')
-            ->andWhere('p.chosenScheduleId IS NOT NULL')
-            ->setParameter('planIds', $planIds, ArrayParameterType::STRING)
-            ->getQuery()
-            ->getScalarResult();
-
-        $set = [];
-        foreach ($rows as $row) {
-            $set[$row['id']] = true;
-        }
-
-        return $set;
     }
 }

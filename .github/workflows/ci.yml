@@ -815,6 +815,12 @@ jobs:
           # socle ni un plan déjà validé une fois ni une saison archivée au jour du club, gardes de
           # l'UPDATE sous verrou, un club en échec n'arrête jamais les autres, matchs intacts.
           FILES="$FILES tests/Security/PeriodPlanAutoValidationTest.php"
+          # Lot 6 PR 9 (axes planning lifecycle + tenant isolation) : « Rouvrir » n'existe plus, une
+          # période validée se supprime AVEC ANNONCE — sans le jeton (ou avec celui d'une autre
+          # période) 409 impact_to_confirm et rien d'effacé ; avec lui la période, son plan et toutes
+          # ses versions partent (semaine validée d'une mère comprise), le socle reste ; période non
+          # validée sans jeton comme avant ; autre club = même 404 qu'une période inconnue.
+          FILES="$FILES tests/Security/ValidatedPeriodDeletionTest.php"
           # P2-44 PR-5 (axes generation pipeline + planning lifecycle) : les écarts NOMMÉS entre une
           # version affichée d'un plan de FERMETURE et la version pointée du socle — séances déplacées
           # (appariement chronologique) et non replacées (raison SERVIE par la sélection, null quand

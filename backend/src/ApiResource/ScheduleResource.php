@@ -27,7 +27,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 
 // PUT retiré (nettoyage API) : le front ne renomme plus une version via cette ressource
 // (il passe par PUT /api/schedule_plans/{id}) ; statut et graine passent par les routes
-// dédiées (generate/validate/reopen), jamais un PUT libre.
+// dédiées (generate/validate/rework), jamais un PUT libre.
 #[ApiResource(shortName: 'Schedule', operations: [
     new GetCollection,
     new Get,

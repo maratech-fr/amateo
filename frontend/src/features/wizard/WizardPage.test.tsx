@@ -149,7 +149,7 @@ describe("Wizard (integration)", () => {
 
     await user.click(screen.getByRole("button", { name: "Retirer la période" }));
     // La confirmation re-vérifie le serveur (lecture fraîche) puis supprime.
-    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith("entry-x"));
+    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith({ id: "entry-x" }));
   });
 
   it("confirm does NOT delete when the fresh server read reveals a version launched meanwhile", async () => {
@@ -179,7 +179,7 @@ describe("Wizard (integration)", () => {
     await user.click(await screen.findByRole("button", { name: /Retour à l'accueil/ }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Quitter l'ajustement ?");
     await user.click(screen.getByRole("button", { name: "Retirer la période" }));
-    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith("entry-x"));
+    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith({ id: "entry-x" }));
   });
 
   it("quitting a period whose plan HAS versions leaves silently (no dialog, nothing deleted)", async () => {

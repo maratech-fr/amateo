@@ -9,7 +9,6 @@ import { toast } from "@/shared/stores/toastStore";
 
 import * as structureApi from "@/shared/structure/api";
 import * as planningApi from "./api";
-import { OverlaysExistError } from "./api";
 import {
   useCategories,
   useDeleteSchedule,
@@ -28,7 +27,6 @@ import {
   useRegenerate,
   useLoadVersion,
   useRegenerateOverlay,
-  useReopenSchedule,
   useScheduleExport,
   useSchedules,
   useSlots,
@@ -55,7 +53,7 @@ import { useVenues } from "@/shared/structure/venues";
 // scheduleId (`['slots']`, `['diagnostics']`, `['socle-deviation']`), donc elles atteignent bien le
 // lecteur scopé — c'est ce sens-là qu'on PROUVE en montant le vrai lecteur.
 //
-// `importOriginal` + spread : on garde les VRAIES classes d'erreur (`OverlaysExistError`,
+// `importOriginal` + spread : on garde les VRAIES classes d'erreur (`ChangesToConfirmError`,
 // `VerdictAbandonedError`…, consommées en `instanceof` par les onError de queries.ts) et on ne
 // remplace QUE les fonctions réseau. Sinon `error instanceof undefined` casserait au premier onError.
 vi.mock("./api", async (importOriginal) => {
@@ -82,7 +80,6 @@ vi.mock("./api", async (importOriginal) => {
     removeSlotGroup: vi.fn().mockResolvedValue({ removedSlotIds: ["s1", "s2"], removed: [], unmetPresence: [] }),
     generateSchedule: vi.fn().mockResolvedValue({}),
     validateSchedule: vi.fn().mockResolvedValue({}),
-    reopenSchedule: vi.fn().mockResolvedValue({}),
     deleteSchedule: vi.fn().mockResolvedValue(undefined),
     loadVersion: vi.fn().mockResolvedValue({ id: "sched-loaded", status: "COMPLETED" }),
     regenerate: vi.fn().mockResolvedValue({ id: "sched-v2" }),
@@ -480,44 +477,6 @@ describe("planning queries — valider/rouvrir : le jeu d'invalidation du cycle 
     await new Promise((r) => setTimeout(r, 40));
     expect(planningApi.getSlots).toHaveBeenCalledTimes(1);
     expect(planningApi.getDiagnostics).toHaveBeenCalledTimes(1);
-  });
-
-  it("useReopenSchedule → MÊME jeu que valider (symétrie) : schedules refetche + calendar-entries/entry-conflicts/me espionnés", async () => {
-    const client = makeClient();
-    const spy = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(
-      () => ({ schedules: useSchedules(), reopen: useReopenSchedule() }),
-      { wrapper: wrapperFor(client) },
-    );
-
-    await waitFor(() => expect(result.current.schedules.isSuccess).toBe(true));
-
-    result.current.reopen.mutate({ id: SID });
-
-    await waitFor(() => expect(result.current.reopen.isSuccess).toBe(true));
-    await waitFor(() => expect(planningApi.listSchedules).toHaveBeenCalledTimes(2));
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["calendar-entries"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["entry-conflicts"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["me"] });
-  });
-
-  it("useReopenSchedule : OverlaysExistError est un état d'UI (dialogue d'escalade) → PAS de toast ; un échec générique EN toaste un", async () => {
-    const errorSpy = vi.spyOn(toast, "error");
-    // Cas 1 : OverlaysExistError → le hook se tait (le mutate-level de l'appelant ouvre le dialogue).
-    vi.mocked(planningApi.reopenSchedule).mockRejectedValueOnce(new OverlaysExistError(3, []));
-    const client = makeClient();
-    const { result } = renderHook(() => useReopenSchedule(), { wrapper: wrapperFor(client) });
-
-    result.current.mutate({ id: SID });
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(errorSpy).not.toHaveBeenCalled();
-
-    // Cas 2 : une erreur nue → un échec ne doit JAMAIS être silencieux.
-    vi.mocked(planningApi.reopenSchedule).mockRejectedValueOnce(new Error("boom"));
-    const { result: r2 } = renderHook(() => useReopenSchedule(), { wrapper: wrapperFor(client) });
-    r2.current.mutate({ id: SID });
-    await waitFor(() => expect(r2.current.isError).toBe(true));
-    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Réouverture impossible"));
   });
 });
 

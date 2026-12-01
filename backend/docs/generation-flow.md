@@ -49,7 +49,7 @@ Authorization: Bearer <token>
 
 Le contrôleur `GenerateScheduleController` commence par **cinq refus synchrones** — aucun ne crée de planning `PENDING` ni de diagnostic, l'appelant reçoit l'erreur immédiatement :
 
-1. **409 Conflict** si la version est celle que son plan **pointe** : c'est le planning en vigueur, il faut d'abord le **rouvrir** (`POST /api/schedules/{id}/reopen`).
+1. **409 Conflict** si la version est celle que son plan **pointe** : c'est le planning en vigueur, il faut d'abord le **retravailler** (`POST /api/schedules/{id}/rework`, copie de travail).
 2. **422 Unprocessable Entity** si `GenerationComplexityGuard` juge le problème hors bornes (garde anti-DoS A10 « generation bomb » : plafonds généreux, ~10× un gros club FFBB ; les contraintes y sont comptées **permanentes only**, comme dans le payload).
 3. **422 Unprocessable Entity** si `OrphanPinGuard` trouve un **épinglage orphelin** — un verrou ou une réservation qui ne correspond plus à aucun créneau après une refonte de la grille de période. Le message nomme le gymnase et le jour ; c'est au gestionnaire de trancher (planning de période uniquement).
 4. **422 Unprocessable Entity** si `CoachInTwoPlacesGuard` trouve un **coach seul à deux endroits en même temps** (aucun autre coach de l'équipe ne peut tenir la séance : `CoachDoubleBookingDetector::holdersFor` rend `null` ; tant qu'un coach la tient, ce n'est pas un conflit) : mêmes réservations et contraintes que ce qui part au solveur, même détecteur que le Récap, qui le disait déjà mais que ces guichets ne traversent pas. Le message nomme le coach et les deux gymnases. La même garde est posée sur `/regenerate` et `/fill`.
@@ -415,7 +415,7 @@ Voici un tableau récapitulatif de tous les cas d'erreur possibles, avec leur ca
 
 | Cas | Cause | Statut résultant | Diagnostic | Action recommandée |
 |-----|-------|-----------------|------------|-------------------|
-| **Version en vigueur** | La version est celle que son plan **pointe** (ADR-0002 inv. 1) | — (refus synchrone **409**, rien n'est mis en file) | Aucun | La rouvrir d'abord : `POST /api/schedules/{id}/reopen` |
+| **Version en vigueur** | La version est celle que son plan **pointe** (ADR-0002 inv. 1) | — (refus synchrone **409**, rien n'est mis en file) | Aucun | La retravailler d'abord : `POST /api/schedules/{id}/rework` |
 | **Problème hors bornes** | `GenerationComplexityGuard` (A10) : le club/saison dépasse les plafonds anti-« generation bomb » | — (refus synchrone **422**) | Aucun | Réduire le périmètre. Les plafonds sont ~10× un gros club FFBB : les franchir signale une donnée aberrante, pas un usage normal |
 | **Épinglage orphelin** | `OrphanPinGuard` (#8) : un verrou ou une réservation ne correspond plus à aucun créneau de la grille de période | — (refus synchrone **422**) | Aucun | Le message nomme le gymnase et le jour : redéfinir les créneaux, ou retirer l'épinglage |
 | **Club déjà en génération** | Verrou Redis `schedule_generation:club:{clubId}` tenu par un autre worker | `PENDING` (retry Messenger via `RecoverableMessageHandlingException`) | Aucun | Rien à faire : la demande sera rejouée automatiquement à la fin de la génération en cours |
@@ -450,7 +450,7 @@ DRAFT ──► PENDING ──► GENERATING ──► COMPLETED
 
 **« Validé » n'est pas un statut** (ADR-0002 inv. 1) : c'est le **plan** (`schedule_plan`) qui **pointe** la version faisant foi (`chosen_schedule_id`), et une version pointée reste `COMPLETED`. Il n'y a pas non plus d'archive : valider **supprime** les versions sœurs.
 
-La version que son plan pointe **bloque `POST /generate`** : la requête est refusée en `409 Conflict` — il faut d'abord la **rouvrir** (dépointer, `POST /api/schedules/{id}/reopen`).
+La version que son plan pointe **bloque `POST /generate`** : la requête est refusée en `409 Conflict` — il faut d'abord la **retravailler** (`POST /api/schedules/{id}/rework`, copie de travail ; la version validée reste en vigueur).
 
 ### 8.1 Transitions possibles
 

@@ -6,7 +6,7 @@ import { useSchedules } from "@/features/planning/queries";
 import { usePlanningStore } from "@/features/planning/store";
 import { useWizardStore } from "@/features/wizard/store";
 import { Button } from "@/shared/components/ui/button";
-import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
+import { DeleteConfirm } from "@/shared/components/ui/delete-confirm";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { Input } from "@/shared/components/ui/input";
 import { Modal } from "@/shared/components/ui/modal";
@@ -25,7 +25,7 @@ import { useWeekAdapt } from "./lib/useWeekAdapt";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { WindowAlreadyPlannedNotice } from "./WindowAlreadyPlannedNotice";
 import { entryIcon, entryLabel, holidayIcon, isClosureChildWithMotherPresent, isHolidayAnchor, isHolidayWeekChild } from "./lib/markers";
-import { useCalendarEntries, useCreateCutoff, useCreateEvent, useDeleteEntry, useRedateEntry, useRedatePreview, useSchedulePlanForEntry, useSchedulePlans } from "./queries";
+import { useCalendarEntries, useCalendarEntryDeletionImpact, useCreateCutoff, useCreateEvent, useDeleteEntry, useRedateEntry, useRedatePreview, useSchedulePlanForEntry, useSchedulePlans } from "./queries";
 import { VenueClosureForm } from "./VenueClosureForm";
 import { WeekPickerDialog } from "./WeekPickerDialog";
 import { COCKPIT_TEXTS } from "./texts";
@@ -162,9 +162,12 @@ function DayList({ entries, holiday, publicHoliday, onCreate, onRedate, onClose 
   const versionsResolved = undefined !== planQuery.data && undefined !== schedulesQuery.data;
   const toDeleteHasVersions = overlayCapable && (!versionsResolved || (null !== toDeletePlanId && (schedulesQuery.data ?? []).some((s) => s.schedulePlanId === toDeletePlanId)));
 
-  const confirmDelete = () => {
+  // Lot 6, PR 9 — l'annonce du serveur (planning validé effacé) et son jeton, exigé quand la suppression est forte.
+  const toDeleteImpact = useCalendarEntryDeletionImpact(toDelete?.id ?? null);
+
+  const confirmDelete = (confirmToken?: string) => {
     if (!toDelete) return;
-    deleteEntry.mutate(toDelete.id, { onSuccess: () => toast.success("Entrée supprimée") });
+    deleteEntry.mutate({ id: toDelete.id, confirm: true === toDeleteImpact.data?.strong ? confirmToken : undefined }, { onSuccess: () => toast.success("Entrée supprimée") });
     setToDelete(null);
   };
 
@@ -297,16 +300,18 @@ function DayList({ entries, holiday, publicHoliday, onCreate, onRedate, onClose 
         <EmptyHint>{COCKPIT_TEXTS.nothingThisDay}</EmptyHint>
       ) : null}
 
-      <ConfirmDialog
+      <DeleteConfirm
         open={toDelete !== null}
-        title={`Supprimer « ${toDelete?.title ?? ""} » ?`}
-        description={
+        entityName={toDelete?.title ?? ""}
+        impact={toDeleteImpact.data}
+        impactLoading={toDeleteImpact.isLoading}
+        impactFailed={toDeleteImpact.isError}
+        note={
           toDeleteHasVersions
             ? "Supprimer cette période supprime aussi son plan et toutes ses versions générées. À refaire si besoin."
             : "Cette entrée sera retirée du calendrier."
         }
         confirmLabel={COCKPIT_TEXTS.deleteCta}
-        destructive={toDeleteHasVersions}
         onConfirm={confirmDelete}
         onCancel={() => setToDelete(null)}
       />
@@ -436,9 +441,11 @@ function HolidayBlock({ holiday, entries, onClose }: { holiday: SchoolHoliday; e
     null !== weekToDelete
     && (undefined === allPlans || !schedulesResolved
       || (() => { const p = planByChildEntry.get(weekToDelete.id); return undefined !== p && plansWithVersionsSet.has(p.planId); })());
-  const confirmWeekDelete = () => {
+  // Lot 6, PR 9 — une semaine au planning validé s'annonce et se confirme comme sa période (jeton de l'annonce).
+  const weekToDeleteImpact = useCalendarEntryDeletionImpact(weekToDelete?.id ?? null);
+  const confirmWeekDelete = (confirmToken?: string) => {
     if (null === weekToDelete) return;
-    deleteEntry.mutate(weekToDelete.id, { onSuccess: () => toast.success("Semaine retirée du calendrier") });
+    deleteEntry.mutate({ id: weekToDelete.id, confirm: true === weekToDeleteImpact.data?.strong ? confirmToken : undefined }, { onSuccess: () => toast.success("Semaine retirée du calendrier") });
     setWeekToDelete(null);
   };
   const adapt = (entryId: string) => {
@@ -615,16 +622,18 @@ function HolidayBlock({ holiday, entries, onClose }: { holiday: SchoolHoliday; e
         <WindowAlreadyPlannedNotice message={windowConflict.message} onOpen={() => adapt(windowConflict.entryId)} />
       ) : null}
 
-      <ConfirmDialog
+      <DeleteConfirm
         open={null !== weekToDelete}
-        title={`Supprimer « ${weekToDelete?.title ?? ""} » ?`}
-        description={
+        entityName={weekToDelete?.title ?? ""}
+        impact={weekToDeleteImpact.data}
+        impactLoading={weekToDeleteImpact.isLoading}
+        impactFailed={weekToDeleteImpact.isError}
+        note={
           weekToDeleteHasVersions
             ? "Supprimer cette semaine supprime aussi son plan et toutes ses versions générées. À refaire si besoin."
             : "Cette semaine sera retirée du calendrier."
         }
         confirmLabel={COCKPIT_TEXTS.deleteCta}
-        destructive={weekToDeleteHasVersions}
         onConfirm={confirmWeekDelete}
         onCancel={() => setWeekToDelete(null)}
       />

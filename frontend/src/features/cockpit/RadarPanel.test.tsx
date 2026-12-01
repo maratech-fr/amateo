@@ -1045,7 +1045,7 @@ describe("RadarPanel", () => {
     await user.click(screen.getByRole("button", { name: "Ajuster" }));
     expect(screen.getByText(/déjà été adaptée d'un bloc/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Supprimer les versions et découper/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/validé.*rouvrez-le puis supprimez-le/i)).toBeInTheDocument();
+    expect(screen.getByText(COCKPIT_TEXTS.blockValidatedHint)).toBeInTheDocument();
   });
 
   // Une version EN GÉNÉRATION : la découpe est désactivée avec sa raison.
