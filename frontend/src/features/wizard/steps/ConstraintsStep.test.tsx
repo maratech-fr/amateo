@@ -23,6 +23,7 @@ const RESOLVED_IMPLICIT_RULES: ImplicitRuleSetting[] = [
 const h = vi.hoisted(() => ({
   createMut: vi.fn(),
   updateMut: vi.fn(),
+  deleteMut: vi.fn(),
   list: [] as Constraint[],
   resCreate: vi.fn(),
   resDelete: vi.fn(),
@@ -102,7 +103,7 @@ vi.mock("../queries", () => ({
   }),
   useCreateConstraint: () => ({ mutate: h.createMut, isPending: false }),
   useUpdateConstraint: () => ({ mutate: h.updateMut, isPending: false }),
-  useDeleteConstraint: () => ({ mutate: vi.fn() }),
+  useDeleteConstraint: () => ({ mutate: h.deleteMut }),
   useReservations: (planId: string | null, enabled?: boolean) => {
     reservationArgs.planId = planId;
     reservationArgs.enabled = enabled;
@@ -1918,6 +1919,85 @@ describe("ConstraintsStep — l'onglet Mutualisation a déménagé (P2-45)", () 
 
       expect(screen.getByText("SM1 · règle héritée")).toBeInTheDocument();
     });
+  });
+});
+
+/**
+ * Lot 6, PR 8b (ligne 35 du plan) : l'étape Contraintes d'une période liste les règles de SON plan (les copies prises à
+ * sa naissance, servies par `useWizardConstraints(planId)`), jamais celles du planning de saison, et chacune s'y
+ * modifie, s'y supprime et s'y éteint par les gestes du planning de saison, sur la copie seule. Le mock sert les règles
+ * PAR argument : la clé du plan de la période (« plan-1 », celle de l'ancre et du Wizard) rend la copie, toute autre
+ * clé rend la règle du planning de saison. Jumeau de bout en bout (la génération en tient compte, la saison et Pâques
+ * gardent la leur) : `backend/features/chaque-planning-vit-dans-sa-bulle.feature`.
+ */
+describe("ConstraintsStep — période : les règles du plan, avec les gestes du planning de saison", () => {
+  const PERIOD_PLAN = "plan-1";
+  const COPY = { id: "cp-sm1", name: "SM1 · pas avant 20:30", scope: "TEAM", scopeTargetId: "t1", family: "TIME", ruleType: "PREFERRED", config: { minStartTime: "20:30" }, isActive: true, schedulePlanId: PERIOD_PLAN, copiedFromId: "r-sm1" } as Constraint;
+  const SEASON_RULE = { id: "r-fanion", name: "Fanion · pas avant 19:00", scope: "TEAM", scopeTargetId: "t2", family: "TIME", ruleType: "PREFERRED", config: { minStartTime: "19:00" }, isActive: true } as Constraint;
+  const rowOf = (id: string): HTMLElement | null => document.querySelector(`[data-constraint-id="${id}"]`);
+
+  beforeEach(() => {
+    h.updateMut.mockClear();
+    h.deleteMut.mockClear();
+    h.createMut.mockClear();
+    h.list = [SEASON_RULE];
+    h.byEntry = { [PERIOD_PLAN]: [COPY] };
+    periodAnchorReady.value = true;
+    calendarEntryState.data = { parentEntryId: null };
+    calendarEntryById.map = {};
+    activeVenuesState.venues = [{ id: "v1", name: "Gymnase A", isActive: true }, { id: "v2", name: "Gymnase B", isActive: true }];
+    activeVenuesState.disabledIds = new Set();
+    activeVenuesState.layerRead = "ready";
+    activeTeamsState.pausedIds = new Set();
+    activeTeamsState.layerRead = "ready";
+    useWizardStore.getState().startPeriodMode("entry-feb");
+    useWizardStore.getState().openPlan(PERIOD_PLAN);
+  });
+  afterEach(() => {
+    cleanup();
+    useWizardStore.getState().exitPeriodMode();
+    h.byEntry = {};
+    h.list = [];
+  });
+
+  it("liste la copie du plan, pas la règle du planning de saison, et la modifie ou la supprime sur la copie seule", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ConstraintsStep />);
+
+    const copyRow = rowOf(COPY.id);
+    expect(copyRow).not.toBeNull();
+    expect(rowOf(SEASON_RULE.id)).toBeNull();
+
+    await user.click(within(copyRow as HTMLElement).getByRole("button", { name: /^Modifier la contrainte/ }));
+    const notBefore = screen.getByLabelText(WIZARD_TEXTS.timeNotBefore);
+    await user.clear(notBefore);
+    await user.type(notBefore, "21:00");
+    await user.click(screen.getByRole("button", { name: WIZARD_TEXTS.saveConstraintTitle }));
+    expect(h.createMut).not.toHaveBeenCalled();
+    expect(h.updateMut).toHaveBeenCalledOnce();
+    const edit = h.updateMut.mock.calls[0][0] as { id: string; body: Constraint };
+    expect(edit.id).toBe(COPY.id);
+    expect(edit.body.config).toMatchObject({ minStartTime: "21:00" });
+
+    await user.click(within(rowOf(COPY.id) as HTMLElement).getByRole("button", { name: /^Supprimer la contrainte/ }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: WIZARD_TEXTS.deleteLabel }));
+    expect(h.deleteMut).toHaveBeenCalledTimes(1);
+    expect(h.deleteMut.mock.calls[0][0]).toBe(COPY.id);
+  });
+
+  it("éteint la copie du plan par sa case, sans toucher la règle du planning de saison", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ConstraintsStep />);
+
+    const copyRow = rowOf(COPY.id);
+    expect(copyRow).not.toBeNull();
+    const toggle = within(copyRow as HTMLElement).getByRole("checkbox");
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+
+    expect(h.updateMut).toHaveBeenCalledTimes(1);
+    expect(h.updateMut).toHaveBeenCalledWith(expect.objectContaining({ id: COPY.id, body: expect.objectContaining({ isActive: false }) }), expect.anything());
   });
 });
 

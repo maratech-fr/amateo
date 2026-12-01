@@ -26,7 +26,10 @@ use RuntimeException;
  * attente » (`GET /api/schedule_plans/{id}/pending-changes`) le dit ; revenir au planning en vigueur
  * (« Charger » la version en vigueur) abandonne les modifications ; des vacances nées pendant des
  * modifications prennent la grille en vigueur ; aucun planning de période ne naît sans socle jamais
- * validé (`SocleGuard::assertSeasonPlanChosen`, décor : un petit club neuf).
+ * validé (`SocleGuard::assertSeasonPlanChosen`, décor : un petit club neuf). Lot 6, PR 8b : une règle modifiée, éteinte
+ * ou supprimée dans des vacances, par la liste des règles de leur plan (`GET /api/constraints?schedulePlanId=`), ne
+ * touche ni le planning de saison ni d'autres vacances, et part ainsi avec leur génération ; une règle datée d'une
+ * fermeture découpée, modifiée depuis une semaine, change pour la fermeture entière.
  *
  * Décor : club de démonstration. Chaque scénario forge SES deux plannings de période — un à venir
  * (par le vrai geste « Adapter », POST /schedule_plans) et un déjà commencé (semé en base : l'API
@@ -126,6 +129,17 @@ final class SoclePlansContext extends BaseContext
 
     /** Les vacances de février du scénario des objets créés après coup, et l'objet créé : `team|<id>` ou `venue|<id>`. */
     private string $februaryPlanId = '';
+
+    /** Lot 6, PR 8b (ligne 31 du plan) : les vacances de Pâques, nées avec février. */
+    private string $easterPlanId = '';
+
+    /** Lot 6, PR 8b (annexe de la v4, point 3) : les plans des deux semaines de la fermeture découpée. */
+    private string $firstWeekPlanId = '';
+
+    private string $secondWeekPlanId = '';
+
+    /** L'entrée de la fermeture découpée, qui porte la règle datée. */
+    private string $splitClosureEntryId = '';
 
     private string $createdObject = '';
 
@@ -487,20 +501,7 @@ final class SoclePlansContext extends BaseContext
     public function laGenerationPorteLaRegleSm1(string $plan, string $verdict, string $heure = ''): void
     {
         $planId = 'sa génération' === $plan ? $this->currentPeriodPlanId : $this->februaryPlanId;
-        $version = $this->generateSmallClubPeriodVersion($planId);
-        if ('COMPLETED' !== $version['status']) {
-            throw new RuntimeException(\sprintf('la génération du planning de période n\'a pas abouti (statut « %s »)', $version['status']));
-        }
-        $rows = $this->dbalScalar(
-            \sprintf(
-                'SELECT COALESCE(string_agg((c->>\'scopeTargetId\') || \'=\' || COALESCE(c->\'config\'->>\'minStartTime\', \'\'), \',\' ORDER BY c->>\'scopeTargetId\'), \'\') AS behatval'
-                . ' FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE s.id=\'%s\' AND (c->>\'id\' = \'%s\' OR c->>\'id\' LIKE \'%s:%%\')',
-                $version['id'],
-                $this->sm1RuleId,
-                $this->sm1RuleId,
-            ),
-            admin: true,
-        );
+        [$version, $rows] = $this->sm1LinesOfANewVersion($planId);
         if (str_starts_with($verdict, 'respecte')) {
             $expected = $this->smallClubTeamIds['SM1'] . '=' . $heure;
             if ($expected !== $rows) {
@@ -523,6 +524,171 @@ final class SoclePlansContext extends BaseContext
         if ('' === $teams || $teams !== $rows) {
             throw new RuntimeException(\sprintf('la règle élargie avant la naissance de la période devrait s\'y appliquer à toutes ses équipes, à 20:30 ; équipes : « %s », lignes émises : « %s »', $teams, $rows));
         }
+    }
+
+    /**
+     * Lot 6, PR 8b (ligne 31 du plan) : « SM1 pas avant 20:30 », souhaitée, rendue en vigueur par « Valider ces
+     * modifications », puis des vacances de février et de Pâques nées d'elle. Une règle d'équipe naît éteinte dans des
+     * vacances (défaut de leur nature) : le gestionnaire l'allume dans chacune, par la liste des règles du planning des
+     * vacances (`GET /api/constraints?schedulePlanId=`), celle que lit leur étape Contraintes. Témoins : SM1 est cochée
+     * dans les deux, et chaque copie est servie par son plan, avec son origine.
+     */
+    #[Given('/^« SM1 pas avant 20:30 » dans le planning de saison en vigueur, et les vacances de février et de Pâques créées, où je l\'allume$/u')]
+    public function sm1PasAvant2030EnVigueurEtDesVacancesOuJeLAllume(): void
+    {
+        $rule = $this->apiPost('constraints', [
+            'name' => 'SM1 pas avant 20:30 (bulle)', 'scope' => 'TEAM', 'scopeTargetId' => $this->smallClubTeamIds['SM1'],
+            'family' => 'TIME', 'ruleType' => 'PREFERRED', 'config' => ['minStartTime' => '20:30'], 'isActive' => true,
+        ], $this->token);
+        $this->sm1RuleId = $this->idOf($rule, 'règle « SM1 pas avant 20:30 »');
+        $this->jeValideLePlanningDeSaison('je valide ces modifications');
+        $this->februaryPlanId = $this->holidayPlanBornNow('Vacances de février (bulle)', $this->smallClubFutureMonday(35, 5));
+        $this->easterPlanId = $this->holidayPlanBornNow('Vacances de Pâques (bulle)', $this->smallClubFutureMonday(70, 5));
+        $this->currentPeriodPlanId = $this->februaryPlanId;
+        foreach (['février' => $this->februaryPlanId, 'Pâques' => $this->easterPlanId] as $label => $planId) {
+            if ('true' !== $this->caseIn($planId, 'team', $this->smallClubTeamIds['SM1'])) {
+                throw new RuntimeException(\sprintf('témoin : SM1 devrait être cochée dans les vacances de %s', $label));
+            }
+            $copy = $this->sm1CopyIn($planId);
+            $lit = $this->apiPut(\sprintf('constraints/%s', $copy['id']), [...$copy, 'isActive' => true], $this->token);
+            if (200 !== $lit['status']) {
+                throw new RuntimeException(\sprintf('allumer la règle dans les vacances de %s a répondu %d (200 attendu) — corps : %s', $label, $lit['status'], json_encode($lit['json'], \JSON_UNESCAPED_UNICODE)));
+            }
+            if (true !== ($this->sm1CopyIn($planId)['isActive'] ?? null)) {
+                throw new RuntimeException(\sprintf('témoin : la règle devrait être allumée dans les vacances de %s', $label));
+            }
+        }
+    }
+
+    /** Le geste sur la copie de février, trouvée dans la liste des règles de son planning : la modifier, la supprimer, l'éteindre. */
+    #[When('/^(?P<geste>je passe la règle à 21:00|je supprime la règle|je l\'éteins) dans les vacances de février$/u')]
+    public function jeToucheLaRegleDansFevrier(string $geste): void
+    {
+        $copy = $this->sm1CopyIn($this->februaryPlanId);
+        $path = \sprintf('constraints/%s', $copy['id']);
+        if ('je supprime la règle' === $geste) {
+            $deleted = $this->apiDelete($path, $this->token);
+            if (204 !== $deleted['status']) {
+                throw new RuntimeException(\sprintf('supprimer la règle dans février a répondu %d (204 attendu)', $deleted['status']));
+            }
+
+            return;
+        }
+        $changes = 'je passe la règle à 21:00' === $geste ? ['config' => ['minStartTime' => '21:00']] : ['isActive' => false];
+        $updated = $this->apiPut($path, [...$copy, ...$changes], $this->token);
+        if (200 !== $updated['status']) {
+            throw new RuntimeException(\sprintf('« %s » dans février a répondu %d (200 attendu) — corps : %s', $geste, $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /**
+     * Une version de février, générée maintenant ; le verdict se lit dans sa demande enregistrée (les lignes émises sous
+     * l'identifiant de la règle d'origine), et dans ce que la liste de février sert : la copie supprimée n'y est plus,
+     * la copie éteinte y est, éteinte.
+     */
+    #[Then('/^la génération des vacances de février (?P<verdict>respecte « SM1 pas avant 21:00 »|ne connaît plus « SM1 pas avant 20:30 »|ignore « SM1 pas avant 20:30 »)$/u')]
+    public function laGenerationDeFevrier(string $verdict): void
+    {
+        if (str_starts_with($verdict, 'respecte')) {
+            $this->laGenerationPorteLaRegleSm1('sa génération', 'respecte « SM1 pas avant 21:00 »', '21:00');
+
+            return;
+        }
+        [, $rows] = $this->sm1LinesOfANewVersion($this->februaryPlanId);
+        if ('' !== $rows) {
+            throw new RuntimeException(\sprintf('« %s » : la règle part encore avec la demande de février : « %s »', $verdict, $rows));
+        }
+        $copy = $this->sm1CopyIn($this->februaryPlanId, false);
+        if (str_starts_with($verdict, 'ne connaît plus') && [] !== $copy) {
+            throw new RuntimeException(\sprintf('la règle supprimée dans février y est encore servie : %s', json_encode($copy, \JSON_UNESCAPED_UNICODE)));
+        }
+        if (str_starts_with($verdict, 'ignore') && false !== ($copy['isActive'] ?? null)) {
+            throw new RuntimeException(\sprintf('la règle éteinte dans février devrait y rester, éteinte : %s', json_encode($copy, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Ni le planning de saison ni Pâques ne bougent : chacun sert sa règle, à 20:30, allumée. */
+    #[Then('/^le planning de saison et les vacances de Pâques gardent « SM1 pas avant 20:30 », allumée$/u')]
+    public function leSocleEtPaquesGardentLaRegle(): void
+    {
+        $seasonRule = null;
+        foreach ($this->rulesOfPlan($this->soclePlanId()) as $rule) {
+            if ($this->sm1RuleId === ($rule['id'] ?? null)) {
+                $seasonRule = $rule;
+            }
+        }
+        foreach (['le planning de saison' => $seasonRule, 'les vacances de Pâques' => $this->sm1CopyIn($this->easterPlanId, false)] as $where => $rule) {
+            if (!\is_array($rule) || '20:30' !== ($rule['config']['minStartTime'] ?? null) || true !== ($rule['isActive'] ?? null)) {
+                throw new RuntimeException(\sprintf('%s devrait garder « SM1 pas avant 20:30 », allumée ; servi : %s', $where, json_encode($rule, \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+    }
+
+    /**
+     * Lot 6, PR 8b (annexe de la v4, point 3) : une fermeture du Mercredi de sa première semaine au Vendredi de la
+     * seconde, découpée en deux semaines (deux entrées enfants, chacune née avec son plan), qui porte la règle datée
+     * « SM1 pas avant 20:30 ». Une règle datée n'est pas copiée : elle vit sur l'entrée de la fermeture.
+     */
+    #[Given('/^une fermeture découpée en deux semaines, qui porte la règle datée « SM1 pas avant 20:30 »$/u')]
+    public function uneFermetureDecoupeeQuiPorteUneRegleDatee(): void
+    {
+        $monday = (int) strtotime($this->smallClubFutureMonday(91, 13));
+        $day = static fn (int $offset): string => date('Y-m-d', (int) strtotime(\sprintf('+%d days', $offset), $monday));
+        $this->splitClosureEntryId = $this->createSmallClubClosureEntry($day(2), $day(11), 'Fermeture découpée (bulle)');
+        $rule = $this->apiPost('constraints', [
+            'name' => 'SM1 pas avant 20:30 (datée)', 'scope' => 'TEAM', 'scopeTargetId' => $this->smallClubTeamIds['SM1'],
+            'family' => 'TIME', 'ruleType' => 'PREFERRED', 'config' => ['minStartTime' => '20:30'], 'isActive' => true,
+            'calendarEntryId' => $this->splitClosureEntryId,
+        ], $this->token);
+        $this->sm1RuleId = $this->idOf($rule, 'règle datée « SM1 pas avant 20:30 »');
+        $weeks = [];
+        foreach ([[$day(0), $day(6)], [$day(7), $day(13)]] as $i => [$start, $end]) {
+            $child = $this->apiPost('calendar_entries', [
+                'kind' => 'period', 'periodType' => 'closure', 'title' => \sprintf('Semaine %d (bulle)', $i + 1),
+                'startDate' => $start, 'endDate' => $end, 'parentEntryId' => $this->splitClosureEntryId,
+            ], $this->token);
+            $childId = $this->idOf($child, \sprintf('semaine %d de la fermeture', $i + 1));
+            $weeks[] = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE calendar_entry_id=\'%s\'', $childId), admin: true);
+        }
+        [$this->firstWeekPlanId, $this->secondWeekPlanId] = $weeks;
+        if ('' === $this->firstWeekPlanId || '' === $this->secondWeekPlanId) {
+            throw new RuntimeException('témoin : chaque semaine de la fermeture devrait naître avec son plan');
+        }
+    }
+
+    /**
+     * La règle datée, trouvée dans la liste des règles de la première semaine, où elle est servie marquée datée (`dated`),
+     * passe à 21:00 par le même geste qu'une règle de la semaine.
+     */
+    #[When('/^depuis sa première semaine, je passe la règle datée à 21:00$/u')]
+    public function depuisLaPremiereSemaineJePasseLaRegleDatee(): void
+    {
+        $rule = $this->datedRuleServedTo($this->firstWeekPlanId, 'la première semaine');
+        $updated = $this->apiPut(\sprintf('constraints/%s', $this->sm1RuleId), [...$rule, 'config' => ['minStartTime' => '21:00']], $this->token);
+        if (200 !== $updated['status']) {
+            throw new RuntimeException(\sprintf('modifier la règle datée depuis la première semaine a répondu %d (200 attendu) — corps : %s', $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** L'effet sur la fermeture entière : la règle reste celle de l'entrée de la fermeture, à 21:00, et la seconde semaine la lit ainsi. */
+    #[Then('/^la fermeture porte « SM1 pas avant 21:00 », et sa seconde semaine la lit ainsi$/u')]
+    public function laFermeturePorteLaRegleModifiee(): void
+    {
+        $own = $this->apiGet(\sprintf('constraints/%s', $this->sm1RuleId), $this->token)['json'];
+        if ($this->splitClosureEntryId !== ($own['calendarEntryId'] ?? null) || '21:00' !== ($own['config']['minStartTime'] ?? null)) {
+            throw new RuntimeException(\sprintf('la règle datée devrait rester celle de la fermeture, à 21:00 ; lue : %s', json_encode($own, \JSON_UNESCAPED_UNICODE)));
+        }
+        $served = $this->datedRuleServedTo($this->secondWeekPlanId, 'la seconde semaine');
+        if ('21:00' !== ($served['config']['minStartTime'] ?? null)) {
+            throw new RuntimeException(\sprintf('la seconde semaine devrait lire la règle datée à 21:00 ; servie : %s', json_encode($served, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('/^la génération de sa seconde semaine respecte « SM1 pas avant 21:00 »$/u')]
+    public function laGenerationDeLaSecondeSemaine(): void
+    {
+        $this->currentPeriodPlanId = $this->secondWeekPlanId;
+        $this->laGenerationPorteLaRegleSm1('sa génération', 'respecte « SM1 pas avant 21:00 »', '21:00');
     }
 
     #[When('je crée une fermeture pour la semaine suivante')]
@@ -1158,6 +1324,110 @@ final class SoclePlansContext extends BaseContext
         }
 
         $this->teardownSmallClub();
+    }
+
+    /**
+     * Une version du plan, générée maintenant (témoins : elle aboutit et n'est pas vide), et les lignes que sa demande
+     * enregistrée émet pour « SM1 pas avant … » (son identifiant, ou ses suffixes par équipe) : `équipe=heure`, triées.
+     *
+     * @return array{0: array{id: string, status: string}, 1: string}
+     */
+    private function sm1LinesOfANewVersion(string $planId): array
+    {
+        $version = $this->generateSmallClubPeriodVersion($planId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération du planning de période n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        if ('0' === $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'', $version['id']), admin: true)) {
+            throw new RuntimeException('la version du planning de période est vide : le verdict ne prouverait rien');
+        }
+        $rows = $this->dbalScalar(
+            \sprintf(
+                'SELECT COALESCE(string_agg((c->>\'scopeTargetId\') || \'=\' || COALESCE(c->\'config\'->>\'minStartTime\', \'\'), \',\' ORDER BY c->>\'scopeTargetId\'), \'\') AS behatval'
+                . ' FROM schedule s, jsonb_array_elements(s.snapshot_data::jsonb->\'constraints\') c WHERE s.id=\'%s\' AND (c->>\'id\' = \'%s\' OR c->>\'id\' LIKE \'%s:%%\')',
+                $version['id'],
+                $this->sm1RuleId,
+                $this->sm1RuleId,
+            ),
+            admin: true,
+        );
+
+        return [$version, $rows];
+    }
+
+    /** Des vacances nées maintenant du planning de saison en vigueur (le geste « Adapter ») ; rend leur plan. */
+    private function holidayPlanBornNow(string $title, string $monday): string
+    {
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period', 'periodType' => 'holiday', 'title' => $title,
+            'startDate' => $monday, 'endDate' => date('Y-m-d', (int) strtotime($monday . ' +4 days')),
+        ], $this->token);
+
+        return $this->openSmallClubPeriodPlan($this->idOf($entry, $title));
+    }
+
+    /**
+     * Les règles d'un plan, telles que les sert la liste que lit l'étape Contraintes, toutes pages.
+     *
+     * @return list<array<mixed>>
+     */
+    private function rulesOfPlan(string $planId): array
+    {
+        $rules = [];
+        for ($page = 1; $page <= 20; ++$page) {
+            $response = $this->apiGet(\sprintf('constraints?schedulePlanId=%s&page=%d', $planId, $page), $this->token);
+            if (200 !== $response['status']) {
+                throw new RuntimeException(\sprintf('lire les règles du plan %s a répondu %d (200 attendu)', $planId, $response['status']));
+            }
+            $members = $response['json']['member'] ?? [];
+            $members = array_values(array_filter(\is_array($members) ? $members : [], 'is_array'));
+            if ([] === $members) {
+                break;
+            }
+            array_push($rules, ...$members);
+        }
+
+        return $rules;
+    }
+
+    /**
+     * La copie de « SM1 pas avant 20:30 » que sert la liste d'un plan de période : rangée dans ce plan, d'origine la règle
+     * du planning de saison. Absente : lève, ou `[]` quand `$required` est faux.
+     *
+     * @return array<mixed>
+     */
+    private function sm1CopyIn(string $planId, bool $required = true): array
+    {
+        foreach ($this->rulesOfPlan($planId) as $rule) {
+            if ($this->sm1RuleId === ($rule['copiedFromId'] ?? null) && $planId === ($rule['schedulePlanId'] ?? null)) {
+                return $rule;
+            }
+        }
+        if ($required) {
+            throw new RuntimeException(\sprintf('la liste des règles du plan %s ne sert pas sa copie de « SM1 pas avant 20:30 » (règle d\'origine %s)', $planId, $this->sm1RuleId));
+        }
+
+        return [];
+    }
+
+    /**
+     * La règle datée de la fermeture, telle que la sert la liste d'une de ses semaines : présente, marquée `dated`.
+     *
+     * @return array<mixed>
+     */
+    private function datedRuleServedTo(string $planId, string $where): array
+    {
+        foreach ($this->rulesOfPlan($planId) as $rule) {
+            if ($this->sm1RuleId === ($rule['id'] ?? null)) {
+                if (true !== ($rule['dated'] ?? null)) {
+                    throw new RuntimeException(\sprintf('%s sert la règle datée sans la dire datée (`dated: true` attendu) : %s', $where, json_encode($rule, \JSON_UNESCAPED_UNICODE)));
+                }
+
+                return $rule;
+            }
+        }
+
+        throw new RuntimeException(\sprintf('%s ne sert pas la règle datée de sa fermeture (%s)', $where, $this->sm1RuleId));
     }
 
     /** `team|<id>` ou `venue|<id>` : l'équipe ou le gymnase du petit club qui porte ce nom. */
