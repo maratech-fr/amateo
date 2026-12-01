@@ -82,6 +82,11 @@ function awaitVenuesRefetch(page: Page) {
  * la fois. Ces trois vérités sont des invariants dont le MOTEUR est la source (doublon VOULU sur un
  * point sensible — pipeline de génération : voir `engine/tests/` invariants + `MatchConflictDetectorTest`
  * côté géométrie) ; ici elles gardent le bout « pipeline → planning servi → rendu » pour un décor réaliste.
+ *
+ * **Lot 6, PR 8a (ligne 29 du plan) — les gestes du club neuf restent dans le Wizard** : un nom mal tapé se corrige dans
+ * sa ligne, une équipe saisie en double se supprime par sa corbeille, l'e-mail d'un coach se saisit à sa création ; une
+ * fois un planning généré, la corbeille quitte le Wizard, qui mène à « Structure du club ». Jumeau écran :
+ * `TeamsStep.test.tsx` (« la corbeille n'est offerte que pendant le parcours guidé »).
  */
 test("parcours complet : 10 équipes FBI → 2 gymnases → génération → planning cohérent → validé → cockpit", async ({ page }) => {
   test.setTimeout(300_000); // import FBI + vraie génération d'un club de 10 équipes (palier 60 s) + validation.
@@ -95,10 +100,26 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   // --- Step 1 · équipes : UNE créée à la main (le futur doublon), puis NEUF importées depuis FBI.
   // ⚑ 20 s ici (pas le sélecteur) : ce point a flaké sur 4 PR à cause du voile de WhatsNewModal
   // (POST /release-notes/seen sans exemption veil) — corrigé à la source ; si ça re-flake, lire le trace.
-  await page.getByLabel("Nom de l'équipe").fill("SM1");
+  // Lot 6, PR 8a — le nom est mal tapé (« SMI ») et se corrige dans la ligne : c'est le nom corrigé que l'import
+  // reconnaîtra plus bas comme déjà présent.
+  await page.getByLabel("Nom de l'équipe").fill("SMI");
   await page.getByLabel("Catégorie").selectOption({ label: "Senior" });
   await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
+  const typo = page.locator('input[value="SMI"]');
+  await expect(typo).toBeVisible({ timeout: 20_000 });
+  const renamed = page.waitForResponse((r) => "PUT" === r.request().method() && new URL(r.url()).pathname.startsWith("/api/teams/") && r.ok(), { timeout: 20_000 });
+  await typo.fill("SM1");
+  await page.keyboard.press("Tab");
+  await renamed;
   await expect(page.locator('input[value="SM1"]')).toBeVisible({ timeout: 20_000 });
+  expect(membersOf(await getJson(page, "/api/teams?itemsPerPage=50")).map((t) => t.name), "le serveur porte le nom corrigé").toEqual(["SM1"]);
+
+  // Lot 6, PR 8a — une équipe saisie en double (« SF 1 », que l'import apportera sous le nom « SF1 ») : elle se
+  // supprimera par sa corbeille, sans quitter le Wizard.
+  await page.getByRole("textbox", { name: "Nom de l'équipe" }).fill("SF 1");
+  await page.getByRole("combobox", { name: "Catégorie" }).first().selectOption({ label: "Senior" });
+  await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
+  await expect(page.locator('input[value="SF 1"]')).toBeVisible({ timeout: 20_000 });
 
   // Le fichier FBI : SM1 (doublon) + neuf nouvelles, toutes au code club du run (= l'ARA).
   const organisme = `${ara} - CLUB E2E`;
@@ -133,6 +154,19 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   // Les dix équipes sont en liste, SM1 jamais dupliquée.
   await expect(page.locator('input[value="U11M1"]')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('input[value="SM1"]')).toHaveCount(1);
+
+  // Lot 6, PR 8a — le doublon « SF 1 » se supprime par sa corbeille, dans le parcours guidé, sans quitter l'étape.
+  await page.getByRole("button", { name: "Supprimer l'équipe SF 1" }).click();
+  const deleteDialog = page.getByRole("dialog");
+  await expect(deleteDialog).toBeVisible();
+  const deleted = page.waitForResponse((r) => "DELETE" === r.request().method() && new URL(r.url()).pathname.startsWith("/api/teams/") && r.ok(), { timeout: 20_000 });
+  await deleteDialog.getByRole("button", { name: "Supprimer", exact: true }).click();
+  await deleted;
+  await expect(page.locator('input[value="SF 1"]'), "le doublon quitte la liste").toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Étape 1\/6/ }), "toujours dans le Wizard, à l'étape Équipes").toBeVisible();
+  const teamNames = membersOf(await getJson(page, "/api/teams?itemsPerPage=50")).map((t) => t.name as string);
+  expect(teamNames, "le serveur n'a plus le doublon").not.toContain("SF 1");
+  expect(teamNames, "les dix équipes du club restent").toHaveLength(10);
   await page.getByRole("button", { name: "Suivant" }).click();
 
   // --- Step 2 · deux gymnases. On PROUVE le geste (ajout + refus « après minuit » + un créneau) dans
@@ -207,7 +241,14 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   await page.getByLabel("Nom", { exact: true }).fill("Ch");
   await page.getByRole("button", { name: "Ajouter le coach" }).click();
   await expect(page.getByRole("button", { name: "Terminer l'édition" })).toBeVisible({ timeout: 15_000 });
+  // Lot 6, PR 8a — l'e-mail se saisit à la création : la carte du coach créé s'ouvre en édition, le champ y est.
+  const createdCard = page.locator("[data-coach-id]").filter({ has: page.getByRole("button", { name: "Terminer l'édition" }) });
+  const emailWritten = page.waitForResponse((r) => "PUT" === r.request().method() && new URL(r.url()).pathname.startsWith("/api/coaches/") && r.ok(), { timeout: 20_000 });
+  await createdCard.getByRole("textbox", { name: "Email" }).fill(`coach-${ara.toLowerCase()}@e2e.fr`);
+  await page.keyboard.press("Tab");
+  await emailWritten;
   const coaches = membersOf(await getJson(page, "/api/coaches?itemsPerPage=5"));
+  expect(coaches[0]?.email, "le serveur porte l'e-mail saisi à la création").toBe(`coach-${ara.toLowerCase()}@e2e.fr`);
   const coachId = coaches[0]?.id as string | undefined;
   const teams = membersOf(await getJson(page, "/api/teams?itemsPerPage=50"));
   expect(coachId, "le coach créé doit exister").toBeTruthy();
@@ -347,6 +388,14 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   await expect(page.getByRole("combobox", { name: PLANNING_TEXTS.versionSelectLabel })).toHaveValue(workVersionId, { timeout: 15_000 });
   await expect(page.getByText("SM1").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: "Valider" })).toBeVisible({ timeout: 15_000 });
+
+  // --- Lot 6, PR 8a — un planning généré : la corbeille a quitté l'étape Équipes du Wizard, qui mène à « Structure
+  //     du club » ; le nom, lui, se corrige toujours dans la ligne.
+  await page.locator("nav").getByRole("button", { name: /Équipes/ }).click();
+  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('input[value="SM1"]'), "témoin : l'étape Équipes est rendue, la ligne de SM1 aussi").toBeEnabled({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Supprimer l'équipe SM1" }), "plus de corbeille dans le Wizard une fois un planning généré").toHaveCount(0);
+  await expect(page.locator('main a[href="/structure"]').first(), "l'étape mène à « Structure du club »").toBeVisible();
 
   // --- L'accueil ouvre sur le cockpit temporel (calendrier au mois) : « Mois suivant » est son repère.
   await page.goto("/");
