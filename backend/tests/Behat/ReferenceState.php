@@ -228,6 +228,21 @@ final class ReferenceState
     }
 
     /**
+     * Supprime les causes d'échec de trajets mémorisées pour ce club (`opponent_travel_failures:<club>:*`,
+     * `OpponentTravelFailureStore`) : Postgres est restauré, Redis non, et le club garde ses identifiants.
+     */
+    public function forgetTravelFailures(string $clubId): void
+    {
+        $redis = $this->redis();
+        $iterator = null;
+        while (false !== ($keys = $redis->scan($iterator, 'opponent_travel_failures:' . $clubId . ':*'))) {
+            if ([] !== $keys) {
+                $redis->del($keys);
+            }
+        }
+    }
+
+    /**
      * Ce que le scénario a besoin de retrouver d'un état restauré. Jamais de jeton : il est reforgé
      * à chaque restauration.
      *

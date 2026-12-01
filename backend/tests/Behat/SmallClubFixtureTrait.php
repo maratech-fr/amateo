@@ -98,8 +98,28 @@ trait SmallClubFixtureTrait
         $this->smallClubTeamIds = $facts['teamIds'];
         $this->smallClubVenueIds = $facts['venueIds'];
         $this->smallClubCoachIds = $facts['coachIds'];
+        $this->purgeAfterSmallClubRestore();
         $this->smallClubToken = $this->mintToken($facts['email']);
         fwrite(\STDERR, "\n[SmallClubFixture] état nu restauré\n");
+        // Ancre posée ici, en dernier geste (T7).
+    }
+
+    /**
+     * Ce que la restauration de Postgres ne rend pas, le club repris gardant ses identifiants et ses
+     * adresses : payloads solveur et quotas en cache, causes d'échec de trajets dans Redis, webmail.
+     * Le vidage du webmail est porteur (sans lui, un scénario lit le mail du précédent, envoyé à la
+     * même adresse) : un échec lève une erreur.
+     */
+    private function purgeAfterSmallClubRestore(): void
+    {
+        $this->runConsole(['php', 'bin/console', 'cache:pool:clear', 'cache.schedule', 'cache.rate_limiter']);
+        ReferenceState::shared()->forgetTravelFailures($this->smallClubId);
+
+        $mailpitBase = rtrim((string) (getenv('BEHAT_MAILPIT_BASE') ?: 'http://mailpit:8025'), '/');
+        $status = $this->client->request('DELETE', $mailpitBase . '/api/v1/messages')->getStatusCode();
+        if (200 !== $status) {
+            throw new RuntimeException(\sprintf('vidage du webmail refusé (HTTP %d) : un scénario lirait les mails du précédent', $status));
+        }
     }
 
     /**
