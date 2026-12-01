@@ -18,6 +18,7 @@ use App\Service\SeasonResolver;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * La case d'une équipe dans un plan, planning de saison compris (lot 6, PR 4) : un PUT partiel écrit cette ligne, et
@@ -67,7 +68,13 @@ class PlanTeamStateProcessor extends AbstractStateProcessor
             return $this->putAndRecord($input, $uriVariables, $clubId, $seasonId, $before);
         }
 
-        // Décocher : une génération en vol réimporterait ce qui part, d'où les verrous du club.
+        // Décocher : la ligne d'un autre club et la saison archivée refusent avant toute annonce ni verrou.
+        if ($current->getClubId() !== $clubId) {
+            throw new NotFoundHttpException('Ressource introuvable.');
+        }
+        $this->seasonAccessGuard->assertWritable($this->requestStack->getCurrentRequest(), $current->getSeasonId());
+
+        // Une génération en vol réimporterait ce qui part, d'où les verrous du club.
         $output = null;
         $this->deletionGate->underClubLocks($clubId, function () use ($current, $input, $uriVariables, $clubId, $seasonId, $before, &$output): void {
             $planId = $current->getSchedulePlanId();
