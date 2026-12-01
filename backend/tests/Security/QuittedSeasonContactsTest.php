@@ -130,6 +130,24 @@ final class QuittedSeasonContactsTest extends KernelTestCase
         self::assertSame(['coaches' => 0, 'venues' => 0], $this->contacts()->clear($club, $quitted), 'il ne reste rien à vider');
     }
 
+    /**
+     * Promesse : la nuit qui supprime aussi une saison N-2 du même club marque quand même la saison quittée vidée (la
+     * purge de N-2 vide l'unité de travail de Doctrine avant ce marquage) ; rejouée la même nuit, elle n'ajoute aucune
+     * trace. Jumeau sans N-2 : `testReplayedTheNightWritesNothing`.
+     */
+    public function testTheNightThatAlsoDeletesAnOlderSeasonStillMarksTheQuittedSeasonCleared(): void
+    {
+        $year = $this->currentYear();
+        [$club, [$older, $quitted]] = $this->seedClub('A', [$year - 2, $year - 1, $year]);
+
+        $this->runPurge(['--club' => $club, '--date' => $year . '-09-01'])->assertCommandIsSuccessful();
+        self::assertSame([], $this->seasonTransitionData($club, $older), 'la saison N-2 est supprimée cette nuit-là');
+        self::assertArrayHasKey(QuittedSeasonContacts::CLEARED_AT, $this->seasonTransitionData($club, $quitted)[0] ?? [], 'la saison quittée est marquée vidée en base dès ce passage');
+
+        $this->runPurge(['--club' => $club, '--date' => $year . '-09-01'])->assertCommandIsSuccessful();
+        self::assertCount(1, $this->audits($club), 'rejouée la même nuit, la tâche n\'ajoute aucune trace');
+    }
+
     public function testDryRunCountsWithoutWriting(): void
     {
         $year = $this->currentYear();
@@ -313,6 +331,24 @@ final class QuittedSeasonContactsTest extends KernelTestCase
     private function places(array $rows): array
     {
         return array_map(static fn (array $row): array => [$row['name'], $row['address'], $row['latitude'], $row['longitude']], $rows);
+    }
+
+    /**
+     * Le `transition_data` de la saison, relu en base sous le contexte du club : liste vide si la ligne n'existe plus.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function seasonTransitionData(string $clubId, string $seasonId): array
+    {
+        $this->scopeGucToClub($clubId);
+        $raw = $this->connection->fetchFirstColumn('SELECT transition_data FROM season WHERE club_id = ? AND id = ?', [$clubId, $seasonId]);
+
+        return array_map(static function (mixed $json): array {
+            $data = json_decode((string) $json, true);
+            self::assertIsArray($data);
+
+            return $data;
+        }, $raw);
     }
 
     /**
