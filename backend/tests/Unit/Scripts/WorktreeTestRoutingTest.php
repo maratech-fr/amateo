@@ -184,10 +184,9 @@ final class WorktreeTestRoutingTest extends TestCase
         $final = $stages[array_key_last($stages)];
         self::assertMatchesRegularExpression('/^FROM\s+base\s*$/m', $final, 'Témoin : le dernier étage de docker/php/Dockerfile est le `FROM base` sans nom (image de dev et de CI).');
 
-        self::assertMatchesRegularExpression('/\bapt-get\s+install\b/', $final, 'L\'étage final installe ses paquets par apt-get install.');
-        self::assertMatchesRegularExpression('/\bprocps\b/', $final, '`procps` (pgrep, pkill) est installé dans l\'étage final de docker/php/Dockerfile : with-behat-base.sh arrête Behat avec.');
-        self::assertDoesNotMatchRegularExpression('/\bprocps\b/', $stages['base'], '`procps` n\'est pas dans l\'étage `base` : `prod` en hérite.');
-        self::assertDoesNotMatchRegularExpression('/\bprocps\b/', $stages['prod'], '`procps` n\'est pas dans l\'étage `prod`.');
+        self::assertSame(1, preg_match('/\bapt-get\s+install\b[^\n]*(?:\\\\\n[^\n]*)*\bprocps\b/', $final), '`procps` (pgrep, pkill) est installé par apt-get install dans l\'étage final de docker/php/Dockerfile : with-behat-base.sh arrête Behat avec.');
+        self::assertSame(0, preg_match('/\bprocps\b/', $stages['base']), '`procps` n\'est pas dans l\'étage `base` : `prod` en hérite.');
+        self::assertSame(0, preg_match('/\bprocps\b/', $stages['prod']), '`procps` n\'est pas dans l\'étage `prod` : l\'image de prod ne change pas.');
     }
 
     /** La purge des transactions zombies et la cible amateo_test restent le rail de la base de test. */
