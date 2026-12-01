@@ -424,6 +424,16 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 ],
                 summary: 'Impact of deleting this coach, computed server-side',
             )),
+            '/api/calendar_entries/{id}/deletion-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiCalendarEntryDeletionImpact',
+                tags: ['Deletion'],
+                responses: [
+                    '200' => new Response('What deleting this period would destroy — announced BEFORE confirmation. One line at most, `validated_period_plan`: the validated plannings the deletion erases (the period own plan and those of its weeks), absent when there is none. `strong` = at least one validated planning goes: `DELETE /api/calendar_entries/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `blocked` false, `reason` null, `plans` empty, fixture counts zero. Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => $notFound,
+                ],
+                summary: 'Impact of deleting this period, computed server-side',
+            )),
             '/api/calendar-entries/{id}/conflicts' => new PathItem(get: new Operation(
                 operationId: 'getApiCalendarEntryConflicts',
                 tags: ['Cockpit'],

@@ -10186,6 +10186,26 @@
                 "summary": "Advisory gate \u2014 never writes, and does NOT run on generate/regenerate"
             }
         },
+        "/api/calendar_entries/{id}/deletion-impact": {
+            "get": {
+                "operationId": "getApiCalendarEntryDeletionImpact",
+                "tags": [
+                    "Deletion"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "What deleting this period would destroy \u2014 announced BEFORE confirmation. One line at most, `validated_period_plan`: the validated plannings the deletion erases (the period own plan and those of its weeks), absent when there is none. `strong` = at least one validated planning goes: `DELETE /api/calendar_entries/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `blocked` false, `reason` null, `plans` empty, fixture counts zero. Read-only."
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "404": {
+                        "description": "Resource not found"
+                    }
+                },
+                "summary": "Impact of deleting this period, computed server-side"
+            }
+        },
         "/api/coaches/{id}/deletion-impact": {
             "get": {
                 "operationId": "getApiCoachDeletionImpact",

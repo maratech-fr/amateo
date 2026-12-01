@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Deletion;
 
+use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Coach;
 use App\Entity\Competition;
@@ -94,6 +95,33 @@ final readonly class DeletionImpactCounter
             placedFixtures: 0,
             declaredFixtures: 0,
             confirmToken: $this->fingerprint('slot', $target->id, [$lines]),
+        );
+    }
+
+    /**
+     * Lot 6, PR 9 — la PÉRIODE (entrée de calendrier) : sa suppression est forte quand elle emporte un planning validé,
+     * le sien ou celui d'une de ses semaines (la cascade suit `parentEntryId`). Seule ligne annoncée : ces plannings
+     * validés ; une période sans planning validé se supprime sur la confirmation simple.
+     */
+    public function forCalendarEntry(CalendarEntry $entry): DeletionImpact
+    {
+        $count = (int) $this->entityManager->getConnection()->fetchOne(
+            'SELECT COUNT(*) FROM schedule_plan p JOIN calendar_entry e ON e.id = p.calendar_entry_id'
+            . ' WHERE (e.id = :id OR e.parent_entry_id = :id) AND e.club_id = :club AND p.chosen_schedule_id IS NOT NULL',
+            ['id' => $entry->getId(), 'club' => $entry->getClubId()],
+        );
+        $lines = 0 === $count ? [] : [['key' => 'validated_period_plan', 'count' => $count, 'one' => 'planning validé effacé', 'many' => 'plannings validés effacés']];
+        $strong = $count > 0;
+
+        return new DeletionImpact(
+            blocked: false,
+            reason: null,
+            lines: $lines,
+            plans: [],
+            placedFixtures: 0,
+            declaredFixtures: 0,
+            strong: $strong,
+            confirmToken: $this->fingerprint('calendar_entry', $entry->getId(), [$lines, $strong]),
         );
     }
 

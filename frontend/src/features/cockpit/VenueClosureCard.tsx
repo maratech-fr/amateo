@@ -13,7 +13,7 @@ import { toast } from "@/shared/stores/toastStore";
 
 import type { CalendarEntry } from "./api";
 import { frDateShort, todayISO } from "./lib/date";
-import { useCalendarEntries, useDeleteEntry, useEntryImpact, useSchedulePlans } from "./queries";
+import { useCalendarEntries, useCalendarEntryDeletionImpact, useDeleteEntry, useEntryImpact, useSchedulePlans } from "./queries";
 import { COCKPIT_TEXTS } from "./texts";
 import { VenueClosureForm } from "./VenueClosureForm";
 
@@ -46,6 +46,9 @@ export function VenueClosureCard() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<CalendarEntry | null>(null);
   const impact = useEntryImpact(pendingDelete?.id ?? null).data;
+  // Lot 6, PR 9 — l'annonce du serveur (planning validé effacé) et son jeton, exigé quand la suppression est forte.
+  const deletionImpact = useCalendarEntryDeletionImpact(pendingDelete?.id ?? null);
+  const strongDeletion = true === deletionImpact.data?.strong;
 
   const entries = entriesQuery.data ?? [];
   const roots = entries.filter((e) => "closure" === e.periodType && null === e.parentEntryId && e.endDate >= today);
@@ -67,6 +70,9 @@ export function VenueClosureCard() {
     } else {
       lines.push(COCKPIT_TEXTS.deleteClosureBare);
     }
+    for (const line of deletionImpact.data?.lines ?? []) {
+      lines.push(`${line.count} ${line.count > 1 ? line.many : line.one}`);
+    }
     if (true === impact?.removedAtDeclaration) {
       lines.push(COCKPIT_TEXTS.deleteClosureNothingRestored);
     }
@@ -83,7 +89,7 @@ export function VenueClosureCard() {
     if (null === pendingDelete) return;
     const name = venueNamesOf(pendingDelete.id)[0] ?? "";
     const regenerated = (impact?.governingPlans ?? []).find((p) => p.regeneratedWithout)?.title;
-    deleteEntry.mutate(pendingDelete.id, { onSuccess: () => toast.success(COCKPIT_TEXTS.closureDeletedToast(name, regenerated)) });
+    deleteEntry.mutate({ id: pendingDelete.id, confirm: strongDeletion ? deletionImpact.data?.confirmToken : undefined }, { onSuccess: () => toast.success(COCKPIT_TEXTS.closureDeletedToast(name, regenerated)) });
     setPendingDelete(null);
   };
 
@@ -159,6 +165,8 @@ export function VenueClosureCard() {
         }
         confirmLabel={COCKPIT_TEXTS.deleteCta}
         destructive
+        confirmDisabled={deletionImpact.isLoading || deletionImpact.isError}
+        confirmPhrase={strongDeletion ? "supprimer" : undefined}
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />

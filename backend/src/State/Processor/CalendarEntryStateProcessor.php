@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\CalendarEntryResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\CalendarEntryInput;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
@@ -60,6 +62,8 @@ class CalendarEntryStateProcessor extends AbstractStateProcessor
         private readonly ClosureSegmentation $closureSegmentation,
         private readonly SplitMotherRedatePlanner $splitMotherRedatePlanner,
         private readonly ClosurePinRemover $closurePinRemover,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
+        private readonly StructureDeletionGate $deletionGate,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -205,7 +209,8 @@ class CalendarEntryStateProcessor extends AbstractStateProcessor
         // laisserait le plan détruit alors que la période survit — et une
         // ré-adaptation repartirait à V1 (le compteur monotone serait perdu).
         $this->entityManager->wrapInTransaction(function () use ($uriVariables, $clubId): void {
-            $this->deleteEntryAndCascade($uriVariables, $clubId);
+            $this->assertDeletionConfirmed($uriVariables, $clubId);
+            $this->deleteEntryAndCascade($uriVariables, $clubId, force: true);
         });
     }
 
@@ -348,6 +353,33 @@ class CalendarEntryStateProcessor extends AbstractStateProcessor
     protected function mapEntityToOutput(object $entity): CalendarEntryResource
     {
         return CalendarEntryResource::fromEntity($entity, $this->redatability->isRedatable($entity), $this->redatability->redateNeedsPreview($entity));
+    }
+
+    /**
+     * Lot 6, PR 9 — une période qui emporte un planning validé (le sien ou celui d'une de ses semaines) ne se
+     * supprime qu'avec le jeton de l'annonce ({@see DeletionImpactCounter::forCalendarEntry}). Contrôlé une fois, ici,
+     * sous les verrous de plan-scope de la période et de ses semaines (ceux que la validation prend) : une validation
+     * concurrente ne peut plus changer l'annonce entre le contrôle et la cascade, qui passe ensuite en `force`.
+     * Période inconnue ou d'un autre club : rien à annoncer, le parent répond 404.
+     *
+     * @param array<string, mixed> $uriVariables
+     */
+    private function assertDeletionConfirmed(array $uriVariables, ?string $clubId): void
+    {
+        $id = $uriVariables['id'] ?? null;
+        if (!\is_string($id) || '' === $id) {
+            return;
+        }
+        $this->schedulePlanProvisioner->lockPlanScope($id);
+        $entry = $this->entityManager->getRepository(CalendarEntry::class)->find($id);
+        if (!$entry instanceof CalendarEntry || (null !== $clubId && $entry->getClubId() !== $clubId)) {
+            return;
+        }
+        foreach ($this->entityManager->getRepository(CalendarEntry::class)->findBy(['parentEntryId' => $id]) as $child) {
+            $this->schedulePlanProvisioner->lockPlanScope($child->getId());
+        }
+
+        $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forCalendarEntry($entry));
     }
 
     private function assertClosureTouchesTheSeason(?string $seasonId, CalendarEntryInput $input): void
@@ -971,8 +1003,11 @@ class CalendarEntryStateProcessor extends AbstractStateProcessor
         }
     }
 
-    /** @param array<string, mixed> $uriVariables */
-    private function deleteEntryAndCascade(array $uriVariables, ?string $clubId): void
+    /**
+     * @param array<string, mixed> $uriVariables
+     * @param bool                 $force        le planning validé part aussi (suppression confirmée, {@see self::processDelete})
+     */
+    private function deleteEntryAndCascade(array $uriVariables, ?string $clubId, bool $force = false): void
     {
         // Delete the overlay versions BEFORE the parent removes the entry (we need
         // the entry managed to drive deleteOverlayForEntry). Guard club ownership
@@ -990,7 +1025,7 @@ class CalendarEntryStateProcessor extends AbstractStateProcessor
             $this->schedulePlanProvisioner->lockPlanScope($id);
             foreach ($this->entityManager->getRepository(CalendarEntry::class)->findBy(['parentEntryId' => $id]) as $child) {
                 if (null === $clubId || $child->getClubId() === $clubId) {
-                    $this->deleteEntryAndCascade(['id' => $child->getId()], $clubId);
+                    $this->deleteEntryAndCascade(['id' => $child->getId()], $clubId, $force);
                 }
             }
         }
@@ -1007,7 +1042,7 @@ class CalendarEntryStateProcessor extends AbstractStateProcessor
                 // rien — une création d'overlay concurrente s'intercale, et sa
                 // version se retrouve liée à un plan qu'on vient de supprimer.
                 $this->schedulePlanProvisioner->lockPlanScope($entry->getId());
-                $this->overlayManager->deleteOverlayForEntry($entry);
+                $this->overlayManager->deleteOverlayForEntry($entry, force: $force);
                 // ADR-0002 inv. 10 : supprimer une indisponibilité supprime SES plans.
                 // Ici (et pas dans deleteOverlayForEntry, que la purge des périodes
                 // échues appelle sur des entries qui, elles, SURVIVENT) : sinon

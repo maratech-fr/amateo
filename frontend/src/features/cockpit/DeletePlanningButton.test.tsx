@@ -61,14 +61,14 @@ describe("DeletePlanningButton", () => {
   });
 
   it("deletes the calendar entry and fires onDeleted on confirm", async () => {
-    deleteMutate.mockImplementation((_id: string, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
+    deleteMutate.mockImplementation((_vars: { id: string; confirm?: string }, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
     const onDeleted = vi.fn();
     render(<DeletePlanningButton calendarEntryId="e1" title="Vacances Toussaint" onDeleted={onDeleted} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Supprimer Vacances Toussaint" }));
     // Bouton « Supprimer » de la confirmation (le second, dans le dialogue).
     await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
-    expect(deleteMutate).toHaveBeenCalledWith("e1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "e1", confirm: undefined }, expect.anything());
     expect(onDeleted).toHaveBeenCalled();
   });
 

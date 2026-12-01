@@ -54,6 +54,7 @@ vi.mock("./queries", () => ({
   usePlannedWindows: () => ({ data: [], isError: false }),
   // Fermetures PR 1 — la carte des fermetures (réelle ici) et le radar lisent l'impact servi.
   useDeleteEntry: () => ({ mutate: vi.fn(), isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useEntryImpact: () => ({ data: undefined }),
   useEntryImpactList: (ids: string[]) => ids.map(() => ({ data: undefined, isPending: false })),
 }));

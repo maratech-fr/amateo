@@ -94,9 +94,9 @@ final class OverlayManager
      * Delete every overlay version of a period entry. Refuses (409) while an overlay
      * is mid-generation — deleting it out from under the worker would orphan the slots
      * it is about to import — and, unless $force, while its plan POINTS at one (en
-     * vigueur = read-only ; the entry-delete path must not bypass the guard DELETE
-     * /api/schedules enforces). The destructive reopen passes $force: the user
-     * explicitly confirmed destruction.
+     * vigueur = read-only). The destructive reopen and the period delete (once its
+     * announcement token is confirmed) pass $force: the user explicitly confirmed
+     * destruction.
      */
     /** @return int the number of overlay versions removed */
     public function deleteOverlayForEntry(CalendarEntry $entry, bool $force = false): int

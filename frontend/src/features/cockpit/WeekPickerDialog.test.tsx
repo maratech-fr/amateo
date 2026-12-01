@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { WeekPickerDialog } from "./WeekPickerDialog";
+import { COCKPIT_TEXTS } from "./texts";
 
 const mother = { title: "Barros en travaux", startDate: "2026-11-12", endDate: "2026-11-18" };
 
@@ -177,7 +178,7 @@ describe("WeekPickerDialog — états nommés (P2-36)", () => {
     render(<WeekPickerDialog title={mother.title} startDate={mother.startDate} endDate={mother.endDate} weeks={weeks} busy={false} state="block" block={{ ...block, validated: true }} onPickSegments={vi.fn()} onAdaptWhole={vi.fn()} onClose={vi.fn()} />);
 
     expect(screen.queryByRole("button", { name: /Supprimer les versions et découper/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/validé.*rouvrez-le puis supprimez-le/i)).toBeInTheDocument();
+    expect(screen.getByText(COCKPIT_TEXTS.blockValidatedHint)).toBeInTheDocument();
     // Le comportement de repli reste offert.
     expect(screen.getByRole("button", { name: /Continuer d'un bloc/i })).toBeInTheDocument();
   });

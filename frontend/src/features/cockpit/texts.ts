@@ -100,7 +100,7 @@ export const COCKPIT_TEXTS = {
   multiWeekPedagogy: "Des semaines identiques donnent un planning exact ; si elles diffèrent, la fermeture la plus large s'applique à toutes.",
   chooseWeeksOutsideHoliday: "Choisissez les semaines à ajuster, hors vacances. Chaque segment coché devient un planning indépendant.",
   allWeeksUnderHoliday: "Toutes les semaines de cette indisponibilité sont couvertes par des vacances — il n'y a rien à ajuster en dehors.",
-  blockValidatedHint: "Ce planning de bloc est validé. Pour le découper en semaines, rouvrez-le puis supprimez-le d'abord (depuis « Voir le planning »), puis revenez adapter.",
+  blockValidatedHint: "Ce planning de bloc est validé. Pour le découper en semaines, supprimez d'abord cette période (la suppression annonce l'effacement du planning validé), puis recréez-la et adaptez.",
   someVersionsNotDeleted: "Certaines versions n'ont pas pu être supprimées — réessayez.",
   deleteVersionsAndSplit: "Supprimer les versions et découper en semaines",
   generationInFlightHint: "Une génération est en cours — la découpe sera possible ensuite.",
