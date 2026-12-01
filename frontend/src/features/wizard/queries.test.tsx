@@ -13,7 +13,6 @@ import {
   useLaunchGeneration,
   useReservations,
   useResetImplicitRuleSetting,
-  useSetVenuePeriodMode,
   useTranscribeFromSocle,
   useUpdateImplicitRuleSetting,
   useUpdatePeriodSlot,
@@ -30,8 +29,6 @@ import { useDeleteVenue, venuesKey } from "@/shared/structure/venues";
 // c'est-à-dire la classe de bug (invalidation manquante / clé fantôme) qu'aucun test ne couvrait.
 vi.mock("./api", () => ({
   createConstraint: vi.fn().mockResolvedValue({ id: "c1" }),
-  createVenuePeriodOverride: vi.fn().mockResolvedValue({ id: "o1" }),
-  updateVenuePeriodOverride: vi.fn().mockResolvedValue({ id: "o1" }),
   updatePlanVenue: vi.fn().mockResolvedValue({ id: "o1" }),
   updateSlot: vi.fn().mockResolvedValue({ id: "s1" }),
   transcribeFromSocle: vi.fn().mockResolvedValue({ toReplace: [] }),
@@ -146,33 +143,12 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
   });
 });
 
-// --- useSetVenuePeriodMode : branche POST/PUT + le paquet d'invalidation de la grille ---
+// --- useUpdatePeriodVenueLine : la ligne du gymnase écrite en place + le paquet d'invalidation de la grille ---
+// (Lot 6, PR 8c : la ligne existe toujours, plus de branche création/édition ; le corps PARTIEL part tel quel.)
 
-describe("wizard queries — useSetVenuePeriodMode", () => {
-  it("sans existingId : POST createVenuePeriodOverride avec l'état complet (défauts mode/masque null)", async () => {
-    const client = makeClient();
-    const { result } = renderHook(() => useSetVenuePeriodMode("plan-1"), { wrapper: wrapperFor(client) });
-
-    result.current.mutate({ venueId: "v9" });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.createVenuePeriodOverride).toHaveBeenCalledWith({ schedulePlanId: "plan-1", venueId: "v9", mode: null, dayOverrides: null });
-    expect(wizardApi.updateVenuePeriodOverride).not.toHaveBeenCalled();
-  });
-
-  it("avec existingId : PUT updateVenuePeriodOverride(id, …) — pas de POST", async () => {
-    const client = makeClient();
-    const { result } = renderHook(() => useSetVenuePeriodMode("plan-1"), { wrapper: wrapperFor(client) });
-
-    result.current.mutate({ venueId: "v9", mode: "DISABLED", existingId: "o42" });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.updateVenuePeriodOverride).toHaveBeenCalledWith("o42", { schedulePlanId: "plan-1", venueId: "v9", mode: "DISABLED", dayOverrides: null });
-    expect(wizardApi.createVenuePeriodOverride).not.toHaveBeenCalled();
-  });
-
-  it("onSuccess invalide les 4 clés de la grille SCOPÉES par le plan (overrides, slots, conflicts, réservations)", async () => {
-    // Une écriture de mode peut refaire la grille côté serveur ET purger les réservations en
+describe("wizard queries — useUpdatePeriodVenueLine", () => {
+  it("écrit la ligne en place avec le seul champ changé, puis invalide les 4 clés de la grille SCOPÉES par le plan", async () => {
+    // Une écriture de ligne peut refaire la grille côté serveur ET purger les réservations en
     // cascade : les 4 caches doivent tomber, tous portés par le MÊME schedulePlanId (sauf
     // entry-conflicts, invalidé par préfixe).
     const client = makeClient();
@@ -182,6 +158,7 @@ describe("wizard queries — useSetVenuePeriodMode", () => {
     result.current.mutate({ id: "o42", body: { closureLifted: true } });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(wizardApi.updatePlanVenue).toHaveBeenCalledWith("o42", { closureLifted: true });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "venue_period_overrides", "plan-1"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "period_slots", "plan-1"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["entry-conflicts"] });

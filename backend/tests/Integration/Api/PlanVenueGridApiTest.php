@@ -274,8 +274,10 @@ final class PlanVenueGridApiTest extends WebTestCase
             self::assertSame(404, $foreign[0], $action . ' : la ligne d\'un autre club est introuvable');
             self::assertSame($this->answerWithoutTrace(), $foreign, $action . ' : même réponse qu\'une ligne inconnue');
         }
+        // Compté en SQL sous le contexte du club : le filtre Doctrine reste posé sur le club intrus par sa dernière
+        // requête, un comptage ORM rendrait zéro sans que rien n'ait été effacé.
         $this->scopeGucToClub($this->club->getId());
-        self::assertSame(2, $this->countPeriodSlots($this->venueA), 'la grille du club n\'a pas bougé');
+        self::assertSame(2, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_training_slot WHERE schedule_plan_id = ? AND venue_id = ?', [$this->planId, $this->venueA->getId()]), 'la grille du club n\'a pas bougé');
 
         $this->grid('clear-grid', $line);
         self::assertSame(200, $this->httpStatus(), 'témoin : le club lui-même vide sa grille par la même route — ' . $this->excerpt());

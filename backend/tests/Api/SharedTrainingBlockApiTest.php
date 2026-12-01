@@ -98,6 +98,15 @@ final class SharedTrainingBlockApiTest extends WebTestCase
         $rows = $this->responseData()['member'] ?? [];
         self::assertCount(1, $rows);
         self::assertSame($plan->getId(), $rows[0]['schedulePlanId']);
+
+        // Et le planning de saison ne rend QUE le sien : le groupe d'une période n'y compte pas (lot 6, PR 8c — la
+        // portée est servie par le serveur ; elle remplace le tri de la modale des passerelles, ancien cas
+        // `TeamLinksModal.test.tsx` « depuis la saison, un groupe d'une période ne compte pas »).
+        $seasonPlanId = SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $this->client->request('GET', '/api/shared_training_blocks?schedulePlanId=' . $seasonPlanId, [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(200);
+        $rows = $this->responseData()['member'] ?? [];
+        self::assertSame([$seasonPlanId], array_column($rows, 'schedulePlanId'), 'le planning de saison ne lit que son groupe');
     }
 
     public function testReadIsOpenToANonManagementMember(): void
