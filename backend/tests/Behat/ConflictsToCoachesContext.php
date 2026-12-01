@@ -259,6 +259,35 @@ final class ConflictsToCoachesContext extends BaseContext
         }
     }
 
+    /**
+     * L'envoi vient de partir dans la file : la reprise attend que la file soit vide, puis rend
+     * le club et vide le webmail — l'envoi en vol ne doit jamais atteindre le club repris.
+     */
+    #[When('un petit club est repris de l\'état de référence aussitôt')]
+    public function unPetitClubEstReprisAussitot(): void
+    {
+        $this->buildSmallClub();
+        $saved = ReferenceState::shared()->recalled(ReferenceStateName::Nu)['clubId'];
+        if ($saved !== $this->smallClubId) {
+            throw new RuntimeException(\sprintf('le petit club devait être repris de l\'état « nu » (club %s), obtenu le club %s', $saved, $this->smallClubId));
+        }
+    }
+
+    /** Seule l'adresse de Karim compte : un mail du cron aux superadmins peut tomber dans la boîte. */
+    #[Then('trois secondes plus tard, aucun e-mail n\'est arrivé pour Karim')]
+    public function aucunEmailPourKarim(): void
+    {
+        sleep(3);
+        $search = $this->httpGet($this->mailpitBase . '/api/v1/search?query=' . rawurlencode('to:' . $this->karimEmail));
+        $messages = $search['json']['messages'] ?? null;
+        if (!\is_array($messages)) {
+            throw new RuntimeException(\sprintf('le webmail n\'a pas répondu à la recherche (HTTP %d)', $search['status']));
+        }
+        if ([] !== $messages) {
+            throw new RuntimeException(\sprintf('%d e-mail(s) arrivé(s) pour Karim après la reprise du club : l\'envoi en vol a atteint le club repris', \count($messages)));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {

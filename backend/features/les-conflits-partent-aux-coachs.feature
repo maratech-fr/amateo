@@ -32,3 +32,10 @@ Fonctionnalité: Les conflits partent aux coachs
     Et un nouvel envoi sans changement est refusé : rien de nouveau depuis le dernier envoi
     Quand le gestionnaire renvoie tout aux coachs
     Alors Karim reçoit sa liste complète, qui dit qu'aucun conflit n'est nouveau ou modifié depuis l'envoi précédent
+
+  Scénario: Un envoi en cours n'atteint jamais le club repris
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et Karim, avec une adresse, coache U15F1 et U13F1, qui jouent à l'extérieur le même samedi à 15h30 et à 16h
+    Quand le gestionnaire envoie les conflits aux coachs
+    Et qu'un petit club est repris de l'état de référence aussitôt
+    Alors trois secondes plus tard, aucun e-mail n'est arrivé pour Karim

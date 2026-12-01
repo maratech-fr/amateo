@@ -9,3 +9,14 @@ Fonctionnalité: Un petit club réaliste se bâtit et se génère par l'API
     Étant donné un petit club réaliste bâti par l'API : 11 équipes, 3 gymnases, un coach sur deux équipes
     Quand je génère et valide le planning de saison du petit club
     Alors la génération aboutit et le socle du petit club est en vigueur
+
+  Scénario: Un petit club repris de l'état de référence est celui qui a été sauvegardé, et rien de plus
+    Étant donné un petit club bâti par l'API puis sauvegardé comme état de référence
+    Quand un petit club est repris de l'état de référence
+    Alors il porte 11 équipes, 3 gymnases de 12 créneaux et Camille sur SM1 et U13M1
+    Quand je supprime l'équipe Loisir puis qu'un petit club est repris
+    Alors il a de nouveau ses 11 équipes
+    Quand son planning de saison est généré, validé, puis sauvegardé à son tour
+    Et qu'un petit club puis son planning de saison sont repris de l'état de référence
+    Alors ce planning est en vigueur et chaque équipe y a son nombre de séances
+    Et une fois le scénario fini, aucun petit club ne reste en base
