@@ -250,6 +250,11 @@ final class CiWorkflowRegimeTest extends TestCase
      * Les deux moitiés de Behat : job → [valeur de `BEHAT_MOITIE`, clé de plafond `BEHAT_PLAFOND`],
      * toutes deux dans l'`env` du job — les steps, partagés par ancre YAML, ne nomment ni l'une ni l'autre.
      */
+    /** Borne de `behat` + `behat-b` dans `test-time-ceiling.json` : l'ancien plafond de la suite entière. */
+    private const int BEHAT_CEILING_SUM_MAX = 950;
+
+    private const string TIME_CEILING_FILE = 'test-time-ceiling.json';
+
     private const array BEHAT_HALVES = [
         'functional-tests-a' => ['a', 'behat'],
         'functional-tests-b' => ['b', 'behat-b'],
@@ -1638,6 +1643,33 @@ final class CiWorkflowRegimeTest extends TestCase
         self::assertIsInt($guard);
         self::assertIsInt($verdict);
         self::assertLessThan($verdict, $guard, '`lint` : la garde du plafond vient avant les self-tests, dont celui du relevé reste le dernier.');
+    }
+
+    /**
+     * Promesse : couper Behat en deux ne relève pas son plafond en douce — la somme des plafonds des
+     * deux moitiés (`behat` + `behat-b`) reste sous l'ancien plafond de la suite entière (950 s).
+     * `--never-rises` garde chaque clé, pas la création de `behat-b` : cette borne-ci garde la création.
+     *
+     * @throws JsonException
+     */
+    public function testTheTwoBehatCeilingsSumUnderTheWholeSuiteCeiling(): void
+    {
+        $raw = file_get_contents(self::ROOT . '/' . self::TIME_CEILING_FILE);
+        self::assertIsString($raw, self::TIME_CEILING_FILE . ' doit exister.');
+        $ceilings = json_decode($raw, true, 512, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($ceilings);
+
+        $sum = 0;
+        foreach (self::BEHAT_HALVES as [, $key]) {
+            self::assertIsArray($ceilings[$key] ?? null, \sprintf('%s : la clé `%s` (plafond d\'une moitié de Behat) doit exister.', self::TIME_CEILING_FILE, $key));
+            self::assertIsInt($ceilings[$key]['ceiling'] ?? null, \sprintf('%s : `%s.ceiling` est un entier de secondes.', self::TIME_CEILING_FILE, $key));
+            $sum += $ceilings[$key]['ceiling'];
+        }
+
+        self::assertLessThanOrEqual(self::BEHAT_CEILING_SUM_MAX, $sum, \sprintf(
+            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 950 s. Cette borne garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
+            $sum,
+        ));
     }
 
     /**
