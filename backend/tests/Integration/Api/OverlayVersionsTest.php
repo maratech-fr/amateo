@@ -33,8 +33,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * follows the SAME version lifecycle as a season plan — validating one version
  * archives its siblings OF THE SAME PERIOD and makes it the active overlay, while
  * leaving other periods' overlays, season plans and the season baseline/socle
- * untouched; an in-flight sibling blocks validation; reopening does not
- * resurrect archived siblings.
+ * untouched; an in-flight sibling blocks validation; "reopen" no longer exists
+ * (404), a validated period stays in force.
  */
 #[Group('phase1')]
 #[Group('integration')]
@@ -117,11 +117,13 @@ final class OverlayVersionsTest extends WebTestCase
         self::assertResponseStatusCodeSame(409, 'a sibling overlay still generating blocks validation');
     }
 
-    public function testReopeningAnOverlayReleasesItsPeriodPlan(): void
+    /**
+     * Lot 6, PR 9, ligne 40 du plan : « Rouvrir » n'existe plus — aucun geste ne vide le pointeur d'une période validée
+     * (elle se retravaille : `Security/LoadedVersionIsTheOnlyEditableTest`). L'ancienne route répond 404 et ne touche ni
+     * au plan de la période ni à celui de la saison. Jumeau saison : `Security/SeasonPlanInForceTest::testReopenNoLongerExists`.
+     */
+    public function testReopenNoLongerExistsAndAValidatedPeriodStaysInForce(): void
     {
-        // Il n'y a plus de sœur « archivée » à ressusciter : valider les supprime.
-        // Ce qui reste à garantir, c'est que rouvrir dépointe le plan de la période
-        // SANS toucher au plan de la saison (deux plans, deux pointeurs).
         [$user, $club, $season, $baseline] = $this->seed('OVV3');
         $entry = $this->period($club, $season, 'P');
         $chosen = $this->overlay($club, $season, $entry, ScheduleStatus::COMPLETED);
@@ -129,13 +131,11 @@ final class OverlayVersionsTest extends WebTestCase
         $this->choosePlanVersion($chosen);
 
         $this->post($user, $club, "/api/schedules/{$chosen->getId()}/reopen");
-        self::assertResponseStatusCodeSame(200);
+        self::assertResponseStatusCodeSame(404);
 
         $this->em->clear();
-        self::assertSame(ScheduleStatus::COMPLETED, $this->em->getRepository(Schedule::class)->find($chosen->getId())?->getStatus(), 'la version survit : rouvrir lâche le pointeur, pas le travail');
-        // Rouvrir dépointe le plan de la période : plus de version active (on ajuste).
-        self::assertNull(self::getContainer()->get(SchedulePlanProvisioner::class)->chosenOfPeriodPlan($entry->getId()), 'rouvrir dépointe le plan de la période');
-        self::assertSame($baseline->getId(), $this->chosenPlanVersion($season), 'rouvrir un plan secondaire ne touche pas au plan de la saison');
+        self::assertSame($chosen->getId(), self::getContainer()->get(SchedulePlanProvisioner::class)->chosenOfPeriodPlan($entry->getId()), 'la période validée reste en vigueur');
+        self::assertSame($baseline->getId(), $this->chosenPlanVersion($season), 'le plan de la saison n\'est pas touché');
     }
 
     /**

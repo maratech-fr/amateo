@@ -138,13 +138,17 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
     Quand je demande l'aperçu du re-datage qui la raccourcit d'une semaine, puis je confirme
     Alors l'aperçu annonçait plusieurs changements, la mère porte les nouvelles dates et ses semaines sont ré-appariées
 
-  Scénario: Une fermeture déclarée pendant un plan validé retire ses verrous, le signale périmé, et il se régénère sans le gymnase fermé
+  Scénario: Une fermeture déclarée pendant un plan validé le signale périmé ; retravaillé, il reste en vigueur jusqu'à la validation de sa régénération
     « Enregistrer une fermeture vaut geste » : déclarer la fermeture d'un gymnase un jour où un plan
     de période validé y avait une séance verrouillée retire ce verrou, et seulement lui ; le plan se
-    signale périmé, et une fois rouvert il se régénère pour de vrai sans aucune séance à ce gymnase
-    ce jour-là, la séance verrouillée d'un autre jour revenant à sa case.
+    signale périmé. Le gestionnaire le retravaille : sa version validée reste celle que lisent les
+    matchs pendant le travail. Régénéré pour de vrai, il ne place aucune séance à ce gymnase ce
+    jour-là, la séance verrouillée d'un autre jour revient à sa case ; validé, il remplace l'ancien.
     Étant donné un petit club réaliste avec un plan de période VALIDÉ dont deux séances sont verrouillées en dur sur deux jours différents
     Quand je déclare la fermeture du gymnase de la première séance verrouillée, le jour de cette séance
     Alors le verrou de ce jour-là est retiré, celui de l'autre jour est intact, et le plan de période est signalé périmé
-    Quand je rouvre puis régénère le plan de période
+    Quand je retravaille le planning de la période
+    Alors sa version validée reste en vigueur
+    Quand je régénère puis valide le planning de la période
     Alors la régénération aboutit sans aucune séance à ce gymnase ce jour-là, et la séance verrouillée de l'autre jour revient verrouillée à la même case
+    Et la nouvelle version est en vigueur et l'ancienne a disparu

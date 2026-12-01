@@ -466,7 +466,7 @@ final class TenantIsolationContext extends BaseContext
             'régénérer un planning' => $this->apiPost(\sprintf('schedules/%s/regenerate', $unknown), [], $this->memberToken),
             'combler un planning de période' => $this->apiPost(\sprintf('schedules/%s/fill', $unknown), [], $this->memberToken),
             'valider un planning' => $this->apiPost(\sprintf('schedules/%s/validate', $unknown), [], $this->memberToken),
-            'rouvrir un planning' => $this->apiPost(\sprintf('schedules/%s/reopen', $unknown), [], $this->memberToken),
+            'retravailler un planning' => $this->apiPost(\sprintf('schedules/%s/rework', $unknown), [], $this->memberToken),
             'verrouiller une séance' => $this->apiPost(\sprintf('schedule-slots/%s/manual-edit/lock', $unknown), ['lockLevel' => 'HARD'], $this->memberToken),
             'placer les matchs' => $this->apiPost('fixtures/place', ['from' => '2020-01-04', 'to' => '2020-01-05'], $this->memberToken),
             'importer les rencontres' => $this->apiPost('fixtures/import', [], $this->memberToken),
