@@ -709,19 +709,18 @@ final class PeriodPlanBirthTest extends WebTestCase
         self::assertInstanceOf(SchedulePlan::class, $planA);
         self::assertInstanceOf(SchedulePlan::class, $planB);
 
-        $this->client->request('POST', '/api/team_period_overrides', [], [], $this->authHeaders($user) + [
+        // Lot 6, PR 8c : le réglage s'écrit sur la ligne de l'équipe dans le plan A (`PUT /api/plan_teams/{id}`).
+        self::assertTrue($this->participationOf($user, $planB->getId(), $teamId), 'témoin : le plan B coche l\'équipe à sa naissance');
+        $line = $this->teamLineOf($user, $planA->getId(), $teamId);
+        $this->client->request('PUT', '/api/plan_teams/' . $line['id'], [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode([
-            'schedulePlanId' => $planA->getId(),
-            'teamId' => $teamId,
-            'isActive' => false,
-        ], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
+        ], json_encode(['participates' => false], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(200);
 
         // Le réglage revient par SON plan…
-        self::assertCount(1, $this->overridesOf($user, $planA->getId()), 'le réglage se relit par le plan qui le porte');
+        self::assertFalse($this->participationOf($user, $planA->getId(), $teamId), 'le réglage se relit par le plan qui le porte');
         // …et reste invisible à l'autre.
-        self::assertCount(0, $this->overridesOf($user, $planB->getId()), 'un plan ne voit jamais les réglages d’un autre');
+        self::assertTrue($this->participationOf($user, $planB->getId(), $teamId), 'un plan ne voit jamais les réglages d’un autre');
     }
 
     /**
@@ -1223,17 +1222,34 @@ final class PeriodPlanBirthTest extends WebTestCase
         return $member;
     }
 
-    /** @return array<int, mixed> */
-    private function overridesOf(User $user, string $schedulePlanId): array
+    /**
+     * La ligne d'une équipe dans un plan, lue par `/api/plan_teams` (le geste de l'écran).
+     *
+     * @return array<string, mixed>
+     */
+    private function teamLineOf(User $user, string $schedulePlanId, string $teamId): array
     {
-        $this->client->request('GET', '/api/team_period_overrides?schedulePlanId=' . $schedulePlanId, [], [], $this->authHeaders($user));
+        $this->client->request('GET', '/api/plan_teams?schedulePlanId=' . $schedulePlanId, [], [], $this->authHeaders($user));
         self::assertResponseIsSuccessful();
         $payload = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
         self::assertIsArray($payload);
-        $items = $payload['member'] ?? $payload['hydra:member'] ?? $payload;
+        $items = $payload['member'] ?? $payload;
         self::assertIsArray($items);
+        foreach ($items as $item) {
+            if (\is_array($item) && $teamId === ($item['teamId'] ?? null)) {
+                /* @var array<string, mixed> $item */
+                return $item;
+            }
+        }
+        self::fail('l\'équipe a sa ligne dans le plan ' . $schedulePlanId);
+    }
 
-        return array_values($items);
+    private function participationOf(User $user, string $schedulePlanId, string $teamId): bool
+    {
+        $participates = $this->teamLineOf($user, $schedulePlanId, $teamId)['participates'] ?? null;
+        self::assertIsBool($participates);
+
+        return $participates;
     }
 
     /** Une période aux dates CHOISIES — la garde d'unicité de fenêtre se teste sur des bornes. */

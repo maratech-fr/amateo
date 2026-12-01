@@ -176,7 +176,7 @@ final class PlanLinesApiTest extends WebTestCase
 
     /**
      * Lot 6, PR 8c : « Vider » la grille d'un gymnase d'une période répond 200 ; ce gymnase n'a plus aucun créneau dans la
-     * période, les autres gymnases et le planning de saison ne bougent pas.
+     * période, les autres gymnases et le planning de saison ne bougent pas ; rejoué, il répond pareil (une action, pas un état).
      */
     public function testClearGridOnAPeriodLineEmptiesThatVenueOnly(): void
     {
@@ -186,10 +186,13 @@ final class PlanLinesApiTest extends WebTestCase
         $seasonBefore = $this->slotsOf($this->seasonPlanId, $this->nord);
         $sudBefore = $this->slotsOf($holiday, $this->sud);
         self::assertNotEmpty($this->slotsOf($holiday, $this->nord), 'témoin : la période porte la copie de saison');
+        $line = $this->lineId('plan_venues', $holiday, 'venueId', $this->nord->getId());
 
-        $this->gridAction($this->lineId('plan_venues', $holiday, 'venueId', $this->nord->getId()), 'clear-grid');
+        for ($i = 0; $i < 2; ++$i) {
+            $this->gridAction($line, 'clear-grid');
+            self::assertSame(200, $this->httpStatus(), 'vider la grille d\'un gymnase de période répond 200, rejoué aussi — ' . $this->excerpt());
+        }
 
-        self::assertSame(200, $this->httpStatus(), 'vider la grille d\'un gymnase de période répond 200 — ' . $this->excerpt());
         self::assertSame([], $this->slotsOf($holiday, $this->nord), 'le gymnase n\'a plus aucun créneau dans la période');
         self::assertSame($sudBefore, $this->slotsOf($holiday, $this->sud), 'les autres gymnases de la période ne bougent pas');
         self::assertSame($seasonBefore, $this->slotsOf($this->seasonPlanId, $this->nord), 'le planning de saison ne bouge pas');
@@ -273,13 +276,45 @@ final class PlanLinesApiTest extends WebTestCase
         self::assertSame(['3' => 'CLOSED'], json_decode((string) $this->em()->getConnection()->fetchOne('SELECT day_overrides::text FROM plan_venue WHERE id = ?', [$holidayLine]), true), 'le masque est rangé sur la ligne de la période');
     }
 
-    /** Lire les lignes sans nommer le plan : 400. */
+    /**
+     * Lot 6, PR 8c (contrat §5) : lire les lignes sans nommer le plan, ou avec un plan vide, est refusé 422 « Le planning
+     * visé est obligatoire. » ; un identifiant mal formé reste 400 (garde des paramètres UUID).
+     */
     public function testReadingWithoutAPlanIsRefused(): void
     {
         foreach (['plan_teams', 'plan_venues'] as $route) {
-            $this->client->request('GET', '/api/' . $route, [], [], $this->deletionHeaders(null, null));
-            self::assertSame(400, $this->httpStatus(), $route . ' sans plan est refusé');
+            foreach (['' => 'absent', '?schedulePlanId=' => 'vide'] as $query => $variant) {
+                $this->client->request('GET', '/api/' . $route . $query, [], [], $this->deletionHeaders(null, null));
+                self::assertSame(422, $this->httpStatus(), \sprintf('%s, plan %s : refusé 422', $route, $variant));
+                self::assertStringContainsString('Le planning visé est obligatoire.', (string) json_encode(json_decode((string) $this->client->getResponse()->getContent(), true), \JSON_UNESCAPED_UNICODE), $route . ' : la réponse nomme la cause');
+            }
+            $this->client->request('GET', '/api/' . $route . '?schedulePlanId=pas-un-uuid', [], [], $this->deletionHeaders(null, null));
+            self::assertSame(400, $this->httpStatus(), $route . ' : un identifiant mal formé reste 400');
         }
+    }
+
+    /**
+     * Lot 6, PR 8c (porté de l'ancien `TeamPeriodOverrideApiTest`) : la ligne d'une équipe dans une période se règle par
+     * sa ligne de plan — coche, séances par semaine, séances par jour — et se relit telle quelle ; le plafond par jour y
+     * est borné à 1..4 comme au planning de saison ; la ligne du planning de saison ne bouge pas.
+     */
+    public function testAPeriodTeamLineRoundTripsItsSettingsWithinBounds(): void
+    {
+        $holiday = $this->holidayPlan();
+        $line = $this->lineId('plan_teams', $holiday, 'teamId', $this->sm1->getId());
+        $seasonBefore = $this->rows($this->seasonPlanId)['teams'];
+
+        $this->put('plan_teams', $line, ['participates' => false, 'sessionsPerWeek' => 1, 'maxSessionsPerDay' => 3]);
+        self::assertSame(200, $this->httpStatus(), 'la ligne de période se règle — ' . $this->excerpt());
+        $read = array_values(array_filter($this->linesOf('plan_teams', $holiday), static fn (array $l): bool => $line === ($l['id'] ?? null)));
+        self::assertSame([false, 1, 3], [$read[0]['participates'] ?? null, $read[0]['sessionsPerWeek'] ?? null, $read[0]['maxSessionsPerDay'] ?? null], 'la ligne se relit telle que réglée');
+
+        foreach ([0, 5] as $cap) {
+            $this->put('plan_teams', $line, ['maxSessionsPerDay' => $cap]);
+            self::assertSame(422, $this->httpStatus(), \sprintf('%d séances par jour dans une période est refusé', $cap));
+        }
+        self::assertSame([1, 3], $this->values($line), 'rien n\'est écrit');
+        self::assertSame($seasonBefore, $this->rows($this->seasonPlanId)['teams'], 'la ligne du planning de saison ne bouge pas');
     }
 
     protected function setUp(): void
