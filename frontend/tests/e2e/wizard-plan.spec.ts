@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures";
-import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHolidayFreeMonday, forceTheme, frMonthLabel, isoLocal, loginSeededClub, settleVeil, sweepCalendarEntriesTitled } from "./support";
+import { calendarDayCell, dayDialog, ensureValidated, escapeRegExp, firstHolidayFreeMonday, forceTheme, frMonthLabel, isoLocal, loginSeededClub, registerAndVerify, settleVeil, sweepCalendarEntriesTitled, uniqueAra } from "./support";
 
 /**
  * **Promesse (lot 6, PR 1, ligne 1 du plan) : le Wizard d'une période règle ses équipes, ses gymnases et ses règles,
@@ -184,9 +184,9 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     // Équipes : décocher une équipe cochée d'office.
     await rail.getByRole("button", { name: /Équipes/ }).click();
     await settleVeil(page);
-    const teamBox = page.getByRole("checkbox", { name: `${sidelinedName} active cette période` });
+    const teamBox = page.getByRole("checkbox", { name: `${sidelinedName} participe à ce planning` });
     await expect(teamBox, "témoin : l'équipe choisie est cochée d'office").toBeChecked({ timeout: 20_000 });
-    const teamWritten = writeTo(page, "/api/team_period_overrides");
+    const teamWritten = writeTo(page, "/api/plan_teams");
     await teamBox.click(); // case contrôlée : elle bascule au retour du serveur
     await teamWritten;
     await expect(teamBox).not.toBeChecked();
@@ -197,10 +197,11 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     await page.getByRole("button", { name: /^Gymnase / }).click();
     await page.getByRole("listbox").getByRole("option", { name: new RegExp(`^${escapeRegExp(disabledVenueName)}`) }).first().click();
     const venuePanel = page.getByRole("region", { name: `Gymnase ${disabledVenueName}` });
-    const venueWritten = writeTo(page, "/api/venue_period_overrides");
-    await venuePanel.getByRole("button", { name: "Désactiver" }).click();
+    const venueBox = venuePanel.getByRole("checkbox", { name: `${disabledVenueName} participe à ce planning` });
+    const venueWritten = writeTo(page, "/api/plan_venues");
+    await venueBox.click();
     await venueWritten;
-    await expect(venuePanel.getByRole("button", { name: "Réactiver" }), "le gymnase est désactivé pour la période").toBeVisible({ timeout: 15_000 });
+    await expect(venueBox, "le gymnase est désactivé pour la période").not.toBeChecked({ timeout: 15_000 });
 
     // Contraintes : la règle copiée du planning de saison est cochée d'office ; la décocher.
     await rail.getByRole("button", { name: /Contraintes/ }).click();
@@ -250,5 +251,93 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
     if ("" !== entryId) {
       await page.request.delete(`/api/calendar_entries/${entryId}`);
     }
+  }
+});
+
+/**
+ * **Promesse (lot 6, PR 8a, ligne 28 du plan) : dans le Wizard du planning de saison, décocher une équipe puis générer
+ * la laisse sans séance ; les autres s'entraînent.** Le planning de saison a sa case « participe » comme une période
+ * (ADR-0008 : chaque planning a sa case, aucune n'en commande une autre) ; la demande au moteur la respecte depuis la
+ * PR 4 (`SocleParticipationPayloadParityTest`) — seul un navigateur prouve le geste de bout en bout : la case de l'étape
+ * Équipes, l'écriture de la ligne, puis la génération lancée depuis le Wizard.
+ *
+ * Décor : un club NEUF, né par l'inscription réelle (le planning de saison du club seedé sert aux autres specs, on ne
+ * le régénère pas). Trois équipes saisies dans l'étape Équipes ; un gymnase, dix créneaux et un coach posés par l'API
+ * (ce que le geste n'éprouve pas). Le compte du gestionnaire s'efface en `finally`.
+ */
+test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune séance après la génération", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const ara = uniqueAra("WPSN");
+  const password = "Password123!";
+  try {
+    await registerAndVerify(page, { email: `wizard-saison-${ara.toLowerCase()}@e2e.fr`, ara, password, clubName: `Club ${ara}` });
+    await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+
+    // --- Décor (API) : un gymnase, dix créneaux du lundi au vendredi, un coach.
+    const venue = await page.request.post("/api/venues", { headers: { "Content-Type": "application/json" }, data: { name: "Gymnase Saison", color: "#3498DB", canSplit: false, source: "manual" } });
+    expect(venue.ok(), `création du gymnase (HTTP ${venue.status()})`).toBeTruthy();
+    const venueId = (await venue.json()).id as string;
+    for (let day = 1; day <= 5; day += 1) {
+      for (const startTime of ["18:00", "19:30"]) {
+        const slot = await page.request.post("/api/venue_training_slots", {
+          headers: { "Content-Type": "application/json" },
+          data: { venueId, dayOfWeek: day, startTime, durationMinutes: 90, capacity: 1 },
+        });
+        expect(slot.ok(), `créneau j${day} ${startTime} (HTTP ${slot.status()})`).toBeTruthy();
+      }
+    }
+    const coach = await page.request.post("/api/coaches", { headers: { "Content-Type": "application/json" }, data: { firstName: "Coa", lastName: "Ch", isEmployee: false, isActive: true } });
+    expect(coach.ok(), `création du coach (HTTP ${coach.status()})`).toBeTruthy();
+
+    // --- Étape Équipes : trois équipes saisies, puis l'une décochée du planning de saison.
+    await page.reload();
+    await settleVeil(page);
+    for (const name of ["SM1", "SF1", "U13M1"]) {
+      await page.getByRole("textbox", { name: "Nom de l'équipe" }).fill(name);
+      await page.getByRole("combobox", { name: "Catégorie" }).first().selectOption({ label: "Senior" });
+      await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
+      await expect(page.locator(`input[value="${name}"]`)).toBeVisible({ timeout: 20_000 });
+    }
+    const sidelined = page.getByRole("checkbox", { name: "U13M1 participe à ce planning" });
+    await expect(sidelined, "témoin : une équipe naît cochée dans le planning de saison").toBeChecked({ timeout: 20_000 });
+    const lineWritten = writeTo(page, "/api/plan_teams");
+    await sidelined.click(); // case contrôlée : elle bascule au retour du serveur
+    await lineWritten;
+    await expect(sidelined).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "SM1 participe à ce planning" }), "la case d'une autre équipe ne bouge pas").toBeChecked();
+
+    // --- Les étapes suivantes, jusqu'à la génération.
+    for (const step of [2, 3, 4, 5]) {
+      await page.getByRole("button", { name: "Suivant" }).click();
+      await expect(page.getByRole("heading", { name: new RegExp(`Étape ${step}/6`) })).toBeVisible({ timeout: 20_000 });
+    }
+    await page.getByRole("button", { name: "Continuer vers la génération" }).click();
+    await expect(page.getByRole("heading", { name: /Étape 6\/6/ })).toBeVisible({ timeout: 20_000 });
+    const [createdResponse] = await Promise.all([
+      page.waitForResponse((r) => "POST" === r.request().method() && "/api/schedules" === new URL(r.url()).pathname, { timeout: 30_000 }),
+      page.getByRole("button", { name: "Lancer la génération" }).click(),
+    ]);
+    expect(createdResponse.ok(), `création de la version (HTTP ${createdResponse.status()})`).toBeTruthy();
+    const versionId = (await createdResponse.json()).id as string;
+    await expect
+      .poll(
+        async () => {
+          const r = await page.request.get(`/api/schedules/${versionId}`);
+          return r.ok() ? ((await r.json()).status as string) : `HTTP ${r.status()}`;
+        },
+        { message: "la génération du planning de saison aboutit", timeout: 240_000, intervals: [1000, 2000, 5000] },
+      )
+      .toBe("COMPLETED");
+
+    // --- Ce que la version produite dit de la case.
+    const teams = await collectAll(page, "/api/teams");
+    const idOf = (name: string): string => teams.find((t) => name === t.name)?.id as string;
+    const sessions = (await collectAll(page, `/api/schedule_slot_templates?scheduleId=${versionId}`)).filter((s) => "string" === typeof s.teamId);
+    expect(sessions.filter((s) => s.teamId === idOf("SM1")).length, "témoin : SM1, cochée, s'entraîne").toBeGreaterThan(0);
+    expect(sessions.filter((s) => s.teamId === idOf("SF1")).length, "témoin : SF1, cochée, s'entraîne").toBeGreaterThan(0);
+    expect(sessions.filter((s) => s.teamId === idOf("U13M1")), "aucune séance pour U13M1, décochée du planning de saison").toEqual([]);
+  } finally {
+    await page.request.delete("/api/me", { data: { password } }).catch(() => undefined);
   }
 });

@@ -688,9 +688,9 @@ Décidé avec le fondateur le 2026-11-20.
 Aujourd'hui le Wizard fait deux métiers : ses étapes 1 à 3 (équipes, gymnases, coachs) sont le
 seul écran de structure, ses étapes 4 à 6 (contraintes, récapitulatif, génération) préparent le
 planning ; chaque saisie vaut tout de suite dans la structure vivante
-(`frontend/docs/frontend-wizard.md`). Le mode « période » a ses propres écrans d'équipes, de
-gymnases et de contraintes (`PeriodTeams`, `PeriodVenues`, `PeriodConstraints`) à côté de ceux du
-socle.
+(`frontend/docs/frontend-wizard.md`). Le mode « période » monte les mêmes étapes Équipes et Gymnases
+(`TeamsStep`, `VenuesStep`) sur le plan de la période, structure en lecture seule ; ses contraintes
+ont encore leur propre écran (`PeriodConstraints`).
 
 1. **Deux endroits à l'écran : la structure du club, et les plans.**
    - La structure du club : équipes, gymnases, personnes avec leurs contacts ; on y crée, renomme

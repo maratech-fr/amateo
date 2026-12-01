@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { errorMessage } from "@/shared/lib/errorMessage";
@@ -558,6 +558,8 @@ export function useCreateTeamPeriodOverride(schedulePlanId: string | null) {
     // P2-60 — un override de séances change S(T), donc R(T) : invalider aussi le budget solo.
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", schedulePlanId] });
+      // Ces réglages sont les lignes du plan : la ligne affichée à l’étape Équipes (plafond, séances) se relit.
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", schedulePlanId] });
       invalidateSoloBudgets(queryClient);
     },
   });
@@ -569,6 +571,8 @@ export function useUpdateTeamPeriodOverride(schedulePlanId: string | null) {
     mutationFn: ({ id, body }: { id: string; body: wizardApi.TeamPeriodOverridePayload }) => wizardApi.updateTeamPeriodOverride(id, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", schedulePlanId] });
+      // Ces réglages sont les lignes du plan : la ligne affichée à l’étape Équipes (plafond, séances) se relit.
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", schedulePlanId] });
       invalidateSoloBudgets(queryClient);
     },
   });
@@ -580,7 +584,68 @@ export function useDeleteTeamPeriodOverride(schedulePlanId: string | null) {
     mutationFn: (id: string) => wizardApi.deleteTeamPeriodOverride(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", schedulePlanId] });
+      // Ces réglages sont les lignes du plan : la ligne affichée à l’étape Équipes (plafond, séances) se relit.
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", schedulePlanId] });
       invalidateSoloBudgets(queryClient);
+    },
+  });
+}
+
+// --- Lot 6 : les lignes d'un planning (équipes, gymnases), planning de saison compris ---
+
+/**
+ * Les lignes suivent l'ensemble des équipes : une équipe créée, importée ou supprimée relit les lignes (le serveur pose
+ * celle d'une équipe neuve) sans allonger l'écriture de l'équipe ; la liste d'avant reste affichée le temps de la relecture.
+ */
+export function usePlanTeams(planId: string) {
+  const teamIds = useTeams().data?.map((team) => team.id).sort().join(",");
+  return useQuery({
+    queryKey: ["wizard", "plan_teams", planId, teamIds],
+    queryFn: () => wizardApi.listPlanTeams(planId),
+    enabled: undefined !== teamIds,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    // Chaque écran qui les lit DIT l'échec lui-même (`LoadErrorHint` + « Réessayer ») : pas de toast générique.
+    meta: { ownsError: true },
+  });
+}
+
+/** Écrit la ligne d'une équipe ; les réglages de période servis depuis ces lignes et le budget solo se relisent. */
+export function useUpdatePlanTeam(planId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: wizardApi.PlanTeamPayload }) => wizardApi.updatePlanTeam(id, body),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", planId] });
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", planId] });
+      invalidateSoloBudgets(queryClient);
+    },
+  });
+}
+
+/** Les lignes suivent l'ensemble des gymnases, pour la même raison que `usePlanTeams`. */
+export function usePlanVenues(planId: string) {
+  const venueIds = useVenues().data?.map((venue) => venue.id).sort().join(",");
+  return useQuery({
+    queryKey: ["wizard", "plan_venues", planId, venueIds],
+    queryFn: () => wizardApi.listPlanVenues(planId),
+    enabled: undefined !== venueIds,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    // Chaque écran qui les lit DIT l'échec lui-même (`LoadErrorHint` + « Réessayer ») : pas de toast générique.
+    meta: { ownsError: true },
+  });
+}
+
+/** Écrit la case d'un gymnase ; les réglages et l'état des gymnases servis depuis ces lignes se relisent. */
+export function useUpdatePlanVenue(planId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, participates }: { id: string; participates: boolean }) => wizardApi.updatePlanVenue(id, { participates }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_venues", planId] });
+      void queryClient.invalidateQueries({ queryKey: ["wizard", "venue_period_overrides", planId] });
+      void queryClient.invalidateQueries({ queryKey: ["entry-conflicts"] });
     },
   });
 }

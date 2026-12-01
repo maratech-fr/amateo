@@ -21,7 +21,7 @@ import { TeamDailyCapPanel } from "./TeamDailyCapPanel";
 
 /**
  * Liens d'une équipe (P2-45) — l'écran unique par équipe : passerelles, mutualisation ET entente.
- * Ouvert depuis l'étape Équipes (saison via `TeamsEditor`, période via `PeriodTeamsPanel`).
+ * Ouvert depuis l'étape Équipes (`TeamsEditor`, saison comme période).
  *
  * #10 (améliorations légères, retour Rillieux 2026-10-21) — les deux liens vivaient dans le MÊME
  * corps de modale, trop chargé : ils sont SÉPARÉS en onglets (primitive `Tabs`), « Passerelles »

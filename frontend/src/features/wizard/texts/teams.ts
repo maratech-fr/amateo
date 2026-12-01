@@ -123,4 +123,28 @@ export const TEAMS_TEXTS = {
     "Les équipes ont été importées automatiquement depuis la FFBB. Des erreurs ont pu se glisser — merci de corriger et de compléter cet écran (vos équipes loisir et école de basket ne sont pas connues de la fédération).",
   importNoticeConfirm: "Compris",
   importNoticeCancel: "Fermer",
+
+  // ── Lot 6 : les colonnes du planning ouvert, et ce qui se fait dans « Structure du club » ──
+  participates: "Participe",
+  participatesAria: (name: string) => `${name} participe à ce planning`,
+  planSessionsLabel: "séances",
+  planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
+  planLinesLoadError: "Impossible de charger les équipes de ce planning.",
+  structureLinkLeadDelete: "Pour supprimer une équipe, rendez-vous dans",
+  structureLinkLeadPeriod: "Pour créer, renommer ou supprimer une équipe, rendez-vous dans",
+  periodIntroClosure: "Tout le club reste actif sur cette période ; décochez les équipes qui ne s'entraînent pas (ex. loisir).",
+  periodIntroHoliday:
+    "Choisissez qui reprend sur cette période. Par défaut le Fanion et les équipes importantes reprennent ; cochez les autres au fur et à mesure de la montée en charge.",
+  rampFanion: "Fanion seul",
+  rampImportant: "+ importantes",
+  rampAll: "Tout le club",
+  rampApplying: "Application…",
+  rampNothingToWrite: "Aucune modification à enregistrer",
+  rampApplied: "Sélection appliquée",
+  viaCoachWish: "via doléances",
+  removeSeasonSlotsAria: (name: string) => `Ne plus garder les créneaux de saison de ${name}`,
+  removeSeasonSlotsTitle: "Ne plus garder les créneaux de saison",
+  removeSeasonSlotsDescription: (name: string) =>
+    `L'équipe ${name} ne gardera plus ses créneaux de saison sur cette période. Vous pourrez la re-transférer depuis les doléances.`,
+  removeSeasonSlotsConfirm: "Confirmer",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

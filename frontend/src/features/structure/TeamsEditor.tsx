@@ -98,9 +98,15 @@ interface RowProps {
   /** Vrai : nom, catégorie, genre, niveau et séances se lisent sans se modifier. */
   structureReadOnly: boolean;
   canDelete: boolean;
+  /** Vrai dans un plan de période : les séances et le plafond de la saison cèdent la place à ceux des colonnes du plan. */
+  inPeriod: boolean;
+  /** Décochée dans le planning ouvert : la ligne s'atténue. */
+  paused: boolean;
+  /** Vrai quand l'en-tête ne réserve pas la place des flèches de rang : la colonne « Rang » s'élargit. */
+  wideRank: boolean;
 }
 
-function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLinks, rankLabel, canUp, canDown, onMove, linksLabel, planColumns, structureReadOnly, canDelete }: RowProps) {
+function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLinks, rankLabel, canUp, canDown, onMove, linksLabel, planColumns, structureReadOnly, canDelete, inPeriod, paused, wideRank }: RowProps) {
   // Local edit buffers (saved on blur). name/sessions only change through this row ; l'entente
   // (CTC) a migré dans la modale Liens (D4), la ligne n'en porte plus que le REPÈRE.
   const [name, setName] = useState(team.name);
@@ -113,16 +119,18 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
   const engaged = true === team.isEngaged;
   // Un Membre lit la ligne : champs en lecture, ni flèches, ni suppression (« Liens » reste, en lecture).
   const canWrite = useCanWrite();
-  const dailyCap = team.maxSessionsPerDay ?? 1;
+  const dailyCap = inPeriod ? 1 : (team.maxSessionsPerDay ?? 1);
 
   return (
-    <div className="border-t border-border py-1.5">
+    // Décochée : fond atténué et texte estompé (les listes déroulantes en héritent, les champs le reçoivent).
+    <div className={cn("border-t border-border py-1.5", paused && "rounded-md bg-surface-muted text-muted-foreground")}>
       <div className="flex flex-wrap items-center gap-2">
         {undefined === number ? null : <span className="w-6 shrink-0 text-center text-xs text-muted-foreground">{number}</span>}
         {/* P4-36 (b) — le rang n'existait que comme TITRE de section : invisible dès qu'on
             trie autrement, et illisible quand on cherche une équipe précise. Décision
             fondateur : un badge par ligne, et les flèches sorties du mode « Trier ». */}
-        <span className="w-6 shrink-0 rounded border border-border text-center text-xs font-semibold text-muted-foreground" title={rankLabel.full}>
+        {/* `mr-6` : le badge reste étroit, sa colonne a la largeur de l'en-tête « Rang » (`w-12`, sans flèches de rang). */}
+        <span className={cn("w-6 shrink-0 rounded border border-border text-center text-xs font-semibold text-muted-foreground", wideRank && "mr-6")} title={rankLabel.full}>
           {rankLabel.short}
         </span>
         {/* Les flèches ne servent QUE dans l'ordre par rang : elles déplacent au sein d'un
@@ -143,14 +151,19 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
         {/* `grow basis-0` dès `sm` : la zone de saisie prend la place restante au lieu de se
             dimensionner sur son contenu — sinon le `pr-16` du champ du nom (repère « N/jour »)
             élargit la zone de 52 px et renvoie la corbeille à la ligne. Sous `sm`, pleine ligne. */}
-        <ReadOnlyFieldset readOnly={!canWrite || structureReadOnly} className="flex grow basis-full flex-wrap items-center gap-2 sm:basis-0">
+        {/* Structure en lecture (plan de période) : les champs gelés prennent l'aspect d'un champ désactivé, la
+            consultation d'un Membre garde le sien. */}
+        <ReadOnlyFieldset
+          readOnly={!canWrite || structureReadOnly}
+          className={cn("flex grow basis-full flex-wrap items-center gap-2 sm:basis-0", structureReadOnly && "[&_:disabled]:cursor-not-allowed [&_:disabled]:opacity-50")}
+        >
         {/* Repère « N/jour » (plus d'une séance le même jour, réglé dans Liens) : posé DANS la
             colonne du nom, à droite du champ, le texte coupé avant lui. */}
         <div className={cn("relative", TEAM_COLUMNS.name)}>
           <Input
             aria-label={TEAMS_TEXTS.colNameAria}
             compact
-            className={cn(dailyCap > 1 && "pr-16 text-ellipsis")}
+            className={cn(dailyCap > 1 && "pr-16 text-ellipsis", paused && "text-muted-foreground")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => name.trim() && name !== team.name && onField(team, { name: name.trim() })}
@@ -187,16 +200,18 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
               </option>
             ))}
           </Select>
-        <Input
-          aria-label={TEAMS_TEXTS.colSessionsAria}
-          type="number"
-          min={1}
-          compact
-          className={TEAM_COLUMNS.sessions}
-          value={sessions}
-          onChange={(e) => setSessions(e.target.value)}
-          onBlur={() => Number(sessions) !== team.sessionsPerWeek && onField(team, { sessionsPerWeek: Number(sessions) })}
-        />
+        {inPeriod ? null : (
+          <Input
+            aria-label={TEAMS_TEXTS.colSessionsAria}
+            type="number"
+            min={1}
+            compact
+            className={cn(TEAM_COLUMNS.sessions, paused && "text-muted-foreground")}
+            value={sessions}
+            onChange={(e) => setSessions(e.target.value)}
+            onBlur={() => Number(sessions) !== team.sessionsPerWeek && onField(team, { sessionsPerWeek: Number(sessions) })}
+          />
+        )}
         </ReadOnlyFieldset>
         {planColumns?.(team)}
         {/* Rang is not edited inline: changing a team's tier is done via the
@@ -395,9 +410,19 @@ const zoneTierId = (id: string): number | null => (id.startsWith("zone-") ? Numb
 interface TeamsEditorProps {
   /** Les colonnes du planning ouvert, rendues sur chaque ligne par l'écran hôte. */
   planColumns?: (team: Team) => ReactNode;
-  /** `read` : ni ajout, ni import, ni modification du nom et des réglages d'une équipe. */
+  /** Les en-têtes de ces colonnes, posés dans la rangée d'en-têtes à leur place. */
+  planHeaders?: ReactNode;
+  /** Les équipes décochées dans le planning ouvert : leur ligne s'atténue. */
+  pausedTeamIds?: ReadonlySet<string>;
+  /** `read` : ni ajout, ni import, ni modification du nom, des réglages ni de l'ordre d'une équipe. */
   structure: "edit" | "read";
   canDelete: boolean;
+  /**
+   * Le plan de période ouvert au Wizard : ses colonnes portent les séances et le plafond (la ligne n'affiche plus ceux de
+   * la saison), la mutualisation et ses totaux sont ceux du plan, et la modale Liens s'y ancre, passerelles en lecture et
+   * équipes décochées non offertes.
+   */
+  periodPlan?: { id: string; sessionsOf: (team: Team) => number };
 }
 
 /**
@@ -406,8 +431,10 @@ interface TeamsEditorProps {
  * au gestionnaire dans une saison non archivée (`useCanWrite`, `SeasonWriteOnly`). Le bouton « Trier » se pose dans le pied de page
  * du Wizard (`useWizardFooter`) : hors Wizard, il n'est pas offert.
  */
-export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorProps) {
+export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure, canDelete, periodPlan }: TeamsEditorProps) {
   const structureReadOnly = "read" === structure;
+  const inPeriod = undefined !== periodPlan;
+  const planAnchor = periodPlan?.id ?? null;
   const { data: teams = [] } = useTeams();
   const { data: categories = [], isLoading: categoriesLoading } = useSportCategories();
   const { data: tiers = [] } = usePriorityTiers();
@@ -416,14 +443,14 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
   // surtout un compte qui ne peut plus sous-estimer ce qu'il ignore.
   // P2-27 — le repère « mutualisée » sur chaque ligne : les groupes du SOCLE (l'éditeur de saison
   // P2-51 — la sous-ligne « Mutualisée avec … » lit les blocs de mutualisation du SOCLE (SEULE
-  // notion depuis PR-7). Sans param le provider renvoie socle ET périodes → on filtre.
-  const { data: sharedBlocks = [] } = useSharedTrainingBlocks(null);
+  // notion depuis PR-7). Sans param le provider renvoie socle ET périodes → on filtre. Dans un plan de
+  // période, les blocs de CE plan.
+  const { data: sharedBlocks = [] } = useSharedTrainingBlocks(planAnchor);
   // P2-45 — les passerelles du club+saison, SERVIES par le module matchs (régime 1, aucune
   // redérivation) : elles nourrissent la sous-ligne « Passerelle avec … » et la modale Liens.
   const { data: teamLinks = [] } = useTeamLinks();
   const [linksTeam, setLinksTeam] = useState<Team | null>(null);
-  // P3-7 — l'import FBI des équipes (onboarding). Saison SEULE : ce bouton vit dans
-  // TeamsEditor, jamais dans PeriodTeams (branche « mode période » de TeamsStep).
+  // P3-7 — l'import FBI des équipes (onboarding). Jamais quand la structure se lit (`read`, plan de période).
   const [importOpen, setImportOpen] = useState(false);
   // Chantier G — l'import du parc par IA (onboarding). Même porte d'entrée saison-seule ; le prompt
   // embarque le périmètre DÉJÀ saisi (équipes/gymnases/coachs), d'où les deux lectures voisines.
@@ -498,6 +525,8 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
   // perdre l'information que les titres de section portaient.
   const [sort, setSort] = useState<{ column: SortColumn; dir: 1 | -1 }>({ column: "rang", dir: 1 });
   const byRank = "rang" === sort.column;
+  // La place des flèches de rang dans l'en-tête ; sans elle, la colonne « Rang » s'élargit (en-tête et badge).
+  const reorderColumn = byRank && canWrite && !structureReadOnly;
   // ⚠ `groupTeamsByTier` et non `usedTiers`/`teamsOfTier` (revue #347) : le helper partagé
   // range les équipes au rang DÉRIVÉ dans un seau « Autres » et documente qu'aucune n'est
   // jamais perdue. Sans lui, une telle équipe était visible en liste plate et s'évanouissait
@@ -509,13 +538,13 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
     return { short: tier?.label ?? "?", full: tierGroupLabel(tier ?? null) };
   };
   // Repère « mutualisée avec … » par équipe — nommer les co-équipières, jamais un simple pictogramme.
-  // Portée SOCLE seule (l'éditeur de saison ne travaille jamais une période), pour les DEUX sources.
-  const baseBlocks = sharedBlocks.filter((b) => null === b.schedulePlanId);
+  // Portée : le socle, ou le plan de période ouvert.
+  const baseBlocks = sharedBlocks.filter((b) => planAnchor === b.schedulePlanId);
   const teamNameById = new Map(teams.map((t) => [t.id, t.name]));
   const nameOf = (id: string): string => teamNameById.get(id) ?? "?";
-  // #11 — en SAISON le total M rapporté par la sous-ligne « … séance(s) sur M … » est la valeur de
-  // saison de l'équipe (aucun override de période ne s'applique sur le socle).
-  const teamSessionsById = new Map(teams.map((t) => [t.id, t.sessionsPerWeek]));
+  // #11 — le total M rapporté par la sous-ligne « … séance(s) sur M … » est celui du plan : la valeur de
+  // saison de l'équipe sur le socle, les séances de la ligne dans un plan de période.
+  const teamSessionsById = new Map(teams.map((t) => [t.id, periodPlan?.sessionsOf(t) ?? t.sessionsPerWeek]));
   // P2-51 PR-6 + #11 — la sous-ligne nomme, par bloc, le nombre de séances mutualisées sur M (helper pur, testé).
   const mutualiseLabelOf = (teamId: string): string | null => mutualisedTeammateLabel(teamId, baseBlocks, nameOf, teamSessionsById.get(teamId) ?? 0);
   // P2-45 — le repère « passerelle » : nomme la co-équipière ET l'INTENSITÉ (tranchage fondateur),
@@ -674,8 +703,8 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
   // Register the "Trier" toggle in the wizard footer, left of "Suivant".
   useEffect(() => {
     setFooterExtra(
-      // « Trier » réordonne (écriture) : jamais offert à un Membre.
-      teams.length > 0 && canWrite ? (
+      // « Trier » réordonne (écriture) : jamais offert à un Membre, ni quand la structure se lit.
+      teams.length > 0 && canWrite && !structureReadOnly ? (
         <Button size="sm" variant={sortMode ? "default" : "outline"} onClick={toggleSort}>
           <ArrowUpDown className="size-4" />
           {sortMode ? TEAMS_TEXTS.sortFinish : TEAMS_TEXTS.sortTrier}
@@ -683,7 +712,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
       ) : null,
     );
     return () => setFooterExtra(null);
-  }, [sortMode, teams.length, canWrite, toggleSort, setFooterExtra]);
+  }, [sortMode, teams.length, canWrite, structureReadOnly, toggleSort, setFooterExtra]);
 
   // Hide the floating scroll-jump arrows during drag-reorder (they'd sit over
   // the drop zones and a mis-click would scroll-jump mid-sort).
@@ -814,8 +843,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
       ) : (
         <>
           {/* P3-7 — l'import FBI des équipes, au-dessus du formulaire d'ajout. Visible liste
-              vide OU pleine ; hors mode « Trier ». Par construction absent en mode période
-              (TeamsStep bascule alors sur PeriodTeams, qui ne rend jamais ce bouton). */}
+              vide OU pleine ; hors mode « Trier ». Absent quand la structure se lit (plan de période). */}
           {structureReadOnly ? null : (
           <SeasonWriteOnly>
           <div className="mb-4 flex flex-wrap gap-2">
@@ -963,14 +991,20 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
                     lirait 7, 3, 14, 1… soit comme un défaut d'affichage (revue #347). Il
                     sort avec les sections ; le badge, lui, garde le rang sur chaque ligne. */}
                 {byRank ? <span className="w-6 text-center">#</span> : null}
-                <SortHeader column="rang" sort={sort} onSort={setSort} className="w-6 text-center" label={TEAMS_TEXTS.colRank} />
-                {byRank ? <span className="w-14" /> : null}
+                {/* Sans flèches de rang, `w-12` : « Rang » et sa flèche de tri tiennent dans la colonne, calés à gauche
+                    comme le badge (`mr-6`). Avec elles, `w-6` : à 1280 en Wizard, 24 px de plus renvoient « Séances » à la ligne. */}
+                <SortHeader column="rang" sort={sort} onSort={setSort} className={reorderColumn ? "w-6 text-center" : "w-12 shrink-0"} label={TEAMS_TEXTS.colRank} />
+                {/* La place des flèches, seulement là où les lignes les portent. */}
+                {reorderColumn ? <span className="w-14" /> : null}
                 <SortHeader column="name" sort={sort} onSort={setSort} className={TEAM_COLUMNS.name} label={TEAMS_TEXTS.colName} />
                 <SortHeader column="category" sort={sort} onSort={setSort} className={TEAM_COLUMNS.category} label={TEAMS_TEXTS.colCategory} />
                 <SortHeader column="gender" sort={sort} onSort={setSort} className={TEAM_COLUMNS.gender} label={TEAMS_TEXTS.colGender} />
                 <SortHeader column="level" sort={sort} onSort={setSort} className={TEAM_COLUMNS.level} label={TEAMS_TEXTS.colLevel} />
-                <SortHeader column="sessions" sort={sort} onSort={setSort} className={TEAM_COLUMNS.sessions} label={TEAMS_TEXTS.colSessions} />
+                {inPeriod ? null : <SortHeader column="sessions" sort={sort} onSort={setSort} className={TEAM_COLUMNS.sessions} label={TEAMS_TEXTS.colSessions} />}
+                {planHeaders}
                 <span aria-hidden="true" className="w-4 shrink-0" />
+                {/* La place du bouton « Liens » de chaque ligne. */}
+                <span aria-hidden="true" className="w-8 shrink-0" />
                 {canDelete ? (
                   <SeasonWriteOnly>
                     <span className="w-8 text-right">{TEAMS_TEXTS.colDelete}</span>
@@ -998,11 +1032,14 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
                           rankLabel={rankLabelOf(team)}
                           canUp={index > 0 && !reorderBusy}
                           canDown={index < group.length - 1 && !reorderBusy}
-                          onMove={null === tier ? undefined : (dir) => moveInTier(team, dir)}
+                          onMove={null === tier || structureReadOnly ? undefined : (dir) => moveInTier(team, dir)}
                           linksLabel={linksLabelOf(team)}
                           planColumns={planColumns}
                           structureReadOnly={structureReadOnly}
                           canDelete={canDelete}
+                          inPeriod={inPeriod}
+                          paused={true === pausedTeamIds?.has(team.id)}
+                          wideRank={!reorderColumn}
                         />
                       ))}
                     </div>
@@ -1013,7 +1050,7 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
                 // et le badge de rang par ligne porte l'information qu'elles donnaient.
                 <div className="rounded-lg border border-border bg-card px-2">
                   {flatTeams.map((team) => (
-                    <TeamRow key={team.id} team={team} categories={categories} tiers={tiers} onField={onField} onDelete={setToDelete} onOpenLinks={setLinksTeam} rankLabel={rankLabelOf(team)} linksLabel={linksLabelOf(team)} planColumns={planColumns} structureReadOnly={structureReadOnly} canDelete={canDelete} />
+                    <TeamRow key={team.id} team={team} categories={categories} tiers={tiers} onField={onField} onDelete={setToDelete} onOpenLinks={setLinksTeam} rankLabel={rankLabelOf(team)} linksLabel={linksLabelOf(team)} planColumns={planColumns} structureReadOnly={structureReadOnly} canDelete={canDelete} inPeriod={inPeriod} paused={true === pausedTeamIds?.has(team.id)} wideRank={!reorderColumn} />
                   ))}
                 </div>
               )}
@@ -1050,9 +1087,18 @@ export function TeamsEditor({ planColumns, structure, canDelete }: TeamsEditorPr
         onCancel={() => setToDelete(null)}
       />
       {/* P2-45 — la modale Liens de l'équipe. En SAISON, les passerelles sont ÉDITABLES
-          (readOnlyLinks=false) et la mutualisation écrit sur le socle (schedulePlanId null). */}
+          (readOnlyLinks=false) et la mutualisation écrit sur le socle (schedulePlanId null). Dans un plan
+          de période : passerelles en lecture, mutualisation ancrée au plan, équipes décochées non offertes. */}
       {null !== linksTeam ? (
-        <TeamLinksModal team={linksTeam} teams={teams} tiers={tiers} schedulePlanId={null} readOnlyLinks={false} onClose={() => setLinksTeam(null)} />
+        <TeamLinksModal
+          team={linksTeam}
+          teams={teams}
+          tiers={tiers}
+          schedulePlanId={planAnchor}
+          pausedTeamIds={inPeriod ? pausedTeamIds : undefined}
+          readOnlyLinks={inPeriod}
+          onClose={() => setLinksTeam(null)}
+        />
       ) : null}
       {/* P3-7 — la modale d'import. Montée seulement club + saison connus (l'onboarding les a
           toujours) ; le bouton reste visible même sinon, mais n'ouvre rien à vide. */}
