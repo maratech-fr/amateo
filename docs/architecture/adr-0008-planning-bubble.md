@@ -78,8 +78,9 @@ Chaque période porte ses règles, ses passerelles et sa photo, livré (PR 3b) :
 permanentes et les passerelles en vigueur à la naissance d'un plan de période (`venueId` nul seulement), chaque copie
 portant la coche de sa source ; `PeriodConstraintSelector` et la demande de la période lisent ces copies, sous
 l'identifiant de leur source (`engineId()`). `PlanComposition::settleLines` n'existe plus, `ensureLines` reste ; une règle
-ajoutée, modifiée, supprimée ou datée dans le planning de saison ne touche aucune période née. La route
-`constraint_period_overrides` sert les copies du plan (GET) et leur coche (PUT), ne crée ni ne supprime rien.
+ajoutée, modifiée, supprimée ou datée dans le planning de saison ne touche aucune période née. Les copies
+se lisent par `GET /api/constraints?schedulePlanId=` et se règlent par `PUT`/`DELETE` sur la copie, qui ne touche que cette
+même copie ; il n'y a plus de route dédiée à leur coche.
 `PlanStates::restore` ne touche aucune copie d'une période. La table `plan_constraint` reste, vide après conversion
 (`App\Entity\PlanConstraint`, inerte) : sa suppression est une livraison ultérieure.
 
