@@ -12,6 +12,7 @@ use App\Service\PdfGenerator;
 use App\Service\TenantConnectionContext;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Mercure\HubInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Throwable;
@@ -24,6 +25,7 @@ final readonly class ExportPdfHandler
         private PdfGenerator $pdfGenerator,
         private HubInterface $hub,
         private TenantConnectionContext $tenantConnectionContext,
+        private LoggerInterface $logger,
     ) {}
 
     public function __invoke(ExportPdfMessage $message): void
@@ -69,7 +71,14 @@ final readonly class ExportPdfHandler
             $result = $this->pdfGenerator->generate($schedule, $message->getVenueId(), $message->getShowCoaches(), $message->getShowOccupancies());
             $schedule->setPdfExportStatus('completed');
             $schedule->setPdfExportUrl($result['pdf']);
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            // Without this line a failed export leaves no trace: which timeout
+            // fired (HTTP to pdf-worker, browser launch, page load) is in $e.
+            $this->logger->error('PDF export failed', [
+                'scheduleId' => $schedule->getId(),
+                'clubId' => $clubId,
+                'exception' => $e,
+            ]);
             $schedule->setPdfExportStatus('failed');
             $schedule->setPdfExportUrl(null);
         }
