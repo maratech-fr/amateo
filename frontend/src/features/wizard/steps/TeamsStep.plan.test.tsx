@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,6 +76,8 @@ const h = vi.hoisted(() => ({
   updateTeam: vi.fn(),
   // Lot 6, PR 8d : l'annonce « décocher » servie par ligne du plan ; une ligne absente = rien ne concerne l'équipe.
   uncheckImpacts: {} as Record<string, unknown[]>,
+  // Lot 6, PR 8d (préréglages) : la lecture de l'annonce d'une ligne à la demande, jeton propre à la ligne.
+  fetchUncheckImpact: vi.fn(),
 }));
 
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
@@ -122,6 +124,9 @@ vi.mock("../queries", async () => {
       null === planTeamId
         ? { data: undefined, isError: false, isLoading: false, isPending: true }
         : { data: { lines: h.uncheckImpacts[planTeamId] ?? [] }, isError: false, isLoading: false, isPending: false },
+    // Contrat PR 8d (préréglages) : un lecteur de l'annonce, `(planTeamId) => Promise<UncheckImpact>`, pour lire celle de
+    // chaque équipe qu'un préréglage décoche (le hook ci-dessus ne vise qu'une ligne à la fois).
+    useFetchPlanTeamUncheckImpact: () => h.fetchUncheckImpact,
     // L'écran d'avant (réglage épars de période) : présent pour que l'étape d'aujourd'hui se rende.
     useTeamPeriodOverrides: () => ({ data: [], isError: false, isLoading: false, refetch: vi.fn() }),
     useCreateTeamPeriodOverride: () => ({ mutate: h.createOverride, mutateAsync: h.createOverride, isPending: false }),
@@ -204,6 +209,7 @@ beforeEach(() => {
   h.deleteLink.mockClear();
   h.constraints = [];
   h.uncheckImpacts = {};
+  h.fetchUncheckImpact.mockImplementation((planTeamId: string) => Promise.resolve({ lines: h.uncheckImpacts[planTeamId] ?? [], confirmToken: `tok-${planTeamId}` }));
   openPlanInStore(null);
 });
 
@@ -446,6 +452,64 @@ describe("étape Équipes unique — ce que la période faisait déjà", () => {
     await user.click(screen.getByRole("button", { name: "Tout le club" }));
     expect(h.updatePlanTeam).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalledWith("Sélection appliquée");
+  });
+
+  /**
+   * Lot 6, PR 8d (décision préréglages) : un préréglage qui décoche au moins une équipe à qui quelque chose sera RETIRÉ
+   * ouvre UNE fenêtre récapitulative — chaque équipe concernée nommée avec ses lignes d'annonce, rien d'écrit avant
+   * « Décocher », « Annuler » n'écrit rien, « Décocher » envoie chaque écriture avec le jeton de SA ligne (sans jeton, le
+   * serveur refuse 409 `impact_to_confirm`). Jumeau serveur du refus sans jeton : `backend/tests/Api/PlanLinesApiTest.php::testUncheckingATeamThatLosesAReservationRequiresTheAnnouncementToken`
+   * (et sans jeton pour le seul sommeil : `::testUncheckingATeamThatOnlyHasDormantThingsNeedsNoToken`). La fenêtre d'une seule équipe : le test « la fenêtre s'ouvre si quelque chose
+   * concerne l'équipe » plus haut.
+   */
+  it("période : « Fanion seul » qui retire des réservations ouvre une seule fenêtre, n'écrit qu'à « Décocher », chaque ligne avec son jeton", async () => {
+    const user = userEvent.setup();
+    openPeriod();
+    h.teams = [T1, T2, T3];
+    h.lines = [line(T1, "plan-1"), line(T2, "plan-1"), line(T3, "plan-1")];
+    h.uncheckImpacts = {
+      "pt-t2": [{ key: "plan_team_reservation", count: 2, one: "créneau réservé (t2)", many: "créneaux réservés (t2)", effect: "removed" }],
+      "pt-t3": [
+        { key: "plan_team_locked_session", count: 1, one: "séance verrouillée (t3)", many: "séances verrouillées (t3)", effect: "removed" },
+        { key: "plan_team_rule", count: 1, one: "règle en sommeil (t3)", many: "règles en sommeil (t3)", effect: "dormant" },
+      ],
+    };
+    renderWithProviders(<TeamsStep />);
+
+    await user.click(screen.getByRole("button", { name: TEAMS_TEXTS.rampFanion }));
+    const dialog = await screen.findByRole("dialog");
+    expect(screen.getAllByRole("dialog"), "une seule fenêtre pour tout le préréglage").toHaveLength(1);
+    expect(within(dialog).getAllByText(/U13/).length, "U13 nommée").toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(/Loisir/).length, "Loisir nommée").toBeGreaterThan(0);
+    expect(within(dialog).getByText(/2 créneaux réservés \(t2\)/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/1 séance verrouillée \(t3\)/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/1 règle en sommeil \(t3\)/)).toBeInTheDocument();
+    expect(h.updatePlanTeam, "rien ne s'écrit avant « Décocher »").not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: TEAMS_TEXTS.uncheckCancel }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(h.updatePlanTeam, "« Annuler » n'écrit rien").not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: TEAMS_TEXTS.rampFanion }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: TEAMS_TEXTS.uncheckConfirm }));
+    await waitFor(() => expect(writesFor(T2)).toEqual([expect.objectContaining({ participates: false, confirmToken: "tok-pt-t2" })]));
+    expect(writesFor(T3)).toEqual([expect.objectContaining({ participates: false, confirmToken: "tok-pt-t3" })]);
+    expect(writesFor(T1), "le Fanion reste coché").toEqual([]);
+  });
+
+  /** Lot 6, PR 8d (décision préréglages) : rien à retirer (lignes en sommeil seulement, ou aucune) = le préréglage s'applique sans fenêtre, comme avant. */
+  it("période : « Fanion seul » sans rien à retirer s'applique directement, sans fenêtre", async () => {
+    const user = userEvent.setup();
+    openPeriod();
+    h.teams = [T1, T2, T3];
+    h.lines = [line(T1, "plan-1"), line(T2, "plan-1"), line(T3, "plan-1")];
+    h.uncheckImpacts = { "pt-t2": [{ key: "plan_team_link", count: 1, one: "passerelle en sommeil", many: "passerelles en sommeil", effect: "dormant" }] };
+    renderWithProviders(<TeamsStep />);
+
+    await user.click(screen.getByRole("button", { name: TEAMS_TEXTS.rampFanion }));
+    await waitFor(() => expect(writesFor(T2)).toEqual([expect.objectContaining({ participates: false })]));
+    expect(writesFor(T3)).toEqual([expect.objectContaining({ participates: false })]);
+    expect(screen.queryByRole("dialog"), "rien à retirer : pas de fenêtre").not.toBeInTheDocument();
   });
 });
 
