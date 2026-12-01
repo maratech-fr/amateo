@@ -120,11 +120,13 @@ final class BehatHalvesCoverEverySuiteTest extends TestCase
     /** Promesse : sans moitié valide, behat-moitie.php refuse de tourner et dit comment lancer la suite entière. */
     public function testAMissingEmptyOrUnknownHalfIsRefusedWithItsMessage(): void
     {
+        self::assertFileExists(self::HALVES, 'backend/behat-moitie.php manque : la CI ne peut pas jouer Behat en deux moitiés.');
+
         foreach ([[null, ''], ['', ''], ['c', 'c']] as [$value, $shown]) {
             $this->setHalf($value);
             $message = null;
             try {
-                $this->requireHalves();
+                require self::HALVES;
             } catch (\Throwable $e) {
                 $message = $e->getMessage();
             }
