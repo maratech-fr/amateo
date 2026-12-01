@@ -21,6 +21,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 class TeamLinkStateProcessor extends AbstractStateProcessor
 {
+    use AssertsSchedulePlanExistsTrait;
+
     /**
      * Miroir MANUEL de `MAX_TEAM_LINKS` (engine/app/schemas/input_schema.py) — même
      * régime que le contrat : pas de codegen, l'égalité est une discipline. Sans ce
@@ -40,13 +42,13 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): TeamLink
     {
-        // Rangée dans le planning nommé (lot 6, PR 8b), à défaut au planning de saison de la saison de la requête. Le plan
-        // nommé se cherche sous les filtres Doctrine tenant+saison : d'un autre club ou d'une autre saison, il répond comme
-        // un plan inconnu. Le count passe sous les mêmes filtres : il ne voit que les passerelles de ce plan.
-        if (null !== $input->schedulePlanId && !$this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $input->schedulePlanId]) instanceof SchedulePlan) {
+        // Rangée dans le planning nommé, planning de saison compris (lot 6, PR 8b puis 8c ; nul ou absent, 422). Le plan
+        // se cherche sous les filtres Doctrine tenant+saison : d'un autre club ou d'une autre saison, il répond comme un
+        // plan inconnu. Le count passe sous les mêmes filtres : il ne voit que les passerelles de ce plan.
+        $planId = $this->requiredPlan($input->schedulePlanId);
+        if (!$this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $planId]) instanceof SchedulePlan) {
             throw new NotFoundHttpException('Ressource introuvable.');
         }
-        $planId = $this->planFromApi($input->schedulePlanId);
         if ($this->entityManager->getRepository(TeamLink::class)->count(['schedulePlanId' => $planId]) >= self::MAX_TEAM_LINKS) {
             $this->refuse('Le nombre maximal de passerelles est atteint — supprimez-en une avant d\'en créer une nouvelle.');
         }

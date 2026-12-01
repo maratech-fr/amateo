@@ -12,7 +12,7 @@ import { renderWithProviders } from "@/test/utils";
 const h = vi.hoisted(() => ({ windows: [] as unknown[] }));
 
 vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
-  useMe: () => ({ data: { seasonPlan: null, club: { id: "c", name: "Club" } } }),
+  useMe: () => ({ data: { seasonPlan: { id: "plan-saison", name: "Saison", chosenScheduleId: null, hasFinishedVersion: false }, club: { id: "c", name: "Club" } } }),
   useWorkingSeason: () => null,
 }));
 vi.mock("@/features/matches/queries", async (orig) => ({

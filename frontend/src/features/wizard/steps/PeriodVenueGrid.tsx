@@ -23,7 +23,7 @@ import type { Closure } from "@/features/cockpit/api";
 
 import { useCanManage } from "@/shared/session/queries";
 
-import type { PlanVenue, VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { PlanVenue, VenueOccupancy, VenueTrainingSlot } from "../api";
 import { useVenues, type Venue } from "@/shared/structure/venues";
 import { DAYS, hhmm } from "../lib/days";
 import { closuresByVenue, closurePeriodLabel } from "../lib/venueClosures";
@@ -33,7 +33,6 @@ import { occupancyPlacementError, slotPlacementError } from "../lib/slotOverlap"
 import { WIZARD_TEXTS } from "../texts";
 import {
   useClearVenuePeriodGrid,
-  useClearVenuePeriodMode,
   useCreatePeriodSlot,
   useCreateVenueOccupancy,
   useDeletePeriodSlot,
@@ -42,10 +41,9 @@ import {
   usePlanVenues,
   useReservations,
   useResetVenuePeriodGrid,
-  useSetVenuePeriodMode,
   useUpdatePeriodSlot,
+  useUpdatePeriodVenueLine,
   useVenueOccupancies,
-  useVenuePeriodOverrides,
 } from "../queries";
 import { WEEK } from "../lib/weekGrid";
 import { CapacitySelect, DurationSelect, SharedSlotHint, SlotEndField } from "./slotFields";
@@ -76,7 +74,6 @@ export function PeriodVenuesEditor({ calendarEntryId, schedulePlanId }: { calend
   const periodSlotsQuery = usePeriodSlots(schedulePlanId);
   // Les occupations de la grille de la période (sa copie, prise à la naissance du plan).
   const occupanciesQuery = useVenueOccupancies(schedulePlanId);
-  const overridesQuery = useVenuePeriodOverrides(schedulePlanId);
   // La case « participe » de chaque gymnase : sa ligne dans le plan.
   const linesQuery = usePlanVenues(schedulePlanId);
   const conflictsQuery = useEntryConflicts(calendarEntryId);
@@ -97,7 +94,7 @@ export function PeriodVenuesEditor({ calendarEntryId, schedulePlanId }: { calend
   // `readState` plutôt que les drapeaux bruts : un refetch d'arrière-plan raté
   // laisse la donnée en cache intacte — céder la place à une erreur détruirait un
   // écran qui fonctionne. Seul un échec SANS rien à montrer s'affiche.
-  if (readLoading(periodSlotsQuery) || readLoading(occupanciesQuery) || readLoading(overridesQuery) || readLoading(linesQuery) || readLoading(conflictsQuery)) {
+  if (readLoading(periodSlotsQuery) || readLoading(occupanciesQuery) || readLoading(linesQuery) || readLoading(conflictsQuery)) {
     // Les conflits font partie du chargement : sans eux, la grille se rend avec ZÉRO
     // fermeture affichée — tout paraît permis, et le gestionnaire pose des créneaux dans un
     // gymnase fermé (le vide crédible, version fermetures).
@@ -113,13 +110,12 @@ export function PeriodVenuesEditor({ calendarEntryId, schedulePlanId }: { calend
     );
   }
   // Les lignes du plan portent la case « participe » : un échec rendrait chaque gymnase « coché » à tort.
-  if (readFailed(periodSlotsQuery) || readFailed(occupanciesQuery) || readFailed(overridesQuery) || readFailed(linesQuery)) {
+  if (readFailed(periodSlotsQuery) || readFailed(occupanciesQuery) || readFailed(linesQuery)) {
     return (
       <LoadErrorHint
         onRetry={() => {
           void periodSlotsQuery.refetch();
           void occupanciesQuery.refetch();
-          void overridesQuery.refetch();
           void linesQuery.refetch();
         }}
       >
@@ -132,7 +128,6 @@ export function PeriodVenuesEditor({ calendarEntryId, schedulePlanId }: { calend
   }
 
   const periodSlots = periodSlotsQuery.data ?? [];
-  const overrides = overridesQuery.data ?? [];
   const lines = linesQuery.data ?? [];
   // D3 (P2-22) — `venueIds` reste l'INDEX des gymnases concernés ; le DÉTAIL (jours fermés,
   // dates, titre) vient de `closures`, au grain JOUR. Le front ne dérive rien : `weekdays` est
@@ -218,12 +213,11 @@ export function PeriodVenuesEditor({ calendarEntryId, schedulePlanId }: { calend
             schedulePlanId={schedulePlanId}
             slots={periodSlots.filter((s) => s.venueId === venue.id)}
             occupancies={(occupanciesQuery.data ?? []).filter((o) => o.venueId === venue.id)}
-            override={overrides.find((o) => o.venueId === venue.id) ?? null}
             line={lines.find((l) => l.venueId === venue.id) ?? null}
             closures={closuresByV.get(venue.id) ?? []}
             fullyClosed={fullyClosed.has(venue.id)}
             effectiveClosed={effectiveClosedWeekdays?.[venue.id] ?? {}}
-            syncing={overridesQuery.isFetching}
+            syncing={linesQuery.isFetching}
             editingSlot={editingSlot}
             onEditSlot={setEditingSlot}
             posingDuration={posingDuration}
@@ -240,7 +234,6 @@ function PeriodVenueGrid({
   schedulePlanId,
   slots,
   occupancies,
-  override,
   line,
   closures,
   fullyClosed,
@@ -256,9 +249,7 @@ function PeriodVenueGrid({
   slots: VenueTrainingSlot[];
   /** Les occupations du gymnase dans la grille de la période. */
   occupancies: VenueOccupancy[];
-  /** Le masque de jours du gymnase dans la période (inchangé par le lot 6). */
-  override: VenuePeriodOverride | null;
-  /** La ligne du gymnase dans le plan : sa case « participe ». */
+  /** La ligne du gymnase dans le plan : sa case « participe », sa fermeture levée et son masque de jours. */
   line: PlanVenue | null;
   closures: Closure[];
   /** Indispo INFORMATIVE (2026-08-18) — gymnase entièrement fermé sur la fenêtre (donnée serveur).
@@ -277,8 +268,7 @@ function PeriodVenueGrid({
   const { data: reservations = [] } = useReservations(schedulePlanId);
   const createSlot = useCreatePeriodSlot(schedulePlanId);
   const deleteSlot = useDeletePeriodSlot(schedulePlanId);
-  const setMode = useSetVenuePeriodMode(schedulePlanId);
-  const clearMode = useClearVenuePeriodMode(schedulePlanId);
+  const updateLine = useUpdatePeriodVenueLine(schedulePlanId);
   const resetGrid = useResetVenuePeriodGrid(schedulePlanId);
   const clearGrid = useClearVenuePeriodGrid(schedulePlanId);
   const createOccupancy = useCreateVenueOccupancy(schedulePlanId);
@@ -294,9 +284,9 @@ function PeriodVenueGrid({
 
   // Décoché dans le plan : le gymnase ne sert pas cette période, sa grille et son masque restent tels quels.
   const isDisabled = false === line?.participates;
-  // `syncing` ferme la fenêtre entre le succès d'une écriture du masque et le refetch des overrides :
-  // sans lui, un double-clic repartait en POST create (override encore null dans le cache) → 422.
-  const modeBusy = setMode.isPending || clearMode.isPending || syncing;
+  // `syncing` ferme la fenêtre entre le succès d'une écriture du masque et le refetch des lignes : sans lui, un
+  // double-clic repartait d'un masque périmé.
+  const modeBusy = updateLine.isPending || syncing;
   const gridBusy = resetGrid.isPending || clearGrid.isPending;
   const reservationCount = reservations.filter((r) => r.venueId === venue.id).length;
   // #8 round 2 finding #6 — un créneau sur un jour que la grille ne montre pas resterait
@@ -311,36 +301,31 @@ function PeriodVenueGrid({
 
   // Le masque manuel STOCKÉ (la ressource que l'écran édite). Le front l'écrit, mais ne
   // recompose jamais l'état effectif — celui-ci vient du serveur (`effectiveClosed`).
-  const dayMask: DayMask = override?.dayOverrides ?? {};
+  const dayMask: DayMask = line?.dayOverrides ?? {};
   const hasIncident = closures.length > 0;
-  const hasOverride = null !== override;
+  const hasOverride = true === line?.closureLifted || Object.keys(dayMask).length > 0;
 
-  // Basculer la coche d'UN jour : écrire l'intention (OPEN/CLOSED) dans le masque SPARSE, et
-  // supprimer la ligne dès que mode ET masque redeviennent vides (retour au défaut « hériter »).
+  // Basculer la coche d'UN jour : écrire l'intention (OPEN/CLOSED) dans le masque SPARSE de la ligne ; un masque
+  // redevenu vide s'efface (retour au défaut « hériter »).
   const toggleDay = (weekday: number, currentlyClosed: boolean) => {
     const nextMask = computeDayMaskToggle(dayMask, weekday, currentlyClosed);
-    const mode = override?.mode ?? null;
-    const maskEmpty = 0 === Object.keys(nextMask).length;
-    if (null === mode && maskEmpty) {
-      if (null !== override) {
-        clearMode.mutate(override.id);
-      }
-      return;
+    if (null !== line) {
+      updateLine.mutate({ id: line.id, body: { dayOverrides: 0 === Object.keys(nextMask).length ? null : nextMask } });
     }
-    setMode.mutate({ venueId: venue.id, mode, dayOverrides: maskEmpty ? null : nextMask, existingId: override?.id });
   };
 
-  // Geste gymnase entier — rouvrir les 7 jours malgré l'indisponibilité (masque OPEN×7), mode
-  // courant préservé (le serveur REMPLACE mode + masque au PUT, on envoie donc l'état complet).
+  // Geste gymnase entier — rouvrir les 7 jours malgré l'indisponibilité (masque OPEN×7).
   const reactivateDespite = () => {
     const allOpen: DayMask = { 1: "OPEN", 2: "OPEN", 3: "OPEN", 4: "OPEN", 5: "OPEN", 6: "OPEN", 7: "OPEN" };
-    setMode.mutate({ venueId: venue.id, mode: override?.mode ?? null, dayOverrides: allOpen, existingId: override?.id });
+    if (null !== line) {
+      updateLine.mutate({ id: line.id, body: { dayOverrides: allOpen } });
+    }
   };
 
-  // « Revenir au défaut » : supprimer la ligne (mode ET masque effacés) — sans ligne = hériter.
+  // « Revenir au défaut » : fermeture non levée, masque effacé ; la grille n'est pas touchée.
   const backToDefault = () => {
-    if (null !== override) {
-      clearMode.mutate(override.id);
+    if (null !== line) {
+      updateLine.mutate({ id: line.id, body: { closureLifted: false, dayOverrides: null } });
     }
   };
 
@@ -557,12 +542,11 @@ function PeriodVenueGrid({
         }
         confirmLabel={"reset" === pending ? "Reprendre" : "Vider"}
         onConfirm={() => {
-          // Actions atomiques et idempotentes des deux côtés : jamais un PUT de mode, dont
-          // l'idempotence rendrait « vider » un no-op quand le mode ne change pas.
-          if ("reset" === pending) {
-            resetGrid.mutate(venue.id, { onSuccess: () => toast.success("Grille reprise du planning de saison") });
-          } else {
-            clearGrid.mutate(venue.id, { onSuccess: () => toast.success("Grille vidée") });
+          // Actions atomiques sur la ligne du gymnase : elles agissent à chaque appel.
+          if (null !== line && "reset" === pending) {
+            resetGrid.mutate(line.id, { onSuccess: () => toast.success("Grille reprise du planning de saison") });
+          } else if (null !== line) {
+            clearGrid.mutate(line.id, { onSuccess: () => toast.success("Grille vidée") });
           }
           onEditSlot(null); // l'éditeur pouvait viser un créneau qu'on vient de détruire
           setEditingOccupancy(null); // idem pour une occupation, supprimée ou recréée par le geste

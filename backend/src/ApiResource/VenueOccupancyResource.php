@@ -65,14 +65,11 @@ class VenueOccupancyResource
     #[Groups(['read'])]
     public string $label = '';
 
-    /** null = occupation de la grille de saison ; posé = celle de la grille de ce plan de période. */
+    /** Le planning dont la grille porte l'occupation, planning de saison compris. */
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
-    /**
-     * @param string|null $schedulePlanId le plan à la frontière de l'API : null pour le socle (jusqu'au lot 6)
-     */
-    public static function fromEntity(VenueOccupancy $entity, ?string $schedulePlanId): self
+    public static function fromEntity(VenueOccupancy $entity): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
@@ -84,7 +81,7 @@ class VenueOccupancyResource
         $dto->startTime = $entity->getStartTime();
         $dto->durationMinutes = $entity->getDurationMinutes();
         $dto->label = $entity->getLabel();
-        $dto->schedulePlanId = $schedulePlanId;
+        $dto->schedulePlanId = $entity->getSchedulePlanId();
 
         return $dto;
     }

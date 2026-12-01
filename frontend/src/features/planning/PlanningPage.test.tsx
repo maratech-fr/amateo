@@ -466,7 +466,7 @@ describe("PlanningPage (integration)", () => {
     renderWithProviders(<PlanningPage />);
 
     expect(await screen.findByText("U11")).toBeInTheDocument();
-    expect(vi.mocked(getTrainingSlots)).toHaveBeenCalledWith(null);
+    expect(vi.mocked(getTrainingSlots)).toHaveBeenCalledWith("plan-1");
   });
 
   it("lit la grille DE LA PÉRIODE quand la version affichée est un planning de période", async () => {

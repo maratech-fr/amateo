@@ -138,7 +138,7 @@ final class TrainingBlockContext extends BaseContext
         $this->venueId = $this->createdId($this->apiPost('venues', ['name' => 'Gym Jetable Bloc', 'source' => 'manual'], $this->token), 'gymnase');
 
         $this->blockId = $this->createdId(
-            $this->apiPost('shared_training_blocks', ['teamIds' => [$this->teamA, $this->teamB], 'commonSessions' => 1, 'schedulePlanId' => null], $this->token),
+            $this->apiPost('shared_training_blocks', ['teamIds' => [$this->teamA, $this->teamB], 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanIdFor($this->token)], $this->token),
             'entraînement mutualisé',
         );
     }
@@ -147,7 +147,7 @@ final class TrainingBlockContext extends BaseContext
     public function jeReserveUneSeuleEquipe(): void
     {
         $result = $this->apiPost('reservations', [
-            'teamId' => $this->teamA,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'teamId' => $this->teamA,
             'venueId' => $this->venueId,
             'dayOfWeek' => self::DAY,
             'startTime' => self::START_TIME,
@@ -612,7 +612,7 @@ final class TrainingBlockContext extends BaseContext
             'dayOfWeek' => self::DAY,
             'startTime' => self::START_TIME,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token),
         ], $this->token);
     }
 

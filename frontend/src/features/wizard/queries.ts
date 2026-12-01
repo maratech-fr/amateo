@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { errorMessage } from "@/shared/lib/errorMessage";
 import { generateCreatedVersion } from "@/features/planning/lib/generateCreatedVersion";
 import { readState, type ReadState } from "@/shared/lib/readState";
-import { useCanManage } from "@/shared/session/queries";
+import { useCanManage, useMe } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 import { updateVenue } from "@/shared/structure/api";
 import { coachPlayersKey, teamCoachesKey, type TeamCoachRole } from "@/shared/structure/coaches";
@@ -17,6 +17,17 @@ import { WIZARD_TEXTS } from "./texts";
 
 import type { ConstraintPayload, SlotPayload, TeamImportOverride, VenueTravelTimePayload } from "./api";
 import * as wizardApi from "./api";
+
+/**
+ * Le plan qu'une lecture ou une écriture vise à l'API : le plan nommé, sinon le planning de saison de la saison de
+ * travail (`/api/me`). Côté écran, `null` désigne toujours le planning de saison ; l'API, elle, exige le plan visé,
+ * planning de saison compris (lot 6, PR 8c). `undefined` tant que `/api/me` n'est pas lu : la lecture attend.
+ */
+function usePlanOrSeason(schedulePlanId: string | null | undefined): string | undefined {
+  const seasonPlanId = useMe().data?.seasonPlan?.id;
+
+  return schedulePlanId ?? seasonPlanId;
+}
 
 export function useSportCategories() {
   return useQuery({ queryKey: ["sport_categories"], queryFn: wizardApi.listSportCategories, staleTime: 300_000 });
@@ -55,8 +66,10 @@ export function useImportTeams() {
 
 // --- Venues + slots (W2) ---
 
+/** La grille du planning de saison. */
 export function useVenueSlots() {
-  return useQuery({ queryKey: ["wizard", "venue_slots"], queryFn: wizardApi.listVenueSlots, staleTime: 30_000 });
+  const planId = usePlanOrSeason(null);
+  return useQuery({ queryKey: ["wizard", "venue_slots", planId], queryFn: () => wizardApi.listVenueSlots(planId as string), enabled: undefined !== planId, staleTime: 30_000 });
 }
 
 /**
@@ -227,29 +240,33 @@ const TRAVEL_RULE_SETTING_KEY = ["wizard", "venue_travel_rule_setting"] as const
 
 /** Le levier d'intensité de la règle de trajet d'un plan, RÉSOLU (stocké OU défaut PREFERRED) ; `null` = le planning de saison. */
 export function useTravelRuleSetting(schedulePlanId: string | null, enabled = true) {
+  const planId = usePlanOrSeason(schedulePlanId);
   return useQuery({
-    queryKey: [...TRAVEL_RULE_SETTING_KEY, schedulePlanId ?? "season"],
-    queryFn: () => wizardApi.getTravelRuleSetting(schedulePlanId),
+    queryKey: [...TRAVEL_RULE_SETTING_KEY, schedulePlanId ?? "season", planId],
+    queryFn: () => wizardApi.getTravelRuleSetting(planId as string),
     staleTime: 30_000,
-    enabled,
+    enabled: enabled && undefined !== planId,
   });
 }
 
-/** PUT du levier (cran OFF/PREFERRED/HARD + battement toléré + temps par défaut). Réinvalide le levier après coup. */
+/** PUT du levier (cran OFF/PREFERRED/HARD + battement toléré + temps par défaut) ; sans plan nommé, le planning de saison. Réinvalide le levier après coup. */
 export function useUpdateTravelRuleSetting() {
   const queryClient = useQueryClient();
+  const seasonPlanId = usePlanOrSeason(null);
   return useMutation({
-    mutationFn: (payload: wizardApi.VenueTravelRuleSettingPayload) => wizardApi.updateTravelRuleSetting(payload),
+    mutationFn: (payload: wizardApi.VenueTravelRuleSettingPayload) => wizardApi.updateTravelRuleSetting({ ...payload, schedulePlanId: payload.schedulePlanId ?? seasonPlanId }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: TRAVEL_RULE_SETTING_KEY }),
     // FRT-27 — cf. useCreateVenueTravelTime : un échec du changement ne doit pas rester muet.
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
   });
 }
 
+/** Un créneau de la grille du planning de saison. */
 export function useCreateSlot() {
   const queryClient = useQueryClient();
+  const seasonPlanId = usePlanOrSeason(null);
   return useMutation({
-    mutationFn: (body: SlotPayload) => wizardApi.createSlot(body),
+    mutationFn: (body: SlotPayload) => wizardApi.createSlot({ ...body, schedulePlanId: body.schedulePlanId ?? seasonPlanId }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "venue_slots"] }),
   });
 }
@@ -272,48 +289,53 @@ export function useDeleteSlot() {
 
 // --- Occupations de gymnase : un moment où le gymnase n'est pas au club ---
 
-/** Les occupations d'une couche : la saison sans argument, sinon la grille de ce plan de période. */
+/** Les occupations d'une couche : le planning de saison sans argument, sinon la grille de ce plan de période. */
 export function useVenueOccupancies(schedulePlanId?: string) {
+  const planId = usePlanOrSeason(schedulePlanId);
   return useQuery({
-    queryKey: ["wizard", "venue_occupancies", schedulePlanId ?? "season"],
-    queryFn: () => wizardApi.listVenueOccupancies(schedulePlanId),
+    queryKey: ["wizard", "venue_occupancies", schedulePlanId ?? "season", planId],
+    queryFn: () => wizardApi.listVenueOccupancies(planId as string),
+    enabled: undefined !== planId,
     staleTime: 30_000,
   });
 }
 
 /**
- * Après une écriture d'occupation : la liste de la couche, et le compte du menu d'export du
- * planning (sa clé à lui, `["venue-occupancies", …]`) — la case « Afficher les occupations »
- * suit aussitôt dans le même onglet.
+ * Après une écriture d'occupation : les listes des couches, et le compte du menu d'export du planning (sa clé à lui,
+ * `["venue-occupancies", …]`) — la case « Afficher les occupations » suit aussitôt dans le même onglet. Toutes les
+ * couches se relisent : une occupation porte le vrai plan, planning de saison compris, pas la clé de son lecteur.
  */
-function invalidateOccupancies(queryClient: ReturnType<typeof useQueryClient>, schedulePlanId?: string): void {
-  void queryClient.invalidateQueries({ queryKey: ["wizard", "venue_occupancies", schedulePlanId ?? "season"] });
+function invalidateOccupancies(queryClient: ReturnType<typeof useQueryClient>): void {
+  void queryClient.invalidateQueries({ queryKey: ["wizard", "venue_occupancies"] });
   void queryClient.invalidateQueries({ queryKey: ["venue-occupancies"] });
 }
 
+/** Une occupation de la grille d'un plan de période, ou du planning de saison sans argument. */
 export function useCreateVenueOccupancy(schedulePlanId?: string) {
   const queryClient = useQueryClient();
+  const planId = usePlanOrSeason(schedulePlanId);
   return useMutation({
-    mutationFn: (body: Omit<wizardApi.VenueOccupancyPayload, "schedulePlanId">) => wizardApi.createVenueOccupancy({ ...body, schedulePlanId: schedulePlanId ?? null }),
-    onSuccess: () => invalidateOccupancies(queryClient, schedulePlanId),
+    mutationFn: (body: Omit<wizardApi.VenueOccupancyPayload, "schedulePlanId">) => wizardApi.createVenueOccupancy({ ...body, schedulePlanId: planId }),
+    onSuccess: () => invalidateOccupancies(queryClient),
   });
 }
 
-export function useUpdateVenueOccupancy(schedulePlanId?: string) {
+export function useUpdateVenueOccupancy() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: Omit<wizardApi.VenueOccupancyPayload, "schedulePlanId"> }) => wizardApi.updateVenueOccupancy(id, body),
-    onSuccess: () => invalidateOccupancies(queryClient, schedulePlanId),
+    onSuccess: () => invalidateOccupancies(queryClient),
   });
 }
 
-export function useDeleteVenueOccupancy(schedulePlanId?: string) {
+export function useDeleteVenueOccupancy() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => wizardApi.deleteVenueOccupancy(id),
-    onSuccess: () => invalidateOccupancies(queryClient, schedulePlanId),
+    onSuccess: () => invalidateOccupancies(queryClient),
   });
 }
+
 
 // --- Period-editable structure (F1): slots + team overrides scoped to a period ---
 
@@ -343,27 +365,36 @@ export function useGridSlots(schedulePlanId: string | null) {
   return null === schedulePlanId ? seasonal : period;
 }
 
-// --- #8 : le mode d'un gymnase pour une période (sparse) + la reprise de sa grille ---
 
+// --- #8 : la ligne d'un gymnase dans une période (sa case, son masque) + les gestes de grille ---
+
+/** La ligne d'un gymnase, vue par les écrans de période : décoché → `DISABLED`, fermeture levée → `BLANK`. */
+function venueLineView(line: wizardApi.PlanVenue): wizardApi.VenuePeriodOverride {
+  const mode = !line.participates ? "DISABLED" : line.closureLifted ? "BLANK" : null;
+
+  return { id: line.id, schedulePlanId: line.schedulePlanId, venueId: line.venueId, mode, dayOverrides: line.dayOverrides };
+}
+
+/** Les lignes des gymnases d'un plan de période (`/api/plan_venues`), vues par les écrans de période. */
 export function useVenuePeriodOverrides(schedulePlanId: string | null) {
   return useQuery({
     queryKey: ["wizard", "venue_period_overrides", schedulePlanId],
-    queryFn: () => wizardApi.listVenuePeriodOverrides(schedulePlanId as string),
+    queryFn: async () => (await wizardApi.listPlanVenues(schedulePlanId as string)).map(venueLineView),
     enabled: null !== schedulePlanId,
     staleTime: 30_000,
   });
 }
 
 /**
- * Toute écriture de mode PEUT refaire la grille du gymnase côté serveur (VIERGE la vide,
- * le retour à « hériter » depuis VIERGE la recopie). On invalide donc les créneaux de la
- * période EN PLUS des overrides — sans quoi l'écran affiche une grille que le serveur
- * vient de détruire, et le gestionnaire épingle sur des créneaux qui n'existent plus.
+ * Un geste de grille refait la grille du gymnase côté serveur (« Vider » la vide, « Reprendre » la recopie). On invalide
+ * donc les créneaux de la période EN PLUS des lignes — sans quoi l'écran affiche une grille que le serveur vient de
+ * détruire, et le gestionnaire épingle sur des créneaux qui n'existent plus.
  */
 function invalidatePeriodGrid(queryClient: ReturnType<typeof useQueryClient>, schedulePlanId: string | null): void {
   void queryClient.invalidateQueries({ queryKey: ["wizard", "venue_period_overrides", schedulePlanId] });
+  void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_venues", schedulePlanId] });
   void queryClient.invalidateQueries({ queryKey: ["wizard", "period_slots", schedulePlanId] });
-  // Indispo informative (2026-08-18) : un changement de mode OU de masque jour change
+  // Indispo informative (2026-08-18) : un changement de case OU de masque jour change
   // l'ÉTAT EFFECTIF que `/calendar-entries/{id}/conflicts` sert (`effectiveClosedWeekdays`,
   // `disabledVenueIds`). La rangée de coches jour et le bandeau LISENT cet endpoint — sans
   // l'invalider, ils resteraient périmés (la clé est par entryId, on invalide le préfixe).
@@ -381,50 +412,33 @@ function invalidatePeriodGrid(queryClient: ReturnType<typeof useQueryClient>, sc
   void queryClient.invalidateQueries({ queryKey: ["venue-occupancies"] });
 }
 
-/**
- * Upsert d'un réglage (période, gymnase) : mode ET/OU masque jour. Le PUT du serveur REMPLACE
- * mode + masque — l'appelant envoie donc l'ÉTAT COMPLET voulu (mode préservé, masque complet).
- * `existingId` absent → POST (création), présent → PUT. Pour REVENIR au défaut « hériter » (mode
- * null ET masque vide), utiliser `useClearVenuePeriodMode` (DELETE) — une ligne vide serait refusée.
- */
-export function useSetVenuePeriodMode(schedulePlanId: string | null) {
+/** Écrit la ligne d'un gymnase de la période (masque de jours, fermeture levée) : écriture partielle, la grille n'est jamais touchée. */
+export function useUpdatePeriodVenueLine(schedulePlanId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ venueId, mode = null, dayOverrides = null, existingId }: { venueId: string; mode?: wizardApi.VenuePeriodMode | null; dayOverrides?: wizardApi.VenueDayMask | null; existingId?: string }) =>
-      undefined === existingId
-        ? wizardApi.createVenuePeriodOverride({ schedulePlanId: schedulePlanId as string, venueId, mode, dayOverrides })
-        : wizardApi.updateVenuePeriodOverride(existingId, { schedulePlanId: schedulePlanId as string, venueId, mode, dayOverrides }),
+    mutationFn: ({ id, body }: { id: string; body: wizardApi.PlanVenuePayload }) => wizardApi.updatePlanVenue(id, body),
     onSuccess: () => invalidatePeriodGrid(queryClient, schedulePlanId),
   });
 }
 
-/** Retour au défaut « hériter » : réactive un gymnase désactivé sans toucher à sa grille. */
-export function useClearVenuePeriodMode(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteVenuePeriodOverride(id),
-    onSuccess: () => invalidatePeriodGrid(queryClient, schedulePlanId),
-  });
-}
-
-/** « Reprendre la grille du planning principal » — destructif, confirmé côté UI. */
+/** « Reprendre la grille du planning principal » sur la ligne du gymnase — destructif, confirmé côté UI. */
 export function useResetVenuePeriodGrid(schedulePlanId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (venueId: string) => wizardApi.resetVenuePeriodGrid(schedulePlanId as string, venueId),
+    mutationFn: (lineId: string) => wizardApi.resetPlanVenueGrid(lineId),
     onSuccess: () => invalidatePeriodGrid(queryClient, schedulePlanId),
   });
 }
 
-/** « Vider la grille » — ACTION atomique (pas un PUT de mode BLANK, qui serait un no-op
- *  quand le mode ne change pas). Destructif, confirmé côté UI. */
+/** « Vider la grille » sur la ligne du gymnase — ACTION atomique, rejouable. Destructif, confirmé côté UI. */
 export function useClearVenuePeriodGrid(schedulePlanId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (venueId: string) => wizardApi.clearVenuePeriodGrid(schedulePlanId as string, venueId),
+    mutationFn: (lineId: string) => wizardApi.clearPlanVenueGrid(lineId),
     onSuccess: () => invalidatePeriodGrid(queryClient, schedulePlanId),
   });
 }
+
 
 export function useCreatePeriodSlot(schedulePlanId: string | null) {
   const queryClient = useQueryClient();
@@ -540,54 +554,22 @@ export function useActiveTeams(schedulePlanId: string | null): { teams: Team[]; 
   return { teams: activeTeams(teams, pausedIds), pausedIds, layerRead };
 }
 
+/** Les lignes des équipes d'un plan de période (`/api/plan_teams`), vues par les écrans de période (`isActive` = la case). */
 export function useTeamPeriodOverrides(schedulePlanId: string | null) {
   return useQuery({
     queryKey: ["wizard", "team_period_overrides", schedulePlanId],
-    queryFn: () => wizardApi.listTeamPeriodOverrides(schedulePlanId as string),
+    queryFn: async (): Promise<wizardApi.TeamPeriodOverride[]> =>
+      (await wizardApi.listPlanTeams(schedulePlanId as string)).map((line) => ({
+        id: line.id,
+        schedulePlanId: line.schedulePlanId,
+        teamId: line.teamId,
+        isActive: line.participates,
+        sessionsPerWeek: line.sessionsPerWeek,
+        maxSessionsPerDay: line.maxSessionsPerDay,
+        source: line.source,
+      })),
     enabled: null !== schedulePlanId,
     staleTime: 30_000,
-  });
-}
-
-export function useCreateTeamPeriodOverride(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: wizardApi.TeamPeriodOverridePayload) => wizardApi.createTeamPeriodOverride(body),
-    // Return the invalidation promise so mutateAsync awaits the refetch — a batch ramp
-    // keeps `busy` until the overrides list is fresh (no click on stale state).
-    // P2-60 — un override de séances change S(T), donc R(T) : invalider aussi le budget solo.
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", schedulePlanId] });
-      // Ces réglages sont les lignes du plan : la ligne affichée à l’étape Équipes (plafond, séances) se relit.
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", schedulePlanId] });
-      invalidateSoloBudgets(queryClient);
-    },
-  });
-}
-
-export function useUpdateTeamPeriodOverride(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: wizardApi.TeamPeriodOverridePayload }) => wizardApi.updateTeamPeriodOverride(id, body),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", schedulePlanId] });
-      // Ces réglages sont les lignes du plan : la ligne affichée à l’étape Équipes (plafond, séances) se relit.
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", schedulePlanId] });
-      invalidateSoloBudgets(queryClient);
-    },
-  });
-}
-
-export function useDeleteTeamPeriodOverride(schedulePlanId: string | null) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteTeamPeriodOverride(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "team_period_overrides", schedulePlanId] });
-      // Ces réglages sont les lignes du plan : la ligne affichée à l’étape Équipes (plafond, séances) se relit.
-      void queryClient.invalidateQueries({ queryKey: ["wizard", "plan_teams", schedulePlanId] });
-      invalidateSoloBudgets(queryClient);
-    },
   });
 }
 
@@ -728,27 +710,30 @@ export function useEntryConstraints(calendarEntryId?: string | null, enabled = t
 }
 
 /**
- * Server-backed reservations (team→slot HARD pins), scoped base vs period overlay.
+ * Server-backed reservations (team→slot HARD pins) d'un planning : le planning de saison (`schedulePlanId` null), ou
+ * un plan de période.
  *
- * `enabled` n'est PAS déductible de `schedulePlanId` : `null` y est AMBIGU — c'est l'ancre
- * légitime du socle, et aussi ce que vaut un plan pas encore résolu. Sans ce drapeau, la
- * fenêtre de chargement d'une période sert les réservations DU SOCLE en les faisant passer
- * pour celles de la période (récap faux, avertissements faux). L'appelant tranche avec le
- * `ready` de `usePeriodAnchor` — lui seul sait s'il est en mode période.
+ * `enabled` n'est PAS déductible de `schedulePlanId` : `null` y est AMBIGU — c'est le planning de saison, et aussi ce
+ * que vaut un plan de période pas encore résolu. Sans ce drapeau, la fenêtre de chargement d'une période sert les
+ * réservations DU PLANNING DE SAISON en les faisant passer pour celles de la période (récap faux, avertissements faux).
+ * L'appelant tranche avec l'état de `usePeriodAnchor` — lui seul sait s'il est en mode période.
  */
 export function useReservations(schedulePlanId?: string | null, enabled = true) {
+  const planId = usePlanOrSeason(schedulePlanId);
   return useQuery({
-    queryKey: ["wizard", "reservations", schedulePlanId ?? "base"],
-    queryFn: () => wizardApi.listReservations(schedulePlanId ? { schedulePlanId } : undefined),
-    enabled,
+    queryKey: ["wizard", "reservations", schedulePlanId ?? "base", planId],
+    queryFn: () => wizardApi.listReservations({ schedulePlanId: planId as string }),
+    enabled: enabled && undefined !== planId,
     staleTime: 30_000,
   });
 }
 
+/** Une réservation ; sans plan nommé, celle du planning de saison. */
 export function useCreateReservation() {
   const queryClient = useQueryClient();
+  const seasonPlanId = usePlanOrSeason(null);
   return useMutation({
-    mutationFn: (body: wizardApi.ReservationPayload) => wizardApi.createReservation(body),
+    mutationFn: (body: wizardApi.ReservationPayload) => wizardApi.createReservation({ ...body, schedulePlanId: body.schedulePlanId ?? seasonPlanId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "reservations"] });
       invalidateSoloBudgets(queryClient);
@@ -769,11 +754,12 @@ export function useDeleteReservation() {
   });
 }
 
-/** P2-46 PR-3 — pose un groupe de mutualisation sur une case : UN appel au rail batch pour ses N réservations. */
+/** P2-46 PR-3 — pose un groupe de mutualisation sur une case : UN appel au rail batch pour ses N réservations ; sans plan nommé, au planning de saison. */
 export function useCreateGroupReservation() {
   const queryClient = useQueryClient();
+  const seasonPlanId = usePlanOrSeason(null);
   return useMutation({
-    mutationFn: (body: wizardApi.GroupReservationPayload) => wizardApi.createGroupReservation(body),
+    mutationFn: (body: wizardApi.GroupReservationPayload) => wizardApi.createGroupReservation({ ...body, schedulePlanId: body.schedulePlanId ?? seasonPlanId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "reservations"] });
       invalidateSoloBudgets(queryClient);
@@ -782,24 +768,26 @@ export function useCreateGroupReservation() {
 }
 
 /**
- * Les BLOCS de mutualisation (P2-51) de la portée courante — socle (`schedulePlanId` null) ou
- * période (un UUID). Même patron que `useReservations`, y compris l'ambiguïté du `null`
- * (`enabled` non déductible de `schedulePlanId`). En portée socle le provider renvoie socle ET
- * périodes : le consommateur filtre `null === schedulePlanId`.
+ * Les BLOCS de mutualisation (P2-51) d'un planning — le planning de saison (`schedulePlanId` null) ou un plan de
+ * période. Même patron que `useReservations`, y compris l'ambiguïté du `null` (`enabled` non déductible de
+ * `schedulePlanId`). Le serveur ne sert que les blocs du planning lu.
  */
 export function useSharedTrainingBlocks(schedulePlanId?: string | null, enabled = true) {
+  const planId = usePlanOrSeason(schedulePlanId);
   return useQuery({
-    queryKey: ["wizard", "shared_training_blocks", schedulePlanId ?? "base"],
-    queryFn: () => wizardApi.listSharedTrainingBlocks(schedulePlanId ? { schedulePlanId } : undefined),
-    enabled,
+    queryKey: ["wizard", "shared_training_blocks", schedulePlanId ?? "base", planId],
+    queryFn: () => wizardApi.listSharedTrainingBlocks({ schedulePlanId: planId as string }),
+    enabled: enabled && undefined !== planId,
     staleTime: 30_000,
   });
 }
 
+/** Un bloc ; sans plan nommé, celui du planning de saison. */
 export function useCreateSharedTrainingBlock() {
   const queryClient = useQueryClient();
+  const seasonPlanId = usePlanOrSeason(null);
   return useMutation({
-    mutationFn: (body: wizardApi.SharedTrainingBlockPayload) => wizardApi.createSharedTrainingBlock(body),
+    mutationFn: (body: wizardApi.SharedTrainingBlockPayload) => wizardApi.createSharedTrainingBlock({ ...body, schedulePlanId: body.schedulePlanId ?? seasonPlanId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "shared_training_blocks"] });
       invalidateSoloBudgets(queryClient);
@@ -840,10 +828,11 @@ export function useDeleteSharedTrainingBlock() {
  * front n'invente pas la règle « s'entraîne uniquement en groupe ».
  */
 export function useTeamSoloBudgets(schedulePlanId?: string | null, enabled = true) {
+  const planId = usePlanOrSeason(schedulePlanId);
   return useQuery({
-    queryKey: ["wizard", "team_solo_budgets", schedulePlanId ?? "base"],
-    queryFn: () => wizardApi.listTeamSoloBudgets(schedulePlanId ?? null),
-    enabled,
+    queryKey: ["wizard", "team_solo_budgets", schedulePlanId ?? "base", planId],
+    queryFn: () => wizardApi.listTeamSoloBudgets(planId as string),
+    enabled: enabled && undefined !== planId,
     staleTime: 30_000,
   });
 }
@@ -925,33 +914,34 @@ export function useRetakeSeasonRules(planId: string) {
  * basculant). Même patron que `useReservations`/`useSharedTrainingBlocks`.
  */
 export function useImplicitRuleSettings(schedulePlanId: string | null = null) {
+  const planId = usePlanOrSeason(schedulePlanId);
   return useQuery({
-    queryKey: ["wizard", "implicit_rule_settings", schedulePlanId ?? "season"],
-    queryFn: () => wizardApi.listImplicitRuleSettings(schedulePlanId),
+    queryKey: ["wizard", "implicit_rule_settings", schedulePlanId ?? "season", planId],
+    queryFn: () => wizardApi.listImplicitRuleSettings(planId as string),
+    enabled: undefined !== planId,
     staleTime: 30_000,
   });
 }
 
-/** PUT d'un réglage. La portée voyage dans le CORPS (uniquement en période — corps saison inchangé). */
+/** PUT d'un réglage. La portée voyage dans le CORPS, planning de saison compris. */
 export function useUpdateImplicitRuleSetting(schedulePlanId: string | null = null) {
   const queryClient = useQueryClient();
+  const planId = usePlanOrSeason(schedulePlanId);
   return useMutation({
-    mutationFn: ({ ruleKey, body }: { ruleKey: string; body: wizardApi.ImplicitRuleSettingPayload }) =>
-      wizardApi.updateImplicitRuleSetting(ruleKey, null === schedulePlanId ? body : { ...body, schedulePlanId }),
+    mutationFn: ({ ruleKey, body }: { ruleKey: string; body: wizardApi.ImplicitRuleSettingPayload }) => wizardApi.updateImplicitRuleSetting(ruleKey, { ...body, schedulePlanId: planId }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "implicit_rule_settings", schedulePlanId ?? "season"] }),
   });
 }
 
 /**
- * « Réinitialiser » une règle : DELETE par clé. Portée saison → suppression (retour au défaut) ;
- * portée période (`?schedulePlanId=`) → le serveur RE-COPIE la valeur de saison. On garde l'appel
- * saison à UN seul argument (corps de requête inchangé hors période).
+ * « Réinitialiser » une règle : DELETE par clé (`?schedulePlanId=`). Planning de saison → suppression (retour au
+ * défaut) ; plan de période → le serveur RE-COPIE la valeur de saison.
  */
 export function useResetImplicitRuleSetting(schedulePlanId: string | null = null) {
   const queryClient = useQueryClient();
+  const planId = usePlanOrSeason(schedulePlanId);
   return useMutation({
-    mutationFn: (ruleKey: string) =>
-      null === schedulePlanId ? wizardApi.resetImplicitRuleSetting(ruleKey) : wizardApi.resetImplicitRuleSetting(ruleKey, schedulePlanId),
+    mutationFn: (ruleKey: string) => wizardApi.resetImplicitRuleSetting(ruleKey, planId as string),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "implicit_rule_settings", schedulePlanId ?? "season"] }),
   });
 }

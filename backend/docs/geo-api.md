@@ -376,8 +376,8 @@ Mécanique commune :
   toute autre valeur de chemin rend **404** côté `GET` et `PUT` (le provider et le processor
   vérifient tous les deux `VenueTravelRuleSettingResource::RULE_KEY` : aucun alias silencieux sur
   l'unique réglage le jour où une 2ᵉ clé existera).
-- **Le plan** : `?schedulePlanId=` (GET) ou `schedulePlanId` dans le corps (PUT) ; absent = le
-  planning de saison (`SoclePlan::fromApi`).
+- **Le plan** : `?schedulePlanId=` (GET) ou `schedulePlanId` dans le corps (PUT) ; absent :
+  refusé 422 « Le planning visé est obligatoire. » (`SoclePlan::PLAN_REQUIRED`) ; le planning de saison se nomme par son identifiant.
 - **`GET`** rend la ligne du plan, ou les défauts (`PREFERRED`/20/20, `isDefault` vrai) pour un
   planning de saison sans ligne — `{ruleKey, intensity, toleranceMinutes, defaultMinutes, isDefault}`.
   Lecture ouverte (pas de garde management). Identifiant mal formé : **400** ; plan inconnu, d'un

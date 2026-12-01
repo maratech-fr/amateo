@@ -202,9 +202,8 @@ export interface VenueOccupancy {
   schedulePlanId: string | null;
 }
 
-/** Les occupations de la couche affichée (saison si null) — celles d'un gymnase existant seulement. */
-export const getVenueOccupancies = (schedulePlanId: string | null): Promise<VenueOccupancy[]> =>
-  collectionAll<VenueOccupancy>("venue_occupancies", null === schedulePlanId ? undefined : { schedulePlanId });
+/** Les occupations de la couche affichée (le plan visé, planning de saison compris) — celles d'un gymnase existant seulement. */
+export const getVenueOccupancies = (schedulePlanId: string): Promise<VenueOccupancy[]> => collectionAll<VenueOccupancy>("venue_occupancies", { schedulePlanId });
 
 export interface Slot {
   id: string;
@@ -1337,14 +1336,12 @@ export interface ValidateImpact {
 export const getValidateImpact = (scheduleId: string): Promise<ValidateImpact> => api.get(`schedules/${scheduleId}/validate-impact`).json<ValidateImpact>();
 export const getDiagnostics = (scheduleId: string): Promise<Diagnostic[]> => collection<Diagnostic>("schedule_diagnostics", { scheduleId });
 /**
- * Les créneaux de la COUCHE d'une version : le socle (aucun filtre → le provider
- * restreint à `schedulePlanId IS NULL`) ou la grille que possède un plan de période
- * (#8). Sans ce filtre, l'écran affichait les cases vides de la SAISON sur un planning
+ * Les créneaux de la COUCHE d'une version : la grille du planning de saison ou celle que possède un plan de période
+ * (#8) ; le serveur exige le plan visé. Sans ce filtre, l'écran affichait les cases vides de la SAISON sur un planning
  * de période, alors que l'export PDF remis aux coachs listait celles de la période :
  * deux vues du même planning qui ne coïncidaient pas.
  */
-export const getTrainingSlots = (schedulePlanId: string | null): Promise<VenueTrainingSlot[]> =>
-  collectionAll<VenueTrainingSlot>("venue_training_slots", null === schedulePlanId ? undefined : { schedulePlanId });
+export const getTrainingSlots = (schedulePlanId: string): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots", { schedulePlanId });
 export const getCategories = (): Promise<Category[]> => collectionAll<Category>("sport_categories");
 /** Toutes les contraintes du club — le wrap de créneau (F1) filtre côté client celles qui
  *  s'appliquent au créneau sélectionné (composition, pas de calcul serveur). */

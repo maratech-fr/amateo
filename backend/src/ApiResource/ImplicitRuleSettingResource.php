@@ -31,8 +31,10 @@ use Symfony\Component\Serializer\Attribute\Groups;
 #[ApiResource(shortName: 'ImplicitRuleSetting', operations: [
     new GetCollection,
     new Get,
-    new Put,
-    new Delete,
+    // L'écriture nomme son planning dans le corps (PUT) ou la requête (DELETE) : le processeur le contrôle, sans lecture
+    // préalable (la lecture exige `?schedulePlanId=`).
+    new Put(read: false),
+    new Delete(read: false),
 ], input: ImplicitRuleSettingInput::class, paginationEnabled: false, provider: ImplicitRuleSettingStateProvider::class, processor: ImplicitRuleSettingStateProcessor::class)]
 #[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class ImplicitRuleSettingResource

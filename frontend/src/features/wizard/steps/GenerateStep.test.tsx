@@ -39,7 +39,7 @@ vi.mock("@/shared/session/queries", () => ({
 }));
 vi.mock("@/features/cockpit/queries", () => ({
   useCalendarEntry: () => ({ data: null === h.entryId ? null : { id: h.entryId, periodType: h.entryPeriodType } }),
-  usePeriodAnchor: () => ("period" === h.mode && null !== h.planId ? { state: "period", planId: h.planId } : { state: "base", planId: null }),
+  usePeriodAnchor: () => ("period" === h.mode && null !== h.planId ? { state: "period", planId: h.planId } : { state: "absent", planId: null }),
   anchorIsWritable: () => true,
 }));
 vi.mock("@/features/planning/queries", () => ({

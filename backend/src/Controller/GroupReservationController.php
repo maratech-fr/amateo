@@ -55,7 +55,6 @@ final class GroupReservationController extends AbstractController implements Sea
         private readonly EntityManagerInterface $entityManager,
         private readonly PlanVenueClosures $planVenueClosures,
         private readonly ReservationGroupOccupancy $reservationGroupOccupancy,
-        private readonly SoclePlan $soclePlan,
     ) {}
 
     /**
@@ -97,7 +96,10 @@ final class GroupReservationController extends AbstractController implements Sea
         if (!$this->isUuid($targetId) || !$this->isUuid($venueId)) {
             return $this->json(['error' => 'Identifiant invalide.'], Response::HTTP_BAD_REQUEST);
         }
-        if (null !== $schedulePlanId && (!\is_string($schedulePlanId) || !$this->isUuid($schedulePlanId))) {
+        if (null === $schedulePlanId || '' === $schedulePlanId) {
+            return $this->json(['error' => SoclePlan::PLAN_REQUIRED], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        if (!\is_string($schedulePlanId) || !$this->isUuid($schedulePlanId)) {
             return $this->json(['error' => 'Identifiant de planning invalide.'], Response::HTTP_BAD_REQUEST);
         }
         // PARITÉ des bornes avec `ReservationInput` (#[Assert\Range]) : sans elles, `dayOfWeek: 8`
@@ -131,8 +133,7 @@ final class GroupReservationController extends AbstractController implements Sea
             return $this->json(['error' => 'Mutualisation introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        // Frontière de l'API : `null` = le socle, rangé sur le plan de saison de la saison du bloc.
-        return $this->reserveBlock($block, $venueId, $dayOfWeek, $startTime, $durationMinutes, $this->soclePlan->fromApi(\is_string($schedulePlanId) ? $schedulePlanId : null, $block->getSeasonId()));
+        return $this->reserveBlock($block, $venueId, $dayOfWeek, $startTime, $durationMinutes, $schedulePlanId);
     }
 
     /**

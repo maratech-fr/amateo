@@ -26,7 +26,7 @@ class VenueTrainingSlotStateProvider extends AbstractStateProvider
      */
     protected function mapEntityToOutput(object $entity): VenueTrainingSlotResource
     {
-        return VenueTrainingSlotResource::fromEntity($entity, $this->planToApi($entity->getSchedulePlanId(), $entity->getSeasonId()));
+        return VenueTrainingSlotResource::fromEntity($entity);
     }
 
     /**
@@ -56,15 +56,9 @@ class VenueTrainingSlotStateProvider extends AbstractStateProvider
                 $qb->andWhere('e.seasonId = :seasonId')->setParameter('seasonId', $seasonId);
             }
 
-            // Period-editable structure: ?schedulePlanId=<id> lists that period's own
-            // slots; ABSENT ⇒ SEASONAL only (the season plan, lot 4) so the wizard's
-            // seasonal editor never shows a period's borrowed slots.
-            $readPlanId = $this->uuidQueryParam($request, 'schedulePlanId') ?? $this->soclePlanOfRead($clubId, $seasonId);
-            if (null === $readPlanId) {
-                $qb->andWhere('1 = 0'); // aucune saison : aucun socle à lire
-            } else {
-                $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $readPlanId);
-            }
+            // La grille d'un seul planning, planning de saison compris : l'écran de saison ne montre jamais les copies
+            // d'une période.
+            $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $this->requestedPlanOfRead());
         }
 
         // Deterministic total order: dayOfWeek/startTime are not unique, so add the

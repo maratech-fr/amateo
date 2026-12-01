@@ -66,6 +66,9 @@ final class GroupReservationApiTest extends WebTestCase
 
     private string $token;
 
+    /** Le planning de saison : le planning visé se nomme, planning de saison compris (lot 6, PR 8c). */
+    private string $seasonPlanId = '';
+
     // ── (a) EXCLUSIVITÉ ──────────────────────────────────────────────────────────
 
     // ── (b) RÉCIPROQUE ───────────────────────────────────────────────────────────
@@ -499,7 +502,7 @@ final class GroupReservationApiTest extends WebTestCase
         $t1 = $this->team(2);
         $t2 = $this->team(2);
 
-        [$status, $body] = $this->postBlockResource(['teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1, 'schedulePlanId' => null, 'label' => 'SM Shooting']);
+        [$status, $body] = $this->postBlockResource(['teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanId, 'label' => 'SM Shooting']);
         self::assertSame(201, $status, 'le bloc se crée : ' . json_encode($body, \JSON_UNESCAPED_UNICODE));
         self::assertSame('SM Shooting', $body['label'] ?? null, 'le POST accepte et persiste le nom du groupe (label)');
 
@@ -514,7 +517,7 @@ final class GroupReservationApiTest extends WebTestCase
         $t2 = $this->team(2);
 
         $tooLong = str_repeat('é', SharedTrainingBlock::LABEL_MAX_LENGTH + 1);
-        [$status] = $this->postBlockResource(['teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1, 'schedulePlanId' => null, 'label' => $tooLong]);
+        [$status] = $this->postBlockResource(['teamIds' => [$t1->getId(), $t2->getId()], 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanId, 'label' => $tooLong]);
         self::assertSame(422, $status, \sprintf('un nom de groupe > %d caractères est refusé (jamais une troncature/500)', SharedTrainingBlock::LABEL_MAX_LENGTH));
     }
 
@@ -557,7 +560,7 @@ final class GroupReservationApiTest extends WebTestCase
         $this->season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
         $this->em->flush();
-        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        $this->seasonPlanId = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         $this->token = $container->get(JWTTokenManagerInterface::class)->create($this->user);
     }
@@ -682,7 +685,7 @@ final class GroupReservationApiTest extends WebTestCase
             'dayOfWeek' => $dayOfWeek,
             'startTime' => $startTime,
             'durationMinutes' => 90,
-            'schedulePlanId' => $planId,
+            'schedulePlanId' => $planId ?? $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
     }
 
@@ -799,7 +802,7 @@ final class GroupReservationApiTest extends WebTestCase
             'dayOfWeek' => $dayOfWeek,
             'startTime' => $startTime,
             'durationMinutes' => 90,
-            'schedulePlanId' => $planId,
+            'schedulePlanId' => $planId ?? $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
     }
 
@@ -814,7 +817,7 @@ final class GroupReservationApiTest extends WebTestCase
             'dayOfWeek' => $dayOfWeek,
             'startTime' => $startTime,
             'durationMinutes' => $durationMinutes,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
     }
 
@@ -829,7 +832,7 @@ final class GroupReservationApiTest extends WebTestCase
             'dayOfWeek' => $dayOfWeek,
             'startTime' => $startTime,
             'durationMinutes' => $durationMinutes,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
     }
 

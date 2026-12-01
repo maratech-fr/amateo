@@ -116,9 +116,9 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): VenueTrainingSlot
     {
         $entity = new VenueTrainingSlot;
-        // Period slot vs seasonal (the season plan, `null` at the API) — set only on create;
-        // a slot never migrates between the seasonal and a period layer.
-        $planId = $this->planFromApi($input->schedulePlanId);
+        // La grille du planning nommé, planning de saison compris — posé à la création seulement : un créneau ne
+        // migre jamais d'un planning à l'autre.
+        $planId = $this->requiredPlan($input->schedulePlanId);
         $this->assertSchedulePlanExists($this->entityManager, $planId);
         $entity->setSchedulePlanId($planId);
         if (null !== $input->venueId) {
@@ -187,12 +187,12 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
      */
     protected function mapEntityToOutput(object $entity): VenueTrainingSlotResource
     {
-        return VenueTrainingSlotResource::fromEntity($entity, $this->planToApi($entity->getSchedulePlanId(), $entity->getSeasonId()));
+        return VenueTrainingSlotResource::fromEntity($entity);
     }
 
     /**
      * RGPD — écrit UNE ligne `grid.changed` pour un créneau de grille (création ou édition). Details
-     * sans PII : id du gymnase, plan de période (ou null = créneau de saison), jour/heure avant/après.
+     * sans PII : id du gymnase, planning du créneau, jour/heure avant/après.
      *
      * @param array{dayOfWeek: int, startTime: string}|null $before
      */

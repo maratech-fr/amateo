@@ -157,6 +157,49 @@ abstract class BaseContext implements Context
     }
 
     /**
+     * Le planning de saison de la saison que voit ce compte (`GET /api/me` → `seasonPlan.id`, saison choisie par
+     * `X-Season-Id` le cas échéant) : le planning visé se nomme, planning de saison compris (lot 6, PR 8c).
+     *
+     * @param array<string, string> $headers
+     */
+    protected function seasonPlanIdFor(string $token, array $headers = []): string
+    {
+        $me = $this->apiGet('me', $token, $headers)['json'];
+        $planId = \is_array($me['seasonPlan'] ?? null) ? ($me['seasonPlan']['id'] ?? null) : null;
+        if (!\is_string($planId) || '' === $planId) {
+            throw new RuntimeException('/api/me ne sert aucun planning de saison');
+        }
+
+        return $planId;
+    }
+
+    /**
+     * La ligne d'une équipe ou d'un gymnase dans un plan, lue par l'API (`GET /api/plan_teams|plan_venues?schedulePlanId=`) :
+     * les réglages d'une période s'écrivent par cette ligne (lot 6, PR 8c). Lève si l'API refuse ou si la ligne manque.
+     *
+     * @param 'plan_teams'|'plan_venues' $route
+     *
+     * @return array<string, mixed>
+     */
+    protected function planLine(string $route, string $planId, string $objectId, string $token): array
+    {
+        $field = 'plan_teams' === $route ? 'teamId' : 'venueId';
+        $read = $this->apiGet(\sprintf('%s?schedulePlanId=%s', $route, $planId), $token);
+        if (200 !== $read['status']) {
+            throw new RuntimeException(\sprintf('lire les lignes du plan (%s) a répondu %d (200 attendu)', $route, $read['status']));
+        }
+        $rows = \is_array($read['json']['member'] ?? null) ? $read['json']['member'] : $read['json'];
+        foreach ($rows as $row) {
+            if (\is_array($row) && $objectId === ($row[$field] ?? null) && \is_string($row['id'] ?? null)) {
+                /* @var array<string, mixed> $row */
+                return $row;
+            }
+        }
+
+        throw new RuntimeException(\sprintf('l\'objet %s n\'a pas de ligne dans le plan %s', $objectId, $planId));
+    }
+
+    /**
      * @param array<string, string> $headers
      *
      * @return array{status: int, json: array<mixed>}

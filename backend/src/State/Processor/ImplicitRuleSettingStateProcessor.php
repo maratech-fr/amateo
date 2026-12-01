@@ -67,8 +67,8 @@ final class ImplicitRuleSettingStateProcessor implements ProcessorInterface
         }
 
         if ($operation instanceof DeleteOperationInterface) {
-            // ADR-0002 inv. 5 — la portée d'un DELETE se lit en QUERY (`?schedulePlanId=`).
-            $planId = $this->soclePlan->fromApi($request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null, $seasonId);
+            // La portée d'un DELETE se lit en QUERY (`?schedulePlanId=`), planning de saison compris.
+            $planId = $this->requiredPlan('' === $request?->query->get('schedulePlanId') || !$request instanceof Request ? null : $this->uuidQueryParam($request, 'schedulePlanId'));
             $this->assertSchedulePlanExists($this->entityManager, $planId);
             $this->reset($clubId, $seasonId, $planId, $ruleKey);
 
@@ -78,7 +78,7 @@ final class ImplicitRuleSettingStateProcessor implements ProcessorInterface
         \assert($data instanceof ImplicitRuleSettingInput);
 
         // La portée d'un PUT se lit dans le CORPS (`schedulePlanId`) — jamais mélanger les deux.
-        $planId = $this->soclePlan->fromApi($data->schedulePlanId, $seasonId);
+        $planId = $this->requiredPlan($data->schedulePlanId);
         $this->assertSchedulePlanExists($this->entityManager, $planId);
 
         return $this->upsert($clubId, $seasonId, $planId, $ruleKey, $data);

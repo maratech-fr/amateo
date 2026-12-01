@@ -25,8 +25,8 @@ trait PosesVenueOccupancyTrait
     private array $occupationsPosees = [];
 
     /**
-     * Pose une occupation (saison si `$schedulePlanId` est nul, sinon dans la grille de ce plan de
-     * période) et mémorise son identifiant pour le nettoyage.
+     * Pose une occupation (planning de saison si `$schedulePlanId` est nul, sinon dans la grille de ce plan de
+     * période ; le plan se nomme toujours à l'API, lot 6, PR 8c) et mémorise son identifiant pour le nettoyage.
      *
      * @return array{status: int, json: array<mixed>}
      */
@@ -39,9 +39,7 @@ trait PosesVenueOccupancyTrait
             'durationMinutes' => $durationMinutes,
             'label' => $label,
         ];
-        if (null !== $schedulePlanId) {
-            $body['schedulePlanId'] = $schedulePlanId;
-        }
+        $body['schedulePlanId'] = $schedulePlanId ?? $this->seasonPlanIdFor($token);
 
         $posed = $this->apiPost('venue_occupancies', $body, $token);
         $id = $posed['json']['id'] ?? null;
@@ -72,7 +70,7 @@ trait PosesVenueOccupancyTrait
      */
     private function occupationsListees(string $token, string $venueId, ?string $schedulePlanId = null): array
     {
-        $query = 'venueId=' . rawurlencode($venueId) . (null === $schedulePlanId ? '' : '&schedulePlanId=' . rawurlencode($schedulePlanId));
+        $query = 'venueId=' . rawurlencode($venueId) . '&schedulePlanId=' . rawurlencode($schedulePlanId ?? $this->seasonPlanIdFor($token));
         $rows = [];
         foreach ($this->toutesLesPages('venue_occupancies?' . $query, $token, 'liste des occupations') as $item) {
             $rows[] = [
@@ -101,7 +99,7 @@ trait PosesVenueOccupancyTrait
     private function plageLibre(string $token, string $venueId, int $durationMinutes, array $days, ?string $schedulePlanId = null, array $alsoBusy = []): array
     {
         $busy = $alsoBusy;
-        $query = 'venueId=' . rawurlencode($venueId) . (null === $schedulePlanId ? '' : '&schedulePlanId=' . rawurlencode($schedulePlanId));
+        $query = 'venueId=' . rawurlencode($venueId) . '&schedulePlanId=' . rawurlencode($schedulePlanId ?? $this->seasonPlanIdFor($token));
         foreach ($this->toutesLesPages('venue_training_slots?' . $query, $token, 'liste des créneaux') as $slot) {
             $start = $this->minutesDe($this->heureMurale($slot['startTime'] ?? null));
             $busy[] = [(int) ($slot['dayOfWeek'] ?? 0), $start, $start + (int) ($slot['durationMinutes'] ?? 0)];

@@ -24,7 +24,7 @@ vi.mock("@/features/matches/queries", () => ({
 vi.mock("@/features/cockpit/queries", () => ({
   useSchedulePlanForEntry: () => ({ data: { id: "plan-1" }, isLoading: false }),
   usePeriodAnchor: () => ({ state: "period", planId: "plan-1" }),
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
 }));
 vi.mock("../queries", () => ({
   useVenueSlots: () => slots,

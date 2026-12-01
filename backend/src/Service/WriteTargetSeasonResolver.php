@@ -39,6 +39,11 @@ final class WriteTargetSeasonResolver
         return $this->fetchSeasonId('SELECT season_id FROM schedule_plan WHERE id = :id', $id);
     }
 
+    public function ofPlanVenue(string $id): ?string
+    {
+        return $this->fetchSeasonId('SELECT season_id FROM plan_venue WHERE id = :id', $id);
+    }
+
     public function ofScheduleSlot(string $id): ?string
     {
         return $this->fetchSeasonId('SELECT season_id FROM schedule_slot_template WHERE id = :id', $id);

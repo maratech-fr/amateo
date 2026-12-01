@@ -20,8 +20,8 @@ import { useActiveTeams, useActiveVenues } from "../queries";
  */
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof api>()),
-  listVenuePeriodOverrides: vi.fn(),
-  listTeamPeriodOverrides: vi.fn(),
+  listPlanVenues: vi.fn(),
+  listPlanTeams: vi.fn(),
 }));
 vi.mock("@/shared/structure/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/structure/api")>()),
@@ -47,8 +47,8 @@ function wrapper({ children }: { children: ReactNode }) {
 beforeEach(() => {
   vi.mocked(structureApi.listVenues).mockResolvedValue(VENUES as never);
   vi.mocked(structureApi.listTeams).mockResolvedValue(TEAMS as never);
-  vi.mocked(api.listVenuePeriodOverrides).mockReset();
-  vi.mocked(api.listTeamPeriodOverrides).mockReset();
+  vi.mocked(api.listPlanVenues).mockReset();
+  vi.mocked(api.listPlanTeams).mockReset();
 });
 
 describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => {
@@ -57,14 +57,14 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
 
     await waitFor(() => expect(result.current.venues).toHaveLength(2));
     expect(result.current.layerRead).toBe("ready");
-    expect(api.listVenuePeriodOverrides).not.toHaveBeenCalled();
+    expect(api.listPlanVenues).not.toHaveBeenCalled();
   });
 
   // Indispo INFORMATIVE (2026-08-18) — `disabledVenueIds` est désormais un CHAMP SERVI (mode
   // DISABLED calculé serveur), passé par l'appelant ; plus de dérivation locale des overrides.
   // La lecture des overrides ne sert QUE de signal fail-closed (`layerRead`).
   it("période : retire le gymnase DÉSACTIVÉ servi et rend ses identifiants", async () => {
-    vi.mocked(api.listVenuePeriodOverrides).mockResolvedValue([] as never); // charge → layerRead ready
+    vi.mocked(api.listPlanVenues).mockResolvedValue([] as never); // charge → layerRead ready
     const { result } = renderHook(() => useActiveVenues("p1", ["v2"]), { wrapper });
 
     await waitFor(() => expect(result.current.layerRead).toBe("ready"));
@@ -75,7 +75,7 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
   // Un gymnase ENTIÈREMENT FERMÉ sur la fenêtre (donnée SERVEUR, 3e argument) compte comme
   // indisponible : retiré de la liste active ET rangé dans `disabledIds`, comme un DÉSACTIVÉ.
   it("période : un gymnase entièrement fermé (donnée serveur) compte comme indisponible", async () => {
-    vi.mocked(api.listVenuePeriodOverrides).mockResolvedValue([] as never); // aucun override
+    vi.mocked(api.listPlanVenues).mockResolvedValue([] as never); // aucun override
     const { result } = renderHook(() => useActiveVenues("p1", [], ["v2"]), { wrapper });
 
     await waitFor(() => expect(result.current.layerRead).toBe("ready"));
@@ -85,7 +85,7 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
 
   // Les deux causes SERVIES se cumulent : désactivé ET entièrement fermé sortent tous deux.
   it("période : DÉSACTIVÉ (servi) et ENTIÈREMENT FERMÉ (servi) sortent tous deux", async () => {
-    vi.mocked(api.listVenuePeriodOverrides).mockResolvedValue([] as never);
+    vi.mocked(api.listPlanVenues).mockResolvedValue([] as never);
     const { result } = renderHook(() => useActiveVenues("p1", ["v1"], ["v2"]), { wrapper });
 
     await waitFor(() => expect(result.current.layerRead).toBe("ready"));
@@ -97,7 +97,7 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
   // FAIL-CLOSED : masquer sur une lecture ratée ferait croire à une période plus petite
   // qu'elle n'est. On rend la liste ENTIÈRE et on le signale à l'appelant.
   it("lecture ratée : ne masque RIEN et le signale (failed)", async () => {
-    vi.mocked(api.listVenuePeriodOverrides).mockRejectedValue(new Error("boom"));
+    vi.mocked(api.listPlanVenues).mockRejectedValue(new Error("boom"));
     const { result } = renderHook(() => useActiveVenues("p1"), { wrapper });
 
     await waitFor(() => expect(result.current.layerRead).toBe("failed"));
@@ -108,7 +108,7 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
   // « n'a pas pu être lu » sur chaque première ouverture.
   it("premier chargement : « loading », JAMAIS « failed »", async () => {
     // Les overrides ne répondent jamais : la liste des gymnases, elle, arrive.
-    vi.mocked(api.listVenuePeriodOverrides).mockReturnValue(new Promise(() => undefined) as never);
+    vi.mocked(api.listPlanVenues).mockReturnValue(new Promise(() => undefined) as never);
     const { result } = renderHook(() => useActiveVenues("p1"), { wrapper });
 
     await waitFor(() => expect(result.current.venues).toHaveLength(2));
@@ -116,7 +116,7 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
   });
 
   it("équipes : même contrat — pause retirée, pausedIds rendu, fail-closed", async () => {
-    vi.mocked(api.listTeamPeriodOverrides).mockResolvedValue([{ id: "o1", schedulePlanId: "p1", teamId: "t2", isActive: false, sessionsPerWeek: null }] as never);
+    vi.mocked(api.listPlanTeams).mockResolvedValue([{ id: "o1", schedulePlanId: "p1", teamId: "t2", participates: false, sessionsPerWeek: 2 }] as never);
     const { result } = renderHook(() => useActiveTeams("p1"), { wrapper });
 
     await waitFor(() => expect(result.current.layerRead).toBe("ready"));
@@ -125,7 +125,7 @@ describe("useActiveVenues / useActiveTeams — le câblage de la couche", () => 
   });
 
   it("équipes : lecture ratée ⇒ liste entière + failed", async () => {
-    vi.mocked(api.listTeamPeriodOverrides).mockRejectedValue(new Error("boom"));
+    vi.mocked(api.listPlanTeams).mockRejectedValue(new Error("boom"));
     const { result } = renderHook(() => useActiveTeams("p1"), { wrapper });
 
     await waitFor(() => expect(result.current.layerRead).toBe("failed"));

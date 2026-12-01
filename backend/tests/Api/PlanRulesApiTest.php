@@ -419,7 +419,7 @@ final class PlanRulesApiTest extends WebTestCase
         ]);
         self::assertSame(201, $this->httpStatus(), 'décor : la règle se saisit au planning de saison — ' . $this->client->getResponse()->getContent());
         $this->ruleId = $this->createdId();
-        $this->send('POST', '/api/team_links', ['teamAId' => $this->sm1->getId(), 'teamBId' => $this->sm2->getId(), 'linkType' => 'NOT_SIMULTANEOUS']);
+        $this->send('POST', '/api/team_links', ['teamAId' => $this->sm1->getId(), 'teamBId' => $this->sm2->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $this->seasonPlanId]);
         self::assertSame(201, $this->httpStatus(), 'décor : la passerelle se saisit au planning de saison — ' . $this->client->getResponse()->getContent());
         $this->linkId = $this->createdId();
 

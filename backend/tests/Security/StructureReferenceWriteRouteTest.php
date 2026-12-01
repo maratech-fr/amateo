@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
+use App\Tests\SeasonPlanOf;
 use App\Tests\StrongDeletionDecorTrait;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -36,6 +37,9 @@ final class StructureReferenceWriteRouteTest extends WebTestCase
 
     private KernelBrowser $client;
 
+    /** Le planning de saison du club qui écrit, lu une fois : un refus peut fermer l'unité de travail. */
+    private string $writerPlan = '';
+
     /** @return iterable<string, array{0: string, 1: string, 2: string}> route, table, objet désigné */
     public static function routes(): iterable
     {
@@ -58,6 +62,8 @@ final class StructureReferenceWriteRouteTest extends WebTestCase
         $foreign = ['team' => $this->deletionTeam('SM1')->getId(), 'venue' => $this->deletionVenue('Gymnase Nord')->getId(), 'coach' => $this->deletionCoach('Camille')->getId()][$kind];
 
         $this->seedDeletionClub('club-ecrivain');
+        // Lot 6, PR 8c : le planning visé se nomme, planning de saison compris.
+        $this->writerPlan = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
         $own = ['team' => $this->deletionTeam('U15M1')->getId(), 'team2' => $this->deletionTeam('U17M1')->getId(), 'venue' => $this->deletionVenue('Gymnase Sud')->getId(), 'coach' => $this->deletionCoach('Dominique')->getId()];
 
         $this->client->request('POST', $route, [], [], $this->deletionHeaders(null, null), json_encode($this->body($route, $own), \JSON_THROW_ON_ERROR));
@@ -91,14 +97,16 @@ final class StructureReferenceWriteRouteTest extends WebTestCase
      */
     private function body(string $route, array $ids): array
     {
+        $plan = $this->writerPlan;
+
         return match ($route) {
-            '/api/reservations' => ['teamId' => $ids['team'], 'venueId' => $ids['venue'], 'dayOfWeek' => 2, 'startTime' => '20:30', 'durationMinutes' => 120, 'schedulePlanId' => null],
+            '/api/reservations' => ['teamId' => $ids['team'], 'venueId' => $ids['venue'], 'dayOfWeek' => 2, 'startTime' => '20:30', 'durationMinutes' => 120, 'schedulePlanId' => $plan],
             '/api/team_coaches' => ['teamId' => $ids['team'], 'coachId' => $ids['coach'], 'role' => 'MAIN'],
-            '/api/venue_training_slots' => ['venueId' => $ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1],
-            '/api/venue_occupancies' => ['venueId' => $ids['venue'], 'dayOfWeek' => 4, 'startTime' => '08:00', 'durationMinutes' => 90, 'label' => 'École'],
+            '/api/venue_training_slots' => ['venueId' => $ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $plan],
+            '/api/venue_occupancies' => ['venueId' => $ids['venue'], 'dayOfWeek' => 4, 'startTime' => '08:00', 'durationMinutes' => 90, 'label' => 'École', 'schedulePlanId' => $plan],
             '/api/venue_match_windows' => ['venueId' => $ids['venue'], 'dayOfWeek' => 6, 'startTime' => '14:00', 'endTime' => '22:00'],
-            '/api/team_links' => ['teamAId' => $ids['team'], 'teamBId' => $ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS'],
-            '/api/shared_training_blocks' => ['schedulePlanId' => null, 'teamIds' => [$ids['team'], $ids['team2']], 'commonSessions' => 1],
+            '/api/team_links' => ['teamAId' => $ids['team'], 'teamBId' => $ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $plan],
+            '/api/shared_training_blocks' => ['schedulePlanId' => $plan, 'teamIds' => [$ids['team'], $ids['team2']], 'commonSessions' => 1],
             '/api/team_match_habits' => ['teamId' => $ids['team'], 'dayOfWeek' => 6, 'kickoffTime' => '15:30'],
             default => throw new LogicException($route),
         };

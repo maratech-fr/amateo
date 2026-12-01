@@ -712,7 +712,7 @@ final class SoclePlansContext extends BaseContext
     public function laPasserelleAjouteeAuPlanningDeSaison(): void
     {
         $link = $this->apiPost('team_links', [
-            'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['SF1'], 'linkType' => 'NOT_SIMULTANEOUS',
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['SF1'], 'linkType' => 'NOT_SIMULTANEOUS',
         ], $this->token);
         $this->seasonLinkId = $this->idOf($link, 'passerelle « SM1 ↔ SF1 »');
     }
@@ -1244,7 +1244,7 @@ final class SoclePlansContext extends BaseContext
             throw new RuntimeException('la grille du planning de saison est vide — la base est-elle seedée ?');
         }
         // Le dimanche à 8 h : hors de toute grille seedée, et distinct du créneau de l'étape suivante (7 h).
-        $slot = $this->apiPost('venue_training_slots', ['venueId' => $venueId, 'dayOfWeek' => 7, 'startTime' => '08:00', 'durationMinutes' => 60, 'capacity' => 1], $this->token);
+        $slot = $this->apiPost('venue_training_slots', ['schedulePlanId' => $this->seasonPlanIdFor($this->token), 'venueId' => $venueId, 'dayOfWeek' => 7, 'startTime' => '08:00', 'durationMinutes' => 60, 'capacity' => 1], $this->token);
         if (201 !== $slot['status']) {
             throw new RuntimeException(\sprintf('ajouter un créneau à la grille du planning de saison a répondu %d (201 attendu)', $slot['status']));
         }
@@ -1305,7 +1305,7 @@ final class SoclePlansContext extends BaseContext
 
         // Un créneau de saison neuf, le dimanche à 7 h : hors de toute grille seedée.
         $slot = $this->apiPost('venue_training_slots', [
-            'venueId' => $venueId,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'venueId' => $venueId,
             'dayOfWeek' => 7,
             'startTime' => '07:00',
             'durationMinutes' => 60,
@@ -1749,7 +1749,7 @@ final class SoclePlansContext extends BaseContext
      */
     private function gridOf(string $planId): array
     {
-        $query = '' === $planId ? 'venue_training_slots?' : \sprintf('venue_training_slots?schedulePlanId=%s&', $planId);
+        $query = \sprintf('venue_training_slots?schedulePlanId=%s&', '' === $planId ? $this->soclePlanId() : $planId);
         $grid = [];
         for ($page = 1; $page <= 50; ++$page) {
             $response = $this->apiGet($query . 'page=' . $page, $this->token);

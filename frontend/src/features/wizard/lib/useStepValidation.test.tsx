@@ -26,13 +26,13 @@ vi.mock("@/features/cockpit/queries", () => ({
   // non résolu (planId null), comme dans le vrai code.
   usePeriodAnchor: (entryId: string | null) =>
     null === entryId
-      ? { state: "base", planId: null }
+      ? { state: "absent", planId: null }
       : anchorState.failed
         ? { state: "failed", planId: null, retry: () => {} }
         : anchorState.absent
           ? { state: "absent", planId: null }
           : { state: "period", planId: "plan-1" },
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
 }));
 vi.mock("../queries", () => ({
   useVenueSlots: () => ({ data: [], isLoading: false }),

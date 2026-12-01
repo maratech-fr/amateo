@@ -169,7 +169,7 @@ final class KeepSeasonSlotsContext extends BaseContext
     {
         $reservation = $this->apiPost('reservations', [
             'teamId' => $this->smallClubTeamIds['U15M1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'],
-            'dayOfWeek' => $day, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+            'dayOfWeek' => $day, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($reservation['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la réservation des U15M1 a été refusée (HTTP %d) — %s', $reservation['status'], json_encode($reservation['json'], \JSON_UNESCAPED_UNICODE)));

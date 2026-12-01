@@ -369,9 +369,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
     private function postOccupancy(Venue $venue, int $day, string $start, int $duration, string $label, ?string $planId = null): string
     {
         $body = ['venueId' => $venue->getId(), 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => $duration, 'label' => $label];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId());
         $this->client->request('POST', '/api/venue_occupancies', [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'décor : la pose de l\'occupation doit réussir — ' . $this->client->getResponse()->getContent());
 
@@ -410,10 +408,12 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         return [$entryId, $planId];
     }
 
-    /** « Reprendre la grille » (`reset-grid`) ou « Vider la grille » (`clear-grid`) par la route réelle. */
+    /** « Reprendre la grille » (`reset-grid`) ou « Vider la grille » (`clear-grid`) par la route réelle, sur la ligne du gymnase dans le plan (lot 6, PR 8c). */
     private function gridAction(string $action, string $planId, Venue $venue): void
     {
-        $this->client->request('POST', '/api/venue_period_overrides/' . $action, [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $planId, 'venueId' => $venue->getId()], \JSON_THROW_ON_ERROR));
+        $this->scopeGucToClub($this->club->getId());
+        $lineId = (string) $this->em->getConnection()->fetchOne('SELECT id FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$planId, $venue->getId()]);
+        $this->client->request('POST', '/api/plan_venues/' . $lineId . '/' . $action, [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], '{}');
         self::assertResponseIsSuccessful(\sprintf('décor : « %s » doit réussir', $action));
     }
 

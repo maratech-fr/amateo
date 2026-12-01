@@ -220,13 +220,14 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   const venueBId = venueByName.get("Gymnase B");
   expect(venueAId && venueBId, "les deux gymnases doivent exister côté serveur").toBeTruthy();
   const times = ["18:00", "19:30", "21:00"];
+  const seasonPlanId = ((await getJson(page, "/api/me")) as { seasonPlan?: { id?: string } }).seasonPlan?.id;
   for (const [venueId, skipDayAt18] of [[venueAId, 1] as const, [venueBId, 2] as const]) {
     for (let day = 1; day <= 5; day += 1) {
       for (const startTime of times) {
         if ("18:00" === startTime && day === skipDayAt18) continue; // posé à la grille, pas de doublon.
         const r = await page.request.post("/api/venue_training_slots", {
           headers: { "Content-Type": "application/json" },
-          data: { venueId, dayOfWeek: day, startTime, durationMinutes: 90, capacity: 1 },
+          data: { venueId, dayOfWeek: day, startTime, durationMinutes: 90, capacity: 1, schedulePlanId: seasonPlanId },
         });
         expect(r.ok(), `créneau API ${String(venueId)} j${day} ${startTime} (HTTP ${r.status()})`).toBeTruthy();
       }

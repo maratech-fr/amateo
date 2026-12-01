@@ -12,7 +12,6 @@ import { TeamLinksSection } from "@/features/matches/TeamLinksSection";
 import type { PriorityTier } from "../api";
 import { type Team, useUpdateTeam } from "@/shared/structure/teams";
 import { initialLinksTab } from "../lib/linksTab";
-import { blocksInScope } from "../lib/sharedTrainingBlock";
 import { payload } from "../lib/teamPayload";
 import { useSharedTrainingBlocks } from "../queries";
 import { TEAMS_TEXTS } from "../texts/teams";
@@ -63,7 +62,7 @@ export function TeamLinksModal({
   const linksRead = useTeamLinks(schedulePlanId);
   const blocksRead = useSharedTrainingBlocks(schedulePlanId);
   const pending = linksRead.isPending || blocksRead.isPending;
-  const openingTab = linksRead.isError || blocksRead.isError ? "passerelles" : initialLinksTab(team.id, linksRead.data ?? [], blocksInScope(blocksRead.data ?? [], schedulePlanId));
+  const openingTab = linksRead.isError || blocksRead.isError ? "passerelles" : initialLinksTab(team.id, linksRead.data ?? [], blocksRead.data ?? []);
 
   return (
     <Modal label={TEAMS_TEXTS.linksModalTitle(team.name)} title={TEAMS_TEXTS.linksModalTitle(team.name)} onClose={onClose} size="lg">

@@ -86,9 +86,9 @@ class ScheduleResource
     #[Groups(['read'])]
     public ?string $planType = null;
 
-    /** The SchedulePlan this schedule is a version of (null pre-backfill). */
+    /** Le planning dont cette version est une version, planning de saison compris. */
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     /** This schedule's version number within its plan (V1, V2…). */
     #[Groups(['read'])]

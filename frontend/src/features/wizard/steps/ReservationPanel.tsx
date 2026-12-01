@@ -58,12 +58,10 @@ export function ReservationPanel({
   const { data: coachPlayers = [] } = useCoachPlayers();
   const { data: holdConstraints = [] } = useEntryConstraints(entryId);
   // P2-51 — les BLOCS de mutualisation de la portée courante (SEULE notion), posables sur un
-  // créneau libre comme une équipe. En portée socle le provider renvoie socle ET périodes : on ne
-  // garde que le socle.
-  const { data: allSharedBlocks = [] } = useSharedTrainingBlocks(schedulePlanId);
+  // créneau libre comme une équipe. Le serveur ne sert que ceux du planning lu.
+  const { data: sharedBlocks = [] } = useSharedTrainingBlocks(schedulePlanId);
   // Chantier H — la matrice de trajet alimente le calcul du retard d'arrivée dans la modale.
   const { data: venueTravelTimes = [] } = useVenueTravelTimes();
-  const sharedBlocks = null === schedulePlanId ? allSharedBlocks.filter((b) => null === b.schedulePlanId) : allSharedBlocks;
   // P2-22 D2 — les fermetures de gymnase de la période. Hors période (entryId null) le hook
   // est désactivé → aucune fermeture, socle inchangé.
   const conflictsQuery = useEntryConflicts(entryId ?? null);

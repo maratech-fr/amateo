@@ -100,65 +100,59 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         yield 'passerelles' => ['team_links'];
     }
 
-    /** Abus : le gestionnaire du club A règle, dans son plan de vacances, l'équipe du club B. Refusé, rien n'est écrit. */
-    public function testAPlanOfOneClubNeverTakesTheTeamOfAnother(): void
+    /** @return iterable<string, array{0: string, 1: string, 2: string, 3: array<string, mixed>}> route, table, colonne de l'objet, corps */
+    public static function lineRoutes(): iterable
     {
-        $bBefore = $this->linesOfClub($this->b);
-
-        $this->post($this->a, ['schedulePlanId' => $this->a['holiday'], 'teamId' => $this->b['team'], 'isActive' => false, 'sessionsPerWeek' => 1]);
-
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 422], 'l\'équipe d\'un autre club est refusée : ' . $this->client->getResponse()->getContent());
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$this->a['holiday'], $this->b['team']]), 'aucune ligne du plan A ne porte l\'équipe B');
-        self::assertSame($bBefore, $this->linesOfClub($this->b), 'les lignes du club B sont intactes');
-    }
-
-    /** Abus : le gestionnaire du club A règle son équipe dans le plan de vacances du club B. Refusé, rien n'est écrit. */
-    public function testATeamOfOneClubNeverReachesThePlanOfAnother(): void
-    {
-        $bBefore = $this->linesOfClub($this->b);
-
-        $this->post($this->a, ['schedulePlanId' => $this->b['holiday'], 'teamId' => $this->a['team'], 'isActive' => false, 'sessionsPerWeek' => 1]);
-
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 422], 'le plan d\'un autre club est refusé : ' . $this->client->getResponse()->getContent());
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$this->b['holiday'], $this->a['team']]), 'aucune ligne du plan B ne porte l\'équipe A');
-        self::assertSame($bBefore, $this->linesOfClub($this->b), 'les lignes du club B sont intactes');
-    }
-
-    /** Les réglages d'équipes du plan d'un autre club ne se lisent pas, même en nommant son plan. */
-    public function testTheTeamSettingsOfAnotherClubAreNeverRead(): void
-    {
-        $this->client->request('GET', '/api/team_period_overrides?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
-        $members = json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [];
-        self::assertSame([], $members, 'aucun réglage du club B ne sort vers le club A');
-
-        $this->client->request('GET', '/api/team_period_overrides?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->b));
-        self::assertResponseIsSuccessful();
-        $own = json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [];
-        self::assertCount(1, \is_array($own) ? $own : [], 'témoin : le club B lit son réglage (son équipe écartée des vacances)');
+        yield 'équipes' => ['plan_teams', 'plan_team', 'team', ['participates' => false, 'sessionsPerWeek' => 1]];
+        yield 'gymnases' => ['plan_venues', 'plan_venue', 'venue', ['participates' => false]];
     }
 
     /**
-     * Abus (lot 4, PR 3b, ligne 27 du plan) : le gestionnaire du club A règle, dans son plan de vacances, le gymnase du
-     * club B, puis son propre gymnase dans le plan du club B. Les deux sont refusés, aucune ligne n'est écrite, et les
-     * réglages de gymnase du club B restent intacts.
+     * Abus (lot 4, PR 3a et 3b, lignes 22 et 27 ; réécrit au lot 6, PR 8c, sur `/api/plan_teams` et `/api/plan_venues`) :
+     * les lignes du plan de vacances du club A ne portent que ses équipes et ses gymnases ; le gestionnaire du club A qui
+     * règle la ligne du club B reçoit la même réponse qu'une ligne inconnue, et rien n'est écrit chez B ; témoin, la même
+     * écriture sur sa propre ligne passe.
+     *
+     * @param array<string, mixed> $body
      */
-    public function testAPlanOfOneClubNeverTakesTheVenueOfAnotherNorReachesIt(): void
+    #[DataProvider('lineRoutes')]
+    public function testAPlanOfOneClubNeverTakesTheObjectOfAnotherNorReachesIt(string $route, string $table, string $object, array $body): void
     {
-        // Le club B met son gymnase hors service pour ses vacances : un réglage à protéger.
-        $this->scopeGucToClub($this->b['club']->getId());
-        $this->venueLine($this->b['holiday'], $this->b['venue'])->setParticipating(false);
-        $this->em->flush();
-        $this->clearGuc();
-        $bBefore = $this->venueLinesOfClub($this->b);
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->a['holiday'], [], [], $this->headers($this->a));
+        self::assertResponseIsSuccessful();
+        $ids = array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], $object . 'Id');
+        self::assertContains($this->a[$object], $ids, 'témoin : le plan A sert son objet');
+        self::assertNotContains($this->b[$object], $ids, 'le plan A ne sert jamais l\'objet du club B');
 
-        $this->post($this->a, ['schedulePlanId' => $this->a['holiday'], 'venueId' => $this->b['venue'], 'mode' => 'DISABLED'], 'venue_period_overrides');
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 422], 'le gymnase d\'un autre club est refusé : ' . $this->client->getResponse()->getContent());
-        $this->post($this->a, ['schedulePlanId' => $this->b['holiday'], 'venueId' => $this->a['venue'], 'mode' => 'DISABLED'], 'venue_period_overrides');
-        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 422], 'le plan d\'un autre club est refusé : ' . $this->client->getResponse()->getContent());
+        $theirLine = $this->lineOf($this->b, $table, $object);
+        $bBefore = $this->rowsOf($this->b, $table);
+        $this->client->request('PUT', '/api/' . $route . '/' . $theirLine, [], [], $this->headers($this->a), json_encode($body, \JSON_THROW_ON_ERROR));
+        $foreign = $this->answerWithoutTrace();
+        $this->client->request('PUT', '/api/' . $route . '/00000000-0000-4000-8000-0000000000e1', [], [], $this->headers($this->a), json_encode($body, \JSON_THROW_ON_ERROR));
+        self::assertSame(404, $foreign[0], 'la ligne du club B est introuvable pour le club A');
+        self::assertSame($this->answerWithoutTrace(), $foreign, 'même réponse qu\'une ligne inconnue');
+        self::assertSame($bBefore, $this->rowsOf($this->b, $table), 'les lignes du club B sont intactes');
 
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$this->a['holiday'], $this->b['venue']]), 'aucune ligne du plan A ne porte le gymnase B');
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$this->b['holiday'], $this->a['venue']]), 'aucune ligne du plan B ne porte le gymnase A');
-        self::assertSame($bBefore, $this->venueLinesOfClub($this->b), 'les réglages de gymnase du club B sont intacts');
+        $this->client->request('PUT', '/api/' . $route . '/' . $this->lineOf($this->a, $table, $object), [], [], $this->headers($this->a), json_encode($body, \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(200, 'témoin : le club A règle sa propre ligne par la même route');
+    }
+
+    /**
+     * Les lignes du plan d'un autre club ne se lisent pas, même en nommant son plan : même réponse qu'un plan inconnu,
+     * jamais une liste vide (lot 6, PR 8c) ; témoin, le club B lit les siennes.
+     */
+    #[DataProvider('lineRoutes')]
+    public function testTheLinesOfAnotherClubAreNeverRead(string $route): void
+    {
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
+        $foreign = $this->answerWithoutTrace();
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=00000000-0000-4000-8000-0000000000e2', [], [], $this->headers($this->a));
+        self::assertContains($foreign[0], [404, 422], 'les lignes du club B sont refusées au club A, jamais servies vides');
+        self::assertSame($this->answerWithoutTrace(), $foreign, 'même réponse qu\'un plan inconnu');
+
+        $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->b));
+        self::assertResponseIsSuccessful();
+        self::assertNotEmpty(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'témoin : le club B lit ses lignes');
     }
 
     /**
@@ -462,26 +456,56 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
      * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $as
      * @param array<string, mixed>                                                                        $body
      */
-    private function post(array $as, array $body, string $route = 'team_period_overrides'): void
+    private function post(array $as, array $body, string $route): void
     {
         $this->client->request('POST', '/api/' . $route, [], [], $this->headers($as), json_encode($body, \JSON_THROW_ON_ERROR));
     }
 
     /**
-     * Les lignes de gymnase d'un club, colonne par colonne, lues sous son propre contexte.
+     * La ligne de l'équipe ou du gymnase d'un club dans son plan de vacances, lue sous son propre contexte.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function lineOf(array $of, string $table, string $object): string
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        $id = self::getContainer()->get(Connection::class)->fetchOne(\sprintf('SELECT id FROM %s WHERE schedule_plan_id = ? AND %s_id = ?', $table, $object), [$of['holiday'], $of[$object]]);
+        $this->clearGuc();
+        self::assertIsString($id, 'témoin : l\'objet a sa ligne dans le plan de vacances de son club');
+
+        return $id;
+    }
+
+    /**
+     * Les lignes d'une table de composition d'un club, colonne par colonne, lues sous son propre contexte.
      *
      * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
      *
      * @return list<array<string, mixed>>
      */
-    private function venueLinesOfClub(array $of): array
+    private function rowsOf(array $of, string $table): array
     {
         $this->scopeGucToClub($of['club']->getId());
-        $rows = self::getContainer()->get(Connection::class)->fetchAllAssociative('SELECT * FROM plan_venue WHERE club_id = ? ORDER BY id', [$of['club']->getId()]);
+        $rows = self::getContainer()->get(Connection::class)->fetchAllAssociative(\sprintf('SELECT * FROM %s WHERE club_id = ? ORDER BY id', $table), [$of['club']->getId()]);
         $this->clearGuc();
-        self::assertNotSame([], $rows, 'témoin : le club a ses lignes de gymnase');
+        self::assertNotSame([], $rows, 'témoin : le club a ses lignes');
 
         return $rows;
+    }
+
+    /**
+     * Statut et corps de la dernière réponse, sans la pile d'appels que l'environnement de test ajoute aux erreurs.
+     *
+     * @return array{0: int, 1: mixed}
+     */
+    private function answerWithoutTrace(): array
+    {
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
+        if (\is_array($body)) {
+            unset($body['trace']);
+        }
+
+        return [$this->client->getResponse()->getStatusCode(), $body];
     }
 
     /**
@@ -497,23 +521,6 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
             'CONTENT_TYPE' => 'application/json',
             'HTTP_ACCEPT' => 'application/ld+json',
         ];
-    }
-
-    /**
-     * Les lignes d'un club, colonne par colonne, lues sous son propre contexte.
-     *
-     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
-     *
-     * @return list<array<string, mixed>>
-     */
-    private function linesOfClub(array $of): array
-    {
-        $this->scopeGucToClub($of['club']->getId());
-        $rows = self::getContainer()->get(Connection::class)->fetchAllAssociative('SELECT * FROM plan_team WHERE club_id = ? ORDER BY id', [$of['club']->getId()]);
-        $this->clearGuc();
-        self::assertNotSame([], $rows, 'témoin : le club a ses lignes');
-
-        return $rows;
     }
 
     /**

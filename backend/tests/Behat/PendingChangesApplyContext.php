@@ -68,7 +68,7 @@ final class PendingChangesApplyContext extends BaseContext
         foreach ([['U13M1', 'Gymnase Centre'], ['U13F1', 'Gymnase Nord']] as [$team, $venue]) {
             $reserved = $this->apiPost('reservations', [
                 'teamId' => $this->smallClubTeamIds[$team], 'venueId' => $this->smallClubVenueIds[$venue],
-                'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => null,
+                'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
             ], $this->smallClubToken);
             if (!\in_array($reserved['status'], [200, 201], true)) {
                 throw new RuntimeException(\sprintf('réservation de %s refusée (HTTP %d) — %s', $team, $reserved['status'], json_encode($reserved['json'], \JSON_UNESCAPED_UNICODE)));

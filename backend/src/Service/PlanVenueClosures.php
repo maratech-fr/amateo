@@ -22,12 +22,11 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * P2-37/P2-38 — la MAISON UNIQUE de « ce que les fermetures s'appliquant à CE plan font ».
  *
  * Une indisponibilité de gymnase est une contrainte datée `venue_closed` portée par une entrée
- * de calendrier (ADR-0002 inv. 5 : la datée décrit le FAIT, elle reste au calendrier). Quatre
+ * de calendrier (ADR-0002 inv. 5 : la datée décrit le FAIT, elle reste au calendrier). Trois
  * consommateurs en dérivent la même chose et doivent le faire de LA MÊME façon :
  *  - `ScheduleConstraintBuilder::buildForPlan` (le payload : le gymnase perd ses créneaux
  *    les jours fermés) ;
  *  - `OrphanPinGuard` (fermé-total = gymnase inerte, à SKIPPER ; jour fermé partiel = bloquant) ;
- *  - `VenuePeriodOverrideStateProcessor` (pas de mode sur un gymnase fermé-total) ;
  *  - `ReservationStateProcessor` (pas de réservation sur un gymnase fermé-total ou un jour fermé).
  *
  * P2-38 — TRANSVERSALITÉ (décision fondateur R4, bornée aux FERMETURES) : une fermeture

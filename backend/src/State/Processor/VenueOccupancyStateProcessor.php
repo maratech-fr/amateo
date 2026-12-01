@@ -75,9 +75,9 @@ class VenueOccupancyStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): VenueOccupancy
     {
         $entity = new VenueOccupancy;
-        // Saison (le plan de saison, `null` à l'API) ou grille d'un plan de période — posé à la
+        // La grille du planning nommé, planning de saison compris — posé à la
         // création seulement : une occupation ne migre jamais d'une couche à l'autre.
-        $planId = $this->planFromApi($input->schedulePlanId);
+        $planId = $this->requiredPlan($input->schedulePlanId);
         $this->assertSchedulePlanExists($this->entityManager, $planId);
         $entity->setSchedulePlanId($planId);
         $this->applyInput($entity, $input);
@@ -99,7 +99,7 @@ class VenueOccupancyStateProcessor extends AbstractStateProcessor
      */
     protected function mapEntityToOutput(object $entity): VenueOccupancyResource
     {
-        return VenueOccupancyResource::fromEntity($entity, $this->planToApi($entity->getSchedulePlanId(), $entity->getSeasonId()));
+        return VenueOccupancyResource::fromEntity($entity);
     }
 
     private function applyInput(VenueOccupancy $entity, VenueOccupancyInput $input): void

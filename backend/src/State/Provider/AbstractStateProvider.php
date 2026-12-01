@@ -11,7 +11,6 @@ use ApiPlatform\State\Pagination\TraversablePaginator;
 use ApiPlatform\State\ProviderInterface;
 use App\Entity\TenantOwnedInterface;
 use App\Plans\SoclePlan;
-use App\Service\SeasonResolver;
 use ArrayIterator;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
@@ -28,10 +27,10 @@ use Symfony\Contracts\Service\Attribute\Required;
  */
 abstract class AbstractStateProvider implements ProviderInterface
 {
+    use ReadsRequestedPlanTrait;
+
     /** Le plan de saison qui porte le socle (lot 4) — set via #[Required]. */
     protected ?SoclePlan $soclePlan = null;
-
-    protected ?SeasonResolver $seasonResolver = null;
 
     public function __construct(
         protected readonly EntityManagerInterface $entityManager,
@@ -43,12 +42,6 @@ abstract class AbstractStateProvider implements ProviderInterface
     public function setSoclePlan(SoclePlan $soclePlan): void
     {
         $this->soclePlan = $soclePlan;
-    }
-
-    #[Required]
-    public function setSeasonResolver(SeasonResolver $seasonResolver): void
-    {
-        $this->seasonResolver = $seasonResolver;
     }
 
     /**
@@ -66,28 +59,10 @@ abstract class AbstractStateProvider implements ProviderInterface
         return $this->provideItem($uriVariables, $clubId);
     }
 
-    /**
-     * Frontière de l'API (lot 4, jusqu'au lot 6) : sans `?schedulePlanId=`, une lecture vise le socle,
-     * le plan de saison de la saison demandée (`$seasonId`, à défaut celle de la requête). Null quand
-     * le club n'a aucune saison : il n'y a alors aucun socle à lire.
-     */
-    protected function soclePlanOfRead(?string $clubId, ?string $seasonId = null): ?string
+    /** Le planning que la lecture nomme ({@see ReadsRequestedPlanTrait}). */
+    protected function requestedPlanOfRead(): string
     {
-        if (null === $seasonId) {
-            $request = $this->requestStack->getCurrentRequest();
-            $selected = $request?->attributes->get('_season_id');
-            $seasonId = \is_string($selected) && '' !== $selected
-                ? $selected
-                : (null === $clubId ? null : $this->seasonResolverService()->currentSeason($clubId)?->getId());
-        }
-
-        return null === $seasonId ? null : $this->soclePlanService()->idOf($seasonId);
-    }
-
-    /** Frontière de l'API : une ligne du socle se lit encore `schedulePlanId: null`. */
-    protected function planToApi(string $planId, string $seasonId): ?string
-    {
-        return $this->soclePlanService()->toApi($planId, $seasonId);
+        return $this->requestedPlan($this->requestStack->getCurrentRequest(), $this->entityManager);
     }
 
     protected function soclePlanService(): SoclePlan
@@ -205,10 +180,5 @@ abstract class AbstractStateProvider implements ProviderInterface
         }
 
         return $this->mapEntityToOutput($entity);
-    }
-
-    private function seasonResolverService(): SeasonResolver
-    {
-        return $this->seasonResolver ?? throw new LogicException('SeasonResolver non câblé : setSeasonResolver() est requis.');
     }
 }
