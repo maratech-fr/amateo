@@ -126,7 +126,7 @@ Fonctionnalité: Chaque planning vit dans sa bulle
       | « Gymnase Sud » | « Gymnase Nord » |
 
   Plan du scénario: Décocher une équipe annonce ce qui la concerne dans ce planning ; ses réservations et sa séance verrouillée y partent, ses règles, sa passerelle et son groupe y dorment puis reviennent ; rien ne bouge ailleurs
-    Dans un groupe de deux, le groupe est en sommeil ; dans un groupe de trois, elle en sort et le groupe continue. Dans les deux cas, seule sa réservation de groupe part.
+    Dans un groupe de deux, le groupe est en sommeil et seule sa réservation de groupe part.
     Étant donné un petit club dont le planning de saison est en vigueur
     Et « U17F1 » cochée dans le planning de saison et dans les vacances de février, avec dans chacun la règle « pas avant 19:30 », une passerelle avec « U15F1 » et un créneau réservé
     Et dans <planning>, <de plus>
@@ -139,13 +139,20 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Quand je recoche « U17F1 » dans <planning> et je régénère
     Alors « U17F1 » y respecte « pas avant 19:30 », sa passerelle et son groupe repartent au moteur, et elle n'a plus de créneau réservé
 
+    # Prouvés plus bas, hors des Exemples (A12, durée de la suite) :
+    # - au planning de saison : l'annonce et le retrait sur jeton, PlanLinesApiTest::testTheUncheckAnnouncementSaysWhatConcernsTheTeamInThisPlan
+    #   et ::testUncheckingATeamThatLosesAReservationRequiresTheAnnouncementToken ; rien d'autre ne bouge, ::testUncheckingInTheSeasonPlanWritesThatLineOnly ;
+    #   la demande sans elle ni ses règles et passerelle, puis recochée à l'identique, SocleParticipationPayloadParityTest::testAnUncheckedTeamLeavesTheRoster,
+    #   ::testTheRulesAimedAtAnUncheckedTeamLeaveAndTheOthersStay, ::testALinkLosesTheUncheckedTeamAndTheOthersStay, ::testTheReservationsOfAnUncheckedTeamLeave,
+    #   ::testARecheckedTeamSendsItsRulesAndLinksAsBefore ;
+    # - aux vacances sans séance verrouillée : la première ligne, qui ajoute une séance verrouillée au même décor ; la demande sans
+    #   sa réservation, SidelinedTeamPinsTest::testASidelinedTeamSendsNoReservedSession ;
+    # - le groupe de trois (elle en sort, il continue) : PlanLinesApiTest::testInAGroupOfThreeSheLeavesTheGroupAndOnlyHerShareOfItsReservationGoes,
+    #   SocleParticipationPayloadParityTest::testAGroupLosesTheUncheckedTeamAndKeepsTheOthers.
     Exemples:
-      | planning                | de plus                                                             | annonce                                                                                                         | autre planning          |
-      | le planning de saison   | rien d'autre                                                        | 1 créneau réservé retiré, 1 règle et 1 passerelle en sommeil                                                    | les vacances de février |
-      | les vacances de février | rien d'autre                                                        | 1 créneau réservé retiré, 1 règle et 1 passerelle en sommeil                                                    | le planning de saison   |
-      | les vacances de février | une séance verrouillée                                              | 1 créneau réservé et 1 séance verrouillée retirés, 1 règle et 1 passerelle en sommeil                           | le planning de saison   |
-      | les vacances de février | un groupe avec « U15F1 », réservé le mercredi à 19:30               | 1 créneau réservé et 1 réservation de groupe retirés, 1 règle, 1 passerelle et 1 groupe en sommeil              | le planning de saison   |
-      | les vacances de février | un groupe avec « U15F1 » et « U15M1 », réservé le mercredi à 19:30  | 1 créneau réservé et 1 réservation de groupe retirés, 1 règle et 1 passerelle en sommeil, elle sort du groupe   | le planning de saison   |
+      | planning                | de plus                                               | annonce                                                                                            | autre planning        |
+      | les vacances de février | une séance verrouillée                                | 1 créneau réservé et 1 séance verrouillée retirés, 1 règle et 1 passerelle en sommeil              | le planning de saison |
+      | les vacances de février | un groupe avec « U15F1 », réservé le mercredi à 19:30 | 1 créneau réservé et 1 réservation de groupe retirés, 1 règle, 1 passerelle et 1 groupe en sommeil | le planning de saison |
 
   Plan du scénario: Ni un nom, ni un verrou ne s'annoncent à la validation ; une séance déplacée s'annonce pour information
     Une séance déplacée figure dans la liste, sans être du froid ; un verrou et un nom n'y figurent pas. Déplacer

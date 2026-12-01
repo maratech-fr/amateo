@@ -465,6 +465,37 @@ final class PlanLinesApiTest extends WebTestCase
         self::assertFalse($this->participates('plan_team', $line), 'la case est décochée');
     }
 
+    /**
+     * Lot 6, PR 8d (annexe 2, C4) : dans un groupe de trois, décocher une équipe annonce qu'elle en sort et que le groupe
+     * continue (pas « en sommeil »), et que sa part de la réservation de groupe est retirée ; décochée sur le jeton, seule
+     * sa part part, les deux autres membres gardent la leur. Variante retirée des `Exemples` du scénario « Décocher une
+     * équipe… » de `chaque-planning-vit-dans-sa-bulle.feature` (A12), qui garde le groupe de deux.
+     */
+    public function testInAGroupOfThreeSheLeavesTheGroupAndOnlyHerShareOfItsReservationGoes(): void
+    {
+        $members = [$this->u17f, $this->sm1, $this->deletionTeam('U15F1')];
+        $this->client->request('POST', '/api/shared_training_blocks', [], [], $this->deletionHeaders(null, null), json_encode(['teamIds' => array_map(static fn (Team $team): string => $team->getId(), $members), 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanId], \JSON_THROW_ON_ERROR));
+        self::assertSame(201, $this->httpStatus(), 'décor : le groupe de trois s\'écrit — ' . $this->excerpt());
+        $blockId = $this->responseJson()['id'] ?? null;
+        self::assertIsString($blockId);
+        $this->client->request('POST', '/api/reservations/group', [], [], $this->deletionHeaders(null, null), json_encode(['sharedTrainingBlockId' => $blockId, 'venueId' => $this->sud->getId(), 'dayOfWeek' => 3, 'startTime' => '19:30', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanId], \JSON_THROW_ON_ERROR));
+        self::assertContains($this->httpStatus(), [200, 201], 'décor : le groupe est réservé — ' . $this->excerpt());
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+
+        $this->uncheckImpact($line);
+
+        self::assertSame(200, $this->httpStatus(), 'l\'annonce de « Décocher » se lit — ' . $this->excerpt());
+        self::assertSame(['plan_team_group_left' => 'dormant', 'plan_team_group_reservation' => 'removed'], $this->effects($this->responseJson()), 'elle sort du groupe, qui continue ; sa part de la réservation de groupe est retirée ; rien d\'autre ne s\'annonce');
+
+        $this->uncheck($line, $this->uncheckToken($line));
+        self::assertSame(200, $this->httpStatus(), 'sur le jeton de l\'annonce, la case se décoche — ' . $this->excerpt());
+        $kept = [];
+        foreach ($members as $team) {
+            $kept[$team->getName()] = (int) $this->em()->getConnection()->fetchOne('SELECT COUNT(*) FROM reservation WHERE schedule_plan_id = ? AND team_id = ?', [$this->seasonPlanId, $team->getId()]);
+        }
+        self::assertSame(['U17F1' => 0, 'SM1' => 1, 'U15F1' => 1], $kept, 'seule sa part de la réservation de groupe part ; les deux autres membres gardent la leur');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();

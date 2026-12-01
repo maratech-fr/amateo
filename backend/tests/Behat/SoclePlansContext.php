@@ -58,21 +58,15 @@ final class SoclePlansContext extends BaseContext
 
     /**
      * Lot 6, PR 8d (ligne 53 du plan, annexe 2 C1, C4) : l'annonce « décocher » attendue, par ligne `clé => nombre|effet`
-     * (`GET /api/plan_teams/{id}/uncheck-impact`). `plan_team_group_left` (« elle sort du groupe ») est le nom choisi par
-     * le test pour le cas C4 d'un groupe qui garde deux membres cochés ; un renommage côté code est mécanique.
+     * (`GET /api/plan_teams/{id}/uncheck-impact`). Le groupe de trois (`plan_team_group_left`, « elle sort du groupe ») se
+     * prouve plus bas : `PlanLinesApiTest::testInAGroupOfThreeSheLeavesTheGroupAndOnlyHerShareOfItsReservationGoes`.
      */
     private const array UNCHECK_ANNOUNCEMENTS = [
-        '1 créneau réservé retiré, 1 règle et 1 passerelle en sommeil' => [
-            'plan_team_link' => '1|dormant', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
-        ],
         '1 créneau réservé et 1 séance verrouillée retirés, 1 règle et 1 passerelle en sommeil' => [
             'plan_team_link' => '1|dormant', 'plan_team_locked_session' => '1|removed', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
         ],
         '1 créneau réservé et 1 réservation de groupe retirés, 1 règle, 1 passerelle et 1 groupe en sommeil' => [
             'plan_team_group' => '1|dormant', 'plan_team_group_reservation' => '1|removed', 'plan_team_link' => '1|dormant', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
-        ],
-        '1 créneau réservé et 1 réservation de groupe retirés, 1 règle et 1 passerelle en sommeil, elle sort du groupe' => [
-            'plan_team_group_left' => '1|dormant', 'plan_team_group_reservation' => '1|removed', 'plan_team_link' => '1|dormant', 'plan_team_reservation' => '1|removed', 'plan_team_rule' => '1|dormant',
         ],
     ];
 
@@ -1442,10 +1436,10 @@ final class SoclePlansContext extends BaseContext
 
     /**
      * Ce qui la concerne en plus, dans le planning où on la décoche : une séance verrouillée (une version générée, dont on
-     * verrouille une séance de « U17F1 ») ou un groupe réservé le mercredi à 19:30 au « Gymnase Sud » (geste de la
-     * réservation de groupe : une réservation par membre).
+     * verrouille une séance de « U17F1 ») ou un groupe de deux réservé le mercredi à 19:30 au « Gymnase Sud » (geste de
+     * la réservation de groupe : une réservation par membre).
      */
-    #[Given('/^dans (?P<planning>le planning de saison|les vacances de février), (?P<plus>rien d\'autre|une séance verrouillée|un groupe avec « U15F1 », réservé le mercredi à 19:30|un groupe avec « U15F1 » et « U15M1 », réservé le mercredi à 19:30)$/u')]
+    #[Given('/^dans (?P<planning>le planning de saison|les vacances de février), (?P<plus>une séance verrouillée|un groupe avec « U15F1 », réservé le mercredi à 19:30)$/u')]
     public function ceQuiLaConcerneEnPlus(string $planning, string $plus): void
     {
         $planId = $this->u17fPlanId($planning);
@@ -1468,13 +1462,7 @@ final class SoclePlansContext extends BaseContext
 
             return;
         }
-        if (!str_starts_with($plus, 'un groupe')) {
-            return;
-        }
-        $members = str_contains($plus, 'U15M1') ? ['U17F1', 'U15F1', 'U15M1'] : ['U17F1', 'U15F1'];
-        if (\in_array('U15M1', $members, true)) {
-            $this->checkInPlan($planId, 'team', $this->smallClubTeamIds['U15M1'], true, $this->token);
-        }
+        $members = ['U17F1', 'U15F1'];
         $teamIds = array_map(fn (string $name): string => $this->smallClubTeamIds[$name], $members);
         $this->u17fGroupId = $this->idOf($this->apiPost('shared_training_blocks', ['teamIds' => $teamIds, 'commonSessions' => 1, 'schedulePlanId' => $planId], $this->token), 'groupe de « U17F1 »');
         $reserved = $this->apiPost('reservations/group', [
