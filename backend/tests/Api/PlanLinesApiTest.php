@@ -27,9 +27,15 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * 404 qu'une ligne inconnue ; un Membre lit mais n'écrit pas (403) ; une saison archivée refuse (409) ; séances et
  * plafond hors bornes, réglage de fermeture sur le planning de saison : 422 ; lire sans plan : 400.
  *
- * Huit cas. Les sweeps d'accès (`MemberWriteSweepTest`, `SeasonReadonlyTest`) couvrent toute route d'écriture neuve ;
+ * Les sweeps d'accès (`MemberWriteSweepTest`, `SeasonReadonlyTest`) couvrent toute route d'écriture neuve ;
  * celui-ci fixe le contrat de ces deux-là. Le geste de bout en bout (décocher puis générer, la bulle) :
  * `generation-du-planning-de-saison.feature`, `chaque-planning-vit-dans-sa-bulle.feature`.
+ *
+ * Lot 6, PR 8c (ligne 37 du plan, contrat §5) : les gestes de grille d'un gymnase passent sur sa ligne de plan.
+ * `POST /api/plan_venues/{id}/reset-grid` (« Reprendre la grille du planning de saison ») et `…/clear-grid` (« Vider »)
+ * répondent 200 sur une ligne de période et n'agissent que sur ce gymnase de cette période ; sur le planning de saison,
+ * 422 et rien n'est touché ; la ligne d'un autre club, le même 404 qu'une ligne inconnue. Les routes d'exception
+ * `/api/team_period_overrides` et `/api/venue_period_overrides` répondent 404.
  */
 #[Group('integration')]
 final class PlanLinesApiTest extends WebTestCase
@@ -92,6 +98,8 @@ final class PlanLinesApiTest extends WebTestCase
     {
         $theirTeamLine = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
         $theirVenueLine = $this->lineId('plan_venues', $this->seasonPlanId, 'venueId', $this->sud->getId());
+        $this->slot($this->seasonPlanId, $this->sud, 2, '18:00');
+        $theirGrid = $this->slotsOf($this->seasonPlanId, $this->sud);
         $theirClub = $this->club;
         $this->seedDeletionClub('lignes-attaquant');
         $unknown = '00000000-0000-4000-8000-0000000000ab';
@@ -105,10 +113,102 @@ final class PlanLinesApiTest extends WebTestCase
             self::assertSame($missing, $foreign, $route . ' : même statut, même corps qu\'une ligne inconnue');
         }
 
+        // PR 8c : les gestes de grille aussi. Sa ligne est celle de son planning de saison : le 404 passe avant le 422
+        // du planning de saison, sinon le refus dirait que la ligne existe ailleurs.
+        foreach (['reset-grid', 'clear-grid'] as $action) {
+            $this->gridAction($theirVenueLine, $action);
+            $foreign = $this->answerWithoutTrace();
+            $this->gridAction($unknown, $action);
+            $missing = $this->answerWithoutTrace();
+            self::assertSame(404, $foreign[0], $action . ' : la ligne d\'un autre club est introuvable');
+            self::assertSame($missing, $foreign, $action . ' : même statut, même corps qu\'une ligne inconnue');
+        }
+
         $this->club = $theirClub;
         $this->scopeGucToClub($theirClub->getId());
         self::assertTrue($this->participates('plan_team', $theirTeamLine), 'la ligne d\'équipe de l\'autre club reste cochée');
         self::assertTrue($this->participates('plan_venue', $theirVenueLine), 'sa ligne de gymnase aussi');
+        self::assertSame($theirGrid, $this->slotsOf($this->seasonPlanId, $this->sud), 'sa grille est intacte');
+    }
+
+    /** Lot 6, PR 8c : les routes d'exception de période répondent 404, et rien n'est écrit. */
+    public function testThePeriodOverrideRoutesAnswer404(): void
+    {
+        $holiday = $this->holidayPlan();
+        $before = $this->rows($holiday);
+
+        foreach ([
+            ['GET', '/api/team_period_overrides?schedulePlanId=' . $holiday, null],
+            ['POST', '/api/team_period_overrides', ['schedulePlanId' => $holiday, 'teamId' => $this->u17f->getId(), 'isActive' => false]],
+            ['GET', '/api/venue_period_overrides?schedulePlanId=' . $holiday, null],
+            ['POST', '/api/venue_period_overrides', ['schedulePlanId' => $holiday, 'venueId' => $this->nord->getId(), 'mode' => 'DISABLED']],
+            ['POST', '/api/venue_period_overrides/reset-grid', ['schedulePlanId' => $holiday, 'venueId' => $this->nord->getId()]],
+            ['POST', '/api/venue_period_overrides/clear-grid', ['schedulePlanId' => $holiday, 'venueId' => $this->nord->getId()]],
+        ] as [$method, $path, $body]) {
+            $this->client->request($method, $path, [], [], $this->deletionHeaders(null, null), null === $body ? null : json_encode($body, \JSON_THROW_ON_ERROR));
+            self::assertSame(404, $this->httpStatus(), \sprintf('%s %s : la route d\'exception n\'existe plus', $method, $path));
+        }
+
+        self::assertSame($before, $this->rows($holiday), 'rien n\'est écrit');
+    }
+
+    /**
+     * Lot 6, PR 8c : « Reprendre la grille du planning de saison » sur la ligne d'un gymnase d'une période répond 200 ; la
+     * grille de ce gymnase dans la période redevient celle du planning de saison (le créneau saisi à la main part), les
+     * autres gymnases de la période ne bougent pas.
+     */
+    public function testResetGridOnAPeriodLineTakesTheSeasonGridBack(): void
+    {
+        $this->slot($this->seasonPlanId, $this->nord, 2, '18:00');
+        $this->slot($this->seasonPlanId, $this->nord, 4, '19:30');
+        $this->slot($this->seasonPlanId, $this->sud, 3, '18:00');
+        $holiday = $this->holidayPlan();
+        $this->slot($holiday, $this->nord, 5, '10:00');
+        $sudBefore = $this->slotsOf($holiday, $this->sud);
+        self::assertCount(3, $this->slotsOf($holiday, $this->nord), 'témoin : la période porte la copie de saison et le créneau saisi à la main');
+
+        $this->gridAction($this->lineId('plan_venues', $holiday, 'venueId', $this->nord->getId()), 'reset-grid');
+
+        self::assertSame(200, $this->httpStatus(), 'reprendre la grille d\'un gymnase de période répond 200 — ' . $this->excerpt());
+        self::assertSame($this->slotsOf($this->seasonPlanId, $this->nord), $this->slotsOf($holiday, $this->nord), 'la grille du gymnase redevient celle du planning de saison');
+        self::assertSame($sudBefore, $this->slotsOf($holiday, $this->sud), 'les autres gymnases de la période ne bougent pas');
+    }
+
+    /**
+     * Lot 6, PR 8c : « Vider » la grille d'un gymnase d'une période répond 200 ; ce gymnase n'a plus aucun créneau dans la
+     * période, les autres gymnases et le planning de saison ne bougent pas.
+     */
+    public function testClearGridOnAPeriodLineEmptiesThatVenueOnly(): void
+    {
+        $this->slot($this->seasonPlanId, $this->nord, 2, '18:00');
+        $this->slot($this->seasonPlanId, $this->sud, 3, '18:00');
+        $holiday = $this->holidayPlan();
+        $seasonBefore = $this->slotsOf($this->seasonPlanId, $this->nord);
+        $sudBefore = $this->slotsOf($holiday, $this->sud);
+        self::assertNotEmpty($this->slotsOf($holiday, $this->nord), 'témoin : la période porte la copie de saison');
+
+        $this->gridAction($this->lineId('plan_venues', $holiday, 'venueId', $this->nord->getId()), 'clear-grid');
+
+        self::assertSame(200, $this->httpStatus(), 'vider la grille d\'un gymnase de période répond 200 — ' . $this->excerpt());
+        self::assertSame([], $this->slotsOf($holiday, $this->nord), 'le gymnase n\'a plus aucun créneau dans la période');
+        self::assertSame($sudBefore, $this->slotsOf($holiday, $this->sud), 'les autres gymnases de la période ne bougent pas');
+        self::assertSame($seasonBefore, $this->slotsOf($this->seasonPlanId, $this->nord), 'le planning de saison ne bouge pas');
+    }
+
+    /** Lot 6, PR 8c : les gestes de grille sur une ligne du planning de saison répondent 422, et sa grille ne bouge pas. */
+    public function testGridActionsOnTheSeasonPlanAreRefused(): void
+    {
+        $this->slot($this->seasonPlanId, $this->nord, 2, '18:00');
+        $before = $this->slotsOf($this->seasonPlanId, $this->nord);
+        self::assertNotEmpty($before, 'témoin : le planning de saison a une grille');
+        $line = $this->lineId('plan_venues', $this->seasonPlanId, 'venueId', $this->nord->getId());
+
+        foreach (['reset-grid', 'clear-grid'] as $action) {
+            $this->gridAction($line, $action);
+            self::assertSame(422, $this->httpStatus(), $action . ' sur le planning de saison est refusé — ' . $this->excerpt());
+        }
+
+        self::assertSame($before, $this->slotsOf($this->seasonPlanId, $this->nord), 'la grille du planning de saison ne bouge pas');
     }
 
     /** Un Membre lit les lignes, ne les écrit pas. */
@@ -258,6 +358,35 @@ final class PlanLinesApiTest extends WebTestCase
     private function put(string $route, string $id, array $body, ?User $as = null, ?Season $season = null): void
     {
         $this->client->request('PUT', '/api/' . $route . '/' . $id, [], [], [...$this->deletionHeaders($as, $season), 'CONTENT_TYPE' => 'application/ld+json'], json_encode($body, \JSON_THROW_ON_ERROR));
+    }
+
+    /** Un geste de grille (`reset-grid`, `clear-grid`) sur une ligne de gymnase. */
+    private function gridAction(string $lineId, string $action): void
+    {
+        $this->client->request('POST', '/api/plan_venues/' . $lineId . '/' . $action, [], [], [...$this->deletionHeaders(null, null), 'CONTENT_TYPE' => 'application/ld+json'], '{}');
+    }
+
+    /** Un créneau d'entraînement saisi par l'API dans un plan. */
+    private function slot(string $planId, Venue $venue, int $day, string $start): void
+    {
+        $this->client->request('POST', '/api/venue_training_slots', [], [], $this->deletionHeaders(null, null), json_encode(['venueId' => $venue->getId(), 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $planId], \JSON_THROW_ON_ERROR));
+        self::assertSame(201, $this->httpStatus(), 'décor : le créneau s\'écrit — ' . $this->excerpt());
+    }
+
+    /**
+     * La grille d'un gymnase dans un plan, telle qu'en base : jour, heure, durée.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function slotsOf(string $planId, Venue $venue): array
+    {
+        return $this->em()->getConnection()->fetchAllAssociative('SELECT day_of_week, start_time, duration_minutes FROM venue_training_slot WHERE schedule_plan_id = ? AND venue_id = ? ORDER BY day_of_week, start_time, duration_minutes', [$planId, $venue->getId()]);
+    }
+
+    /** Le début de la dernière réponse, pour un message d'échec lisible (une page d'erreur HTML est longue). */
+    private function excerpt(): string
+    {
+        return substr(strip_tags((string) $this->client->getResponse()->getContent()), 0, 300);
     }
 
     private function httpStatus(): int

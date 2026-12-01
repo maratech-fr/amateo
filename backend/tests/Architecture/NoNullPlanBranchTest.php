@@ -24,15 +24,20 @@ use SplFileInfo;
  *  - `ancre nulle` : une instruction qui pose ou compare à nul l'ancre rendue par `StructureAnchor::of(…)`
  *    (`sprintf('e.%s IS NULL', StructureAnchor::of(…))`, `$criteria[StructureAnchor::of(…)] = null`) ;
  *  - `déclaration nullable` : un paramètre ou une propriété `?string $schedulePlanId` / `?string $planId`
- *    (ou `string|null`), un accesseur `getSchedulePlanId(): ?string`.
+ *    (ou `string|null`), un accesseur `getSchedulePlanId(): ?string` ;
+ *  - `frontière de l'API` (lot 6, PR 8c : « plan nul » n'existe plus à l'API, le planning de saison s'y nomme par
+ *    son identifiant) : un appel ou une déclaration de la traduction `fromApi`, `toApi`, `planFromApi`,
+ *    `planToApi`, `soclePlanOfRead` ;
+ *  - `repli sur le socle` : une instruction qui, par `??`, retombe sur `idOf(…)`, le plan de saison (« pas de plan
+ *    demandé = le socle »).
  *
  * Exceptions, chacune pour une raison de structure :
- *  - `Plans/SoclePlan.php`, la frontière : c'est elle qui traduit « null » de l'API en plan de saison ;
- *  - `ApiResource/` et `Dto/`, pour la seule déclaration nullable : l'API garde `schedulePlanId: null` pour
- *    le socle jusqu'au lot 6 (écart E2 du plan du lot 4), et une cible de désérialisation reste nullable
- *    pour que le validateur réponde 422 ;
+ *  - `Dto/`, pour la seule déclaration nullable : une cible de désérialisation reste nullable pour que le
+ *    validateur réponde 422 « Le planning visé est obligatoire. » à un plan nul, au lieu d'une erreur de type ;
  *  - `Entity/Schedule.php`, pour le seul `IS NOT NULL` : la clause d'un index partiel de la table des
  *    versions (colonne déjà obligatoire), du schéma, jamais une recherche.
+ * La sortie de l'API (`ApiResource/`) et `Plans/SoclePlan.php` ne sont plus des exceptions (PR 8c, ligne 36 du plan) :
+ * une ligne du planning de saison se lit avec l'identifiant de son plan.
  *
  * Limite écrite (plan, limite 6) : le balayage ne voit que les formes qu'il nomme ; une variable mise à nul
  * puis passée à une recherche est vue par le fil-piège ({@see NullPlanTripwireTest}),
@@ -45,10 +50,8 @@ final class NoNullPlanBranchTest extends TestCase
 {
     private const string SRC = __DIR__ . '/../../src';
 
-    private const string FRONTIER = 'Plans/SoclePlan.php';
-
     /** @var list<string> */
-    private const array API_FRONTIER_DIRECTORIES = ['ApiResource/', 'Dto/'];
+    private const array DESERIALIZATION_TARGETS = ['Dto/'];
 
     private const string PARTIAL_INDEX_OWNER = 'Entity/Schedule.php';
 
@@ -60,6 +63,13 @@ final class NoNullPlanBranchTest extends TestCase
 
     private const string NULLABLE_DECLARATION = 'déclaration nullable';
 
+    private const string API_FRONTIER = 'frontière de l\'API';
+
+    private const string SOCLE_FALLBACK = 'repli sur le socle';
+
+    /** Les noms de la traduction « null de l'API = le planning de saison » (lots 4 à 6). */
+    private const array FRONTIER_NAMES = ['fromApi', 'toApi', 'planFromApi', 'planToApi', 'soclePlanOfRead'];
+
     private const array PLAN_KEYS = ['schedulePlanId', 'schedule_plan_id'];
 
     private const string IS_NULL_PATTERN = '/\b(?:schedulePlanId|schedule_plan_id)\s+IS\s+(?:NOT\s+)?NULL\b/i';
@@ -70,9 +80,16 @@ final class NoNullPlanBranchTest extends TestCase
 
     private const string NULLABLE_ACCESSOR_PATTERN = '/\bfunction\s+getSchedulePlanId\s*\(\s*\)\s*:\s*(?:\?\s*string|string\s*\|\s*null|null\s*\|\s*string)/i';
 
-    /** @return iterable<string, array{0: string, 1: string}> */
+    /** @return iterable<string, array{0: string, 1: string, 2?: string}> */
     public static function forbiddenForms(): iterable
     {
+        yield 'sortie de l\'API nullable' => ['final class XResource { public ?string $schedulePlanId = null; }', self::NULLABLE_DECLARATION, 'ApiResource/XResource.php'];
+        yield 'traduction d\'entrée' => ['$planId = $this->soclePlan->fromApi($data->schedulePlanId, $seasonId);', self::API_FRONTIER];
+        yield 'traduction de sortie' => ['return XResource::fromEntity($e, $this->planToApi($e->getSchedulePlanId(), $e->getSeasonId()));', self::API_FRONTIER];
+        yield 'lecture par défaut du socle' => ['$readPlanId = $requested ?? $this->soclePlanOfRead($clubId);', self::API_FRONTIER];
+        yield 'déclaration de la traduction' => ['final class SoclePlan { public function toApi(string $planId, string $seasonId): string { return $planId; } }', self::API_FRONTIER, 'Plans/SoclePlan.php'];
+        yield 'repli sur le plan de saison' => ['$plan = $this->uuidQueryParam($request, \'schedulePlanId\') ?? $this->soclePlan->idOf($seasonId);', self::SOCLE_FALLBACK];
+        yield 'repli sur le plan de saison, frontière' => ['final class SoclePlan { public function x(?string $r, string $s): string { return $r ?? $this->idOf($s); } }', self::SOCLE_FALLBACK, 'Plans/SoclePlan.php'];
         yield 'clé à nul dans un critère' => ['$repo->findBy([\'clubId\' => $c, \'schedulePlanId\' => null]);', self::NULL_VALUE];
         yield 'clé à nul conditionnelle' => ['$criteria = [\'schedulePlanId\' => $period ? $schedule->getSchedulePlanId() : null, \'x\' => 1];', self::NULL_VALUE];
         yield 'clé à nul par repli' => ['$criteria = [\'schedulePlanId\' => $planId ?? null];', self::NULL_VALUE];
@@ -103,8 +120,10 @@ final class NoNullPlanBranchTest extends TestCase
         yield 'accesseur obligatoire' => ['final class X { public function getSchedulePlanId(): string { return $this->p; } }', 'Service/Exemple.php'];
         yield 'commentaire' => ["// l'ancien socle : schedulePlanId IS NULL, ?string \$planId\n\$x = 1;", 'Service/Exemple.php'];
         yield 'entrée de l\'API' => ['final class XInput { public ?string $schedulePlanId = null; }', 'Dto/XInput.php'];
-        yield 'sortie de l\'API' => ['final class XResource { public ?string $schedulePlanId = null; }', 'ApiResource/XResource.php'];
-        yield 'la frontière' => ['final class SoclePlan { public static function toApi(string $planId, string $seasonId): ?string { return null; } private function x(): void { $a = [\'schedulePlanId\' => null]; } }', 'Plans/SoclePlan.php'];
+        yield 'sortie de l\'API au plan réel' => ['final class XResource { public string $schedulePlanId = \'\'; }', 'ApiResource/XResource.php'];
+        yield 'le plan de saison lu sans repli' => ['$plan = $this->soclePlan->idOf($seasonId);', 'Service/Exemple.php'];
+        yield 'repli sans le plan de saison' => ['$x = $label ?? \'défaut\'; $plan = $this->soclePlan->idOf($seasonId);', 'Service/Exemple.php'];
+        yield 'un nom proche' => ['$a = $this->toApiPayload($x); $b = $this->fromApiPlatform($y);', 'Service/Exemple.php'];
         yield 'index partiel des versions' => ["#[ORM\\UniqueConstraint(name: 'u', columns: ['schedule_plan_id', 'version_number'], options: ['where' => '(schedule_plan_id IS NOT NULL AND version_number IS NOT NULL)'])]\nfinal class Schedule {}", 'Entity/Schedule.php'];
     }
 
@@ -120,15 +139,15 @@ final class NoNullPlanBranchTest extends TestCase
         self::assertSame([], $found, \sprintf(
             "Le socle a son plan : ces sites cherchent ou écrivent encore « plan nul » :\n  - %s\n"
             . "Une colonne obligatoire cherchée à nul rend une liste vide, sans erreur. Lire le plan de saison\n"
-            . 'par SoclePlan::idOf($seasonId) ; à la frontière de l\'API seulement, SoclePlan::fromApi / toApi.',
+            . 'par SoclePlan::idOf($seasonId) ; à l\'API, le planning visé (planning de saison compris) se nomme par son identifiant.',
             implode("\n  - ", $found),
         ));
     }
 
     #[DataProvider('forbiddenForms')]
-    public function testTheSweepSeesEveryForbiddenForm(string $snippet, string $rule): void
+    public function testTheSweepSeesEveryForbiddenForm(string $snippet, string $rule, string $file = 'Service/Exemple.php'): void
     {
-        self::assertContains($rule, array_column($this->violationsIn("<?php\n" . $snippet . "\n", 'Service/Exemple.php'), 1), 'la forme interdite est vue');
+        self::assertContains($rule, array_column($this->violationsIn("<?php\n" . $snippet . "\n", $file), 1), 'la forme interdite est vue');
     }
 
     #[DataProvider('allowedForms')]
@@ -144,10 +163,6 @@ final class NoNullPlanBranchTest extends TestCase
      */
     private function violationsIn(string $code, string $relative): array
     {
-        if (self::FRONTIER === $relative) {
-            return [];
-        }
-
         $all = token_get_all($code);
         $tokens = array_values(array_filter(
             $all,
@@ -167,15 +182,21 @@ final class NoNullPlanBranchTest extends TestCase
                 && self::PARTIAL_INDEX_OWNER !== $relative) {
                 $violations[] = [$token[2], self::IS_NULL];
             }
+            if (\T_STRING === $token[0] && \in_array($token[1], self::FRONTIER_NAMES, true) && $this->isFollowedBy($tokens, $i, '(')) {
+                $violations[] = [$token[2], self::API_FRONTIER];
+            }
         }
 
         foreach ($this->statements($tokens) as [$line, $statement]) {
             if ($this->isNullAnchor($statement)) {
                 $violations[] = [$line, self::NULL_ANCHOR];
             }
+            if ($this->fallsBackOnTheSocle($statement)) {
+                $violations[] = [$line, self::SOCLE_FALLBACK];
+            }
         }
 
-        if (!$this->isApiFrontier($relative)) {
+        if (!$this->isDeserializationTarget($relative)) {
             $stripped = $this->codeOf($all);
             foreach ([self::NULLABLE_PARAMETER_PATTERN, self::NULLABLE_ACCESSOR_PATTERN] as $pattern) {
                 preg_match_all($pattern, $stripped, $matches, \PREG_OFFSET_CAPTURE);
@@ -346,9 +367,37 @@ final class NoNullPlanBranchTest extends TestCase
         return $code;
     }
 
-    private function isApiFrontier(string $relative): bool
+    /** @param list<array{0: int, 1: string, 2: int}|string> $tokens */
+    private function isFollowedBy(array $tokens, int $i, string $next): bool
     {
-        foreach (self::API_FRONTIER_DIRECTORIES as $directory) {
+        $j = $this->nextSignificant($tokens, $i);
+
+        return null !== $j && $next === $tokens[$j];
+    }
+
+    /**
+     * L'instruction retombe-t-elle, après un `??`, sur un appel à `idOf(` (le plan de saison) ?
+     *
+     * @param list<array{0: int, 1: string, 2: int}|string> $statement
+     */
+    private function fallsBackOnTheSocle(array $statement): bool
+    {
+        $significant = array_values(array_filter($statement, static fn (array|string $t): bool => !\is_array($t) || \T_WHITESPACE !== $t[0]));
+        $afterCoalesce = false;
+        foreach ($significant as $k => $token) {
+            if (\is_array($token) && \T_COALESCE === $token[0]) {
+                $afterCoalesce = true;
+            } elseif ($afterCoalesce && \is_array($token) && \T_STRING === $token[0] && 'idOf' === $token[1] && '(' === ($significant[$k + 1] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isDeserializationTarget(string $relative): bool
+    {
+        foreach (self::DESERIALIZATION_TARGETS as $directory) {
             if (str_starts_with($relative, $directory)) {
                 return true;
             }

@@ -523,9 +523,12 @@ génération terminée la déplacent, et seule la version que le plan pointe se 
 `not_loaded_version` ailleurs]. Chute attendue si un écrivain ou un lecteur reste sur un pointeur de saison) ·
 `Architecture/NoNullPlanBranchTest` (axe *generation pipeline*, lot conception 4 PR 2 — aucune forme de
 « plan nul » dans `backend/src` : valeur nulle, même conditionnelle, sur une clé `schedulePlanId`, `IS [NOT]
-NULL` sur la colonne ou sur l'ancre de `StructureAnchor`, déclaration nullable hors de la frontière de l'API ;
+NULL` sur la colonne ou sur l'ancre de `StructureAnchor`, déclaration nullable hors des cibles de désérialisation
+[`Dto/`], et depuis le lot conception 6 PR 8c la traduction « null de l'API = planning de saison » [`fromApi`,
+`toApi`, `planFromApi`, `planToApi`, `soclePlanOfRead`, repli `?? … idOf(`], sortie de l'API comprise ;
 chaque forme est éprouvée sur un extrait positif et une forme propre passe. Chute attendue si une recherche
-du socle redevient « plan nul », qui rendrait une liste vide sans erreur) ·
+du socle redevient « plan nul », qui rendrait une liste vide sans erreur, ou si l'API retombe sur le planning de
+saison sans qu'on le nomme) ·
 `Architecture/InForceDoorTest` (axes *planning lifecycle* et *generation pipeline*, lot conception 5 PR 4 — la
 porte `App\Plans\InForce` existe avec son contrat, et les lecteurs de l'en vigueur que le plan nomme [radar,
 placement des matchs, conflits de personnes, demande et règles d'une période, naissance d'un plan, lignes des
@@ -562,6 +565,14 @@ ouverte est refusé sans rien écrire dans aucune des deux ; l'ancienne route `/
 plan d'un autre club 404 identique, Membre 403, planning de saison 422, saison archivée 409, génération ou placement
 en cours 409 `generation_in_progress`, rien d'écrit sur un refus, et seul ce que le planning de saison a validé est
 repris. Chute attendue si un plan forgé laisse lire ou écrire les règles d'un autre club ou d'une saison archivée) ·
+`Api/SoclePlanApiFrontierTest` (axes *tenant isolation* et *planning lifecycle*, test d'abus, lot conception 6 PR 8c —
+sur chaque route qui traduisait « plan nul » en planning de saison [grille, occupations, réservations une à une et
+d'un groupe, groupes mutualisés, passerelles, règles de bien-être, règle de trajet, budget des séances seules] : le
+planning de saison s'écrit et se relit avec l'identifiant de son plan ; `schedulePlanId` nul ou absent est refusé 422
+« Le planning visé est obligatoire. » sans rien écrire ; le plan d'un autre club reçoit le même statut et le même corps
+qu'un plan inconnu, rien n'est écrit chez l'un ni chez l'autre, et la même requête avec le plan du club passe. Chute
+attendue si une route retombe sur le planning de saison sans qu'on le nomme, ou distingue un plan d'un autre club
+d'un plan inconnu) ·
 `Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
 de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
 de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la
