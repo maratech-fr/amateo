@@ -255,6 +255,17 @@ sur les autres, à enchaîner VM allumée.
   hebdomadaire et la part de test du diff `PART...HEAD`. Code retour 3 à 75 % du quota, 4 à 90 %.
   Qui le lance : l'orchestrateur avant chaque `gh pr create` vers un lot et à chaque bilan de lot ;
   entre deux lectures, seuls les courriels de GitHub alertent.
+- **Temps d'un run Behat** : `make behat-temps LOG=<journal>` ou `JOB=<id de job GitHub>` (le `gh` du
+  poste ; lecture seule, sans Docker, lançable depuis toute copie). Le journal doit être horodaté ligne
+  à ligne : un journal de job GitHub l'est ; en local, `vendor/bin/behat … | python3 -I
+  scripts/behat-temps.py horodater > behat.log`. Le rapport donne le total, réparti en mise en place
+  (avant le premier « Quand »), geste et nettoyage, le temps par feature, les 15 exécutions les plus
+  longues, le total par famille de décor (« petit club », « démonstration ») et les générations du petit
+  club (nombre, secondes de solve). Code 2 si le journal n'a pas de ligne finale de Behat (run coupé,
+  `gh` en échec). **Limite** : une ligne d'« Exemples » compte comme une exécution entière dont la durée
+  n'est pas découpable (« non réparti »). Les règles de découpe : docblock de
+  `scripts/behat-temps-test.py`. Ce self-test se lance à la main (`python3 -I
+  scripts/behat-temps-test.py`) : il n'est pas un step de `ci.yml` ni du job `lint`.
 
 Après tout changement du `.env` d'un runner : relancer son service. Après une modification des hooks
 dans le dépôt : les recopier dans la VM (le runner ne lit pas le dépôt pour eux).

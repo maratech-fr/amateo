@@ -50,6 +50,7 @@ make -C frontend dev        # Dockerized Vite :5173 (proxies /api, /.well-known/
 make -C frontend e2e        # Playwright entièrement dockerisé — exige stack + dev lancés
 make ci-releve [DAYS=14]    # POURQUOI chaque job CI rouge l'a été (API GitHub par `gh`, sans Docker) — avant de dire « flaky » (docs/ops/ci-runner.md §8)
 make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>]   # minutes hébergées contre le quota (seuils de réserve), plafonds de temps, relevé hebdo, part de test (docs/ops/ci-runner.md §8-§9)
+make behat-temps LOG=<journal> | JOB=<id de job GitHub>   # où part le temps d'un run Behat, par feature (docs/ops/ci-runner.md §8)
 make epreuve-up WT=<worktree> | epreuve-status | epreuve-down   # worktree : Behat/e2e sur la stack d'épreuve (:8181, §10.5)
 ```
 
