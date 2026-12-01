@@ -146,22 +146,24 @@ final class SeasonIsolationTest extends WebTestCase
      */
     public function testImplicitRuleSettingsAreScopedToTheSelectedSeason(): void
     {
-        [, $user, , $seasonN1] = $this->createClubWithTwoSeasons();
+        [, $user, $seasonN, $seasonN1] = $this->createClubWithTwoSeasons();
         $auth = $this->authHeaders($user);
+        $planN = SeasonPlanOf::id(self::getContainer(), $seasonN->getId());
+        $planN1 = SeasonPlanOf::id(self::getContainer(), $seasonN1->getId());
 
         // PUT sur la saison COURANTE (sans header) : coachRestDay assoupli en PREFERRED.
         $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $auth + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['intensity' => 'PREFERRED', 'minRestDays' => 2], \JSON_THROW_ON_ERROR));
+        ], json_encode(['schedulePlanId' => $planN, 'intensity' => 'PREFERRED', 'minRestDays' => 2], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
         // La saison courante voit l'assouplissement.
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $auth);
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $planN, [], [], $auth);
         self::assertResponseStatusCodeSame(200);
         self::assertSame('PREFERRED', $this->resolvedIntensity('coachRestDay'), 'la saison courante voit son réglage');
 
         // La saison N+1 reste au défaut : le réglage de N ne fuit pas.
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $auth + [
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $planN1, [], [], $auth + [
             'HTTP_X-Season-Id' => $seasonN1->getId(),
         ]);
         self::assertResponseStatusCodeSame(200);

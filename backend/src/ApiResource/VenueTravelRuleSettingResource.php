@@ -22,14 +22,16 @@ use Symfony\Component\Serializer\Attribute\Groups;
  *
  * Un réglage par planning — pas une collection. L'identifiant est le nom de la
  * règle gouvernée (`travelTime`), fixe : le front lit/écrit `…/venue_travel_rule_settings/travelTime`
- * sans connaître de ligne en base ; le planning se nomme par `schedulePlanId` (paramètre du GET, champ du PUT), son
- * absence vise le planning de saison. Le GET résout (stocké OU défauts), le PUT UPSERTE. L'écriture
+ * sans connaître de ligne en base ; le planning se nomme par `schedulePlanId` (paramètre du GET, champ du PUT), planning
+ * de saison compris ; absent, 422. Le GET résout (stocké OU défauts), le PUT UPSERTE. L'écriture
  * n'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) — toute autre valeur est
  * refusée en 422 (le DTO valide sur `RuleIntensity::values()`).
  */
 #[ApiResource(shortName: 'VenueTravelRuleSetting', operations: [
     new Get,
-    new Put,
+    // Le PUT nomme son planning dans le corps : le processeur le contrôle, sans lecture préalable (la lecture exige
+    // `?schedulePlanId=`).
+    new Put(read: false),
 ], input: VenueTravelRuleSettingInput::class, paginationEnabled: false, provider: VenueTravelRuleSettingStateProvider::class, processor: VenueTravelRuleSettingStateProcessor::class)]
 #[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class VenueTravelRuleSettingResource

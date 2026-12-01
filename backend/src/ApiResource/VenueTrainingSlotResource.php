@@ -64,14 +64,11 @@ class VenueTrainingSlotResource
     #[Groups(['read'])]
     public ?string $groupLabel = null;
 
-    /** Period-editable structure: null = permanent seasonal slot; set = a slot scoped to that period (additive). */
+    /** Le planning dont la grille porte le créneau, planning de saison compris. */
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
-    /**
-     * @param string|null $schedulePlanId le plan à la frontière de l'API : null pour le socle (jusqu'au lot 6)
-     */
-    public static function fromEntity(VenueTrainingSlot $entity, ?string $schedulePlanId): self
+    public static function fromEntity(VenueTrainingSlot $entity): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
@@ -84,7 +81,7 @@ class VenueTrainingSlotResource
         $dto->durationMinutes = $entity->getDurationMinutes();
         $dto->capacity = $entity->getCapacity();
         $dto->groupLabel = $entity->getGroupLabel();
-        $dto->schedulePlanId = $schedulePlanId;
+        $dto->schedulePlanId = $entity->getSchedulePlanId();
 
         return $dto;
     }

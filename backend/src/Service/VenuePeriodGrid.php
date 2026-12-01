@@ -17,8 +17,9 @@ use Doctrine\ORM\EntityManagerInterface;
  * réservations et les verrous du gymnase partent avec ses créneaux) : « vider » et
  * « reprendre la grille du planning principal ».
  *
- * Foyer unique et volontaire : ces gestes sont appelés depuis le processeur de mode ET
- * depuis l'action de reprise. Deux des défauts du round 4 de revue de #8 venaient
+ * Foyer unique et volontaire : ces gestes ne sont appelés que par les deux actions de
+ * grille (`clear-grid`, `reset-grid`) ; l'écriture de la ligne de période ne touche jamais la
+ * grille. Deux des défauts du round 4 de revue de #8 venaient
  * exactement de logiques destructrices écrites à deux endroits — l'une avait la borne
  * de couche, l'autre pas.
  *
@@ -42,19 +43,35 @@ final class VenuePeriodGrid
      */
     public function clear(string $schedulePlanId, string $venueId): void
     {
-        $slots = $this->entityManager->getRepository(VenueTrainingSlot::class)
-            ->findBy(['schedulePlanId' => $schedulePlanId, 'venueId' => $venueId]);
-        foreach ($slots as $slot) {
-            $this->cascadeDeleter->purgeChildrenOfSlot($slot);
-            $this->entityManager->remove($slot);
+        // Le plan nommé porte sa saison, qui n'est pas forcément celle que la requête a posée sur le `season_filter`
+        // (une période de la saison suivante, sans en-tête de saison) : il épinglerait la lecture à cette autre saison et
+        // « vider » ne viderait rien. Le filtre de club et la RLS restent posés ; le filtre de saison est rallumé à la
+        // sortie avec sa saison (`suspend` garde ses paramètres, `enable` en créerait un vierge), pour que la suite de la
+        // requête reste bornée à sa saison.
+        $filters = $this->entityManager->getFilters();
+        $suspended = $filters->isEnabled('season_filter');
+        if ($suspended) {
+            $filters->suspend('season_filter');
         }
-        // Les occupations du gymnase pour cette période suivent ses créneaux.
-        $occupancies = $this->entityManager->getRepository(VenueOccupancy::class)
-            ->findBy(['schedulePlanId' => $schedulePlanId, 'venueId' => $venueId]);
-        foreach ($occupancies as $occupancy) {
-            $this->entityManager->remove($occupancy);
+        try {
+            $slots = $this->entityManager->getRepository(VenueTrainingSlot::class)
+                ->findBy(['schedulePlanId' => $schedulePlanId, 'venueId' => $venueId]);
+            foreach ($slots as $slot) {
+                $this->cascadeDeleter->purgeChildrenOfSlot($slot);
+                $this->entityManager->remove($slot);
+            }
+            // Les occupations du gymnase pour cette période suivent ses créneaux.
+            $occupancies = $this->entityManager->getRepository(VenueOccupancy::class)
+                ->findBy(['schedulePlanId' => $schedulePlanId, 'venueId' => $venueId]);
+            foreach ($occupancies as $occupancy) {
+                $this->entityManager->remove($occupancy);
+            }
+            $this->entityManager->flush();
+        } finally {
+            if ($suspended) {
+                $filters->restore('season_filter');
+            }
         }
-        $this->entityManager->flush();
     }
 
     /**

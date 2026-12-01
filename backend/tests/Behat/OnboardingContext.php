@@ -116,7 +116,7 @@ final class OnboardingContext extends BaseContext
         $venueId = $this->stringField($venue['json'], 'id');
 
         $this->expectCreated($this->apiPost('venue_training_slots', [
-            'venueId' => $venueId,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'venueId' => $venueId,
             'dayOfWeek' => 1,
             'startTime' => '18:00',
             'durationMinutes' => 90,

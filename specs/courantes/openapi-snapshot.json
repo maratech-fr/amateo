@@ -18865,6 +18865,184 @@
                 }
             }
         },
+        "/api/plan_venues/{id}/clear-grid": {
+            "post": {
+                "operationId": "clear_plan_venue_grid",
+                "tags": [
+                    "PlanVenue"
+                ],
+                "responses": {
+                    "201": {
+                        "description": "PlanVenue resource created",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.html"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "400": {
+                        "description": "Invalid input",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "422": {
+                        "description": "An error occurred",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Creates a PlanVenue resource.",
+                "description": "Creates a PlanVenue resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanVenue identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ]
+            }
+        },
+        "/api/plan_venues/{id}/reset-grid": {
+            "post": {
+                "operationId": "reset_plan_venue_grid",
+                "tags": [
+                    "PlanVenue"
+                ],
+                "responses": {
+                    "201": {
+                        "description": "PlanVenue resource created",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanVenue.html"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "400": {
+                        "description": "Invalid input",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "422": {
+                        "description": "An error occurred",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Creates a PlanVenue resource.",
+                "description": "Creates a PlanVenue resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanVenue identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ]
+            }
+        },
         "/api/training/placed-conflicts": {
             "get": {
                 "operationId": "getTrainingPlacedConflicts",
@@ -25099,404 +25277,6 @@
                 ]
             }
         },
-        "/api/team_period_overrides": {
-            "get": {
-                "operationId": "api_team_period_overrides_get_collection",
-                "tags": [
-                    "TeamPeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "TeamPeriodOverride collection",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "type": "object",
-                                    "description": "TeamPeriodOverride.jsonld collection.",
-                                    "allOf": [
-                                        {
-                                            "$ref": "#/components/schemas/HydraCollectionBaseSchemaNoPagination"
-                                        },
-                                        {
-                                            "type": "object",
-                                            "required": [
-                                                "member"
-                                            ],
-                                            "properties": {
-                                                "member": {
-                                                    "type": "array",
-                                                    "items": {
-                                                        "$ref": "#/components/schemas/TeamPeriodOverride.jsonld"
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    ]
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/TeamPeriodOverride"
-                                    }
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/TeamPeriodOverride.html"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                "summary": "Retrieves the collection of TeamPeriodOverride resources.",
-                "description": "Retrieves the collection of TeamPeriodOverride resources.",
-                "parameters": []
-            },
-            "post": {
-                "operationId": "api_team_period_overrides_post",
-                "tags": [
-                    "TeamPeriodOverride"
-                ],
-                "responses": {
-                    "201": {
-                        "description": "TeamPeriodOverride resource created",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Creates a TeamPeriodOverride resource.",
-                "description": "Creates a TeamPeriodOverride resource.",
-                "parameters": [],
-                "requestBody": {
-                    "description": "The new TeamPeriodOverride resource",
-                    "content": {
-                        "application/ld+json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TeamPeriodOverride.TeamPeriodOverrideInput"
-                            }
-                        },
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TeamPeriodOverride.TeamPeriodOverrideInput"
-                            }
-                        },
-                        "text/html": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TeamPeriodOverride.TeamPeriodOverrideInput"
-                            }
-                        }
-                    },
-                    "required": true
-                }
-            }
-        },
-        "/api/team_period_overrides/{id}": {
-            "get": {
-                "operationId": "api_team_period_overrides_id_get",
-                "tags": [
-                    "TeamPeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "TeamPeriodOverride resource",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride.html"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Retrieves a TeamPeriodOverride resource.",
-                "description": "Retrieves a TeamPeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "TeamPeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ]
-            },
-            "put": {
-                "operationId": "api_team_period_overrides_id_put",
-                "tags": [
-                    "TeamPeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "TeamPeriodOverride resource updated",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TeamPeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Replaces the TeamPeriodOverride resource.",
-                "description": "Replaces the TeamPeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "TeamPeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ],
-                "requestBody": {
-                    "description": "The updated TeamPeriodOverride resource",
-                    "content": {
-                        "application/ld+json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TeamPeriodOverride.TeamPeriodOverrideInput"
-                            }
-                        },
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TeamPeriodOverride.TeamPeriodOverrideInput"
-                            }
-                        },
-                        "text/html": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TeamPeriodOverride.TeamPeriodOverrideInput"
-                            }
-                        }
-                    },
-                    "required": true
-                }
-            },
-            "delete": {
-                "operationId": "api_team_period_overrides_id_delete",
-                "tags": [
-                    "TeamPeriodOverride"
-                ],
-                "responses": {
-                    "204": {
-                        "description": "TeamPeriodOverride resource deleted"
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Removes the TeamPeriodOverride resource.",
-                "description": "Removes the TeamPeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "TeamPeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ]
-            }
-        },
         "/api/team_solo_budgets": {
             "get": {
                 "operationId": "api_team_solo_budgets_get_collection",
@@ -27417,556 +27197,6 @@
                         "name": "id",
                         "in": "path",
                         "description": "VenueOccupancy identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ]
-            }
-        },
-        "/api/venue_period_overrides": {
-            "get": {
-                "operationId": "api_venue_period_overrides_get_collection",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "VenuePeriodOverride collection",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "type": "object",
-                                    "description": "VenuePeriodOverride.jsonld collection.",
-                                    "allOf": [
-                                        {
-                                            "$ref": "#/components/schemas/HydraCollectionBaseSchemaNoPagination"
-                                        },
-                                        {
-                                            "type": "object",
-                                            "required": [
-                                                "member"
-                                            ],
-                                            "properties": {
-                                                "member": {
-                                                    "type": "array",
-                                                    "items": {
-                                                        "$ref": "#/components/schemas/VenuePeriodOverride.jsonld"
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    ]
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/VenuePeriodOverride"
-                                    }
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/VenuePeriodOverride.html"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                "summary": "Retrieves the collection of VenuePeriodOverride resources.",
-                "description": "Retrieves the collection of VenuePeriodOverride resources.",
-                "parameters": []
-            },
-            "post": {
-                "operationId": "api_venue_period_overrides_post",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "201": {
-                        "description": "VenuePeriodOverride resource created",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Creates a VenuePeriodOverride resource.",
-                "description": "Creates a VenuePeriodOverride resource.",
-                "parameters": [],
-                "requestBody": {
-                    "description": "The new VenuePeriodOverride resource",
-                    "content": {
-                        "application/ld+json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/VenuePeriodOverride.VenuePeriodOverrideInput"
-                            }
-                        },
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/VenuePeriodOverride.VenuePeriodOverrideInput"
-                            }
-                        },
-                        "text/html": {
-                            "schema": {
-                                "$ref": "#/components/schemas/VenuePeriodOverride.VenuePeriodOverrideInput"
-                            }
-                        }
-                    },
-                    "required": true
-                }
-            }
-        },
-        "/api/venue_period_overrides/clear-grid": {
-            "post": {
-                "operationId": "clear_venue_period_grid",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "201": {
-                        "description": "VenuePeriodOverride resource created",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Creates a VenuePeriodOverride resource.",
-                "description": "Creates a VenuePeriodOverride resource.",
-                "parameters": []
-            }
-        },
-        "/api/venue_period_overrides/reset-grid": {
-            "post": {
-                "operationId": "reset_venue_period_grid",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "201": {
-                        "description": "VenuePeriodOverride resource created",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Creates a VenuePeriodOverride resource.",
-                "description": "Creates a VenuePeriodOverride resource.",
-                "parameters": []
-            }
-        },
-        "/api/venue_period_overrides/{id}": {
-            "get": {
-                "operationId": "api_venue_period_overrides_id_get",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "VenuePeriodOverride resource",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.html"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Retrieves a VenuePeriodOverride resource.",
-                "description": "Retrieves a VenuePeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "VenuePeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ]
-            },
-            "put": {
-                "operationId": "api_venue_period_overrides_id_put",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "VenuePeriodOverride resource updated",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/VenuePeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Replaces the VenuePeriodOverride resource.",
-                "description": "Replaces the VenuePeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "VenuePeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ],
-                "requestBody": {
-                    "description": "The updated VenuePeriodOverride resource",
-                    "content": {
-                        "application/ld+json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/VenuePeriodOverride.VenuePeriodOverrideInput"
-                            }
-                        },
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/VenuePeriodOverride.VenuePeriodOverrideInput"
-                            }
-                        },
-                        "text/html": {
-                            "schema": {
-                                "$ref": "#/components/schemas/VenuePeriodOverride.VenuePeriodOverrideInput"
-                            }
-                        }
-                    },
-                    "required": true
-                }
-            },
-            "delete": {
-                "operationId": "api_venue_period_overrides_id_delete",
-                "tags": [
-                    "VenuePeriodOverride"
-                ],
-                "responses": {
-                    "204": {
-                        "description": "VenuePeriodOverride resource deleted"
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Removes the VenuePeriodOverride resource.",
-                "description": "Removes the VenuePeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "VenuePeriodOverride identifier",
                         "required": true,
                         "deprecated": false,
                         "schema": {
@@ -33715,7 +32945,7 @@
                 "properties": {
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "La port\u00e9e du r\u00e9glage : NULL = la saison (base, et repli des plans qui n'ont pas leur propre\ncopie), un UUID = un plan de p\u00e9riode. Le serveur v\u00e9rifie que le plan existe (422 sinon) et\nmat\u00e9rialise ses 4 r\u00e8gles au premier r\u00e9glage port\u00e9.",
+                        "description": "La port\u00e9e du r\u00e9glage : le planning, planning de saison compris ; nul ou absent : 422. Le serveur v\u00e9rifie que le\nplan existe (422 sinon) et mat\u00e9rialise ses 4 r\u00e8gles au premier r\u00e9glage port\u00e9.",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -34258,7 +33488,7 @@
             },
             "PlanVenue": {
                 "type": "object",
-                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison, ni les gestes de grille (`reset-grid`, `clear-grid`). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre\nligne ni la grille.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -34294,7 +33524,7 @@
             },
             "PlanVenue.PlanVenueInput": {
                 "type": "object",
-                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison, ni les gestes de grille (`reset-grid`, `clear-grid`). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre\nligne ni la grille.",
                 "properties": {
                     "participates": {
                         "type": [
@@ -34325,7 +33555,7 @@
             },
             "PlanVenue.html": {
                 "type": "object",
-                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne.",
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison, ni les gestes de grille (`reset-grid`, `clear-grid`). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre\nligne ni la grille.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -34400,7 +33630,7 @@
                         }
                     }
                 ],
-                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
+                "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison, ni les gestes de grille (`reset-grid`, `clear-grid`). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre\nligne ni la grille."
             },
             "PriorityTier": {
                 "type": "object",
@@ -34552,10 +33782,8 @@
                         "format": "date-time"
                     },
                     "schedulePlanId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "default": "",
+                        "type": "string"
                     },
                     "teamId": {
                         "type": [
@@ -34658,7 +33886,7 @@
                     },
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "NULL = base plan; set = a period overlay.",
+                        "description": "Le planning de la r\u00e9servation, planning de saison compris ; nul ou absent : 422 (contr\u00f4l\u00e9 par le processeur).",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -34707,10 +33935,8 @@
                         "format": "date-time"
                     },
                     "schedulePlanId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "default": "",
+                        "type": "string"
                     },
                     "teamId": {
                         "type": [
@@ -34773,10 +33999,8 @@
                                 "format": "date-time"
                             },
                             "schedulePlanId": {
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
+                                "default": "",
+                                "type": "string"
                             },
                             "teamId": {
                                 "type": [
@@ -34857,11 +34081,9 @@
                         ]
                     },
                     "schedulePlanId": {
-                        "description": "The SchedulePlan this schedule is a version of (null pre-backfill).",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Le planning dont cette version est une version, planning de saison compris.",
+                        "default": "",
+                        "type": "string"
                     },
                     "versionNumber": {
                         "description": "This schedule's version number within its plan (V1, V2\u2026).",
@@ -35083,11 +34305,9 @@
                         ]
                     },
                     "schedulePlanId": {
-                        "description": "The SchedulePlan this schedule is a version of (null pre-backfill).",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Le planning dont cette version est une version, planning de saison compris.",
+                        "default": "",
+                        "type": "string"
                     },
                     "versionNumber": {
                         "description": "This schedule's version number within its plan (V1, V2\u2026).",
@@ -35268,11 +34488,9 @@
                                 ]
                             },
                             "schedulePlanId": {
-                                "description": "The SchedulePlan this schedule is a version of (null pre-backfill).",
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
+                                "description": "Le planning dont cette version est une version, planning de saison compris.",
+                                "default": "",
+                                "type": "string"
                             },
                             "versionNumber": {
                                 "description": "This schedule's version number within its plan (V1, V2\u2026).",
@@ -36673,7 +35891,7 @@
             },
             "SharedTrainingBlock": {
                 "type": "object",
-                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de p\u00e9riode). \u00c9criture r\u00e9serv\u00e9e au\nmanagement.",
+                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (le planning, planning de saison compris). \u00c9criture r\u00e9serv\u00e9e au\nmanagement.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -36692,10 +35910,8 @@
                         "format": "date-time"
                     },
                     "schedulePlanId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "default": "",
+                        "type": "string"
                     },
                     "teamIds": {
                         "type": "array",
@@ -36725,11 +35941,11 @@
             },
             "SharedTrainingBlock.SharedTrainingBlockInput": {
                 "type": "object",
-                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de p\u00e9riode). \u00c9criture r\u00e9serv\u00e9e au\nmanagement.",
+                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (le planning, planning de saison compris). \u00c9criture r\u00e9serv\u00e9e au\nmanagement.",
                 "properties": {
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "NULL = socle saison ; un UUID = plan de p\u00e9riode.",
+                        "description": "Le planning du groupe, planning de saison compris ; nul ou absent \u00e0 la cr\u00e9ation : 422 (nullable pour que le refus soit un 422, jamais une erreur de type).",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -36772,7 +35988,7 @@
             },
             "SharedTrainingBlock.html": {
                 "type": "object",
-                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de p\u00e9riode). \u00c9criture r\u00e9serv\u00e9e au\nmanagement.",
+                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (le planning, planning de saison compris). \u00c9criture r\u00e9serv\u00e9e au\nmanagement.",
                 "properties": {
                     "id": {
                         "default": "",
@@ -36791,10 +36007,8 @@
                         "format": "date-time"
                     },
                     "schedulePlanId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "default": "",
+                        "type": "string"
                     },
                     "teamIds": {
                         "type": "array",
@@ -36847,10 +36061,8 @@
                                 "format": "date-time"
                             },
                             "schedulePlanId": {
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
+                                "default": "",
+                                "type": "string"
                             },
                             "teamIds": {
                                 "type": "array",
@@ -36879,7 +36091,7 @@
                         }
                     }
                 ],
-                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de p\u00e9riode). \u00c9criture r\u00e9serv\u00e9e au\nmanagement."
+                "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (le planning, planning de saison compris). \u00c9criture r\u00e9serv\u00e9e au\nmanagement."
             },
             "SharedTrainingBlockSession": {
                 "type": "object",
@@ -38234,7 +37446,7 @@
                     },
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "Le planning o\u00f9 la passerelle se cr\u00e9e ; absent \u21d2 le planning de saison. Ignor\u00e9 en modification.",
+                        "description": "Le planning o\u00f9 la passerelle se cr\u00e9e, planning de saison compris ; nul ou absent : 422. Ignor\u00e9 en modification.",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -38533,227 +37745,9 @@
                 ],
                 "description": "A team's ideal match slot \u2014 one per team, venue optional, tagged week A or B."
             },
-            "TeamPeriodOverride": {
-                "type": "object",
-                "description": "Le r\u00e9glage d'une \u00e9quipe pour une p\u00e9riode : la ligne de l'\u00e9quipe dans le plan de p\u00e9riode, vue de l'\u00e9cran comme un\nr\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent de la saison ou qu'un geste nomm\u00e9 a pos\u00e9es ; `null` en\nsortie = la valeur de la saison. Publier le r\u00e9glage d'un couple (plan, \u00e9quipe) met sa ligne \u00e0 jour ; le supprimer rend\n\u00e0 la ligne les valeurs de la saison. La saison ne se r\u00e8gle jamais par cette route.",
-                "properties": {
-                    "id": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "version": {
-                        "default": 0,
-                        "type": "integer"
-                    },
-                    "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "schedulePlanId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "teamId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "isActive": {
-                        "default": true,
-                        "type": "boolean"
-                    },
-                    "sessionsPerWeek": {
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "maxSessionsPerDay": {
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "source": {
-                        "description": "Lot 9 \u2014 l'origine de ce r\u00e9glage quand il a \u00e9t\u00e9 pos\u00e9 par un geste nomm\u00e9 (``mutualisation``\npour une \u00e9quipe activ\u00e9e par la mutualisation d'une case) ; NULL pour un r\u00e9glage ordinaire du\nwizard. Le planning l'AFFICHE (pastille \u00ab via mutualisation \u00bb), il ne d\u00e9cide rien avec.",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    }
-                }
-            },
-            "TeamPeriodOverride.TeamPeriodOverrideInput": {
-                "type": "object",
-                "description": "Le r\u00e9glage d'une \u00e9quipe pour une p\u00e9riode : la ligne de l'\u00e9quipe dans le plan de p\u00e9riode, vue de l'\u00e9cran comme un\nr\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent de la saison ou qu'un geste nomm\u00e9 a pos\u00e9es ; `null` en\nsortie = la valeur de la saison. Publier le r\u00e9glage d'un couple (plan, \u00e9quipe) met sa ligne \u00e0 jour ; le supprimer rend\n\u00e0 la ligne les valeurs de la saison. La saison ne se r\u00e8gle jamais par cette route.",
-                "required": [
-                    "schedulePlanId",
-                    "teamId"
-                ],
-                "properties": {
-                    "schedulePlanId": {
-                        "format": "uuid",
-                        "externalDocs": {
-                            "url": "https://schema.org/identifier"
-                        },
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "teamId": {
-                        "format": "uuid",
-                        "externalDocs": {
-                            "url": "https://schema.org/identifier"
-                        },
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "isActive": {
-                        "default": true,
-                        "type": "boolean"
-                    },
-                    "sessionsPerWeek": {
-                        "minimum": 1,
-                        "maximum": 7,
-                        "description": "null = la valeur de la saison (celle du socle au moment de l'\u00e9criture).",
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "maxSessionsPerDay": {
-                        "minimum": 1,
-                        "maximum": 4,
-                        "description": "null = la valeur de la saison (celle du socle au moment de l'\u00e9criture ; remplacement complet : absent = null).",
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    }
-                }
-            },
-            "TeamPeriodOverride.html": {
-                "type": "object",
-                "description": "Le r\u00e9glage d'une \u00e9quipe pour une p\u00e9riode : la ligne de l'\u00e9quipe dans le plan de p\u00e9riode, vue de l'\u00e9cran comme un\nr\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent de la saison ou qu'un geste nomm\u00e9 a pos\u00e9es ; `null` en\nsortie = la valeur de la saison. Publier le r\u00e9glage d'un couple (plan, \u00e9quipe) met sa ligne \u00e0 jour ; le supprimer rend\n\u00e0 la ligne les valeurs de la saison. La saison ne se r\u00e8gle jamais par cette route.",
-                "properties": {
-                    "id": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "version": {
-                        "default": 0,
-                        "type": "integer"
-                    },
-                    "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "schedulePlanId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "teamId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "isActive": {
-                        "default": true,
-                        "type": "boolean"
-                    },
-                    "sessionsPerWeek": {
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "maxSessionsPerDay": {
-                        "type": [
-                            "integer",
-                            "null"
-                        ]
-                    },
-                    "source": {
-                        "description": "Lot 9 \u2014 l'origine de ce r\u00e9glage quand il a \u00e9t\u00e9 pos\u00e9 par un geste nomm\u00e9 (``mutualisation``\npour une \u00e9quipe activ\u00e9e par la mutualisation d'une case) ; NULL pour un r\u00e9glage ordinaire du\nwizard. Le planning l'AFFICHE (pastille \u00ab via mutualisation \u00bb), il ne d\u00e9cide rien avec.",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    }
-                }
-            },
-            "TeamPeriodOverride.jsonld": {
-                "allOf": [
-                    {
-                        "$ref": "#/components/schemas/HydraItemBaseSchema"
-                    },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "id": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "version": {
-                                "default": 0,
-                                "type": "integer"
-                            },
-                            "createdAt": {
-                                "type": "string",
-                                "format": "date-time"
-                            },
-                            "updatedAt": {
-                                "type": "string",
-                                "format": "date-time"
-                            },
-                            "schedulePlanId": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "teamId": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "isActive": {
-                                "default": true,
-                                "type": "boolean"
-                            },
-                            "sessionsPerWeek": {
-                                "type": [
-                                    "integer",
-                                    "null"
-                                ]
-                            },
-                            "maxSessionsPerDay": {
-                                "type": [
-                                    "integer",
-                                    "null"
-                                ]
-                            },
-                            "source": {
-                                "description": "Lot 9 \u2014 l'origine de ce r\u00e9glage quand il a \u00e9t\u00e9 pos\u00e9 par un geste nomm\u00e9 (``mutualisation``\npour une \u00e9quipe activ\u00e9e par la mutualisation d'une case) ; NULL pour un r\u00e9glage ordinaire du\nwizard. Le planning l'AFFICHE (pastille \u00ab via mutualisation \u00bb), il ne d\u00e9cide rien avec.",
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
-                            }
-                        }
-                    }
-                ],
-                "description": "Le r\u00e9glage d'une \u00e9quipe pour une p\u00e9riode : la ligne de l'\u00e9quipe dans le plan de p\u00e9riode, vue de l'\u00e9cran comme un\nr\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent de la saison ou qu'un geste nomm\u00e9 a pos\u00e9es ; `null` en\nsortie = la valeur de la saison. Publier le r\u00e9glage d'un couple (plan, \u00e9quipe) met sa ligne \u00e0 jour ; le supprimer rend\n\u00e0 la ligne les valeurs de la saison. La saison ne se r\u00e8gle jamais par cette route."
-            },
             "TeamSoloBudget": {
                 "type": "object",
-                "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net filtr\u00e9e par ``schedulePlanId`` (absent/NULL = socle saison ; un UUID = plan de p\u00e9riode, deux\nmondes distincts). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette.",
+                "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net lue par ``schedulePlanId`` (le planning, planning de saison compris ; obligatoire). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette.",
                 "properties": {
                     "teamId": {
                         "description": "L'\u00e9quipe \u2014 identifiant de la ligne dans la port\u00e9e demand\u00e9e.",
@@ -38761,10 +37755,8 @@
                         "type": "string"
                     },
                     "schedulePlanId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "default": "",
+                        "type": "string"
                     },
                     "effectiveSessions": {
                         "description": "S(T) \u2014 s\u00e9ances hebdomadaires effectives (override de p\u00e9riode inclus).",
@@ -38795,7 +37787,7 @@
             },
             "TeamSoloBudget.html": {
                 "type": "object",
-                "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net filtr\u00e9e par ``schedulePlanId`` (absent/NULL = socle saison ; un UUID = plan de p\u00e9riode, deux\nmondes distincts). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette.",
+                "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net lue par ``schedulePlanId`` (le planning, planning de saison compris ; obligatoire). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette.",
                 "properties": {
                     "teamId": {
                         "description": "L'\u00e9quipe \u2014 identifiant de la ligne dans la port\u00e9e demand\u00e9e.",
@@ -38803,10 +37795,8 @@
                         "type": "string"
                     },
                     "schedulePlanId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "default": "",
+                        "type": "string"
                     },
                     "effectiveSessions": {
                         "description": "S(T) \u2014 s\u00e9ances hebdomadaires effectives (override de p\u00e9riode inclus).",
@@ -38849,10 +37839,8 @@
                                 "type": "string"
                             },
                             "schedulePlanId": {
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
+                                "default": "",
+                                "type": "string"
                             },
                             "effectiveSessions": {
                                 "description": "S(T) \u2014 s\u00e9ances hebdomadaires effectives (override de p\u00e9riode inclus).",
@@ -38882,7 +37870,7 @@
                         }
                     }
                 ],
-                "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net filtr\u00e9e par ``schedulePlanId`` (absent/NULL = socle saison ; un UUID = plan de p\u00e9riode, deux\nmondes distincts). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette."
+                "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net lue par ``schedulePlanId`` (le planning, planning de saison compris ; obligatoire). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette."
             },
             "TeamTag": {
                 "type": "object",
@@ -39901,11 +38889,9 @@
                         "type": "string"
                     },
                     "schedulePlanId": {
-                        "description": "null = occupation de la grille de saison ; pos\u00e9 = celle de la grille de ce plan de p\u00e9riode.",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Le planning dont la grille porte l'occupation, planning de saison compris.",
+                        "default": "",
+                        "type": "string"
                     }
                 }
             },
@@ -39959,7 +38945,7 @@
                     },
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "null = occupation de saison ; l'identifiant d'un plan de p\u00e9riode la pose dans sa grille. Pos\u00e9 \u00e0 la cr\u00e9ation seulement.",
+                        "description": "Le planning dont la grille re\u00e7oit l'occupation, planning de saison compris ; nul ou absent \u00e0 la cr\u00e9ation : 422.",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -40012,11 +38998,9 @@
                         "type": "string"
                     },
                     "schedulePlanId": {
-                        "description": "null = occupation de la grille de saison ; pos\u00e9 = celle de la grille de ce plan de p\u00e9riode.",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Le planning dont la grille porte l'occupation, planning de saison compris.",
+                        "default": "",
+                        "type": "string"
                     }
                 }
             },
@@ -40066,215 +39050,14 @@
                                 "type": "string"
                             },
                             "schedulePlanId": {
-                                "description": "null = occupation de la grille de saison ; pos\u00e9 = celle de la grille de ce plan de p\u00e9riode.",
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
+                                "description": "Le planning dont la grille porte l'occupation, planning de saison compris.",
+                                "default": "",
+                                "type": "string"
                             }
                         }
                     }
                 ],
                 "description": "Une occupation de gymnase : un moment o\u00f9 le gymnase n'est pas au club, nomm\u00e9 par son motif.\nInformation seulement : elle ne change rien au planning."
-            },
-            "VenuePeriodOverride": {
-                "type": "object",
-                "description": "Le r\u00e9glage d'un gymnase pour une p\u00e9riode : la ligne du gymnase dans le plan de p\u00e9riode, vue\nde l'\u00e9cran comme un r\u00e9glage \u00e9pars \u2014 un `mode` FACULTATIF, DISABLED (le gymnase ne sert pas)\nou BLANK (grille ressaisie, l'effet d'une fermeture est lev\u00e9), et/ou un masque manuel\n`dayOverrides` (jour ISO \u2192 OPEN|CLOSED) qui s'ajoute au d\u00e9faut de l'indisponibilit\u00e9. La liste\nne rend que les lignes qui diff\u00e8rent du d\u00e9faut. Publier le r\u00e9glage d'un couple (p\u00e9riode,\ngymnase) met sa ligne \u00e0 jour ; le supprimer la rend au d\u00e9faut (INHERIT). L'overlay de p\u00e9riode\nlit ces lignes ; le planning principal reste intact.",
-                "properties": {
-                    "id": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "version": {
-                        "default": 0,
-                        "type": "integer"
-                    },
-                    "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "schedulePlanId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "venueId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "mode": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "dayOverrides": {
-                        "description": "Masque manuel jour ISO (1..7) \u2192 OPEN|CLOSED, ou null. Le front le lit tel quel \u2014 il ne\nred\u00e9rive jamais la composition (celle-ci vit dans PlanVenueClosures, servie par le radar).",
-                        "type": [
-                            "array",
-                            "null"
-                        ],
-                        "items": {
-                            "type": "string"
-                        }
-                    }
-                }
-            },
-            "VenuePeriodOverride.VenuePeriodOverrideInput": {
-                "type": "object",
-                "description": "Le r\u00e9glage d'un gymnase pour une p\u00e9riode : la ligne du gymnase dans le plan de p\u00e9riode, vue\nde l'\u00e9cran comme un r\u00e9glage \u00e9pars \u2014 un `mode` FACULTATIF, DISABLED (le gymnase ne sert pas)\nou BLANK (grille ressaisie, l'effet d'une fermeture est lev\u00e9), et/ou un masque manuel\n`dayOverrides` (jour ISO \u2192 OPEN|CLOSED) qui s'ajoute au d\u00e9faut de l'indisponibilit\u00e9. La liste\nne rend que les lignes qui diff\u00e8rent du d\u00e9faut. Publier le r\u00e9glage d'un couple (p\u00e9riode,\ngymnase) met sa ligne \u00e0 jour ; le supprimer la rend au d\u00e9faut (INHERIT). L'overlay de p\u00e9riode\nlit ces lignes ; le planning principal reste intact.",
-                "required": [
-                    "schedulePlanId",
-                    "venueId"
-                ],
-                "properties": {
-                    "schedulePlanId": {
-                        "format": "uuid",
-                        "externalDocs": {
-                            "url": "https://schema.org/identifier"
-                        },
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "venueId": {
-                        "format": "uuid",
-                        "externalDocs": {
-                            "url": "https://schema.org/identifier"
-                        },
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "mode": {
-                        "enum": [
-                            "DISABLED",
-                            "BLANK"
-                        ],
-                        "description": "Le mode est FACULTATIF (une ligne peut n'exister que pour son masque) : plus de\n`NotBlank`. INHERIT n'est pas une valeur accept\u00e9e \u2014 c'est le d\u00e9faut (DELETE pour y\nrevenir), ou ici un `mode` nul.",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "dayOverrides": {
-                        "description": "Masque manuel SPARSE : jour ISO (1..7) \u2192 OPEN|CLOSED. Entr\u00e9e BRUTE non valid\u00e9e (la colonne\nJSON est inscriptible) : les valeurs sont `mixed` jusqu'\u00e0 {@see validateMask}, qui refuse\ntoute cl\u00e9 hors 1..7 et toute valeur hors OPEN|CLOSED. NULL/[] = aucun jour forc\u00e9.",
-                        "type": [
-                            "array",
-                            "null"
-                        ],
-                        "items": {
-                            "type": [
-                                "string",
-                                "null"
-                            ]
-                        }
-                    }
-                }
-            },
-            "VenuePeriodOverride.html": {
-                "type": "object",
-                "description": "Le r\u00e9glage d'un gymnase pour une p\u00e9riode : la ligne du gymnase dans le plan de p\u00e9riode, vue\nde l'\u00e9cran comme un r\u00e9glage \u00e9pars \u2014 un `mode` FACULTATIF, DISABLED (le gymnase ne sert pas)\nou BLANK (grille ressaisie, l'effet d'une fermeture est lev\u00e9), et/ou un masque manuel\n`dayOverrides` (jour ISO \u2192 OPEN|CLOSED) qui s'ajoute au d\u00e9faut de l'indisponibilit\u00e9. La liste\nne rend que les lignes qui diff\u00e8rent du d\u00e9faut. Publier le r\u00e9glage d'un couple (p\u00e9riode,\ngymnase) met sa ligne \u00e0 jour ; le supprimer la rend au d\u00e9faut (INHERIT). L'overlay de p\u00e9riode\nlit ces lignes ; le planning principal reste intact.",
-                "properties": {
-                    "id": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "version": {
-                        "default": 0,
-                        "type": "integer"
-                    },
-                    "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "schedulePlanId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "venueId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "mode": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "dayOverrides": {
-                        "description": "Masque manuel jour ISO (1..7) \u2192 OPEN|CLOSED, ou null. Le front le lit tel quel \u2014 il ne\nred\u00e9rive jamais la composition (celle-ci vit dans PlanVenueClosures, servie par le radar).",
-                        "type": [
-                            "array",
-                            "null"
-                        ],
-                        "items": {
-                            "type": "string"
-                        }
-                    }
-                }
-            },
-            "VenuePeriodOverride.jsonld": {
-                "allOf": [
-                    {
-                        "$ref": "#/components/schemas/HydraItemBaseSchema"
-                    },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "id": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "version": {
-                                "default": 0,
-                                "type": "integer"
-                            },
-                            "createdAt": {
-                                "type": "string",
-                                "format": "date-time"
-                            },
-                            "updatedAt": {
-                                "type": "string",
-                                "format": "date-time"
-                            },
-                            "schedulePlanId": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "venueId": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "mode": {
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
-                            },
-                            "dayOverrides": {
-                                "description": "Masque manuel jour ISO (1..7) \u2192 OPEN|CLOSED, ou null. Le front le lit tel quel \u2014 il ne\nred\u00e9rive jamais la composition (celle-ci vit dans PlanVenueClosures, servie par le radar).",
-                                "type": [
-                                    "array",
-                                    "null"
-                                ],
-                                "items": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                ],
-                "description": "Le r\u00e9glage d'un gymnase pour une p\u00e9riode : la ligne du gymnase dans le plan de p\u00e9riode, vue\nde l'\u00e9cran comme un r\u00e9glage \u00e9pars \u2014 un `mode` FACULTATIF, DISABLED (le gymnase ne sert pas)\nou BLANK (grille ressaisie, l'effet d'une fermeture est lev\u00e9), et/ou un masque manuel\n`dayOverrides` (jour ISO \u2192 OPEN|CLOSED) qui s'ajoute au d\u00e9faut de l'indisponibilit\u00e9. La liste\nne rend que les lignes qui diff\u00e8rent du d\u00e9faut. Publier le r\u00e9glage d'un couple (p\u00e9riode,\ngymnase) met sa ligne \u00e0 jour ; le supprimer la rend au d\u00e9faut (INHERIT). L'overlay de p\u00e9riode\nlit ces lignes ; le planning principal reste intact."
             },
             "VenueTrainingSlot": {
                 "type": "object",
@@ -40323,11 +39106,9 @@
                         ]
                     },
                     "schedulePlanId": {
-                        "description": "Period-editable structure: null = permanent seasonal slot; set = a slot scoped to that period (additive).",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Le planning dont la grille porte le cr\u00e9neau, planning de saison compris.",
+                        "default": "",
+                        "type": "string"
                     }
                 }
             },
@@ -40394,7 +39175,7 @@
                     },
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "Period-editable structure: null = seasonal slot; a period id scopes the slot to that period (additive).",
+                        "description": "Le planning du cr\u00e9neau, planning de saison compris ; nul ou absent \u00e0 la cr\u00e9ation : 422. Ignor\u00e9 en modification.",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -40452,11 +39233,9 @@
                         ]
                     },
                     "schedulePlanId": {
-                        "description": "Period-editable structure: null = permanent seasonal slot; set = a slot scoped to that period (additive).",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Le planning dont la grille porte le cr\u00e9neau, planning de saison compris.",
+                        "default": "",
+                        "type": "string"
                     }
                 }
             },
@@ -40512,11 +39291,9 @@
                                 ]
                             },
                             "schedulePlanId": {
-                                "description": "Period-editable structure: null = permanent seasonal slot; set = a slot scoped to that period (additive).",
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
+                                "description": "Le planning dont la grille porte le cr\u00e9neau, planning de saison compris.",
+                                "default": "",
+                                "type": "string"
                             }
                         }
                     }
@@ -40524,7 +39301,7 @@
             },
             "VenueTravelRuleSetting": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), planning\nde saison compris ; absent, 422. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "ruleKey": {
                         "default": "travelTime",
@@ -40553,11 +39330,11 @@
             },
             "VenueTravelRuleSetting.VenueTravelRuleSettingInput": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), planning\nde saison compris ; absent, 422. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "Le plan dont on r\u00e8gle la r\u00e8gle de trajet : NULL = le planning de saison, un UUID = un plan de p\u00e9riode. Un plan\ninconnu ou d'un autre club est refus\u00e9 en 422, m\u00eame r\u00e9ponse.",
+                        "description": "Le planning dont on r\u00e8gle la r\u00e8gle de trajet, planning de saison compris ; nul ou absent : 422. Un plan inconnu ou\nd'un autre club est refus\u00e9 en 422, m\u00eame r\u00e9ponse.",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -40602,7 +39379,7 @@
             },
             "VenueTravelRuleSetting.html": {
                 "type": "object",
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), planning\nde saison compris ; absent, 422. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`).",
                 "properties": {
                     "ruleKey": {
                         "default": "travelTime",
@@ -40663,7 +39440,7 @@
                         }
                     }
                 ],
-                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
+                "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), planning\nde saison compris ; absent, 422. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
             },
             "VenueTravelTime": {
                 "type": "object",
@@ -40962,7 +39739,7 @@
         },
         {
             "name": "PlanVenue",
-            "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison. Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
+            "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison, ni les gestes de grille (`reset-grid`, `clear-grid`). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre\nligne ni la grille."
         },
         {
             "name": "PriorityTier",
@@ -40994,7 +39771,7 @@
         },
         {
             "name": "SharedTrainingBlock",
-            "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de p\u00e9riode). \u00c9criture r\u00e9serv\u00e9e au\nmanagement."
+            "description": "Le bloc de mutualisation : d\u00e9clarer un ensemble d'\u00e9quipes qui se comporte comme UNE \u00e9quipe,\navec son propre nombre de s\u00e9ances communes (``commonSessions``). Scop\u00e9 club+saison, filtrable\npar ``schedulePlanId`` (le planning, planning de saison compris). \u00c9criture r\u00e9serv\u00e9e au\nmanagement."
         },
         {
             "name": "SportCategory",
@@ -41021,16 +39798,12 @@
             "description": "A team's ideal match slot \u2014 one per team, venue optional, tagged week A or B."
         },
         {
-            "name": "TeamPeriodOverride",
-            "description": "Le r\u00e9glage d'une \u00e9quipe pour une p\u00e9riode : la ligne de l'\u00e9quipe dans le plan de p\u00e9riode, vue de l'\u00e9cran comme un\nr\u00e9glage \u00e9pars. La liste ne rend que les lignes qui diff\u00e8rent de la saison ou qu'un geste nomm\u00e9 a pos\u00e9es ; `null` en\nsortie = la valeur de la saison. Publier le r\u00e9glage d'un couple (plan, \u00e9quipe) met sa ligne \u00e0 jour ; le supprimer rend\n\u00e0 la ligne les valeurs de la saison. La saison ne se r\u00e8gle jamais par cette route."
-        },
-        {
             "name": "Team",
             "description": "Resource 'Team' operations."
         },
         {
             "name": "TeamSoloBudget",
-            "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net filtr\u00e9e par ``schedulePlanId`` (absent/NULL = socle saison ; un UUID = plan de p\u00e9riode, deux\nmondes distincts). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette."
+            "description": "Le budget de r\u00e9servation INDIVIDUELLE d'une \u00e9quipe, par port\u00e9e. Lecture seule, scop\u00e9e club+saison\net lue par ``schedulePlanId`` (le planning, planning de saison compris ; obligatoire). Le front s'en sert pour n'offrir en r\u00e9servation individuelle que ce qui reste\nr\u00e9servable : une \u00e9quipe dont toutes les s\u00e9ances viennent de ses blocs (``residual`` 0 et\n``inBlock``) n'appara\u00eet que via ses blocs ; sinon elle porte son ``residual`` en \u00e9tiquette."
         },
         {
             "name": "TeamTagAssignment",
@@ -41057,10 +39830,6 @@
             "description": "Une occupation de gymnase : un moment o\u00f9 le gymnase n'est pas au club, nomm\u00e9 par son motif.\nInformation seulement : elle ne change rien au planning."
         },
         {
-            "name": "VenuePeriodOverride",
-            "description": "Le r\u00e9glage d'un gymnase pour une p\u00e9riode : la ligne du gymnase dans le plan de p\u00e9riode, vue\nde l'\u00e9cran comme un r\u00e9glage \u00e9pars \u2014 un `mode` FACULTATIF, DISABLED (le gymnase ne sert pas)\nou BLANK (grille ressaisie, l'effet d'une fermeture est lev\u00e9), et/ou un masque manuel\n`dayOverrides` (jour ISO \u2192 OPEN|CLOSED) qui s'ajoute au d\u00e9faut de l'indisponibilit\u00e9. La liste\nne rend que les lignes qui diff\u00e8rent du d\u00e9faut. Publier le r\u00e9glage d'un couple (p\u00e9riode,\ngymnase) met sa ligne \u00e0 jour ; le supprimer la rend au d\u00e9faut (INHERIT). L'overlay de p\u00e9riode\nlit ces lignes ; le planning principal reste intact."
-        },
-        {
             "name": "Venue",
             "description": "Resource 'Venue' operations."
         },
@@ -41070,7 +39839,7 @@
         },
         {
             "name": "VenueTravelRuleSetting",
-            "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), son\nabsence vise le planning de saison. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
+            "description": "Le levier de la r\u00e8gle \u00ab Trajet entre gymnases \u00bb.\n\nUn r\u00e9glage par planning \u2014 pas une collection. L'identifiant est le nom de la\nr\u00e8gle gouvern\u00e9e (`travelTime`), fixe : le front lit/\u00e9crit `\u2026/venue_travel_rule_settings/travelTime`\nsans conna\u00eetre de ligne en base ; le planning se nomme par `schedulePlanId` (param\u00e8tre du GET, champ du PUT), planning\nde saison compris ; absent, 422. Le GET r\u00e9sout (stock\u00e9 OU d\u00e9fauts), le PUT UPSERTE. L'\u00e9criture\nn'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) \u2014 toute autre valeur est\nrefus\u00e9e en 422 (le DTO valide sur `RuleIntensity::values()`)."
         },
         {
             "name": "VenueTravelTime",

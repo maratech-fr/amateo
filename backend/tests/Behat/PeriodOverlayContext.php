@@ -274,7 +274,7 @@ final class PeriodOverlayContext extends BaseContext
     #[When('/^je règle le trajet entre gymnases sur « (?P<cran>Obligatoire|Souhaitée|Ignorée) » depuis (?P<plan>les vacances de Noël|le planning de saison)$/u')]
     public function jeRegleLeTrajetDepuis(string $cran, string $plan): void
     {
-        $body = ['intensity' => self::TRAVEL_CRANS[$cran]];
+        $body = ['intensity' => self::TRAVEL_CRANS[$cran], 'schedulePlanId' => $this->seasonPlanIdFor($this->token)];
         if ('les vacances de Noël' === $plan) {
             $body['schedulePlanId'] = $this->christmasPlanId();
         }
@@ -756,7 +756,8 @@ final class PeriodOverlayContext extends BaseContext
     #[When('je reprends la grille du planning de saison pour ce gymnase')]
     public function jeReprendsLaGrilleDuPlanningDeSaison(): void
     {
-        $reset = $this->apiPost('venue_period_overrides/reset-grid', ['schedulePlanId' => $this->redatePlanId, 'venueId' => $this->occupancyVenueId], $this->token);
+        $line = $this->planLine('plan_venues', $this->redatePlanId, $this->occupancyVenueId, $this->token);
+        $reset = $this->apiPost(\sprintf('plan_venues/%s/reset-grid', (string) $line['id']), [], $this->token);
         if (200 !== $reset['status']) {
             throw new RuntimeException(\sprintf('« Reprendre la grille » a répondu %d (200 attendu)', $reset['status']));
         }
@@ -874,13 +875,13 @@ final class PeriodOverlayContext extends BaseContext
 
     /**
      * Le réglage du trajet d'un plan, tel que l'encart de son Wizard le lit : `?schedulePlanId=` pour un plan de
-     * période, rien pour le planning de saison.
+     * période comme pour le planning de saison (lot 6, PR 8c).
      *
      * @return array<string, mixed>
      */
     private function travelRuleOf(?string $planId): array
     {
-        $read = $this->apiGet('venue_travel_rule_settings/travelTime' . (null === $planId ? '' : '?schedulePlanId=' . $planId), $this->token);
+        $read = $this->apiGet('venue_travel_rule_settings/travelTime?schedulePlanId=' . ($planId ?? $this->seasonPlanIdFor($this->token)), $this->token);
         if (200 !== $read['status']) {
             throw new RuntimeException(\sprintf('lire le réglage du trajet a répondu %d (200 attendu)', $read['status']));
         }
@@ -908,7 +909,7 @@ final class PeriodOverlayContext extends BaseContext
             );
         } else {
             $this->apiPut('venue_travel_rule_settings/travelTime', [
-                'intensity' => $this->travelRuleBefore['intensity'] ?? null,
+                'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'intensity' => $this->travelRuleBefore['intensity'] ?? null,
                 'toleranceMinutes' => $this->travelRuleBefore['toleranceMinutes'] ?? null,
                 'defaultMinutes' => $this->travelRuleBefore['defaultMinutes'] ?? null,
             ], $this->token);

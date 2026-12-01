@@ -163,7 +163,7 @@ final class TeamSoloBudgetApiTest extends WebTestCase
      */
     private function getBudgets(?string $schedulePlanId): array
     {
-        $query = null !== $schedulePlanId ? '?schedulePlanId=' . $schedulePlanId : '';
+        $query = '?schedulePlanId=' . ($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $this->client->request('GET', '/api/team_solo_budgets' . $query, [], [], $this->headers());
         self::assertResponseIsSuccessful();
         $body = json_decode((string) $this->client->getResponse()->getContent(), true);

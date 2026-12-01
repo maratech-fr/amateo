@@ -30,8 +30,8 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 vi.mock("@/features/cockpit/queries", async (orig) => ({
   ...(await orig<typeof import("@/features/cockpit/queries")>()),
   useCalendarEntry: () => ({ data: undefined, error: null }),
-  usePeriodAnchor: () => ({ state: "base", planId: null }),
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  usePeriodAnchor: () => ({ state: "absent", planId: null }),
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
   useDeleteEntry: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
 }));
 vi.mock("@/features/planning/queries", async (orig) => ({

@@ -123,14 +123,15 @@ services:
   `VenueTravelTimeTenantIsolationTest` (blocking gate step); detail: `docs/security/rls.md` § `venue_travel_time`.
 - **The teams of a plan live on `plan_team`.** A plain tenant table (`Entity/PlanTeam.php`, filter + RLS) with a
   COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, so a line can never point at
-  another club's plan; no key to `team` (the lines are written only by `PlanComposition::ensureLines`). The exception
-  route `/api/team_period_overrides` refuses another club's team or plan without writing anything. Guarded by
+  another club's plan; no key to `team` (the lines are written only by `PlanComposition::ensureLines`).
+  `/api/plan_teams` (any plan, `?schedulePlanId=` required) answers another club's line or plan exactly like an unknown
+  one (404, never an empty list) and writes nothing. Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_team`.
 - **The venues of a plan live on `plan_venue`** (the season plan included since lot 6, PR 4). Same pattern: a plain tenant table (`Entity/PlanVenue.php`,
   filter + RLS), COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, no key to `venue`
-  (lines written only by `PlanComposition::ensureLines`). The exception route `/api/venue_period_overrides` refuses
-  another club's venue or plan without writing anything (same 422 as an unknown venue); `/api/plan_teams` and
-  `/api/plan_venues` (any plan, `?schedulePlanId=` required) are club-scoped by the same filter and RLS. Guarded by
+  (lines written only by `PlanComposition::ensureLines`). `/api/plan_venues` (any plan, `?schedulePlanId=` required) is
+  club-scoped by the same filter and RLS: another club's line or plan answers like an unknown one (404) and nothing is
+  written; so do `reset-grid` and `clear-grid` (the line is read bound to the club, before the season-plan 422). Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_venue`.
 - **The rules and the team links live in their plan.** `constraint` and `team_link` carry a NOT NULL `schedule_plan_id`
   with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; the only

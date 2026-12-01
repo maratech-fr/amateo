@@ -149,10 +149,11 @@ async function createSeasonOccupancy(manager: Page): Promise<string> {
   if (undefined === venue) {
     throw new Error("décor non tenu : aucun gymnase");
   }
-  // Les créneaux de SAISON de ce gymnase (sans `schedulePlanId`) : on cherche une heure LIBRE d'une heure.
+  // Les créneaux de SAISON de ce gymnase (le plan de saison, nommé) : on cherche une heure LIBRE d'une heure.
+  const seasonPlanId = ((await (await manager.request.get("/api/me")).json()) as { seasonPlan?: { id?: string } }).seasonPlan?.id;
   const busy: { day: number; start: number; end: number }[] = [];
   for (let pageNumber = 1; pageNumber <= 10; pageNumber += 1) {
-    const res = await manager.request.get(`/api/venue_training_slots?venueId=${venue.id}&page=${pageNumber}`);
+    const res = await manager.request.get(`/api/venue_training_slots?venueId=${venue.id}&schedulePlanId=${seasonPlanId}&page=${pageNumber}`);
     const batch = members<{ dayOfWeek: number; startTime: string; durationMinutes: number }>(await res.json());
     for (const s of batch) {
       const [hh, mm] = (s.startTime.match(/(\d{2}):(\d{2})/)?.slice(1) ?? ["0", "0"]).map(Number);
@@ -175,7 +176,7 @@ async function createSeasonOccupancy(manager: Page): Promise<string> {
   const startTime = `${String(Math.floor(chosen.start / 60)).padStart(2, "0")}:${String(chosen.start % 60).padStart(2, "0")}`;
   const occupancy = await manager.request.post("/api/venue_occupancies", {
     headers: { "Content-Type": "application/json" },
-    data: { venueId: venue.id, dayOfWeek: chosen.day, startTime, durationMinutes: 60, label: "École" },
+    data: { venueId: venue.id, dayOfWeek: chosen.day, startTime, durationMinutes: 60, label: "École", schedulePlanId: seasonPlanId },
   });
   expect(occupancy.status(), `pose de l'occupation de saison (HTTP ${occupancy.status()})`).toBe(201);
   return ((await occupancy.json()) as { id: string }).id;
@@ -198,7 +199,7 @@ async function addPendingSeasonGridSlot(manager: Page): Promise<{ slotId: string
   }
   const slot = await manager.request.post("/api/venue_training_slots", {
     headers: { "Content-Type": "application/json" },
-    data: { venueId: venue.id, dayOfWeek: 7, startTime: "08:00", durationMinutes: 60, capacity: 1 },
+    data: { venueId: venue.id, dayOfWeek: 7, startTime: "08:00", durationMinutes: 60, capacity: 1, schedulePlanId: planId },
   });
   expect(slot.status(), `ajout d'un créneau à la grille du planning de saison (HTTP ${slot.status()})`).toBe(201);
   const pending = (await (await manager.request.get(`/api/schedule_plans/${planId}/pending-changes`)).json()) as { pending?: boolean };

@@ -90,7 +90,7 @@ final class RecapRefusesASecondSessionSameDayTest extends WebTestCase
     {
         $ctx = $this->seasonDecor();
         foreach ([[$ctx['armand'], '18:00'], [$ctx['jdr'], '20:30']] as [$venueId, $start]) {
-            $this->post($ctx, '/api/reservations', ['teamId' => $ctx['u15'], 'venueId' => $venueId, 'dayOfWeek' => self::TUESDAY, 'startTime' => $start, 'durationMinutes' => 90]);
+            $this->post($ctx, '/api/reservations', ['teamId' => $ctx['u15'], 'venueId' => $venueId, 'dayOfWeek' => self::TUESDAY, 'startTime' => $start, 'durationMinutes' => 90, 'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $ctx['seasonId'])]);
             self::assertResponseStatusCodeSame(201);
         }
 

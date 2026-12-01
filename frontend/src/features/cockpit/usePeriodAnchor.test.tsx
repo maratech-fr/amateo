@@ -33,12 +33,12 @@ describe("usePeriodAnchor — la vraie précédence", () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   });
 
-  it("hors mode période, `base` : `null` EST l'ancre légitime (structure partagée)", () => {
+  it("aucune période nommée : `absent`, aucun plan de période, rien d'écrivable", () => {
     const { result } = renderHook(() => usePeriodAnchor(null), { wrapper });
 
-    expect(result.current.state).toBe("base");
+    expect(result.current.state).toBe("absent");
     expect(result.current.planId).toBeNull();
-    expect(anchorIsWritable(result.current)).toBe(true);
+    expect(anchorIsWritable(result.current)).toBe(false);
   });
 
   it("query résolue avec un plan : `period`, et c'est le seul état écrivable en période", async () => {

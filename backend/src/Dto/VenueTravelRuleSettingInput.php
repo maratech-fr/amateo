@@ -13,13 +13,13 @@ use Symfony\Component\Validator\Constraints as Assert;
  * PREFERRED (préférence souple) ou HARD (obligatoire) — validée sur
  * {@see RuleIntensity::values()} (aucune liste en dur, `EnumChoicesAreDerivedTest`) ; le
  * battement toléré (0-60 min) et le temps par défaut d'un couple sans temps (1-120 min). La règle visée est celle du
- * plan nommé (`schedulePlanId`), sinon celle du planning de saison.
+ * planning nommé (`schedulePlanId`, planning de saison compris ; absent : 422).
  */
 class VenueTravelRuleSettingInput
 {
     /**
-     * Le plan dont on règle la règle de trajet : NULL = le planning de saison, un UUID = un plan de période. Un plan
-     * inconnu ou d'un autre club est refusé en 422, même réponse.
+     * Le planning dont on règle la règle de trajet, planning de saison compris ; nul ou absent : 422. Un plan inconnu ou
+     * d'un autre club est refusé en 422, même réponse.
      */
     #[Assert\Uuid]
     #[Groups(['write'])]

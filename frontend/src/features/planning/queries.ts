@@ -9,6 +9,7 @@ import { generateCreatedVersion } from "./lib/generateCreatedVersion";
 import { registerLongAction, unregisterLongAction } from "@/shared/lib/longActionAbort";
 import { exportScopeToken } from "./lib/exportScopeToken";
 import { isScheduleStreamConnected, useScheduleStream } from "./lib/scheduleStream";
+import { useMe } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
 import type { LockLevel, MutualizeAtCaseBody, MutualizeBody, PlaceSlotBody, SlotMovePatch, SwapBody } from "./api";
@@ -219,11 +220,14 @@ export function useValidateImpact(scheduleId: string | null) {
   });
 }
 
-/** Cf. `getTrainingSlots` : la couche de la version affichée, jamais celle de la saison par défaut. */
+/** Cf. `getTrainingSlots` : la couche de la version affichée ; `null` = le planning de saison de la saison de travail. */
 export function useTrainingSlots(schedulePlanId: string | null) {
+  const seasonPlanId = useMe().data?.seasonPlan?.id;
+  const planId = schedulePlanId ?? seasonPlanId;
   return useQuery({
-    queryKey: ["training-slots", schedulePlanId],
-    queryFn: () => planningApi.getTrainingSlots(schedulePlanId),
+    queryKey: ["training-slots", schedulePlanId, planId],
+    queryFn: () => planningApi.getTrainingSlots(planId as string),
+    enabled: undefined !== planId,
     staleTime: 300_000,
   });
 }
@@ -234,9 +238,12 @@ export function useTrainingSlots(schedulePlanId: string | null) {
  * écritures invalident aussi ; fraîcheur par défaut.
  */
 export function useVenueOccupancies(schedulePlanId: string | null) {
+  const seasonPlanId = useMe().data?.seasonPlan?.id;
+  const planId = schedulePlanId ?? seasonPlanId;
   return useQuery({
-    queryKey: ["venue-occupancies", schedulePlanId ?? "season"],
-    queryFn: () => planningApi.getVenueOccupancies(schedulePlanId),
+    queryKey: ["venue-occupancies", schedulePlanId ?? "season", planId],
+    queryFn: () => planningApi.getVenueOccupancies(planId as string),
+    enabled: undefined !== planId,
   });
 }
 

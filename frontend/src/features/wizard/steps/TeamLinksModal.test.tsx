@@ -156,12 +156,6 @@ describe("TeamLinksModal — l'onglet d'ouverture", () => {
     expectOpenOn("Passerelles");
   });
 
-  it("depuis la saison, un groupe d'une période ne compte pas : s'ouvre sur Passerelles", () => {
-    blocksState.data = [groupOf(["t1", "t2"], "plan-toussaint")];
-    renderModal(false, null);
-    expectOpenOn("Passerelles");
-  });
-
   it("depuis une période, le groupe de cette période compte : s'ouvre sur Mutualisation", () => {
     blocksState.data = [groupOf(["t1", "t2"], "plan-9")];
     renderModal(false, "plan-9");

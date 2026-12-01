@@ -4,13 +4,12 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import * as wizardApi from "./api";
-import { useClearVenuePeriodGrid, useResetVenuePeriodGrid, useSetVenuePeriodMode } from "./queries";
+import { useClearVenuePeriodGrid, useResetVenuePeriodGrid, useUpdatePeriodVenueLine } from "./queries";
 
 vi.mock("./api", () => ({
-  resetVenuePeriodGrid: vi.fn(() => Promise.resolve({})),
-  clearVenuePeriodGrid: vi.fn(() => Promise.resolve({})),
-  createVenuePeriodOverride: vi.fn(() => Promise.resolve({ id: "o1" })),
-  updateVenuePeriodOverride: vi.fn(() => Promise.resolve({ id: "o1" })),
+  resetPlanVenueGrid: vi.fn(() => Promise.resolve({})),
+  clearPlanVenueGrid: vi.fn(() => Promise.resolve({})),
+  updatePlanVenue: vi.fn(() => Promise.resolve({ id: "o1" })),
 }));
 
 /**
@@ -39,7 +38,7 @@ describe("les actions de grille invalident le cache des réservations", () => {
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useResetVenuePeriodGrid(PLAN), { wrapper });
     result.current.mutate("v1");
-    await waitFor(() => expect(vi.mocked(wizardApi.resetVenuePeriodGrid)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(wizardApi.resetPlanVenueGrid)).toHaveBeenCalled());
     await waitFor(() => expect(invalidatedReservations(spy)).toBe(true));
   });
 
@@ -47,15 +46,15 @@ describe("les actions de grille invalident le cache des réservations", () => {
     const { spy, wrapper } = harness();
     const { result } = renderHook(() => useClearVenuePeriodGrid(PLAN), { wrapper });
     result.current.mutate("v1");
-    await waitFor(() => expect(vi.mocked(wizardApi.clearVenuePeriodGrid)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(wizardApi.clearPlanVenueGrid)).toHaveBeenCalled());
     await waitFor(() => expect(invalidatedReservations(spy)).toBe(true));
   });
 
   it("changer le mode d'un gymnase invalide aussi les réservations", async () => {
     const { spy, wrapper } = harness();
-    const { result } = renderHook(() => useSetVenuePeriodMode(PLAN), { wrapper });
-    result.current.mutate({ venueId: "v1", mode: "DISABLED" });
-    await waitFor(() => expect(vi.mocked(wizardApi.createVenuePeriodOverride)).toHaveBeenCalled());
+    const { result } = renderHook(() => useUpdatePeriodVenueLine(PLAN), { wrapper });
+    result.current.mutate({ id: "o1", body: { participates: false } });
+    await waitFor(() => expect(vi.mocked(wizardApi.updatePlanVenue)).toHaveBeenCalled());
     await waitFor(() => expect(invalidatedReservations(spy)).toBe(true));
   });
 });

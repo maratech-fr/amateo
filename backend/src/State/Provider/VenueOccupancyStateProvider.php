@@ -35,7 +35,7 @@ class VenueOccupancyStateProvider extends AbstractStateProvider
      */
     protected function mapEntityToOutput(object $entity): VenueOccupancyResource
     {
-        return VenueOccupancyResource::fromEntity($entity, $this->planToApi($entity->getSchedulePlanId(), $entity->getSeasonId()));
+        return VenueOccupancyResource::fromEntity($entity);
     }
 
     /**
@@ -54,23 +54,15 @@ class VenueOccupancyStateProvider extends AbstractStateProvider
             $qb->andWhere('e.clubId = :clubId')->setParameter('clubId', $clubId);
         }
 
+        // La grille d'un seul planning, planning de saison compris : l'écran de saison ne montre jamais les copies d'une
+        // période.
+        $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $this->requestedPlanOfRead());
         $request = $this->requestStack->getCurrentRequest();
-        $requestedPlanId = null;
         if ($request instanceof Request) {
             $venueId = $this->uuidQueryParam($request, 'venueId');
             if (null !== $venueId) {
                 $qb->andWhere('e.venueId = :venueId')->setParameter('venueId', $venueId);
             }
-            $requestedPlanId = $this->uuidQueryParam($request, 'schedulePlanId');
-        }
-
-        // Absent ⇒ la grille de SAISON seule (le plan de saison) : l'écran de saison ne montre jamais les
-        // copies d'une période.
-        $readPlanId = $requestedPlanId ?? $this->soclePlanOfRead($clubId);
-        if (null === $readPlanId) {
-            $qb->andWhere('1 = 0'); // aucune saison : aucun socle à lire
-        } else {
-            $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $readPlanId);
         }
 
         // Ordre total déterministe (l'identifiant départage) : sans lui, la pagination par décalage est instable.

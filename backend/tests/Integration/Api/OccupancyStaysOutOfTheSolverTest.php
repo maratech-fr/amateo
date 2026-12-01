@@ -138,9 +138,7 @@ final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
     private function postOccupancy(User $user, Season $season, Venue $venue, ?string $planId): void
     {
         $body = ['venueId' => $venue->getId(), 'dayOfWeek' => 2, 'startTime' => '14:00', 'durationMinutes' => 135, 'label' => 'École'];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->client->request('POST', '/api/venue_occupancies', [], [], $this->headers($user, $season) + ['CONTENT_TYPE' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'la pose de l\'occupation doit réussir : ' . $this->client->getResponse()->getContent());
     }
@@ -149,9 +147,7 @@ final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
     private function postTrainingSlot(User $user, Season $season, Venue $venue, ?string $planId): void
     {
         $body = ['venueId' => $venue->getId(), 'dayOfWeek' => 4, 'startTime' => '20:00', 'durationMinutes' => 90, 'capacity' => 1];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->client->request('POST', '/api/venue_training_slots', [], [], $this->headers($user, $season) + ['CONTENT_TYPE' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'la pose du créneau témoin doit réussir : ' . $this->client->getResponse()->getContent());
     }

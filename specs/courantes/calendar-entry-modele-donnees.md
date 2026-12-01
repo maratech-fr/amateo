@@ -100,7 +100,7 @@ Ni l'une ni l'autre : **la période est PROPRIÉTAIRE.**
 
 - **Créneaux** : la période possède sa grille — copie du modèle de saison prise à la naissance du
   plan (ancre `schedulePlanId`), **jamais unie** au socle. Le build d'overlay ne lit que les
-  créneaux du plan. Détail des réglages par gymnase (`VenuePeriodOverride`, indisponibilité
+  créneaux du plan. Détail des réglages par gymnase (ligne `PlanVenue`, indisponibilité
   informative) : [`accueil-cockpit-temporel.md`](accueil-cockpit-temporel.md) §6bis, ligne
   Gymnases.
 - **Contraintes permanentes** : c'est là, et seulement là, que `periodType` porte encore une

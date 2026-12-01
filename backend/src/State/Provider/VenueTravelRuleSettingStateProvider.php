@@ -15,20 +15,19 @@ use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
-use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
- * Sert le levier de trajet d'un plan (lot 9) : `?schedulePlanId=` nomme un plan de période, son absence le planning de
- * saison. La règle servie est la ligne `travelTime` des réglages de règles de CE plan ; le planning de saison sans
- * ligne sert les défauts (souhaitée, 20 et 20 minutes). Un plan inconnu, d'un autre club ou d'une autre saison que
+ * Sert le levier de trajet d'un plan (lot 9) : `?schedulePlanId=` nomme le planning, planning de saison compris ; absent
+ * ou vide, 422 « Le planning visé est obligatoire. ». La règle servie est la ligne `travelTime` des réglages de règles de
+ * CE plan ; le planning de saison sans ligne sert les défauts (souhaitée, 20 et 20 minutes). Un plan inconnu, d'un autre club ou d'une autre saison que
  * celle de la requête rend 404, sans rien dire de son existence ; un identifiant mal formé rend 400.
  *
  * @implements ProviderInterface<VenueTravelRuleSettingResource>
  */
 final class VenueTravelRuleSettingStateProvider implements ProviderInterface
 {
-    use ReadsUuidQueryParamTrait;
+    use ReadsRequestedPlanTrait;
 
     public function __construct(
         private readonly RequestStack $requestStack,
@@ -46,15 +45,9 @@ final class VenueTravelRuleSettingStateProvider implements ProviderInterface
         if (VenueTravelRuleSettingResource::RULE_KEY !== ($uriVariables['ruleKey'] ?? null)) {
             return null;
         }
-        $request = $this->requestStack->getCurrentRequest();
-        $requestedPlanId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
+        $planId = $this->requestedPlan($this->requestStack->getCurrentRequest(), $this->entityManager);
         [$clubId, $seasonId] = $this->resolveScope();
-        if (null === $clubId || null === $seasonId) {
-            return null;
-        }
-
-        $planId = $this->soclePlan->fromApi($requestedPlanId, $seasonId);
-        if (null !== $requestedPlanId && !$this->isPlanOf($planId, $clubId, $seasonId)) {
+        if (null === $clubId || null === $seasonId || !$this->isPlanOf($planId, $clubId, $seasonId)) {
             return null;
         }
 

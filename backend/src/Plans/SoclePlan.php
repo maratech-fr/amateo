@@ -14,15 +14,17 @@ use LogicException;
  * de saison de sa saison. « Plan nul » ne veut plus rien dire en base ; une recherche à nul rendrait
  * une liste vide sans erreur (balayage `NoNullPlanBranchTest`, fil-piège en test).
  *
- * Seule exception, la frontière de l'API (jusqu'au lot 6) : l'écran envoie et lit encore
- * `schedulePlanId: null` pour le socle. {@see fromApi} et {@see toApi} sont les deux seuls endroits
- * qui traduisent.
+ * À l'API non plus (lot 6, PR 8c) : le planning visé, planning de saison compris, se nomme par son
+ * identifiant ; nul ou absent, il est refusé ({@see self::PLAN_REQUIRED}).
  *
  * SQL brut : le plan d'une saison se lit hors du `season_filter` (la saison demandée n'est pas
  * forcément l'active) ; la RLS borne le club.
  */
 final class SoclePlan
 {
+    /** Le refus (422) d'une route qui ne nomme pas le planning visé. */
+    public const string PLAN_REQUIRED = 'Le planning visé est obligatoire.';
+
     /** @var array<string, bool> plan => est-ce un plan de saison ? (la nature d'un plan ne change jamais) */
     private array $isSeasonPlan = [];
 
@@ -55,17 +57,5 @@ final class SoclePlan
             'SELECT type FROM schedule_plan WHERE id = :pid',
             ['pid' => $planId],
         );
-    }
-
-    /** Entrée de l'API : `null` = le socle, rangé sur le plan de saison. */
-    public function fromApi(?string $requested, string $seasonId): string
-    {
-        return $requested ?? $this->idOf($seasonId);
-    }
-
-    /** Sortie de l'API : une ligne du socle se lit encore `schedulePlanId: null` (jusqu'au lot 6). */
-    public function toApi(string $planId, string $seasonId): ?string
-    {
-        return $this->isSeasonPlan($planId) ? null : $planId;
     }
 }

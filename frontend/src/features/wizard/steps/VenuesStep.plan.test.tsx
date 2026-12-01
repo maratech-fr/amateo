@@ -62,8 +62,13 @@ const periodSlotWriteAnchor: { value: string | null } = { value: null };
 const periodSlotsState = { failed: false, retry: vi.fn() };
 
 const venuesOfClub = () => [{ id: "v1", name: "Gymnase A", color: "#ff0000", canSplit: venueCanSplitState.value, isActive: true }, ...extraVenuesState.value];
+// Le masque et la fermeture levée d'un gymnase vivent sur sa ligne (lot 6, PR 8c) : `overridesVenueState` les y pose.
 const linesOf = (planId: string): PlanVenueLine[] =>
-  planVenuesState.data ?? venuesOfClub().map((v) => ({ id: `pv-${v.id}`, schedulePlanId: planId, venueId: v.id, participates: true, closureLifted: false, dayOverrides: null }));
+  planVenuesState.data ??
+  venuesOfClub().map((v) => {
+    const o = overridesVenueState.data.find((x) => x.venueId === v.id);
+    return { id: `pv-${v.id}`, schedulePlanId: planId, venueId: v.id, participates: "DISABLED" !== o?.mode, closureLifted: "BLANK" === o?.mode, dayOverrides: o?.dayOverrides ?? null };
+  });
 
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/session/queries")>()),
@@ -119,8 +124,7 @@ vi.mock("../queries", () => ({
   useUpdatePeriodSlot: () => ({ mutate: updateSlot, isPending: false }),
   useDeletePeriodSlot: () => ({ mutate: (...a: unknown[]) => deletePeriodSlotImpl.value(...a), isPending: false }),
   useVenuePeriodOverrides: () => ({ data: overridesVenueState.data, isFetching: false, isError: false, refetch: vi.fn() }),
-  useSetVenuePeriodMode: () => ({ mutate: setMode, isPending: false }),
-  useClearVenuePeriodMode: () => ({ mutate: clearMode, isPending: false }),
+  useUpdatePeriodVenueLine: () => ({ mutate: setMode, isPending: false }),
   useResetVenuePeriodGrid: () => ({ mutate: resetGrid, isPending: false }),
   useClearVenuePeriodGrid: () => ({ mutate: clearGrid, isPending: false }),
   usePlanVenues: (planId: string) => {
@@ -166,7 +170,7 @@ vi.mock("@/features/cockpit/queries", () => ({
   useCalendarEntry: () => ({ data: entryState.data, isLoading: false }),
   useSchedulePlanForEntry: () => ({ data: { id: "plan-1" }, isLoading: false }),
   usePeriodAnchor: () => ({ state: "period", planId: "plan-1" }),
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
 }));
 vi.mock("../parcImport/ParcImportModal", () => ({ ParcImportModal: () => null }));
 vi.mock("./VenueGeocodeField", () => ({ VenueGeocodeField: () => null }));
@@ -698,7 +702,7 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     expect(resetGrid).not.toHaveBeenCalled(); // rien avant la confirmation
 
     await user.click(screen.getByRole("button", { name: "Reprendre" }));
-    expect(resetGrid).toHaveBeenCalledWith("v1", expect.anything());
+    expect(resetGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
   });
 
   it("vider la grille appelle l'action atomique clear-grid, apr\u00e8s confirmation", async () => {
@@ -712,7 +716,7 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     expect(clearGrid).not.toHaveBeenCalled(); // rien avant confirmation
 
     await user.click(screen.getByRole("button", { name: "Vider" }));
-    expect(clearGrid).toHaveBeenCalledWith("v1", expect.anything());
+    expect(clearGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
     expect(setMode).not.toHaveBeenCalled(); // jamais par un mode
   });
 
@@ -726,7 +730,7 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
 
     await user.click(screen.getByRole("button", { name: /Reprendre la grille/ }));
     await user.click(screen.getByRole("button", { name: "Reprendre" }));
-    expect(resetGrid).toHaveBeenCalledWith("v1", expect.anything());
+    expect(resetGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
     expect(clearMode).not.toHaveBeenCalled();
   });
 });
@@ -765,22 +769,22 @@ describe("étape Gymnases unique, période — coches jour (indispo informative,
   it("décocher un jour ouvert écrit CLOSED dans le masque", async () => {
     renderPeriodStep();
     await userEvent.click(screen.getByRole("checkbox", { name: "Samedi — Gymnase A" }));
-    expect(setMode).toHaveBeenCalledWith(expect.objectContaining({ venueId: "v1", dayOverrides: { 6: "CLOSED" } }));
+    expect(setMode).toHaveBeenCalledWith({ id: "pv-v1", body: { dayOverrides: { 6: "CLOSED" } } });
   });
 
   it("cocher un jour fermé par l'incident écrit OPEN dans le masque", async () => {
     conflictState.effectiveClosedWeekdays = { v1: { "6": "default-incident" } };
     renderPeriodStep();
     await userEvent.click(screen.getByRole("checkbox", { name: "Samedi — Gymnase A" }));
-    expect(setMode).toHaveBeenCalledWith(expect.objectContaining({ venueId: "v1", dayOverrides: { 6: "OPEN" } }));
+    expect(setMode).toHaveBeenCalledWith({ id: "pv-v1", body: { dayOverrides: { 6: "OPEN" } } });
   });
 
-  it("recliquer un jour vers son défaut RETIRE la ligne quand le masque redevient vide (DELETE)", async () => {
+  it("recliquer un jour vers son défaut EFFACE le masque de la ligne quand il redevient vide", async () => {
     overridesVenueState.data = [{ id: "o1", schedulePlanId: "plan-1", venueId: "v1", mode: null, dayOverrides: { "6": "OPEN" } }];
     renderPeriodStep();
-    // Le jour est ouvert (réactivé) : le recliquer retire l'entrée OPEN → masque vide → DELETE.
+    // Le jour est ouvert (réactivé) : le recliquer retire l'entrée OPEN → masque vide → effacé sur la ligne.
     await userEvent.click(screen.getByRole("checkbox", { name: "Samedi — Gymnase A" }));
-    expect(clearMode).toHaveBeenCalledWith("o1");
+    expect(setMode).toHaveBeenCalledWith({ id: "pv-v1", body: { dayOverrides: null } });
   });
 
   it("« Réactiver malgré l'indisponibilité » ouvre les 7 jours (masque OPEN×7)", async () => {
@@ -790,15 +794,15 @@ describe("étape Gymnases unique, période — coches jour (indispo informative,
     conflictState.effectiveClosedWeekdays = { v1: { "1": "default-incident", "2": "default-incident", "3": "default-incident", "4": "default-incident", "5": "default-incident", "6": "default-incident", "7": "default-incident" } };
     renderPeriodStep();
     await userEvent.click(screen.getByRole("button", { name: /Réactiver malgré/ }));
-    expect(setMode).toHaveBeenCalledWith(expect.objectContaining({ venueId: "v1", dayOverrides: { 1: "OPEN", 2: "OPEN", 3: "OPEN", 4: "OPEN", 5: "OPEN", 6: "OPEN", 7: "OPEN" } }));
+    expect(setMode).toHaveBeenCalledWith({ id: "pv-v1", body: { dayOverrides: { 1: "OPEN", 2: "OPEN", 3: "OPEN", 4: "OPEN", 5: "OPEN", 6: "OPEN", 7: "OPEN" } } });
   });
 
-  it("« Revenir au défaut » supprime la ligne (DELETE)", async () => {
+  it("« Revenir au défaut » efface le masque et la fermeture levée de la ligne", async () => {
     overridesVenueState.data = [{ id: "o1", schedulePlanId: "plan-1", venueId: "v1", mode: null, dayOverrides: { "6": "CLOSED" } }];
     conflictState.effectiveClosedWeekdays = { v1: { "6": "manual" } };
     renderPeriodStep();
     await userEvent.click(screen.getByRole("button", { name: "Revenir au défaut" }));
-    expect(clearMode).toHaveBeenCalledWith("o1");
+    expect(setMode).toHaveBeenCalledWith({ id: "pv-v1", body: { closureLifted: false, dayOverrides: null } });
   });
 
   it("gymnase DÉCOCHÉ : la rangée de jours est grisée et conserve les coches", () => {

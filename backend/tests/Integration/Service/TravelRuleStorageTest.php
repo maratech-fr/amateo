@@ -55,7 +55,7 @@ final class TravelRuleStorageTest extends WebTestCase
         $this->storeTravelRule($this->em->getConnection(), $club->getId(), $season->getId(), $seasonPlan, 'HARD', 10, 15);
         $this->storeTravelRule($this->em->getConnection(), $club->getId(), $season->getId(), $christmas, 'OFF');
 
-        foreach (['/api/implicit_rule_settings' => 'planning de saison', '/api/implicit_rule_settings?schedulePlanId=' . $christmas => 'vacances'] as $uri => $plan) {
+        foreach (['/api/implicit_rule_settings?schedulePlanId=' . $seasonPlan => 'planning de saison', '/api/implicit_rule_settings?schedulePlanId=' . $christmas => 'vacances'] as $uri => $plan) {
             $this->client->request('GET', $uri, [], [], $this->authHeaders($user));
             self::assertResponseIsSuccessful(\sprintf('la liste de bien-être (%s) se lit', $plan));
             self::assertSame($this->wellbeingKeys(), $this->servedRuleKeys(), \sprintf('la liste de bien-être (%s) sert ses règles, jamais la ligne de trajet', $plan));
@@ -69,11 +69,11 @@ final class TravelRuleStorageTest extends WebTestCase
         $this->storeTravelRule($this->em->getConnection(), $club->getId(), $season->getId(), $seasonPlan, 'HARD', 10, 15);
         $auth = $this->authHeaders($user);
 
-        $this->client->request('GET', '/api/implicit_rule_settings/travelTime', [], [], $auth);
+        $this->client->request('GET', '/api/implicit_rule_settings/travelTime?schedulePlanId=' . $seasonPlan, [], [], $auth);
         self::assertResponseStatusCodeSame(404, 'lecture par la route de bien-être');
-        $this->client->request('PUT', '/api/implicit_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $seasonPlan, 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(404, 'écriture par la route de bien-être');
-        $this->client->request('DELETE', '/api/implicit_rule_settings/travelTime', [], [], $auth);
+        $this->client->request('DELETE', '/api/implicit_rule_settings/travelTime?schedulePlanId=' . $seasonPlan, [], [], $auth);
         self::assertResponseStatusCodeSame(404, 'réinitialisation par la route de bien-être');
 
         $this->scopeGucToClub($club->getId());

@@ -165,7 +165,7 @@ trait SmallClubFixtureTrait
             foreach ([1, 2, 3, 4] as $dayOfWeek) {
                 foreach (['18:00', '19:30', '21:00'] as $startTime) {
                     $slot = $this->apiPost('venue_training_slots', [
-                        'venueId' => $venueId,
+                        'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $venueId,
                         'dayOfWeek' => $dayOfWeek,
                         'startTime' => $startTime,
                         'durationMinutes' => 90,

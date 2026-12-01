@@ -180,7 +180,7 @@ vigueur, il n'a rien à comparer.
   entrée de calendrier (§ « Gymnases » de `accueil-cockpit-temporel.md`). Elle s'applique AUSSI
   aux matchs : maison unique `PlanVenueClosures::closureIntervals` (le FAIT brut — dates du
   `config`, repli legacy = fenêtre de l'entrée porteuse, **jamais** la composition
-  `VenuePeriodOverride` d'un plan d'entraînement) consommée par `MatchPlacementPayloadBuilder`
+  des lignes `PlanVenue` d'un plan d'entraînement) consommée par `MatchPlacementPayloadBuilder`
   (fusionnée dans `venues[].unavailabilities` du payload `/place-matches`, sans bump de contrat),
   `ConflictRadarLoader` (famille radar `VENUE_UNAVAILABLE`), et
   `FixtureStateProcessor::assertVenueAccessAllowed` (refus 422, placement manuel).

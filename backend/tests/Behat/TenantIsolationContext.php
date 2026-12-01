@@ -171,7 +171,7 @@ final class TenantIsolationContext extends BaseContext
         $this->occupancyA = $id;
 
         // Ce que l'autre club voit / peut faire — mesuré une fois, asserté ensuite.
-        $list = $this->apiGet(\sprintf('venue_occupancies?venueId=%s', $this->venueA), $this->tokenB);
+        $list = $this->apiGet(\sprintf('venue_occupancies?venueId=%s&schedulePlanId=%s', $this->venueA, $this->seasonPlanIdFor($this->tokenB)), $this->tokenB);
         $this->occupancyListStatus = $list['status'];
         $this->occupancyVisibleToB = false;
         foreach ($this->members($list['json']) as $o) {

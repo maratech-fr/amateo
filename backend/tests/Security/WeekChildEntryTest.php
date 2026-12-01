@@ -93,15 +93,15 @@ final class WeekChildEntryTest extends WebTestCase
         $this->em->persist($team);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
-        $teamId = $team->getId();
-        $this->client->request('POST', '/api/team_period_overrides', [], [], $this->authHeaders($user) + [
+        // Lot 6, PR 8c : le réglage s'écrit sur la ligne de l'équipe dans le plan (`PUT /api/plan_teams/{id}`).
+        $this->scopeGucToClub($club->getId());
+        $lineId = $this->em->getConnection()->fetchOne('SELECT id FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$motherPlanId, $team->getId()]);
+        self::assertIsString($lineId, 'décor : l\'équipe a sa ligne dans le plan-bloc');
+        $this->client->request('PUT', '/api/plan_teams/' . $lineId, [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode([
-            'schedulePlanId' => $motherPlanId,
-            'teamId' => $teamId,
-            'isActive' => false,
-        ], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
+        ], json_encode(['participates' => false], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(200);
+        self::assertFalse((bool) $this->em->getConnection()->fetchOne('SELECT participates FROM plan_team WHERE id = ?', [$lineId]), 'témoin : le réglage est ancré au plan-bloc');
 
         $child1 = $this->postWeekChild($user, $motherId, 'holiday', 'Semaine 1', '2026-11-09', '2026-11-15');
 

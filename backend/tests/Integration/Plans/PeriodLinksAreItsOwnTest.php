@@ -95,7 +95,7 @@ final class PeriodLinksAreItsOwnTest extends WebTestCase
         $this->sm2 = $this->deletionTeam('SM2');
         $this->u15 = $this->deletionTeam('U15');
 
-        $this->send('POST', '/api/team_links', ['teamAId' => $this->sm1->getId(), 'teamBId' => $this->sm2->getId(), 'linkType' => 'NOT_SIMULTANEOUS']);
+        $this->send('POST', '/api/team_links', ['teamAId' => $this->sm1->getId(), 'teamBId' => $this->sm2->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $this->seasonPlanId]);
         self::assertSame(201, $this->httpStatus(), 'décor : la passerelle se saisit au planning de saison — ' . $this->client->getResponse()->getContent());
         $id = $this->responseJson()['id'] ?? null;
         self::assertIsString($id);

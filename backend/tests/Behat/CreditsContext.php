@@ -428,7 +428,7 @@ final class CreditsContext extends BaseContext
     /** @param list<string> $teamIds */
     private function createGroup(array $teamIds): void
     {
-        $block = $this->apiPost('shared_training_blocks', ['teamIds' => $teamIds, 'commonSessions' => 1, 'schedulePlanId' => null], $this->smallClubToken);
+        $block = $this->apiPost('shared_training_blocks', ['teamIds' => $teamIds, 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken)], $this->smallClubToken);
         if (!\in_array($block['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('création de l\'entraînement mutualisé refusée (HTTP %d)', $block['status']));
         }

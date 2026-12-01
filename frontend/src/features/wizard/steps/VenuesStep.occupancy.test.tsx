@@ -43,8 +43,8 @@ const h = vi.hoisted(() => ({
   deleteVenueOccupancy: vi.fn(),
   createSlot: vi.fn(),
   updateSlot: vi.fn(),
-  resetVenuePeriodGrid: vi.fn(),
-  clearVenuePeriodGrid: vi.fn(),
+  resetPlanVenueGrid: vi.fn(),
+  clearPlanVenueGrid: vi.fn(),
   deleteVenuePeriodOverride: vi.fn(),
   // Lot 6 — les gymnases décochés du plan de la période (case « participe » de leur ligne).
   sidelined: [] as string[],
@@ -66,8 +66,8 @@ vi.mock("../api", async (importOriginal) => ({
   deleteVenueOccupancy: h.deleteVenueOccupancy,
   createSlot: h.createSlot,
   updateSlot: h.updateSlot,
-  resetVenuePeriodGrid: h.resetVenuePeriodGrid,
-  clearVenuePeriodGrid: h.clearVenuePeriodGrid,
+  resetPlanVenueGrid: h.resetPlanVenueGrid,
+  clearPlanVenueGrid: h.clearPlanVenueGrid,
   deleteVenuePeriodOverride: h.deleteVenuePeriodOverride,
   listPlanVenues: async (schedulePlanId: string) =>
     (h.venues as Venue[]).map((v) => ({ id: `pv-${v.id}`, schedulePlanId, venueId: v.id, participates: !h.sidelined.includes(v.id), closureLifted: false, dayOverrides: null })),
@@ -117,7 +117,7 @@ vi.mock("@/features/cockpit/queries", async (importOriginal) => ({
 }));
 
 vi.mock("@/shared/session/queries", () => ({
-  useMe: () => ({ data: { role: h.canManage ? "admin" : "member", membershipStatus: "active", club: { id: "club-1", postalCode: "69100" } } }),
+  useMe: () => ({ data: { role: h.canManage ? "admin" : "member", membershipStatus: "active", club: { id: "club-1", postalCode: "69100" }, seasonPlan: { id: "plan-saison", name: "Saison", chosenScheduleId: null, hasFinishedVersion: false } } }),
   useWorkingSeason: () => undefined,
   useCanManage: () => h.canManage,
 }));
@@ -190,14 +190,14 @@ beforeEach(() => {
   h.seasonOccupancies = [];
   h.periodOccupancies = [];
   h.overrides = [];
-  h.listVenueOccupancies.mockReset().mockImplementation(async (schedulePlanId?: string) => (undefined === schedulePlanId || null === schedulePlanId ? h.seasonOccupancies : h.periodOccupancies));
+  h.listVenueOccupancies.mockReset().mockImplementation(async (schedulePlanId?: string) => ("plan-saison" === schedulePlanId ? h.seasonOccupancies : h.periodOccupancies));
   h.createVenueOccupancy.mockReset().mockImplementation(async (body: Record<string, unknown>) => ({ id: "o-created", version: 0, ...body }));
   h.updateVenueOccupancy.mockReset().mockImplementation(async (id: string, body: Record<string, unknown>) => ({ id, version: 1, ...body }));
   h.deleteVenueOccupancy.mockReset().mockResolvedValue(undefined);
   h.createSlot.mockReset().mockImplementation(async (body: Record<string, unknown>) => ({ id: "s-created", version: 0, ...body }));
   h.updateSlot.mockReset().mockImplementation(async (id: string, body: Record<string, unknown>) => ({ id, version: 1, ...body }));
-  h.resetVenuePeriodGrid.mockReset().mockResolvedValue({});
-  h.clearVenuePeriodGrid.mockReset().mockResolvedValue({});
+  h.resetPlanVenueGrid.mockReset().mockResolvedValue({});
+  h.clearPlanVenueGrid.mockReset().mockResolvedValue({});
   h.deleteVenuePeriodOverride.mockReset().mockResolvedValue(undefined);
   h.sidelined = [];
   h.updatePlanVenue.mockReset().mockResolvedValue({});
@@ -385,7 +385,7 @@ describe("Gymnases d'une période — gestionnaire", () => {
   it("« Vider » confirmé : l'écran relit les occupations — bloc gris, bandeau et bouton « Vider » s'en vont", async () => {
     h.periodSlots = [trainingSlot({ id: "ps1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90 })];
     h.periodOccupancies = [occupancy({ id: "o-p1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 60 })];
-    h.clearVenuePeriodGrid.mockImplementation(async () => {
+    h.clearPlanVenueGrid.mockImplementation(async () => {
       // Le serveur vide créneaux ET occupations du gymnase pour la période.
       h.periodSlots = [];
       h.periodOccupancies = [];
@@ -406,7 +406,7 @@ describe("Gymnases d'une période — gestionnaire", () => {
 
   it("« Reprendre » confirmé : l'écran relit les occupations et le clic sur le bloc ouvre l'occupation au NOUVEL identifiant", async () => {
     h.periodOccupancies = [occupancy({ id: "o-old", schedulePlanId: "plan-1", dayOfWeek: 5, startTime: "13:45", durationMinutes: 120 })];
-    h.resetVenuePeriodGrid.mockImplementation(async () => {
+    h.resetPlanVenueGrid.mockImplementation(async () => {
       // Le serveur recopie celles de la saison : nouvelles lignes, nouveaux identifiants.
       h.periodOccupancies = [occupancy({ id: "o-new", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "14:00", durationMinutes: 135 })];
       return {};

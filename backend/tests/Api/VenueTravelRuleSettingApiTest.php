@@ -51,11 +51,14 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /** @var array<string, string> le plan de saison du club de chaque utilisateur semé */
+    private array $seasonPlans = [];
+
     public function testGetResolvesTheDefaultPreferredWhenNothingStored(): void
     {
         [$user] = $this->seed();
 
-        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($user));
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $this->planOf($user), [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(200);
 
         $body = $this->body();
@@ -70,7 +73,7 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
         self::assertSame('OFF', $this->body()['intensity'], 'OFF « Inactive » est un cran valide (décision fondateur 2026-09-30)');
     }
@@ -80,13 +83,13 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED', 'toleranceMinutes' => 5, 'defaultMinutes' => 45], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED', 'toleranceMinutes' => 5, 'defaultMinutes' => 45], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
         $body = $this->body();
         self::assertSame(5, $body['toleranceMinutes']);
         self::assertSame(45, $body['defaultMinutes']);
 
-        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime', [], [], $auth);
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         $body = $this->body();
         self::assertSame(5, $body['toleranceMinutes'], 'le GET reflète le battement toléré stocké');
         self::assertSame(45, $body['defaultMinutes'], 'le GET reflète le temps par défaut stocké');
@@ -99,7 +102,7 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
 
         // Battement toléré 0-60, temps par défaut 1-120 : hors bornes ⇒ 422.
         foreach ([['toleranceMinutes' => 61], ['toleranceMinutes' => -1], ['defaultMinutes' => 0], ['defaultMinutes' => 121]] as $bad) {
-            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED'] + $bad, \JSON_THROW_ON_ERROR));
+            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED'] + $bad, \JSON_THROW_ON_ERROR));
             self::assertResponseStatusCodeSame(422, \sprintf('hors bornes : %s', json_encode($bad)));
         }
     }
@@ -110,11 +113,11 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
         self::assertSame('HARD', $this->body()['intensity']);
 
-        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime', [], [], $auth);
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         $body = $this->body();
         self::assertSame('HARD', $body['intensity'], 'le GET reflète le levier stocké');
         self::assertFalse($body['isDefault']);
@@ -125,14 +128,14 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
         // Repasser à Préféré : le même singleton est mis à jour (pas une seconde ligne).
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED'], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
-        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime', [], [], $auth);
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         self::assertSame('PREFERRED', $this->body()['intensity']);
     }
 
@@ -145,7 +148,7 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
 
         foreach (['MANDATORY', 'nope', 'preferred'] as $bad) {
-            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => $bad], \JSON_THROW_ON_ERROR));
+            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => $bad], \JSON_THROW_ON_ERROR));
             self::assertResponseStatusCodeSame(422, \sprintf('« %s » n’est pas une intensité de trajet valide', $bad));
         }
     }
@@ -160,11 +163,11 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         $this->client->request('GET', '/api/venue_travel_rule_settings/nonsense', [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(404, 'lecture sur clé inconnue → 404');
 
-        $this->client->request('PUT', '/api/venue_travel_rule_settings/nonsense', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/nonsense', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(404, 'écriture sur clé inconnue → 404, jamais un alias');
 
         // Et le réglage réel n'a PAS bougé : toujours le défaut.
-        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime', [], [], $this->authHeaders($user));
+        $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $this->planOf($user), [], [], $this->authHeaders($user));
         self::assertResponseIsSuccessful();
         self::assertSame('PREFERRED', $this->body()['intensity'], 'le PUT aliasé n\'a rien écrit');
     }
@@ -185,12 +188,15 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => $otherPlan, 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422, 'le plan d\'un autre club est refusé');
         $foreign = $this->errorBody();
-        // Un plan inconnu, et un plan vide (une chaîne vide passe `Assert\Uuid`) : même refus, jamais un 500.
-        foreach (['deadbeef-0000-4000-8000-000000000001' => 'un plan inconnu', '' => 'un plan vide'] as $unknown => $what) {
-            $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => (string) $unknown, 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
-            self::assertResponseStatusCodeSame(422, \sprintf('%s est refusé', $what));
-            self::assertSame($this->errorBody(), $foreign, \sprintf('même réponse pour le plan d\'un autre club et pour %s', $what));
-        }
+        // Un plan inconnu : même refus, même corps.
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => 'deadbeef-0000-4000-8000-000000000001', 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(422, 'un plan inconnu est refusé');
+        self::assertSame($this->errorBody(), $foreign, 'même réponse pour le plan d\'un autre club et pour un plan inconnu');
+        // Lot 6, PR 8c (contrat §5) : un plan vide (une chaîne vide passe `Assert\Uuid`) n'est plus un plan inconnu,
+        // c'est un plan absent — 422 « Le planning visé est obligatoire. », jamais un 500.
+        $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth, json_encode(['schedulePlanId' => '', 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(422, 'un plan vide est refusé');
+        self::assertStringContainsString('Le planning visé est obligatoire.', (string) json_encode($this->errorBody(), \JSON_UNESCAPED_UNICODE), 'le refus d\'un plan vide nomme sa cause');
 
         $this->client->request('GET', '/api/venue_travel_rule_settings/travelTime?schedulePlanId=' . $otherPlan, [], [], $this->authHeaders($user));
         $read = json_decode((string) $this->client->getResponse()->getContent(), true);
@@ -371,9 +377,14 @@ final class VenueTravelRuleSettingApiTest extends WebTestCase
         $this->em->persist($season);
         $this->em->flush();
         // Lot 9, PR 3 : la règle de trajet du planning de saison se range sur son plan, que la saison reçoit ici.
-        SeasonPlanOf::id(self::getContainer(), $season->getId());
+        $this->seasonPlans[$user->getId()] = SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$user, $club, $season];
+    }
+
+    private function planOf(User $user): string
+    {
+        return $this->seasonPlans[$user->getId()];
     }
 
     /** @return array{ruleKey: string, intensity: string, toleranceMinutes: int, defaultMinutes: int, isDefault: bool} */

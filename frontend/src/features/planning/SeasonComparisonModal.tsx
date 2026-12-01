@@ -35,7 +35,7 @@ export function SeasonComparisonModal({ seasonScheduleId, viewMode, onClose }: S
   const { data: coaches = [] } = useCoaches();
   const { data: teamCoaches = [] } = useTeamCoaches();
   const { data: coachPlayers = [] } = useCoachPlayers();
-  // Le socle : la grille de saison (schedulePlanId null).
+  // Le socle : la grille du planning de saison (`null` = le planning de saison de la saison de travail).
   const { data: trainingSlots = [] } = useTrainingSlots(null);
 
   const lookups: Lookups = useMemo(() => {

@@ -34,7 +34,7 @@ class TeamLinkInput
     #[Groups(['write'])]
     public ?string $trainingIntensity = null;
 
-    /** Le planning où la passerelle se crée ; absent ⇒ le planning de saison. Ignoré en modification. */
+    /** Le planning où la passerelle se crée, planning de saison compris ; nul ou absent : 422. Ignoré en modification. */
     #[Assert\Uuid]
     #[Groups(['write'])]
     public ?string $schedulePlanId = null;

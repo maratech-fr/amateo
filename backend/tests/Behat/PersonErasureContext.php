@@ -100,7 +100,7 @@ final class PersonErasureContext extends BaseContext
         foreach ([1, 2, 4] as $day) {
             foreach (['18:00', '19:30'] as $start) {
                 $this->createdId($this->apiPost('venue_training_slots', [
-                    'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
+                    'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'capacity' => 1,
                 ], $this->smallClubToken), 'créneau du Gymnase Nord');
             }
         }

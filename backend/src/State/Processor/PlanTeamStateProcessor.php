@@ -7,6 +7,8 @@ namespace App\State\Processor;
 use App\ApiResource\PlanTeamResource;
 use App\Dto\PlanTeamInput;
 use App\Entity\PlanTeam;
+use App\Entity\User;
+use App\Enum\AuditAction;
 use LogicException;
 
 /**
@@ -22,6 +24,36 @@ class PlanTeamStateProcessor extends AbstractStateProcessor
     protected function getEntityClass(): string
     {
         return PlanTeam::class;
+    }
+
+    /**
+     * RGPD — le réglage d'une équipe dans une PÉRIODE laisse UNE trace `grid.changed` sur la ligne, avec le réglage avant
+     * (relevé en valeurs avant que le parent ne mute l'entité) et après ; ids et réglages seuls, jamais le nom.
+     *
+     * @param PlanTeamInput        $input
+     * @param array<string, mixed> $uriVariables
+     */
+    protected function processPut(object $input, array $uriVariables, ?string $clubId, ?string $seasonId): object
+    {
+        $id = $uriVariables['id'] ?? null;
+        $current = \is_string($id) ? $this->entityManager->find(PlanTeam::class, $id) : null;
+        $before = $current instanceof PlanTeam ? $this->settingsOf(PlanTeamResource::fromEntity($current)) : null;
+
+        $output = parent::processPut($input, $uriVariables, $clubId, $seasonId);
+
+        if (null !== $before && !$this->soclePlanService()->isSeasonPlan($output->schedulePlanId)) {
+            $actor = $this->actorSecurity?->getUser();
+            $this->auditTrail?->record(
+                AuditAction::GRID_CHANGED,
+                $actor instanceof User ? $actor->getId() : null,
+                $clubId,
+                'PlanTeam',
+                $output->id,
+                ['teamId' => $output->teamId, 'schedulePlanId' => $output->schedulePlanId, 'before' => $before, 'after' => $this->settingsOf($output)],
+            );
+        }
+
+        return $output;
     }
 
     /**
@@ -56,5 +88,11 @@ class PlanTeamStateProcessor extends AbstractStateProcessor
     protected function mapEntityToOutput(object $entity): PlanTeamResource
     {
         return PlanTeamResource::fromEntity($entity);
+    }
+
+    /** @return array{participates: bool, sessionsPerWeek: int, maxSessionsPerDay: int} */
+    private function settingsOf(PlanTeamResource $line): array
+    {
+        return ['participates' => $line->participates, 'sessionsPerWeek' => $line->sessionsPerWeek, 'maxSessionsPerDay' => $line->maxSessionsPerDay];
     }
 }

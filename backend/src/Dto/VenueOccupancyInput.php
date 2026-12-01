@@ -37,7 +37,7 @@ class VenueOccupancyInput
     #[Groups(['write'])]
     public ?string $label = null;
 
-    /** null = occupation de saison ; l'identifiant d'un plan de période la pose dans sa grille. Posé à la création seulement. */
+    /** Le planning dont la grille reçoit l'occupation, planning de saison compris ; nul ou absent à la création : 422. */
     // `NotBlank(allowNull: true)` en plus d'`Uuid` : le validateur Uuid laisse passer la chaîne vide.
     #[Assert\NotBlank(allowNull: true)]
     #[Assert\Uuid]
