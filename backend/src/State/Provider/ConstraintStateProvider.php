@@ -5,19 +5,40 @@ declare(strict_types=1);
 namespace App\State\Provider;
 
 use ApiPlatform\Metadata\Operation;
+use ApiPlatform\State\Pagination\Pagination;
 use App\ApiResource\ConstraintResource;
+use App\Entity\CalendarEntry;
 use App\Entity\Constraint;
 use App\Entity\SchedulePlan;
 use App\Enum\SchedulePlanType;
+use App\Plans\PlanComposition;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Query\Expr\Join;
+use Doctrine\ORM\QueryBuilder;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
+ * Sans `?schedulePlanId=`, la liste sert les règles du planning de saison, datées comprises. Avec lui (lot 6, PR 8b), les
+ * règles du plan nommé, celles que sa génération lit : pour le planning de saison, ses règles permanentes ; pour une
+ * période, ses copies et les règles datées que son entrée lit (les siennes et celles de sa mère). Un plan inconnu, d'un
+ * autre club ou d'une autre saison répond 404, la même réponse.
+ *
  * @extends AbstractStateProvider<Constraint, ConstraintResource>
  */
 class ConstraintStateProvider extends AbstractStateProvider
 {
     use ReadsUuidQueryParamTrait;
+
+    public function __construct(
+        EntityManagerInterface $entityManager,
+        RequestStack $requestStack,
+        Pagination $pagination,
+        private readonly PlanComposition $planComposition,
+    ) {
+        parent::__construct($entityManager, $requestStack, $pagination);
+    }
 
     protected function getEntityClass(): string
     {
@@ -34,13 +55,20 @@ class ConstraintStateProvider extends AbstractStateProvider
         $qb = $this->entityManager->createQueryBuilder()
             ->select('e')
             ->from($this->getEntityClass(), 'e')
-            // Les règles du planning de saison, datées comprises (bulle, PR 3a) : la route ne sert aucun autre plan.
-            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId AND p.type = :seasonPlan')
-            ->setParameter('seasonPlan', SchedulePlanType::SEASON)
             // UUID PK order → stable offset pagination (see AbstractStateProvider): an
             // unordered collection reshuffles rows between page requests and collectionAll
             // silently drops boundary rows.
             ->orderBy('e.id', 'ASC');
+
+        $request = $this->requestStack->getCurrentRequest();
+        $planId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
+        if (null !== $planId) {
+            $this->boundToPlan($qb, $planId);
+        } else {
+            // Les règles du planning de saison, datées comprises (bulle, PR 3a).
+            $qb->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId AND p.type = :seasonPlan')
+                ->setParameter('seasonPlan', SchedulePlanType::SEASON);
+        }
 
         if ($this->pagination->isEnabled($operation, $context)) {
             $offset = $this->pagination->getOffset($operation, $context);
@@ -49,7 +77,6 @@ class ConstraintStateProvider extends AbstractStateProvider
                ->setMaxResults($limit);
         }
 
-        $request = $this->requestStack->getCurrentRequest();
         if ($request instanceof Request) {
             if ($request->query->has('scope')) {
                 $qb->andWhere('e.scope = :scope')
@@ -87,5 +114,36 @@ class ConstraintStateProvider extends AbstractStateProvider
     protected function mapEntityToOutput(object $entity): ConstraintResource
     {
         return ConstraintResource::fromEntity($entity);
+    }
+
+    /**
+     * Borne la liste aux règles que la génération du plan lit. Le plan se cherche sous les filtres du club et de la
+     * saison : introuvable, il répond comme un plan inconnu.
+     */
+    private function boundToPlan(QueryBuilder $qb, string $planId): void
+    {
+        $plan = $this->entityManager->find(SchedulePlan::class, $planId);
+        if (!$plan instanceof SchedulePlan) {
+            throw new NotFoundHttpException('Ressource introuvable.');
+        }
+        $ownRules = 'e.schedulePlanId = :plan AND e.calendarEntryId IS NULL';
+        $qb->setParameter('plan', $planId);
+        $entryId = $plan->getCalendarEntryId();
+        if (SchedulePlanType::SEASON === $plan->getType() || null === $entryId) {
+            $qb->andWhere($ownRules);
+
+            return;
+        }
+        // Une période lit ses copies, puis les règles datées de son entrée et de sa mère : la même porte et la même
+        // sélection que sa génération ({@see \App\Service\PeriodConstraintSelector::selectForPlan}).
+        $this->planComposition->assertRulesCopied($planId);
+        $entry = $this->entityManager->find(CalendarEntry::class, $entryId);
+        if (!$entry instanceof CalendarEntry) {
+            $qb->andWhere($ownRules);
+
+            return;
+        }
+        $qb->andWhere(\sprintf('(%s) OR e.calendarEntryId IN (:datedSources)', $ownRules))
+            ->setParameter('datedSources', $entry->datedConstraintSourceIds());
     }
 }

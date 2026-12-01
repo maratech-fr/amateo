@@ -178,7 +178,6 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/constraints' => ['/api/constraints', '{"name":"Membre","scope":"CLUB","family":"DAY","ruleType":"HARD","config":{"forbiddenDays":[5]},"isActive":true,"sortOrder":2}', 403],
         'PUT /api/constraints/{id}' => ['/api/constraints/{constraint}', '{"name":"Membre","scope":"CLUB","family":"DAY","ruleType":"HARD","config":{"forbiddenDays":[5]},"isActive":true,"sortOrder":1}', 403],
         'DELETE /api/constraints/{id}' => ['/api/constraints/{constraint}', null, 403],
-        'PUT /api/constraint_period_overrides/{id}' => ['/api/constraint_period_overrides/{constraint_period_override}', '@get', 403],
         'PUT /api/implicit_rule_settings/{ruleKey}' => ['/api/implicit_rule_settings/{rule_key}', '{"intensity":"OFF"}', 403],
         'DELETE /api/implicit_rule_settings/{ruleKey}' => ['/api/implicit_rule_settings/{rule_key}', null, 403],
         'POST /api/shared_training_blocks' => ['/api/shared_training_blocks', '{"teamIds":["{team2}","{team3}"],"commonSessions":1,"schedulePlanId":null,"label":"Membre"}', 403],

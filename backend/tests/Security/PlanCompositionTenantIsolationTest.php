@@ -48,7 +48,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * reçoit jamais le réglage d'un gymnase d'un autre club, un gymnase d'un club n'atteint jamais le plan d'un autre.
  *
  * Lot 4, PR 4 (ligne 33 du plan) : même frontière pour les règles appliquées par un plan de période
- * (`/api/constraint_period_overrides`) — un plan d'un club ne coche jamais la règle d'un autre club, une règle d'un club
+ * (`/api/constraints?schedulePlanId=`) — un plan d'un club ne coche jamais la règle d'un autre club, une règle d'un club
  * n'atteint jamais le plan d'un autre, et les coches d'un autre club ne se lisent pas.
  *
  * Jumeaux cités : la structure des tables (unicité, clé composée en cascade, RLS forcée) à la conversion,
@@ -170,19 +170,19 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertIsString($bCopy, 'témoin : les vacances du club B portent la copie de sa règle');
         $bBefore = $this->copiesOfClub($this->b);
 
-        $this->client->request('PUT', '/api/constraint_period_overrides/' . $bCopy, [], [], $this->headers($this->a), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/constraints/' . $bCopy, [], [], $this->headers($this->a), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(404, 'la copie d\'un autre club est introuvable : ' . $this->client->getResponse()->getContent());
         self::assertSame($bBefore, $this->copiesOfClub($this->b), 'les copies du club B sont intactes, coche comprise');
 
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $bHoliday, [], [], $this->headers($this->a));
+        $this->client->request('GET', '/api/constraints?schedulePlanId=' . $bHoliday, [], [], $this->headers($this->a));
         self::assertSame([], json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'aucune copie du club B ne sort vers le club A');
 
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $aHoliday, [], [], $this->headers($this->a));
+        $this->client->request('GET', '/api/constraints?schedulePlanId=' . $aHoliday, [], [], $this->headers($this->a));
         self::assertResponseIsSuccessful();
         $served = array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'id');
         self::assertNotSame([], $served, 'témoin : le club A lit les copies de ses vacances');
         self::assertNotContains($bCopy, $served, 'la liste du club A ne sert aucune copie du club B');
-        self::assertContains($aRule, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'constraintId'), 'témoin : la copie de sa propre règle y est');
+        self::assertContains($aRule, array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'copiedFromId'), 'témoin : la copie de sa propre règle y est');
     }
 
     /**

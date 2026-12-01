@@ -6,10 +6,12 @@ namespace App\State\Processor;
 
 use App\ApiResource\TeamLinkResource;
 use App\Dto\TeamLinkInput;
+use App\Entity\SchedulePlan;
 use App\Entity\Team;
 use App\Entity\TeamLink;
 use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Wizard-surface structure entity (VenueMatchWindow idiom): not management
@@ -38,10 +40,13 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): TeamLink
     {
-        // Une passerelle écrite par l'API est rangée au planning de saison de la saison de la requête (bulle, PR 3a) :
-        // aucun champ ne laisse choisir le plan. Le count passe sous les filtres Doctrine tenant+saison : il ne voit que
-        // les passerelles de CE club et CETTE saison, dans ce plan.
-        $planId = $this->planFromApi(null);
+        // Rangée dans le planning nommé (lot 6, PR 8b), à défaut au planning de saison de la saison de la requête. Le plan
+        // nommé se cherche sous les filtres Doctrine tenant+saison : d'un autre club ou d'une autre saison, il répond comme
+        // un plan inconnu. Le count passe sous les mêmes filtres : il ne voit que les passerelles de ce plan.
+        if (null !== $input->schedulePlanId && !$this->entityManager->find(SchedulePlan::class, $input->schedulePlanId) instanceof SchedulePlan) {
+            throw new NotFoundHttpException('Ressource introuvable.');
+        }
+        $planId = $this->planFromApi($input->schedulePlanId);
         if ($this->entityManager->getRepository(TeamLink::class)->count(['schedulePlanId' => $planId]) >= self::MAX_TEAM_LINKS) {
             $this->refuse('Le nombre maximal de passerelles est atteint — supprimez-en une avant d\'en créer une nouvelle.');
         }

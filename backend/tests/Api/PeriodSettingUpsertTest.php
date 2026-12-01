@@ -230,7 +230,7 @@ final class PeriodSettingUpsertTest extends WebTestCase
         self::assertSame($past->getId(), $before['season_id']);
 
         // La requête porte la saison en cours (`X-Season-Id`), l'identifiant vise la copie de la saison passée.
-        $this->client->request('PUT', '/api/constraint_period_overrides/' . $before['id'], [], [], $this->headers(), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/constraints/' . $before['id'], [], [], $this->headers(), json_encode(['isActive' => false], \JSON_THROW_ON_ERROR));
 
         self::assertContains($this->client->getResponse()->getStatusCode(), [404, 409, 422], 'la copie d\'une autre saison est refusée : ' . $this->client->getResponse()->getContent());
         self::assertSame($before, $this->em->getConnection()->fetchAssociative('SELECT * FROM "constraint" WHERE id = ?', [$before['id']]), 'la copie de la saison passée n\'a pas bougé, sa saison comprise');
@@ -328,18 +328,24 @@ final class PeriodSettingUpsertTest extends WebTestCase
     /** @return list<array<string, mixed>> les réglages de règle des vacances listés pour cette règle */
     private function listedRuleSettings(string $ruleId): array
     {
-        $this->client->request('GET', '/api/constraint_period_overrides?schedulePlanId=' . $this->holiday, [], [], $this->headers());
+        $this->client->request('GET', '/api/constraints?schedulePlanId=' . $this->holiday, [], [], $this->headers());
         self::assertResponseIsSuccessful();
         $members = json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [];
         self::assertIsArray($members);
 
-        return array_values(array_filter($members, static fn (mixed $m): bool => \is_array($m) && $ruleId === ($m['constraintId'] ?? null)));
+        return array_values(array_filter($members, static fn (mixed $m): bool => \is_array($m) && $ruleId === ($m['copiedFromId'] ?? null)));
     }
 
     /** @return int le code de réponse de la coche publiée sur la copie */
     private function putRuleSetting(string $copyId, bool $isActive): int
     {
-        $this->client->request('PUT', '/api/constraint_period_overrides/' . $copyId, [], [], $this->headers(), json_encode(['isActive' => $isActive], \JSON_THROW_ON_ERROR));
+        $this->client->request('GET', '/api/constraints/' . $copyId, [], [], $this->headers());
+        $copy = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($copy);
+        $this->client->request('PUT', '/api/constraints/' . $copyId, [], [], $this->headers(), json_encode([
+            ...array_intersect_key($copy, array_flip(['name', 'scope', 'scopeTargetId', 'family', 'ruleType', 'config'])),
+            'isActive' => $isActive,
+        ], \JSON_THROW_ON_ERROR));
         $code = $this->client->getResponse()->getStatusCode();
         self::assertSame(200, $code, 'la coche publiée sur la copie réussit : ' . $this->client->getResponse()->getContent());
 

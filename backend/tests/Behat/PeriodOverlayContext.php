@@ -330,14 +330,14 @@ final class PeriodOverlayContext extends BaseContext
     }
 
     /**
-     * Bulle, PR 3b (ligne 23 du plan) : la liste des règles de la période (`GET /api/constraint_period_overrides`, une
-     * ligne par copie du plan) ne porte pas la règle ajoutée au planning de saison après sa naissance. Témoin : la liste
-     * porte les copies des règles du planning de saison nées avec la période, elle n'est pas vide.
+     * Bulle, PR 3b (ligne 23 du plan) : la liste des règles de la période (`GET /api/constraints?schedulePlanId=`, les
+     * copies du plan et ses règles datées) ne porte pas la règle ajoutée au planning de saison après sa naissance. Témoin :
+     * la liste porte les copies des règles du planning de saison nées avec la période, elle n'est pas vide.
      */
     #[Then('« pas le vendredi » n\'est pas dans les règles de la période')]
     public function pasLeVendrediNEstPasDansLesReglesDeLaPeriode(): void
     {
-        $listed = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s&itemsPerPage=1000', $this->redatePlanId), $this->token);
+        $listed = $this->apiGet(\sprintf('constraints?schedulePlanId=%s&itemsPerPage=1000', $this->redatePlanId), $this->token);
         if (200 !== $listed['status']) {
             throw new RuntimeException(\sprintf('la liste des règles de la période a été refusée (HTTP %d)', $listed['status']));
         }
@@ -346,7 +346,7 @@ final class PeriodOverlayContext extends BaseContext
             throw new RuntimeException('la liste des règles de la période est vide : elle devrait porter les copies des règles du planning de saison nées avec elle, et le verdict ne prouverait rien');
         }
         foreach ($members as $member) {
-            if ($this->fridayRuleIdOrFail() === ($member['constraintId'] ?? null)) {
+            if ($this->fridayRuleIdOrFail() === ($member['copiedFromId'] ?? $member['id'] ?? null)) {
                 throw new RuntimeException(\sprintf('la règle ajoutée au planning de saison après la naissance de la période figure dans ses règles : %s', json_encode($member, \JSON_UNESCAPED_UNICODE)));
             }
         }
