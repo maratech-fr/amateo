@@ -109,7 +109,8 @@ final class CiWorkflowRegimeTest extends TestCase
      */
     private const array TIMED_SUITES = [
         'backend-tests' => ['Run full suite', 'backend'],
-        'functional-tests' => ['Functional tests (Behat', 'behat'],
+        'functional-tests-a' => ['Functional tests (Behat', 'behat'],
+        'functional-tests-b' => ['Functional tests (Behat', 'behat-b'],
         'e2e' => ['Run Playwright suite', 'e2e'],
         'frontend' => ['Unit tests (Vitest', 'frontend'],
         'engine-tests' => ['Run pytest', 'engine'],
@@ -244,6 +245,15 @@ final class CiWorkflowRegimeTest extends TestCase
     private const string IF_BEHAT_GATE = 'always()&&needs.preflight.result==\'success\'&&github.event_name==\'pull_request\'&&github.base_ref==\'main\'';
 
     private const array BEHAT_GATE_NEEDS = ['preflight', 'functional-tests-a', 'functional-tests-b'];
+
+    /**
+     * Les deux moitiés de Behat : job → [valeur de `BEHAT_MOITIE`, clé de plafond `BEHAT_PLAFOND`],
+     * toutes deux dans l'`env` du job — les steps, partagés par ancre YAML, ne nomment ni l'une ni l'autre.
+     */
+    private const array BEHAT_HALVES = [
+        'functional-tests-a' => ['a', 'behat'],
+        'functional-tests-b' => ['b', 'behat-b'],
+    ];
 
     /**
      * COPIE des 15 contextes requis de `main` (tous `app_id 15368`), relue par
@@ -576,6 +586,38 @@ final class CiWorkflowRegimeTest extends TestCase
             self::assertStringContainsString('needs.' . $half . '.result', $whole, \sprintf('« Behat halves verdict » lit le résultat de `%s`.', $half));
         }
         self::assertStringContainsString('exit1', $this->squash($step['run'] ?? null), '« Behat halves verdict » fait ÉCHOUER le step (`exit 1`) quand une moitié n\'a pas réussi.');
+    }
+
+    /**
+     * Promesse : les deux moitiés de Behat jouent les MÊMES steps, chacune sur SA moitié — une seule
+     * ancre `steps: &behat_half_steps` (dans `functional-tests-a`) et un seul alias
+     * `steps: *behat_half_steps` (dans `functional-tests-b`), jamais deux copies qui divergent ; ce qui
+     * les distingue vit dans l'`env` du job (`BEHAT_MOITIE`, `BEHAT_PLAFOND`) ; le step Behat joue
+     * `behat-moitie.php` avec la moitié du job ; délai de 30 minutes chacune. Le partage de la suite
+     * entre les deux moitiés : `BehatHalvesCoverEverySuiteTest` ; la mesure par moitié :
+     * `testEverySuiteChecksItsTimeCeilingAtTheEndOfItsRun`.
+     */
+    public function testBothBehatHalvesPlayTheSameStepsOnTheirOwnHalf(): void
+    {
+        $raw = file_get_contents(self::ROOT . '/' . self::CI);
+        self::assertIsString($raw);
+        self::assertSame(1, preg_match_all('/^\s*steps:\s*&behat_half_steps\b/m', $raw), 'ci.yml : une seule ancre `steps: &behat_half_steps`, posée dans `functional-tests-a`.');
+        self::assertSame(1, preg_match_all('/^\s*steps:\s*\*behat_half_steps\s*$/m', $raw), 'ci.yml : un seul alias `steps: *behat_half_steps`, dans `functional-tests-b`.');
+
+        foreach (self::BEHAT_HALVES as $id => [$half, $ceiling]) {
+            $job = $this->job(self::CI, $id);
+            $env = \is_array($job['env'] ?? null) ? $job['env'] : [];
+            self::assertSame($half, $env['BEHAT_MOITIE'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_MOITIE: %s`.', $id, $half));
+            self::assertSame($ceiling, $env['BEHAT_PLAFOND'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_PLAFOND: %s` (sa clé de `test-time-ceiling.json`).', $id, $ceiling));
+            self::assertSame(30, $job['timeout-minutes'] ?? null, \sprintf('`%s` : délai de 30 minutes.', $id));
+
+            $behat = $this->stepStartingWith($job, $id, self::TIMED_SUITES[$id][0]);
+            self::assertStringContainsString(
+                'docker compose exec -T -e APP_ENV=dev -e BEHAT_MOITIE="$BEHAT_MOITIE" php-fpm vendor/bin/behat --config behat-moitie.php',
+                $this->str($behat['run'] ?? null),
+                \sprintf('`%s` : le step Behat joue `behat-moitie.php` avec la moitié du job — sans `--config`, chaque moitié rejouerait la suite entière.', $id),
+            );
+        }
     }
 
     /**
@@ -1033,24 +1075,25 @@ final class CiWorkflowRegimeTest extends TestCase
      * « Prepare .env » écrit `backend/.env.local` par la maison unique du nom
      * (`backend/scripts/lib/behat-base-env.sh`), et la base est créée par la connexion admin AVANT
      * la première migration (une base neuve n'existe pas sur le serveur). Le refus de toute autre
-     * base au premier scénario : `Unit/Behat/BehatBaseGuardTest`.
+     * base au premier scénario : `Unit/Behat/BehatBaseGuardTest`. Lu sur `functional-tests-a`, qui
+     * porte l'ancre des steps que `functional-tests-b` reprend par alias.
      */
     public function testBehatRunsOnItsOwnBaseCreatedBeforeTheFirstMigration(): void
     {
-        $job = $this->job('.github/workflows/ci.yml', 'functional-tests');
+        $job = $this->job('.github/workflows/ci.yml', 'functional-tests-a');
 
-        $prepare = $this->str($this->namedStep($job, 'functional-tests', 'Prepare .env')['run'] ?? null);
-        self::assertStringContainsString('bash backend/scripts/lib/behat-base-env.sh > backend/.env.local', $prepare, '`functional-tests` « Prepare .env » : `backend/.env.local` s\'écrit par `behat-base-env.sh` (Behat vise amateo_behat).');
+        $prepare = $this->str($this->namedStep($job, 'functional-tests-a', 'Prepare .env')['run'] ?? null);
+        self::assertStringContainsString('bash backend/scripts/lib/behat-base-env.sh > backend/.env.local', $prepare, '`functional-tests-a` « Prepare .env » : `backend/.env.local` s\'écrit par `behat-base-env.sh` (Behat vise amateo_behat).');
 
-        $runs = implode("\n", array_map(fn (array $step): string => $this->str($step['run'] ?? null), $this->steps($job, 'functional-tests')));
+        $runs = implode("\n", array_map(fn (array $step): string => $this->str($step['run'] ?? null), $this->steps($job, 'functional-tests-a')));
         $envAt = strpos($runs, 'behat-base-env.sh');
         $createAt = strpos($runs, 'doctrine:database:create --if-not-exists --connection admin');
         $migrateAt = strpos($runs, 'doctrine:migrations:migrate');
 
-        self::assertNotFalse($createAt, '`functional-tests` : la base de Behat se crée par `doctrine:database:create --if-not-exists --connection admin`.');
-        self::assertNotFalse($migrateAt, '`functional-tests` : témoin — aucune migration dans le job.');
-        self::assertLessThan($migrateAt, $createAt, '`functional-tests` : la base se crée AVANT la première migration.');
-        self::assertLessThan($createAt, (int) $envAt, '`functional-tests` : `.env.local` pointe sur amateo_behat AVANT la création de la base.');
+        self::assertNotFalse($createAt, '`functional-tests-a` : la base de Behat se crée par `doctrine:database:create --if-not-exists --connection admin`.');
+        self::assertNotFalse($migrateAt, '`functional-tests-a` : témoin — aucune migration dans le job.');
+        self::assertLessThan($migrateAt, $createAt, '`functional-tests-a` : la base se crée AVANT la première migration.');
+        self::assertLessThan($createAt, (int) $envAt, '`functional-tests-a` : `.env.local` pointe sur amateo_behat AVANT la création de la base.');
     }
 
     /**
@@ -1524,19 +1567,28 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * M3 — Promesse : chaque suite se mesure contre son plafond de temps — `scripts/suite-time.py`
-     * en dernière commande du `run:` de la suite, dans `backend-tests`, `functional-tests`,
-     * `e2e`, `frontend`, `engine-tests`, une fois chacune et nulle part ailleurs ; le step ne
-     * peut pas échouer en silence (plan § 8, contrats de la PR 2).
+     * en dernière commande du `run:` de la suite, dans `backend-tests`, chaque moitié de Behat
+     * (`functional-tests-a|b`), `e2e`, `frontend`, `engine-tests`, une fois chacune et nulle part
+     * ailleurs ; le step ne peut pas échouer en silence (plan § 8, contrats de la PR 2). Les deux
+     * moitiés partagent leurs steps : leur clé se lit de `--suite "$BEHAT_PLAFOND"`, posée par
+     * l'`env` du job (`BEHAT_HALVES`).
      */
     public function testEverySuiteChecksItsTimeCeilingAtTheEndOfItsRun(): void
     {
         foreach (self::TIMED_SUITES as $id => [$prefix, $suite]) {
-            $step = $this->stepStartingWith($this->job(self::CI, $id), $id, $prefix);
+            $job = $this->job(self::CI, $id);
+            $step = $this->stepStartingWith($job, $id, $prefix);
             $lines = $this->logicalLines($this->str($step['run'] ?? null));
             self::assertNotSame([], $lines, \sprintf('`%s` / « %s » : `run` vide.', $id, $prefix));
             $last = trim((string) end($lines));
+            $key = preg_quote($suite, '/');
+            if (\array_key_exists($id, self::BEHAT_HALVES)) {
+                $env = \is_array($job['env'] ?? null) ? $job['env'] : [];
+                self::assertSame($suite, $env['BEHAT_PLAFOND'] ?? null, \sprintf('`%s` : la clé de plafond `%s` vient de l\'`env` du job (`BEHAT_PLAFOND`).', $id, $suite));
+                $key = preg_quote('"$BEHAT_PLAFOND"', '/');
+            }
             self::assertMatchesRegularExpression(
-                '/^python3 -I (\.\.\/)?scripts\/suite-time\.py --suite ' . preg_quote($suite, '/') . ' --seconds \S+$/',
+                '/^python3 -I (\.\.\/)?scripts\/suite-time\.py --suite ' . $key . ' --seconds \S+$/',
                 $last,
                 \sprintf('`%s` / « %s » : la DERNIÈRE commande mesure la suite `%s` contre son plafond.', $id, $prefix, $suite),
             );
