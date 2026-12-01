@@ -44,12 +44,13 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  * gymnase décoché du planning de saison sort de sa demande au moteur par les sept filtres de la demande d'une période —
  * l'équipe, les règles qui la visent ; le gymnase, ses créneaux, ses séances verrouillées, ses réservations, les règles
  * qui le nomment — et le groupe ou la passerelle perd l'équipe décochée ; les règles, séances et objets des autres
- * restent. Un cas par filtre, plus le groupe et la passerelle : neuf cas, chacun avec son témoin de ce qui reste.
+ * restent. Un cas par filtre, plus le groupe et la passerelle, chacun avec son témoin de ce qui reste. Lot 6, PR 8d :
+ * la réservation et la séance verrouillée d'une équipe décochée ne partent pas non plus ; recochée, l'équipe repart avec
+ * ses règles et ses passerelles à l'identique.
  *
  * Jumeaux, cités : la demande entière d'un socle où une équipe et un gymnase sont décochés, à l'octet
  * ({@see EngineRequestReferenceTest::testSocleWithATeamAndAVenueUnchecked}, référence 26, bloquante) ; les mêmes filtres
- * dans une période ({@see SidelinedTeamPinsTest}, `Integration/ScheduleConstraintBuilderOverlayTest`). Hors de cette
- * PR : la réservation et la séance verrouillée d'une équipe décochée (PR 8d du lot 6).
+ * dans une période ({@see SidelinedTeamPinsTest}, `Integration/ScheduleConstraintBuilderOverlayTest`).
  *
  * Décor à l'EntityManager : SM1, U17F1, U15F1 ; le Gymnase Nord (lundi et mardi 18:00) et le Gymnase Sud (mercredi
  * et jeudi 18:00) au planning de saison. Chaque cas ajoute sa matière, décoche par la ligne du plan et lit la demande
@@ -193,6 +194,51 @@ final class SocleParticipationPayloadParityTest extends KernelTestCase
 
         self::assertSame([], array_values(array_filter($links, fn (array $row): bool => \in_array($this->u17f->getId(), [$row['teamAId'] ?? null, $row['teamBId'] ?? null], true))), 'aucune passerelle ne nomme U17F1, décochée');
         self::assertSame([$kept], array_column($links, 'id'), 'la passerelle SM1 – U15F1 part');
+    }
+
+    /** Lot 6, PR 8d : une séance verrouillée de l'équipe décochée ne part pas ; celle d'une équipe cochée part. */
+    public function testTheLockedSessionsOfAnUncheckedTeamLeave(): void
+    {
+        $this->loadedVersionLocking([[$this->u17f, $this->nord, 1], [$this->sm1, $this->nord, 2]]);
+        $this->uncheckTeam($this->u17f);
+
+        $pins = $this->pins($this->build());
+
+        self::assertContains($this->pin($this->sm1, $this->nord, 2), $pins, 'témoin : la séance verrouillée de SM1 part');
+        self::assertNotContains($this->pin($this->u17f, $this->nord, 1), $pins, 'la séance verrouillée de U17F1, décochée, ne part pas');
+    }
+
+    /** Lot 6, PR 8d : une réservation de l'équipe décochée ne part pas ; celle d'une équipe cochée part. */
+    public function testTheReservationsOfAnUncheckedTeamLeave(): void
+    {
+        $this->reservation($this->u17f, $this->sud, 3);
+        $this->reservation($this->u15f, $this->nord, 1);
+        $this->uncheckTeam($this->u17f);
+
+        $pins = $this->pins($this->build());
+
+        self::assertContains($this->pin($this->u15f, $this->nord, 1), $pins, 'témoin : la réservation de U15F1 part');
+        self::assertNotContains($this->pin($this->u17f, $this->sud, 3), $pins, 'la réservation de U17F1, décochée, ne part pas');
+    }
+
+    /**
+     * Lot 6, PR 8d : décochée puis recochée, l'équipe repart avec ses règles et ses passerelles telles qu'avant (elles
+     * dormaient, rien ne les a écrites) ; la demande les sérialise à l'identique.
+     */
+    public function testARecheckedTeamSendsItsRulesAndLinksAsBefore(): void
+    {
+        $this->rule(ConstraintScope::TEAM, $this->u17f->getId(), ConstraintFamily::TIME, ['minStartTime' => '18:00']);
+        $this->link($this->u17f, $this->u15f);
+        $before = $this->build();
+        self::assertNotSame([], $this->rowsAiming($this->listOf($before, 'constraints'), $this->u17f->getId()), 'témoin : la règle de U17F1 part avant le geste');
+
+        $this->uncheckTeam($this->u17f);
+        $this->teamLine($this->seasonPlanId, $this->u17f->getId())->setParticipating(true);
+        $this->em->flush();
+        $after = $this->build();
+
+        self::assertSame($this->listOf($before, 'constraints'), $this->listOf($after, 'constraints'), 'les règles repartent telles qu\'avant');
+        self::assertSame($this->listOf($before, 'teamLinks'), $this->listOf($after, 'teamLinks'), 'les passerelles repartent telles qu\'avant');
     }
 
     protected function setUp(): void

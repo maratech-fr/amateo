@@ -36,6 +36,11 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * répondent 200 sur une ligne de période et n'agissent que sur ce gymnase de cette période ; sur le planning de saison,
  * 422 et rien n'est touché ; la ligne d'un autre club, le même 404 qu'une ligne inconnue. Les routes d'exception
  * `/api/team_period_overrides` et `/api/venue_period_overrides` répondent 404.
+ *
+ * Lot 6, PR 8d (ligne 54 du plan, contrat A3) : l'annonce de « Décocher » (`GET /api/plan_teams/{id}/uncheck-impact`)
+ * dit ce qui concerne l'équipe dans ce planning, lue par un Membre aussi, le même 404 pour un autre club ; réserver pour
+ * une équipe décochée est refusé 422. Le geste de bout en bout (décocher, générer, recocher) :
+ * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « Décocher une équipe… ».
  */
 #[Group('integration')]
 final class PlanLinesApiTest extends WebTestCase
@@ -317,6 +322,88 @@ final class PlanLinesApiTest extends WebTestCase
         self::assertSame($seasonBefore, $this->rows($this->seasonPlanId)['teams'], 'la ligne du planning de saison ne bouge pas');
     }
 
+    /**
+     * Lot 6, PR 8d (ligne 54 du plan, contrat A3) : l'annonce de « Décocher » (`GET /api/plan_teams/{id}/uncheck-impact`)
+     * dit, ligne par ligne, ce qui concerne l'équipe dans CE planning et ce qu'il en advient — sa réservation retirée,
+     * sa règle en sommeil ; une équipe que rien ne concerne a une annonce vide ; lire l'annonce n'écrit rien.
+     */
+    public function testTheUncheckAnnouncementSaysWhatConcernsTheTeamInThisPlan(): void
+    {
+        $reservation = $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $this->teamRule($this->u17f);
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+
+        $this->uncheckImpact($line);
+
+        self::assertSame(200, $this->httpStatus(), 'l\'annonce de « Décocher » se lit — ' . $this->excerpt());
+        $impact = $this->responseJson();
+        self::assertSame(1, $this->lineCount($impact, 'plan_team_reservation'), 'l\'annonce compte 1 créneau réservé');
+        self::assertSame(1, $this->lineCount($impact, 'plan_team_rule'), 'l\'annonce compte 1 règle');
+        self::assertSame(['plan_team_reservation' => 'removed', 'plan_team_rule' => 'dormant'], $this->effects($impact), 'la réservation est retirée, la règle dort ; rien d\'autre ne s\'annonce');
+        self::assertTrue($this->rowExists('reservation', $reservation), 'lire l\'annonce ne retire rien');
+        self::assertTrue($this->participates('plan_team', $line), 'lire l\'annonce ne décoche pas');
+
+        $this->uncheckImpact($this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->sm1->getId()));
+        self::assertSame(200, $this->httpStatus(), 'témoin : l\'annonce d\'une équipe que rien ne concerne se lit');
+        self::assertSame([], $this->responseJson()['lines'] ?? null, 'rien ne concerne SM1 : l\'annonce est vide (la fenêtre ne s\'ouvre pas)');
+    }
+
+    /** Lot 6, PR 8d : l'annonce de « Décocher » sur la ligne d'un autre club répond le même 404 qu'une ligne inconnue. */
+    public function testTheUncheckAnnouncementOfAnotherClubAnswersTheSame404AsAnUnknownOne(): void
+    {
+        $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $theirs = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+        $this->uncheckImpact($theirs);
+        self::assertSame(200, $this->httpStatus(), 'témoin : sous son club, l\'annonce de cette ligne se lit — ' . $this->excerpt());
+        $this->seedDeletionClub('annonce-attaquant');
+
+        $this->uncheckImpact($theirs);
+        $foreign = $this->answerWithoutTrace();
+        $this->uncheckImpact('00000000-0000-4000-8000-0000000000ab');
+        $missing = $this->answerWithoutTrace();
+
+        self::assertSame(404, $foreign[0], 'l\'annonce de la ligne d\'un autre club est introuvable');
+        self::assertSame($missing, $foreign, 'même statut, même corps qu\'une ligne inconnue : rien ne fuit de ce qui la concerne');
+    }
+
+    /** Lot 6, PR 8d : un Membre lit l'annonce de « Décocher » mais ne décoche pas ; la réservation de l'équipe reste. */
+    public function testAMemberReadsTheUncheckAnnouncementButCannotUncheck(): void
+    {
+        $reservation = $this->reserve($this->u17f, $this->nord, 2, '18:00');
+        $member = $this->memberOfClub();
+        $line = $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId());
+
+        $this->uncheckImpact($line, $member);
+        self::assertSame(200, $this->httpStatus(), 'un Membre lit l\'annonce — ' . $this->excerpt());
+        self::assertSame(1, $this->lineCount($this->responseJson(), 'plan_team_reservation'), 'il y lit le créneau réservé');
+
+        $this->put('plan_teams', $line, ['participates' => false], $member);
+        self::assertSame(403, $this->httpStatus(), 'un Membre ne décoche pas');
+        self::assertTrue($this->participates('plan_team', $line), 'la case reste cochée');
+        self::assertTrue($this->rowExists('reservation', $reservation), 'la réservation reste');
+    }
+
+    /**
+     * Lot 6, PR 8d (annexe 2, C3) : réserver un créneau pour une équipe décochée de ce planning est refusé 422, avec le
+     * texte qui dit quoi faire ; rien n'est écrit. Témoin : la même réservation passe pour une équipe cochée.
+     */
+    public function testBookingForAnUncheckedTeamIsRefused(): void
+    {
+        $this->put('plan_teams', $this->lineId('plan_teams', $this->seasonPlanId, 'teamId', $this->u17f->getId()), ['participates' => false]);
+        self::assertSame(200, $this->httpStatus(), 'décor : U17F1 est décochée du planning de saison');
+
+        $this->postReservation($this->u17f, $this->nord, 2, '18:00');
+
+        self::assertSame(422, $this->httpStatus(), 'réserver pour une équipe décochée est refusé — ' . $this->excerpt());
+        self::assertStringContainsString(
+            'Cette équipe ne participe pas à ce planning : cochez-la avant de lui réserver un créneau.',
+            (string) json_encode($this->responseJson(), \JSON_UNESCAPED_UNICODE),
+            'le refus dit quoi faire',
+        );
+        self::assertSame(0, (int) $this->em()->getConnection()->fetchOne('SELECT COUNT(*) FROM reservation WHERE team_id = ?', [$this->u17f->getId()]), 'rien n\'est écrit');
+        $this->reserve($this->sm1, $this->nord, 2, '18:00');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -403,6 +490,56 @@ final class PlanLinesApiTest extends WebTestCase
     private function gridAction(string $lineId, string $action): void
     {
         $this->client->request('POST', '/api/plan_venues/' . $lineId . '/' . $action, [], [], [...$this->deletionHeaders(null, null), 'CONTENT_TYPE' => 'application/ld+json'], '{}');
+    }
+
+    /** L'annonce de « Décocher » d'une ligne d'équipe. */
+    private function uncheckImpact(string $lineId, ?User $as = null): void
+    {
+        $this->client->request('GET', '/api/plan_teams/' . $lineId . '/uncheck-impact', [], [], $this->deletionHeaders($as, null));
+    }
+
+    /** Une réservation d'équipe au planning de saison, par l'API. */
+    private function postReservation(Team $team, Venue $venue, int $day, string $start): void
+    {
+        $this->client->request('POST', '/api/reservations', [], [], $this->deletionHeaders(null, null), json_encode(['teamId' => $team->getId(), 'venueId' => $venue->getId(), 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanId], \JSON_THROW_ON_ERROR));
+    }
+
+    /** Une réservation posée, son identifiant rendu ; lève si l'API refuse. */
+    private function reserve(Team $team, Venue $venue, int $day, string $start): string
+    {
+        $this->postReservation($team, $venue, $day, $start);
+        self::assertSame(201, $this->httpStatus(), 'décor : la réservation s\'écrit — ' . $this->excerpt());
+        $id = $this->responseJson()['id'] ?? null;
+        self::assertIsString($id);
+
+        return $id;
+    }
+
+    /** Une règle d'équipe (« pas avant 19:00 », souhaitée) au planning de saison, par l'API. */
+    private function teamRule(Team $team): void
+    {
+        $this->client->request('POST', '/api/constraints', [], [], $this->deletionHeaders(null, null), json_encode(['name' => 'Pas avant 19:00', 'scope' => 'TEAM', 'scopeTargetId' => $team->getId(), 'family' => 'TIME', 'ruleType' => 'PREFERRED', 'config' => ['minStartTime' => '19:00'], 'isActive' => true, 'schedulePlanId' => $this->seasonPlanId], \JSON_THROW_ON_ERROR));
+        self::assertSame(201, $this->httpStatus(), 'décor : la règle s\'écrit — ' . $this->excerpt());
+    }
+
+    /**
+     * L'effet de chaque ligne d'une annonce, par clé.
+     *
+     * @param array<string, mixed> $impact
+     *
+     * @return array<string, mixed>
+     */
+    private function effects(array $impact): array
+    {
+        $effects = [];
+        foreach (\is_array($impact['lines'] ?? null) ? $impact['lines'] : [] as $line) {
+            if (\is_array($line) && \is_string($line['key'] ?? null)) {
+                $effects[$line['key']] = $line['effect'] ?? null;
+            }
+        }
+        ksort($effects);
+
+        return $effects;
     }
 
     /** Un créneau d'entraînement saisi par l'API dans un plan. */

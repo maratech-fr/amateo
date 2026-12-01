@@ -103,6 +103,9 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
 
     private const string TEAM_ID = '88888888-8888-4888-8888-888888888888';
 
+    /** L'équipe cochée du décor des familles ancrées : sa réservation et sa passerelle se copient. */
+    private const string CHECKED_TEAM_ID = '99999999-9999-4999-8999-999999999999';
+
     private KernelBrowser $client;
 
     private EntityManagerInterface $em;
@@ -247,6 +250,35 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         );
     }
 
+    /**
+     * Lot 6, PR 8d (annexe 2, C3) : la copie sœur ne recopie pas la réservation d'une équipe décochée de la source (restée
+     * d'avant la PR 8d) ; celle d'une équipe cochée se copie.
+     */
+    public function testAReservationOfAnUncheckedTeamIsNotCopiedIntoTheSiblingPlan(): void
+    {
+        [$user, $club, $season] = $this->createClubWithSeason();
+        $venue = $this->venue($club, $season);
+        $this->seedSeasonGridSlot($club, $season, $venue->getId());
+        $sourceEntry = $this->adaptedPeriod($user, 'Barros (réservation décochée)', '2026-03-02', '2026-03-15');
+        $sourcePlanId = $this->planIdOf($club, $sourceEntry);
+        $this->seedPointedVersionWithLockedSlots($club, $season, $sourcePlanId, $venue->getId());
+        $this->seedAnchoredFamilies($club, $season, $sourcePlanId, $venue->getId());
+        $this->em->persist((new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($sourcePlanId)->setTeamId(self::TEAM_ID)
+            ->setVenueId($venue->getId())->setDayOfWeek(4)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
+        $this->em->flush();
+        $targetEntry = $this->adaptedPeriod($user, 'Barros (réservation décochée, après)', '2026-03-30', '2026-04-05');
+        $targetPlanId = $this->planIdOf($club, $targetEntry);
+
+        self::getContainer()->get(PeriodPlanSiblingCopier::class)->copyInto($sourcePlanId, $targetEntry);
+
+        $this->scopeGucToClub($club->getId());
+        self::assertSame(
+            [self::CHECKED_TEAM_ID],
+            array_map('strval', $this->em->getConnection()->fetchFirstColumn('SELECT team_id FROM reservation WHERE schedule_plan_id = ? ORDER BY team_id', [$targetPlanId])),
+            'le plan sœur porte la réservation de l\'équipe cochée (témoin), pas celle de l\'équipe décochée',
+        );
+    }
+
     /** Le plafond de séances par jour réglé pour la période source suit dans le plan sœur : la copie reprend la VALEUR. */
     public function testTheDailyCapOfThePeriodIsCopiedIntoTheSiblingPlan(): void
     {
@@ -376,10 +408,13 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
 
         // L'équipe existe (clé `(team_id, club_id)`) : si la porte lui a déjà posé sa ligne dans ce plan, elle se décoche.
         $this->ensureTeamRowInPlans(self::TEAM_ID, $clubId, $seasonId);
-        $line = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => self::TEAM_ID])
+        $this->ensureTeamRowInPlans(self::CHECKED_TEAM_ID, $clubId, $seasonId);
+        $line =$this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => self::TEAM_ID])
             ?? (new PlanTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID);
         $this->em->persist($line->setParticipating(false));
-        $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::TEAM_ID)->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
+        // Lot 6, PR 8d : la réservation copiée est celle d'une équipe COCHÉE — celle d'une équipe décochée ne se copie
+        // pas ({@see testAReservationOfAnUncheckedTeamIsNotCopiedIntoTheSiblingPlan}).
+        $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamId(self::CHECKED_TEAM_ID)->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90));
         self::getContainer()->get(PlanComposition::class)->ensureLines($seasonId);
         self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueId]->setParticipating(false);
 
@@ -393,9 +428,8 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         // Bulle, PR 3a : une règle et une passerelle rangées dans le plan source (familles de niveau plan).
         $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setName('Pas le vendredi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]));
-        $this->ensureTeamRow('99999999-9999-4999-8999-999999999999', $clubId, $seasonId);
         $this->em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamAId(self::TEAM_ID)
-            ->setTeamBId('99999999-9999-4999-8999-999999999999')->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
+            ->setTeamBId(self::CHECKED_TEAM_ID)->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
         $this->em->flush();
 
         // Une occupation propre au plan source, en plus de la copie de saison née avec lui.
