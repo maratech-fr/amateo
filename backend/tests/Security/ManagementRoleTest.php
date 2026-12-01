@@ -43,6 +43,8 @@ final class ManagementRoleTest extends WebTestCase
     {
         return [
             ['POST', '/api/schedules/' . self::DUMMY_ID . '/validate'],
+            // Lot 6, PR 9 (revue de sécurité, F3) — « Retravailler » remplace « Rouvrir » : même surface que valider.
+            ['POST', '/api/schedules/' . self::DUMMY_ID . '/rework'],
             ['POST', '/api/schedules/' . self::DUMMY_ID . '/regenerate'],
             ['POST', '/api/schedules/' . self::DUMMY_ID . '/generate'],
             ['POST', '/api/teams/reorder'],
