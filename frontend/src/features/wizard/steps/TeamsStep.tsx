@@ -205,9 +205,10 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
       return null;
     }
     const seasonSlotsId = seasonSlotConstraintOf.get(team.id);
+    const viaCoachWish = "coach_wish" === line.source;
 
     return (
-      <span className="flex flex-wrap items-center gap-2">
+      <>
         <ParticipatesBox team={team} line={line} disabled={busy || !canWrite} onToggle={(participates) => write(line, { participates })} />
         <PlanSessionsField
           key={`${line.id}:${line.sessionsPerWeek}`}
@@ -216,20 +217,26 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
           disabled={busy || !canWrite || !line.participates}
           onCommit={(sessionsPerWeek) => write(line, { sessionsPerWeek })}
         />
-        <DailyCapMarker max={line.maxSessionsPerDay} />
-        {/* Provenance « via doléances », pour la seule valeur `coach_wish`. */}
-        {"coach_wish" === line.source ? <StatusPill variant="accent">{TEAMS_TEXTS.viaCoachWish}</StatusPill> : null}
-        {undefined === seasonSlotsId ? null : (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <span>{seasonSlotsLabelOf(team.id)}</span>
-            <SeasonWriteOnly>
-              <Button size="icon-sm" variant="ghost" disabled={busy} aria-label={TEAMS_TEXTS.removeSeasonSlotsAria(team.name)} onClick={() => setRemoveSeasonSlots({ constraintId: seasonSlotsId, teamName: team.name })}>
-                <X className="size-3.5" />
-              </Button>
-            </SeasonWriteOnly>
+        {/* Les repères vivent sur une rangée à eux, sous la ligne : à droite des colonnes, ils les poussaient et
+            désalignaient la ligne de ses voisines et des en-têtes. */}
+        {line.maxSessionsPerDay > 1 || viaCoachWish || undefined !== seasonSlotsId ? (
+          <span className="order-last flex basis-full flex-wrap items-center gap-2 pl-8">
+            <DailyCapMarker max={line.maxSessionsPerDay} />
+            {/* Provenance « via doléances », pour la seule valeur `coach_wish`. */}
+            {viaCoachWish ? <StatusPill variant="accent">{TEAMS_TEXTS.viaCoachWish}</StatusPill> : null}
+            {undefined === seasonSlotsId ? null : (
+              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                <span>{seasonSlotsLabelOf(team.id)}</span>
+                <SeasonWriteOnly>
+                  <Button size="icon-sm" variant="ghost" disabled={busy} aria-label={TEAMS_TEXTS.removeSeasonSlotsAria(team.name)} onClick={() => setRemoveSeasonSlots({ constraintId: seasonSlotsId, teamName: team.name })}>
+                    <X className="size-3.5" />
+                  </Button>
+                </SeasonWriteOnly>
+              </span>
+            )}
           </span>
-        )}
-      </span>
+        ) : null}
+      </>
     );
   };
 

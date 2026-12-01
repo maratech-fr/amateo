@@ -127,7 +127,8 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
         {/* P4-36 (b) — le rang n'existait que comme TITRE de section : invisible dès qu'on
             trie autrement, et illisible quand on cherche une équipe précise. Décision
             fondateur : un badge par ligne, et les flèches sorties du mode « Trier ». */}
-        <span className="w-6 shrink-0 rounded border border-border text-center text-xs font-semibold text-muted-foreground" title={rankLabel.full}>
+        {/* `mr-6` : le badge reste étroit, sa colonne a la largeur de l'en-tête « Rang » (`w-12`). */}
+        <span className="mr-6 w-6 shrink-0 rounded border border-border text-center text-xs font-semibold text-muted-foreground" title={rankLabel.full}>
           {rankLabel.short}
         </span>
         {/* Les flèches ne servent QUE dans l'ordre par rang : elles déplacent au sein d'un
@@ -986,7 +987,9 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
                     lirait 7, 3, 14, 1… soit comme un défaut d'affichage (revue #347). Il
                     sort avec les sections ; le badge, lui, garde le rang sur chaque ligne. */}
                 {byRank ? <span className="w-6 text-center">#</span> : null}
-                <SortHeader column="rang" sort={sort} onSort={setSort} className="w-6 text-center" label={TEAMS_TEXTS.colRank} />
+                {/* `w-12` : « Rang » et sa flèche de tri tiennent dans la colonne, flèches de rang rendues ou non ; calé à
+                    gauche comme le badge de la ligne. */}
+                <SortHeader column="rang" sort={sort} onSort={setSort} className="w-12 shrink-0" label={TEAMS_TEXTS.colRank} />
                 {/* La place des flèches, seulement là où les lignes les portent. */}
                 {byRank && canWrite && !structureReadOnly ? <span className="w-14" /> : null}
                 <SortHeader column="name" sort={sort} onSort={setSort} className={TEAM_COLUMNS.name} label={TEAMS_TEXTS.colName} />
