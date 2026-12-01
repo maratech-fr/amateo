@@ -57,6 +57,7 @@ class ConstraintInput
 
     /** Set to attach this constraint to a CalendarEntry (period) — excludes it from base generation. */
     #[Groups(['write'])]
+    #[Assert\Uuid(message: 'calendarEntryId must be a valid UUID.')]
     public ?string $calendarEntryId = null;
 
     #[Groups(['write'])]

@@ -10169,261 +10169,6 @@
                 ]
             }
         },
-        "/api/constraint_period_overrides": {
-            "get": {
-                "operationId": "api_constraint_period_overrides_get_collection",
-                "tags": [
-                    "ConstraintPeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "ConstraintPeriodOverride collection",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "type": "object",
-                                    "description": "ConstraintPeriodOverride.jsonld collection.",
-                                    "allOf": [
-                                        {
-                                            "$ref": "#/components/schemas/HydraCollectionBaseSchemaNoPagination"
-                                        },
-                                        {
-                                            "type": "object",
-                                            "required": [
-                                                "member"
-                                            ],
-                                            "properties": {
-                                                "member": {
-                                                    "type": "array",
-                                                    "items": {
-                                                        "$ref": "#/components/schemas/ConstraintPeriodOverride.jsonld"
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    ]
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/ConstraintPeriodOverride"
-                                    }
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/components/schemas/ConstraintPeriodOverride.html"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                "summary": "Retrieves the collection of ConstraintPeriodOverride resources.",
-                "description": "Retrieves the collection of ConstraintPeriodOverride resources.",
-                "parameters": []
-            }
-        },
-        "/api/constraint_period_overrides/{id}": {
-            "get": {
-                "operationId": "api_constraint_period_overrides_id_get",
-                "tags": [
-                    "ConstraintPeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "ConstraintPeriodOverride resource",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride.html"
-                                }
-                            }
-                        }
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Retrieves a ConstraintPeriodOverride resource.",
-                "description": "Retrieves a ConstraintPeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "ConstraintPeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ]
-            },
-            "put": {
-                "operationId": "api_constraint_period_overrides_id_put",
-                "tags": [
-                    "ConstraintPeriodOverride"
-                ],
-                "responses": {
-                    "200": {
-                        "description": "ConstraintPeriodOverride resource updated",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride.jsonld"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride"
-                                }
-                            },
-                            "text/html": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintPeriodOverride.html"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "400": {
-                        "description": "Invalid input",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "422": {
-                        "description": "An error occurred",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ConstraintViolation"
-                                }
-                            }
-                        },
-                        "links": {}
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "content": {
-                            "application/ld+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error.jsonld"
-                                }
-                            },
-                            "application/problem+json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            },
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        },
-                        "links": {}
-                    }
-                },
-                "summary": "Replaces the ConstraintPeriodOverride resource.",
-                "description": "Replaces the ConstraintPeriodOverride resource.",
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "description": "ConstraintPeriodOverride identifier",
-                        "required": true,
-                        "deprecated": false,
-                        "schema": {
-                            "type": "string"
-                        },
-                        "style": "simple",
-                        "explode": false
-                    }
-                ],
-                "requestBody": {
-                    "description": "The updated ConstraintPeriodOverride resource",
-                    "content": {
-                        "application/ld+json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ConstraintPeriodOverride.ConstraintPeriodOverrideInput"
-                            }
-                        },
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ConstraintPeriodOverride.ConstraintPeriodOverrideInput"
-                            }
-                        },
-                        "text/html": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ConstraintPeriodOverride.ConstraintPeriodOverrideInput"
-                            }
-                        }
-                    },
-                    "required": true
-                }
-            }
-        },
         "/api/constraints/validate": {
             "post": {
                 "operationId": "postApiConstraintsValidate",
@@ -32275,6 +32020,23 @@
                         "default": 0,
                         "type": "integer"
                     },
+                    "schedulePlanId": {
+                        "description": "Le planning qui range la r\u00e8gle : le planning de saison, ou une p\u00e9riode pour une copie.",
+                        "default": "",
+                        "type": "string"
+                    },
+                    "copiedFromId": {
+                        "description": "La r\u00e8gle du planning de saison dont une copie de p\u00e9riode est n\u00e9e ; null hors copie.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "dated": {
+                        "description": "Vrai pour une r\u00e8gle dat\u00e9e : elle vit sur son entr\u00e9e de calendrier et vaut pour chacune de ses semaines.",
+                        "default": false,
+                        "type": "boolean"
+                    },
                     "removed": {
                         "description": "Ce que l'enregistrement d'une fermeture de gymnase a retir\u00e9 des plannings de p\u00e9riode (verrous\net r\u00e9servations au gymnase ferm\u00e9, ces jours-l\u00e0) ; null hors de ce geste.",
                         "type": [
@@ -32496,6 +32258,23 @@
                         "default": 0,
                         "type": "integer"
                     },
+                    "schedulePlanId": {
+                        "description": "Le planning qui range la r\u00e8gle : le planning de saison, ou une p\u00e9riode pour une copie.",
+                        "default": "",
+                        "type": "string"
+                    },
+                    "copiedFromId": {
+                        "description": "La r\u00e8gle du planning de saison dont une copie de p\u00e9riode est n\u00e9e ; null hors copie.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "dated": {
+                        "description": "Vrai pour une r\u00e8gle dat\u00e9e : elle vit sur son entr\u00e9e de calendrier et vaut pour chacune de ses semaines.",
+                        "default": false,
+                        "type": "boolean"
+                    },
                     "removed": {
                         "description": "Ce que l'enregistrement d'une fermeture de gymnase a retir\u00e9 des plannings de p\u00e9riode (verrous\net r\u00e9servations au gymnase ferm\u00e9, ces jours-l\u00e0) ; null hors de ce geste.",
                         "type": [
@@ -32601,6 +32380,23 @@
                                 "default": 0,
                                 "type": "integer"
                             },
+                            "schedulePlanId": {
+                                "description": "Le planning qui range la r\u00e8gle : le planning de saison, ou une p\u00e9riode pour une copie.",
+                                "default": "",
+                                "type": "string"
+                            },
+                            "copiedFromId": {
+                                "description": "La r\u00e8gle du planning de saison dont une copie de p\u00e9riode est n\u00e9e ; null hors copie.",
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "dated": {
+                                "description": "Vrai pour une r\u00e8gle dat\u00e9e : elle vit sur son entr\u00e9e de calendrier et vaut pour chacune de ses semaines.",
+                                "default": false,
+                                "type": "boolean"
+                            },
                             "removed": {
                                 "description": "Ce que l'enregistrement d'une fermeture de gymnase a retir\u00e9 des plannings de p\u00e9riode (verrous\net r\u00e9servations au gymnase ferm\u00e9, ces jours-l\u00e0) ; null hors de ce geste.",
                                 "type": [
@@ -32614,219 +32410,6 @@
                         }
                     }
                 ]
-            },
-            "ConstraintPeriodOverride": {
-                "type": "object",
-                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien.",
-                "properties": {
-                    "id": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "version": {
-                        "default": 0,
-                        "type": "integer"
-                    },
-                    "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "schedulePlanId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "constraintId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "isActive": {
-                        "default": true,
-                        "type": "boolean"
-                    },
-                    "name": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "scope": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "scopeTargetId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "family": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "ruleType": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "config": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": [
-                                "string",
-                                "null"
-                            ]
-                        }
-                    }
-                }
-            },
-            "ConstraintPeriodOverride.ConstraintPeriodOverrideInput": {
-                "type": "object",
-                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien.",
-                "properties": {
-                    "isActive": {
-                        "description": "false = la r\u00e8gle ne s'applique pas pendant cette p\u00e9riode.",
-                        "default": true,
-                        "type": "boolean"
-                    }
-                }
-            },
-            "ConstraintPeriodOverride.html": {
-                "type": "object",
-                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien.",
-                "properties": {
-                    "id": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "version": {
-                        "default": 0,
-                        "type": "integer"
-                    },
-                    "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "schedulePlanId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "constraintId": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "isActive": {
-                        "default": true,
-                        "type": "boolean"
-                    },
-                    "name": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "scope": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "scopeTargetId": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
-                    "family": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "ruleType": {
-                        "default": "",
-                        "type": "string"
-                    },
-                    "config": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": [
-                                "string",
-                                "null"
-                            ]
-                        }
-                    }
-                }
-            },
-            "ConstraintPeriodOverride.jsonld": {
-                "allOf": [
-                    {
-                        "$ref": "#/components/schemas/HydraItemBaseSchema"
-                    },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "id": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "version": {
-                                "default": 0,
-                                "type": "integer"
-                            },
-                            "createdAt": {
-                                "type": "string",
-                                "format": "date-time"
-                            },
-                            "updatedAt": {
-                                "type": "string",
-                                "format": "date-time"
-                            },
-                            "schedulePlanId": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "constraintId": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "isActive": {
-                                "default": true,
-                                "type": "boolean"
-                            },
-                            "name": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "scope": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "scopeTargetId": {
-                                "type": [
-                                    "string",
-                                    "null"
-                                ]
-                            },
-                            "family": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "ruleType": {
-                                "default": "",
-                                "type": "string"
-                            },
-                            "config": {
-                                "type": "object",
-                                "additionalProperties": {
-                                    "type": [
-                                        "string",
-                                        "null"
-                                    ]
-                                }
-                            }
-                        }
-                    }
-                ],
-                "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien."
             },
             "ConstraintViolation": {
                 "type": "object",
@@ -38598,6 +38181,17 @@
                             "string",
                             "null"
                         ]
+                    },
+                    "schedulePlanId": {
+                        "format": "uuid",
+                        "description": "Le planning o\u00f9 la passerelle se cr\u00e9e ; absent \u21d2 le planning de saison. Ignor\u00e9 en modification.",
+                        "externalDocs": {
+                            "url": "https://schema.org/identifier"
+                        },
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     }
                 }
             },
@@ -41295,10 +40889,6 @@
         {
             "name": "Competition",
             "description": "Resource 'Competition' operations."
-        },
-        {
-            "name": "ConstraintPeriodOverride",
-            "description": "Les r\u00e8gles d'une p\u00e9riode : les copies que son plan porte, prises \u00e0 sa naissance. La liste, toujours par plan\n(`?schedulePlanId=`, 400 sans lui), sert une ligne par copie, \u00e0 sa coche ; `constraintId` est l'identifiant de la r\u00e8gle\nd'origine. Publier `{isActive}` sur une copie (`PUT`) la coche ou la d\u00e9coche pour ce plan seul. La route ne cr\u00e9e ni ne\nsupprime rien."
         },
         {
             "name": "Constraint",

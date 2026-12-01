@@ -33,4 +33,9 @@ class TeamLinkInput
     #[Assert\Choice(callback: [RuleIntensity::class, 'withoutOff'])]
     #[Groups(['write'])]
     public ?string $trainingIntensity = null;
+
+    /** Le planning où la passerelle se crée ; absent ⇒ le planning de saison. Ignoré en modification. */
+    #[Assert\Uuid]
+    #[Groups(['write'])]
+    public ?string $schedulePlanId = null;
 }

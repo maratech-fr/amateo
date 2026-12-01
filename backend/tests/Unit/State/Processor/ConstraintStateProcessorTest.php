@@ -70,6 +70,7 @@ final class ConstraintStateProcessorTest extends TestCase
         $entity = (new Constraint)
             ->setClubId('club-1')
             ->setSeasonId('season-A')
+            ->setSchedulePlanId('plan-A')
             ->setName('rule')
             ->setScope(ConstraintScope::CLUB)
             ->setScopeTargetId(null)

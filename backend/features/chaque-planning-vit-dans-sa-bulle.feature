@@ -8,7 +8,8 @@ Fonctionnalité: Chaque planning vit dans sa bulle
   reste en vigueur tant qu'une copie de travail n'est pas validée, et l'écran dit quand des
   modifications attendent la validation. Tant qu'aucun planning de saison n'a été validé, on ne peut pas
   générer un planning de période : il n'y a pas de base sur laquelle l'adapter. Chaque planning a ses cases
-  « participe » : aucune n'en commande une autre.
+  « participe » : aucune n'en commande une autre. Dans une période, ses règles se modifient, s'éteignent et se
+  suppriment pour elle seule ; une règle datée vaut pour son entrée et chacune de ses semaines.
 
   Plan du scénario: Valider une règle ajoutée au planning de saison ne supprime aucun planning de période et ne vaut que pour une période née ensuite
     Étant donné un petit club dont le planning de saison est en vigueur
@@ -43,6 +44,28 @@ Fonctionnalité: Chaque planning vit dans sa bulle
       | je passe la règle à 21:00   | respecte « SM1 pas avant 21:00 »                  |
       | je supprime la règle        | ne connaît pas « SM1 pas avant 20:30 »            |
       | je l'élargis à tout le club | applique « pas avant 20:30 » à toutes les équipes |
+
+  Plan du scénario: Modifier, éteindre ou supprimer une règle dans une période ne touche ni le planning de saison ni une autre période, et la génération de la période en tient compte
+    Dans des vacances, une règle d'équipe naît éteinte : je l'allume d'abord dans février et dans Pâques. Chaque geste part de la liste des règles du planning des vacances, celle que lit leur étape Contraintes.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et « SM1 pas avant 20:30 » dans le planning de saison en vigueur, et les vacances de février et de Pâques créées, où je l'allume
+    Quand <geste> dans les vacances de février
+    Alors la génération des vacances de février <verdict>
+    Et le planning de saison et les vacances de Pâques gardent « SM1 pas avant 20:30 », allumée
+
+    Exemples:
+      | geste                     | verdict                                 |
+      | je passe la règle à 21:00 | respecte « SM1 pas avant 21:00 »        |
+      | je supprime la règle      | ne connaît plus « SM1 pas avant 20:30 » |
+      | je l'éteins               | ignore « SM1 pas avant 20:30 »          |
+
+  Scénario: Une règle datée se modifie depuis une semaine de sa fermeture, et vaut pour la fermeture entière
+    Une règle datée n'est pas copiée : chaque semaine de la fermeture la lit, marquée datée, et la modifier depuis l'une change celle de la fermeture.
+    Étant donné un petit club dont le planning de saison est en vigueur
+    Et une fermeture découpée en deux semaines, qui porte la règle datée « SM1 pas avant 20:30 »
+    Quand depuis sa première semaine, je passe la règle datée à 21:00
+    Alors la fermeture porte « SM1 pas avant 21:00 », et sa seconde semaine la lit ainsi
+    Et la génération de sa seconde semaine respecte « SM1 pas avant 21:00 »
 
   Plan du scénario: Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché
     Même dans la grille des vacances, un gymnase décoché ne sert pas leur génération. Une période née ensuite le reçoit coché.

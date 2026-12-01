@@ -1187,17 +1187,19 @@ final class DeletionCascadeContext extends BaseContext
      */
     private function coachWithoutSessionsCheckedInFebruary(): string
     {
-        $list = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s&itemsPerPage=1000', $this->structurePlans['février']), $this->smallClubToken);
+        $list = $this->apiGet(\sprintf('constraints?schedulePlanId=%s&itemsPerPage=1000', $this->structurePlans['février']), $this->smallClubToken);
         $copyId = null;
+        $copy = [];
         foreach (\is_array($list['json']['member'] ?? null) ? $list['json']['member'] : [] as $row) {
-            if (\is_array($row) && $this->louRuleId === ($row['constraintId'] ?? null)) {
+            if (\is_array($row) && $this->louRuleId === ($row['copiedFromId'] ?? null)) {
                 $copyId = (string) ($row['id'] ?? '');
+                $copy = $row;
             }
         }
         if (null === $copyId || '' === $copyId) {
             throw new RuntimeException(\sprintf('décor : février devrait porter la copie de l\'indisponibilité de Lou (HTTP %d) : %s', $list['status'], json_encode($list['json'], \JSON_UNESCAPED_UNICODE)));
         }
-        $ticked = $this->apiPut(\sprintf('constraint_period_overrides/%s', $copyId), ['isActive' => true], $this->smallClubToken);
+        $ticked = $this->apiPut(\sprintf('constraints/%s', $copyId), [...$copy, 'isActive' => true], $this->smallClubToken);
         if (200 !== $ticked['status']) {
             throw new RuntimeException(\sprintf('cocher l\'indisponibilité de Lou dans février a répondu %d', $ticked['status']));
         }

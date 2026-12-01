@@ -145,9 +145,8 @@ l'entité `App\Entity\PlanConstraint` reste mappée jusqu'à la migration qui su
 `constraint` et `team_link` (déjà sous RLS) portent `schedule_plan_id`, obligatoire (`Version20261210120000`). Sa clé vers le
 plan est COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
 `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`, car une vérification de clé étrangère
-ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Aucune API ne laisse choisir le plan. Un plan de
-période porte des COPIES de ces lignes (`copied_from_id`, sans clé, unique par plan) : la route
-`/api/constraint_period_overrides` (GET, PUT) répond 404, identique, pour une copie inconnue et pour celle d'un autre club. Gardé par
+ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Seule la création d'une passerelle (`POST /api/team_links {schedulePlanId}`) nomme un plan. Un plan de
+période porte des COPIES de ces lignes (`copied_from_id`, sans clé, unique par plan) : `GET /api/constraints?schedulePlanId=` et `GET /api/team_links?schedulePlanId=` (comme `POST /api/team_links {schedulePlanId}`) répondent 404, identique, pour un plan inconnu, d'un autre club ou d'une autre saison (le plan se cherche par `findOneBy` sous les filtres du club et de la saison, jamais par `find()`), et `PUT`/`DELETE` d'une copie inconnue ou d'un autre club répondent 404 de même. Gardé par `tests/Api/PlanRulesApiTest.php` et
 `tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant).
 
 ## `schedule_plan.structure_changed_at` — la marque « à revoir », écrite en SQL borné au club

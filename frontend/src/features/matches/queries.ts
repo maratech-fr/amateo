@@ -975,8 +975,9 @@ export function useDeleteTeamMatchHabit() {
   });
 }
 
-export function useTeamLinks() {
-  return useQuery({ queryKey: ["team_links"], queryFn: matchesApi.getTeamLinks, staleTime: 300_000 });
+/** Les passerelles d'un planning (`planId`) ; sans lui, celles du planning de saison. */
+export function useTeamLinks(planId: string | null = null) {
+  return useQuery({ queryKey: ["team_links", planId], queryFn: () => matchesApi.getTeamLinks(planId), staleTime: 300_000 });
 }
 
 function invalidateTeamLinks(queryClient: ReturnType<typeof useQueryClient>): void {

@@ -444,11 +444,11 @@ final class PlanTeamsSmallClubContext extends BaseContext
         $this->offRuleCopyId = (string) ($copy['id'] ?? '');
     }
 
-    /** Le geste de l'étape Règles de la fermeture : cocher sa copie (`PUT /api/constraint_period_overrides/{id}`). */
+    /** Le geste de l'étape Règles de la fermeture : cocher sa copie (`PUT /api/constraints/{id}`). */
     #[When('je la coche pour cette fermeture')]
     public function jeLaCochePourCetteFermeture(): void
     {
-        $ticked = $this->apiPut(\sprintf('constraint_period_overrides/%s', $this->offRuleCopyId), ['isActive' => true], $this->smallClubToken);
+        $ticked = $this->apiPut(\sprintf('constraints/%s', $this->offRuleCopyId), [...$this->offRuleCopyInTheClosure(), 'isActive' => true], $this->smallClubToken);
         if (200 !== $ticked['status']) {
             throw new RuntimeException(\sprintf('cocher la règle pour la fermeture a répondu %d (200 attendu) — %s', $ticked['status'], json_encode($ticked['json'], \JSON_UNESCAPED_UNICODE)));
         }
@@ -542,18 +542,18 @@ final class PlanTeamsSmallClubContext extends BaseContext
     }
 
     /**
-     * La copie de la règle éteinte dans la fermeture, telle que l'étape Règles la lit (`GET /api/constraint_period_overrides`).
+     * La copie de la règle éteinte dans la fermeture, telle que l'étape Règles la lit (`GET /api/constraints?schedulePlanId=`).
      *
      * @return array<string, mixed>
      */
     private function offRuleCopyInTheClosure(): array
     {
-        $listed = $this->apiGet(\sprintf('constraint_period_overrides?schedulePlanId=%s&itemsPerPage=1000', $this->closurePlanId), $this->smallClubToken);
+        $listed = $this->apiGet(\sprintf('constraints?schedulePlanId=%s&itemsPerPage=1000', $this->closurePlanId), $this->smallClubToken);
         if (200 !== $listed['status']) {
             throw new RuntimeException(\sprintf('la liste des règles de la fermeture a été refusée (HTTP %d)', $listed['status']));
         }
         foreach (\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [] as $member) {
-            if (\is_array($member) && $this->offRuleId === ($member['constraintId'] ?? null)) {
+            if (\is_array($member) && $this->offRuleId === ($member['copiedFromId'] ?? null)) {
                 return $member;
             }
         }
