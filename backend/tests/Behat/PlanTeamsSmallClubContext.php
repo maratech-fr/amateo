@@ -38,6 +38,7 @@ use RuntimeException;
  */
 final class PlanTeamsSmallClubContext extends BaseContext
 {
+    use PlanCheckboxTrait;
     use SmallClubFixtureTrait;
 
     private string $holidayPlanId = '';
@@ -126,16 +127,13 @@ final class PlanTeamsSmallClubContext extends BaseContext
         }
     }
 
-    /** Le geste de l'étape Équipes des vacances : décocher l'équipe. */
+    /** Le geste de l'étape Équipes des vacances : décocher l'équipe, en lisant l'annonce puis en écrivant avec son jeton (PR 8d). */
     #[When('/^j\'écarte les (?P<team>\S+) des vacances$/u')]
     public function jEcarte(string $team): void
     {
         $line = $this->planLine('plan_teams', $this->holidayPlanId, $this->teamId($team), $this->smallClubToken);
-        $published = $this->apiPut(\sprintf('plan_teams/%s', (string) $line['id']), ['participates' => false], $this->smallClubToken);
-        if (!\in_array($published['status'], [200, 201], true)) {
-            throw new RuntimeException(\sprintf('écarter l\'équipe des vacances a été refusé (HTTP %d) — %s', $published['status'], json_encode($published['json'], \JSON_UNESCAPED_UNICODE)));
-        }
-        $this->settingId = $this->smallClubStringField($published['json'], 'id');
+        $this->checkInPlan($this->holidayPlanId, 'team', $this->teamId($team), false, $this->smallClubToken);
+        $this->settingId = (string) $line['id'];
     }
 
     /** Le geste de l'étape Équipes : recocher l'équipe et lui donner une séance pour les vacances (le réglage existe). */
