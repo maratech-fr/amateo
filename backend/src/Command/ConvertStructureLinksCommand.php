@@ -49,9 +49,11 @@ final class ConvertStructureLinksCommand extends Command
      * Les étapes de calcul de la migration du lot 11, sur l'ancien schéma (tables temporaires, détruites à la fin de la
      * transaction) ; la migration les joue, puis écrit les cases et retire les copies. L'aperçu les joue et les lit.
      *
-     *  - `lot11_link` : toute passerelle d'avant, et si c'est une copie (une origine encore présente, hors planning de saison).
+     *  - `lot11_link` : toute passerelle d'avant, et si c'est une copie (une origine encore présente, au même couple, hors
+     *    planning de saison).
      *  - `lot11_keeper` : la passerelle de structure de chaque couple d'une saison — la ligne du planning de saison, à défaut
-     *    le plus petit identifiant (une copie orpheline ou une création de période est ainsi promue sous son identifiant) ;
+     *    le plus petit identifiant (une copie orpheline, une copie au couple déplacé de son origine ou une création de
+     *    période est ainsi promue sous son identifiant) ;
      *    le type est celui de la ligne gardée.
      *  - `lot11_case` : la case de chaque (planning, passerelle de structure), par règle — (a) le planning portait une ligne
      *    du couple : cochée, son intensité ; (b) le club n'a jamais eu de copie : cochée ; (c) passerelle du planning de
@@ -63,7 +65,7 @@ final class ConvertStructureLinksCommand extends Command
             CREATE TEMP TABLE lot11_link ON COMMIT DROP AS
             SELECT l.id, l.club_id, l.season_id, l.schedule_plan_id, l.team_a_id, l.team_b_id, l.link_type, l.training_intensity, l.created_at,
                 COALESCE(l.schedule_plan_id = sp.id, false) AS in_season_plan,
-                (COALESCE(l.schedule_plan_id <> sp.id, true) AND l.copied_from_id IS NOT NULL AND EXISTS (SELECT 1 FROM team_link o WHERE o.id = l.copied_from_id)) AS is_copy
+                (COALESCE(l.schedule_plan_id <> sp.id, true) AND l.copied_from_id IS NOT NULL AND EXISTS (SELECT 1 FROM team_link o WHERE o.id = l.copied_from_id AND o.team_a_id = l.team_a_id AND o.team_b_id = l.team_b_id)) AS is_copy
             FROM team_link l
             LEFT JOIN schedule_plan sp ON sp.season_id = l.season_id AND sp.type = 'SEASON'
             SQL,

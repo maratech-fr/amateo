@@ -58,8 +58,9 @@ final class Version20261217120000 extends AbstractMigration
         $this->addSql('ALTER TABLE plan_team_link ADD CONSTRAINT fk_plan_team_link_team_b_id_club FOREIGN KEY (team_b_id, club_id) REFERENCES team (id, club_id)');
 
         // 2. Les données, avant que l'unicité par couple ne revienne : passerelle de structure de chaque couple (copies
-        // orphelines et créations de période promues sous leur identifiant, doublons fusionnés), case de chaque planning
-        // par règle (a) à (d), puis les copies partent. Les mêmes étapes de calcul que l'aperçu de la commande.
+        // orphelines, copies au couple déplacé de leur origine et créations de période promues sous leur identifiant,
+        // doublons fusionnés), case de chaque planning par règle (a) à (d), puis les copies partent. Les mêmes étapes de
+        // calcul que l'aperçu de la commande.
         foreach (ConvertStructureLinksCommand::PREPARE as $sql) {
             $this->addSql($sql);
         }
