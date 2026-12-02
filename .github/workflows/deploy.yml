@@ -271,8 +271,11 @@ jobs:
           tags: |
             ghcr.io/${{ steps.meta.outputs.owner }}/scheduler-pdf-worker:${{ steps.meta.outputs.version }}
             ${{ steps.meta.outputs.push_latest == 'true' && format('ghcr.io/{0}/scheduler-pdf-worker:latest', steps.meta.outputs.owner) || '' }}
-          cache-from: type=gha,scope=pdf-worker
-          cache-to: type=gha,scope=pdf-worker,mode=max
+          # Sans cache : la couche `apt-get --only-upgrade` du Dockerfile ne se rejoue
+          # que si une couche au-dessus change ; en cache, un tag publierait d'anciens
+          # paquets Debian (ex. linux-libc-dev 6.1.192-2 au lieu de 6.1.192-3) et le
+          # scan Trivy de security-weekly.yml rougirait sur une faille déjà corrigée.
+          no-cache: true
 
       # Un push de tag ne fait que CONSTRUIRE : l'annoncer noir sur blanc (log +
       # résumé du run) pour que l'opérateur qui pousse un tag voie que rien n'a été
