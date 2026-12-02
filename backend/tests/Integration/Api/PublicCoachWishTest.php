@@ -16,11 +16,14 @@ use App\Entity\Constraint;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Entity\TeamLink;
 use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Enum\TeamLinkType;
 use App\Plans\PlanComposition;
 use App\Service\CoachWishTransferService;
 use App\Tests\CreatesPeopleAndPlacesTrait;
@@ -476,6 +479,35 @@ final class PublicCoachWishTest extends WebTestCase
         self::assertCount(2, $partnerIds);
     }
 
+    /**
+     * Page publique à jeton (lot 11, T14) : les passerelles montrées au coach sont les cases COCHÉES du planning visé par
+     * la collecte (ici le planning de saison, faute de planning de la période), et seulement leur couple — ni intensité,
+     * ni identifiant de case. Une passerelle décochée dans ce planning n'existe pas pour la page.
+     */
+    public function testOnlyTheCheckedLinksOfTheTargetedPlanReachThePage(): void
+    {
+        $checkedPartner = $this->newTeam('SF1');
+        $uncheckedPartner = $this->newTeam('U15');
+        $this->addTeamToCampaign($checkedPartner->getId());
+        $this->addTeamToCampaign($uncheckedPartner->getId());
+        $checked = $this->structureLink($this->team->getId(), $checkedPartner->getId());
+        $unchecked = $this->structureLink($this->team->getId(), $uncheckedPartner->getId());
+        $this->em->getConnection()->executeStatement(
+            'UPDATE plan_team_link SET participates = false WHERE team_link_id = ? AND schedule_plan_id = ?',
+            [$unchecked->getId(), SeasonPlanOf::id(self::getContainer(), $this->season->getId())],
+        );
+
+        $this->client->request('GET', '/api/coach-wishes/public/' . $this->token);
+        self::assertResponseIsSuccessful();
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
+
+        self::assertSame(
+            [['teamAId' => $checked->getTeamAId(), 'teamBId' => $checked->getTeamBId()]],
+            $body['teamLinks'],
+            'la passerelle cochée du planning visé, son couple seul ; la décochée est absente',
+        );
+    }
+
     public function testSubmitUpsertsAMutualizationWithCoachClubAndSeason(): void
     {
         $partner = $this->newTeam('SF1');
@@ -849,6 +881,25 @@ final class PublicCoachWishTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
 
         return [$clubId, $teamId, $coach->getId()];
+    }
+
+    /**
+     * Une passerelle de structure (lot 11 : sans plan) ; ses cases naissent par `ensureLines`, cochées dans un planning
+     * en préparation.
+     */
+    private function structureLink(string $teamX, string $teamY): TeamLink
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $teams = [$teamX, $teamY];
+        sort($teams);
+        $link = (new TeamLink)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setTeamAId($teams[0])->setTeamBId($teams[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS)->setTrainingIntensity(RuleIntensity::PREFERRED);
+        $this->em->persist($link);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($this->season->getId());
+        $this->em->flush();
+
+        return $link;
     }
 
     private function newTeam(string $name): Team

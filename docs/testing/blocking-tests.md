@@ -553,7 +553,10 @@ porte `App\Plans\InForce` existe avec son contrat, et les lecteurs de l'en vigue
 placement des matchs, conflits de personnes, demande et règles d'une période, naissance d'un plan, lignes des
 plans, les sept lectures du pointeur] ne lisent ni le pointeur du socle ni une famille froide hors d'elle ; les
 familles se lisent sur les déclarations `#[Family]`, chaque forme est éprouvée sur un extrait positif et une forme
-propre passe. Chute attendue si un lecteur nommé relit le pointeur ou une famille froide en direct) ·
+propre passe ; lot 11 — la passerelle de structure n'est plus une famille de plan, sa case par planning
+[`PlanTeamLink`] est une famille froide de niveau plan, non copiée à la naissance, et aucun code de `backend/src` ne
+lit la passerelle par la porte [`rows`/`sourceRows` sur `TeamLink`], formes éprouvées dans les deux sens. Chute
+attendue si un lecteur nommé relit le pointeur ou une famille froide en direct, ou relit la passerelle par la porte) ·
 `Integration/ForeignKeyMatchesDeclarationTest` (axe *tenant isolation*, lot conception 6 PR 3 — le schéma réel
 contre les déclarations `#[RefersTo]`, dans les deux sens : chaque colonne déclarée vers une équipe, un gymnase, un
 coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé `fk_<table>_<colonne>_club`
@@ -574,11 +577,13 @@ route d'écriture / colonne [réservation, coach d'équipe, créneau, occupation
 mutualisé, habitude de match] : l'équipe, le gymnase ou le coach d'un autre club et un objet inconnu reçoivent le même
 4xx, jamais 500, et rien n'est écrit ; témoin, la même écriture vers les objets du club passe. Chute attendue si une
 route laisse remonter la violation de clé ou distingue « n'existe pas » de « n'est pas à vous ») ·
-`Api/PlanRulesApiTest` (axe *tenant isolation*, test d'abus, lot conception 6 PR 8b — les règles et les passerelles
-d'un planning se lisent et s'écrivent par plan [`/api/constraints`, `/api/team_links`, `?schedulePlanId=`] : le plan
-ou la copie d'un autre club répond le même 404 qu'un plan ou une copie inconnus, en lecture comme en écriture, et
-rien n'est écrit chez l'un ni chez l'autre ; un Membre lit les règles et les passerelles d'une période sans les
-écrire [403] ; une saison archivée refuse [409], et un plan de la saison archivée nommé sous l'en-tête d'une saison
+`Api/PlanRulesApiTest` (axe *tenant isolation*, test d'abus, lot conception 6 PR 8b — les règles d'un planning se
+lisent et s'écrivent par plan [`/api/constraints?schedulePlanId=`] : le plan ou la copie d'un autre club répond le
+même 404 qu'un plan ou une copie inconnus, en lecture comme en écriture, et rien n'est écrit chez l'un ni chez
+l'autre ; lot 11 — la passerelle vit dans la structure [`/api/team_links`, lue par `?seasonId=`] : la créer ou la
+lister en nommant un plan, le sien ou celui d'un autre club, est refusé 422 sans rien écrire et sans dire si le plan
+existe ; son couple d'équipes ne change plus [422, rien d'écrit] ; une saison porte 50 passerelles au plus ; un
+Membre lit les règles d'une période et les passerelles sans les écrire [403] ; une saison archivée refuse [409], et un plan de la saison archivée nommé sous l'en-tête d'une saison
 ouverte est refusé sans rien écrire dans aucune des deux ; l'ancienne route `/api/constraint_period_overrides` répond
 404 ; PR 8b2, « Reprendre les règles du planning de saison » [`POST /api/schedule_plans/{id}/retake-season-rules`] :
 plan d'un autre club 404 identique, Membre 403, planning de saison 422, saison archivée 409, génération ou placement
@@ -586,7 +591,7 @@ en cours 409 `generation_in_progress`, rien d'écrit sur un refus, et seul ce qu
 repris. Chute attendue si un plan forgé laisse lire ou écrire les règles d'un autre club ou d'une saison archivée) ·
 `Api/SoclePlanApiFrontierTest` (axes *tenant isolation* et *planning lifecycle*, test d'abus, lot conception 6 PR 8c —
 sur chaque route qui traduisait « plan nul » en planning de saison [grille, occupations, réservations une à une et
-d'un groupe, groupes mutualisés, passerelles, règles de bien-être, règle de trajet, budget des séances seules] : le
+d'un groupe, groupes mutualisés, règles de bien-être, règle de trajet, budget des séances seules] : le
 planning de saison s'écrit et se relit avec l'identifiant de son plan ; `schedulePlanId` nul ou absent est refusé 422
 « Le planning visé est obligatoire. » sans rien écrire ; le plan d'un autre club reçoit le même statut et le même corps
 qu'un plan inconnu, rien n'est écrit chez l'un ni chez l'autre, et la même requête avec le plan du club passe. Chute
@@ -607,9 +612,10 @@ attente [version validée, version de travail, copie portant un gymnase supprim�
 d'avant ne lève pas, la comparaison avec une version née après est vide. Chute attendue si la conversion oublie les
 copies, change l'identifiant ou garde `isActive`) ·
 `Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
-chaque lecture d'une règle ou d'une passerelle dans `backend/src` dit quel plan elle lit : par une méthode déclarée
-de `ConstraintRepository` ou de `TeamLinkRepository`, chacune nommant le plan ou ne lisant que des règles datées, ou
-par une instruction qui nomme le plan ; exemptés nommément, chacun pour sa raison : les deux dépôts, la suppression
+chaque lecture d'une règle ou, depuis le lot 11, d'une case de passerelle dans `backend/src` dit quel plan elle lit :
+par une méthode déclarée de `ConstraintRepository` ou de la porte des cases `App\Plans\PlanLinks`, chacune nommant le
+plan ou ne lisant que des règles datées, ou par une instruction qui nomme le plan ; la passerelle de structure se lit
+par saison [`TeamLinkRepository::ofSeason`, plus de `ofPlan`] ; exemptés nommément, chacun pour sa raison : les deux portes, la suppression
 en cascade et l'effacement d'une personne, qui touchent tous les plans. Chaque forme est éprouvée sur un extrait
 positif et une forme propre passe. Chute attendue si une lecture par club et saison revient, qui prendrait les
 copies de toutes les périodes) ·
@@ -624,10 +630,10 @@ cherche l'équipe, le gymnase, la règle ou le plan hors du club, ou si la clé 
 PR 2 — la marque « à revoir » (`schedule_plan.structure_changed_at`) ne franchit pas la frontière : une suppression dans un
 club ne marque aucun plan d'un autre, et l'écrivain de la marque, nourri des plans d'un autre club, ne marque que ceux du
 club du contexte ; la clause club du SQL est une ceinture non isolable ici, la RLS reste la garde ; chantier « bulle »
-PR 3a — une règle ou une passerelle rangée dans son plan ne désigne jamais le plan d'un autre club [clé composée (plan,
-club) en base], et `/api/constraints` ignore ou refuse un plan glissé dans le corps : la règle écrite est rangée dans
-le planning de saison du club appelant ; lot 6 PR 8b — `/api/team_links` range la passerelle dans le plan nommé s'il est
-du club appelant, et répond 404 pour un plan d'un autre club sans rien écrire nulle part ; lot 6 Restes PR 2 — l'annonce `GET /api/plan_venues/{id}/grid-impact` de la ligne d'un autre club répond comme une ligne inconnue [404, même corps] et ne liste jamais ses séances verrouillées) ·
+PR 3a — une règle ou une case de passerelle [lot 11, `plan_team_link`] rangée dans son plan ne désigne jamais le plan
+d'un autre club [clé composée (plan, club) en base], et `/api/constraints` ignore ou refuse un plan glissé dans le
+corps : la règle écrite est rangée dans le planning de saison du club appelant ; lot 11 — `/api/team_links` lu par
+`?seasonId=` ou `?teamId=` avec la saison ou l'équipe d'un autre club ne rend jamais sa passerelle ; lot 6 Restes PR 2 — l'annonce `GET /api/plan_venues/{id}/grid-impact` de la ligne d'un autre club répond comme une ligne inconnue [404, même corps] et ne liste jamais ses séances verrouillées) ·
 `Api/ConstraintScopeChangeTest` (axes *constraint semantics* et *planning lifecycle*, lot conception 4 PR 4,
 chantier « Les plannings dans leur bulle » PR 1 — élargir ou restreindre la portée d'une règle du planning de saison
 ne touche aucune ligne d'un plan de période déjà né, ni avant ni après la validation, première validation comprise ;
