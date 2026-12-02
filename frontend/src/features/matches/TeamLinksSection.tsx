@@ -29,8 +29,8 @@ function linkExample<T extends TeamLike>(teams: T[], filterTeamId: string | unde
  * une équipe via `TeamLinksModal`. Trois paramètres :
  *  - `filterTeamId` : ne montre que les passerelles NOMMANT cette équipe, et pré-remplit
  *    l'équipe A du formulaire (l'écran s'ouvre déjà « côté » de cette équipe).
- *  - `schedulePlanId` : le planning dont la section lit et écrit les passerelles (lot 6, PR 8b) ;
- *    absent, le planning de saison.
+ *  - `mode` : `structure` (« Structure du club », `/matchs`) crée, règle et retire les passerelles du
+ *    club ; `plan` (le Wizard d'un planning, `planId`) les LISTE en lecture et dit où elles se créent.
  *  - `readOnly` : on LIT les passerelles (avec leur intensité) sans jamais les créer/modifier/supprimer.
  *    On dit POURQUOI à l'écran, sinon une section sans contrôle passe pour une panne. La liste reste
  *    en pleine lisibilité (read-only ≠ désactivé).
@@ -42,20 +42,21 @@ export function TeamLinksSection<T extends TeamLike>({
   teams,
   tiers,
   filterTeamId,
-  schedulePlanId = null,
+  mode,
   readOnly: periodReadOnly = false,
 }: {
   teams: T[];
   tiers: TierLike[];
   filterTeamId?: string;
-  schedulePlanId?: string | null;
+  mode: "structure" | "plan";
+  planId?: string;
   readOnly?: boolean;
 }) {
-  // Lecture seule : structure de saison vue d'une période (prop de l'écran), OU Membre (la session
-  // suffit, sans que l'écran ait à le dire).
+  // Lecture seule : dans un Wizard, prop de l'écran, OU Membre (la session suffit, sans que l'écran ait à le dire).
   const canManage = useCanManage();
-  const readOnly = periodReadOnly || !canManage;
-  const linksQuery = useTeamLinks(schedulePlanId);
+  const inPlan = "plan" === mode;
+  const readOnly = inPlan || periodReadOnly || !canManage;
+  const linksQuery = useTeamLinks();
   const links = linksQuery.data ?? [];
   const filteredLinks = undefined === filterTeamId ? links : links.filter((l) => l.teamAId === filterTeamId || l.teamBId === filterTeamId);
   const teamName = (id: string): string => teams.find((t) => t.id === id)?.name ?? TEXTS.teamFallback;
@@ -67,20 +68,20 @@ export function TeamLinksSection<T extends TeamLike>({
       {linksQuery.isError ? <p className="text-sm text-destructive">{TEXTS.loadError}</p> : null}
 
       {readOnly ? (
-        <ReadOnlyLinks links={filteredLinks} teamName={teamName} filtered={undefined !== filterTeamId} />
+        <ReadOnlyLinks links={filteredLinks} teamName={teamName} filtered={undefined !== filterTeamId} reason={inPlan ? TEXTS.createdInStructure : TEXTS.seasonOnly} />
       ) : (
-        <EditableLinks teams={teams} tiers={tiers} links={filteredLinks} teamName={teamName} filterTeamId={filterTeamId} schedulePlanId={schedulePlanId} />
+        <EditableLinks teams={teams} tiers={tiers} links={filteredLinks} teamName={teamName} filterTeamId={filterTeamId} />
       )}
     </section>
   );
 }
 
-/** Lecture seule (période / vacances) : la liste + la raison EN TEXTE, aucun contrôle d'édition. */
-function ReadOnlyLinks({ links, teamName, filtered }: { links: TeamLink[]; teamName: (id: string) => string; filtered: boolean }) {
+/** Lecture seule (Wizard d'un planning, Membre) : la liste + la raison EN TEXTE, aucun contrôle d'édition. */
+function ReadOnlyLinks({ links, teamName, filtered, reason }: { links: TeamLink[]; teamName: (id: string) => string; filtered: boolean; reason: string }) {
   return (
     <>
       {/* La raison, en information et non en panne : pleine lisibilité, ton muet, jamais grisé. */}
-      <p className="text-xs text-muted-foreground">{TEXTS.seasonOnly}</p>
+      <p className="text-xs text-muted-foreground">{reason}</p>
       {0 === links.length ? (
         <EmptyHint className="text-xs">{filtered ? TEXTS.noneForTeam : TEXTS.none}</EmptyHint>
       ) : (
@@ -107,14 +108,12 @@ function EditableLinks<T extends TeamLike>({
   links,
   teamName,
   filterTeamId,
-  schedulePlanId,
 }: {
   teams: T[];
   tiers: TierLike[];
   links: TeamLink[];
   teamName: (id: string) => string;
   filterTeamId?: string;
-  schedulePlanId: string | null;
 }) {
   const createLink = useCreateTeamLink();
   const updateLink = useUpdateTeamLink();
@@ -146,7 +145,7 @@ function EditableLinks<T extends TeamLike>({
     if ("" === teamAId || "" === linkTeamBId || teamAId === linkTeamBId || createLink.isPending) {
       return;
     }
-    createLink.mutate({ teamAId, teamBId: linkTeamBId, linkType, trainingIntensity: linkIntensity, ...(null === schedulePlanId ? {} : { schedulePlanId }) });
+    createLink.mutate({ teamAId, teamBId: linkTeamBId, linkType, trainingIntensity: linkIntensity });
   };
 
   return (

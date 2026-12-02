@@ -146,6 +146,7 @@ function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }
       <TeamsEditor
         structure="edit"
         canDelete={guided}
+        linksPlanId={planId}
         pausedTeamIds={pausedTeamIds}
         planHeaders={loaded ? <PlanHeaders withSessions={false} /> : undefined}
         planColumns={
@@ -368,6 +369,7 @@ function PeriodPlanTeams({ planId, calendarEntryId }: { planId: string; calendar
       <TeamsEditor
         structure="read"
         canDelete={false}
+        linksPlanId={planId}
         planColumns={loaded ? planColumns : undefined}
         planHeaders={loaded ? <PlanHeaders withSessions /> : undefined}
         pausedTeamIds={pausedTeamIds}
