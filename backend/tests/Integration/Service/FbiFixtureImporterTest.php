@@ -1126,7 +1126,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped([['D2', 'RD03', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]);
         $venueId = $this->place('RD03');
-        $this->setStatus('RD03', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('RD03', FixtureStatus::VALIDATED);
         $id = $this->fixtureId('RD03');
 
         $result = $this->importMapped(
@@ -1192,7 +1192,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped([['D2', 'RS01', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]);
         $this->place('RS01');
-        $this->setStatus('RS01', FixtureStatus::SUBMITTED);
+        $this->setFixtureStatus('RS01', FixtureStatus::SUBMITTED);
         $id = $this->fixtureId('RS01');
 
         $take = $this->importMapped(
@@ -1325,7 +1325,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped([['D2', 'RK04', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]);
         $this->place('RK04');
-        $this->setStatus('RK04', FixtureStatus::SUBMITTED);
+        $this->setFixtureStatus('RK04', FixtureStatus::SUBMITTED);
         $id = $this->fixtureId('RK04');
 
         $this->importMapped(
@@ -1701,7 +1701,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $venueId = $this->createVenue('GYMNASE MATEO');
         $this->importMapped([['D2', 'RV8', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'GYMNASE MATEO']]);
         $this->placeAt('RV8', $venueId);
-        $this->setStatus('RV8', FixtureStatus::SUBMITTED);
+        $this->setFixtureStatus('RV8', FixtureStatus::SUBMITTED);
 
         $this->importMapped([['D2', 'RV8', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'GYMNASE MATEO']]);
         $this->em->clear();
@@ -2076,7 +2076,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $venues = ['V1' => $this->place('V1'), 'S1' => $this->place('S1')];
         $statuses = ['V1' => FixtureStatus::VALIDATED, 'S1' => FixtureStatus::SUBMITTED];
         foreach ($statuses as $ref => $status) {
-            $this->setStatus($ref, $status);
+            $this->setFixtureStatus($ref, $status);
         }
 
         $result = $this->importMapped([
@@ -2101,7 +2101,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped($this->withPlayedMatch([['D2', 'V2', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '20:00', '']]));
         $this->place('V2');
-        $this->setStatus('V2', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('V2', FixtureStatus::VALIDATED);
 
         $result = $this->importMapped([['D2', 'V2', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '20:30', '']]);
 
@@ -2121,7 +2121,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $gymB = $this->createVenueWithAliases('Gymnase B', ['salle b']);
         $this->importMapped($this->withPlayedMatch([['D2', 'V3', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]));
         $this->placeAt('V3', $gymA);
-        $this->setStatus('V3', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('V3', FixtureStatus::VALIDATED);
 
         $result = $this->importMapped([['D2', 'V3', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'SALLE B']]);
 
@@ -2140,7 +2140,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $gymA = $this->createVenue('Gymnase A');
         $this->importMapped($this->withPlayedMatch([['D2', 'V4', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]));
         $this->placeAt('V4', $gymA);
-        $this->setStatus('V4', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('V4', FixtureStatus::VALIDATED);
 
         // Opt-out d'appariement : le libellé reste vraiment inconnu.
         $result = $this->importMapped([['D2', 'V4', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'SALLE INCONNUE']], null, [], [], []);
@@ -2160,7 +2160,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         // Joué le jeu. 03/09 : avant le lundi 14/09, donc hors semaine.
         $this->importMapped($this->withPlayedMatch([['D2', 'V5', 'BC TESTVILLE - 1', 'AS Voisins', '03/09/2026', '20:00', '']]));
         $venueId = $this->place('V5');
-        $this->setStatus('V5', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('V5', FixtureStatus::VALIDATED);
 
         $result = $this->importMapped([['D2', 'V5', 'BC TESTVILLE - 1', 'AS Voisins', '03/09/2026', '20:30', '']]);
 
@@ -2181,7 +2181,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
             ['Amical PNF', 'AM0', 'BC TESTVILLE - 1', 'AS Jouée', '05/09/2026', '15:30', ''],
         ]);
         $this->place('AM1');
-        $this->setStatus('AM1', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('AM1', FixtureStatus::VALIDATED);
 
         $result = $this->importMapped([['Amical PNF', 'AM1', 'BC TESTVILLE - 1', 'AS Voisins', '10/10/2026', '15:30', '']]);
 
@@ -2217,7 +2217,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped($this->withPlayedMatch([['D2', 'G1', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]));
         $this->place('G1');
-        $this->setStatus('G1', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('G1', FixtureStatus::VALIDATED);
         $id = $this->fixtureId('G1');
         $divergent = [['D2', 'G1', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '17:00', '']];
         $this->importMapped($divergent, null, [['fixtureId' => $id, 'field' => 'kickoff', 'choice' => 'keep_app']]);
@@ -2243,7 +2243,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped($this->withPlayedMatch([['D2', 'G3', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]));
         $this->place('G3');
-        $this->setStatus('G3', FixtureStatus::VALIDATED);
+        $this->setFixtureStatus('G3', FixtureStatus::VALIDATED);
         $id = $this->fixtureId('G3');
         $this->importMapped(
             [['D2', 'G3', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '17:00', '']],
@@ -3101,7 +3101,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $this->importMapped($this->withPlayedMatch([['D2', $externalRef, 'BC TESTVILLE - 1', 'AS Voisins', '10/10/2026', '15:30', '']]));
         $this->place($externalRef);
-        $this->setStatus($externalRef, FixtureStatus::VALIDATED);
+        $this->setFixtureStatus($externalRef, FixtureStatus::VALIDATED);
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
         self::assertNotNull($fixture);
         $entry = ['field' => 'date', 'appValue' => '2026-10-03', 'sourceValue' => '2026-10-10', 'channel' => 'FFBB_API', 'seenAt' => '2026-11-11T05:00:00+00:00', 'autoApplied' => true];
@@ -3249,7 +3249,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->flush();
     }
 
-    private function setStatus(string $externalRef, FixtureStatus $status): void
+    private function setFixtureStatus(string $externalRef, FixtureStatus $status): void
     {
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
         self::assertNotNull($fixture);

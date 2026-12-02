@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * Cliquet de couverture backend (P4-166, décision B3).
  *
- * PHPUnit 11 n'a AUCUN seuil natif (pas de --fail-under) : ce script tient le rôle.
+ * PHPUnit n'a AUCUN seuil natif (pas de --fail-under) : ce script tient le rôle.
  * Sans dépendance (pas de conteneur, pas d'autoload) : il lit le rapport clover produit
  * par `phpunit --coverage-clover`, en extrait la couverture de LIGNES (les métriques
  * `coveredstatements`/`statements` de l'élément <metrics> agrégé sous <project>),

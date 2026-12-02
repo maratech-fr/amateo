@@ -1,9 +1,12 @@
 # Dependabot — scan automatisé des dépendances (audit supply-chain, le -10).
-# Couvre les 4 écosystèmes du monorepo. MAJ MENSUELLES (chaque PR coûte un run
-# complet de la CI sur le runner auto-hébergé), groupées par
-# écosystème pour limiter le bruit de PRs ; les alertes de sécurité (GHSA)
-# ouvrent des PRs même hors fenêtre grâce à Dependabot security-updates
-# (activé au niveau du repo : Settings → Code security → Dependabot).
+# Couvre les écosystèmes du monorepo. MAJ MENSUELLES, groupées par écosystème pour
+# limiter le bruit de PRs. Les version-updates visent la branche de lot permanente
+# `lot/dependabot` (`target-branch`) : une PR vers le lot ne joue que « Lot Gate »,
+# seule la PR finale `lot/dependabot` → `main` joue le gate complet (une fois par mois).
+# Les alertes de sécurité (GHSA) ouvrent des PRs même hors fenêtre grâce à Dependabot
+# security-updates (activé au niveau du repo : Settings → Code security → Dependabot) ;
+# elles visent la branche par défaut `main` (comportement GitHub, à confirmer : non
+# vérifié dans la doc officielle).
 version: 2
 updates:
   # Engine — Python (pip, lit engine/pyproject.toml [project] + [dev] ET recompile
@@ -11,6 +14,7 @@ updates:
   # Dependabot reconnaît l'en-tête pip-compile et régénère les pins + hashes).
   - package-ecosystem: "pip"
     directory: "/engine"
+    target-branch: "lot/dependabot"
     schedule:
       interval: "monthly"
     # SEC-14 : 7 jours de refroidissement — un paquet publié il y a une heure
@@ -28,6 +32,7 @@ updates:
   # Frontend — npm (lit frontend/package-lock.json)
   - package-ecosystem: "npm"
     directory: "/frontend"
+    target-branch: "lot/dependabot"
     schedule:
       interval: "monthly"
     # SEC-14 : 7 jours de refroidissement — un paquet publié il y a une heure
@@ -45,6 +50,7 @@ updates:
   # Backend — Composer (lit backend/composer.lock)
   - package-ecosystem: "composer"
     directory: "/backend"
+    target-branch: "lot/dependabot"
     schedule:
       interval: "monthly"
     # SEC-14 : 7 jours de refroidissement — un paquet publié il y a une heure
@@ -70,6 +76,7 @@ updates:
   # CI — GitHub Actions (lit .github/workflows/*.yml)
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "lot/dependabot"
     schedule:
       interval: "monthly"
     # SEC-14 : 7 jours de refroidissement — un paquet publié il y a une heure
@@ -95,6 +102,7 @@ updates:
       - "/docker/frontend"
       - "/docker/pdf-worker"
       - "/docker/postgres"
+    target-branch: "lot/dependabot"
     schedule:
       interval: "monthly"
     cooldown:
@@ -127,6 +135,7 @@ updates:
   # fondateur merge ou ferme (effet de bord assumé, 2026-10-06).
   - package-ecosystem: "docker-compose"
     directory: "/"
+    target-branch: "lot/dependabot"
     schedule:
       interval: "monthly"
     cooldown:
