@@ -48,6 +48,7 @@ use Symfony\Component\Mime\Part\Multipart\FormDataPart;
  */
 final class DeletionCascadeContext extends BaseContext
 {
+    use PlanCheckboxTrait;
     use SmallClubFixtureTrait;
 
     /** La division FBI jetable du décor des matchs. */
@@ -1198,7 +1199,7 @@ final class DeletionCascadeContext extends BaseContext
      * Le décor du créneau fort (PR « Restes », A3-2/A3-7) : la réservation de « U15M1 » au « Gymnase Nord », le mardi à
      * 18:00, puis le planning de saison généré et validé. Témoin : la réservation générée y est devenue une séance verrouillée.
      */
-    #[Given('un petit club où « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00, et dont le planning de saison généré est en vigueur')]
+    #[Given('/^un petit club où « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00, et dont le planning de saison généré est en vigueur$/u')]
     public function unPetitClubOuU15EstReserveAuNordEnVigueur(): void
     {
         $this->buildSmallClub();
@@ -1209,7 +1210,7 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
-    #[Given('« U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00')]
+    #[Given('/^« U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00$/u')]
     public function u15EstReserveAuNord(): void
     {
         $this->reserveU15AtNorth();
@@ -1242,6 +1243,10 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
+    /**
+     * Des vacances nées du socle, « U15M1 » cochée : une équipe du troisième rang ne participe pas d'office à des vacances
+     * (`PlanTeamDefault::FLAGSHIP_AND_IMPORTANT`), et seule une équipe cochée voit ses séances transcrites.
+     */
     #[Given('les vacances de février, transcrites du socle')]
     public function lesVacancesDeFevrierTranscrites(): void
     {
@@ -1251,11 +1256,12 @@ final class DeletionCascadeContext extends BaseContext
             'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
         ], $this->smallClubToken);
         $this->februaryPlanId = $this->openSmallClubPeriodPlan($this->createdId($entry, 'les vacances de février'));
+        $this->checkInPlan($this->februaryPlanId, 'team', $this->smallClubTeamIds['U15M1'], true, $this->smallClubToken);
         $this->transcribeSmallClubSocleToPlan($this->februaryPlanId);
     }
 
     /** L'annonce nomme la séance une fois, quel que soit le nombre de versions qui la portent, et demande la confirmation. */
-    #[Then('la suppression de ce créneau annonce la séance verrouillée « U15M1, mardi 18:00 », à confirmer')]
+    #[Then('/^la suppression de ce créneau annonce la séance verrouillée « U15M1, mardi 18:00 », à confirmer$/u')]
     public function laSuppressionDeCeCreneauAnnonceLaSeance(): void
     {
         $impact = $this->slotImpact();
@@ -1289,7 +1295,7 @@ final class DeletionCascadeContext extends BaseContext
      * Toutes les versions du planning du créneau perdent la séance, celle en vigueur comprise. Témoin « rien d'autre » pour un
      * créneau de période : la séance verrouillée du planning de saison, sur sa propre grille, reste.
      */
-    #[Then('le créneau n\'existe plus, et aucune version de son planning ne porte la séance verrouillée de « U15M1 » le mardi à 18:00')]
+    #[Then('/^le créneau n\'existe plus, et aucune version de son planning ne porte la séance verrouillée de « U15M1 » le mardi à 18:00$/u')]
     public function leCreneauEtSaSeanceOntQuitteToutesLesVersions(): void
     {
         [, $id] = explode('|', $this->doomed);
@@ -1328,7 +1334,7 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
-    #[Then('la suppression du créneau du mardi 18:00 au « Gymnase Nord » annonce 1 réservation d\'équipe, sans séance verrouillée')]
+    #[Then('/^la suppression du créneau du mardi 18:00 au « Gymnase Nord » annonce 1 réservation d\'équipe, sans séance verrouillée$/u')]
     public function laSuppressionDuCreneauAnnonceUneReservation(): void
     {
         $this->doomed = 'venue_training_slots|' . $this->northTuesdaySlotOf($this->seasonPlanIdFor($this->smallClubToken));
@@ -1353,7 +1359,7 @@ final class DeletionCascadeContext extends BaseContext
     }
 
     /** Ajouté APRÈS la validation du socle : la grille des vacances le recopie, aucune séance du socle n'y tombe. */
-    #[Given('un « Gymnase Est » ajouté depuis, avec un créneau le mardi à 18:00')]
+    #[Given('/^un « Gymnase Est » ajouté depuis, avec un créneau le mardi à 18:00$/u')]
     public function unGymnaseEstAjouteDepuis(): void
     {
         $venueId = $this->createdId($this->apiPost('venues', ['name' => 'Gymnase Est', 'source' => 'manual'], $this->smallClubToken), 'Gymnase Est');
@@ -1364,7 +1370,7 @@ final class DeletionCascadeContext extends BaseContext
     }
 
     /** Ce que nomme l'annonce de la grille : chaque séance verrouillée des créneaux de ce gymnase, dans ce planning, une fois. */
-    #[Then('l\'annonce de la grille du « Gymnase Nord » dans les vacances de février nomme chacune de ses séances verrouillées, dont « U15M1, mardi 18:00 »')]
+    #[Then('/^l\'annonce de la grille du « Gymnase Nord » dans les vacances de février nomme chacune de ses séances verrouillées, dont « U15M1, mardi 18:00 »$/u')]
     public function laGrilleDuNordNommeSesSeances(): void
     {
         $served = $this->gridImpact('Gymnase Nord', $this->februaryPlanId);
