@@ -27,18 +27,18 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * La conversion du chantier « Les plannings dans leur bulle », PR 3b (ADR-0008) : chaque plan de période né avant elle
- * reçoit sa copie des règles permanentes et des passerelles en vigueur, et chaque règle « garder ses créneaux de saison »
- * reçoit sa photo. Jouée UNE fois par la procédure manuelle, site fermé, après les migrations et
- * `app:plans:capture-version-states` ; rien d'automatique ne la lance.
+ * reçoit sa copie des règles permanentes en vigueur, et chaque règle « garder ses créneaux de saison » reçoit sa photo.
+ * Jouée UNE fois par la procédure manuelle, site fermé, après les migrations et `app:plans:capture-version-states` ;
+ * rien d'automatique ne la lance.
  *
  * Pour chaque plan de période non converti — il porte encore des lignes `plan_constraint`, ou il est né avant la
- * migration des copies sans en porter aucune alors que l'en vigueur lui a quelque chose à copier (une saison sans règle
- * permanente, avec des passerelles) —, dans une transaction par saison :
+ * migration des copies sans en porter aucune alors que l'en vigueur lui a une règle à copier —, dans une transaction
+ * par saison :
  *  - une copie par règle permanente en vigueur (lue par la porte {@see InForce}), coche = celle de sa ligne ET la case
  *    de la règle ; une règle en vigueur qui n'existe plus et n'a plus de ligne (emportée avec son équipe, son gymnase
- *    ou son coach) est écartée, comme la lisait la génération ; une copie par passerelle en vigueur ;
- *  - la copie de chaque version du plan reçoit les copies des règles et des passerelles, chacune à la coche que la
- *    version portait (sa ligne, à défaut celle du plan), et perd ses lignes de règle ;
+ *    ou son coach) est écartée, comme la lisait la génération ;
+ *  - la copie de chaque version du plan reçoit les copies des règles, chacune à la coche que la version portait (sa
+ *    ligne, à défaut celle du plan), et perd ses lignes de règle ;
  *  - les lignes converties sont supprimées.
  * Puis chaque règle « garder ses créneaux de saison » sans photo reçoit celle du jour ({@see SeasonSlotPhoto::take}).
  *
@@ -46,9 +46,6 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * règle en vigueur, ou si une règle « garder ses créneaux » est permanente (elle n'existe que datée) : chaque cas est
  * nommé. Rejouée, elle n'écrit rien : un plan converti porte ses copies. `--check` n'écrit rien et rend 1 tant qu'un plan
  * de période n'est pas converti ou qu'une règle « garder ses créneaux » n'a pas sa photo.
- *
- * Limite : un plan né avant la migration auquel l'en vigueur n'avait rien à copier le jour de la conversion reste sans
- * copie ; rejouée après qu'une passerelle est ajoutée au planning de saison, la commande la lui copierait.
  */
 #[AsCommand(
     name: SeasonSlotPhoto::CONVERSION_COMMAND,
@@ -247,7 +244,6 @@ final class ConvertPeriodRulesCommand extends Command
         foreach ($analysis['rules'] as ['rule' => $rule, 'applies' => $applies]) {
             $this->planBirth->copyRuleInto($planId, $rule, $applies && $rule->getIsActive());
         }
-        // Lot 11 : la passerelle vit dans la structure ; ses cases de plan naissent par la porte des lignes.
         $this->entityManager->flush();
 
         $this->convertVersionStates($planId, $analysis['lines'], $analysis['sourceActive']);
@@ -255,7 +251,7 @@ final class ConvertPeriodRulesCommand extends Command
     }
 
     /**
-     * La copie de chaque version du plan porte désormais ses copies de règle et de passerelle, à la coche que la version
+     * La copie de chaque version du plan porte désormais ses copies de règle, à la coche que la version
      * portait (sa ligne de règle, à défaut celle du plan) ET la case de la règle ; elle perd ses lignes de règle.
      *
      * @param array<string, bool> $planLines    origine => coche de la ligne du plan
@@ -292,7 +288,6 @@ final class ConvertPeriodRulesCommand extends Command
             }
             unset($families['PlanConstraint']);
             $families['Constraint'] = $rules;
-            $families['TeamLink'] = $live['TeamLink'] ?? [];
             ksort($families);
             $this->planStates->store($version, new PlanState($families));
         }
@@ -341,7 +336,7 @@ final class ConvertPeriodRulesCommand extends Command
     private function unconverted(): array
     {
         $missing = array_map(
-            static fn (array $plan): string => \sprintf('Le planning de période %s n\'a pas ses copies de règles et de passerelles.', $plan['id']),
+            static fn (array $plan): string => \sprintf('Le planning de période %s n\'a pas ses copies de règles.', $plan['id']),
             $this->plansToConvert(),
         );
         foreach ($this->keepRulesWithoutPhoto() as $row) {
