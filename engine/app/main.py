@@ -89,7 +89,27 @@ if settings.sentry_dsn:
     try:
         import sentry_sdk
 
-        sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.environment, traces_sample_rate=0.0)
+        # sentry-sdk 3 drops send_default_pii and its data_collection defaults collect more
+        # (identity, bodies, cookies, headers, locals): the engine receives club schedules,
+        # so everything is switched off explicitly — lock pinned by test_sentry_data_collection.
+        sentry_sdk.init(
+            dsn=settings.sentry_dsn,
+            environment=settings.environment,
+            traces_sample_rate=0.0,
+            data_collection={
+                "user_info": False,
+                "http_bodies": [],
+                "cookies": {"mode": "off"},
+                "http_headers": {"request": {"mode": "off"}},
+                "url_query_params": {"mode": "off"},
+                "stack_frame_variables": False,
+                "graphql": {"document": False, "variables": False},
+                "gen_ai": {"inputs": False, "outputs": False},
+                "mcp": {"inputs": False, "outputs": False},
+                "database_query_data": False,
+                "queues": False,
+            },
+        )
     except Exception as sentry_error:  # any init failure must not kill the engine
         logger.warning("Sentry init failed (engine runs WITHOUT error capture): %s", sentry_error)
 
