@@ -10,25 +10,32 @@ skill par l'utilisateur **vaut autorisation de merger ces PRs-là** (et uniqueme
 règle « jamais merger sans go » reste en vigueur pour tout le reste). **Exception : une montée de
 version MAJEURE** attend la décision du fondateur sur sa fiche (étape 1, point 2).
 
+**Régime** : les PR de version visent la branche de lot permanente `lot/dependabot`
+(`target-branch` de `.github/dependabot.yml`), où seul « Lot Gate » tourne ; on y merge chaque PR
+(`--squash`). Une PR finale `lot/dependabot` → `main` joue le gate complet une fois et exige TOUJOURS
+le GO du fondateur — ce skill ne la merge pas (`docs/ops/ci-runner.md` § 9, « Règles de geste »).
+
 ## Étape 0 — Inventaire & tri
 
-1. `gh pr list --author app/dependabot --state open` — liste complète.
+1. `gh pr list --author app/dependabot --state open` — liste complète (colonne base : `lot/dependabot` ;
+   une PR de sécurité GHSA vise `main`, à confirmer).
 2. Grouper par **zone** : `frontend` (npm), `backend` (composer), `engine` (pip), `ci`
    (github-actions). Traiter zone par zone, une PR à la fois dans la zone.
 3. Dans chaque zone, ordre : **mineurs/patch d'abord, majeurs en dernier** (un majeur cassant ne
    doit pas bloquer les mineurs sains). Les PRs « group » de Dependabot passent avant les PRs
    individuelles qu'elles englobent (souvent Dependabot ferme les doublons tout seul après merge).
 4. Vérifier que la CI de `main` est verte avant de commencer — sinon la réparer d'abord (une base
-   rouge rend le verdict des PRs illisible).
+   rouge rend le verdict des PRs illisible). Le lot `lot/dependabot` doit être à jour de `main`
+   (« Rebase final », `docs/ops/ci-runner.md` § 9) avant les nouvelles PR du mois.
 
 ## Étape 1 — Par PR : vérifier
 
-1. `gh pr checkout <n>` puis rebase sur `main` à jour (`git fetch origin && git rebase origin/main`).
+1. `gh pr checkout <n>` puis rebase sur le lot à jour (`git fetch origin && git rebase origin/lot/dependabot`).
    Conflit de lockfile → régénérer le lockfile (`npm install` / `composer update <paquet>` /
    pip selon la zone) plutôt que résoudre à la main — **toujours DANS le container de la zone**,
    jamais sur l'hôte (voir l'encart Flex ci-dessous : c'est le container qui porte les plugins qui
-   contraignent la résolution). Les PR Dependabot visent `main` et jouent le gate complet ; une
-   branche de lot ouverte les récupère à son rebase final (`docs/ops/ci-runner.md` § Branche de lot).
+   contraignent la résolution). Deux PR qui touchent les mêmes requirements / lock se mergent
+   l'une après l'autre : la seconde est rebasée sur le lot à jour.
 2. **Majeur ?** Lire le changelog/notes de migration du paquet (WebFetch sur le repo GitHub du
    paquet) AVANT de lancer les tests — savoir quoi surveiller. **Si le paquet collecte ou émet des
    données** (télémétrie, monitoring, analytics, crash-reporting) : vérifier dans le changelog les
@@ -38,7 +45,9 @@ version MAJEURE** attend la décision du fondateur sur sa fiche (étape 1, point
    « non défini = tout collecter »).
    **Fiche majeure (consigne fondateur 2026-10-16)** — pour CHAQUE montée de version majeure,
    rédiger une fiche courte en langage simple, preuves à l'appui (notes de version + code cité
-   `fichier:ligne`), qui répond à quatre questions :
+   `fichier:ligne`). **Elle s'ouvre par « C'est quoi »** (consigne fondateur 2026-12-02) : à quoi
+   sert la dépendance chez Amateo et où elle tourne (zone, conteneur, dev/prod/CI). Puis quatre
+   questions :
    1. **Qu'est-ce que ça apporte de plus ?** (fonctionnalités, correctifs de sécurité, fin de
       support de l'ancienne version)
    2. **Qu'est-ce que ça change pour nous ?** (config, code, image, contrat — concrètement dans
@@ -60,7 +69,9 @@ version MAJEURE** attend la décision du fondateur sur sa fiche (étape 1, point
      `db-init-test`). ⚠️ **Pas `make test`**, qui ne lance que la testsuite `Unit` (rapide, sans
      DB) — `Integration` et `Contract` restent hors de vue par construction (cf. CLAUDE.md §10.1).
      Si le lot touche php-cs-fixer, phpstan ou rector, lancer AUSSI `make -C backend rector` : ces
-     trois-là sont des gates CI distincts et peuvent rougir sur du code inchangé.
+     trois-là sont des gates CI distincts et peuvent rougir sur du code inchangé. **Ne PAS relever
+     Rector ni PHPStan au-delà de la borne P4-80** (`specs/evolution/roadmap.md` : `rector ~2.7.0`,
+     PHPStan 2.3.1) ; vérifier ces deux lignes de `composer.json` après chaque lot backend.
    - `engine/` : dans le container — `make test` (ruff, `ruff format --check`, mypy, bandit, deptry, puis pytest — `engine/Makefile`)
    - `ci` (github-actions) : pas de tests locaux — vérifier que les versions d'actions existent et
      lire le diff (breaking inputs renommés/supprimés).
@@ -95,17 +106,26 @@ version MAJEURE** attend la décision du fondateur sur sa fiche (étape 1, point
    **aucun trailer** — fondateur 2026-09-30) et pousser. Dependabot tolère les commits ajoutés à ses branches.
 4. Relancer la suite de la zone → verte.
 
-## Étape 3 — Par PR : merger
+## Étape 3 — Par PR : merger dans le lot
 
-1. Suite de zone verte (et, pour une majeure, GO du fondateur sur sa fiche), puis lecture
-   COMPLÈTE de `gh pr checks <n>` (`CLAUDE.md` §7, règle Git : deux lignes « skipping » admises,
-   « Lot Gate » et « Main Verdict » ; toute autre bloque le merge ; le code retour ne compte pas) →
-   `gh pr merge <n> --squash --delete-branch`. **Behat** : le merge attend
-   en plus le job CI `functional-tests` vert (required check de `main`, CLAUDE.md §7 étape 5).
-2. `git checkout main && git pull` avant la PR suivante (chaque verdict se rend sur main à jour).
-3. Rien ne se merge sans le gate complet vert : `main` a ses required checks avec `strict` et
-   `enforce_admins`. Les suites jouées en local (étape 1) servent à diagnostiquer et réparer avant
-   de pousser ; le verdict qui compte est celui des checks de la PR (Behat compris : `functional-tests`).
+1. **En LOCAL, avant chaque merge dans le lot** (`CLAUDE.md` §7 étape 5) : `make -C backend
+   tests-complete` ET la suite de la zone touchée (étape 1) verts — « Lot Gate » ne joue pas
+   `backend-tests`, ni Behat, ni e2e. Pour une majeure, GO du fondateur sur sa fiche.
+2. Lecture COMPLÈTE de `gh pr checks <n> --required` : « Lot Gate » vert, aucune autre entrée
+   requise rouge ni en attente (le code retour ne compte pas). Puis
+   `gh pr merge <n> --squash --delete-branch`.
+3. Vérifier la base AVANT de merger : `gh pr view <n> --json baseRefName` doit dire `lot/dependabot`.
+   `@dependabot rebase` remet la base sur `main` : recibler par
+   `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f base=lot/dependabot` (`gh pr edit --base`
+   échoue sur un bug GraphQL « Projects classic »), puis vérifier que « Lot Gate » apparaît.
+4. **Un ancien run « queued » d'une PR bloque le nouveau run** dans le groupe de concurrence :
+   l'annuler (`gh run cancel <id>`).
+5. `git fetch origin` avant la PR suivante, rebasée sur le lot à jour et re-validée (étape 1).
+   Une seule PR à la fois dans le lot.
+6. **PR finale** : quand toutes les PR du mois sont mergées dans le lot et qu'aucune n'est ouverte,
+   « Rebase final » du lot sur `main`, puis PR `lot/dependabot` → `main` (gate complet, lecture de
+   `gh pr checks` selon `CLAUDE.md` §7). **Elle attend le GO du fondateur.** Le lot n'est jamais
+   supprimé (`lot-no-delete`).
 
 ## Étape 4 — Bilan + journal des upgrades (obligatoire)
 
@@ -147,3 +167,4 @@ version MAJEURE** attend la décision du fondateur sur sa fiche (étape 1, point
   n'est celle de personne : ni celle de la CI (runners `setup-node`), ni celle de l'image tooling —
   et fait conclure à tort qu'il faut agir sur le poste du fondateur.
 - Une seule PR à la fois — pas de merges parallèles (conflits de lockfile en cascade).
+- **Jamais** merger la PR finale `lot/dependabot` → `main` sans le GO du fondateur.
