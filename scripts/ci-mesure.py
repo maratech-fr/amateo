@@ -2,7 +2,9 @@
 
 Usage : `make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>] [CYCLE_DAY=N]`
 (= `python3 -I scripts/ci-mesure.py --cycle-day N --days N [--part REF] [--run ID]`). Lecture seule
-de l'API GitHub par le `gh` du poste ; stdlib seule ; Python 3.10 ou plus.
+de l'API GitHub par le `gh` du poste ; stdlib seule ; Python 3.10 ou plus. `--cycle-day` va de 1 à
+31 (un jour absent du mois est calé sur son dernier jour) ; `--today AAAA-MM-JJ` (défaut : jour UTC)
+est la seule horloge du cycle et de la fenêtre des runs (appel direct, le `Makefile` ne le passe pas).
 
 Six sections, sur stdout :
 1. minutes facturées depuis le jour de renouvellement (`--cycle-day`), ligne « Actions Linux » de
@@ -29,6 +31,7 @@ jamais d'écriture vers GitHub ; aucune sortie de `gh` recopiée telle quelle. S
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import math
 import re
@@ -54,7 +57,8 @@ MAX_RUNS = 100
 # Suite → (nom du job, préfixe du step de la suite) dans ci.yml.
 SUITE_STEPS = {
     "backend": ("Backend Tests (suite + couverture)", "Run full suite"),
-    "behat": ("Functional Tests (Behat)", "Functional tests (Behat"),
+    "behat": ("Functional Tests (Behat) 1/2", "Functional tests (Behat"),
+    "behat-b": ("Functional Tests (Behat) 2/2", "Functional tests (Behat"),
     "e2e": ("E2E (Playwright)", "Run Playwright suite"),
     "frontend": ("Frontend (build + unit)", "Unit tests (Vitest"),
     "engine": ("Engine Tests", "Run pytest"),
@@ -88,8 +92,9 @@ def _seconds(value: float) -> str:
 # ---------------------------------------------------------------------------------------------
 def cycle_start(today: date, cycle_day: int) -> date:
     """Dernier jour de renouvellement (`cycle_day` du mois) <= today."""
-    if today.day >= cycle_day:
-        return today.replace(day=cycle_day)
+    day = min(cycle_day, calendar.monthrange(today.year, today.month)[1])
+    if today.day >= day:
+        return today.replace(day=day)
     previous = today.replace(day=1) - timedelta(days=1)
     return previous.replace(day=min(cycle_day, previous.day))
 
@@ -226,8 +231,8 @@ def _billing(since: date, today: date) -> dict:
     return {"usageItems": items}
 
 
-def _runs(days: int) -> list[dict]:
-    floor = (datetime.now(timezone.utc).date() - timedelta(days=max(days, 1) - 1)).isoformat()
+def _runs(days: int, today: date) -> list[dict]:
+    floor = (today - timedelta(days=max(days, 1) - 1)).isoformat()
     answer = _api(f"repos/{_slug()}/actions/workflows/ci.yml/runs?status=completed&per_page={MAX_RUNS}&created=%3E%3D{floor}")
     runs = answer.get("workflow_runs") if isinstance(answer, dict) else None
     return [run for run in runs or [] if isinstance(run, dict) and isinstance(run.get("id"), int)]
@@ -400,7 +405,13 @@ def _section_part(ref: str) -> None:
 # ---------------------------------------------------------------------------------------------
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ci-mesure", description="Mesure de la CI (lecture seule).")
-    parser.add_argument("--cycle-day", type=int, default=1, help="jour de renouvellement du quota (1-28)")
+    parser.add_argument("--cycle-day", type=int, default=1, help="jour de renouvellement du quota (1-31)")
+    parser.add_argument(
+        "--today",
+        type=date.fromisoformat,
+        default=datetime.now(timezone.utc).date(),
+        help="jour de référence AAAA-MM-JJ (défaut : jour UTC courant)",
+    )
     parser.add_argument("--days", type=int, default=30, help="fenêtre des runs, en jours (défaut 30)")
     parser.add_argument("--part", help="réf git de la base : part de test du diff base...HEAD")
     parser.add_argument("--run", type=int, help="id d'un run rouge sur son plafond : le diagnostic")
@@ -416,8 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure:
             reconfigure(encoding="utf-8", errors="replace")
     args = _parse_args(argv)
-    if not 1 <= args.cycle_day <= 28:
-        print("CYCLE_DAY doit être entre 1 et 28.", file=sys.stderr)
+    if not 1 <= args.cycle_day <= 31:
+        print("CYCLE_DAY doit être entre 1 et 31.", file=sys.stderr)
         return 2
 
     if shutil.which("gh") is None:
@@ -427,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
         print("gh non authentifié : lance « gh auth login » puis relance.", file=sys.stderr)
         return 2
 
-    today = datetime.now(timezone.utc).date()
+    today = args.today
     since = cycle_start(today, args.cycle_day)
     try:
         usage = _billing(since, today)
@@ -446,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError):
         ceilings = {}
     try:
-        runs = _runs(args.days)[:MAX_RUNS]
+        runs = _runs(args.days, today)[:MAX_RUNS]
         with ThreadPoolExecutor(max_workers=6) as pool:
             history = list(zip(runs, pool.map(lambda run: _jobs(int(run["id"])), runs), strict=True))
     except (GhError, ValueError):

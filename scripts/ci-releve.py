@@ -28,7 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_FILE = "ci.yml"
 MAX_DETAIL = 160
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 PAGE_SIZE = 100
 
 VRAI_BUG = "vrai bug"
@@ -37,10 +37,16 @@ INFRA = "infra"
 CVE = "externe-CVE"
 DEPENDABOT = "Dependabot"
 INCONNU = "inconnu"
-CAUSES = (VRAI_BUG, INSTABLE, INFRA, CVE, DEPENDABOT, INCONNU)
+PLAFOND = "plafond"
+CAUSES = (VRAI_BUG, INSTABLE, INFRA, CVE, DEPENDABOT, INCONNU, PLAFOND)
 
 UNAUTHENTICATED = "gh non authentifié : lance « gh auth login » puis relance."
 EXPIRED_SUFFIX = "(log expiré, > 90 j)"
+
+# Steps qui ne jouent aucun test et répètent le rouge d'un autre job : un job qui échoue sur l'un
+# d'eux n'entre pas au relevé. Filtre par STEP, jamais par nom de job — « Functional Tests (Behat) »
+# jouait Behat avant la coupe en deux moitiés, ses rouges d'alors restent relevés.
+ECHO_STEPS = ("Behat halves verdict",)
 
 # Familles de steps (préfixe du nom tel que `steps[]` le rend → famille). Le plus long préfixe gagne.
 # Chaque préfixe, hors pseudo-steps nommés par GitHub, désigne un `- name:` de ci.yml (T7 du self-test).
@@ -60,6 +66,8 @@ STEP_FAMILIES: dict[str, str] = {
     "ci-mesure self-test": OUTIL,
     "tests-retires self-test": OUTIL,
     "Test time ceiling never rises": OUTIL,
+    "Test volume never rises": OUTIL,
+    "test-volume self-test": OUTIL,
     "Lint": OUTIL,
     "Dependency check (knip)": OUTIL,
     "Build (tsc -b + vite)": OUTIL,
@@ -92,6 +100,7 @@ STEP_FAMILIES: dict[str, str] = {
     "Init test database": APPLI,
     "Migrate dev database": APPLI,
     "Seed dev data": APPLI,
+    "Seed the Behat base": APPLI,
     "Seed the e2e super-admin": APPLI,
     "Start messenger worker": APPLI,
     "Install PHP deps": APPLI,
@@ -115,9 +124,9 @@ STEP_FAMILIES: dict[str, str] = {
     "Pre-build php image": INFRA_STEP,
     "Pre-pull third-party images": INFRA_STEP,
     "Build the engine image": INFRA_STEP,
+    "Build the e2e image": INFRA_STEP,
     "Build engine": INFRA_STEP,
     "Start services": INFRA_STEP,
-    "Hand the e2e node_modules volume": INFRA_STEP,
     "Start Vite dev server": INFRA_STEP,
     "Build the nginx frontend image": INFRA_STEP,
     "Build all images": INFRA_STEP,
@@ -528,6 +537,9 @@ def _python_lint(lines: list[str]) -> tuple[str, str] | None:
     return _compose([(f, "", "") for f in found]), " ".join(sorted(found))
 
 
+# Refus de `scripts/suite-time.py::verdict` (seule variante qui porte plafond ET écart).
+_CEILING_REFUSED = re.compile(r"Plafond de temps : la suite (\S+) a duré (\d+) s \(plafond (\d+) s, \+ (\d+) s\)")
+
 _PHPUNIT_CHAIN = (_php_fatal, _phpunit, _coverage_floor)
 TOOL_EXTRACTORS = {
     "Run Playwright suite": (_playwright,),
@@ -590,8 +602,10 @@ def classify(job: dict, log_lines: list[str] | None, branch: str) -> Verdict:
        réussi compris) et `Allowed memory size` (déterministe) n'en sont PAS ;
     2. `did not complete successfully: exit code` (Dockerfile, npm ci, pip --require-hashes) →
        vrai bug, quelle que soit la famille du step (EXTERNE et INFRA compris) ;
-    3. famille OUTIL → vrai bug ; détail par outil (`TOOL_EXTRACTORS`), sinon
-       `exit code N (identifiant non lu)` ;
+    3. famille OUTIL → vrai bug ; détail par outil (`TOOL_EXTRACTORS`), sinon, si la section porte
+       la ligne de refus de `scripts/suite-time.py` (« Plafond de temps : la suite S a duré N s »)
+       → plafond (suite, durée, plafond, écart ; jamais requalifié « instable » ; clé de
+       récurrence `plafond <suite>`), sinon `exit code N (identifiant non lu)` ;
     4. famille APPLI → vrai bug ; `Install PHP deps` : composer insoluble → vrai bug, sinon inconnu
        (le réseau est déjà pris par la règle 1) ;
     5. famille EXTERNE → externe-CVE, ≤ 3 identifiants GHSA/CVE/PYSEC ou `audit rouge, identifiant
@@ -697,6 +711,11 @@ def classify(job: dict, log_lines: list[str] | None, branch: str) -> Verdict:
             found = extract(visible)
             if found:
                 return verdict(VRAI_BUG, found[0], found[1])
+        for text in visible:
+            m = _CEILING_REFUSED.search(text)
+            if m:
+                suite, seconds, ceiling, gap = m.groups()
+                return verdict(PLAFOND, f"{suite} : {seconds} s pour un plafond de {ceiling} s (+ {gap} s)", f"plafond {suite}")
         return verdict(VRAI_BUG, _fit(label, f" ; {exit_text} (identifiant non lu)"), "")
 
     if family == APPLI:
@@ -1021,6 +1040,8 @@ def main(argv: list[str] | None = None) -> int:
                 if _run_date(run) > ceiling:
                     continue
                 if args.branch is not None and run.get("head_branch") != args.branch:
+                    continue
+                if any(s.get("conclusion") == "failure" and s.get("name") in ECHO_STEPS for s in job.get("steps") or []):
                     continue
                 reds.append((run, job))
 
