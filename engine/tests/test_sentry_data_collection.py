@@ -65,23 +65,35 @@ def test_no_performance_trace_is_sent(sentry_options: dict[str, Any]) -> None:
     assert sentry_options["traces_sample_rate"] == 0.0
 
 
-@pytest.mark.parametrize(
-    ("category", "expected"),
-    [
-        ("user_info", False),  # ni id, ni e-mail, ni adresse IP
-        ("http_bodies", []),  # le payload /generate porte les noms d'équipes, coachs, gymnases
-        ("cookies", _OFF),
-        ("http_headers", {"request": _OFF}),
-        ("url_query_params", _OFF),
-        ("stack_frame_variables", False),  # les locales d'un solve portent le club entier
-        ("graphql", {"document": False, "variables": False}),
-        ("gen_ai", {"inputs": False, "outputs": False}),
-        ("mcp", {"inputs": False, "outputs": False}),
-        ("database_query_data", False),
-        ("queues", False),
-    ],
-)
+_SWITCHED_OFF: dict[str, Any] = {
+    "user_info": False,  # ni id, ni e-mail, ni adresse IP
+    "http_bodies": [],  # le payload /generate porte les noms d'équipes, coachs, gymnases
+    "cookies": _OFF,
+    "http_headers": {"request": _OFF},
+    "url_query_params": _OFF,
+    "stack_frame_variables": False,  # les locales d'un solve portent le club entier
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+}
+
+# Catégories laissées à leur défaut, chacune justifiée : aucune ne porte de donnée de club.
+_ADMITTED = {
+    "frame_context_lines",  # lignes de NOTRE code source autour d'une frame, pas de donnée saisie
+}
+
+
+@pytest.mark.parametrize(("category", "expected"), list(_SWITCHED_OFF.items()))
 def test_data_collection_category_is_off(sentry_options: dict[str, Any], category: str, expected: Any) -> None:
     data_collection = sentry_options["data_collection"]
     assert data_collection is not None, "data_collection absent : sentry-sdk 3 collecte tout par défaut"
     assert data_collection[category] == expected
+
+
+def test_every_resolved_category_is_switched_off_or_admitted(sentry_options: dict[str, Any]) -> None:
+    """Une catégorie que le SDK ajoute à une montée (défaut : collecter) rougit tant qu'on ne l'a pas tranchée."""
+    data_collection = sentry_options["data_collection"]
+    assert data_collection is not None, "data_collection absent : sentry-sdk 3 collecte tout par défaut"
+    assert set(data_collection) == set(_SWITCHED_OFF) | _ADMITTED
