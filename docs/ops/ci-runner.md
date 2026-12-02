@@ -81,7 +81,8 @@ Variante : retirer `CI_RUNS_ON_HEAVY` seule (lourds chez GitHub, le reste dans l
   rejoue ces deux steps par alias des ancres YAML `&blocking_suite_run` et `&filtered_tenant_nr_run`
   de `blocking-tests` (§9) : le contenu de ces steps n'a qu'une maison.
 - **Dependabot** : mensuel (`.github/dependabot.yml`), les cinq dossiers Dockerfile en une entrée
-  `docker` groupée.
+  `docker` groupée. Chaque entrée porte `target-branch: "lot/dependabot"` : les PR de version
+  visent la branche de lot permanente, cycle décrit en § 9 « Règles de geste ».
 - **Garde** : `backend/tests/Unit/Documentation/CiWorkflowRegimeTest.php` (routage, `preflight` —
   PR vers `main` seulement ; `Lot Gate` porte sa propre garde fork en premier step —, les trois
   régimes, contenu et ordre des steps de `Lot Gate`, `Main Verdict`, isolation, bloquants, e2e en
@@ -161,8 +162,8 @@ GitHub annule le job resté en file plus de 24 h, et la console refuse alors le 
 la VM puis relancer le job (« Re-run jobs », ou `gh run rerun`) — le run garde son identifiant. D'où
 la règle du geste 25.
 
-PR Dependabot mensuelles : après le merge de la première, « Update branch » (ou `@dependabot rebase`)
-sur les autres, à enchaîner VM allumée.
+PR Dependabot : elles visent `lot/dependabot` (§ 9, « Règles de geste »), où ne tourne que « Lot Gate » ;
+seule la PR finale du lot joue le gate complet sur la VM, à allumer pour elle.
 
 ## 7. Sécurité tant que le dépôt est public
 
@@ -560,9 +561,18 @@ avant son renouvellement empêche tout déploiement, d'où la réserve. Le compt
   recibler (`edited` rejoue alors le régime de la base courante).
 - **Rebase final** : `lot/<sujet>` rebasée sur `main` à jour, `git push --force-with-lease`, quand
   aucune PR vers le lot n'est ouverte. **Jamais « Update branch »** (il crée un merge commit dans le
-  lot). Si `main` avance, re-rebase. Les PR Dependabot visent `main` : le rebase final les ramène.
-  Sans `target-branch` dans `.github/dependabot.yml`, un `@dependabot rebase` remet la base d'une PR
-  sur `main` : vérifier la base (et que « Lot Gate » apparaît) après chaque rebase demandé.
+  lot). Si `main` avance, re-rebase.
+- **Lot Dependabot (`lot/dependabot`, permanent)** : toutes les PR de version Dependabot visent ce
+  lot (`target-branch` de `.github/dependabot.yml`), mergées `--squash` une à une dès que « Lot Gate »
+  est vert ; les alertes de sécurité (GHSA) visent `main` (à confirmer, non vérifié dans la doc
+  GitHub). La branche existe déjà et `lot-no-delete` interdit de la supprimer : après le merge final
+  elle continue d'exister pour le mois suivant. Cycle : (1) avant la PR finale, « Rebase final »
+  ci-dessus ; (2) PR finale `lot/dependabot` → `main`, gate complet, GO du fondateur ; (3) le mois
+  suivant, avant de traiter les nouvelles PR, remettre le lot sur `main` à jour par la même règle de
+  rebase. Piège : un `@dependabot rebase` remet la base de la PR sur `main` : la recibler par
+  `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f base=lot/dependabot` (`gh pr edit --base` échoue
+  sur un bug GraphQL « Projects classic ») et vérifier que « Lot Gate » apparaît. Procédure :
+  `.claude/skills/dependabot/SKILL.md`.
 - **Merge de la PR finale** : merge commit (jamais squash), titre posé par `gh pr merge --merge
   --subject "(IA Claude) <titre> (#N)"`. On tague ensuite le merge commit ou un commit de `main`
   (`docs/ops/deploy.md`).
