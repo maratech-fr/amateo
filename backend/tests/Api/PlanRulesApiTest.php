@@ -707,7 +707,9 @@ final class PlanRulesApiTest extends WebTestCase
     }
 
     /**
-     * Statut et corps de la dernière réponse, sans la pile d'appels que l'environnement de test ajoute aux erreurs.
+     * Statut et corps de la dernière réponse, sans la pile d'appels que l'environnement de test ajoute aux erreurs, ni
+     * l'adresse d'une violation 422 (`@id` et `type` en `/validation_errors/<empreinte de l'objet>` : elle change à
+     * chaque réponse et ne dit rien de la cible ; statut, message et violations, eux, restent comparés).
      *
      * @return array{0: int, 1: mixed}
      */
@@ -716,6 +718,11 @@ final class PlanRulesApiTest extends WebTestCase
         $body = json_decode((string) $this->client->getResponse()->getContent(), true);
         if (\is_array($body)) {
             unset($body['trace']);
+            foreach (['@id', 'type'] as $key) {
+                if (\is_string($body[$key] ?? null) && str_contains($body[$key], '/validation_errors/')) {
+                    unset($body[$key]);
+                }
+            }
         }
 
         return [$this->httpStatus(), $body];

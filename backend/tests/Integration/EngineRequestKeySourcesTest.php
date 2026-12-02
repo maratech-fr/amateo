@@ -190,7 +190,9 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         'teamLinks[].intensity' => [self::COLD, PlanTeamLink::class, 'trainingIntensity', 'passerelle, froid du socle (E1)'],
         'teamLinks[].teamAId' => [self::COLD, PlanTeamLink::class, 'teamAId', 'passerelle, froid du socle (E1)'],
         'teamLinks[].teamBId' => [self::COLD, PlanTeamLink::class, 'teamBId', 'passerelle, froid du socle (E1)'],
-        'teamLinks[].type' => [self::COLD, TeamLink::class, 'linkType', 'passerelle, froid du socle (E1)'],
+        // Lot 11 (T1, T4) : le type n'est émis qu'au placement des matchs, qui lit la passerelle de structure du jour ;
+        // la passerelle n'entre dans aucune copie de version, son type n'est donc jamais déclaré froid.
+        'teamLinks[].type' => [self::HOT, TeamLink::class, 'linkType', 'type de passerelle, structure de la saison lue en direct par les matchs'],
         'venueTravelTimes[]' => [self::FREE, null, null, 'temps de trajet (vide dans ces décors ; voir testATravelTimeIsFree)'],
         // Le placement : faits du calendrier et module matchs, lus en direct.
         'matches[].currentKickoff' => [self::HOT, null, null, 'fait du calendrier'],
