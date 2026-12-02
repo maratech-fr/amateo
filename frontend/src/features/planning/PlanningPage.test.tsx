@@ -39,21 +39,6 @@ async function takePlaceOnU13(user: ReturnType<typeof userEvent.setup>): Promise
 }
 
 vi.mock("./api", () => {
-  // A real error class so PlanningPage's `error instanceof OverlaysExistError`
-  // escalation branch fires from the mocked reopen/validate rejections.
-  class OverlaysExistError extends Error {
-    public count: number;
-    public overlays: unknown[];
-    public coachWishCount: number;
-
-    constructor(count: number, overlays: unknown[], coachWishCount = 0) {
-      super("overlays");
-      this.name = "OverlaysExistError";
-      this.count = count;
-      this.overlays = overlays;
-      this.coachWishCount = coachWishCount;
-    }
-  }
   // F2b : mêmes classes réelles pour que `error instanceof …` branche depuis un moveSlot moqué.
   class MoveRejectedError extends Error {
     public violations: { rule: string; message: string; conflictingTeamId?: string | null; teamId?: string | null; coachId?: string | null; venueId?: string | null; dayOfWeek?: number | null; startTime?: string | null }[];
@@ -118,7 +103,6 @@ vi.mock("./api", () => {
     }
   }
   return {
-  OverlaysExistError,
   ChangesToConfirmError,
   MoveRejectedError,
   GenerationInProgressError,

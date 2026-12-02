@@ -238,22 +238,10 @@ describe("TeamLinksModal — deux ONGLETS (Passerelles · Mutualisation)", () =>
     expect(screen.queryByRole("button", { name: "Gérer les passerelles" })).toBeNull();
   });
 
-  it("readOnlyLinks=false : passerelles éditables (onglet actif), mutualisation éditable (onglet voisin)", async () => {
+  it("passerelles éditables (onglet actif), mutualisation éditable (onglet voisin)", async () => {
     const user = userEvent.setup();
     renderModal(false);
     expect(screen.getByRole("button", { name: "Ajouter la passerelle" })).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Mutualisation" }));
-    await user.click(screen.getByRole("button", { name: "Nouveau groupe" }));
-    expect(screen.getByRole("button", { name: "Créer le groupe" })).toBeInTheDocument();
-  });
-
-  it("readOnlyLinks=true : passerelles en lecture seule (raison dite, pas d'ajout), mutualisation TOUJOURS éditable", async () => {
-    const user = userEvent.setup();
-    renderModal(true, "plan-9");
-    // Onglet Passerelles (actif) : raison dite, aucun ajout.
-    expect(screen.getByText(/se déclarent au niveau de la saison/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Ajouter la passerelle" })).toBeNull();
-    // La mutualisation reste éditable (ancrée au plan) même quand les passerelles ne le sont pas.
     await user.click(screen.getByRole("tab", { name: "Mutualisation" }));
     await user.click(screen.getByRole("button", { name: "Nouveau groupe" }));
     expect(screen.getByRole("button", { name: "Créer le groupe" })).toBeInTheDocument();
@@ -415,20 +403,5 @@ describe("TeamLinksModal — onglet « Entente (CTC) » (D4)", () => {
     expect(screen.getByText("modale fermée")).toBeInTheDocument(); // la modale a bien été démontée
     expect(updateMut).toHaveBeenCalled();
     expect(updateMut.mock.calls.at(-1)?.[0].body.ctcPartner).toBe("AS Voisine");
-  });
-
-  // L'onglet Entente n'hérite PAS de `readOnlyLinks` (décision 2) : un repère de club, valable toute
-  // la saison, se règle même en période où les passerelles, elles, sont en lecture seule.
-  it("readOnlyLinks=true (période) : Passerelles en lecture seule MAIS Entente ÉDITABLE (le PUT part)", async () => {
-    const user = userEvent.setup();
-    renderModalWith(ctcTeams({ isCtc: false, ctcPartner: null }), { readOnlyLinks: true, schedulePlanId: "plan-9" });
-
-    // Les passerelles (onglet actif) restent en lecture seule.
-    expect(screen.queryByRole("button", { name: "Ajouter la passerelle" })).toBeNull();
-
-    await openEntente(user);
-    await user.click(screen.getByRole("checkbox", { name: TEAMS_TEXTS.ctcCheckboxLabel }));
-    expect(updateMut).toHaveBeenCalledOnce();
-    expect(updateMut.mock.calls[0][0].body.isCtc).toBe(true);
   });
 });
