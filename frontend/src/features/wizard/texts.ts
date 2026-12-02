@@ -340,6 +340,8 @@ export const WIZARD_TEXTS = {
   blockNamePlaceholder: "Nom du groupe (facultatif)",
   generationBlocked: "Des conditions bloquent la génération",
   readOnlyIncomplete: "Configuration incomplète : un gestionnaire doit la compléter avant de générer.",
+  seasonInForceNotice:
+    "Le planning de saison reste en vigueur. Après une modification, l'écran du planning vous propose de le retravailler ou non. Les plannings de période déjà créés gardent leurs règles, leur grille et leurs séances ; les équipes, gymnases et coachs restent communs à tous les plannings.",
   // « Reprendre les règles du planning de saison » : étape Contraintes d'une période.
   retakeSeasonRules: "Reprendre les règles du planning de saison",
   retakeSeasonRulesTitle: "Reprendre les règles du planning de saison ?",

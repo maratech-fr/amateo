@@ -15,6 +15,7 @@ use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Plans\SoclePlan;
+use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -92,7 +93,12 @@ final class DeletionImpactController extends AbstractController
     #[Route('/api/venue_training_slots/{id}/deletion-impact', name: 'api_venue_training_slot_deletion_impact', methods: ['GET'])]
     public function slot(string $id): JsonResponse
     {
-        $slot = $this->entityManager->getRepository(VenueTrainingSlot::class)->find($id);
+        // Un identifiant mal formé (non UUID) : le refus de Postgres (22P02) rend le même 404 qu'un créneau inconnu.
+        try {
+            $slot = $this->entityManager->getRepository(VenueTrainingSlot::class)->find($id);
+        } catch (DriverException) {
+            $slot = null;
+        }
         if (!$slot instanceof VenueTrainingSlot) {
             return $this->notFound();
         }
@@ -128,11 +134,16 @@ final class DeletionImpactController extends AbstractController
     public function grid(string $id): JsonResponse
     {
         $clubId = $this->resolveCurrentClubId($this->requestStack);
-        $line = null === $clubId ? false : $this->entityManager->getConnection()->fetchAssociative(
-            'SELECT schedule_plan_id, venue_id FROM plan_venue WHERE id = :id AND club_id = :club',
-            ['id' => $id, 'club' => $clubId],
-        );
-        if (false === $line) {
+        try {
+            $line = null === $clubId ? false : $this->entityManager->getConnection()->fetchAssociative(
+                'SELECT schedule_plan_id, venue_id FROM plan_venue WHERE id = :id AND club_id = :club',
+                ['id' => $id, 'club' => $clubId],
+            );
+        } catch (DriverException) {
+            // Identifiant mal formé (non UUID, 22P02) : le même 404 qu'une ligne inconnue.
+            $line = false;
+        }
+        if (null === $clubId || false === $line) {
             return $this->json(['error' => 'Ressource introuvable.'], Response::HTTP_NOT_FOUND);
         }
         $planId = (string) $line['schedule_plan_id'];

@@ -7,6 +7,7 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\VenueTrainingSlotResource;
 use App\Entity\VenueTrainingSlot;
+use Doctrine\DBAL\Exception\DriverException;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -27,6 +28,22 @@ class VenueTrainingSlotStateProvider extends AbstractStateProvider
     protected function mapEntityToOutput(object $entity): VenueTrainingSlotResource
     {
         return VenueTrainingSlotResource::fromEntity($entity);
+    }
+
+    /**
+     * Un identifiant de chemin mal formé (non UUID) répond le même 404 qu'un créneau inconnu, jamais le 500 du refus de
+     * Postgres (22P02) : la lecture de l'annonce et le DELETE du créneau disent la même chose. Limité au créneau ; les
+     * autres ressources gardent le comportement commun.
+     *
+     * @param array<string, mixed> $uriVariables
+     */
+    protected function provideItem(array $uriVariables, ?string $clubId): ?VenueTrainingSlotResource
+    {
+        try {
+            return parent::provideItem($uriVariables, $clubId);
+        } catch (DriverException) {
+            return null;
+        }
     }
 
     /**
