@@ -611,6 +611,16 @@ clé `isActive` quitte ses gymnases ; après la conversion, le planning de saiso
 attente [version validée, version de travail, copie portant un gymnase supprimé depuis], « Charger » une version
 d'avant ne lève pas, la comparaison avec une version née après est vide. Chute attendue si la conversion oublie les
 copies, change l'identifiant ou garde `isActive`) ·
+`Integration/Migration/Lot11StructureLinksConversionTest` (axes *planning lifecycle* et *tenant isolation*, lot
+conception 11 PR 1 — NR de migration de données, obligatoire jusqu'à l'application en production : sur un décor de
+copies de passerelle, une passerelle par couple reste dans la structure de la saison [création et copie orpheline
+promues sous leur identifiant, doublon fusionné dans la ligne gardée avec son type] et chaque planning reçoit une
+case par passerelle, une ligne par cas : (a) cochée à l'intensité du planning, (b) cochée pour un club sans copie,
+(c) décochée si le planning validé est né avant la passerelle, cochée s'il est en préparation, (d) décochée ; aucune
+marque « à revoir ». `app:plans:convert-structure-links` range la passerelle de chaque copie de version en case
+[couple disparu : seulement dans la version en vigueur du planning de saison, équipes vivantes], convertit les deux
+clubs, se rejoue sans rien écrire ; `--check` rend 1 sur chacun de ses motifs ; `--preview` n'écrit rien et ne montre
+aucun identifiant. Chute attendue si un cas change de case, si un club est oublié ou si la commande réécrit) ·
 `Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
 chaque lecture d'une règle ou, depuis le lot 11, d'une case de passerelle dans `backend/src` dit quel plan elle lit :
 par une méthode déclarée de `ConstraintRepository` ou de la porte des cases `App\Plans\PlanLinks`, chacune nommant le

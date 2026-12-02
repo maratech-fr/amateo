@@ -1635,6 +1635,13 @@ jobs:
           # avec une version d'avant est vide. Sans ce gate, une copie non convertie ferait annoncer « des
           # modifications attendent la validation » à chaque club au déploiement, en passant le Lot Gate.
           FILES="$FILES tests/Integration/Migration/Lot6CopiesConversionTest.php"
+          # NR d'axe PLANNING LIFECYCLE + TENANT ISOLATION (lot conception 11, PR 1) — le jour de la conversion, chaque
+          # passerelle devient une passerelle de la structure de sa saison et chaque planning reçoit sa case, cochée ou
+          # non selon ce qu'il portait (cas a à d), sans marque « à revoir » ; la commande qui range la passerelle de
+          # chaque copie de version en case convertit chaque club, se rejoue sans rien écrire, et `--check` dit ce qui
+          # reste. Sans ce gate, une conversion fausse ferait respecter (ou oublier) une passerelle qu'un planning
+          # n'avait pas, au déploiement, en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Migration/Lot11StructureLinksConversionTest.php"
           # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, Restes PR 1) — une règle de planning
           # (`/api/constraints`) ne vise jamais l'équipe, le coach ou le gymnase d'un autre club, à la création comme à
           # la correction (422 nommé par portée, rien d'écrit, cible enregistrée inchangée) ; une règle de club ne garde
