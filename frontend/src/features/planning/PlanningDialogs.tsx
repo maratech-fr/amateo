@@ -21,8 +21,8 @@ export function PlanningDialogs({ p }: { p: PlanningModel }) {
     validateOpen, diagnostics, missingSessions, selectedSchedule, validateMutation, orphanImpact, announcement, setValidateOpen, validate, applyOpen, pendingImpact, applyMutation, setApplyOpen,
     applyPending, pendingUnlockSlotId, lockMutation, setPendingUnlockSlotId, evictDialog, teamNameOf, busy, confirmEvict, retryEvictDryRun, setEvictDialog, dropMenu, chooseTakePlace,
     chooseSwap, chooseMutualize, closeDropMenu, swapDialog, confirmSwap, retrySwapDryRun, setSwapDialog, mutualizeAtCaseDialog, mutualizeAtCaseMutation, mutualizeAtCaseError,
-    setMutualizeAtCaseDialog, doMutualizeAtCase, removeConfirm, confirmRemove, cancelRemove, reworkOpen, displayedPlanName, pendingChanges, rework, setReworkOpen, backToInForceOpen,
-    seasonInForce, loadMutation, setSelectedScheduleId, setBackToInForceOpen, loadConfirmOpen, unsavedSettingsLost, validScheduleId, setLoadConfirmOpen, seasonRegenConfirm,
+    setMutualizeAtCaseDialog, doMutualizeAtCase, removeConfirm, confirmRemove, cancelRemove, reworkOpen, displayedPlanName, pendingChanges, rework, setReworkOpen,
+    loadMutation, setSelectedScheduleId, loadConfirmOpen, unsavedSettingsLost, validScheduleId, setLoadConfirmOpen, seasonRegenConfirm,
     setSeasonRegenConfirm, regenerateMutation, setSessionLaunchedScheduleId, overlayRegenConfirm, setOverlayRegenConfirm, regenerateOverlayMutation, editedRegenConfirm,
     setEditedRegenConfirm, launchSeasonRegenerate, compareOpen, seasonComparisonId, viewMode, setCompareOpen, mutualizeOpen, selectedSlot, mutualizeAvailable, teams, tiers, slots,
     isSocle, venueNameOf, mutualizeMutation, mutualizeError, setMutualizeOpen, setMutualizeError, datesPlan, setDatesPlan, navigate,
@@ -181,21 +181,6 @@ export function PlanningDialogs({ p }: { p: PlanningModel }) {
         confirmLabel={PLANNING_TEXTS.rework}
         onConfirm={rework}
         onCancel={() => setReworkOpen(false)}
-      />
-
-      {/* Lot 5 — « Revenir au planning en vigueur » : les réglages reviennent à ceux de la version en vigueur. */}
-      <ConfirmDialog
-        open={backToInForceOpen}
-        title={PLANNING_TEXTS.backToInForceTitle}
-        description={PLANNING_TEXTS.backToInForceDescription}
-        confirmLabel={PLANNING_TEXTS.backToInForce}
-        onConfirm={() => {
-          if (null !== seasonInForce) {
-            loadMutation.mutate(seasonInForce.id, { onSuccess: (loaded) => setSelectedScheduleId(loaded.id) });
-          }
-          setBackToInForceOpen(false);
-        }}
-        onCancel={() => setBackToInForceOpen(false)}
       />
 
       {/* « Charger cette version », tout plan : les réglages du plan reviennent à ceux de la version. Il ne

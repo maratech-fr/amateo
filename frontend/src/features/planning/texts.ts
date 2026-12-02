@@ -51,8 +51,8 @@ export const PLANNING_TEXTS = {
     "Ce créneau vient d'une réservation de gymnase. En le déverrouillant, la prochaine génération pourra le déplacer ou le libérer — vérifiez auprès du gymnase avant de continuer.",
   loadVersionTitle: "Charger cette version ?",
   loadVersionDescription:
-    "Les réglages du planning reviennent à ceux de cette version, et son planning s'affiche. Aucune équipe, aucun gymnase, aucun coach n'est créé ni supprimé ; leurs noms et leurs contacts ne changent pas.",
-  loadVersionUnsavedLost: "Vos modifications non générées seront perdues.",
+    "Les séances et les réglages du planning reviennent à ceux de cette version. La structure du club ne change pas : équipes, gymnases et coachs restent ceux d'aujourd'hui, coach principal compris.",
+  loadVersionUnsavedLost: "Les réglages modifiés depuis la génération seront perdus.",
   // Version chargée : une version non chargée se consulte, ne se modifie pas.
   notLoadedBanner: (viewed: string, loaded: string, canLoad: boolean, reason?: string | null): string =>
     canLoad
@@ -109,21 +109,20 @@ export const PLANNING_TEXTS = {
   reworkTitle: (plan: string) => `Retravailler « ${plan} » ?`,
   reworkDescription: "Une copie de travail est créée. Le planning validé reste en vigueur, et rien ne change tant que vous ne validez pas cette copie.",
   reworkKeepsPending: "Vos modifications en attente sont gardées.",
-  pendingChangesBanner: "Des modifications attendent la validation.",
-  // Lot 5, PR 6 — « Valider ces modifications », sans régénérer, et ce que dit une validation.
-  applyPendingChanges: "Valider ces modifications",
-  applyPendingChangesTitle: "Valider ces modifications ?",
+  pendingChangesBanner: "Des modifications ont été faites depuis la validation de ce planning.",
+  // « Ne pas retravailler le planning » : la version en vigueur adopte les modifications, sans régénérer.
+  applyPendingChanges: "Ne pas retravailler le planning",
+  applyPendingChangesTitle: "Ne pas retravailler le planning ?",
   applyPendingChangesDescription: "Aucune séance ne change de place : rien n'est régénéré. Les modifications valent ensuite pour les matchs ; les plannings de période gardent leurs règles, leur grille et leurs séances.",
   noIncoherence: "Aucune incohérence avec le planning en vigueur.",
   incoherencesHeader: (n: number): string => (1 === n ? "1 incohérence avec le planning en vigueur :" : `${n} incohérences avec le planning en vigueur :`),
   incoherenceLine: (team: string, day: string, time: string, rule: string): string => `${team}, ${day} ${time} : ${rule}`,
-  incoherencesFollowUp: "Vous pouvez valider quand même, ou régénérer pour que le système replace ces séances.",
-  checkInconclusive: "Le contrôle n'a pas pu conclure. Vous pouvez valider, ou régénérer pour vérifier.",
+  incoherencesFollowUp: "Vous pouvez continuer quand même, ou retravailler le planning pour replacer ces séances.",
+  checkInconclusive: "Le contrôle n'a pas pu conclure. Vous pouvez continuer, ou retravailler le planning pour vérifier.",
   checkingCoherence: "Contrôle du planning en vigueur…",
   checkFailed: "Lecture impossible pour l'instant —",
   retry: "Réessayer",
   cancel: "Annuler",
-  validateNothingChanges: "Rien ne change par rapport au planning en vigueur.",
   // La phrase de lecture seule du dialogue de validation : tout planning validé se retravaille (lot 6).
   validateReadOnlyNote: "Le planning passera en lecture seule (« Validé »). Vous pourrez le retravailler pour le modifier.",
   validateChangesHeader: "Ce qui change par rapport au planning en vigueur :",
@@ -165,22 +164,19 @@ export const PLANNING_TEXTS = {
   validateKeepsPeriodPlans: "Vos plannings de période gardent leurs règles, leur grille et leurs séances.",
   // Chantier « bulle », PR 2 — sous la liste, quand elle porte un changement de structure (équipe, gymnase, coach).
   validateStructureNote: "Ceux que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
-  // Même annonce, autonome, dans « Valider ces modifications ».
+  // Même annonce, autonome, dans « Ne pas retravailler le planning ».
   applyStructureNote: "Les plannings de période que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
   // Bandeau de /planning d'un planning marqué par le serveur (même phrase que la carte de l'accueil).
   structureChangedNotice: COCKPIT_TEXTS.structureChangedNotice,
   coachTakesOver: (team: string, coach: string): string => `Les séances de ${team} sont désormais tenues par ${coach}.`,
   noMainCoachAnyMore: (team: string): string => `Les séances de ${team} n'ont plus de coach principal.`,
   changesToConfirmAgain: "Ce qui change a bougé depuis l'annonce : relisez la liste avant de confirmer.",
-  backToInForce: "Revenir au planning en vigueur",
-  backToInForceTitle: "Revenir au planning en vigueur ?",
-  backToInForceDescription: "Les réglages du planning reviennent à ceux de la version en vigueur. Vos modifications en attente sont perdues. Les versions de travail restent dans la liste.",
   planningViewLabel: "Vue du planning",
   generating: "Génération…",
   regenerate: "Régénérer",
   regenerateKeepsLocks: "Vos créneaux verrouillés sont conservés à la régénération.",
   loadVersion: "Charger cette version",
-  loadVersionAlreadyCurrent: "Déjà le contexte courant — rien à recharger (utilisez « Régénérer »)",
+  loadVersionAlreadyCurrent: "Version déjà chargée : rien à recharger.",
   loadVersionHint: "Remet les réglages du planning comme à la génération de cette version, sans régénérer",
   // SlotDetail
   closeLabel: "Fermer",

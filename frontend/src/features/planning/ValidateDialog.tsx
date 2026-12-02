@@ -30,9 +30,9 @@ export interface ChangesAnnouncement {
 }
 
 /**
- * Ce que change la validation (lot 5) : la liste famille par famille (ou « rien ne change ») ; au dialogue de
+ * Ce que change la validation (lot 5) : la liste famille par famille (rien quand rien ne change) ; au dialogue de
  * validation du planning de saison, la phrase qui dit que les plannings de période gardent leurs règles, leur grille
- * et leurs séances (ADR-0008) — « Valider ces modifications » le dit déjà dans son introduction. Le serveur décide ;
+ * et leurs séances (ADR-0008) — « Ne pas retravailler le planning » le dit déjà dans son introduction. Le serveur décide ;
  * l'écran affiche.
  */
 function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcement: ChangesAnnouncement; keepsPeriodPlansNote?: boolean }) {
@@ -46,9 +46,7 @@ function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcem
   const touchesStructure = lines.some((line) => line.structure);
   return (
     <div className="mt-3 text-sm text-foreground">
-      {0 === lines.length ? (
-        <p>{PLANNING_TEXTS.validateNothingChanges}</p>
-      ) : (
+      {0 === lines.length ? null : (
         <>
           <p>{PLANNING_TEXTS.validateChangesHeader}</p>
           <ul className="mt-1 list-disc pl-5">
@@ -80,7 +78,7 @@ function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcem
           {touchesStructure ? <> {PLANNING_TEXTS.validateStructureNote}</> : null}
         </p>
       ) : touchesStructure ? (
-        // « Valider ces modifications » (où se valide un changement de coach principal) : la même annonce, autonome.
+        // « Ne pas retravailler le planning » (où se valide un changement de coach principal) : la même annonce, autonome.
         <p className="mt-2">{PLANNING_TEXTS.applyStructureNote}</p>
       ) : null}
     </div>
@@ -186,7 +184,7 @@ export function ValidateDialog({ hasAlerts, missingSessions, siblingCount, busy,
 }
 
 /**
- * Lot 5 — « Valider ces modifications », sans régénérer : ce qui change, puis le contrôle d'incohérences du serveur
+ * Lot 5 — « Ne pas retravailler le planning », sans régénérer : ce qui change, puis le contrôle d'incohérences du serveur
  * avec le planning en vigueur (règles cassées nommées, séances manquantes, contrôle non concluant). Le contrôle
  * avertit, il ne bloque pas : la confirmation reste possible dès que l'annonce est lue.
  */
@@ -207,7 +205,7 @@ export function ApplyPendingChangesDialog({ impact, loading, failed, busy, onRet
             {PLANNING_TEXTS.cancel}
           </Button>
           <Button size="sm" onClick={onConfirm} disabled={busy || loading || failed || undefined === impact}>
-            {PLANNING_TEXTS.validate}
+            {PLANNING_TEXTS.applyPendingChanges}
           </Button>
         </>
       }

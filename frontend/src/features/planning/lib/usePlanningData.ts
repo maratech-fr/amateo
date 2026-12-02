@@ -14,7 +14,7 @@ import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/
 import { useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
 
-import { type Slot } from "../api";
+import { ChangesToConfirmError, type Slot } from "../api";
 import { PLANNING_TEXTS } from "../texts";
 import { useCategories, useConstraints, useDeleteSchedule, useDiagnostics, useFillSchedule, useLoadVersion, useMutualizeSlot, useApplyPendingChanges, usePendingChanges, usePendingImpact, usePlacedConflicts, useRegenerate, useRegenerateOverlay, useReworkSchedule, useSchedules, useSlots, useSocleDeviation, useStructureHash, useTrainingSlots, useVenueOccupancies } from "../queries";
 import { usePlanningStore } from "../store";
@@ -238,13 +238,12 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
   const selectedSchedule = displayed;
   // « Retravailler » le planning en vigueur, de saison (lot 5) comme de période (lot 6), et ce qui attend la
   // validation, sur l'écran de la version en vigueur (page autonome, hors portée période) : le serveur calcule,
-  // l'écran annonce. « Revenir au planning en vigueur » charge la version en vigueur.
+  // l'écran annonce.
   const reworkMutation = useReworkSchedule();
   const [reworkOpen, setReworkOpen] = useState(false);
-  const [backToInForceOpen, setBackToInForceOpen] = useState(false);
   const pendingChanges = usePendingChanges(!embedded && !scoped && null !== selectedSchedule && isSeasonPlanType(selectedSchedule.planType) ? selectedSchedule.schedulePlanId : null);
   const seasonInForce = schedules.find((s) => true === s.isChosen && isSeasonPlanType(s.planType)) ?? null;
-  // Lot 5, PR 6 — « Valider ces modifications », sans régénérer : offert quand du froid attend (pas une simple version
+  // Lot 5, PR 6 — « Ne pas retravailler le planning », sans régénérer : offert quand du froid attend (pas une simple version
   // de travail). L'annonce, contrôle d'incohérences compris, ne se lit qu'à l'ouverture du dialogue.
   const [applyOpen, setApplyOpen] = useState(false);
   const pendingImpact = usePendingImpact(applyOpen ? (seasonInForce?.schedulePlanId ?? null) : null);
@@ -256,7 +255,15 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
     if (null === planId || undefined === token) {
       return;
     }
-    applyMutation.mutate({ planId, confirmChanges: token }, { onSuccess: () => setApplyOpen(false) });
+    // Un refus autre que « la liste a bougé » ferme la fenêtre : l'écran relu dit le nouvel état (le hook relit).
+    applyMutation.mutate({ planId, confirmChanges: token }, {
+      onSuccess: () => setApplyOpen(false),
+      onError: (error) => {
+        if (!(error instanceof ChangesToConfirmError)) {
+          setApplyOpen(false);
+        }
+      },
+    });
   };
   const rework = () => {
     if (null === validScheduleId) {
@@ -400,7 +407,7 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
     seasonRegenConfirm, setSeasonRegenConfirm, editedRegenConfirm, setEditedRegenConfirm, overlayRegenConfirm, setOverlayRegenConfirm,
     mutualizeMutation, mutualizeOpen, setMutualizeOpen, mutualizeError, setMutualizeError, diagnosticsCollapsed, setDiagnosticsCollapsed,
     validateOpen, setValidateOpen, validateMutation, orphanImpact, announcement, validate,
-    selectedSchedule, reworkOpen, setReworkOpen, backToInForceOpen, setBackToInForceOpen, pendingChanges, seasonInForce, applyOpen, setApplyOpen, pendingImpact, applyMutation, coldPending, applyPending, rework,
+    selectedSchedule, reworkOpen, setReworkOpen, pendingChanges, seasonInForce, applyOpen, setApplyOpen, pendingImpact, applyMutation, coldPending, applyPending, rework,
     editingPlanningName, setEditingPlanningName, renamePlanning, overlayDeleteEntryId, displayedPlan, displayedPlanName, displayedClosurePlan, structurePlanId, structureMarked, datesPlan, setDatesPlan,
     showGenerationWaiting, isReadOnly, canManage, gesturesReadOnly, notLoaded, loadBlockedReason, gesturesBlockedReason, loadedVersion, loadedLabel, showNotLoadedBanner, laterVersionId, openWorkVersionId,
     structureChanged, regenerateDisabled, unsavedSettingsLost, actionBusy,

@@ -640,7 +640,7 @@ export function useValidateSchedule() {
 }
 
 /**
- * Lot 5 — ce que change « Valider ces modifications » (`GET /schedule_plans/{id}/pending-impact`), contrôle
+ * Lot 5 — ce que change « Ne pas retravailler le planning » (`GET /schedule_plans/{id}/pending-impact`), contrôle
  * d'incohérences compris. Armé (planId non nul) seulement quand le dialogue est ouvert ; `staleTime: 0` : la liste
  * confirmée doit être celle du moment.
  */
@@ -653,12 +653,20 @@ export function usePendingImpact(planId: string | null) {
   });
 }
 
-/** Lot 5 — « Valider ces modifications » : la version en vigueur adopte ce qui attend, sans régénérer. */
+/** Lot 5 — « Ne pas retravailler le planning » : la version en vigueur adopte ce qui attend, sans régénérer. */
 export function useApplyPendingChanges() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ planId, confirmChanges }: { planId: string; confirmChanges: string }) => planningApi.applyPendingChanges(planId, confirmChanges),
-    onError: (error) => changesToConfirmFeedback(queryClient, error),
+    onError: (error) => {
+      changesToConfirmFeedback(queryClient, error);
+      // Tout autre refus (dont `work_version_open`, ouverte dans un autre onglet) : l'écran relit ce qui attend et les
+      // versions, pour que le bandeau suive l'état du serveur.
+      if (!(error instanceof ChangesToConfirmError)) {
+        void queryClient.invalidateQueries({ queryKey: ["pending-changes"] });
+        void queryClient.invalidateQueries({ queryKey: ["schedules"] });
+      }
+    },
     onSuccess: () => {
       // Le coach des séances en vigueur change : le planning, le
       // cockpit, les conflits et ce qui attend se relisent.

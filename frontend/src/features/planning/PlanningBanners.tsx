@@ -16,7 +16,7 @@ import type { PlanningModel } from "./lib/usePlanningView";
 export function PlanningBanners({ p }: { p: PlanningModel }) {
   const {
     showGenerationWaiting, selectedSchedule, structureChanged, isReadOnly, notLoaded, structureMarked, structurePlanId, canManage, pendingChanges, seasonInForce, coldPending,
-    actionBusy, applyMutation, setApplyOpen, regenerateDisabled, launchSeasonRegenerate, setBackToInForceOpen, allSchedulePlans, displayedPlan, entryConflicts,
+    actionBusy, applyMutation, setApplyOpen, setReworkOpen, allSchedulePlans, displayedPlan, entryConflicts,
     showNotLoadedBanner, loadedVersion, loadedLabel, schedules, loadBlockedReason, setSelectedScheduleId, laterVersionId, openWorkVersionId, displayed,
     validScheduleId, displayedConflicts, embedded, scoped, placedConflicts,
   } = p;
@@ -43,25 +43,22 @@ export function PlanningBanners({ p }: { p: PlanningModel }) {
       {/* Bulle, PR 2 — « La structure du club a changé : ce planning est à revoir. », planning validé compris. */}
       {!showGenerationWaiting && structureMarked && null !== structurePlanId ? <StructureChangedBanner planId={structurePlanId} canManage={canManage} /> : null}
 
-      {/* Lot 5 — des modifications attendent la validation du planning de saison (réglages froids changés depuis
-          la version en vigueur, ou une version de travail chargée) : annoncé sur l'écran de la version en vigueur. */}
-      {!showGenerationWaiting && true === pendingChanges.data?.pending ? (
+      {/* La structure décide, le planning suit : des modifications faites depuis la validation du planning de saison
+          n'offrent que deux gestes, « Ne pas retravailler le planning » et « Retravailler » ; aucun bouton ne les annule.
+          Une version de travail ouverte les portera : le second bandeau (plus bas) parle seul. */}
+      {!showGenerationWaiting && coldPending && true !== pendingChanges.data?.hasWorkVersion ? (
         <NoticeBanner tone="warning" role="status" className="mb-4" message={PLANNING_TEXTS.pendingChangesBanner}>
           {canManage && null !== seasonInForce ? (
             <div className="flex flex-wrap gap-2">
-              {coldPending ? (
-                <Button size="sm" disabled={actionBusy || applyMutation.isPending} onClick={() => setApplyOpen(true)}>
-                  {PLANNING_TEXTS.applyPendingChanges}
-                </Button>
-              ) : null}
-              {coldPending ? (
-                <Button size="sm" variant="outline" className="border-foreground/40 bg-card" disabled={actionBusy || regenerateDisabled} onClick={() => launchSeasonRegenerate(seasonInForce.id)}>
-                  {PLANNING_TEXTS.regenerate}
-                </Button>
-              ) : null}
-              <Button size="sm" variant="outline" className="border-foreground/40 bg-card" disabled={actionBusy} onClick={() => setBackToInForceOpen(true)}>
-                {PLANNING_TEXTS.backToInForce}
+              <Button size="sm" disabled={actionBusy || applyMutation.isPending} onClick={() => setApplyOpen(true)}>
+                {PLANNING_TEXTS.applyPendingChanges}
               </Button>
+              {/* « Retravailler » part de la version en vigueur : offert quand c'est elle qu'on regarde (comme la barre d'outils). */}
+              {true === selectedSchedule?.isChosen ? (
+                <Button size="sm" variant="outline" className="border-foreground/40 bg-card" disabled={actionBusy} onClick={() => setReworkOpen(true)}>
+                  {PLANNING_TEXTS.rework}
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </NoticeBanner>

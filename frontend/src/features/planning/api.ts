@@ -1132,7 +1132,7 @@ export interface PendingIncoherence {
 }
 
 /**
- * Lot 5 — ce que change « Valider ces modifications » : la forme de {@link ValidateImpact}, plus le contrôle
+ * Lot 5 — ce que change « Ne pas retravailler le planning » : la forme de {@link ValidateImpact}, plus le contrôle
  * d'incohérences avec le planning en vigueur (règles cassées, séances manquantes, contrôle non concluant).
  */
 export interface PendingImpact extends ValidateImpact {
@@ -1146,7 +1146,7 @@ export interface PendingImpact extends ValidateImpact {
 export const getPendingImpact = (planId: string): Promise<PendingImpact> => api.get(`schedule_plans/${planId}/pending-impact`).json<PendingImpact>();
 
 /**
- * « Valider ces modifications » (lot 5) : la version en vigueur adopte ce qui attend, sans régénérer, sur le jeton de
+ * « Ne pas retravailler le planning » (lot 5) : la version en vigueur adopte ce qui attend, sans régénérer, sur le jeton de
  * la liste annoncée. Une liste qui a changé depuis → {@link ChangesToConfirmError} ; tout autre refus remonte tel quel.
  */
 export async function applyPendingChanges(planId: string, confirmChanges: string): Promise<{ id: string }> {
