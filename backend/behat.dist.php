@@ -20,6 +20,7 @@ use App\Tests\Behat\DiscoveryCreditContext;
 use App\Tests\Behat\ExportContext;
 use App\Tests\Behat\FbiCorrectionContext;
 use App\Tests\Behat\FbiErrorLedgerContext;
+use App\Tests\Behat\FederalMatchContext;
 use App\Tests\Behat\FixtureReviewContext;
 use App\Tests\Behat\InvitationContext;
 use App\Tests\Behat\KeepSeasonSlotsContext;
@@ -100,6 +101,11 @@ return (new Config)
                 new Suite('placement')
                     ->withPaths('%paths.base%/features/placement-des-matchs.feature')
                     ->withContexts(MatchPlacementContext::class),
+            )
+            ->withSuite(
+                new Suite('match-federal')
+                    ->withPaths('%paths.base%/features/un-match-federal-vient-de-fbi.feature')
+                    ->withContexts(FederalMatchContext::class),
             )
             ->withSuite(
                 new Suite('fermeture-matchs')

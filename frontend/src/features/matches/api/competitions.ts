@@ -15,6 +15,11 @@ export interface Competition {
   id: string;
   name: string;
   competitionType: string;
+  /**
+   * D'où viennent ses matchs : `FBI` = de la fédération, jamais créés à la main ; `MANUAL` = du club. Toujours servi ;
+   * optionnel côté TS (patron `defaultFriendly`).
+   */
+  source?: "FBI" | "MANUAL";
   /** « Amicaux », la compétition d'office de la saison : un match posé sans compétition y est rangé. */
   defaultFriendly?: boolean;
   /** Les équipes engagées — une pour une compétition de division. */

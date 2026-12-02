@@ -67,6 +67,18 @@ describe("FixtureFormDialog", () => {
     expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual(["comp-amicaux", "comp-1"]);
   });
 
+  // Lot 6, restes A2 : les matchs d'une compétition FBI viennent de FBI, le serveur refuse de les créer à la main
+  // (422) ; la création n'offre donc jamais une compétition FBI, « Amicaux » et les compétitions du club restent.
+  it("la création n'offre aucune compétition FBI de l'équipe, « Amicaux » et les compétitions du club restent", () => {
+    const engagedTeam1 = [{ teamId: "team-1", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: null }];
+    const federal = { id: "comp-fbi", engagements: engagedTeam1, name: "Championnat fédéral", competitionType: "CHAMPIONSHIP", defaultFriendly: false, source: "FBI" } as Competition;
+    const clubOwn = { id: "comp-club", engagements: engagedTeam1, name: "Tournoi du club", competitionType: "CUP", defaultFriendly: false, source: "MANUAL" } as Competition;
+    renderWithProviders(<FixtureFormDialog teams={teams} tiers={tiers} competitions={[amicaux, federal, clubOwn]} onClose={vi.fn()} />);
+
+    const options = within(screen.getByRole("combobox", { name: MATCHES_TEXTS.fixtureCompetitionLabel })).getAllByRole("option");
+    expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual(["comp-amicaux", "comp-club"]);
+  });
+
   it("sans « Amicaux » servie, la première option porte le libellé d'office et la valeur \"\"", () => {
     renderWithProviders(<FixtureFormDialog teams={teams} tiers={tiers} competitions={competitions} onClose={vi.fn()} />);
 

@@ -157,21 +157,14 @@ Fonctionnalité: Une rencontre importée dit si elle est traitée
     Quand je dépose un fichier FBI dont l'adversaire porte un suffixe numéroté
     Alors le libellé de l'adversaire importé est sans suffixe
 
-  Plan du scénario: Le club choisit le dimanche d'une coupe ; le fichier FBI garde la main sur la date
-    Une coupe tirée un samedi se joue le samedi ou le dimanche, au choix du club : le gestionnaire change
-    la date par « Modifier le match ». Tant que FBI porte le samedi, un re-dépôt remet la date du fichier
-    sur une coupe non placée ; placée, hors de la semaine du match, l'écart de date est à trancher et le
-    dimanche tient. C'est la règle de date de tout match, la coupe n'y fait pas exception.
+  Scénario: Une division de coupe fait naître une coupe, dont le jour se choisit dans FBI et arrive par le fichier
+    Le samedi ou le dimanche d'une coupe se choisit dans FBI : « Modifier le match » ne change jamais la
+    date d'un match venu de FBI (un-match-federal-vient-de-fbi.feature). Le re-dépôt porte le jour du
+    fichier sur une coupe non placée ; placée, la règle de date de tout match s'applique (premier scénario).
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
     Et une équipe jetable et un gymnase jetable « GYM BEHAT »
-    Et un accès match le samedi et le dimanche sur « GYM BEHAT »
+    Et un accès match le samedi sur « GYM BEHAT »
     Quand je dépose un fichier FBI d'une coupe avec un match à domicile le samedi au gymnase « GYM BEHAT » à 15h30
     Alors la division de coupe a fait naître une coupe
-    Quand je passe la coupe au dimanche par « Modifier le match », <geste>
-    Et je re-dépose le même fichier de coupe
-    Alors la coupe <issue>
-
-    Exemples:
-      | geste                                        | issue                                                     |
-      | sans la placer                               | est revenue au samedi du fichier                          |
-      | et la place au gymnase « GYM BEHAT » à 15h30 | garde son dimanche, placée, et l'écart de date est à trancher |
+    Quand je re-dépose le fichier de coupe, FBI l'ayant passée au dimanche
+    Alors la coupe porte le dimanche du fichier

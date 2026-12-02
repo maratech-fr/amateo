@@ -309,7 +309,9 @@ final class EngagedTeamGuardTest extends WebTestCase
             $this->request('PUT', \sprintf('/api/fixtures/%s', $fixture->getId()), $this->fixtureBody($fixture, $competitionId));
 
             self::assertResponseStatusCodeSame(422, 'un match connu de la fédération ne passe pas dans ' . $target);
-            self::assertStringContainsString('Ce match est connu de la fédération : il reste dans sa compétition.', (string) $this->client->getResponse()->getContent());
+            // Lot 6, restes A2 : le match est d'une compétition FBI, sa compétition ne se modifie plus à la main — le refus
+            // général d'un match fédéral parle (`un-match-federal-vient-de-fbi.feature`).
+            self::assertStringContainsString('Ce match vient de FBI : son équipe, sa compétition, sa date, son adversaire et son côté ne se modifient pas ici.', (string) $this->client->getResponse()->getContent());
             self::assertSame($championshipId, $this->em->getConnection()->fetchOne('SELECT competition_id FROM fixture WHERE id = ?', [$fixture->getId()]), 'le match reste dans son championnat');
         }
 

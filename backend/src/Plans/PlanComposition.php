@@ -59,6 +59,12 @@ final class PlanComposition
     public const string VENUE_PERIOD_SETTING_DQL = self::VENUE_DIFFERS_FROM_DEFAULT_DQL
         . ' AND NOT EXISTS (SELECT 1 FROM App\Entity\SchedulePlan venuePlan WHERE venuePlan.id = e.schedulePlanId AND venuePlan.type = \'SEASON\')';
 
+    /** SQL (alias `l`, une ligne de plan) : la ligne appartient au club du contexte (le GUC que lit la RLS). */
+    private const string LINE_OF_CURRENT_CLUB_SQL = 'l.club_id::text = current_setting(\'app.club_id\', true)';
+
+    /** SQL (alias `p` sur `schedule_plan`) : le plan appartient au club du contexte. */
+    private const string PLAN_OF_CURRENT_CLUB_SQL = 'p.club_id::text = current_setting(\'app.club_id\', true)';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly InForce $inForce,
@@ -231,7 +237,8 @@ final class PlanComposition
 
     /**
      * Les équipes et les gymnases décochés d'un plan, lus sur ses lignes (lot 6, PR 4) : ce que la demande au moteur, le
-     * Récap et les guichets écartent. Une ligne absente ne décoche rien.
+     * Récap et les guichets écartent. Une ligne absente ne décoche rien. Bornée au club du contexte, en plus de la RLS :
+     * le plan d'un autre club ne décoche rien.
      *
      * @return array{teams: array<string, true>, venues: array<string, true>}
      */
@@ -239,10 +246,10 @@ final class PlanComposition
     {
         $connection = $this->entityManager->getConnection();
         $unchecked = ['teams' => [], 'venues' => []];
-        foreach ($connection->fetchFirstColumn('SELECT team_id FROM plan_team WHERE schedule_plan_id = :p AND NOT participates', ['p' => $planId]) as $teamId) {
+        foreach ($connection->fetchFirstColumn('SELECT team_id FROM plan_team l WHERE l.schedule_plan_id = :p AND NOT l.participates AND ' . self::LINE_OF_CURRENT_CLUB_SQL, ['p' => $planId]) as $teamId) {
             $unchecked['teams'][(string) $teamId] = true;
         }
-        foreach ($connection->fetchFirstColumn('SELECT venue_id FROM plan_venue WHERE schedule_plan_id = :p AND NOT participates', ['p' => $planId]) as $venueId) {
+        foreach ($connection->fetchFirstColumn('SELECT venue_id FROM plan_venue l WHERE l.schedule_plan_id = :p AND NOT l.participates AND ' . self::LINE_OF_CURRENT_CLUB_SQL, ['p' => $planId]) as $venueId) {
             $unchecked['venues'][(string) $venueId] = true;
         }
 
@@ -251,7 +258,8 @@ final class PlanComposition
 
     /**
      * Le plan a des équipes (ou des gymnases), et aucune ne participe : il est voué à l'échec (lot 6, PR 4). Rend
-     * `['teams' => bool, 'venues' => bool]`, vrai quand rien de cette sorte n'est coché.
+     * `['teams' => bool, 'venues' => bool]`, vrai quand rien de cette sorte n'est coché. Bornée au club du contexte, en
+     * plus de la RLS : le plan d'un autre club n'est jamais « rien de coché ».
      *
      * @return array{teams: bool, venues: bool}
      */
@@ -259,9 +267,9 @@ final class PlanComposition
     {
         $connection = $this->entityManager->getConnection();
         $none = static fn (string $kind): bool => (bool) $connection->fetchOne(
-            \sprintf('SELECT EXISTS (SELECT 1 FROM %1$s o JOIN schedule_plan p ON p.season_id = o.season_id WHERE p.id = :p)'
-                . ' AND NOT EXISTS (SELECT 1 FROM %1$s o JOIN schedule_plan p ON p.season_id = o.season_id WHERE p.id = :p'
-                . ' AND NOT EXISTS (SELECT 1 FROM plan_%1$s l WHERE l.schedule_plan_id = p.id AND l.%1$s_id = o.id AND NOT l.participates))', $kind),
+            \sprintf('SELECT EXISTS (SELECT 1 FROM %1$s o JOIN schedule_plan p ON p.season_id = o.season_id WHERE p.id = :p AND %2$s)'
+                . ' AND NOT EXISTS (SELECT 1 FROM %1$s o JOIN schedule_plan p ON p.season_id = o.season_id WHERE p.id = :p AND %2$s'
+                . ' AND NOT EXISTS (SELECT 1 FROM plan_%1$s l WHERE l.schedule_plan_id = p.id AND l.%1$s_id = o.id AND NOT l.participates))', $kind, self::PLAN_OF_CURRENT_CLUB_SQL),
             ['p' => $planId],
         );
 

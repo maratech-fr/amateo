@@ -526,7 +526,7 @@ Les trois refus de l'API ne sont vus que par un script : aucun écran ne fait ce
 10. Pas de clé étrangère de `plan_constraint` vers la contrainte dans ce lot.
 11. L'identifiant calculé d'une ligne de règle du plan de saison n'a pas les marques de version d'un identifiant standard ; il est valide pour la colonne.
 12. Le moteur garde deux mots pour « dur » ; la clé `teams[].forcedVenueId` reste, toujours nulle, jusqu'au prochain changement de contrat.
-13. Un script qui envoie `matchDay`, `forcedVenueId` ou un plan à une API qui ne les lit pas n'est pas refusé : le champ est ignoré.
+13. Un script qui envoie `matchDay`, `forcedVenueId` ou `schedulePlanId` aux API des équipes, des règles de match ou des habitudes de match reçoit un 422 qui nomme le champ : il n'est jamais ignoré (`AbstractStateProcessor::refuseUnreadFields`).
 14. Une copie de version d'une base de travail qui portait un gymnase imposé en colonne le perd ; aucune en production.
 15. Les migrations des PR 2, 3, 5 et 6 s'annulent sur des données hors attendu ; les mesures 1, 2, 4, 5, 6 et 7 se refont juste avant la mise en production.
 16. Côté planning de saison, aucun texte ne dit qu'un plan de vacances commencé garde sa règle de trajet. Le Récap n'annonce pas un trajet « Ignorée », comme aujourd'hui.

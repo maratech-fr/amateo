@@ -42,7 +42,8 @@ export function FixtureFormDialog({ teams, tiers, competitions, fixture = null, 
 
   const valid = "" !== teamId && "" !== matchDate && "" !== opponentLabel.trim();
   const busy = createFixture.isPending || updateFixture.isPending;
-  const teamCompetitions = competitions.filter((c) => true !== c.defaultFriendly && engagementsOf(c).some((engagement) => engagement.teamId === teamId));
+  // Les matchs d'une compétition FBI viennent de la fédération : le serveur refuse d'en créer ou d'y en ranger un.
+  const teamCompetitions = competitions.filter((c) => true !== c.defaultFriendly && "FBI" !== c.source && engagementsOf(c).some((engagement) => engagement.teamId === teamId));
 
   const submit = (): void => {
     if (!valid) {

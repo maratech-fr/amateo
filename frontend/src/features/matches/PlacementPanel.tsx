@@ -428,11 +428,20 @@ export function PlacementPanel({
             ) : null}
 
             <div className="grid grid-cols-2 gap-1.5 border-t border-border pt-2">
-              <Button variant="outline" size="sm" disabled={busy} onClick={onEdit}>
-                <Pencil className="size-3.5" />
-                {MATCHES_TEXTS.panelEdit}
-              </Button>
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              {/* Un match suivi par la fédération ne se modifie pas à la main (refusé par le serveur) ; il se supprime. */}
+              {false === fixture.fbiTracked ? (
+                <Button variant="outline" size="sm" disabled={busy} onClick={onEdit}>
+                  <Pencil className="size-3.5" />
+                  {MATCHES_TEXTS.panelEdit}
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                className={false === fixture.fbiTracked ? undefined : "col-span-2"}
+                onClick={() => setConfirmDelete(true)}
+              >
                 <Trash2 className="size-3.5" />
                 {MATCHES_TEXTS.panelDelete}
               </Button>
