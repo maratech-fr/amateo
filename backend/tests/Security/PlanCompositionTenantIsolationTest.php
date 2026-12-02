@@ -66,8 +66,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * `Integration/Api/SchedulePlanAlertSeenTest::testAnotherClubManagerCannotMarkTheStructureSeen` ; qui est marqué dans le
  * club, `Integration/Service/DeletionImpactParityTest::testTheAnnouncedPlansAreTheTouchedOnesAndOnlyTheUnfinishedAreMarked`.
  *
- * Chantier « bulle », PR 3a (ligne 19 du plan) : les règles et les passerelles, rangées dans leur plan, ne désignent
- * jamais le plan d'un autre club (clé composée en base), et aucune API ne laisse choisir leur plan.
+ * Chantier « bulle », PR 3a (ligne 19 du plan) : les règles, rangées dans leur plan, ne désignent jamais le plan d'un
+ * autre club (clé composée en base), et aucune API ne laisse choisir leur plan. Lot 11 : la passerelle vit dans la
+ * structure de sa saison, jamais lue chez un autre club ; sa case par planning porte la même clé composée.
  *
  * Bloquant : step `Blocking suite` de `ci.yml` et `docs/testing/blocking-tests.md`.
  */
@@ -98,7 +99,8 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     public static function rulesAndLinksRoutes(): iterable
     {
         yield 'règles' => ['constraints'];
-        yield 'passerelles' => ['team_links'];
+        // Lot 11 : la passerelle ne se lit plus par plan (`?schedulePlanId=` refusé 422, `Api/PlanRulesApiTest`) ; sa
+        // lecture par saison est gardée par {@see testALinkOfAnotherClubIsNeverReadBySeasonOrTeam}.
     }
 
     /** @return iterable<string, array{0: string, 1: string, 2: string, 3: array<string, mixed>}> route, table, colonne de l'objet, corps */
@@ -282,8 +284,8 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
-     * Isolation (bulle, PR 3a, ligne 19 du plan) : une règle ou une passerelle rangée dans son plan ne désigne jamais le
-     * plan d'un autre club — la clé composée (plan, club) la refuse en base, quel que soit l'écrivain. Une clé simple vers
+     * Isolation (bulle, PR 3a, ligne 19 du plan) : une règle ou une case de passerelle (lot 11) rangée dans son plan ne
+     * désigne jamais le plan d'un autre club — la clé composée (plan, club) la refuse en base, quel que soit l'écrivain. Une clé simple vers
      * le plan ne suffirait pas : la vérification d'une clé étrangère ne voit pas la RLS. Jumeau cité, la structure à la
      * conversion : {@see Lot4MigrationChainTest::testTheConversionGivesEveryRuleAndLinkItsSeasonPlan}.
      */
@@ -300,12 +302,17 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         self::assertSame('23503', $this->refusalOf($connection, $rule, [$this->a['club']->getId(), $this->a['season']->getId(), $bSeasonPlan]), 'une règle du club A ne désigne jamais le planning de saison du club B');
         self::assertNull($this->refusalOf($connection, $rule, [$this->a['club']->getId(), $this->a['season']->getId(), $aSeasonPlan]), 'témoin : une règle du club A désigne son propre planning de saison');
 
+        // Lot 11 (T2) : la passerelle vit dans la structure, sans plan ; c'est sa case qui est rangée dans un plan. La
+        // passerelle de structure et sa case naissent dans la même instruction, annulée après coup.
         $teams = [$this->a['team'], $secondTeam];
         sort($teams);
-        $link = 'INSERT INTO team_link (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, team_a_id, team_b_id, link_type, training_intensity)'
-            . ' VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, ?, ?, \'NOT_SIMULTANEOUS\', \'PREFERRED\')';
-        self::assertSame('23503', $this->refusalOf($connection, $link, [$this->a['club']->getId(), $this->a['season']->getId(), $bSeasonPlan, ...$teams]), 'une passerelle du club A ne désigne jamais le planning de saison du club B');
-        self::assertNull($this->refusalOf($connection, $link, [$this->a['club']->getId(), $this->a['season']->getId(), $aSeasonPlan, ...$teams]), 'témoin : une passerelle du club A désigne son propre planning de saison');
+        $case = 'WITH l AS (INSERT INTO team_link (id, version, created_at, updated_at, club_id, season_id, team_a_id, team_b_id, link_type, training_intensity)'
+            . ' VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, ?, ?, \'NOT_SIMULTANEOUS\', \'PREFERRED\') RETURNING id)'
+            . ' INSERT INTO plan_team_link (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, team_link_id, team_a_id, team_b_id, participates, training_intensity)'
+            . ' SELECT gen_random_uuid(), 1, now(), now(), ?, ?, ?, l.id, ?, ?, true, \'PREFERRED\' FROM l';
+        $of = fn (string $plan): array => [$this->a['club']->getId(), $this->a['season']->getId(), ...$teams, $this->a['club']->getId(), $this->a['season']->getId(), $plan, ...$teams];
+        self::assertSame('23503', $this->refusalOf($connection, $case, $of($bSeasonPlan)), 'la case de passerelle du club A ne désigne jamais le planning de saison du club B');
+        self::assertNull($this->refusalOf($connection, $case, $of($aSeasonPlan)), 'témoin : la case de passerelle du club A désigne son propre planning de saison');
         $this->clearGuc();
     }
 
@@ -335,11 +342,10 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
-     * Abus (lot 6, PR 8b) : le club A qui lit les règles ou les passerelles d'un plan du club B, par
-     * `?schedulePlanId=`, reçoit 404 et aucune ligne. La lecture est ici la PREMIÈRE requête du test : le plan du club B,
-     * posé au décor, est encore en mémoire du gestionnaire d'entités. Un plan cherché par `find()` y serait trouvé sans le
-     * filtre du club ; la garde le cherche sous ce filtre (`findOneBy`). Jumeau en écriture :
-     * {@see testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub}.
+     * Abus (lot 6, PR 8b) : le club A qui lit les règles d'un plan du club B, par `?schedulePlanId=`, reçoit 404 et
+     * aucune ligne. La lecture est ici la PREMIÈRE requête du test : le plan du club B, posé au décor, est encore en
+     * mémoire du gestionnaire d'entités. Un plan cherché par `find()` y serait trouvé sans le filtre du club ; la garde
+     * le cherche sous ce filtre (`findOneBy`). Jumeau en écriture : {@see testTheRuleApiNeverLetsTheCallerChooseThePlan}.
      */
     #[DataProvider('rulesAndLinksRoutes')]
     public function testAPlanOfAnotherClubIsNeverReadByItsRulesOrLinks(string $route): void
@@ -351,30 +357,29 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
-     * Abus (lot 6, PR 8b, contrat §5) : `/api/team_links` range une passerelle dans le plan qu'elle nomme, mais seulement
-     * dans un plan du club appelant. Le gestionnaire du club A qui nomme le planning de saison ou les vacances du club B
-     * reçoit 404, et aucune passerelle ne nomme un plan du club B ; témoin : nommer ses propres vacances y range la
-     * passerelle, et nulle part ailleurs. Jumeau (même 404 qu'un plan inconnu, au corps près) : `Api/PlanRulesApiTest`.
+     * Abus (lot 11, T1) : la passerelle vit dans la structure de sa saison et se lit par `?seasonId=` ou `?teamId=`. Le
+     * gestionnaire du club A qui nomme la saison ou l'équipe du club B ne reçoit jamais la passerelle du club B ; témoin :
+     * la saison et l'équipe du club A rendent la sienne. Créer une passerelle en nommant un plan, du club B compris, est
+     * refusé 422 sans rien écrire : jumeau cité, `Api/PlanRulesApiTest::testALinkIsNeverCreatedNorListedInAPlan`.
      */
-    public function testTheLinkApiOnlyStoresIntoAPlanOfTheCallersClub(): void
+    public function testALinkOfAnotherClubIsNeverReadBySeasonOrTeam(): void
     {
-        $aSeasonPlan = $this->seasonPlanOf($this->a);
-        $bSeasonPlan = $this->seasonPlanOf($this->b);
-        $body = ['teamAId' => $this->a['team'], 'teamBId' => $this->secondTeamOf($this->a), 'linkType' => 'NOT_SIMULTANEOUS'];
-        $bLinksBefore = $this->countUnscoped('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id IN (?, ?)', [$bSeasonPlan, $this->b['holiday']]);
+        $bLink = $this->structureLinkOf($this->b);
+        $aLink = $this->structureLinkOf($this->a);
 
-        foreach ([$bSeasonPlan, $this->b['holiday']] as $forged) {
-            $this->post($this->a, [...$body, 'schedulePlanId' => $forged], 'team_links');
-            self::assertResponseStatusCodeSame(404, 'un plan du club B est introuvable pour le club A : ' . $this->client->getResponse()->getContent());
+        foreach (['seasonId=' . $this->b['season']->getId(), 'teamId=' . $this->b['team']] as $query) {
+            $this->client->request('GET', '/api/team_links?' . $query, [], [], $this->headers($this->a));
+            $status = $this->client->getResponse()->getStatusCode();
+            self::assertContains($status, [200, 404], $query . ' : la saison ou l\'équipe du club B répond comme une inconnue, jamais une erreur : ' . $status);
+            $ids = array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'id');
+            self::assertNotContains($bLink, $ids, $query . ' : la passerelle du club B ne sort jamais pour le club A');
         }
-        self::assertSame($bLinksBefore, $this->countUnscoped('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id IN (?, ?)', [$bSeasonPlan, $this->b['holiday']]), 'aucune passerelle n\'entre dans un plan du club B');
-        self::assertSame(0, $this->countUnscoped('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = ?', [$aSeasonPlan]), 'la passerelle refusée n\'est pas rangée ailleurs, au planning de saison du club A');
 
-        $this->post($this->a, [...$body, 'schedulePlanId' => $this->a['holiday']], 'team_links');
-        self::assertResponseStatusCodeSame(201, 'témoin : le club A crée une passerelle dans ses vacances : ' . $this->client->getResponse()->getContent());
-        $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
-        self::assertIsString($id);
-        self::assertSame($this->a['holiday'], $this->planOfRow('team_link', $id), 'la passerelle est rangée dans les vacances du club A, le plan nommé');
+        foreach (['seasonId=' . $this->a['season']->getId(), 'teamId=' . $this->a['team']] as $query) {
+            $this->client->request('GET', '/api/team_links?' . $query, [], [], $this->headers($this->a));
+            self::assertResponseIsSuccessful($query . ' : ' . $this->client->getResponse()->getContent());
+            self::assertSame([$aLink], array_column(json_decode((string) $this->client->getResponse()->getContent(), true)['member'] ?? [], 'id'), 'témoin : ' . $query . ' rend la passerelle du club A');
+        }
     }
 
     protected function setUp(): void
@@ -630,6 +635,21 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /** Le plan que porte une ligne du club A, lu sous son contexte. */
+    /**
+     * Une passerelle de structure du club, saisie comme le gestionnaire la saisit (sans plan) ; rend son identifiant.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function structureLinkOf(array $of): string
+    {
+        $this->post($of, ['teamAId' => $of['team'], 'teamBId' => $this->secondTeamOf($of), 'linkType' => 'NOT_SIMULTANEOUS'], 'team_links');
+        self::assertResponseStatusCodeSame(201, 'décor : la passerelle se saisit dans la structure : ' . $this->client->getResponse()->getContent());
+        $id = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR)['id'] ?? null;
+        self::assertIsString($id);
+
+        return $id;
+    }
+
     private function planOfRow(string $table, string $id): ?string
     {
         $this->scopeGucToClub($this->a['club']->getId());

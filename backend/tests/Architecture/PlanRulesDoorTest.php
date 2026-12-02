@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Tests\Architecture;
 
 use App\Entity\Constraint;
+use App\Entity\PlanTeamLink;
 use App\Entity\TeamLink;
+use App\Plans\PlanLinks;
 use App\Repository\ConstraintRepository;
 use App\Repository\TeamLinkRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -20,12 +22,17 @@ use SplFileInfo;
 
 /**
  * Promesse (chantier « Les plannings dans leur bulle », PR 3a, ligne 18 du plan) : chaque lecture d'une règle
- * (`Constraint`) ou d'une passerelle (`TeamLink`) dit quel plan elle lit. Rangées dans leur plan, elles auront en PR 3b
- * une copie par période : une lecture par club et saison prendrait alors les copies de toutes les périodes avec celles du
- * planning de saison, et la demande au moteur changerait sans erreur.
+ * (`Constraint`) ou d'une case de passerelle (`PlanTeamLink`, lot 11) dit quel plan elle lit. Rangées dans leur plan,
+ * elles ont une copie par période : une lecture par club et saison prendrait les copies de toutes les périodes avec
+ * celles du planning de saison, et la demande au moteur changerait sans erreur.
  *
- * La porte, ce sont les deux dépôts. Hors de la liste nommée {@see self::EXEMPTED}, dans `backend/src`, une lecture passe :
- *  - par une méthode publique déclarée dans `ConstraintRepository` ou `TeamLinkRepository` (jamais une méthode héritée de
+ * Lot 11 (T1) : la passerelle elle-même (`TeamLink`) quitte cette porte — elle vit dans la structure de la saison, aucun
+ * planning ne la range ; elle se lit par `TeamLinkRepository::ofSeason`, jamais par l'en vigueur (angle jumeau :
+ * `InForceDoorTest::testNoCodeReadsALinkThroughTheDoor`).
+ *
+ * La porte, c'est le dépôt des règles et `App\Plans\PlanLinks` pour les cases. Hors de la liste nommée
+ * {@see self::EXEMPTED}, dans `backend/src`, une lecture passe :
+ *  - par une méthode publique déclarée dans `ConstraintRepository` ou `PlanLinks` (jamais une méthode héritée de
  *    Doctrine : `find`, `findBy`, `findOneBy`, `findAll`, `count`, `createQueryBuilder`, `matching`…) ;
  *  - ou par une instruction qui dit elle-même quel plan elle lit (elle nomme `schedulePlanId` / `schedule_plan_id`) ;
  *  - ou par une instruction qui ne lit que des règles datées (elle nomme `calendarEntryId` / `calendar_entry_id` sans
@@ -38,8 +45,8 @@ use SplFileInfo;
  *  - une propriété typée par l'un des deux dépôts, utilisée par `$this->propriété->m(` ;
  *  - `F::class` (ou `$this->getEntityClass()` d'une classe dont `getEntityClass` rend `F::class`) en argument de `from(`,
  *    `find(`, `getReference(`, `getPartialReference(`, `createQuery(` ;
- *  - une chaîne SQL `FROM` / `JOIN` sur `"constraint"` ou `team_link`, une chaîne DQL `App\Entity\Constraint` ou
- *    `App\Entity\TeamLink`.
+ *  - une chaîne SQL `FROM` / `JOIN` sur `"constraint"` ou `plan_team_link`, une chaîne DQL `App\Entity\Constraint` ou
+ *    `App\Entity\PlanTeamLink`.
  *
  * Limites écrites : le balayage ne suit pas une classe passée par une variable (`$f = Constraint::class;
  * getRepository($f)`, les routines génériques par famille de `SeasonTransitionService`, de `PlanStates` ou des purges),
@@ -62,13 +69,13 @@ final class PlanRulesDoorTest extends TestCase
     /** Les deux familles et leur dépôt : famille => [fichier du dépôt sous `src/`, table]. */
     private const array FAMILIES = [
         Constraint::class => ['Repository/ConstraintRepository.php', 'constraint'],
-        TeamLink::class => ['Repository/TeamLinkRepository.php', 'team_link'],
+        PlanTeamLink::class => ['Plans/PlanLinks.php', 'plan_team_link'],
     ];
 
     /** @var array<class-string, class-string> dépôt => famille */
     private const array REPOSITORIES = [
         ConstraintRepository::class => Constraint::class,
-        TeamLinkRepository::class => TeamLink::class,
+        PlanLinks::class => PlanTeamLink::class,
     ];
 
     /**
@@ -77,8 +84,8 @@ final class PlanRulesDoorTest extends TestCase
      */
     private const array EXEMPTED = [
         'Repository/ConstraintRepository.php' => 'la porte elle-même',
-        'Repository/TeamLinkRepository.php' => 'la porte elle-même',
-        'Deletion/' => 'supprimer une équipe, un gymnase ou un coach emporte ses règles et ses passerelles dans tous les plans, et l\'alerte les compte toutes',
+        'Plans/PlanLinks.php' => 'la porte elle-même',
+        'Deletion/' => 'supprimer une équipe, un gymnase ou un coach emporte ses règles et ses cases de passerelle dans tous les plans, et l\'alerte les compte toutes',
         'Structure/PersonEraser.php' => 'effacer une personne retire ses règles de tous les plans',
     ];
 
@@ -94,16 +101,17 @@ final class PlanRulesDoorTest extends TestCase
     public static function forbiddenForms(): iterable
     {
         yield 'dépôt par l\'EntityManager, méthode héritée' => ['return $this->em->getRepository(Constraint::class)->findBy([\'clubId\' => $c, \'seasonId\' => $s]);', self::OUTSIDE . ' (Constraint)'];
-        yield 'compte par l\'EntityManager' => ['return [$this->em->getRepository(TeamLink::class)->count([])];', self::OUTSIDE . ' (TeamLink)'];
+        yield 'compte par l\'EntityManager' => ['return [$this->em->getRepository(PlanTeamLink::class)->count([])];', self::OUTSIDE . ' (PlanTeamLink)'];
         yield 'dépôt injecté, méthode héritée' => ['return $this->constraintRepository->findBy([\'clubId\' => $c]);', self::OUTSIDE . ' (Constraint)'];
-        yield 'dépôt injecté, une ligne par son identifiant' => ['return [$this->teamLinkRepository->find($id)];', self::OUTSIDE . ' (TeamLink)'];
+        yield 'dépôt injecté, une ligne par son identifiant' => ['return [$this->constraintRepository->find($id)];', self::OUTSIDE . ' (Constraint)'];
+        yield 'porte des cases, méthode non déclarée' => ['return [$this->planLinks->find($id)];', self::OUTSIDE . ' (PlanTeamLink)'];
         yield 'EntityManager::find' => ['return [$this->em->find(Constraint::class, $id)];', self::OUTSIDE . ' (Constraint)'];
-        yield 'constructeur de requête' => ['return $this->em->createQueryBuilder()->select(\'e\')->from(TeamLink::class, \'e\')->getQuery()->getResult();', self::OUTSIDE . ' (TeamLink)'];
+        yield 'constructeur de requête' => ['return $this->em->createQueryBuilder()->select(\'e\')->from(PlanTeamLink::class, \'e\')->getQuery()->getResult();', self::OUTSIDE . ' (PlanTeamLink)'];
         yield 'classe de l\'API' => ['return $this->em->createQueryBuilder()->select(\'e\')->from($this->getEntityClass(), \'e\')->getQuery()->getResult();', self::OUTSIDE . ' (Constraint)'];
         yield 'DQL par concaténation' => ['return $this->em->createQuery(\'SELECT c FROM \' . Constraint::class . \' c\')->getResult();', self::OUTSIDE . ' (Constraint)'];
-        yield 'DQL en chaîne' => ['return $this->em->createQuery(\'SELECT l FROM App\Entity\TeamLink l WHERE l.seasonId = :s\')->getResult();', self::OUTSIDE . ' (TeamLink)'];
+        yield 'DQL en chaîne' => ['return $this->em->createQuery(\'SELECT l FROM App\Entity\PlanTeamLink l WHERE l.seasonId = :s\')->getResult();', self::OUTSIDE . ' (PlanTeamLink)'];
         yield 'SQL FROM' => ['return $this->connection->fetchAllAssociative(\'SELECT id FROM "constraint" WHERE season_id = :s\');', self::OUTSIDE . ' (Constraint)'];
-        yield 'SQL JOIN' => ['return $this->connection->fetchAllAssociative(\'SELECT t.id FROM team t JOIN team_link l ON l.team_a_id = t.id\');', self::OUTSIDE . ' (TeamLink)'];
+        yield 'SQL JOIN' => ['return $this->connection->fetchAllAssociative(\'SELECT t.id FROM team t JOIN plan_team_link l ON l.team_a_id = t.id\');', self::OUTSIDE . ' (PlanTeamLink)'];
         yield 'SQL en heredoc' => ["return \$this->connection->fetchAllAssociative(<<<SQL\n  SELECT id FROM \"constraint\" WHERE season_id = {\$s}\n  SQL);", self::OUTSIDE . ' (Constraint)'];
         yield 'règles permanentes en SQL' => ['return $this->connection->fetchAllAssociative(\'SELECT id FROM "constraint" WHERE calendar_entry_id IS NULL\');', self::OUTSIDE . ' (Constraint)'];
     }
@@ -113,26 +121,32 @@ final class PlanRulesDoorTest extends TestCase
     {
         yield 'méthode déclarée du dépôt' => ['return $this->constraintRepository->findPermanentByClubSeason($c, $s);'];
         yield 'méthode déclarée, par l\'EntityManager' => ['return $this->em->getRepository(Constraint::class)->findPermanentByClubSeason($c, $s);'];
-        yield 'le plan nommé' => ['return $this->em->getRepository(TeamLink::class)->findBy([\'schedulePlanId\' => $p]);'];
-        yield 'le plan nommé en SQL' => ['return $this->connection->fetchAllAssociative(\'SELECT id FROM team_link WHERE schedule_plan_id = :p\');'];
+        yield 'porte des cases' => ['return $this->planLinks->ofPlan($p);'];
+        yield 'la passerelle de structure, hors de cette porte' => ['return $this->em->getRepository(TeamLink::class)->findBy([\'seasonId\' => $s]);'];
+        yield 'le plan nommé' => ['return $this->em->getRepository(PlanTeamLink::class)->findBy([\'schedulePlanId\' => $p]);'];
+        yield 'le plan nommé en SQL' => ['return $this->connection->fetchAllAssociative(\'SELECT id FROM plan_team_link WHERE schedule_plan_id = :p\');'];
         yield 'les datées' => ['return $this->constraintRepository->findBy([\'calendarEntryId\' => $ids, \'clubId\' => $c]);'];
         yield 'les datées en SQL' => ['return $this->connection->fetchAllAssociative(\'SELECT c.id FROM "constraint" c JOIN calendar_entry e ON e.id = c.calendar_entry_id\');'];
         yield 'une table voisine' => ['return $this->connection->fetchAllAssociative(\'SELECT id FROM constraint_conflict WHERE schedule_id = :v\');'];
-        yield 'nommer la classe sans lire' => ['return [Constraint::class === $f, $x instanceof TeamLink];'];
+        yield 'nommer la classe sans lire' => ['return [Constraint::class === $f, $x instanceof PlanTeamLink];'];
         yield 'écrire' => ['$this->em->persist(new Constraint); return [];'];
-        yield 'commentaire' => ["// l'ancienne lecture : getRepository(Constraint::class)->findBy([]), FROM team_link\nreturn [];"];
+        yield 'commentaire' => ["// l'ancienne lecture : getRepository(Constraint::class)->findBy([]), FROM plan_team_link\nreturn [];"];
     }
 
     public function testTheDoorExistsWithItsContract(): void
     {
-        foreach ([Constraint::class, TeamLink::class] as $family) {
+        foreach ([Constraint::class, PlanTeamLink::class] as $family) {
             self::assertTrue(method_exists($family, 'getSchedulePlanId'), \sprintf('%s::getSchedulePlanId() existe : la ligne porte son plan (plan, §5, PR 3a)', $family));
             self::assertSame('string', (string) new ReflectionMethod($family, 'getSchedulePlanId')->getReturnType(), \sprintf('%s::getSchedulePlanId(): string, jamais nul', $family));
         }
 
         $this->assertMethod(ConstraintRepository::class, 'permanentOfPlan', ['string']);
         $this->assertMethod(ConstraintRepository::class, 'findPermanentByClubSeason', ['string', 'string']);
-        $this->assertMethod(TeamLinkRepository::class, 'ofPlan', ['string']);
+        // Lot 11 (T1) : la passerelle vit dans la structure de la saison, aucun planning ne la range ; la case, si.
+        self::assertFalse(method_exists(TeamLink::class, 'getSchedulePlanId'), 'la passerelle ne porte plus de planning');
+        $this->assertMethod(TeamLinkRepository::class, 'ofSeason', ['string']);
+        self::assertFalse(method_exists(TeamLinkRepository::class, 'ofPlan'), 'TeamLinkRepository::ofPlan est supprimée : la passerelle se lit par saison');
+        $this->assertMethod(PlanLinks::class, 'ofPlan', ['string']);
         self::assertFalse(method_exists(ConstraintRepository::class, 'findActiveByClub'), 'ConstraintRepository::findActiveByClub est supprimée (sans appelant, elle lisait tous les plans)');
     }
 
@@ -184,7 +198,7 @@ final class PlanRulesDoorTest extends TestCase
 
         self::assertSame([], $found, \sprintf(
             "Ces lectures de règles ou de passerelles ne disent pas quel plan elles lisent :\n  - %s\n"
-            . 'Lire par une méthode de ConstraintRepository ou de TeamLinkRepository qui nomme le plan (permanentOfPlan, ofPlan,'
+            . 'Lire par une méthode de ConstraintRepository ou de PlanLinks qui nomme le plan (permanentOfPlan, ofPlan,'
             . ' findPermanentByClubSeason pour le planning de saison), ou nommer le plan dans l\'instruction. Sinon, en PR 3b,'
             . ' cette lecture prendrait les copies de toutes les périodes.',
             implode("\n  - ", $found),
@@ -399,15 +413,16 @@ final class PlanRulesDoorTest extends TestCase
             namespace App\\Service;
 
             use App\\Entity\\Constraint;
+            use App\\Entity\\PlanTeamLink;
             use App\\Entity\\TeamLink;
+            use App\\Plans\\PlanLinks;
             use App\\Repository\\ConstraintRepository;
-            use App\\Repository\\TeamLinkRepository;
 
             final class Exemple
             {
                 public function __construct(
                     private readonly ConstraintRepository \$constraintRepository,
-                    private readonly TeamLinkRepository \$teamLinkRepository,
+                    private readonly PlanLinks \$planLinks,
                 ) {}
 
                 protected function getEntityClass(): string
