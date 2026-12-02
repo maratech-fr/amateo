@@ -92,7 +92,8 @@ describe("VenueAvailabilityGrid — les fenêtres d'accès match", () => {
 
     // Samedi = 6ᵉ jour → colonne 7 ; 14:00 sur une grille qui commence à 08:00 → ligne
     // 2 + (360/15) = 26 ; 8 heures → 32 quarts d'heure.
-    const ghost = document.querySelector('[aria-hidden="true"][style*="grid-row"]');
+    // `grid-` et non `grid-row` : jsdom 31 sérialise colonne + ligne en `grid-area`, comme un navigateur.
+    const ghost = document.querySelector('[aria-hidden="true"][style*="grid-"]');
     expect(ghost).toHaveStyle({ gridColumn: "7", gridRow: "26 / span 32" });
 
     // Le fantôme recouvre la cellule de samedi 15:00 — qui doit RESTER posable : un
@@ -117,7 +118,7 @@ describe("VenueAvailabilityGrid — les fenêtres d'accès match", () => {
     );
 
     // La grille commence à 07:00 : la fenêtre est sur la toute première ligne.
-    const ghost = document.querySelector('[aria-hidden="true"][style*="grid-row"]');
+    const ghost = document.querySelector('[aria-hidden="true"][style*="grid-"]');
     expect(ghost).toHaveStyle({ gridColumn: "2", gridRow: "2 / span 8" });
     // …et la grille descend bien jusqu'à 07:00 côté gouttière.
     expect(screen.getByRole("button", { name: "Lun 07:00" })).toBeInTheDocument();
@@ -128,14 +129,14 @@ describe("VenueAvailabilityGrid — les fenêtres d'accès match", () => {
       <VenueAvailabilityGrid venue={venue} slots={[]} selectedSlotId={null} onAdd={vi.fn()} onSelect={vi.fn()} matchWindows={[matchWindow({ dayOfWeek: null, openingDate: "2026-11-11", startTime: "07:00", endTime: "09:00" } as Partial<VenueMatchWindow>)]} />,
     );
 
-    expect(document.querySelector('[aria-hidden="true"][style*="grid-row"]')).toBeNull();
+    expect(document.querySelector('[aria-hidden="true"][style*="grid-"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "Lun 07:00" })).toBeNull();
   });
 
   it("ne rend aucun fantôme quand l'appelant ne passe pas de fenêtre (éditeur de période)", () => {
     render(<VenueAvailabilityGrid venue={venue} slots={[slot({})]} selectedSlotId={null} onAdd={vi.fn()} onSelect={vi.fn()} />);
 
-    expect(document.querySelector('[aria-hidden="true"][style*="grid-row"]')).toBeNull();
+    expect(document.querySelector('[aria-hidden="true"][style*="grid-"]')).toBeNull();
   });
 });
 
