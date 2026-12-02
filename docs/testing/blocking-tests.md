@@ -450,17 +450,22 @@ PR 2 — l'empreinte du plan que l'écran compare pour dire « périmé » suit 
 d'obligatoire à souhaitée, ou changer la tolérance, la change, matrice saisie ou non ; elle ignore le temps de
 trajet, libre : le premier saisi puis corrigé ne la change pas. Chute attendue si la règle sort de l'empreinte
 ou si la présence de la matrice y entre ; depuis le lot 9 PR 3, la règle est la ligne `travelTime` du plan lui-même : l'empreinte d'un plan de période lit la sienne, pas celle de la saison) ·
-`Integration/Plans/LoadVersionTest` (axes *planning lifecycle* + *périmètre engagé*, lot conception 5 PR 3 —
-« Charger » remet l'état de travail de son plan d'après la copie de la version : rang, catégorie, niveau d'une
-équipe existante et « divisible » d'un gymnase reviennent, aucune équipe, aucun gymnase, aucun coach ni aucune
-catégorie ne naît ni ne part, un gymnase imposé, une catégorie, une équipe, un gymnase ou un coach supprimés depuis
-ne reviennent pas et ne laissent rien en attente, une équipe créée depuis garde sa ligne ; charger le socle laisse
+`Integration/Plans/LoadVersionTest` (axe *planning lifecycle*, lot conception 5 PR 3 —
+« Charger » remet les réglages de son plan d'après la copie de la version : aucune équipe, aucun gymnase, aucun
+coach ni aucune catégorie ne naît ni ne part, un gymnase imposé, une équipe, un gymnase ou un coach supprimés depuis
+ne reviennent pas, une équipe créée depuis garde sa ligne ; charger le socle laisse
 les lignes d'une période, charger une période laisse le socle ; chantier « bulle » PR 3b : charger le socle ne touche
 aucune copie de règle d'une période ni n'y fait entrer une règle ramenée, charger une période ramène la coche de ses
-copies, une copie disparue depuis (gymnase supprimé) ne revient pas et rien ne lève ; refus sans rien écrire si une équipe engagée
-changerait de niveau ; une retouche de planning tient la copie de la version chargée à jour, ligne par ligne.
-Chute attendue si un chargement ramène une suppression, écrit dans un autre plan ou change le niveau d'une équipe
-engagée) ·
+copies, une copie disparue depuis (gymnase supprimé) ne revient pas et rien ne lève ; une retouche de planning tient
+la copie de la version chargée à jour, ligne par ligne.
+Chute attendue si un chargement ramène une suppression ou écrit dans un autre plan) ·
+`Security/StructureDecidesPlanningFollowsTest` (axes *planning lifecycle* + *périmètre engagé*, tests d'abus, lot 6
+Restes PR 2 — la structure décide, le planning suit : « Charger » ne remet jamais le coach principal, la catégorie, le
+rang, le niveau d'une équipe ni « divisible » d'un gymnase, mais remet règles et réservations ; « Retravailler » puis
+« Charger » la version née de « Retravailler » garde le nouveau coach ; le planning de saison en vigueur ne se recharge
+pas (409 `load_blocked`, et sa capacité dit le même motif avant le clic, version de travail chargée ou non) ; une
+équipe engagée garde son niveau ; un plan de période charge encore sa version en vigueur. Chute attendue si un
+chargement réécrit la structure ou si l'en vigueur de saison redevient chargeable) ·
 `Security/PlanStateTenantIsolationTest` (axe *tenant isolation*, test d'abus, lot conception 5 PR 3 — une copie
 d'état qui cite l'équipe, la règle ou la ligne d'un autre club n'écrit rien chez lui et ne fait naître aucune ligne
 qui le désigne. Chute attendue si « Charger » écrit une ligne désignée par identifiant sans vérifier son club) ·
