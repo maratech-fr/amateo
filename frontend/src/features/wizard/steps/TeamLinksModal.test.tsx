@@ -127,11 +127,14 @@ const bridge: TeamLink = { id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NO
 
 const expectOpenOn = (name: "Passerelles" | "Mutualisation") => expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
 
-const Providers = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
-    <MemoryRouter>{children}</MemoryRouter>
-  </QueryClientProvider>
-);
+const Providers = ({ children }: { children: ReactNode }) => {
+  const [client] = useState(() => new QueryClient());
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+};
 
 const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} readOnlyLinks={false} onClose={vi.fn()} />;
 
