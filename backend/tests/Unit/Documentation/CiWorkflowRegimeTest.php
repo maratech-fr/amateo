@@ -261,8 +261,8 @@ final class CiWorkflowRegimeTest extends TestCase
      * Les deux moitiés de Behat : job → [valeur de `BEHAT_MOITIE`, clé de plafond `BEHAT_PLAFOND`],
      * toutes deux dans l'`env` du job — les steps, partagés par ancre YAML, ne nomment ni l'une ni l'autre.
      */
-    /** Borne de `behat` + `behat-b` dans `test-time-ceiling.json` : l'ancien plafond de la suite entière. */
-    private const int BEHAT_CEILING_SUM_MAX = 950;
+    /** Borne de `behat` + `behat-b` dans `test-time-ceiling.json` : 1 040 s, décision du fondateur du 2026-12-02 après mesure en CI. */
+    private const int BEHAT_CEILING_SUM_MAX = 1040;
 
     private const string TIME_CEILING_FILE = 'test-time-ceiling.json';
 
@@ -1709,7 +1709,8 @@ final class CiWorkflowRegimeTest extends TestCase
 
     /**
      * Promesse : couper Behat en deux ne relève pas son plafond en douce — la somme des plafonds des
-     * deux moitiés (`behat` + `behat-b`) reste sous l'ancien plafond de la suite entière (950 s).
+     * deux moitiés (`behat` + `behat-b`) reste sous 1 040 s, borne fixée par décision du fondateur du
+     * 2026-12-02 après mesure en CI.
      * `--never-rises` garde chaque clé, pas la création de `behat-b` : cette borne-ci garde la création.
      *
      * @throws JsonException
@@ -1729,7 +1730,7 @@ final class CiWorkflowRegimeTest extends TestCase
         }
 
         self::assertLessThanOrEqual(self::BEHAT_CEILING_SUM_MAX, $sum, \sprintf(
-            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 950 s. Cette borne garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
+            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 1040 s. Cette borne (décision du fondateur du 2026-12-02, après mesure en CI) garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
             $sum,
         ));
     }
