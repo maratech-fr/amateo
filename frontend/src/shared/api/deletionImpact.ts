@@ -26,6 +26,8 @@ export interface DeletionImpactPlan {
   finished: boolean;
   sessions: number;
   settings: number;
+  /** Parmi `settings`, les règles de l'objet que le planning perd : la cause d'un planning touché sans séance. */
+  rules: number;
 }
 
 export interface DeletionImpact {

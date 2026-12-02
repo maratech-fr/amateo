@@ -3,13 +3,21 @@ import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 
-/** « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». */
+/**
+ * « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». Pour un coach, ses
+ * règles sont nommées à part : en tête quand le planning n'a aucune de ses séances, c'est la cause (« 1 règle sur ce
+ * coach, aucune séance »), après les séances sinon (« 2 séances sans coach, 1 règle sur ce coach »).
+ */
 function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean): string {
   const coachless = sessionsLoseCoach ? " sans coach" : "";
   const sessions = 0 === plan.sessions ? "aucune séance" : `${plan.sessions} ${plan.sessions > 1 ? "séances" : "séance"}${coachless}`;
-  const settings = 0 === plan.settings ? "" : `, ${plan.settings} ${plan.settings > 1 ? "réglages" : "réglage"}`;
+  const rules = sessionsLoseCoach ? plan.rules : 0;
+  const rulesText = `${rules} ${rules > 1 ? "règles" : "règle"} sur ce coach`;
+  const head = 0 === rules ? sessions : 0 === plan.sessions ? `${rulesText}, ${sessions}` : `${sessions}, ${rulesText}`;
+  const others = plan.settings - rules;
+  const settings = 0 === others ? "" : `, ${others} ${others > 1 ? "réglages" : "réglage"}`;
   // Espace insécable : « (terminé) » ne part jamais seul à la ligne.
-  return `${sessions}${settings}${plan.finished ? " (terminé)" : ""}`;
+  return `${head}${settings}${plan.finished ? " (terminé)" : ""}`;
 }
 
 interface DeleteConfirmProps {

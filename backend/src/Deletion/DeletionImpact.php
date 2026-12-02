@@ -24,7 +24,7 @@ final readonly class DeletionImpact
         public array $lines,
         /**
          * Chantier « bulle », PR 2 — chaque planning touché ({@see TouchedPlans}), période terminée comprise : son nom,
-         * ses séances de l'objet, ses autres lignes, « terminé ». Après la suppression, ceux qui ne sont pas terminés
+         * ses séances de l'objet, ses autres lignes dont ses règles perdues (`rules`), « terminé ». Après la suppression, ceux qui ne sont pas terminés
          * diront « La structure du club a changé : ce planning est à revoir. ». Vide pour un créneau.
          */
         public array $plans,
@@ -45,7 +45,8 @@ final readonly class DeletionImpact
         public bool $strong = false,
         /**
          * L'empreinte de CETTE annonce, pour CET objet : elle change dès que l'annonce change (un match arrive, une séance
-         * part). Renvoyée par `DELETE …?confirm=`, elle prouve que la liste confirmée est celle qui part.
+         * part, une réservation remplacée par une autre). Renvoyée par `DELETE …?confirm=`, elle prouve que la liste confirmée
+         * est celle qui part.
          */
         public string $confirmToken = '',
     ) {}

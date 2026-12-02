@@ -15,6 +15,7 @@ use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CompetitionSource;
 use App\Enum\FederalState;
+use App\Enum\LockLevel;
 use App\Service\ClubDay;
 use App\Service\DisablesTenantFilters;
 use Doctrine\DBAL\Types\Types;
@@ -34,6 +35,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * celle qui emporte quelque chose est `strong` et ne passe qu'avec le `confirmToken` de l'annonce
  * ({@see StructureDeletionGate}). Le jeton est l'empreinte signée de l'annonce ET de l'objet : deux lectures sans
  * changement servent le même ; un match qui arrive, une séance qui part le change ; il ne confirme jamais un autre objet.
+ * Il engage aussi les objets dont l'annonce ne dit que le nombre (réservations, séances verrouillées, liens d'un coach) :
+ * une réservation remplacée par une autre, à compte égal, le change aussi.
  *
  * Filtres Doctrine désactivés comme dans le deleter (ils aliasent le nom de table, invalide
  * pour le mot réservé `constraint`) : la borne club+saison explicite de chaque étape EST la
@@ -159,8 +162,33 @@ final readonly class DeletionImpactCounter
             declaredFixtures: $declaredFixtures,
             playedFixtures: $playedFixtures,
             strong: $strong,
-            confirmToken: $this->fingerprint($kind, $target->id, [$lines, $plans, $placedFixtures, $declaredFixtures, $playedFixtures, $strong]),
+            confirmToken: $this->fingerprint($kind, $target->id, [$lines, $plans, $placedFixtures, $declaredFixtures, $playedFixtures, $strong, $this->dependencyIds($target, $kind)]),
         );
+    }
+
+    /**
+     * Les identifiants triés de ce dont l'annonce ne dit que le nombre : les réservations de l'équipe ou du gymnase, ses
+     * séances verrouillées (toutes versions), et pour un coach ses liens avec ses équipes. Le jeton engage ces objets, pas
+     * leur compte (patron de `TeamUncheck`). SQL brut borné au club et à la saison de la cible ; la RLS le double.
+     *
+     * @param 'team'|'venue'|'coach' $kind
+     *
+     * @return list<list<string>>
+     */
+    private function dependencyIds(DeletionTarget $target, string $kind): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $column = ['team' => 'team_id', 'venue' => 'venue_id', 'coach' => 'coach_id'][$kind];
+        $ids = static fn (string $table, string $where = ''): array => array_map(strval(...), $connection->fetchFirstColumn(
+            'SELECT id FROM ' . $table . ' WHERE club_id = :club AND season_id = :season AND ' . $column . ' = :id' . $where . ' ORDER BY id',
+            ['club' => $target->clubId, 'season' => $target->seasonId, 'id' => $target->id],
+        ));
+
+        return [
+            'coach' === $kind ? [] : $ids('reservation'),
+            $ids('schedule_slot_template', ' AND lock_level = \'' . LockLevel::HARD->value . '\''),
+            'coach' === $kind ? $ids('team_coach') : [],
+        ];
     }
 
     /**
