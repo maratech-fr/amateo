@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Migration;
 
+use App\Entity\PlanTeamLink;
 use App\Plans\PlanStates;
 use App\Service\ImplicitRuleResolver;
 use App\Tests\EngineRequestDecorTrait;
@@ -158,7 +159,13 @@ final class Lot4MigrationChainTest extends KernelTestCase
      * saison, sans fusion. Les demandes des références restent identiques à l'octet (références 9 et 10 :
      * testTheMigratedDecorGivesTheReferenceRequest) ; testTheVenuePlaceConversionGoesDownAndUpAgain.
      */
-    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION, self::COACH_IDENTITY_MIGRATION, self::VENUE_PLACE_MIGRATION];
+    private const array LOT_MIGRATIONS = ['DoctrineMigrations\Version20261127120000', 'DoctrineMigrations\Version20261128120000', 'DoctrineMigrations\Version20261129120000', 'DoctrineMigrations\Version20261130120000', 'DoctrineMigrations\Version20261201120000', 'DoctrineMigrations\Version20261202120000', 'DoctrineMigrations\Version20261203120000', 'DoctrineMigrations\Version20261204120000', 'DoctrineMigrations\Version20261205120000', 'DoctrineMigrations\Version20261206120000', self::INTENSITY_MIGRATION, self::TRAVEL_MIGRATION, self::STRUCTURE_MARK_MIGRATION, self::RULES_IN_THEIR_PLAN_MIGRATION, self::PERIOD_COPIES_MIGRATION, self::TEAM_FIELDS_MIGRATION, self::FOREIGN_KEYS_MIGRATION, self::SOCLE_VENUE_LINES_MIGRATION, self::COACH_IDENTITY_MIGRATION, self::VENUE_PLACE_MIGRATION, self::STRUCTURE_LINKS_MIGRATION];
+
+    /**
+     * Lot 11, PR 1 : la passerelle monte dans la structure (une ligne par couple et par saison), chaque planning reçoit sa
+     * case (`plan_team_link`) ; les copies de période, le plan et l'origine de copie de la passerelle disparaissent.
+     */
+    private const string STRUCTURE_LINKS_MIGRATION = 'DoctrineMigrations\Version20261217120000';
 
     /** Lot 6, PR 7b : l'adresse et la position reviennent sur le gymnase, le temps de trajet sur la saison ; `place` et `place_travel_time` disparaissent. */
     private const string VENUE_PLACE_MIGRATION = 'DoctrineMigrations\Version20261216120000';
@@ -378,6 +385,11 @@ final class Lot4MigrationChainTest extends KernelTestCase
         // identique (références 3, 8, 10 en régime « garder »), la 24 perd la règle éteinte que le moteur ignorait.
         self::assertSame(0, $this->console(['command' => 'app:plans:convert-period-rules']), 'la conversion des règles de période réussit');
         self::assertSame(0, $this->console(['command' => 'app:plans:convert-period-rules', '--check' => true]), '--check rend 0 après la conversion');
+        // Lot 11, PR 1 : la procédure convertit enfin les passerelles des copies de version en cases (plan §4, ordre de mise
+        // en production). La migration a coché la case de chaque passerelle dans chaque planning (règle (b) : ces décors
+        // n'ont jamais eu de copie de passerelle) : la demande est identique à l'octet (références 23 et 24 : U15 M → SM1).
+        self::assertSame(0, $this->console(['command' => 'app:plans:convert-structure-links']), 'la conversion des passerelles réussit');
+        self::assertSame(0, $this->console(['command' => 'app:plans:convert-structure-links', '--check' => true]), '--check des passerelles rend 0 après la conversion');
 
         $this->scopeGucToClub(self::ER_CLUB);
         $body = match ($rail) {
@@ -1024,6 +1036,30 @@ final class Lot4MigrationChainTest extends KernelTestCase
 
         self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
 
+        // Lot 11, PR 1 : la passerelle a quitté son plan (elle vit dans la structure de sa saison) ; la conversion de la
+        // PR 3a se vérifie sur les règles, la passerelle par ce qu'elle devient.
+        $after = [];
+        foreach ($admin->fetchAllAssociative('SELECT id, season_id FROM team_link ORDER BY id') as $row) {
+            $after[(string) $row['id']] = (string) $row['season_id'];
+        }
+        self::assertSame($seasonsBefore['team_link'], $after, 'team_link : aucune passerelle ne se perd, aucune n\'apparaît, chacune garde son identifiant et sa saison');
+        self::assertFalse($this->columnExists($admin, 'team_link', 'schedule_plan_id'), 'la passerelle n\'a plus de plan');
+        self::assertFalse($this->columnExists($admin, 'team_link', 'copied_from_id'), 'ni d\'origine de copie');
+        $plansOfSeason = array_map(strval(...), $admin->fetchFirstColumn('SELECT id FROM schedule_plan WHERE season_id = ? ORDER BY id', [self::DECOR_SEASON]));
+        $expectedCases = [];
+        foreach ($plansOfSeason as $planId) {
+            foreach ($links as $linkId) {
+                $expectedCases[] = $planId . '|' . $linkId . '|t';
+            }
+        }
+        sort($expectedCases);
+        $cases = array_map(strval(...), $admin->fetchFirstColumn(
+            'SELECT c.schedule_plan_id || \'|\' || c.team_link_id || \'|\' || CASE WHEN c.participates THEN \'t\' ELSE \'f\' END FROM plan_team_link c WHERE c.season_id = ? ORDER BY 1',
+            [self::DECOR_SEASON],
+        ));
+        self::assertSame($expectedCases, $cases, 'règle (b) : un décor sans copie de passerelle reçoit, dans chaque planning de la saison, une case cochée par passerelle');
+        unset($tables['team_link']);
+
         foreach ($tables as $table => $name) {
             $after = [];
             foreach ($admin->fetchAllAssociative(\sprintf('SELECT r.id, r.season_id, r.schedule_plan_id, p.id AS season_plan FROM %s r LEFT JOIN schedule_plan p ON p.season_id = r.season_id AND p.type = \'SEASON\' ORDER BY r.id', $table)) as $row) {
@@ -1050,8 +1086,8 @@ final class Lot4MigrationChainTest extends KernelTestCase
             . ' FROM pg_index i WHERE i.indrelid = \'public.team_link\'::regclass AND i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL',
         ));
         sort($uniqueOfLink);
-        // Bulle, PR 3b : une copie de période par (plan, origine).
-        self::assertSame(['club_id,season_id,schedule_plan_id,team_a_id,team_b_id', 'schedule_plan_id,copied_from_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, plan, couple) : l\'unicité sans le plan est retirée');
+        // Lot 11, PR 1 : une passerelle par couple et par saison ; les unicités par plan et par origine de copie partent.
+        self::assertSame(['club_id,season_id,team_a_id,team_b_id'], $uniqueOfLink, 'une passerelle est unique par (club, saison, couple)');
 
         // La procédure capture les copies des versions gardées après les migrations : celle du planning de saison porte
         // les règles permanentes et les passerelles d'avant, jamais une règle datée.
@@ -1060,7 +1096,12 @@ final class Lot4MigrationChainTest extends KernelTestCase
         $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = ?', [self::DECOR_SEASON, 'SEASON']);
         $state = self::getContainer()->get(PlanStates::class)->capture($seasonPlan)->toArray();
         self::assertSame($permanent, array_map(strval(...), array_keys($state['Constraint'] ?? [])), 'la copie du planning de saison porte ses règles permanentes, pas une règle datée');
-        self::assertSame($links, array_map(strval(...), array_keys($state['TeamLink'] ?? [])), 'la copie du planning de saison porte ses passerelles');
+        $caseIds = array_map(static fn (string $linkId): string => PlanTeamLink::lineId($seasonPlan, $linkId), $links);
+        sort($caseIds);
+        $stateCases = array_map(strval(...), array_keys($state['PlanTeamLink'] ?? []));
+        sort($stateCases);
+        self::assertSame($caseIds, $stateCases, 'la copie du planning de saison porte la case de chacune de ses passerelles, à l\'identifiant calculé');
+        self::assertArrayNotHasKey('TeamLink', $state, 'et plus aucune famille de passerelle');
     }
 
     /**
@@ -1157,7 +1198,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
     public function testTheForeignKeysMigrationGoesDownAndUpAgain(string $decor): void
     {
         $admin = self::ownerConnection(self::caseName());
-        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+        self::assertSame(0, $this->runMigrationsUpTo(self::VENUE_PLACE_MIGRATION)[0], 'la chaîne se joue jusqu\'à la migration d\'avant le lot 11, irréversible');
         $up = $this->foreignKeysShape($admin);
         self::assertCount(32, $up['composite'], 'témoin : trente-deux clés composées vers équipe, gymnase et coach après l\'aller, les deux du temps de trajet de saison comprises');
         self::assertSame(['fk_venue_travel_time_venue_a_id_club' => 'a', 'fk_venue_travel_time_venue_b_id_club' => 'a'], array_intersect_key($up['composite'], array_flip(['fk_venue_travel_time_venue_a_id_club', 'fk_venue_travel_time_venue_b_id_club'])), 'les deux clés du temps de trajet de saison vers ses gymnases, NO ACTION (règle de la PR 3)');
@@ -1177,7 +1218,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
 
         self::ensureKernelShutdown();
         self::bootKernel();
-        [$code, $output] = $this->runMigrations();
+        [$code, $output] = $this->runMigrationsUpTo(self::VENUE_PLACE_MIGRATION);
         self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
         self::assertSame($up, $this->foreignKeysShape($admin), 'l\'aller remet les clés et les unicités à l\'identique');
     }
@@ -1289,7 +1330,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
     public function testTheSocleVenueConversionGoesDownAndUpAgain(string $decor): void
     {
         $admin = self::ownerConnection(self::caseName());
-        self::assertSame(self::LOT_MIGRATIONS, $this->migrate(), 'la chaîne joue exactement les migrations du lot');
+        self::assertSame(0, $this->runMigrationsUpTo(self::VENUE_PLACE_MIGRATION)[0], 'la chaîne se joue jusqu\'à la migration d\'avant le lot 11, irréversible');
         $seasonPlan = (string) $admin->fetchOne('SELECT id FROM schedule_plan WHERE season_id = ? AND type = ?', [self::DECOR_SEASON, 'SEASON']);
         $all = 'SELECT id, schedule_plan_id, venue_id, participates, closure_lifted, day_overrides FROM plan_venue ORDER BY id';
         $up = $admin->fetchAllAssociative($all);
@@ -1304,7 +1345,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame($periodLines, $admin->fetchAllAssociative($all), 'et laisse celles des périodes');
 
         $this->ensureKernelShutdownAndBoot();
-        [$code, $output] = $this->runMigrations();
+        [$code, $output] = $this->runMigrationsUpTo(self::VENUE_PLACE_MIGRATION);
         self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
         self::assertSame($up, $admin->fetchAllAssociative($all), 'l\'aller remet les lignes à l\'identique');
     }
@@ -1435,7 +1476,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
         $keysBefore = $this->foreignKeysShape($admin);
 
         $this->ensureKernelShutdownAndBoot();
-        [$code, $output] = $this->runMigrations();
+        [$code, $output] = $this->runMigrationsUpTo(self::VENUE_PLACE_MIGRATION);
         self::assertSame(0, $code, 'l\'aller se joue : ' . $output);
 
         self::assertContains(self::VENUE_PLACE_MIGRATION, array_map(strval(...), $admin->fetchFirstColumn('SELECT version FROM doctrine_migration_versions')), 'la migration est enregistrée');
@@ -1475,7 +1516,7 @@ final class Lot4MigrationChainTest extends KernelTestCase
         self::assertSame($keysBefore, $this->foreignKeysShape($admin), 'les clés de la PR 3 restent au retour, et seulement elles');
 
         $this->ensureKernelShutdownAndBoot();
-        [$code, $output] = $this->runMigrations();
+        [$code, $output] = $this->runMigrationsUpTo(self::VENUE_PLACE_MIGRATION);
         self::assertSame(0, $code, 'l\'aller se rejoue : ' . $output);
         self::assertSame($placesUp, $this->placeOfEachVenue($admin, 'venue'), 'l\'aller rejoué redonne à chaque gymnase son adresse et sa position');
         self::assertSame($travelsUp, $this->travelTimesBySeason($admin, 'venue'), 'et à chaque saison ses temps de trajet');

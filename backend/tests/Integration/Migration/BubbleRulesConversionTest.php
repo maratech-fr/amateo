@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Migration;
 
 use App\Entity\Constraint;
-use App\Entity\TeamLink;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
 use App\Service\PeriodConstraintSelector;
@@ -177,11 +176,15 @@ final class BubbleRulesConversionTest extends KernelTestCase
     }
 
     /**
-     * Ligne 21, cas 5 : après la conversion, chaque règle permanente et chaque passerelle en vigueur a sa copie dans le
-     * plan de période (identifiant `Constraint::copyId`, source dans `copied_from_id`, coche = la ligne ET la case de la
-     * règle), les lignes converties sont supprimées, et le planning de saison n'annonce aucune modification.
+     * Ligne 21, cas 5 : après la conversion, chaque règle permanente en vigueur a sa copie dans le plan de période
+     * (identifiant `Constraint::copyId`, source dans `copied_from_id`, coche = la ligne ET la case de la règle), les lignes
+     * converties sont supprimées, et le planning de saison n'annonce aucune modification.
+     *
+     * Lot 11, PR 1 (plan §4, retrait dans `ConvertPeriodRulesCommand`) : la conversion des règles ne lit ni n'écrit plus
+     * de passerelle — ni ligne `team_link`, ni case `plan_team_link` (les cases sont celles de la migration), ni famille
+     * `TeamLink` dans une copie de version. Les cases des passerelles : `Lot11StructureLinksConversionTest`.
      */
-    public function testEveryRuleAndLinkInForceIsCopiedAndTheSeasonPlanAnnouncesNothing(): void
+    public function testEveryRuleInForceIsCopiedNoLinkIsTouchedAndTheSeasonPlanAnnouncesNothing(): void
     {
         $admin = $this->openMigratedAndCaptured(self::HOLIDAY_DECOR);
         $plan = $this->holidayPlan($admin);
@@ -192,8 +195,8 @@ final class BubbleRulesConversionTest extends KernelTestCase
         }
         self::assertFalse($expected[self::RULE_CLUB_31] ?? null, 'témoin : la règle de club 31 est décochée dans les vacances');
         self::assertTrue($expected[self::RULE_DAY_U15] ?? null, 'témoin : la règle 2 y est cochée');
-        $links = array_map(strval(...), $admin->fetchFirstColumn('SELECT id FROM team_link WHERE schedule_plan_id = ? ORDER BY id', [$seasonPlan]));
-        self::assertNotSame([], $links, 'témoin : le planning de saison porte une passerelle');
+        self::assertGreaterThan(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = ?', [$plan]), 'témoin : les vacances portent la case d\'une passerelle');
+        $linksBefore = $this->linkFootprint($admin);
         self::assertSame([], $this->seasonPlanChanges($seasonPlan), 'témoin : avant la conversion, le planning de saison n\'annonce rien');
 
         [$code, $output] = $this->convert();
@@ -205,14 +208,8 @@ final class BubbleRulesConversionTest extends KernelTestCase
             self::assertSame(Constraint::copyId($plan, $source), $copies[$source]['id'], \sprintf('la copie de %s porte l\'identifiant de copie', $source));
             self::assertSame($active, (bool) $copies[$source]['is_active'], \sprintf('la copie de %s porte la coche de sa ligne et la case de la règle', $source));
         }
-        $linkCopies = [];
-        foreach ($admin->fetchAllAssociative('SELECT id, copied_from_id FROM team_link WHERE schedule_plan_id = ? ORDER BY copied_from_id', [$plan]) as $row) {
-            $linkCopies[(string) $row['copied_from_id']] = (string) $row['id'];
-        }
-        self::assertSame($links, array_keys($linkCopies), 'une copie par passerelle en vigueur');
-        foreach ($linkCopies as $source => $id) {
-            self::assertSame(TeamLink::copyId($plan, $source), $id, \sprintf('la copie de la passerelle %s porte l\'identifiant de copie', $source));
-        }
+        self::assertSame($linksBefore, $this->linkFootprint($admin), 'la conversion des règles n\'écrit ni passerelle ni case');
+        self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM schedule_state WHERE (data::jsonb -> \'TeamLink\') IS NOT NULL'), 'aucune copie de version ne reçoit de famille TeamLink');
         self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_constraint WHERE schedule_plan_id = ?', [$plan]), 'les lignes converties sont supprimées');
         self::assertSame([], $this->seasonPlanChanges($seasonPlan), 'après la conversion, le planning de saison n\'annonce aucune modification');
     }
@@ -437,10 +434,13 @@ final class BubbleRulesConversionTest extends KernelTestCase
 
     /**
      * Ligne 21, cas d'une période sans aucune ligne de règle : une saison sans règle permanente mais avec une passerelle,
-     * une fermeture née avant la PR 3b. Après la conversion, la fermeture porte la copie de la passerelle et sa demande
-     * l'émet toujours, sous l'identifiant de la source ; `--check` rend 0.
+     * une fermeture née avant la PR 3b. Après la conversion, `--check` rend 0 et la demande de la fermeture émet toujours
+     * la passerelle, sous l'identifiant de la passerelle de structure.
+     *
+     * Lot 11, PR 1 : la fermeture ne reçoit plus de copie de passerelle ; elle porte la case que la migration lui a posée
+     * (cochée, règle (b) : la base n'a jamais eu de copie), et la conversion des règles n'en écrit aucune.
      */
-    public function testAPeriodWithoutAnyRuleLineStillReceivesTheCopiesOfItsLinks(): void
+    public function testAPeriodWithoutAnyRuleLineKeepsEmittingItsLinks(): void
     {
         $admin = $this->openMigrated(self::CLOSURE_DECOR);
         $admin->executeStatement('DELETE FROM plan_constraint');
@@ -449,17 +449,16 @@ final class BubbleRulesConversionTest extends KernelTestCase
         $plan = $this->closurePlan($admin);
         $seasonPlan = $this->seasonPlan($admin);
         self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_constraint WHERE schedule_plan_id = ?', [$plan]), 'témoin : la fermeture ne porte aucune ligne de règle');
-        $links = $admin->fetchAllAssociative('SELECT id, team_a_id, team_b_id, training_intensity FROM team_link WHERE schedule_plan_id = ? ORDER BY id', [$seasonPlan]);
-        self::assertNotSame([], $links, 'témoin : le planning de saison porte une passerelle');
+        $links = $admin->fetchAllAssociative('SELECT id, team_a_id, team_b_id, training_intensity FROM team_link WHERE season_id = ? ORDER BY id', [self::ER_SEASON]);
+        self::assertNotSame([], $links, 'témoin : la saison porte une passerelle');
+        self::assertSame(\count($links), (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = ? AND participates', [$plan]), 'témoin : la fermeture porte une case cochée par passerelle');
+        self::assertNotSame('', $seasonPlan, 'témoin : la saison a son planning de saison');
+        $linksBefore = $this->linkFootprint($admin);
 
         [$code, $output] = $this->convert();
         self::assertSame(0, $code, 'la conversion réussit : ' . $output);
 
-        $linkCopies = [];
-        foreach ($admin->fetchAllAssociative('SELECT id, copied_from_id FROM team_link WHERE schedule_plan_id = ? ORDER BY copied_from_id', [$plan]) as $row) {
-            $linkCopies[(string) $row['copied_from_id']] = (string) $row['id'];
-        }
-        self::assertSame(array_map(static fn (array $link): string => (string) $link['id'], $links), array_keys($linkCopies), 'la fermeture reçoit une copie par passerelle en vigueur, même sans aucune ligne de règle');
+        self::assertSame($linksBefore, $this->linkFootprint($admin), 'la conversion des règles n\'écrit ni passerelle ni case');
         self::assertSame(0, $this->convert(check: true)[0], '`--check` rend 0 : rien ne reste à convertir');
 
         $this->scopeGucToClub(self::ER_CLUB);
@@ -602,7 +601,18 @@ final class BubbleRulesConversionTest extends KernelTestCase
     private function footprint(Connection $admin): string
     {
         $parts = [];
-        foreach (['"constraint"', 'team_link', 'plan_constraint', 'schedule_state'] as $table) {
+        foreach (['"constraint"', 'team_link', 'plan_team_link', 'plan_constraint', 'schedule_state'] as $table) {
+            $parts[] = (string) $admin->fetchOne(\sprintf('SELECT COALESCE(md5(string_agg(t::text, \'|\' ORDER BY t.id)), \'\') FROM %s t', $table));
+        }
+
+        return implode(',', $parts);
+    }
+
+    /** L'empreinte des passerelles et de leurs cases : rien écrit = empreinte égale. */
+    private function linkFootprint(Connection $admin): string
+    {
+        $parts = [];
+        foreach (['team_link', 'plan_team_link'] as $table) {
             $parts[] = (string) $admin->fetchOne(\sprintf('SELECT COALESCE(md5(string_agg(t::text, \'|\' ORDER BY t.id)), \'\') FROM %s t', $table));
         }
 
