@@ -255,8 +255,9 @@ sur les autres, à enchaîner VM allumée.
   - **La clé `behat` change de sens sans changer de nom** : suite entière avant la coupe, moitié 1/2
     après. Les deux séries ne se comparent pas (médianes de `ci-mesure`, plafond). `behat-b` est la
     moitié 2/2 ; `ci-mesure` lit chaque clé sur le job de sa moitié.
-  - **Borne de création** : `behat` + `behat-b` ≤ 950 s, assertion de `CiWorkflowRegimeTest`. Elle
-    bloque ensuite tout relèvement : relever un plafond Behat demande, en plus de la ligne datée du
+  - **Borne de création** : `behat` + `behat-b` ≤ 1 040 s, assertion de `CiWorkflowRegimeTest`.
+    Plafonds 520/520 posés le 2026-12-02 d'après les médianes de trois gates complets, marge de 25 %.
+    La borne bloque ensuite tout relèvement : relever un plafond Behat demande, en plus de la ligne datée du
     fondateur par clé, de changer cette constante. Un lot qui ajoute des exécutions Behat (le lot
     de conception) la dépassera : la décision se prend à sa PR finale, par le fondateur.
   - **Ligne de création** : « Plafond behat-b créé à N s : décision du fondateur du AAAA-MM-JJ. » dans
