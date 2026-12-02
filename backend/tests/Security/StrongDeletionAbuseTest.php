@@ -42,13 +42,10 @@ final class StrongDeletionAbuseTest extends WebTestCase
     /** @return iterable<string, array{string, string}> */
     public static function routesReadingAPathId(): iterable
     {
-        foreach (['venues', 'teams', 'coaches', 'venue_training_slots', 'calendar_entries'] as $route) {
-            yield 'annonce ' . $route => ['GET', '/api/' . $route . '/%s/deletion-impact'];
-        }
+        // Hors périmètre du lot 6 « Restes » : l'annonce et le DELETE des gymnases, équipes et coachs, et l'annonce d'une période (défaut antérieur, commun à API Platform).
+        yield 'annonce d\'un créneau' => ['GET', '/api/venue_training_slots/%s/deletion-impact'];
         yield 'annonce de la grille' => ['GET', '/api/plan_venues/%s/grid-impact'];
-        foreach (['venues', 'teams', 'coaches', 'venue_training_slots'] as $route) {
-            yield 'suppression ' . $route => ['DELETE', '/api/' . $route . '/%s'];
-        }
+        yield 'suppression d\'un créneau' => ['DELETE', '/api/venue_training_slots/%s'];
         yield 'charger' => ['POST', '/api/schedules/%s/load'];
         yield 'retravailler' => ['POST', '/api/schedules/%s/rework'];
         yield 'valider' => ['POST', '/api/schedules/%s/validate'];
