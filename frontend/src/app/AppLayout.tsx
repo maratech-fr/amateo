@@ -130,9 +130,10 @@ export function AppLayout() {
               <DemoBadge />
             </div>
             {/* Widgets d'HORLOGE (compte démo en prod + horloge dev) : LARGES (une date entière),
-                réservés au bureau large (`xl`) — plus bas ils pousseraient « Matchs » hors de sa
-                place. Chacun décide lui-même (null pour un vrai club / hors DEV). */}
-            <div className="hidden items-center gap-2 xl:flex">
+                réservés au très large bureau (`2xl`) — dès `xl`, à côté des pastilles « BÊTA » +
+                « Démo », ils recouvraient « Matchs ». Chacun décide lui-même (null pour un vrai
+                club / hors DEV). */}
+            <div className="hidden items-center gap-2 2xl:flex">
               <DemoClockWidget />
               {import.meta.env.DEV ? <DevClock /> : null}
             </div>
