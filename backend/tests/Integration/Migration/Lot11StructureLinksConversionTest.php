@@ -103,6 +103,9 @@ final class Lot11StructureLinksConversionTest extends KernelTestCase
     /** U13 M – U16, créée dans février : doublon du couple de L4, à l'identifiant plus grand. */
     private const string L5 = '11c00000-0000-4000-8000-0000000000f6';
 
+    /** Une copie de L1 dans février dont le couple a été changé après sa naissance (U15 M – U16). */
+    private const string DRIFTED_COPY = '11c00000-0000-4000-8000-0000000000f7';
+
     private const string CLUB_2 = 'c10b0000-0000-4000-8000-000000000002';
 
     private const string SEASON_2 = '5ea50000-0000-4000-8000-000000000002';
@@ -209,6 +212,30 @@ final class Lot11StructureLinksConversionTest extends KernelTestCase
         self::assertSame(12, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE season_id = ?', [self::SEASON]), 'trois plannings × quatre passerelles : une case chacun');
         self::assertSame(2, (int) $admin->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE season_id = ?', [self::SEASON_2]), 'le club 2 : deux plannings, une passerelle');
         self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM schedule_plan WHERE structure_changed_at IS NOT NULL'), 'aucune marque « à revoir » n\'est posée');
+    }
+
+    /**
+     * Rien ne se perd, même pour une copie de période dont le couple a été changé après sa naissance (`PUT
+     * /api/team_links/{id}` d'avant le lot 11 réécrivait le couple de n'importe quelle ligne, copie comprise ; aucun écran
+     * ne l'envoyait) : son origine existe encore, mais son couple n'est porté par aucune autre ligne. Le planning qui la
+     * portait garde ce couple, coché, à l'intensité de la copie. Ce que devient l'identifiant de la passerelle de structure
+     * est une décision du plan : le test juge par le couple.
+     */
+    public function testAPeriodCopyWhoseCoupleDriftedFromItsOriginKeepsItsCouple(): void
+    {
+        $admin = $this->seededBeforeLot11();
+        // Février : la copie de L1, née avec le couple U13 F – U15 M, déplacée vers U15 M – U16 (aucune autre ligne).
+        $this->addLink($admin, self::DRIFTED_COPY, self::PP, self::L1, self::T2, self::T16, 'NOT_SIMULTANEOUS', 'HARD', '2026-12-01 10:00:00+00');
+
+        $this->migrateOrFail();
+
+        $link = $admin->fetchOne('SELECT id FROM team_link WHERE season_id = ? AND team_a_id = ? AND team_b_id = ?', [self::SEASON, self::T2, self::T16]);
+        self::assertIsString($link, 'le couple de la copie déplacée a sa passerelle de structure');
+        self::assertSame(
+            ['participates' => true, 'training_intensity' => 'HARD'],
+            $admin->fetchAssociative('SELECT participates, training_intensity FROM plan_team_link WHERE schedule_plan_id = ? AND team_link_id = ?', [self::PP, $link]),
+            'février garde le couple qu\'il portait, coché, à l\'intensité de sa copie',
+        );
     }
 
     /**
