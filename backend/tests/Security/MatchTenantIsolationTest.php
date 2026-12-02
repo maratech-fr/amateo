@@ -774,6 +774,42 @@ final class MatchTenantIsolationTest extends WebTestCase
     }
 
     /**
+     * Lot 6, Restes A1 (axe *tenant isolation*) — une règle de match écrite dans une saison ne vise jamais l'équipe, le
+     * gymnase ni l'entraîneur d'une AUTRE saison du même club : chacun est inconnu sous le filtre de saison → 422 nommé,
+     * rien d'écrit. Témoin : la même interdiction avec l'équipe et le gymnase de la saison passe.
+     * Jumeau cité, l'autre club : {@see testTeamVenueBanIsScopedStampedAndTenantGuarded}.
+     */
+    public function testAMatchRuleNeverTargetsTheTeamVenueOrCoachOfAnotherSeason(): void
+    {
+        [$club, $user, $current] = $this->createClubUser('a');
+        $other = $this->season($club, SeasonResolver::seasonYear(new DateTimeImmutable('today')) - 1);
+        $team = $this->createTeam($club, $current, 'SM1');
+        $venue = $this->createVenue($club, $current, 'Gymnase A');
+        $otherTeam = $this->createTeam($club, $other, 'SM1 saison passée');
+        $otherVenue = $this->createVenue($club, $other, 'Gymnase saison passée');
+        $otherCoach = $this->createCoach($club, $other, 'Anna');
+        $headers = $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json', 'HTTP_X-Season-Id' => $current->getId()];
+        $refusals = [
+            'Équipe inconnue pour ce club.' => ['scope' => 'TEAM', 'scopeTargetId' => $otherTeam->getId(), 'venueId' => $venue->getId(), 'ruleType' => 'HARD'],
+            'Gymnase inconnu pour ce club.' => ['scope' => 'TEAM', 'scopeTargetId' => $team->getId(), 'venueId' => $otherVenue->getId(), 'ruleType' => 'HARD'],
+            'Entraîneur inconnu pour ce club.' => ['scope' => 'COACH', 'scopeTargetId' => $otherCoach->getId(), 'ruleType' => 'PREFERRED', 'daysOfWeek' => [6], 'kickoffMin' => '14:00'],
+        ];
+
+        foreach ($refusals as $message => $body) {
+            $this->client->request('POST', '/api/match_constraints', [], [], $headers, json_encode($body, \JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(422, \sprintf('l\'objet d\'une autre saison est inconnu (%s)', $message));
+            self::assertStringContainsString($message, json_encode($this->responseData(), \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR));
+        }
+        $this->scopeGucToClub($club->getId());
+        self::assertCount(0, $this->em->getRepository(MatchConstraint::class)->findBy(['clubId' => $club->getId()]), 'rien n\'est écrit');
+
+        $this->client->request('POST', '/api/match_constraints', [], [], $headers, json_encode([
+            'scope' => 'TEAM', 'scopeTargetId' => $team->getId(), 'venueId' => $venue->getId(), 'ruleType' => 'HARD',
+        ], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, 'témoin : l\'équipe et le gymnase de la saison passent');
+    }
+
+    /**
      * P4-272 ⑤ (axe §7.1 tenant isolation) — une INDISPONIBILITÉ d'entraîneur (scope COACH)
      * s'écrit avec un coach DU CLUB (estampée club+saison), management-gated, TOUJOURS SOFT
      * (PREFERRED — HARD refusé), avec jours + fourchette (au moins un jour, au moins une borne) ;

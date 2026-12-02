@@ -14,6 +14,7 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
@@ -224,6 +225,26 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
         self::assertSame(1, $this->markedPlansOf($this->a, [$aSeasonPlan]), 'témoin : le plan du club A est marqué');
         self::assertSame(0, $this->markedPlansOf($this->b), 'aucun plan du club B n\'est marqué');
+    }
+
+    /**
+     * Lot 6, Restes A1 — les lectures « décochés » et « rien de coché » d'un plan ne rendent rien du plan d'un autre
+     * club, même appelées avec son identifiant : sous le contexte du club A, les vacances du club B (son équipe
+     * décochée) ne décochent rien et ne sont pas vouées à l'échec. Témoin : sous le contexte du club B, la même lecture
+     * rend son équipe décochée.
+     */
+    public function testTheUncheckedReadsNeverReadThePlanOfAnotherClub(): void
+    {
+        $composition = self::getContainer()->get(PlanComposition::class);
+
+        $this->scopeGucToClub($this->a['club']->getId());
+        self::assertSame(['teams' => [], 'venues' => []], $composition->uncheckedOf($this->b['holiday']), 'le club A ne lit aucun décoché du plan du club B');
+        self::assertSame(['teams' => false, 'venues' => false], $composition->noneChecked($this->b['holiday']), 'le plan du club B n\'est pas « rien de coché » pour le club A');
+
+        $this->scopeGucToClub($this->b['club']->getId());
+        self::assertSame(['teams' => [$this->b['team'] => true], 'venues' => []], $composition->uncheckedOf($this->b['holiday']), 'témoin : le club B lit son équipe décochée');
+        self::assertSame(['teams' => true, 'venues' => false], $composition->noneChecked($this->b['holiday']), 'témoin : sa seule équipe décochée, le plan du club B n\'a rien de coché');
+        $this->clearGuc();
     }
 
     /** En base, sous la RLS : une ligne d'un autre club est invisible et intouchable ; la clé composée refuse un plan étranger. */

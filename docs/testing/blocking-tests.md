@@ -580,6 +580,13 @@ planning de saison s'écrit et se relit avec l'identifiant de son plan ; `schedu
 qu'un plan inconnu, rien n'est écrit chez l'un ni chez l'autre, et la même requête avec le plan du club passe. Chute
 attendue si une route retombe sur le planning de saison sans qu'on le nomme, ou distingue un plan d'un autre club
 d'un plan inconnu) ·
+`Security/ConstraintScopeTargetTenantIsolationTest` (axe *tenant isolation*, test d'abus, lot conception 6 Restes PR 1 —
+une règle de planning [`POST`/`PUT /api/constraints`] dont la cible est l'équipe, le coach ou le gymnase d'un autre
+club est refusée 422 au message de sa portée [« Équipe inconnue pour ce club. », « Entraîneur inconnu pour ce
+club. », « Gymnase inconnu pour ce club. »] : rien n'est écrit à la création, la cible enregistrée ne bouge pas à la
+correction ; témoin, la même règle vers l'objet du club passe ; une règle de club créée avec une cible la perd ; une
+fermeture de gymnase visant un autre club garde son propre message. `scope_target_id` n'a pas de clé étrangère, seule
+la route la tient. Chute attendue si une portée accepte une cible sans la chercher dans le club) ·
 `Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
 de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
 de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la

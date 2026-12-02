@@ -8,6 +8,7 @@ use Behat\Gherkin\Node\TableNode;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
 use Behat\Step\Then;
+use Behat\Step\When;
 use RuntimeException;
 
 /**
@@ -18,7 +19,9 @@ use RuntimeException;
  * son id (404 « introuvable » — jamais 403, l'existence n'est pas révélée), ni la supprimer ; même
  * cloison pour les occupations de ses gymnases (ni liste, ni lecture, ni modification, ni
  * suppression ; et ni pose ni déplacement d'une occupation dans un gymnase qui n'est pas le sien :
- * « Gymnase inconnu pour ce club. ») ; et qu'un membre sans rôle de gestion ne modifie rien : chaque
+ * « Gymnase inconnu pour ce club. ») ; qu'une règle de planning ne vise jamais l'équipe, le coach ou le gymnase
+ * d'un autre club, ni l'équipe d'une saison passée du club (422 nommé par portée, rien d'écrit ni de déplacé — NR
+ * bloquant jumeau : `Security/ConstraintScopeTargetTenantIsolationTest`) ; et qu'un membre sans rôle de gestion ne modifie rien : chaque
  * geste d'écriture du gestionnaire lui est refusé 403 avec son motif (SEC-07). Ce que le membre
  * LIT et EXPORTE vit dans `un-membre-lit-le-gestionnaire-ecrit.feature` (MemberReadOnlyContext).
  *
@@ -80,6 +83,12 @@ final class TenantIsolationContext extends BaseContext
     private int $readStatus = 0;
 
     private int $deleteStatus = 0;
+
+    // Règle de planning de l'autre club visant une cible interdite (lot 6, Restes A1).
+    private string $ruleTarget = '';
+
+    /** @var array{status: int, json: array<mixed>} */
+    private array $ruleResponse = ['status' => 0, 'json' => []];
 
     #[Given('le club de démonstration et un autre club, chacun connecté')]
     public function lesDeuxClubsConnectes(): void
@@ -247,6 +256,48 @@ final class TenantIsolationContext extends BaseContext
         $this->assertUnknownVenue('déplacer une occupation dans le gymnase d\'un autre club', $moved, $message);
     }
 
+    /**
+     * L'autre club crée une règle vers la cible interdite, ou corrige vers elle une règle qui visait son propre objet de
+     * même portée (semé dans sa saison en cours). « Sa saison passée » : une saison archivée de l'autre club, semée
+     * avec une équipe, que la requête (saison en cours) ne connaît pas.
+     */
+    #[When('/^l\'autre club (?P<geste>crée|corrige) une règle visant (?:l\'|le |son )(?P<objet>équipe|coach|gymnase) (?P<origine>du club de démonstration|de la saison passée)$/u')]
+    public function lautreClubVisePourUneRegle(string $geste, string $objet, string $origine): void
+    {
+        $scope = ['équipe' => 'TEAM', 'coach' => 'COACH', 'gymnase' => 'FACILITY'][$objet];
+        $this->ruleTarget = 'du club de démonstration' === $origine
+            ? $this->objectOfClub($scope, $this->clubIdA)
+            : $this->seedPastSeasonTeamOfB();
+
+        if ('crée' === $geste) {
+            $this->ruleResponse = $this->apiPost('constraints', $this->ruleOf($scope, $this->ruleTarget), $this->tokenB);
+
+            return;
+        }
+
+        $own = $this->apiPost('constraints', $this->ruleOf($scope, $this->seedOwnObjectOfB($scope)), $this->tokenB);
+        $ruleId = $own['json']['id'] ?? null;
+        if (201 !== $own['status'] || !\is_string($ruleId) || '' === $ruleId) {
+            throw new RuntimeException(\sprintf('la règle de l\'autre club vers son propre objet a répondu %d (201 attendu) — %s', $own['status'], $this->messageDuRefus($own['json'])));
+        }
+        $this->ruleResponse = $this->apiPut(\sprintf('constraints/%s', $ruleId), $this->ruleOf($scope, $this->ruleTarget), $this->tokenB);
+    }
+
+    #[Then('/^la règle est refusée : « (?P<message>.+) »$/u')]
+    public function laRegleEstRefusee(string $message): void
+    {
+        $this->assertUnknownVenue('viser cette cible par une règle', $this->ruleResponse, $message);
+    }
+
+    #[Then('aucune règle de l\'autre club ne vise cette cible')]
+    public function aucuneRegleNeViseCetteCible(): void
+    {
+        $count = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM "constraint" WHERE club_id=\'%s\' AND scope_target_id=\'%s\'', $this->clubIdB, $this->ruleTarget), admin: true);
+        if ('0' !== $count) {
+            throw new RuntimeException(\sprintf('%s règle(s) de l\'autre club visent la cible refusée — écrite à la création ou déplacée à la correction', $count));
+        }
+    }
+
     #[Given('le club de démonstration et l\'un de ses membres sans rôle de gestion')]
     public function leClubEtUnMembreSimple(): void
     {
@@ -323,6 +374,11 @@ final class TenantIsolationContext extends BaseContext
         }
 
         if ('' !== $this->clubIdB) {
+            // Règles de planning et objets semés de l'autre club (Restes A1), avant sa saison.
+            // Lignes de plan d'abord : elles tiennent l'équipe et le gymnase par clé étrangère.
+            foreach (['"constraint"', 'plan_team', 'plan_venue', 'team', 'coach', 'venue'] as $table) {
+                $this->dbalExec(\sprintf('DELETE FROM %s WHERE club_id=\'%s\'', $table, $this->clubIdB), admin: true);
+            }
             $this->dbalExec(\sprintf('DELETE FROM club_user WHERE club_id=\'%s\'', $this->clubIdB), admin: true);
             $this->dbalExec(\sprintf('DELETE FROM season WHERE club_id=\'%s\'', $this->clubIdB), admin: true);
             $this->dbalExec(\sprintf('DELETE FROM club WHERE id=\'%s\'', $this->clubIdB), admin: true);
@@ -379,6 +435,89 @@ final class TenantIsolationContext extends BaseContext
         $this->insertUser($this->userIdB, $email);
         $this->insertMembership($this->userIdB, $this->clubIdB, 'admin');
         $this->tokenB = $this->mintToken($email);
+    }
+
+    /**
+     * Une règle de la portée, la plus simple que le solveur lise, vers la cible donnée.
+     *
+     * @return array<string, mixed>
+     */
+    private function ruleOf(string $scope, string $target): array
+    {
+        return ['name' => 'Règle visant une cible (fonctionnel)', 'scope' => $scope, 'scopeTargetId' => $target, 'isActive' => true] + match ($scope) {
+            'TEAM' => ['family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '20:00']],
+            'COACH' => ['family' => 'COACH_AVAILABILITY', 'ruleType' => 'HARD', 'config' => ['unavailableDays' => [5]]],
+            default => ['family' => 'FACILITY', 'ruleType' => 'PREFERRED', 'config' => ['minAtVenueCount' => 1]],
+        };
+    }
+
+    /** Une équipe, un coach ou un gymnase du club donné, lu en base. */
+    private function objectOfClub(string $scope, string $clubId): string
+    {
+        $table = ['TEAM' => 'team', 'COACH' => 'coach', 'FACILITY' => 'venue'][$scope];
+        $id = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM %s WHERE club_id=\'%s\' ORDER BY id LIMIT 1', $table, $clubId), admin: true);
+        if (1 !== preg_match('/^[0-9a-f-]{36}$/i', $id)) {
+            throw new RuntimeException(\sprintf('aucune ligne %s pour le club de démonstration — la base est-elle seedée ?', $table));
+        }
+
+        return $id;
+    }
+
+    /** L'équipe, le coach ou le gymnase de l'autre club, semé dans sa saison en cours. */
+    private function seedOwnObjectOfB(string $scope): string
+    {
+        return $this->seedObjectOfB($scope, $this->seasonIdB);
+    }
+
+    /** Une saison archivée de l'autre club, finie avant sa saison en cours, et son équipe. */
+    private function seedPastSeasonTeamOfB(): string
+    {
+        $pastSeasonId = $this->uuid();
+        $this->dbalExec(
+            \sprintf(
+                'INSERT INTO season (id, created_at, updated_at, club_id, name, start_date, end_date, status, transition_data)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'Saison passée fonctionnelle\', \'%s\', \'%s\', \'archived\', \'{}\')',
+                $pastSeasonId,
+                $this->clubIdB,
+                date('Y-m-d', (int) strtotime('-405 days')),
+                date('Y-m-d', (int) strtotime('-45 days')),
+            ),
+            admin: true,
+        );
+
+        return $this->seedObjectOfB('TEAM', $pastSeasonId);
+    }
+
+    private function seedObjectOfB(string $scope, string $seasonId): string
+    {
+        $id = $this->uuid();
+        $sql = match ($scope) {
+            'TEAM' => \sprintf(
+                'INSERT INTO team (id, created_at, updated_at, club_id, season_id, name, is_active, priority_tier_id, sport_category_id)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'%s\', \'Équipe de l\'\'autre club\', true, 1, (SELECT sport_category_id FROM team WHERE club_id=\'%s\' LIMIT 1))',
+                $id,
+                $this->clubIdB,
+                $seasonId,
+                $this->clubIdA,
+            ),
+            'COACH' => \sprintf(
+                'INSERT INTO coach (id, created_at, updated_at, club_id, season_id, first_name, last_name, is_active, is_employee)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'%s\', \'Anna\', \'Autreclub\', true, false)',
+                $id,
+                $this->clubIdB,
+                $seasonId,
+            ),
+            default => \sprintf(
+                'INSERT INTO venue (id, created_at, updated_at, club_id, season_id, name, is_active, source)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'%s\', \'Gymnase de l\'\'autre club\', true, \'manual\')',
+                $id,
+                $this->clubIdB,
+                $seasonId,
+            ),
+        };
+        $this->dbalExec($sql, admin: true);
+
+        return $id;
     }
 
     /** Un gymnase de la saison du club de démonstration qui porte des créneaux de saison (pointage). */
