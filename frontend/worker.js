@@ -223,7 +223,7 @@ const server = http.createServer(async (req, res) => {
       } catch (err) {
         const phase = timer.current ?? 'other';
         console.log(`PDF render failed ${JSON.stringify({ phase, ...timer.summary() })}`);
-        console.error(`Generation error (phase: ${phase}):`, err);
+        console.error('Generation error (phase: %s):', phase, err);
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, error: err.message }));
       }

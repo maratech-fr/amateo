@@ -18,5 +18,11 @@ RUN PUPPETEER_SKIP_DOWNLOAD=1 npm ci \
 # Garde de fraîcheur : refuse de démarrer si le package-lock.json monté n'est plus celui de la
 # construction (paquets de l'image périmés).
 COPY docker/e2e/entrypoint.sh /usr/local/bin/e2e-entrypoint
+
+# Pas de USER ici : image du DEV et de la CI seulement, lancée par `docker compose run e2e`, dont
+# le service impose `user: "${USER_ID}:${GROUP_ID}"` (UID hôte, propriétaire du bind-mount
+# `frontend/`) — rien n'y tourne en root, un USER de l'image serait écrasé au lancement.
+# nosemgrep: dockerfile.security.missing-user-entrypoint.missing-user-entrypoint
 ENTRYPOINT ["/usr/local/bin/e2e-entrypoint"]
+# nosemgrep: dockerfile.security.missing-user.missing-user
 CMD ["bash"]
