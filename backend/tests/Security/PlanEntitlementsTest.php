@@ -832,7 +832,7 @@ final class PlanEntitlementsTest extends WebTestCase
     /** Le message du dépassement de palier, tel que le contrat du lot 8 (PR 3) l'écrit. */
     private function overrunMessage(int $teams, int $cap): string
     {
-        return \sprintf('Votre club compte %d équipes, votre palier en permet %d. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n\'ont pas de match, ou changez de palier.', $teams, $cap);
+        return \sprintf('Votre club compte %d équipes pour une offre limitée à %d. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n\'ont pas de match, ou changez d\'offre.', $teams, $cap);
     }
 
     /**

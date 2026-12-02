@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_TEXTS } from "@/shared/session/texts";
+import { useSeasonStore } from "@/shared/stores/seasonStore";
 import { renderWithProviders } from "@/test/utils";
 
 import type { ClubLeagueWindow, LeagueWindowsResponse, MatchConstraint, MatchConstraintCoherence, PriorityTier } from "./api";
@@ -36,11 +37,22 @@ const coachesState: { data: Coach[] | undefined; isError: boolean } = { data: []
 const teamCoachesState: { data: { id: string; teamId: string; coachId: string; role: "MAIN" | "ASSISTANT" }[] | undefined; isError: boolean } = { data: [], isError: false };
 // P4-271 — le réglage d'affichage A/B vient de la session (`me.club.weekendAlternates`).
 // Chantier Membre (PR 2) : `role` piloté par cas (gestionnaire par défaut), `useCanManage` le suit.
-const meState: { weekendAlternates: boolean; role: string } = { weekendAlternates: true, role: "admin" };
+// Lot 6 Restes, B2-2 : club et saison de travail pilotés par cas (« J'ai vérifié » est retenu par club, saison et ligue de référence).
+const meState: { weekendAlternates: boolean; role: string; clubId: string; seasonId: string } = { weekendAlternates: true, role: "admin", clubId: "club-1", seasonId: "season-1" };
+const meSeason = (id: string) => ({ id, name: id, startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true });
 
 vi.mock("@/shared/session/queries", () => ({
-  useMe: () => ({ data: { role: meState.role, membershipStatus: "active", club: { weekendAlternates: meState.weekendAlternates } } }),
+  useMe: () => ({
+    data: {
+      role: meState.role,
+      membershipStatus: "active",
+      club: { id: meState.clubId, weekendAlternates: meState.weekendAlternates },
+      seasons: [meSeason(meState.seasonId)],
+      currentSeasonId: meState.seasonId,
+    },
+  }),
   useCanManage: () => "admin" === meState.role,
+  useWorkingSeason: () => meSeason(meState.seasonId),
 }));
 
 // On pilote les hooks (miroir de la copie stockée), jamais le réseau. Le badge et
@@ -140,6 +152,10 @@ beforeEach(() => {
   rulesState.isError = false;
   coherenceState.data = { byRule: [], byHabit: [] };
   meState.weekendAlternates = true;
+  meState.clubId = "club-1";
+  meState.seasonId = "season-1";
+  useSeasonStore.setState({ selectedSeasonId: "season-1" });
+  localStorage.clear();
   teamsState.data = [];
   teamsState.isError = false;
   venuesState.data = [];
@@ -225,6 +241,39 @@ describe("ConstraintsPage — section Ligue (P4-272 ①)", () => {
     leagueWindowsState.data = { league: "AURA", items: [], resolvedTeamWindows: {}, leagueFallback: null };
     openLigue();
     expect(screen.queryByText(MATCHES_TEXTS.leagueFallbackNotice("Ligue de référence servie"))).not.toBeInTheDocument();
+  });
+
+  /**
+   * Lot 6 Restes, B2-2 : « J'ai vérifié » retire le bandeau de repli de ligue, qui ne revient pas au rechargement
+   * pour le même club, la même saison et la même ligue de référence (clé du navigateur), et revient pour une autre saison.
+   */
+  it("« J'ai vérifié » retire le bandeau de repli, qui ne revient qu'à une autre saison", async () => {
+    const user = userEvent.setup();
+    const notice = MATCHES_TEXTS.leagueFallbackNotice("Ligue de référence servie");
+    windowsState.data = [window()];
+    leagueWindowsState.data = {
+      league: "AURA",
+      items: [],
+      resolvedTeamWindows: {},
+      leagueFallback: { clubLeague: "BOFC", referenceLeagueLabel: "Ligue de référence servie" },
+    };
+
+    const first = renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=ligue" });
+    const banner = screen.getByText(notice).closest("[role=status]") as HTMLElement;
+    await user.click(within(banner).getByRole("button", { name: MATCHES_TEXTS.leagueFallbackChecked }));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    first.unmount();
+
+    // Rechargement : même club, même saison, même ligue de référence → le bandeau ne revient pas.
+    const reloaded = renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=ligue" });
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    reloaded.unmount();
+
+    // Une autre saison : le bandeau revient.
+    meState.seasonId = "season-2";
+    useSeasonStore.setState({ selectedSeasonId: "season-2" });
+    openLigue();
+    expect(screen.getByText(notice)).toBeInTheDocument();
   });
 });
 

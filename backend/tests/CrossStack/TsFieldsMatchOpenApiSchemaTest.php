@@ -30,7 +30,7 @@ use PHPUnit\Framework\TestCase;
  *  1. **Existence, dans un seul sens.** Tout champ que le TS déclare DOIT exister dans le schéma.
  *     C'est ce qui attrape un renommage ou une suppression côté serveur. L'inverse n'est PAS
  *     vérifié : un champ du schéma absent du TS est un choix du front (il ignore ce dont il n'a
- *     pas besoin — `planning/Team` ne lit que 6 des 17 propriétés du schéma `Team`), pas une
+ *     pas besoin, il n'en lit souvent qu'une partie), pas une
  *     dérive. Un garde qui exigerait la symétrie serait inutilisable et se ferait désarmer.
  *
  *  2. **L'enum perdu.** Si le champ porte un `enum` côté schéma, le champ TS ne doit pas être un

@@ -13,7 +13,7 @@ use Symfony\Component\Clock\ClockInterface;
 /**
  * Read-only cross-tenant aggregates, deliberately executed through the admin connection.
  *
- * @phpstan-type SubscriptionLine array{code: string, name: string, paid: bool, paidAt: ?string, origin: string, tierCode: ?string}
+ * @phpstan-type SubscriptionLine array{code: string, name: string, paid: bool, paidAt: ?string, origin: string, tierCode: ?string, maxTeams: ?int}
  */
 final readonly class AdminMonitoringService
 {
@@ -366,7 +366,10 @@ final readonly class AdminMonitoringService
             return [];
         }
         $rows = $this->connection()->fetchAllAssociative(
-            'SELECT cs.club_id, cs.season_year, (cs.paid_at IS NOT NULL)::int AS paid, cs.paid_at, cs.origin, p.code, p.name, t.code AS tier_code'
+            'SELECT cs.club_id, cs.season_year, (cs.paid_at IS NOT NULL)::int AS paid, cs.paid_at, cs.origin, p.code, p.name, t.code AS tier_code,'
+            // Plafond du palier, lu comme `PlanEntitlements::readLine` : un palier d'une autre offre ne
+            // compte pas, 0 en base = illimité.
+            . ' CASE WHEN t.plan_id = cs.plan_id THEN NULLIF(t.max_teams, 0) END AS max_teams'
             . ' FROM club_subscription cs JOIN subscription_plan p ON p.id = cs.plan_id LEFT JOIN subscription_plan_tier t ON t.id = cs.tier_id'
             . ' WHERE cs.club_id IN (:clubIds)',
             ['clubIds' => $clubIds],
@@ -381,6 +384,7 @@ final readonly class AdminMonitoringService
                 'paidAt' => $this->nullableRfc3339($row, 'paid_at'),
                 'origin' => (string) $row['origin'],
                 'tierCode' => $this->nullableString($row, 'tier_code'),
+                'maxTeams' => $this->nullableInteger($row, 'max_teams'),
             ];
         }
 
@@ -417,6 +421,9 @@ final readonly class AdminMonitoringService
             'effectivePlan' => $this->effectivePlan($line, $decouverte),
             // Ce que le plafond du palier compte : toutes les équipes de la saison en cours.
             'teamsCounted' => $this->integer($row, 'teams_counted'),
+            // Le plafond d'équipes de l'offre effective (null = sans plafond : Découverte, Bêta,
+            // palier illimité, démonstration) — même règle que `PlanEntitlements::teamCap`.
+            'maxTeams' => $this->maxTeams($row, $line),
             'billingCycle' => $this->nullableString($row, 'billing_cycle'),
             'generationCountSeason' => $this->integer($row, 'generation_count_season'),
             // RFC 3339, comme l'annonce l'OpenAPI (`date-time`) — jamais la forme brute PostgreSQL.
@@ -547,6 +554,19 @@ final readonly class AdminMonitoringService
         return null !== $line && PlanEntitlements::effectivePlanCode($line['code'], $line['paid']) === $line['code']
             ? ['code' => $line['code'], 'name' => $line['name']]
             : $decouverte;
+    }
+
+    /**
+     * @param array<string, mixed>  $row
+     * @param SubscriptionLine|null $line
+     */
+    private function maxTeams(array $row, ?array $line): ?int
+    {
+        if (1 === $this->integer($row, 'is_demo') || null === $line || PlanEntitlements::effectivePlanCode($line['code'], $line['paid']) !== $line['code']) {
+            return null;
+        }
+
+        return $line['maxTeams'];
     }
 
     /**

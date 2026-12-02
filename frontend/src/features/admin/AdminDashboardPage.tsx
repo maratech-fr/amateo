@@ -721,7 +721,10 @@ function ClubRow({ club, onActions }: { club: AdminClub; onActions: () => void }
  */
 function ClubSubscriptionLines({ club }: { club: AdminClub }) {
   const { subscription, nextSubscription } = club;
-  const teamsCounted = ADMIN_DASHBOARD_TEXTS.clubTeamsCounted(club.teamsCounted);
+  const teamsCounted =
+    null !== club.maxTeams && club.teamsCounted > club.maxTeams
+      ? ADMIN_DASHBOARD_TEXTS.clubTeamsOverCap(club.teamsCounted, club.maxTeams)
+      : ADMIN_DASHBOARD_TEXTS.clubTeamsCounted(club.teamsCounted);
   const tierLabel = (tierCode: string | null) => (null === tierCode ? null : ADMIN_DASHBOARD_TEXTS.clubTierLabel(tierCode));
 
   return (

@@ -217,6 +217,7 @@ export const ADMIN_DASHBOARD_TEXTS = {
   // Espace insécable : « Palier N » ne se coupe jamais en fin de ligne (colonne Offre étroite).
   clubTierLabel: (tierCode: string) => tierCode.replace(/^palier-(\d+)$/, "Palier $1"),
   clubTeamsCounted: (n: number) => `${n} équipe${n > 1 ? "s" : ""} comptée${n > 1 ? "s" : ""}`,
+  clubTeamsOverCap: (n: number, cap: number) => `${n} équipes pour une offre limitée à ${cap}`,
   clubSubscriptionLine: (planName: string, tierLabel: string | null, teamsCounted: string) => [planName, tierLabel, teamsCounted].filter((part) => null !== part).join(" · "),
   clubSubscriptionPaid: (date: string, origin: string) => `réglée le ${date} (${origin})`,
   clubSubscriptionUnpaid: "non réglée",

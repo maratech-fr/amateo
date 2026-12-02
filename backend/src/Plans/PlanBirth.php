@@ -24,6 +24,8 @@ use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Contracts\Cache\TagAwareCacheInterface;
 
 /**
  * La copie d'un plan vers un autre, lue sur le catalogue des familles (lot 4).
@@ -57,6 +59,8 @@ final readonly class PlanBirth
         private EntityManagerInterface $entityManager,
         private FamilyCatalog $familyCatalog,
         private InForce $inForce,
+        #[Autowire(service: 'cache.schedule')]
+        private TagAwareCacheInterface $scheduleCache,
     ) {}
 
     /**
@@ -225,6 +229,9 @@ final readonly class PlanBirth
                     throw new LogicException(\sprintf('Le plan porte la famille %s, mais PlanBirth ne sait pas la copier.', $family));
             }
         }
+        // Purge tout de suite : `CacheInvalidationListener` n'agit qu'en fin de requête, or l'appelant relit le payload
+        // de la cible dans le même cycle (`PeriodPlanSiblingCopier`, snapshot de la version copiée).
+        $this->scheduleCache->invalidateTags([ScheduleConstraintBuilder::cacheTag($clubId)]);
     }
 
     /**
@@ -456,8 +463,7 @@ final readonly class PlanBirth
 
     /**
      * Les occupations du plan source, telles quelles et sans contrôle de chevauchement (un chevauchement de la
-     * source est copié). Seules les occupations dont le gymnase EXISTE sont copiées : une occupation dormante
-     * (gymnase absent de la version chargée) reste dans la source et revient avec son gymnase.
+     * source est copié).
      *
      * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
      */
@@ -465,8 +471,7 @@ final readonly class PlanBirth
     {
         $sql = 'INSERT INTO venue_occupancy (id, version, created_at, updated_at, club_id, season_id, venue_id, day_of_week, start_time, duration_minutes, label, schedule_plan_id) '
             . 'SELECT gen_random_uuid(), 1, now(), now(), o.club_id, o.season_id, o.venue_id, o.day_of_week, o.start_time, o.duration_minutes, o.label, :planId '
-            . 'FROM venue_occupancy o WHERE o.club_id = :clubId AND o.season_id = :seasonId AND o.schedule_plan_id = :sourcePlanId '
-            . 'AND EXISTS (SELECT 1 FROM venue v WHERE v.id = o.venue_id)';
+            . 'FROM venue_occupancy o WHERE o.club_id = :clubId AND o.season_id = :seasonId AND o.schedule_plan_id = :sourcePlanId';
         $params = ['planId' => $target['id'], 'clubId' => $target['clubId'], 'seasonId' => $target['seasonId'], 'sourcePlanId' => $sourcePlanId];
         if (null !== $venueId) {
             $sql .= ' AND o.venue_id = :venueId';

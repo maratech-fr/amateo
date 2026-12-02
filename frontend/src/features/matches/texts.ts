@@ -398,4 +398,5 @@ export const MATCHES_TEXTS = {
   /** Le nom de la ligue de référence est servi par le serveur (`leagueFallback.referenceLeagueLabel`). */
   leagueFallbackNotice: (referenceLeagueLabel: string) =>
     `${PRODUCT_NAME} ne connaît pas les règles de votre ligue ; celles affichées sont celles de la ligue ${referenceLeagueLabel}, merci de les vérifier.`,
+  leagueFallbackChecked: "J'ai vérifié",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

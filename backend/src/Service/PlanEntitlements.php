@@ -178,7 +178,7 @@ final readonly class PlanEntitlements
             return null;
         }
 
-        return \sprintf('Votre club compte %d équipes, votre palier en permet %d. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n\'ont pas de match, ou changez de palier.', $used, $cap);
+        return \sprintf('Votre club compte %d équipes pour une offre limitée à %d. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n\'ont pas de match, ou changez d\'offre.', $used, $cap);
     }
 
     /** Places d'équipes restantes avant le cap ; null si illimité (aucun cap). */

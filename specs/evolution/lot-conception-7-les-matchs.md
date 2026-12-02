@@ -356,10 +356,10 @@ Ordre : 1, 2, 3a, 3b, 4a, 4b, 5, 6a, 6b. **Raison de la scission 4a / 4b** : la 
 **Écarts au plan, tels que livrés (PR 4a)**
 - (1) `CompetitionClassifier::classify` et `::reclassOf` sont statiques. `FriendlyCompetitions` gagne `engageIn(Competition $friendly, string $teamId)` et `ensureDefault(string $clubId, string $seasonId): string`, hors du contrat annoncé.
 - (2) Toutes les écritures de « Amicaux » (compétition d'office, engagement) sont des `INSERT … ON CONFLICT DO NOTHING` suivis d'une relecture, pas seulement `engageInDefault`.
-- (3) `Fixture::$competitionId` reste `?string` en PHP, avec un `@phpstan-ignore` : la colonne est `NOT NULL` en base (`Version20261204120000`), l'entité n'est pas retypée.
+- (3) `Fixture::$competitionId` reste `?string` en PHP, avec un `@phpstan-ignore` : la colonne est `NOT NULL` en base (`Version20261204120000`), l'entité n'est pas retypée : le champ est lu par de nombreux sites qui gèrent le nul, le resserrer est une limite écrite, non faite.
 - (4) Côté écran, `competitionType` (sur `Fixture`) et `defaultFriendly` (sur `Competition`) sont optionnels dans les types TS.
 - (5) La conversion de la migration : un championnat que son libellé classe en brassage devient brassage. Une compétition déjà nommée « Amicaux » reste championnat, et une « Amicaux » d'office distincte naît pour la saison.
-- (6) `FbiDivisionSignature::isFriendlyCode` (`Service/Basketball/FbiDivisionSignature.php:79`, premier mot « amical » par préfixe) n'est pas touchée : sa règle diverge du classifieur, et « Amicaux » n'y est pas reconnu. Divergence écrite, non corrigée.
+- (6) `FbiDivisionSignature::isFriendlyCode` (premier mot « amical » par préfixe) divergeait du classifieur et ne reconnaissait pas « Amicaux » ; n'ayant plus d'appelant, elle est retirée.
 - (7) Une équipe inconnue est refusée 422 à la création et à la modification d'un match (`assertTeamInScope`) ; la création de « Amicaux » ne lit que `_club_id` et `_season_id`.
 - (8) Le rattachement fédéral (`FfbbRencontreReconciler`) est élargi aux matchs rangés dans « Amicaux » d'office (`isFriendlyRow`). Le pont de suggestion de l'appariement exclut les compétitions amicales. `EntryDeadlineOutlook` ignore les compétitions amicales. `ACCESS_WINDOW_LOST` n'est pas retouché.
 - (9) `TeamEngagementGuard::teamIdsHoldingAFixture` est ajoutée sans appelant. Le formulaire de match (`createFixture`) envoie encore `competitionId` nul par défaut ; le serveur le range dans « Amicaux ».
@@ -690,11 +690,12 @@ Trois migrations irréversibles (PR 3b, 4a, 6b). Chacune écrit son décompte, r
 - Le jour d'une coupe n'est jamais contrôlé par le radar : l'application ne connaît pas la date du tirage en dehors de la date du match.
 - **Le choix samedi ou dimanche d'une coupe ne tient que si FBI le porte** : un dépôt le défait sur une coupe non placée, et dans la semaine du match sur une coupe placée (C58).
 - Après « Placer », une coupe reste dans la liste « à placer » sans motif affiché, comme un amical (Q7).
-- Le bouton « Rendre au système » déborde de quelques pixels dans la carte du panneau d'un match posé (`PlacementPanel.tsx`) : observé à la PR 4b, antérieur à elle.
 - Le badge « nouveau conflit » peut s'allumer une fois après la PR 4b (coupe hors horaires) : la référence de visite n'est pas convertie.
 - Une compétition « Amical … » déjà placée par le système garde son créneau, sans contrôle de fenêtre.
 - Un amical posé à la main puis déclaré dans FBI arrive une seconde fois par l'import ; c'est déjà le cas.
-- Le bandeau de repli de ligue ne disparaît pas quand le gestionnaire a vérifié ses fenêtres.
+- Le bouton « J'ai vérifié » du bandeau de repli de ligue n'est retenu que dans le navigateur (clé par club, saison et ligue de référence) : le bandeau revient sur un autre poste (`specs/courantes/module-matchs-reglages.md`).
+- L'outil de vues enregistrées (`MatchViewRecorder`) ne porte que la saison courante du club (`EngineRequestsRecordCommand`) : un club qui aurait des matchs dans plus d'une saison demanderait des vues par saison (mesure 22 du §9).
+- `EngineRequestFingerprint::render` écrit les clés de tableau en clair dans le chemin d'une empreinte : aucune clé actuelle ne porte un libellé ; à garder si un détecteur indexe un jour un tableau par un libellé.
 - Aucun écran ne crée une compétition ni ne défait une correspondance d'import.
 - Un amical posé à la main, jamais placé et passé, reste « à placer » dans sa semaine passée après la PR 6b.
 - Une compétition créée par erreur avec la mauvaise nature (amicale ou non) ne se corrige pas : aucune écriture ne franchit cette frontière après la création.
@@ -784,4 +785,4 @@ Chemins absolus sous `/home/marabou/projects/scheduler/`.
 
 ## 15. Laissé hors périmètre
 
-Volontairement : les règles propres à une compétition et tout changement du moteur (E1), le contrôle du jour d'une coupe et la règle de date de l'import, la réunion de lignes existantes, la version sans table d'engagement, l'écran de création d'une compétition, la forme commune des signalements (lot 10).
+Volontairement : les règles propres à une compétition et tout changement du moteur (E1), le contrôle du jour d'une coupe et la règle de date de l'import, la réunion de lignes existantes, la version sans table d'engagement, l'écran de création d'une compétition, la forme commune des signalements (lot 10), le retour du bandeau de repli de ligue d'un poste à l'autre (« J'ai vérifié » reste dans le navigateur), le resserrement du type nul de `Fixture::$competitionId`.

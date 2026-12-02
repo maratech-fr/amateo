@@ -1154,7 +1154,7 @@ export function ConstraintsStep() {
                       <TableCell className="align-top">
                         {/* Dans une période, la case éteint ou rallume la règle pour ce planning seul (un fait se règle à la source). */}
                         {periodMode && !isFact ? (
-                          <label className="flex items-start gap-2">
+                          <label className="flex items-start gap-2" title={!notApplicable(c) && teamStateUnknown(c) ? WIZARD_TEXTS.periodRuleTeamsPending : undefined}>
                             <input type="checkbox" className="mt-0.5" checked={active} disabled={!canManage || inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)} onChange={(e) => toggleActive(c, e.target.checked)} aria-label={WIZARD_TEXTS.periodRuleAppliesAria(c.name)} aria-describedby={notApplicable(c) ? `${c.id}-not-in-plan` : undefined} />
                             <span className={cn(!active && "text-muted-foreground line-through")}>{target ?? "—"}</span>
                           </label>

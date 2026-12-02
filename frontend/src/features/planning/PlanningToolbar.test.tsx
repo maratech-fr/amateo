@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,12 +38,14 @@ function renderToolbar(
     disableRegenerate = false,
     slots = false,
     outputCredits = null,
+    onDelete = noop,
   }: {
     embedded?: boolean;
     selectedScheduleId?: string;
     disableRegenerate?: boolean;
     slots?: boolean;
     outputCredits?: { count: number; blocked: boolean } | null;
+    onDelete?: () => void;
   } = {},
 ) {
   return render(
@@ -58,7 +60,7 @@ function renderToolbar(
       onRegenerate={noop}
       onValidate={noop}
       onRework={noop}
-      onDelete={noop}
+      onDelete={onDelete}
       onLoad={noop}
       disableRegenerate={disableRegenerate}
       outputCredits={outputCredits}
@@ -395,6 +397,25 @@ describe("PlanningToolbar — version chargée", () => {
   describe("supprimer : la confirmation nomme la version qui prend le relais", () => {
     const deletable = { canDelete: true } as Partial<ScheduleCapabilities>;
     const openDelete = async () => userEvent.setup().click(screen.getByRole("button", { name: "Supprimer cette version" }));
+
+    /** Lot 6 Restes, B2-1 : supprimer une version ne part qu'après la confirmation — ni au clic sur la corbeille, ni à l'annulation. */
+    it("la suppression d'une version ne part qu'après la confirmation", async () => {
+      const onDelete = vi.fn();
+      const user = userEvent.setup();
+      renderToolbar([older({ capabilities: deletable }), loaded()], { onDelete });
+
+      await user.click(screen.getByRole("button", { name: "Supprimer cette version" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(onDelete).not.toHaveBeenCalled();
+
+      await user.click(within(dialog).getByRole("button", { name: "Annuler" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(onDelete).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Supprimer cette version" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Supprimer" }));
+      expect(onDelete).toHaveBeenCalledTimes(1);
+    });
 
     it("la version chargée de saison : la dernière terminée restante est nommée, jamais une version en échec", async () => {
       renderToolbar(

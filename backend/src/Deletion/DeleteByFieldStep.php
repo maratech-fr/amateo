@@ -10,8 +10,7 @@ use Doctrine\ORM\QueryBuilder;
 /**
  * Étape la plus courante : « toutes les lignes de X dont le champ Y vaut l'id supprimé
  * partent ». Reprend mot pour mot le `deleteByField` historique d'`EntityCascadeDeleter`,
- * bornes comprises (saison toujours, club sauf pour une table scopée par la seule saison ;
- * aucune étape ne l'est aujourd'hui).
+ * bornes comprises (club et saison).
  */
 final readonly class DeleteByFieldStep implements CascadeStep
 {
@@ -22,8 +21,6 @@ final readonly class DeleteByFieldStep implements CascadeStep
         private string $entityClass,
         private string $field,
         private ?ImpactLabel $label,
-        /** `false` pour une table scopée par la SAISON seule (pas de colonne club). */
-        private bool $clubScoped = true,
         /**
          * Condition DQL (alias `e`) qui borne le COMPTE seulement : la fenêtre n'annonce que ces lignes-là, la
          * suppression les emporte toutes. `null` = tout se compte.
@@ -58,10 +55,9 @@ final readonly class DeleteByFieldStep implements CascadeStep
         $qb->where(\sprintf('e.%s = :value', $this->field))
             ->andWhere('e.seasonId = :seasonId')
             ->setParameter('value', $target->id)
-            ->setParameter('seasonId', $target->seasonId);
-        if ($this->clubScoped) {
-            $qb->andWhere('e.clubId = :clubId')->setParameter('clubId', $target->clubId);
-        }
+            ->setParameter('seasonId', $target->seasonId)
+            ->andWhere('e.clubId = :clubId')
+            ->setParameter('clubId', $target->clubId);
 
         return $qb;
     }

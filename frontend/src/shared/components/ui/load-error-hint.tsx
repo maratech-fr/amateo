@@ -26,7 +26,7 @@ export function LoadErrorHint({
     <div className={cn("flex flex-wrap items-center gap-2 text-sm text-destructive", className)} role="alert">
       <span>{children}</span>
       {onRetry ? (
-        <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
           Réessayer
         </Button>
       ) : null}

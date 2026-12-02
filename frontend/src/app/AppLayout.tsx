@@ -122,15 +122,18 @@ export function AppLayout() {
                 laisser « Matchs » + la nav tenir sans chevauchement à 360 px — le canal de
                 signalement reste joignable par le menu du compte. Chacune décide elle-même sa
                 visibilité (null hors de son offre), le wrapper ne fait que gérer le palier. */}
-            <div className="hidden min-w-0 items-center gap-2 md:flex">
+            {/* `shrink-0` : rétrécie, la grappe laissait sa pastille « Démo » glisser sous l'horloge ;
+                c'est le nom du club qui se tronque. */}
+            <div className="hidden shrink-0 items-center gap-2 md:flex">
               <BetaBadge onReport={() => setFeedbackOpen(true)} />
               <CreditBadge />
               <DemoBadge />
             </div>
             {/* Widgets d'HORLOGE (compte démo en prod + horloge dev) : LARGES (une date entière),
-                réservés au bureau large (`xl`) — plus bas ils pousseraient « Matchs » hors de sa
-                place. Chacun décide lui-même (null pour un vrai club / hors DEV). */}
-            <div className="hidden items-center gap-2 xl:flex">
+                réservés au très large bureau (1700 px) — jusqu'à 1536 px, à côté des pastilles
+                « BÊTA » + « Démo », ils recouvraient « Matchs ». Chacun décide lui-même (null pour
+                un vrai club / hors DEV). */}
+            <div className="hidden items-center gap-2 min-[1700px]:flex">
               <DemoClockWidget />
               {import.meta.env.DEV ? <DevClock /> : null}
             </div>

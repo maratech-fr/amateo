@@ -7,8 +7,8 @@ import { PLANNING_TEXTS } from "./texts";
 /**
  * Promesse (chantier « Fermetures de gymnase », PR 1, C5) : sur l'écran d'un plan de période qu'une
  * fermeture DÉCLARÉE rend périmé (il garde des séances au gymnase fermé ces jours-là), le gestionnaire
- * lit un bandeau qui nomme le gymnase, les jours et les équipes, et la consigne (« Rouvrez-le, puis
- * régénérez ») — armé depuis l'entrée du plan AFFICHÉ, jamais pour un autre plan, jamais pour un plan
+ * lit un bandeau qui nomme le gymnase, les jours et les équipes, et la consigne (« Retravaillez-le,
+ * puis régénérez ») — armé depuis l'entrée du plan AFFICHÉ, jamais pour un autre plan, jamais pour un plan
  * sans version. Le bandeau AFFICHE `governingPlans[].sessions` servi par `/impact` (le serveur seul
  * calcule ; parité gardée par `ClosureImpactSaysTheSameEverywhereTest`) ; il est DISTINCT de
  * `stalenessMessage` (`lib/staleness.ts`, muet sur un plan validé — `staleness.test.ts`).

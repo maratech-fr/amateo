@@ -189,7 +189,8 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
         <Select
             aria-label={TEAMS_TEXTS.colLevel}
             compact
-            className={TEAM_COLUMNS.level}
+            // Fond neutre : le seul grisé natif ne distinguait guère le niveau figé d'une équipe engagée.
+            className={cn(TEAM_COLUMNS.level, engaged && "bg-muted text-muted-foreground")}
             value={team.level ?? ""}
             disabled={engaged}
             onChange={(e) => onField(team, { level: (e.target.value || null) as TeamLevel | null })}
@@ -1095,7 +1096,6 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
           tiers={tiers}
           schedulePlanId={planAnchor}
           pausedTeamIds={inPeriod ? pausedTeamIds : undefined}
-          readOnlyLinks={false}
           onClose={() => setLinksTeam(null)}
         />
       ) : null}
