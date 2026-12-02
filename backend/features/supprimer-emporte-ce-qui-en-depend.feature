@@ -46,6 +46,8 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Étant donné un petit club dont le planning de saison est en vigueur, avec des vacances de Noël terminées et des vacances de février en cours, chacune avec sa version
     Et <objet>
     Alors sa suppression annonce le planning de saison, les vacances de février et les vacances de Noël terminées, chacun avec ses séances
+    # Un planning touché sans séance dit pourquoi il l'est : les règles de l'objet qu'il perd.
+    Et les vacances de février y sont annoncées avec <règles> de l'objet
     Quand je le supprime
     Alors le planning de saison et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »
     Et les vacances de Noël ne l'affichent pas
@@ -55,11 +57,28 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Alors les vacances de février ne l'affichent plus
 
     Exemples:
-      | objet                                                                                |
-      | le « Gymnase Nord », sans match                                                      |
-      | l'équipe « SM1 »                                                                     |
-      | le coach « Camille », qui tient des séances                                          |
-      | un coach sans séance, dont l'indisponibilité est cochée dans les vacances de février |
+      | objet                                                                                | règles       |
+      | le « Gymnase Nord », sans match                                                      | aucune règle |
+      | l'équipe « SM1 »                                                                     | aucune règle |
+      | le coach « Camille », qui tient des séances                                          | aucune règle |
+      | un coach sans séance, dont l'indisponibilité est cochée dans les vacances de février | 1 règle      |
+
+  Plan du scénario: Un jeton de suppression ne confirme que ce qui a été annoncé
+    Remplacer ce dont l'objet dépend par autant, entre l'annonce et la confirmation, périme le jeton : l'annonce a changé.
+    Étant donné un petit club inscrit, sans planning généré
+    Et <objet>
+    Et j'ai lu l'annonce de sa suppression
+    Quand <remplacement>
+    Et je le supprime avec le jeton de l'annonce lue
+    Alors c'est refusé avec l'annonce à jour, et il existe toujours
+    Quand je le supprime
+    Alors il n'existe plus
+
+    Exemples:
+      | objet                                                                         | remplacement                                                    |
+      | l'équipe « U13M1 », qui a une réservation au « Gymnase Nord » le mardi à 18:00 | sa réservation est remplacée par une autre le jeudi à 19:00     |
+      | le « Gymnase Nord », où « U13M1 » a une réservation le mardi à 18:00           | cette réservation est remplacée par une autre le jeudi à 19:00  |
+      | le coach « Eden », qui entraîne « U13M1 »                                     | son lien avec « U13M1 » est remplacé par un lien avec « U15M1 » |
 
   Scénario: Supprimer une équipe, un coach, puis un gymnase ; puis remettre la saison à zéro
     Étant donné un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré

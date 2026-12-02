@@ -129,6 +129,15 @@ final class DeletionCascadeContext extends BaseContext
     /** Faux pour le seul coach sans séance : tout autre objet du scénario tient des séances dans chaque planning. */
     private bool $doomedHoldsSessions = true;
 
+    /** Ce dont dépend l'objet du scénario « jeton » et qui sera remplacé par autant : `reservations|<id>` ou `team_coaches|<id>`. */
+    private string $dependency = '';
+
+    /** @var array{confirmToken: string, lines: mixed, plans: mixed} l'annonce lue AVANT le remplacement (scénario « jeton ») */
+    private array $readImpact = ['confirmToken' => '', 'lines' => null, 'plans' => null];
+
+    /** @var array{status: int, json: array<mixed>} la réponse à la suppression tentée avec le jeton de l'annonce lue */
+    private array $staleDeletion = ['status' => 0, 'json' => []];
+
     /** Le coach sans séance « Lou » et son indisponibilité, posés avant la validation du socle : chaque période en a la copie. */
     private string $louCoachId = '';
 
@@ -1050,10 +1059,149 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
+    /**
+     * Un planning touché sans séance dit sa cause (PR « Restes », A3-4) : chaque planning annoncé sert `rules`, les règles de
+     * l'objet qu'il perd (déjà comprises dans `settings`). Le coach sans séance n'a, dans février, que la copie cochée de son
+     * indisponibilité : `rules: 1`, et `sessions: 0` (relu ici, la cause n'a de sens qu'à côté de l'absence de séance).
+     */
+    #[Then('/^les vacances de février y sont annoncées avec (?P<rules>aucune règle|1 règle) de l\'objet$/u')]
+    public function fevrierAnnonceSesRegles(string $rules): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $impact = $this->apiGet(\sprintf('%s/%s/deletion-impact', $route, $id), $this->smallClubToken);
+        $february = null;
+        foreach (\is_array($impact['json']['plans'] ?? null) ? $impact['json']['plans'] : [] as $plan) {
+            if (\is_array($plan) && $this->structurePlans['février'] === ($plan['planId'] ?? null)) {
+                $february = $plan;
+            }
+        }
+        $expected = 'aucune règle' === $rules ? 0 : 1;
+        if (!\is_array($february) || $expected !== ($february['rules'] ?? null)) {
+            throw new RuntimeException(\sprintf('février devrait s\'annoncer avec rules=%d ; servi : %s', $expected, json_encode($february, \JSON_UNESCAPED_UNICODE)));
+        }
+        if (!$this->doomedHoldsSessions && 0 !== ($february['sessions'] ?? null)) {
+            throw new RuntimeException(\sprintf('le coach sans séance devrait s\'annoncer dans février avec sessions=0 ; servi : %s', json_encode($february, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Given('un petit club inscrit, sans planning généré')]
+    public function unPetitClubSansPlanningGenere(): void
+    {
+        $this->buildSmallClub();
+    }
+
+    /**
+     * L'objet du scénario « jeton » (PR « Restes », A3-1) et ce dont il dépend, posé par le geste réel : une réservation
+     * de « U13M1 » au « Gymnase Nord », le mardi à 18:00 (l'équipe et le gymnase), ou le lien d'un coach neuf avec « U13M1 ».
+     */
+    #[Given('/^(?P<objet>l\'équipe « U13M1 », qui a une réservation au « Gymnase Nord » le mardi à 18:00|le « Gymnase Nord », où « U13M1 » a une réservation le mardi à 18:00|le coach « Eden », qui entraîne « U13M1 »)$/u')]
+    public function lObjetEtCeDontIlDepend(string $objet): void
+    {
+        if (str_starts_with($objet, 'le coach')) {
+            $coachId = $this->createdId($this->apiPost('coaches', ['firstName' => 'Eden'], $this->smallClubToken), 'coach Eden');
+            $this->doomed = 'coaches|' . $coachId;
+            $this->dependency = 'team_coaches|' . $this->createdId($this->apiPost('team_coaches', [
+                'teamId' => $this->smallClubTeamIds['U13M1'], 'coachId' => $coachId, 'role' => 'MAIN',
+            ], $this->smallClubToken), 'lien d\'Eden avec U13M1');
+
+            return;
+        }
+        $this->doomed = str_starts_with($objet, 'l\'équipe')
+            ? 'teams|' . $this->smallClubTeamIds['U13M1']
+            : 'venues|' . $this->smallClubVenueIds['Gymnase Nord'];
+        $this->dependency = 'reservations|' . $this->reserveU13AtNorth(2, '18:00');
+    }
+
+    #[When('j\'ai lu l\'annonce de sa suppression')]
+    public function jAiLuLAnnonce(): void
+    {
+        $this->readImpact = $this->readStrongImpact();
+    }
+
+    /**
+     * Le remplacement à l'identique : autant de réservations, autant de liens, la même annonce en nombres. Le témoin le
+     * relit — sans lui, un 409 viendrait d'un compte qui a bougé, et ne prouverait pas un jeton par identifiants.
+     */
+    #[When('/^(?P<swap>sa réservation est remplacée par une autre le jeudi à 19:00|cette réservation est remplacée par une autre le jeudi à 19:00|son lien avec « U13M1 » est remplacé par un lien avec « U15M1 »)$/u')]
+    public function ceDontIlDependEstRemplace(string $swap): void
+    {
+        [$route, $id] = explode('|', $this->dependency);
+        $this->assertDeleted($this->apiDelete(\sprintf('%s/%s', $route, $id), $this->smallClubToken), $this->dependency);
+        if ('team_coaches' === $route) {
+            [, $coachId] = explode('|', $this->doomed);
+            $this->dependency = 'team_coaches|' . $this->createdId($this->apiPost('team_coaches', [
+                'teamId' => $this->smallClubTeamIds['U15M1'], 'coachId' => $coachId, 'role' => 'MAIN',
+            ], $this->smallClubToken), 'lien d\'Eden avec U15M1');
+        } else {
+            $this->dependency = 'reservations|' . $this->reserveU13AtNorth(4, '19:00');
+        }
+        $now = $this->readStrongImpact();
+        if ($now['lines'] !== $this->readImpact['lines'] || $now['plans'] !== $this->readImpact['plans']) {
+            throw new RuntimeException(\sprintf('décor : « %s » devait laisser l\'annonce identique en nombres ; avant %s, après %s', $swap, json_encode([$this->readImpact['lines'], $this->readImpact['plans']], \JSON_UNESCAPED_UNICODE), json_encode([$now['lines'], $now['plans']], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[When('je le supprime avec le jeton de l\'annonce lue')]
+    public function jeLeSupprimeAvecLAncienJeton(): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $this->staleDeletion = $this->apiDelete(\sprintf('%s/%s?confirm=%s', $route, $id, rawurlencode($this->readImpact['confirmToken'])), $this->smallClubToken);
+    }
+
+    /** Un jeton ne confirme que ce qui a été annoncé : l'ancien est refusé, le 409 sert l'annonce à jour, rien n'est écrit. */
+    #[Then('c\'est refusé avec l\'annonce à jour, et il existe toujours')]
+    public function cEstRefuseAvecLAnnonceAJour(): void
+    {
+        $refused = $this->staleDeletion;
+        if (409 !== $refused['status'] || 'impact_to_confirm' !== ($refused['json']['code'] ?? null)) {
+            throw new RuntimeException(\sprintf('le jeton d\'une annonce dont une dépendance a été remplacée devrait répondre 409 impact_to_confirm ; servi %d : %s', $refused['status'], json_encode($refused['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $served = $refused['json']['impact']['confirmToken'] ?? null;
+        if (!\is_string($served) || $served === $this->readImpact['confirmToken'] || $served !== $this->readStrongImpact()['confirmToken']) {
+            throw new RuntimeException(\sprintf('le 409 devrait servir l\'annonce à jour, au jeton neuf ; servi : %s', json_encode($refused['json']['impact'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        }
+        [$route, $id] = explode('|', $this->doomed);
+        $still = $this->apiGet(\sprintf('%s/%s', $route, $id), $this->smallClubToken);
+        if (200 !== $still['status']) {
+            throw new RuntimeException(\sprintf('refusé, %s devrait toujours exister ; GET a répondu %d', $this->doomed, $still['status']));
+        }
+    }
+
+    #[Then('il n\'existe plus')]
+    public function ilNExistePlus(): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $gone = $this->apiGet(\sprintf('%s/%s', $route, $id), $this->smallClubToken);
+        if (404 !== $gone['status']) {
+            throw new RuntimeException(\sprintf('%s devrait être supprimé ; GET a répondu %d', $this->doomed, $gone['status']));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
         $this->teardownSmallClub();
+    }
+
+    /** @return array{confirmToken: string, lines: mixed, plans: mixed} l'annonce de l'objet du scénario « jeton », forte (témoin) */
+    private function readStrongImpact(): array
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $impact = $this->apiGet(\sprintf('%s/%s/deletion-impact', $route, $id), $this->smallClubToken);
+        $token = $impact['json']['confirmToken'] ?? null;
+        if (200 !== $impact['status'] || true !== ($impact['json']['strong'] ?? null) || !\is_string($token) || '' === $token) {
+            throw new RuntimeException(\sprintf('décor : la suppression de %s devrait être forte, avec un jeton (HTTP %d) : %s', $this->doomed, $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+
+        return ['confirmToken' => $token, 'lines' => $impact['json']['lines'] ?? null, 'plans' => $impact['json']['plans'] ?? null];
+    }
+
+    private function reserveU13AtNorth(int $dayOfWeek, string $start): string
+    {
+        return $this->createdId($this->apiPost('reservations', [
+            'teamId' => $this->smallClubTeamIds['U13M1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'],
+            'dayOfWeek' => $dayOfWeek, 'startTime' => $start, 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
+        ], $this->smallClubToken), 'réservation de U13M1');
     }
 
     /**
