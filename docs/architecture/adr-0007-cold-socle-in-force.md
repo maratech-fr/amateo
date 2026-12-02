@@ -5,6 +5,9 @@
   Plan → Versions → Pointeur, la grille possédée par la période, les verrous d'une période, la règle de la version
   chargée restent ceux de l'ADR-0002 ; « Retravailler » vaut pour tout plan validé, période comprise, et « Rouvrir » n'existe plus.
 - **Décisions 6 et 10 remplacées par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) — valider ne supprime plus aucun plan de période, les lignes de règle ne se propagent plus aux périodes.
+- **Décisions 7 et 8 amendées (lot 6, Restes) : la structure décide, le planning suit.** Un changement de structure ou de
+  réglages est acquis ; aucun bouton du planning ne l'annule (« Revenir au planning en vigueur » n'existe plus), « Charger »
+  ne remet que les réglages du planning, et valider adopte ce qui attend.
 - Produit : [`specs/courantes/planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md).
 
 ## Contexte
@@ -46,16 +49,29 @@ renommage comme un changement de séances.
    liste vue (409 `changes_to_confirm`). Une séance déplacée figure dans la liste à titre d'information
    (`destroys: false`), un verrou n'y figure pas, et ni l'un ni l'autre ne supprime rien. La collecte de doléances des
    vacances à venir reste ; une doléance reçue avant un changement de froid (`schedule_plan.cold_changed_at`) porte une mention.
-7. **« Charger » n'a qu'une définition, pour tout plan** (`POST /api/schedules/{id}/load`) : il remet l'état de travail du
-   plan d'après la copie de la version, sans créer ni supprimer équipe, gymnase, coach ou catégorie et sans toucher aux
-   noms, contacts ni libellés. Il remet le froid des équipes et gymnases existants (rang, catégorie, niveau, « divisible »,
-   gymnase imposé) et refuse, sans rien écrire, si le niveau d'une équipe engagée changerait.
-8. **Exception E6 à « seule la version chargée se modifie » (ADR-0002).** Un changement fait hors du planning se valide
-   sans régénérer : « Valider ces modifications » (`POST /api/schedule_plans/{id}/apply-pending-changes`,
-   `PendingChanges::apply`) est le SEUL écrivain de la version en vigueur, et n'écrit que sa copie du froid, le coach de
-   ses séances (pour les équipes dont le coach principal a changé), son entrée figée et son empreinte. Aucune séance ne
-   change de place, de jour, d'heure, de gymnase ni de verrou ; aucune version ne naît ; les guichets de retouche restent
-   refusés sur la version en vigueur. Un contrôle d'incohérences par le verdict du moteur précède la confirmation
+7. **« Charger » n'a qu'une définition, pour tout plan** (`POST /api/schedules/{id}/load`) : il remet les réglages du plan
+   d'après la copie de la version (les seules familles de niveau PLAN : règles, grille, réservations, groupes mutualisés,
+   passerelles, composition, règle de trajet ; `PlanStates::restore`), sans créer ni supprimer équipe, gymnase, coach ou
+   catégorie et sans jamais remettre la structure : coach principal, coach-joueur, rang, catégorie, niveau d'une équipe,
+   « divisible » d'un gymnase, noms, contacts restent ceux d'aujourd'hui. Les séances affichées sont celles de la version
+   chargée, avec le coach qu'elles portaient. Il ne charge pas la version en vigueur d'un plan de SAISON (409
+   `load_blocked`, la capacité `loadBlockedReason` le dit avant le clic, `LoadFeasibility::IN_FORCE_SEASON_MESSAGE`) : ce
+   qui a changé depuis sa validation est acquis ; un plan de période garde « Charger » sur sa version en vigueur. Il ne
+   refuse plus au motif du niveau d'une équipe engagée : rien de tel n'est remis. La passerelle (`TeamLink`) est un
+   réglage du plan : elle revient encore par « Charger » jusqu'à ce que la structure soit lue en direct partout (lot 11).
+   Verrous pris dans l'ordre fenêtres du club → saison → entrée ; « génération en cours » et le motif sont relus dessous.
+8. **Exception E6 à « seule la version chargée se modifie » (ADR-0002), sans bouton d'annulation.** Un changement fait hors
+   du planning s'accepte tel quel : le bandeau du planning en vigueur ne propose que « Ne pas retravailler le planning »
+   (`POST /api/schedule_plans/{id}/apply-pending-changes`, `PendingChanges::apply`) et « Retravailler » ; « Revenir au
+   planning en vigueur » et « Régénérer » n'y sont plus. `apply` est le SEUL écrivain de la version en vigueur hors
+   validation, et n'écrit que sa copie du froid, le coach de ses séances (pour les équipes dont le coach principal a
+   changé), son entrée figée et son empreinte. Aucune séance ne change de place, de jour, d'heure, de gymnase ni de
+   verrou ; aucune version ne naît ; les guichets de retouche restent refusés sur la version en vigueur. Il est refusé
+   tant qu'une version de travail est ouverte (409 `work_version_open`, jugé sous le verrou, la version chargée lue par
+   `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan`). **Valider une version de travail adopte aussi ce qui attend**
+   (la même routine, même transaction : `ValidateScheduleController`, `PendingChanges::apply`), et
+   `validate-impact` compare l'état de travail du jour : « Rien ne change » n'existe plus, rien ne reste en attente après
+   la validation. Un contrôle d'incohérences par le verdict du moteur précède la confirmation
    (`InForceCoherence` : demandes de 50 séances au plus, six au plus ; au-delà, ou sur un refus ou un délai du moteur,
    « non concluant ») ; il avertit, il ne bloque pas.
 9. **La saison suivante reprend le socle en vigueur**, par la déclaration : une routine par famille déclarée reprise
@@ -72,7 +88,7 @@ renommage comme un changement de séances.
   sans rien changer ne supprime rien.
 - Une copie de version ne se répare pas après coup : une version née sans copie ne se charge pas, et la porte lève si elle est en vigueur. Les versions
   d'avant la migration, validées ou chargées, ont été capturées par `app:plans:capture-version-states` (`--check` bloque).
-- Limites assumées : le coach principal reste rangé à la saison (`team_coach`, déclaré froid du socle) alors que les règles
+- Limites assumées : après « Charger », un créneau peut garder une capacité que le gymnase n'a plus (le moteur lit la capacité du gymnase) ; le coach principal reste rangé à la saison (`team_coach`, déclaré froid du socle) alors que les règles
   permanentes et les passerelles vivent dans leur plan (ADR-0008) ; aucune clé étrangère vers équipe ni gymnase tant que le lot des gestes
   et écrans n'en pose pas ; le contrôle d'incohérences ne voit ni les préférences souples ni la qualité du planning ; l'entrée
   figée d'une version en vigueur, après « Valider ces modifications », décrit l'état adopté et non plus la demande de sa génération.

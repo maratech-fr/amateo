@@ -139,7 +139,7 @@ final class CascadePlan
     {
         return [
             new SlotPinStep(Reservation::class, hardOnly: false, label: new ImpactLabel('slot_reservation', 'réservation d\'équipe', 'réservations d\'équipe')),
-            new SlotPinStep(ScheduleSlotTemplate::class, hardOnly: true, label: new ImpactLabel('slot_hard_lock', 'créneau verrouillé dans vos plannings', 'créneaux verrouillés dans vos plannings')),
+            new SlotPinStep(ScheduleSlotTemplate::class, hardOnly: true, label: new ImpactLabel('slot_hard_lock', 'séance verrouillée', 'séances verrouillées')),
         ];
     }
 

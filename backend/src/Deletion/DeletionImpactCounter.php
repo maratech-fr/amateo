@@ -15,6 +15,7 @@ use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CompetitionSource;
 use App\Enum\FederalState;
+use App\Enum\LockLevel;
 use App\Service\ClubDay;
 use App\Service\DisablesTenantFilters;
 use Doctrine\DBAL\Types\Types;
@@ -34,6 +35,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * celle qui emporte quelque chose est `strong` et ne passe qu'avec le `confirmToken` de l'annonce
  * ({@see StructureDeletionGate}). Le jeton est l'empreinte signée de l'annonce ET de l'objet : deux lectures sans
  * changement servent le même ; un match qui arrive, une séance qui part le change ; il ne confirme jamais un autre objet.
+ * Il engage aussi les objets dont l'annonce ne dit que le nombre (réservations, séances verrouillées, liens d'un coach) :
+ * une réservation remplacée par une autre, à compte égal, le change aussi.
  *
  * Filtres Doctrine désactivés comme dans le deleter (ils aliasent le nom de table, invalide
  * pour le mot réservé `constraint`) : la borne club+saison explicite de chaque étape EST la
@@ -75,17 +78,31 @@ final readonly class DeletionImpactCounter
     }
 
     /**
-     * Le CRÉNEAU de disponibilité. Deux différences avec les trois entités saison-scopées :
-     * sa cible porte le triplet et la couche (ses enfants ne citent jamais son id), et il n'a
-     * ni séance « en vigueur » propre ni match — le verrou HARD qu'il emporte est déjà une
-     * ligne d'impact à part entière, la nommer deux fois n'aiderait personne. Sa suppression
-     * n'est pas forte : la confirmation simple reste la sienne.
+     * Le CRÉNEAU de disponibilité. Sa cible porte le triplet et la couche (ses enfants ne citent jamais son id), et il
+     * n'a pas de match. Lot 6, Restes : il est fort dès qu'il porte une séance verrouillée — la cascade la retire de
+     * toutes les versions de son plan, celle en vigueur comprise ; l'annonce la nomme une fois (`lockedSessions`). Le
+     * jeton engage les réservations et les séances verrouillées elles-mêmes : une séance déverrouillée dans une seule
+     * version laisse l'annonce identique mais le change.
      */
     public function forSlot(VenueTrainingSlot $slot): DeletionImpact
     {
         $this->disableTenantFilters($this->entityManager);
         $target = SlotDeletionTarget::of($slot);
         $lines = $this->linesOf(CascadePlan::forSlot(), $target);
+        $startTime = $target->startTime->format('H:i:s');
+        $lockedSessions = $this->lockedSessions($target->clubId, $target->schedulePlanId, $target->venueId, $target->dayOfWeek, $startTime);
+        $connection = $this->entityManager->getConnection();
+        $reservationIds = $connection->fetchFirstColumn(
+            'SELECT id FROM reservation WHERE club_id = :club AND season_id = :season AND schedule_plan_id = :plan AND venue_id = :venue'
+            . ' AND day_of_week = :day AND start_time = :start ORDER BY id',
+            ['club' => $target->clubId, 'season' => $target->seasonId, 'plan' => $target->schedulePlanId, 'venue' => $target->venueId, 'day' => $target->dayOfWeek, 'start' => $startTime],
+        );
+        $sessionIds = $connection->fetchFirstColumn(
+            'SELECT t.id FROM schedule_slot_template t JOIN schedule s ON s.id = t.schedule_id'
+            . ' WHERE t.club_id = :club AND s.schedule_plan_id = :plan AND t.venue_id = :venue AND t.day_of_week = :day AND t.start_time = :start'
+            . ' AND t.lock_level = :hard ORDER BY t.id',
+            ['club' => $target->clubId, 'plan' => $target->schedulePlanId, 'venue' => $target->venueId, 'day' => $target->dayOfWeek, 'start' => $startTime, 'hard' => LockLevel::HARD->value],
+        );
 
         return new DeletionImpact(
             blocked: false,
@@ -94,8 +111,22 @@ final readonly class DeletionImpactCounter
             plans: [],
             placedFixtures: 0,
             declaredFixtures: 0,
-            confirmToken: $this->fingerprint('slot', $target->id, [$lines]),
+            strong: [] !== $lockedSessions,
+            confirmToken: $this->fingerprint('slot', $target->id, [$lines, $reservationIds, $sessionIds]),
+            lockedSessions: $lockedSessions,
         );
+    }
+
+    /**
+     * Lot 6, Restes — ce que « Vider » ou « Reprendre » la grille d'un gymnase dans une période emporte de verrouillé :
+     * ses séances verrouillées, toutes versions du plan, nommées une fois. Lue en SQL borné au club, hors filtre de
+     * saison (une période de la saison suivante se vise sans en-tête de saison) ; la RLS la double.
+     *
+     * @return list<array{teamName: string, dayOfWeek: int, startTime: string}>
+     */
+    public function lockedSessionsOfGrid(string $clubId, string $schedulePlanId, string $venueId): array
+    {
+        return $this->lockedSessions($clubId, $schedulePlanId, $venueId);
     }
 
     /**
@@ -130,6 +161,34 @@ final readonly class DeletionImpactCounter
     }
 
     /**
+     * Les séances verrouillées (HARD) des versions du plan au gymnase — au créneau quand jour et heure sont donnés —,
+     * une fois chacune quel que soit le nombre de versions qui la portent, rangées par jour, heure puis équipe.
+     *
+     * @return list<array{teamName: string, dayOfWeek: int, startTime: string}>
+     */
+    private function lockedSessions(string $clubId, string $schedulePlanId, string $venueId, ?int $dayOfWeek = null, ?string $startTime = null): array
+    {
+        $slotOnly = null === $dayOfWeek ? '' : ' AND t.day_of_week = :day AND t.start_time = :start';
+        $params = ['club' => $clubId, 'plan' => $schedulePlanId, 'venue' => $venueId, 'hard' => LockLevel::HARD->value];
+        if (null !== $dayOfWeek) {
+            $params += ['day' => $dayOfWeek, 'start' => $startTime];
+        }
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT DISTINCT tm.name AS team_name, t.day_of_week, to_char(t.start_time, \'HH24:MI\') AS start_time'
+            . ' FROM schedule_slot_template t JOIN schedule s ON s.id = t.schedule_id JOIN team tm ON tm.id = t.team_id'
+            . ' WHERE t.club_id = :club AND s.schedule_plan_id = :plan AND t.venue_id = :venue AND t.lock_level = :hard' . $slotOnly
+            . ' ORDER BY t.day_of_week, start_time, team_name',
+            $params,
+        );
+
+        return array_map(static fn (array $row): array => [
+            'teamName' => (string) $row['team_name'],
+            'dayOfWeek' => (int) $row['day_of_week'],
+            'startTime' => (string) $row['start_time'],
+        ], $rows);
+    }
+
+    /**
      * @param list<CascadeStep>      $steps
      * @param 'team'|'venue'|'coach' $kind
      */
@@ -159,8 +218,33 @@ final readonly class DeletionImpactCounter
             declaredFixtures: $declaredFixtures,
             playedFixtures: $playedFixtures,
             strong: $strong,
-            confirmToken: $this->fingerprint($kind, $target->id, [$lines, $plans, $placedFixtures, $declaredFixtures, $playedFixtures, $strong]),
+            confirmToken: $this->fingerprint($kind, $target->id, [$lines, $plans, $placedFixtures, $declaredFixtures, $playedFixtures, $strong, $this->dependencyIds($target, $kind)]),
         );
+    }
+
+    /**
+     * Les identifiants triés de ce dont l'annonce ne dit que le nombre : les réservations de l'équipe ou du gymnase, ses
+     * séances verrouillées (toutes versions), et pour un coach ses liens avec ses équipes. Le jeton engage ces objets, pas
+     * leur compte (patron de `TeamUncheck`). SQL brut borné au club et à la saison de la cible ; la RLS le double.
+     *
+     * @param 'team'|'venue'|'coach' $kind
+     *
+     * @return list<list<string>>
+     */
+    private function dependencyIds(DeletionTarget $target, string $kind): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $column = ['team' => 'team_id', 'venue' => 'venue_id', 'coach' => 'coach_id'][$kind];
+        $ids = static fn (string $table, string $where = ''): array => array_map(strval(...), $connection->fetchFirstColumn(
+            'SELECT id FROM ' . $table . ' WHERE club_id = :club AND season_id = :season AND ' . $column . ' = :id' . $where . ' ORDER BY id',
+            ['club' => $target->clubId, 'season' => $target->seasonId, 'id' => $target->id],
+        ));
+
+        return [
+            'coach' === $kind ? [] : $ids('reservation'),
+            $ids('schedule_slot_template', ' AND lock_level = \'' . LockLevel::HARD->value . '\''),
+            'coach' === $kind ? $ids('team_coach') : [],
+        ];
     }
 
     /**

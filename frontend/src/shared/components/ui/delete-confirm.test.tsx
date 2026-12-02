@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirm } from "./delete-confirm";
 
 describe("DeleteConfirm", () => {
-  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", ...over });
+  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", lockedSessions: [], ...over });
 
   /**
    * Lot 6, PR 2 (ligne 9 du plan) — une suppression FORTE (le serveur dit `strong`) ne se confirme qu'après avoir écrit
@@ -57,9 +57,9 @@ describe("DeleteConfirm", () => {
         entityName="Gymnase Nord"
         impact={impact({
           plans: [
-            { planId: "p-season", name: "Planning de la saison", finished: false, sessions: 6, settings: 1 },
-            { planId: "p-feb", name: "Vacances de février", finished: false, sessions: 2, settings: 0 },
-            { planId: "p-xmas", name: "Vacances de Noël", finished: true, sessions: 3, settings: 0 },
+            { planId: "p-season", name: "Planning de la saison", finished: false, sessions: 6, settings: 1, rules: 0 },
+            { planId: "p-feb", name: "Vacances de février", finished: false, sessions: 2, settings: 0, rules: 0 },
+            { planId: "p-xmas", name: "Vacances de Noël", finished: true, sessions: 3, settings: 0, rules: 0 },
           ],
         })}
         onConfirm={vi.fn()}

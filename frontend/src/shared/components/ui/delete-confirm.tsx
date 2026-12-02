@@ -3,13 +3,21 @@ import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 
-/** « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». */
+/**
+ * « 2 séances », « 1 séance sans coach », « aucune séance », puis « , 1 réglage », puis « (terminé) ». Pour un coach, ses
+ * règles sont nommées à part : en tête quand le planning n'a aucune de ses séances, c'est la cause (« 1 règle sur ce
+ * coach, aucune séance »), après les séances sinon (« 2 séances sans coach, 1 règle sur ce coach »).
+ */
 function touchedPlanDetail(plan: DeletionImpactPlan, sessionsLoseCoach: boolean): string {
   const coachless = sessionsLoseCoach ? " sans coach" : "";
   const sessions = 0 === plan.sessions ? "aucune séance" : `${plan.sessions} ${plan.sessions > 1 ? "séances" : "séance"}${coachless}`;
-  const settings = 0 === plan.settings ? "" : `, ${plan.settings} ${plan.settings > 1 ? "réglages" : "réglage"}`;
+  const rules = sessionsLoseCoach ? plan.rules : 0;
+  const rulesText = `${rules} ${rules > 1 ? "règles" : "règle"} sur ce coach`;
+  const head = 0 === rules ? sessions : 0 === plan.sessions ? `${rulesText}, ${sessions}` : `${sessions}, ${rulesText}`;
+  const others = plan.settings - rules;
+  const settings = 0 === others ? "" : `, ${others} ${others > 1 ? "réglages" : "réglage"}`;
   // Espace insécable : « (terminé) » ne part jamais seul à la ligne.
-  return `${sessions}${settings}${plan.finished ? " (terminé)" : ""}`;
+  return `${head}${settings}${plan.finished ? " (terminé)" : ""}`;
 }
 
 interface DeleteConfirmProps {
@@ -89,17 +97,25 @@ export function DeleteConfirm({
   // phrase est rendue, pour ne pas dire deux fois la même chose. Filtre par CLÉ (jamais le libellé,
   // porté par le serveur). placedFixtures = 0 → la puce n'existe de toute façon pas.
   const lines = (impact?.lines ?? []).filter((line) => !(placedFixtures > 0 && "venue_fixture" === line.key));
+  // Lot 6, PR 2 — un créneau qui porte des séances verrouillées les NOMME (servies par le serveur) : leur ligne remplace
+  // la ligne comptée `slot_hard_lock`, et la fenêtre dit qu'elles quittent toutes les versions du planning.
+  const lockedSessions = impact?.lockedSessions ?? [];
   const plans = impact?.plans ?? [];
   const impactLines = (
     <>
       La suppression de « {entityName} » retirera aussi&nbsp;:
       <ul className="mt-2 list-disc space-y-0.5 pl-5">
-        {lines.map((line) => (
-          <li key={line.one}>
-            {line.count} {line.count > 1 ? line.many : line.one}
-          </li>
-        ))}
+        {lines.map((line) =>
+          lockedSessions.length > 0 && "slot_hard_lock" === line.key ? (
+            <li key={line.key}>{DELETE_CONFIRM_TEXTS.lockedSessionsLine(lockedSessions)}</li>
+          ) : (
+            <li key={line.one}>
+              {line.count} {line.count > 1 ? line.many : line.one}
+            </li>
+          ),
+        )}
       </ul>
+      {lockedSessions.length > 0 ? <p className="mt-2">{DELETE_CONFIRM_TEXTS.lockedSessionsLeaveEveryVersion(lockedSessions.length)}</p> : null}
     </>
   );
   const description = (

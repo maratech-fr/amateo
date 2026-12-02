@@ -29,8 +29,8 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 /**
  * Promesse (lot conception 5, PR 6, ligne 49 du plan) : « Valider ces modifications »
  * (`POST /api/schedule_plans/{id}/apply-pending-changes`), seul guichet qui écrit la version en vigueur, ne s'ouvre
- * qu'au gestionnaire du club, sur un plan de saison en vigueur dont du froid attend, hors génération, et sur le jeton de
- * la liste vue. Le plan d'un autre club répond le même 404, octet pour octet, qu'un plan inconnu ; l'annonce
+ * qu'au gestionnaire du club, sur un plan de saison en vigueur dont du froid attend, hors génération, sans version de
+ * travail ouverte, et sur le jeton de la liste vue. Le plan d'un autre club répond le même 404, octet pour octet, qu'un plan inconnu ; l'annonce
  * (`GET …/pending-impact`) aussi. Chaque refus n'écrit rien : la copie de la version en vigueur et ses séances restent.
  *
  * Le Membre lit l'annonce sans que le moteur travaille (le contrôle d'incohérences est réservé au gestionnaire), cas
@@ -174,6 +174,39 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
 
         self::assertSame(409, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         self::assertSame($copy, $this->copyOf($inForce));
+    }
+
+    /**
+     * « Ne pas retravailler » se refuse quand une version de travail est ouverte (abus : adopter le changement dans
+     * l'en vigueur pendant qu'une version de travail le porte aussi) : 409 `work_version_open`, et ni la copie ni le
+     * coach des séances de la version en vigueur ne changent. Angle jumeau, cité :
+     * `features/valider-des-modifications-sans-regenerer.feature` (deux versions de travail, la v2 supprimée).
+     */
+    public function testRefusedWhileAWorkVersionIsOpenAndNothingIsWritten(): void
+    {
+        $inForce = $this->inForceWithAPendingCoachChange();
+        $this->scopeGucToClub($this->clubId);
+        $link = $this->em->getRepository(TeamCoach::class)->findOneBy(['clubId' => $this->clubId, 'role' => TeamCoachRole::MAIN]);
+        self::assertInstanceOf(TeamCoach::class, $link);
+        $this->em->persist((new ScheduleSlotTemplate)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setScheduleId($inForce->getId())
+            ->setTeamId($link->getTeamId())->setVenueId($this->loadVenue('Gymnase Nord')->getId())->setDayOfWeek(1)
+            ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::NONE));
+        $this->em->flush();
+        $this->call('POST', '/api/schedules/' . $inForce->getId() . '/rework');
+        self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'décor : « Retravailler » — corps : ' . $this->client->getResponse()->getContent());
+        $token = $this->tokenOfTheAnnouncement();
+        $copy = $this->copyOf($inForce);
+        $slots = $this->slotsOf($inForce);
+
+        $this->call('POST', '/api/schedule_plans/' . $this->soclePlanId . '/apply-pending-changes', ['confirmChanges' => $token]);
+
+        self::assertSame(409, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame(
+            ['code' => 'work_version_open', 'error' => 'Une version de travail est ouverte : validez-la ou supprimez-la.'],
+            array_intersect_key($this->decoded(), ['code' => true, 'error' => true]),
+        );
+        self::assertSame($copy, $this->copyOf($inForce), 'la copie de la version en vigueur n\'est pas écrite');
+        self::assertSame($slots, $this->slotsOf($inForce), 'ses séances gardent leur coach');
     }
 
     /** Témoin du décor : le gestionnaire du club, jeton de l'annonce, rien en vol — le geste passe (200, la version en vigueur). */

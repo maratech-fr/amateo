@@ -473,13 +473,13 @@ export function WizardPage() {
       {/* Bannière de consultation d'un Membre : portée UNE fois ici, pour toutes les étapes. */}
       <ReadOnlyNotice />
       {seasonInForceNotice ? (
-        // « Modifier les données du club » : le socle reste en vigueur pendant qu'on le modifie.
+        // « Modifier les données du club » : le socle reste en vigueur ; l'écran du planning propose ensuite de le retravailler ou non.
         <NoticeBanner
-          tone="accent"
+          tone="muted"
           role="status"
           className="mb-4"
-          icon={<CalendarClock className="size-4 text-accent" />}
-          message="Le planning de saison validé reste en vigueur. Ce que vous modifiez ici ne vaut qu'après validation, et ne changera ni les règles, ni la grille, ni les séances d'un planning de période déjà créé ; les équipes, gymnases et coachs restent communs à tous les plannings."
+          icon={<CalendarClock className="size-4 text-muted-foreground" />}
+          message={WIZARD_TEXTS.seasonInForceNotice}
         />
       ) : null}
       {periodMode ? (

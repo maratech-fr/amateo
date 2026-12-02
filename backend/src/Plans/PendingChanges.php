@@ -13,6 +13,7 @@ use App\Service\CoachDoubleBookingDetector;
 use App\Service\FixtureVenueLossMarker;
 use App\Service\OrphanedFixtureFinder;
 use App\Service\ScheduleConstraintBuilder;
+use App\Service\SchedulePlanProvisioner;
 use App\Support\WeeklySlot;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
@@ -43,6 +44,7 @@ final readonly class PendingChanges
         #[Autowire(service: 'cache.schedule')]
         private TagAwareCacheInterface $scheduleCache,
         private StructureMark $structureMark,
+        private SchedulePlanProvisioner $schedulePlanProvisioner,
     ) {}
 
     /**
@@ -51,7 +53,7 @@ final readonly class PendingChanges
     public function of(string $planId): array
     {
         $plan = $this->entityManager->getConnection()->fetchAssociative(
-            'SELECT type, chosen_schedule_id, lock_source_schedule_id FROM schedule_plan WHERE id = ?',
+            'SELECT type, chosen_schedule_id FROM schedule_plan WHERE id = ?',
             [$planId],
         );
         $inForce = false === $plan ? null : $plan['chosen_schedule_id'];
@@ -60,8 +62,10 @@ final readonly class PendingChanges
         }
 
         $changes = $this->changesOf($planId, $inForce)->lines();
-        $loaded = $plan['lock_source_schedule_id'];
-        $hasWorkVersion = \is_string($loaded) && $loaded !== $inForce;
+        // La version chargée, lue par sa maison (le pointeur s'il désigne une version terminée du plan, sinon la dernière
+        // version terminée) : une version de travail supprimée rend la main à la précédente.
+        $loaded = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
+        $hasWorkVersion = null !== $loaded && $loaded !== $inForce;
 
         return ['pending' => [] !== $changes || $hasWorkVersion, 'hasWorkVersion' => $hasWorkVersion, 'changes' => $changes];
     }

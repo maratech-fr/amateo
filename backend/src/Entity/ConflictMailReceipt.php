@@ -45,6 +45,7 @@ class ConflictMailReceipt implements TenantOwnedInterface
     #[ORM\Column(type: 'string', length: 255)]
     private string $fingerprint;
 
+    /** Part avec son coach par la clé étrangère, sans ligne dans la fenêtre de suppression du coach : délibérément silencieux. */
     #[ORM\Column(type: 'guid')]
     #[RefersTo(Coach::class, OnDelete::DELETE)]
     private string $coachId;

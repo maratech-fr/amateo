@@ -10,11 +10,9 @@ use App\Entity\PlanTeam;
 use App\Entity\PlanVenue;
 use App\Entity\Schedule;
 use App\Entity\Team;
-use App\Entity\TeamCoach;
 use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Enum\SchedulePlanType;
-use App\Service\CoachWishCampaignTokenSync;
 use App\Service\ScheduleConstraintBuilder;
 use App\Structure\Family;
 use App\Structure\FamilyCatalog;
@@ -83,7 +81,6 @@ final class PlanStates
         private readonly EntityManagerInterface $entityManager,
         private readonly FamilyCatalog $catalog,
         private readonly PlanComposition $planComposition,
-        private readonly CoachWishCampaignTokenSync $coachWishTokenSync,
         #[Autowire(service: 'cache.schedule')]
         private readonly TagAwareCacheInterface $scheduleCache,
     ) {}
@@ -139,10 +136,10 @@ final class PlanStates
 
     /**
      * « Charger » (lot 5) : remet l'état de travail du plan d'après la copie. Les lignes absentes de la copie sont
-     * retirées, les présentes mises à jour sur leurs seuls champs froids, les manquantes insérées. Une copie de
-     * période n'écrit que dans son plan (jamais le froid du socle ; sa règle de trajet est celle de son plan) ; une copie du
-     * socle remet aussi le froid du socle et celui des équipes et des gymnases existants (rang, catégorie, niveau,
-     * « divisible »…), sans créer ni supprimer d'équipe ou de gymnase, sans toucher aucun nom.
+     * retirées, les présentes mises à jour sur leurs seuls champs froids, les manquantes insérées. Seules les familles de
+     * niveau PLAN (les réglages du planning : règles, grille, réservations, groupes, passerelles…) sont remises, pour un
+     * plan de saison comme de période : la structure (coach principal, coach-joueur, rang, catégorie, niveau d'une
+     * équipe, « divisible » d'un gymnase…) reste celle d'aujourd'hui — la structure décide, le planning suit.
      *
      * Les références disparues depuis sont ôtées d'abord ({@see self::withoutDeadReferences}). Une ligne retirée
      * emporte ce qui meurt avec elle ; une séance d'une version, elle, ne meurt jamais d'un chargement : la séance d'un
@@ -159,30 +156,22 @@ final class PlanStates
         $live = $this->capture($planId)->toArray();
 
         $connection = $this->entityManager->getConnection();
-        $teamCoachesChanged = $connection->transactional(function () use ($plan, $planId, $type, $families, $live): bool {
-            $teamCoachesChanged = false;
+        $connection->transactional(function () use ($plan, $planId, $type, $families, $live): void {
             foreach ($this->catalog->coldOf($type) as $class) {
                 $family = $this->catalog->of($class);
-                if (SchedulePlanType::SEASON !== $type && Level::PLAN !== $family->level) {
+                if (Level::PLAN !== $family->level) {
                     continue;
                 }
                 $key = $this->familyKey($class);
                 if (!\array_key_exists($key, $families)) {
                     continue;
                 }
-                $changed = $this->restoreFamily($class, $family, $plan, $planId, $families[$key], $live[$key] ?? [], SchedulePlanType::SEASON !== $type && \in_array($class, self::UPDATED_ONLY_IN_A_PERIOD, true));
-                $teamCoachesChanged = $teamCoachesChanged || ($changed && TeamCoach::class === $class);
+                $this->restoreFamily($class, $family, $plan, $planId, $families[$key], $live[$key] ?? [], SchedulePlanType::SEASON !== $type && \in_array($class, self::UPDATED_ONLY_IN_A_PERIOD, true));
             }
-
-            return $teamCoachesChanged;
         });
 
         // Une ligne d'équipe ou de gymnase qui manquerait est posée, décochée ; rien d'existant ne change.
         $this->planComposition->ensureLines($plan['season_id']);
-        if ($teamCoachesChanged) {
-            // La règle du destinataire des collectes ouvertes suit le coach principal, comme à toute écriture d'un lien.
-            $this->coachWishTokenSync->syncSeason($plan['club_id'], $plan['season_id']);
-        }
         $this->scheduleCache->invalidateTags([ScheduleConstraintBuilder::cacheTag($plan['club_id'])]);
     }
 

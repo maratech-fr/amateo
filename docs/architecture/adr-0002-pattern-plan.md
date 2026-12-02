@@ -94,7 +94,7 @@ Schedule (= Version)                    ← existant, recentré
    atterrit sur la chargée, sauf génération en cours ou échec dans la session. Gardé par
    `Integration/LoadedVersionLocksOnlyTest` et `Security/LoadedVersionIsTheOnlyEditableTest`.
 
-   **Exception nommée** : « Valider ces modifications » écrit la version EN VIGUEUR du socle, et seulement
+   **Exception nommée** : « Ne pas retravailler le planning » (`apply-pending-changes`) écrit la version EN VIGUEUR du socle, et seulement
    trois choses — [ADR-0007](adr-0007-cold-socle-in-force.md) décision 8.
 
    **Amendement (prolonger une fermeture à travers des vacances, fondateur 2026-10-27) :**
@@ -301,7 +301,7 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
     période retombe « à traiter » au radar, à refaire. Une période **déjà commencée** (passée
     ou en cours) n'est **jamais** détruite — annoncée aux coachs et à moitié jouée, elle finit
     sur l'ancien socle. S'applique à la validation d'une version du socle (`ValidateScheduleController`) et à
-    « Valider ces modifications » (`ApplyPendingChangesController`), via un 409
+    « Ne pas retravailler le planning » (`ApplyPendingChangesController`), via un 409
     `changes_to_confirm` et le jeton de la liste vue (`confirmChanges`) — « le premier plan
     secondaire fige le socle » reste vrai. Seul le **froid** supprime, et le socle ne se rouvre plus : voir
     [ADR-0007](adr-0007-cold-socle-in-force.md) décisions 5 et 6.
@@ -339,8 +339,8 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
     pointeur `schedule_plan.lock_source_schedule_id` s'il désigne une version COMPLETED existante
     du même plan, sinon sa dernière version COMPLETED. Ce pointeur est le seul de version chargée, socle comme période ; il se pose de deux
     façons : automatiquement (chaque version qui vient de COMPLETED devient la source) ou par
-    « Charger » (tout plan : `POST /api/schedules/{id}/load`, `LoadVersionController`, refusé sur un plan de
-    PÉRIODE validé ; il remet d'abord l'état de travail du plan d'après la copie de la version,
+    « Charger » (tout plan : `POST /api/schedules/{id}/load`, `LoadVersionController`, refusé sur la version en vigueur d'un plan de SAISON ;
+    il remet d'abord l'état de travail du plan d'après la copie de la version,
     `PlanStates::restore`, [ADR-0007](adr-0007-cold-socle-in-force.md)). Régénérer en REGARDANT une autre
     version que la source ne change pas la source retenue — le front confirme avant (« vous
     regardez la version N, les données en cours sont celles de la version M… »). `ScheduleResource`

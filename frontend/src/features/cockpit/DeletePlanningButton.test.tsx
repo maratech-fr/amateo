@@ -11,7 +11,7 @@ const deleteMutate = vi.fn();
 let planData: { id: string } | null | undefined = { id: "pl1" };
 let schedulesData: { schedulePlanId: string | null }[] | undefined = [];
 // Lot 6, PR 9 — l'annonce servie par `GET /api/calendar_entries/{id}/deletion-impact` (par défaut : rien de fort).
-const QUIET_IMPACT: DeletionImpact = { blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "" };
+const QUIET_IMPACT: DeletionImpact = { blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", lockedSessions: [] };
 let impactData: DeletionImpact = QUIET_IMPACT;
 
 vi.mock("./queries", () => ({

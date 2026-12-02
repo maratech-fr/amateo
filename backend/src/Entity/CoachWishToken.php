@@ -45,6 +45,7 @@ class CoachWishToken implements TenantOwnedInterface
     #[RefersTo(CoachWishCampaign::class, OnDelete::DELETE)]
     private string $campaignId;
 
+    /** Part avec son coach par la clé étrangère, sans ligne dans la fenêtre de suppression du coach : délibérément silencieux. */
     #[ORM\Column(type: 'guid')]
     #[RefersTo(Coach::class, OnDelete::DELETE)]
     private string $coachId;

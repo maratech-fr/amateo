@@ -15,8 +15,8 @@ refusée** (lot 6, PR 2, ADR-0008 décision 4) : une équipe engagée se supprim
 engagement avec elle, mais seulement en confirmant l'annonce de la suppression (jeton
 `?confirm=`, voir § ci-dessous) ; son niveau reste figé. La règle du niveau vit à un seul endroit
 (`TeamEngagementGuard`, `TeamResource.isEngaged`) ; les purges de masse la contournent par
-construction ; « Charger » ne supprime aucune équipe, et `LoadFeasibility` refuse en 409 `load_blocked` le
-chargement d'une version dont la copie rendrait à une équipe engagée un autre niveau.
+construction ; « Charger » ne supprime aucune équipe et ne remet jamais le niveau d'une équipe (la structure
+décide, le planning suit : `PlanStates::restore` ne remet que les réglages du planning).
 
 **Exception nommée, un seul chemin** : le confirm d'appariement FFBB
 (`POST /api/ffbb/engagements/confirm`) peut écrire `Team.level` sur une équipe engagée — « le niveau

@@ -4,12 +4,20 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
+use App\Entity\Schedule;
+use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
+use App\Entity\Team;
+use App\Entity\Venue;
+use App\Entity\VenueTrainingSlot;
 use App\Enum\FixtureStatus;
+use App\Enum\LockLevel;
+use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Tests\SeasonPlanOf;
 use App\Tests\StrongDeletionDecorTrait;
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -18,7 +26,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Chemins d'abus de la suppression forte (lot 6, PR 2, ligne 8 du plan) : le jeton d'un AUTRE objet ne confirme rien,
  * même quand les deux annonces se ressemblent ligne pour ligne ; l'objet d'un autre club répond le même 404 qu'un objet
  * inconnu, à l'annonce comme à la suppression, et rien n'est écrit chez lui ; un Membre ne supprime pas (403), jeton en
- * main ; une saison archivée refuse la suppression (409), même confirmée.
+ * main ; une saison archivée refuse la suppression (409), même confirmée. Le créneau a les mêmes trois chemins d'abus que
+ * le coach et le gymnase. Un identifiant de chemin mal formé répond le même 404 qu'un identifiant inconnu, sur chaque route
+ * d'annonce, de suppression et de version touchée par le lot 6 (« Restes ») — jamais un 500 du refus de la base.
  *
  * Le contrat nominal (jeton absent, périmé, stable) : `Api/StrongDeletionTest`. Angles du sensible : abus, isolation.
  */
@@ -28,6 +38,20 @@ final class StrongDeletionAbuseTest extends WebTestCase
     use StrongDeletionDecorTrait;
 
     private KernelBrowser $client;
+
+    /** @return iterable<string, array{string, string}> */
+    public static function routesReadingAPathId(): iterable
+    {
+        // Hors périmètre du lot 6 « Restes » : l'annonce et le DELETE des gymnases, équipes et coachs, et l'annonce d'une période (défaut antérieur, commun à API Platform).
+        yield 'annonce d\'un créneau' => ['GET', '/api/venue_training_slots/%s/deletion-impact'];
+        yield 'annonce de la grille' => ['GET', '/api/plan_venues/%s/grid-impact'];
+        yield 'suppression d\'un créneau' => ['DELETE', '/api/venue_training_slots/%s'];
+        yield 'charger' => ['POST', '/api/schedules/%s/load'];
+        yield 'retravailler' => ['POST', '/api/schedules/%s/rework'];
+        yield 'valider' => ['POST', '/api/schedules/%s/validate'];
+        yield 'annonce de la validation' => ['GET', '/api/schedules/%s/validate-impact'];
+        yield 'valider les modifications en attente' => ['POST', '/api/schedule_plans/%s/apply-pending-changes'];
+    }
 
     /**
      * Deux coachs liés chacun à une équipe : leurs annonces sont identiques (une ligne « équipe coachée », les mêmes
@@ -103,6 +127,76 @@ final class StrongDeletionAbuseTest extends WebTestCase
         $this->season = $current;
     }
 
+    /**
+     * Deux créneaux du Gymnase Nord le même mardi 18:00 (deux demi-terrains) portent la même séance verrouillée : leurs
+     * annonces sont identiques, seul l'objet diffère. Le jeton de l'un ne supprime pas l'autre — le cas qui fait rougir
+     * une empreinte qui oublie l'objet.
+     */
+    public function testATokenOfAnotherSlotDoesNotConfirm(): void
+    {
+        $north = $this->deletionVenue('Gymnase Nord');
+        $first = $this->lockedSlot($north, $this->deletionTeam('U13M1'));
+        $second = $this->slot($north);
+        $tokenOfFirst = $this->impactOf('venue_training_slots', $first->getId())['confirmToken'] ?? null;
+        self::assertIsString($tokenOfFirst, 'l\'annonce du premier demi-terrain sert un jeton');
+
+        self::assertSame(409, $this->deleteObject('venue_training_slots', $second->getId(), $tokenOfFirst), 'le jeton du premier ne confirme pas la suppression du second');
+        self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null);
+        self::assertTrue($this->rowExists('venue_training_slot', $second->getId()), 'le second demi-terrain reste');
+        self::assertTrue($this->rowExists('venue_training_slot', $first->getId()), 'le premier aussi');
+    }
+
+    /** Un créneau d'un autre club, qui porte une séance verrouillée : même 404 qu'un créneau inconnu, à l'annonce et à la suppression. */
+    public function testAnotherClubsSlotAnswersTheSame404AsAnUnknownOne(): void
+    {
+        $theirSlot = $this->lockedSlot($this->deletionVenue('Gymnase de l\'autre club'), $this->deletionTeam('SM1'));
+        $theirClub = $this->club;
+        $theirToken = $this->impactOf('venue_training_slots', $theirSlot->getId())['confirmToken'] ?? 'jeton';
+        self::assertIsString($theirToken);
+        $this->seedDeletionClub('club-attaquant');
+        $unknown = '00000000-0000-4000-8000-0000000000ac';
+
+        foreach (['GET' => '/deletion-impact', 'DELETE' => '?confirm=' . rawurlencode($theirToken)] as $method => $suffix) {
+            $this->client->request($method, '/api/venue_training_slots/' . $theirSlot->getId() . $suffix, [], [], $this->deletionHeaders(null, null));
+            $foreign = $this->answerWithoutTrace();
+            $this->client->request($method, '/api/venue_training_slots/' . $unknown . $suffix, [], [], $this->deletionHeaders(null, null));
+            $missing = $this->answerWithoutTrace();
+            self::assertSame(404, $foreign[0], $method . ' : le créneau d\'un autre club est introuvable');
+            self::assertSame($missing, $foreign, $method . ' : même statut, même corps qu\'un créneau inconnu');
+        }
+
+        $this->club = $theirClub;
+        self::assertTrue($this->rowExists('venue_training_slot', $theirSlot->getId()), 'le créneau de l\'autre club reste');
+    }
+
+    /** Un Membre lit l'annonce d'un créneau mais ne le supprime pas, même avec son jeton. */
+    public function testAMemberCannotDeleteASlotEvenWithTheToken(): void
+    {
+        $slot = $this->lockedSlot($this->deletionVenue('Gymnase Nord'), $this->deletionTeam('U15M1'));
+        $member = $this->memberOfClub();
+        $token = $this->impactOf('venue_training_slots', $slot->getId())['confirmToken'] ?? 'jeton';
+        self::assertIsString($token);
+
+        self::assertSame(403, $this->deleteObject('venue_training_slots', $slot->getId(), $token, $member), 'un Membre ne supprime pas un créneau');
+        self::assertTrue($this->rowExists('venue_training_slot', $slot->getId()));
+    }
+
+    /**
+     * Un identifiant de chemin mal formé répond le même 404 qu'un identifiant inconnu : la base n'est jamais interrogée
+     * avec une chaîne qu'elle refuserait (500).
+     */
+    #[DataProvider('routesReadingAPathId')]
+    public function testAMalformedPathIdAnswersTheSame404AsAnUnknownOne(string $method, string $path): void
+    {
+        $this->client->request($method, \sprintf($path, '00000000-0000-4000-8000-0000000000ad'), [], [], $this->deletionHeaders(null, null), '{}');
+        $unknown = $this->answerWithoutTrace();
+        $this->client->request($method, \sprintf($path, 'pas-un-uuid'), [], [], $this->deletionHeaders(null, null), '{}');
+        $malformed = $this->answerWithoutTrace();
+
+        self::assertSame(404, $unknown[0], 'témoin : un identifiant inconnu est introuvable');
+        self::assertSame($unknown, $malformed, 'un identifiant mal formé : même statut, même corps qu\'un identifiant inconnu');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -138,5 +232,35 @@ final class StrongDeletionAbuseTest extends WebTestCase
         SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return $season;
+    }
+
+    /** Un créneau du mardi 18:00 au gymnase donné, dans le planning de saison. */
+    private function slot(Venue $venue): VenueTrainingSlot
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
+            ->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(1);
+        $this->em()->persist($slot);
+        $this->em()->flush();
+
+        return $slot;
+    }
+
+    /** Un créneau du mardi 18:00 au gymnase donné, qui porte la séance verrouillée de `$team` dans une version du planning de saison. */
+    private function lockedSlot(Venue $venue, Team $team): VenueTrainingSlot
+    {
+        $slot = $this->slot($venue);
+        $em = $this->em();
+        $version = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V1')
+            ->setSchedulePlanId($slot->getSchedulePlanId())->setStatus(ScheduleStatus::COMPLETED);
+        $em->persist($version);
+        $em->flush();
+        $em->persist((new ScheduleSlotTemplate)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setScheduleId($version->getId())->setTeamId($team->getId())->setVenueId($venue->getId())
+            ->setDayOfWeek(2)->setStartTime($slot->getStartTime())->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
+        $em->flush();
+
+        return $slot;
     }
 }

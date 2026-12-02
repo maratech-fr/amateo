@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\VenueTrainingSlotResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\VenueTrainingSlotInput;
 use App\Entity\User;
 use App\Entity\Venue;
@@ -34,6 +36,8 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
         SeasonAccessGuard $seasonAccessGuard,
         ManagementAccessGuard $managementAccessGuard,
         private readonly VenueGridOverlap $gridOverlap,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -43,9 +47,20 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
         return VenueTrainingSlot::class;
     }
 
+    /** Lot 6, Restes — la suppression tient les deux verrous du club, de la cascade à l'écriture ({@see StructureDeletionGate}). */
+    protected function processDelete(array $uriVariables, ?string $clubId): void
+    {
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
+    }
+
+    /**
+     * Lot 6, Restes — un créneau qui porte une séance verrouillée se supprime en confirmant l'annonce (jeton) : la cascade
+     * la retire de toutes les versions de son plan, celle en vigueur comprise.
+     */
     protected function cascadeBeforeDelete(object $entity): void
     {
         if ($entity instanceof VenueTrainingSlot) {
+            $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forSlot($entity));
             $this->cascadeDeleter?->purgeChildrenOfSlot($entity);
         }
     }

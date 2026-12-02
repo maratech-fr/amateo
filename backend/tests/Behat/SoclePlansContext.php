@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Behat;
 
+use App\Plans\LoadFeasibility;
 use App\Service\SocleGuard;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
@@ -178,6 +179,9 @@ final class SoclePlansContext extends BaseContext
 
     /** @var array<mixed> la dernière annonce lue (`GET /api/schedules/{id}/validate-impact`) */
     private array $impact = [];
+
+    /** @var array{status: int, json: array<mixed>} la réponse à « Charger » le planning de saison en vigueur */
+    private array $reloadInForce = ['status' => 0, 'json' => []];
 
     /** L'équipe renommée par le scénario et son nom d'avant (remis en fin). */
     private string $renamedTeamId = '';
@@ -1239,22 +1243,30 @@ final class SoclePlansContext extends BaseContext
         }
     }
 
-    #[When('je reviens au planning en vigueur')]
-    public function jeReviensAuPlanningEnVigueur(): void
+    #[When('je tente de recharger le planning en vigueur')]
+    public function jeTenteDeRechargerLePlanningEnVigueur(): void
     {
-        $loaded = $this->apiPost(\sprintf('schedules/%s/load', $this->chosenAtEntry), [], $this->token);
-        if (200 !== $loaded['status']) {
-            throw new RuntimeException(\sprintf('revenir au planning en vigueur a répondu %d (200 attendu) — corps : %s', $loaded['status'], json_encode($loaded['json'], \JSON_UNESCAPED_UNICODE)));
-        }
+        $this->reloadInForce = $this->apiPost(\sprintf('schedules/%s/load', $this->chosenAtEntry), [], $this->token);
     }
 
-    #[Then('l\'équipe a retrouvé son coach principal')]
-    public function lEquipeARetrouveSonCoachPrincipal(): void
+    /**
+     * La structure décide, le planning suit : « Charger » la version en vigueur du planning de saison n'annule pas un
+     * changement de coach (409 `load_blocked`, motif de `LoadFeasibility`), et le nouveau coach principal reste posé.
+     */
+    #[Then('c\'est refusé : le planning en vigueur ne se recharge pas')]
+    public function cEstRefuseLePlanningEnVigueurNeSeRechargePas(): void
     {
-        [, $teamId, $coachId] = explode('|', $this->originalMainLink);
+        $refusal = $this->reloadInForce;
+        if (409 !== $refusal['status'] || 'load_blocked' !== ($refusal['json']['code'] ?? null)) {
+            throw new RuntimeException(\sprintf('recharger le planning en vigueur devrait être refusé (409 load_blocked) ; lu %d — corps : %s', $refusal['status'], json_encode($refusal['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        if (LoadFeasibility::IN_FORCE_SEASON_MESSAGE !== ($refusal['json']['error'] ?? null)) {
+            throw new RuntimeException(\sprintf('le refus devrait dire que le planning en vigueur ne se recharge pas ; lu : %s', json_encode($refusal['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        [, $teamId] = explode('|', $this->originalMainLink);
         $live = $this->dbalScalar(\sprintf('SELECT string_agg(coach_id::text, \',\') AS behatval FROM team_coach WHERE team_id = \'%s\' AND role = \'MAIN\'', $teamId), admin: true);
-        if ($live !== $coachId) {
-            throw new RuntimeException(\sprintf('revenir au planning en vigueur remet le coach principal validé (%s) ; lu : %s', $coachId, $live));
+        if ($live !== $this->replacingCoachId) {
+            throw new RuntimeException(\sprintf('le refus ne doit rien écrire : le nouveau coach principal (%s) devrait rester posé ; lu : %s', $this->replacingCoachId, $live));
         }
     }
 
@@ -1685,7 +1697,7 @@ final class SoclePlansContext extends BaseContext
         }
 
         // Le coach principal changé sans valider : le lien posé part, la ligne d'origine revient sous son identifiant
-        // (la copie en vigueur la cite) — si « Revenir au planning en vigueur » ne l'a pas déjà remise.
+        // (la copie en vigueur la cite) — si elle n'est pas déjà là.
         if ('' !== $this->replacingMainLinkId) {
             $this->dbalExec(\sprintf('DELETE FROM team_coach WHERE id=\'%s\'', $this->replacingMainLinkId), admin: true);
         }

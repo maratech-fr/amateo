@@ -980,27 +980,21 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - PR 3 — `PlanBirth.php:432` : `EXISTS (venue)` devenu code mort (la clé refuse un gymnase absent).
 - PR 3 — `ScheduleExportDataProvider.php:286` : branche devenue défensive (l'état qu'elle traite est refusé par la base).
 - PR 3 — `BaseContext::purgeRowsReferencing` recopie la liste des colonnes de la migration `Version20261213120000` : à lire du catalogue `#[RefersTo]` plutôt.
-- L1:417 — `ConflictMailReceipt.coachId` et `CoachWishToken.coachId` partent en cascade sans être annoncés dans la fenêtre de suppression.
 - PR 2 — défauts visuels mineurs de la fenêtre de suppression : bouton destructif désactivé peu lisible ; niveau grisé d'une équipe engagée peu distinct ; boutons de défilement qui recouvrent des actions.
 - L3:159-161 — `PersonDirectory` optionnel dans cinq classes (sans objet après 7a : à vérifier qu'il disparaît).
 - PR 7b — le docblock de `VenueTravelTimeAutofillCacheTest` raconte l'ancien seed et le test retiré « au lot 3 (PR 4) » alors que `venue.latitude/longitude` existent de nouveau : à réécrire au présent.
 - L5:262 — `NoNullPlanBranchTest` scrute encore `StructureAnchor` disparu.
 - L5:308 — front mort `OverlaysExistError` (`api.ts:1141`, `queries.ts:696`).
 - L5:323 — 409 « Rouvrez-le avant de régénérer » (`GenerateScheduleController.php:95`) → « Retravaillez-le ».
-- B:109 — le bandeau propose « Régénérer », refusé par le serveur.
 - B:110 — en démo, la pastille Horloge chevauche la pastille Démo.
-- B:106, B:108 — groupe mutualisé et occupation ne comptent pas seuls comme « touché » ; coach touché sans séance affiche « aucune séance » sans dire pourquoi.
-- B:82 — « Seule cette version sera conservée… » à côté de la phrase rassurante (`ValidateDialog.tsx:181`).
-- B:80, B:81 — `cold_changed_at` à la seconde ; bandeau F21 long.
+- B:80 — `cold_changed_at` à la seconde.
 - B:124 — `PlanBirth::copyAll` ne vide pas le cache des plannings.
 - B:176 — `epreuve-up` ne reconstruit pas l'image frontend.
-- L5:308 — dialogue « Valider ces modifications » : « Rien ne change » alors que du froid attend ; focus initial ; liste d'incohérences sans plafond.
+- L5:308 — dialogue « Ne pas retravailler le planning » : focus initial ; liste d'incohérences sans plafond.
 - L5:308, L5:274 — trous de tests : `coachChanges` de `validate-impact` ; « plannings gardés sans froid changé » ; « le premier lien équipe-coach tient la séance ».
-- L5:262, L5:290 — contrôle « génération en cours » de `LoadVersionController` et `rework` hors du verrou de saison.
 - L5:290 — écriture en console : `cache.schedule` périmé (`CacheInvalidationListener` à `kernel.terminate`).
 - L5:245, L9:218 — tests instables : `ClubActivityTraceTest` (minuit Paris) ; `plan-de-periode-en-overlay.feature:46`.
 - L5:290, L9:217, L9:534 — `member-read-only.spec.ts` jamais joué ; rendu Membre de l'encart de trajet non capturé.
-- (a) *Décision du fondateur, 2026-12-01.* Les jetons `DeletionImpactCounter::forSlot` et `build()` (équipe, gymnase, coach) n'engagent que des nombres ; ils doivent engager les éléments, sur le patron de `forCalendarEntry` (PR 9). Exemple : la suppression d'une équipe annonce « 1 réservation (mardi 18h) » ; la réservation est remplacée par une autre (jeudi 19h) avant la confirmation ; l'ancien jeton ne doit plus confirmer.
 - (b) Un test de `PlanningToolbar` qui prouve que `onDelete` n'est appelé qu'après la confirmation (`PlanningToolbar.tsx:285-290`).
 - L7:192 = P4-618 (1)(2) — trois lecteurs de types de conflit exemptés (`ConflictTypeListParityTest.php:62-65`) ; docblock `conflictResolution.ts:37` vers `FAMILY_EXTRA` disparu.
 - P4-618 (3)(4), L7:174 — vues enregistrées saison courante seule ; clés de tableau en clair dans les empreintes. P4-618 (5) déjà levé (`Lot7MigrationChainTest.php`) : la ligne se met à jour, et quitte la roadmap quand tout est levé.
@@ -1016,7 +1010,7 @@ PlanComposition::uncheckImpact(string $planId, string $teamId): list<array{key: 
 - L4:220 — naissance d'un plan sur une saison sans plan de saison tolérée.
 - L1:740, L1:742 — messages de bord (démo avant le 1er mai ; club sans équipe, règle de groupe par l'API).
 - L8:146 — console démo : « aujourd'hui » sur l'horloge réelle.
-- L8:302, L8:303 — baisser un palier sous le nombre d'équipes sans avertissement ; « Charger » au-dessus du palier sans prévenir.
+- L8:302 — baisser un palier sous le nombre d'équipes sans avertissement.
 - PR 5 — `frontend/src/features/wizard/api.ts:299`, `:310` : un `maxSessionsPerDay` déclaré à vérifier (`TeamPeriodOverride`, `TeamPeriodOverridePayload`).
 - PR 5 — `backend/tests/CrossStack/TsFieldsMatchOpenApiSchemaTest.php:33` : le docblock cite encore « `planning/Team` » (code de test, hors de la passe de doc).
 - PR 6 — **OBLIGATOIRE avant la PR finale** : régénérer la référence visuelle « wizard coachs » (`visual-reference.spec.ts`), une seule fois après les PR 8a et 8b ; elle est rouge depuis le bandeau du Wizard sur deux lignes.

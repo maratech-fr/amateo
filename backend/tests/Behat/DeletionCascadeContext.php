@@ -48,6 +48,7 @@ use Symfony\Component\Mime\Part\Multipart\FormDataPart;
  */
 final class DeletionCascadeContext extends BaseContext
 {
+    use PlanCheckboxTrait;
     use SmallClubFixtureTrait;
 
     /** La division FBI jetable du décor des matchs. */
@@ -128,6 +129,32 @@ final class DeletionCascadeContext extends BaseContext
 
     /** Faux pour le seul coach sans séance : tout autre objet du scénario tient des séances dans chaque planning. */
     private bool $doomedHoldsSessions = true;
+
+    /** Ce dont dépend l'objet du scénario « jeton » et qui sera remplacé par autant : `reservations|<id>` ou `team_coaches|<id>`. */
+    private string $dependency = '';
+
+    /** @var array{confirmToken: string, lines: mixed, plans: mixed} l'annonce lue AVANT le remplacement (scénario « jeton ») */
+    private array $readImpact = ['confirmToken' => '', 'lines' => null, 'plans' => null];
+
+    /** @var array{status: int, json: array<mixed>} la réponse à la suppression tentée avec le jeton de l'annonce lue */
+    private array $staleDeletion = ['status' => 0, 'json' => []];
+
+    /** Le plan du créneau supprimé (saison, ou vacances de février) : la séance verrouillée doit quitter TOUTES ses versions. */
+    private string $slotPlanId = '';
+
+    /** Les versions verrouillées de « U15M1 » au créneau, relevées au décor : le refus n'en retire aucune. */
+    private int $lockedU15Before = 0;
+
+    /** La version en vigueur du planning de saison, et sa version de travail une fois le planning retravaillé. */
+    private string $inForceVersionId = '';
+
+    private string $workVersionId = '';
+
+    /** Le planning des vacances de février, transcrit du socle : chaque séance recopiée y est verrouillée. */
+    private string $februaryPlanId = '';
+
+    /** @var array{status: int, json: array<mixed>} la réponse à la suppression d'un créneau sans jeton */
+    private array $slotDeletion = ['status' => 0, 'json' => []];
 
     /** Le coach sans séance « Lou » et son indisponibilité, posés avant la validation du socle : chaque période en a la copie. */
     private string $louCoachId = '';
@@ -794,7 +821,7 @@ final class DeletionCascadeContext extends BaseContext
     public function jeLeSupprime(): void
     {
         [$route, $id] = explode('|', $this->doomed);
-        \assert(\in_array($route, ['teams', 'venues', 'coaches'], true));
+        \assert(\in_array($route, ['teams', 'venues', 'coaches', 'venue_training_slots'], true));
         $this->assertDeleted($this->apiDeleteConfirmed($route, $id, $this->smallClubToken), $this->doomed);
     }
 
@@ -1050,10 +1077,440 @@ final class DeletionCascadeContext extends BaseContext
         }
     }
 
+    /**
+     * Un planning touché sans séance dit sa cause (PR « Restes », A3-4) : chaque planning annoncé sert `rules`, les règles de
+     * l'objet qu'il perd (déjà comprises dans `settings`). Le coach sans séance n'a, dans février, que la copie cochée de son
+     * indisponibilité : `rules: 1`, et `sessions: 0` (relu ici, la cause n'a de sens qu'à côté de l'absence de séance).
+     */
+    #[Then('/^les vacances de février y sont annoncées avec (?P<rules>aucune règle|1 règle) de l\'objet$/u')]
+    public function fevrierAnnonceSesRegles(string $rules): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $impact = $this->apiGet(\sprintf('%s/%s/deletion-impact', $route, $id), $this->smallClubToken);
+        $february = null;
+        foreach (\is_array($impact['json']['plans'] ?? null) ? $impact['json']['plans'] : [] as $plan) {
+            if (\is_array($plan) && $this->structurePlans['février'] === ($plan['planId'] ?? null)) {
+                $february = $plan;
+            }
+        }
+        $expected = 'aucune règle' === $rules ? 0 : 1;
+        if (!\is_array($february) || $expected !== ($february['rules'] ?? null)) {
+            throw new RuntimeException(\sprintf('février devrait s\'annoncer avec rules=%d ; servi : %s', $expected, json_encode($february, \JSON_UNESCAPED_UNICODE)));
+        }
+        if (!$this->doomedHoldsSessions && 0 !== ($february['sessions'] ?? null)) {
+            throw new RuntimeException(\sprintf('le coach sans séance devrait s\'annoncer dans février avec sessions=0 ; servi : %s', json_encode($february, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Given('un petit club inscrit, sans planning généré')]
+    public function unPetitClubSansPlanningGenere(): void
+    {
+        $this->buildSmallClub();
+    }
+
+    /**
+     * L'objet du scénario « jeton » (PR « Restes », A3-1) et ce dont il dépend, posé par le geste réel : une réservation
+     * de « U13M1 » au « Gymnase Nord », le mardi à 18:00 (l'équipe et le gymnase), ou le lien d'un coach neuf avec « U13M1 ».
+     */
+    #[Given('/^(?P<objet>l\'équipe « U13M1 », qui a une réservation au « Gymnase Nord » le mardi à 18:00|le « Gymnase Nord », où « U13M1 » a une réservation le mardi à 18:00|le coach « Eden », qui entraîne « U13M1 »)$/u')]
+    public function lObjetEtCeDontIlDepend(string $objet): void
+    {
+        if (str_starts_with($objet, 'le coach')) {
+            $coachId = $this->createdId($this->apiPost('coaches', ['firstName' => 'Eden'], $this->smallClubToken), 'coach Eden');
+            $this->doomed = 'coaches|' . $coachId;
+            $this->dependency = 'team_coaches|' . $this->createdId($this->apiPost('team_coaches', [
+                'teamId' => $this->smallClubTeamIds['U13M1'], 'coachId' => $coachId, 'role' => 'MAIN',
+            ], $this->smallClubToken), 'lien d\'Eden avec U13M1');
+
+            return;
+        }
+        $this->doomed = str_starts_with($objet, 'l\'équipe')
+            ? 'teams|' . $this->smallClubTeamIds['U13M1']
+            : 'venues|' . $this->smallClubVenueIds['Gymnase Nord'];
+        $this->dependency = 'reservations|' . $this->reserveU13AtNorth(2, '18:00');
+    }
+
+    #[When('j\'ai lu l\'annonce de sa suppression')]
+    public function jAiLuLAnnonce(): void
+    {
+        $this->readImpact = $this->readStrongImpact();
+    }
+
+    /**
+     * Le remplacement à l'identique : autant de réservations, autant de liens, la même annonce en nombres. Le témoin le
+     * relit — sans lui, un 409 viendrait d'un compte qui a bougé, et ne prouverait pas un jeton par identifiants.
+     */
+    #[When('/^(?P<swap>sa réservation est remplacée par une autre le jeudi à 19:00|cette réservation est remplacée par une autre le jeudi à 19:00|son lien avec « U13M1 » est remplacé par un lien avec « U15M1 »)$/u')]
+    public function ceDontIlDependEstRemplace(string $swap): void
+    {
+        [$route, $id] = explode('|', $this->dependency);
+        $this->assertDeleted($this->apiDelete(\sprintf('%s/%s', $route, $id), $this->smallClubToken), $this->dependency);
+        if ('team_coaches' === $route) {
+            [, $coachId] = explode('|', $this->doomed);
+            $this->dependency = 'team_coaches|' . $this->createdId($this->apiPost('team_coaches', [
+                'teamId' => $this->smallClubTeamIds['U15M1'], 'coachId' => $coachId, 'role' => 'MAIN',
+            ], $this->smallClubToken), 'lien d\'Eden avec U15M1');
+        } else {
+            $this->dependency = 'reservations|' . $this->reserveU13AtNorth(4, '19:00');
+        }
+        $now = $this->readStrongImpact();
+        if ($now['lines'] !== $this->readImpact['lines'] || $now['plans'] !== $this->readImpact['plans']) {
+            throw new RuntimeException(\sprintf('décor : « %s » devait laisser l\'annonce identique en nombres ; avant %s, après %s', $swap, json_encode([$this->readImpact['lines'], $this->readImpact['plans']], \JSON_UNESCAPED_UNICODE), json_encode([$now['lines'], $now['plans']], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[When('je le supprime avec le jeton de l\'annonce lue')]
+    public function jeLeSupprimeAvecLAncienJeton(): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $this->staleDeletion = $this->apiDelete(\sprintf('%s/%s?confirm=%s', $route, $id, rawurlencode($this->readImpact['confirmToken'])), $this->smallClubToken);
+    }
+
+    /** Un jeton ne confirme que ce qui a été annoncé : l'ancien est refusé, le 409 sert l'annonce à jour, rien n'est écrit. */
+    #[Then('c\'est refusé avec l\'annonce à jour, et il existe toujours')]
+    public function cEstRefuseAvecLAnnonceAJour(): void
+    {
+        $refused = $this->staleDeletion;
+        if (409 !== $refused['status'] || 'impact_to_confirm' !== ($refused['json']['code'] ?? null)) {
+            throw new RuntimeException(\sprintf('le jeton d\'une annonce dont une dépendance a été remplacée devrait répondre 409 impact_to_confirm ; servi %d : %s', $refused['status'], json_encode($refused['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $served = $refused['json']['impact']['confirmToken'] ?? null;
+        if (!\is_string($served) || $served === $this->readImpact['confirmToken'] || $served !== $this->readStrongImpact()['confirmToken']) {
+            throw new RuntimeException(\sprintf('le 409 devrait servir l\'annonce à jour, au jeton neuf ; servi : %s', json_encode($refused['json']['impact'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        }
+        [$route, $id] = explode('|', $this->doomed);
+        $still = $this->apiGet(\sprintf('%s/%s', $route, $id), $this->smallClubToken);
+        if (200 !== $still['status']) {
+            throw new RuntimeException(\sprintf('refusé, %s devrait toujours exister ; GET a répondu %d', $this->doomed, $still['status']));
+        }
+    }
+
+    #[Then('il n\'existe plus')]
+    public function ilNExistePlus(): void
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $gone = $this->apiGet(\sprintf('%s/%s', $route, $id), $this->smallClubToken);
+        if (404 !== $gone['status']) {
+            throw new RuntimeException(\sprintf('%s devrait être supprimé ; GET a répondu %d', $this->doomed, $gone['status']));
+        }
+    }
+
+    /**
+     * Le décor du créneau fort (PR « Restes », A3-2/A3-7) : la réservation de « U15M1 » au « Gymnase Nord », le mardi à
+     * 18:00, puis le planning de saison généré et validé. Témoin : la réservation générée y est devenue une séance verrouillée.
+     */
+    #[Given('/^un petit club où « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00, et dont le planning de saison généré est en vigueur$/u')]
+    public function unPetitClubOuU15EstReserveAuNordEnVigueur(): void
+    {
+        $this->buildSmallClub();
+        $this->reserveU15AtNorth();
+        $this->inForceVersionId = $this->generateAndValidateSmallClubSocle();
+        if (1 !== $this->lockedU15AtNorthIn($this->seasonPlanIdFor($this->smallClubToken))) {
+            throw new RuntimeException('décor : la réservation générée de U15M1 devrait être une séance verrouillée de la version en vigueur');
+        }
+    }
+
+    #[Given('/^« U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00$/u')]
+    public function u15EstReserveAuNord(): void
+    {
+        $this->reserveU15AtNorth();
+    }
+
+    /**
+     * Le créneau visé : celui du planning de saison, retravaillé (la version de travail recopie la séance verrouillée : deux
+     * versions la portent, celle en vigueur comprise), ou sa copie dans la grille des vacances de février, transcrites du socle.
+     */
+    #[Given('/^le créneau du mardi 18:00 au « Gymnase Nord » (?P<ou>du planning de saison, que je retravaille|dans la grille des vacances de février, transcrites du socle)$/u')]
+    public function leCreneauDuMardiAuNord(string $ou): void
+    {
+        if (str_starts_with($ou, 'du planning de saison')) {
+            $reworked = $this->apiPost(\sprintf('schedules/%s/rework', $this->inForceVersionId), [], $this->smallClubToken);
+            if (201 !== $reworked['status']) {
+                throw new RuntimeException(\sprintf('retravailler a répondu %d (201 attendu) : %s', $reworked['status'], json_encode($reworked['json'], \JSON_UNESCAPED_UNICODE)));
+            }
+            $this->workVersionId = $this->smallClubStringField($reworked['json'], 'id');
+            $this->slotPlanId = $this->seasonPlanIdFor($this->smallClubToken);
+            $expected = 2;
+        } else {
+            $this->lesVacancesDeFevrierTranscrites();
+            $this->slotPlanId = $this->februaryPlanId;
+            $expected = 1;
+        }
+        $this->doomed = 'venue_training_slots|' . $this->northTuesdaySlotOf($this->slotPlanId);
+        $this->lockedU15Before = $this->lockedU15AtNorthIn($this->slotPlanId);
+        if ($expected !== $this->lockedU15Before) {
+            throw new RuntimeException(\sprintf('décor : %d version(s) du planning devraient porter la séance verrouillée de U15M1 (trouvées : %d)', $expected, $this->lockedU15Before));
+        }
+    }
+
+    /**
+     * Des vacances nées du socle, « U15M1 » cochée : une équipe du troisième rang ne participe pas d'office à des vacances
+     * (`PlanTeamDefault::FLAGSHIP_AND_IMPORTANT`), et seule une équipe cochée voit ses séances transcrites.
+     */
+    #[Given('les vacances de février, transcrites du socle')]
+    public function lesVacancesDeFevrierTranscrites(): void
+    {
+        $start = $this->smallClubFutureMonday(28, 5);
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances de février',
+            'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->smallClubToken);
+        $this->februaryPlanId = $this->openSmallClubPeriodPlan($this->createdId($entry, 'les vacances de février'));
+        $this->checkInPlan($this->februaryPlanId, 'team', $this->smallClubTeamIds['U15M1'], true, $this->smallClubToken);
+        $this->transcribeSmallClubSocleToPlan($this->februaryPlanId);
+    }
+
+    /** L'annonce nomme la séance une fois, quel que soit le nombre de versions qui la portent, et demande la confirmation. */
+    #[Then('/^la suppression de ce créneau annonce la séance verrouillée « U15M1, mardi 18:00 », à confirmer$/u')]
+    public function laSuppressionDeCeCreneauAnnonceLaSeance(): void
+    {
+        $impact = $this->slotImpact();
+        $expected = [['teamName' => 'U15M1', 'dayOfWeek' => 2, 'startTime' => '18:00']];
+        $token = $impact['confirmToken'] ?? null;
+        if ($expected !== ($impact['lockedSessions'] ?? null) || true !== ($impact['strong'] ?? null) || !\is_string($token) || '' === $token) {
+            throw new RuntimeException(\sprintf('la suppression du créneau devrait être forte et nommer une fois « U15M1, mardi 18:00 » ; servi : %s', json_encode($impact, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[When('je supprime ce créneau sans confirmer')]
+    public function jeSupprimeCeCreneauSansConfirmer(): void
+    {
+        [, $id] = explode('|', $this->doomed);
+        $this->slotDeletion = $this->apiDelete(\sprintf('venue_training_slots/%s', $id), $this->smallClubToken);
+    }
+
+    #[Then('c\'est refusé, et le créneau et sa séance verrouillée sont toujours là')]
+    public function cEstRefuseEtLeCreneauEstLa(): void
+    {
+        [, $id] = explode('|', $this->doomed);
+        if (409 !== $this->slotDeletion['status'] || 'impact_to_confirm' !== ($this->slotDeletion['json']['code'] ?? null)) {
+            throw new RuntimeException(\sprintf('sans jeton, la suppression d\'un créneau qui porte une séance verrouillée devrait répondre 409 impact_to_confirm ; servi %d : %s', $this->slotDeletion['status'], json_encode($this->slotDeletion['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        if (1 !== $this->count('venue_training_slot', \sprintf('id=\'%s\'', $id)) || $this->lockedU15Before !== $this->lockedU15AtNorthIn($this->slotPlanId)) {
+            throw new RuntimeException('refusé, rien ne devrait être écrit : le créneau et chaque version de la séance verrouillée restent');
+        }
+    }
+
+    /**
+     * Toutes les versions du planning du créneau perdent la séance, celle en vigueur comprise. Témoin « rien d'autre » pour un
+     * créneau de période : la séance verrouillée du planning de saison, sur sa propre grille, reste.
+     */
+    #[Then('/^le créneau n\'existe plus, et aucune version de son planning ne porte la séance verrouillée de « U15M1 » le mardi à 18:00$/u')]
+    public function leCreneauEtSaSeanceOntQuitteToutesLesVersions(): void
+    {
+        [, $id] = explode('|', $this->doomed);
+        if (0 !== $this->count('venue_training_slot', \sprintf('id=\'%s\'', $id))) {
+            throw new RuntimeException(\sprintf('le créneau %s devrait être supprimé', $id));
+        }
+        $left = $this->lockedU15AtNorthIn($this->slotPlanId);
+        if (0 !== $left) {
+            throw new RuntimeException(\sprintf('la séance verrouillée de U15M1 devrait avoir quitté toutes les versions du planning ; %d version(s) la portent encore', $left));
+        }
+        if ($this->slotPlanId === $this->februaryPlanId && 1 !== $this->lockedU15AtNorthIn($this->seasonPlanIdFor($this->smallClubToken))) {
+            throw new RuntimeException('le créneau des vacances de février ne devrait rien emporter du planning de saison : sa séance verrouillée reste');
+        }
+    }
+
+    /**
+     * La version de travail perd la séance ; la version en vigueur la garde : l'annonce, qui nomme chaque séance une fois,
+     * reste identique. Le témoin la relit — sans lui, un 409 viendrait d'une annonce qui a changé, pas d'un jeton par identifiants.
+     */
+    #[When('la séance verrouillée de « U15M1 » est déverrouillée dans la version de travail')]
+    public function laSeanceEstDeverrouilleeDansLaVersionDeTravail(): void
+    {
+        $session = $this->dbalScalar(\sprintf(
+            'SELECT id AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\' AND venue_id=\'%s\' AND day_of_week=2 AND to_char(start_time, \'HH24:MI\')=\'18:00\' AND lock_level=\'HARD\'',
+            $this->workVersionId,
+            $this->smallClubTeamIds['U15M1'],
+            $this->smallClubVenueIds['Gymnase Nord'],
+        ), admin: true);
+        $unlocked = $this->apiPost(\sprintf('schedule-slots/%s/manual-edit/lock', $session), ['lockLevel' => 'NONE'], $this->smallClubToken);
+        if (200 !== $unlocked['status']) {
+            throw new RuntimeException(\sprintf('décor : déverrouiller la séance de U15M1 dans la version de travail a répondu %d : %s', $unlocked['status'], json_encode($unlocked['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $now = $this->slotImpact();
+        if ([['teamName' => 'U15M1', 'dayOfWeek' => 2, 'startTime' => '18:00']] !== ($now['lockedSessions'] ?? null) || 1 !== $this->lockedU15AtNorthIn($this->slotPlanId)) {
+            throw new RuntimeException(\sprintf('décor : la version en vigueur garde la séance, l\'annonce devrait la nommer encore, une fois ; servi : %s', json_encode($now, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('/^la suppression du créneau du mardi 18:00 au « Gymnase Nord » annonce 1 réservation d\'équipe, sans séance verrouillée$/u')]
+    public function laSuppressionDuCreneauAnnonceUneReservation(): void
+    {
+        $this->doomed = 'venue_training_slots|' . $this->northTuesdaySlotOf($this->seasonPlanIdFor($this->smallClubToken));
+        $impact = $this->slotImpact();
+        $reservations = array_values(array_filter(\is_array($impact['lines'] ?? null) ? $impact['lines'] : [], static fn (mixed $line): bool => \is_array($line) && 'slot_reservation' === ($line['key'] ?? null)));
+        if ([] !== ($impact['lockedSessions'] ?? null) || false !== ($impact['strong'] ?? null) || 1 !== \count($reservations) || 1 !== ($reservations[0]['count'] ?? null)) {
+            throw new RuntimeException(\sprintf('un créneau réservé jamais généré annonce sa réservation, aucune séance verrouillée, sans confirmation forte ; servi : %s', json_encode($impact, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('le créneau n\'existe plus, ni la réservation de « U15M1 »')]
+    public function leCreneauEtLaReservationNExistentPlus(): void
+    {
+        [, $id] = explode('|', $this->doomed);
+        if (!\in_array($this->slotDeletion['status'], [200, 204], true) || 0 !== $this->count('venue_training_slot', \sprintf('id=\'%s\'', $id))) {
+            throw new RuntimeException(\sprintf('un créneau sans séance verrouillée se supprime sans jeton ; servi %d : %s', $this->slotDeletion['status'], json_encode($this->slotDeletion['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $reservations = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM reservation WHERE team_id=\'%s\' AND venue_id=\'%s\'', $this->smallClubTeamIds['U15M1'], $this->smallClubVenueIds['Gymnase Nord']), admin: true);
+        if ('0' !== $reservations) {
+            throw new RuntimeException(\sprintf('la réservation de U15M1 devrait être partie avec son créneau (%s restante(s))', $reservations));
+        }
+    }
+
+    /** Ajouté APRÈS la validation du socle : la grille des vacances le recopie, aucune séance du socle n'y tombe. */
+    #[Given('/^un « Gymnase Est » ajouté depuis, avec un créneau le mardi à 18:00$/u')]
+    public function unGymnaseEstAjouteDepuis(): void
+    {
+        $venueId = $this->createdId($this->apiPost('venues', ['name' => 'Gymnase Est', 'source' => 'manual'], $this->smallClubToken), 'Gymnase Est');
+        $this->smallClubVenueIds['Gymnase Est'] = $venueId;
+        $this->createdId($this->apiPost('venue_training_slots', [
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $venueId, 'dayOfWeek' => 2, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1,
+        ], $this->smallClubToken), 'créneau du Gymnase Est');
+    }
+
+    /** Ce que nomme l'annonce de la grille : chaque séance verrouillée des créneaux de ce gymnase, dans ce planning, une fois. */
+    #[Then('/^l\'annonce de la grille du « Gymnase Nord » dans les vacances de février nomme chacune de ses séances verrouillées, dont « U15M1, mardi 18:00 »$/u')]
+    public function laGrilleDuNordNommeSesSeances(): void
+    {
+        $served = $this->gridImpact('Gymnase Nord', $this->februaryPlanId);
+        $names = array_flip($this->smallClubTeamIds);
+        $raw = $this->dbalScalar(\sprintf(
+            'SELECT string_agg(DISTINCT t.team_id || \'|\' || t.day_of_week || \'|\' || to_char(t.start_time, \'HH24:MI\'), \';\') AS behatval'
+            . ' FROM schedule_slot_template t JOIN schedule s ON s.id = t.schedule_id'
+            . ' WHERE s.schedule_plan_id=\'%s\' AND t.venue_id=\'%s\' AND t.lock_level=\'HARD\'',
+            $this->februaryPlanId,
+            $this->smallClubVenueIds['Gymnase Nord'],
+        ), admin: true);
+        $expected = [];
+        foreach ('' === $raw ? [] : explode(';', $raw) as $row) {
+            [$team, $day, $start] = explode('|', $row);
+            $expected[] = ['teamName' => $names[$team] ?? $team, 'dayOfWeek' => (int) $day, 'startTime' => $start];
+        }
+        if (!\in_array(['teamName' => 'U15M1', 'dayOfWeek' => 2, 'startTime' => '18:00'], $expected, true)) {
+            throw new RuntimeException('décor : la grille du Gymnase Nord des vacances devrait porter la séance verrouillée de U15M1, le mardi à 18:00');
+        }
+        $sessions = $served['json']['lockedSessions'] ?? null;
+        if (200 !== $served['status'] || !\is_array($sessions) || $this->sortedSessions($expected) !== $this->sortedSessions($sessions) || \count($sessions) !== \count($expected)) {
+            throw new RuntimeException(\sprintf('l\'annonce de la grille devrait nommer, une fois chacune, les %d séances verrouillées du gymnase ; servi %d : %s', \count($expected), $served['status'], json_encode($served['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('l\'annonce de la grille du « Gymnase Est » dans les vacances de février ne nomme aucune séance')]
+    public function laGrilleDeLEstNeNommeRien(): void
+    {
+        $slots = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM venue_training_slot WHERE schedule_plan_id=\'%s\' AND venue_id=\'%s\'', $this->februaryPlanId, $this->smallClubVenueIds['Gymnase Est']), admin: true);
+        if ('1' !== $slots) {
+            throw new RuntimeException(\sprintf('décor : la grille des vacances devrait porter le créneau du Gymnase Est (%s trouvé(s)) — sans lui, une liste vide ne prouverait rien', $slots));
+        }
+        $served = $this->gridImpact('Gymnase Est', $this->februaryPlanId);
+        if (200 !== $served['status'] || [] !== ($served['json']['lockedSessions'] ?? null)) {
+            throw new RuntimeException(\sprintf('un gymnase sans séance verrouillée annonce une liste vide ; servi %d : %s', $served['status'], json_encode($served['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('l\'annonce de la grille du « Gymnase Nord » dans le planning de saison est refusée : la grille se règle sur une période')]
+    public function laGrilleDuPlanningDeSaisonEstRefusee(): void
+    {
+        $served = $this->gridImpact('Gymnase Nord', $this->seasonPlanIdFor($this->smallClubToken));
+        if (422 !== $served['status'] || ['error' => 'La grille se règle sur une période, pas sur le planning de la saison.'] !== $served['json']) {
+            throw new RuntimeException(\sprintf('la grille du planning de saison se refuse en 422 ; servi %d : %s', $served['status'], json_encode($served['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
         $this->teardownSmallClub();
+    }
+
+    /** @return array{confirmToken: string, lines: mixed, plans: mixed} l'annonce de l'objet du scénario « jeton », forte (témoin) */
+    private function readStrongImpact(): array
+    {
+        [$route, $id] = explode('|', $this->doomed);
+        $impact = $this->apiGet(\sprintf('%s/%s/deletion-impact', $route, $id), $this->smallClubToken);
+        $token = $impact['json']['confirmToken'] ?? null;
+        if (200 !== $impact['status'] || true !== ($impact['json']['strong'] ?? null) || !\is_string($token) || '' === $token) {
+            throw new RuntimeException(\sprintf('décor : la suppression de %s devrait être forte, avec un jeton (HTTP %d) : %s', $this->doomed, $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+
+        return ['confirmToken' => $token, 'lines' => $impact['json']['lines'] ?? null, 'plans' => $impact['json']['plans'] ?? null];
+    }
+
+    private function reserveU13AtNorth(int $dayOfWeek, string $start): string
+    {
+        return $this->createdId($this->apiPost('reservations', [
+            'teamId' => $this->smallClubTeamIds['U13M1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'],
+            'dayOfWeek' => $dayOfWeek, 'startTime' => $start, 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
+        ], $this->smallClubToken), 'réservation de U13M1');
+    }
+
+    private function reserveU15AtNorth(): void
+    {
+        $this->createdId($this->apiPost('reservations', [
+            'teamId' => $this->smallClubTeamIds['U15M1'], 'venueId' => $this->smallClubVenueIds['Gymnase Nord'],
+            'dayOfWeek' => 2, 'startTime' => '18:00', 'durationMinutes' => 90, 'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
+        ], $this->smallClubToken), 'réservation de U15M1');
+    }
+
+    /** Le nombre de versions du plan qui portent la séance verrouillée (HARD) de « U15M1 » au « Gymnase Nord », le mardi à 18:00. */
+    private function lockedU15AtNorthIn(string $planId): int
+    {
+        return (int) $this->dbalScalar(\sprintf(
+            'SELECT COUNT(*) AS behatval FROM schedule_slot_template t JOIN schedule s ON s.id = t.schedule_id'
+            . ' WHERE s.schedule_plan_id=\'%s\' AND t.team_id=\'%s\' AND t.venue_id=\'%s\' AND t.day_of_week=2 AND to_char(t.start_time, \'HH24:MI\')=\'18:00\' AND t.lock_level=\'HARD\'',
+            $planId,
+            $this->smallClubTeamIds['U15M1'],
+            $this->smallClubVenueIds['Gymnase Nord'],
+        ), admin: true);
+    }
+
+    /** Le créneau du « Gymnase Nord », le mardi à 18:00, dans la grille du plan donné (saison, ou copie d'une période). */
+    private function northTuesdaySlotOf(string $planId): string
+    {
+        $id = $this->dbalScalar(\sprintf(
+            'SELECT id AS behatval FROM venue_training_slot WHERE schedule_plan_id=\'%s\' AND venue_id=\'%s\' AND day_of_week=2 AND to_char(start_time, \'HH24:MI\')=\'18:00\'',
+            $planId,
+            $this->smallClubVenueIds['Gymnase Nord'],
+        ), admin: true);
+        if ('' === $id) {
+            throw new RuntimeException(\sprintf('décor : la grille du plan %s n\'a pas de créneau au Gymnase Nord le mardi à 18:00', $planId));
+        }
+
+        return $id;
+    }
+
+    /** @return array<mixed> l'annonce de suppression du créneau du scénario */
+    private function slotImpact(): array
+    {
+        [, $id] = explode('|', $this->doomed);
+        $impact = $this->apiGet(\sprintf('venue_training_slots/%s/deletion-impact', $id), $this->smallClubToken);
+        if (200 !== $impact['status']) {
+            throw new RuntimeException(\sprintf('l\'annonce de suppression du créneau a répondu %d : %s', $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+
+        return $impact['json'];
+    }
+
+    /** @return array{status: int, json: array<mixed>} l'annonce de « Vider la grille » / « Reprendre la grille » du gymnase dans ce plan */
+    private function gridImpact(string $venue, string $planId): array
+    {
+        $line = $this->planLine('plan_venues', $planId, $this->smallClubVenueIds[$venue], $this->smallClubToken);
+
+        return $this->apiGet(\sprintf('plan_venues/%s/grid-impact', (string) $line['id']), $this->smallClubToken);
+    }
+
+    /**
+     * @param array<mixed> $sessions
+     *
+     * @return list<string> les séances, rangées pour une comparaison qui ne dépend pas de l'ordre
+     */
+    private function sortedSessions(array $sessions): array
+    {
+        $keys = array_map(static fn (mixed $s): string => \is_array($s) ? \sprintf('%s|%s|%s', \is_scalar($s['teamName'] ?? null) ? $s['teamName'] : '', \is_scalar($s['dayOfWeek'] ?? null) ? $s['dayOfWeek'] : '', \is_scalar($s['startTime'] ?? null) ? $s['startTime'] : '') : '', $sessions);
+        sort($keys);
+
+        return $keys;
     }
 
     /**

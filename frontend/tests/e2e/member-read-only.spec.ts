@@ -44,7 +44,7 @@ const READ_ONLY_NOTICE = "Consultation : réservé aux gestionnaires";
  */
 const ALLOWED_WRITES = [/^\/api\/matches\/module-visit$/, /^\/api\/release-notes\/seen$/, /^\/api\/constraints\/validate$/];
 const OUTBOUND = [/^\/api\/ffbb\//, /^\/api\/geocode/, /^\/api\/venues\/geo-check/, /\/email-preview$/];
-const WRITE_BUTTON = /^(Générer|Lancer la génération|Enregistrer|Ajouter|Supprimer|Valider|Rouvrir|Retravailler|Revenir au planning en vigueur|Régénérer|Importer|Approuver|Copier le lien|Appliquer|Tout appliquer|Relancer)/;
+const WRITE_BUTTON = /^(Générer|Lancer la génération|Enregistrer|Ajouter|Supprimer|Valider|Rouvrir|Retravailler|Ne pas retravailler|Régénérer|Importer|Approuver|Copier le lien|Appliquer|Tout appliquer|Relancer)/;
 
 interface Watch {
   violations: string[];
@@ -183,8 +183,8 @@ async function createSeasonOccupancy(manager: Page): Promise<string> {
 }
 
 /**
- * Lot 5, PR 6 — décor des deux gestes d'écriture neufs du bandeau « en attente » (« Valider ces
- * modifications », « Régénérer »), posé par le GESTIONNAIRE et par l'API : un créneau ajouté à la grille
+ * Lot 5, PR 6 — décor des deux gestes d'écriture neufs du bandeau « en attente » (« Ne pas retravailler le
+ * planning », « Retravailler »), posé par le GESTIONNAIRE et par l'API : un créneau ajouté à la grille
  * du planning de saison en vigueur, sans valider (du froid attend). Le dimanche à 8 h : hors des heures
  * que cherche l'occupation (9 h à 21 h). Effacé en `finally`, ce qui éteint « en attente ».
  */
@@ -304,12 +304,12 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       expect(watch.violations, `/planning (Exporter) : le Membre a déclenché ${watch.violations.join(" · ")}`).toEqual([]);
       await visit(page, watch, "/planning", false);
       // Lot 5, PR 6 — du froid attend : le Membre LIT le bandeau « en attente » (témoin positif), mais
-      // ne se voit offrir ni « Valider ces modifications » ni « Régénérer » ; et s'il force le geste par
+      // ne se voit offrir ni « Ne pas retravailler le planning » ni « Retravailler » ; et s'il force le geste par
       // l'API, il est refusé (403), rien n'est validé. Jumeaux : `MemberWriteSweepTest`
       // (`apply-pending-changes`) et `ApplyPendingChangesGuardsTest`.
       await expect(page.getByRole("status").filter({ hasText: PLANNING_TEXTS.pendingChangesBanner }), "/planning : le Membre lit que des modifications attendent").toBeVisible();
-      await expect(page.getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }), "/planning : « Valider ces modifications » est offert au Membre").toHaveCount(0);
-      await expect(page.getByRole("button", { name: PLANNING_TEXTS.regenerate, exact: true }), "/planning : « Régénérer » est offert au Membre").toHaveCount(0);
+      await expect(page.getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }), "/planning : « Ne pas retravailler le planning » est offert au Membre").toHaveCount(0);
+      await expect(page.getByRole("button", { name: PLANNING_TEXTS.rework, exact: true }), "/planning : « Retravailler » est offert au Membre").toHaveCount(0);
       const forced = await page.request.post(`/api/schedule_plans/${pendingDecor.planId}/apply-pending-changes`, { data: { confirmChanges: "jeton" } });
       expect(forced.status(), "le Membre ne valide pas ces modifications").toBe(403);
       const stillPending = (await (await manager.request.get(`/api/schedule_plans/${pendingDecor.planId}/pending-changes`)).json()) as { pending?: boolean };

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,6 +60,34 @@ const entryState: { data: { periodType: string } | undefined } = { data: { perio
 const periodSlotsAnchor: { value: string | null } = { value: null };
 const periodSlotWriteAnchor: { value: string | null } = { value: null };
 const periodSlotsState = { failed: false, retry: vi.fn() };
+// Lot 6, PR 2 (A3b) — l'annonce servie pour un créneau (faible par défaut : une réservation, aucune séance verrouillée),
+// la grille du planning de saison, et la lecture réseau de l'annonce d'une grille de période.
+const quietSlotImpact = (): Record<string, unknown> => ({
+  blocked: false,
+  reason: null,
+  lines: [{ key: "slot_reservation", count: 1, one: "réservation d'équipe", many: "réservations d'équipe" }],
+  plans: [],
+  placedFixtures: 0,
+  declaredFixtures: 0,
+  playedFixtures: 0,
+  strong: false,
+  confirmToken: "",
+  lockedSessions: [],
+});
+const slotImpactState: { value: Record<string, unknown> } = { value: quietSlotImpact() };
+/** L'annonce forte d'un créneau qui porte la séance verrouillée des U15M1, mardi 18:00, avec son jeton. */
+const strongSlotImpact = (confirmToken: string): Record<string, unknown> => ({
+  ...quietSlotImpact(),
+  lines: [{ key: "slot_hard_lock", count: 1, one: "séance verrouillée", many: "séances verrouillées" }],
+  strong: true,
+  confirmToken,
+  lockedSessions: [{ teamName: "U15M1", dayOfWeek: 2, startTime: "18:00" }],
+});
+const seasonSlotsState: { value: Array<Record<string, unknown>> } = { value: [] };
+const seasonDeleteSlot = vi.fn();
+interface LockedSessionRow { teamName: string; dayOfWeek: number; startTime: string }
+const noLockedSession = (): Promise<{ lockedSessions: LockedSessionRow[] }> => Promise.resolve({ lockedSessions: [] });
+const fetchGridImpact = vi.fn<(planVenueId: string) => Promise<{ lockedSessions: LockedSessionRow[] }>>(() => noLockedSession());
 
 const venuesOfClub = () => [{ id: "v1", name: "Gymnase A", color: "#ff0000", canSplit: venueCanSplitState.value, isActive: true }, ...extraVenuesState.value];
 // Le masque et la fermeture levée d'un gymnase vivent sur sa ligne (lot 6, PR 8c) : `overridesVenueState` les y pose.
@@ -78,12 +106,19 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
 }));
 vi.mock("@/shared/lib/socle", () => ({ useSocleValidated: () => true }));
 vi.mock("@/shared/lib/travelStream", () => ({ useTravelStream: () => ({ connected: false, latest: null }) }));
-vi.mock("../queries", () => ({
-  // Planning de saison : sa grille (aucun créneau ici — la période en a un, c'est celui que l'étape doit montrer).
-  useVenueSlots: () => ({ data: [] }),
+// Lot 6, PR 2 (A3b) — l'annonce d'une grille de période passe par le VRAI hook (`useGridImpact`) : seul l'appel réseau
+// est doublé, pour que l'échec, la relecture et l'attente soient ceux de react-query, pas ceux d'un double.
+vi.mock("../api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api")>()),
+  fetchGridImpact: (planVenueId: string) => fetchGridImpact(planVenueId),
+}));
+vi.mock("../queries", async (importOriginal) => ({
+  useGridImpact: (await importOriginal<typeof import("../queries")>()).useGridImpact,
+  // Planning de saison : sa grille (vide par défaut — la période en a un, c'est celui que l'étape doit montrer).
+  useVenueSlots: () => ({ data: seasonSlotsState.value }),
   useCreateSlot: () => ({ mutate: seasonCreateSlot }),
   useUpdateSlot: () => ({ mutate: updateSlot, isPending: false }),
-  useDeleteSlot: () => ({ mutate: vi.fn() }),
+  useDeleteSlot: () => ({ mutate: seasonDeleteSlot }),
   useVenueOccupancies: () => ({ data: [], refetch: vi.fn() }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
   useUpdateVenueOccupancy: () => ({ mutate: vi.fn(), isPending: false }),
@@ -140,7 +175,7 @@ vi.mock("../queries", () => ({
   useDeleteReservation: () => ({ mutate: delReservation }),
   // P4-108 — l'impact d'une suppression de créneau vient du SERVEUR. Le mock rend l'épinglage de ce créneau.
   useDeletionImpact: () => ({
-    data: { blocked: false, reason: null, lines: [{ key: "slot_reservation", count: 1, one: "réservation d'équipe", many: "réservations d'équipe" }], plans: [], placedFixtures: 0, declaredFixtures: 0 },
+    data: slotImpactState.value,
     isPending: false,
     isError: false,
   }),
@@ -180,6 +215,8 @@ vi.mock("@/shared/stores/toastStore", () => ({ toast: { success: vi.fn(), error:
 import { toast } from "@/shared/stores/toastStore";
 
 import { useWizardStore } from "../store";
+import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
+
 import { WIZARD_TEXTS } from "../texts";
 import { VenuesStep } from "./VenuesStep";
 
@@ -192,6 +229,24 @@ function openPlanInStore(planId: string | null, calendarEntryId: string | null =
 function renderPeriodStep() {
   openPlanInStore("plan-1", "e1");
   return renderWithProviders(<VenuesStep />);
+}
+
+/** Confirme la fenêtre de suppression forte ouverte (la dernière) : écrire « supprimer », puis « Supprimer ». */
+async function confirmStrongDeletion(): Promise<void> {
+  const user = userEvent.setup();
+  const dialogs = screen.getAllByRole("dialog");
+  const dialog = dialogs[dialogs.length - 1] as HTMLElement;
+  const confirm = within(dialog).getByRole("button", { name: "Supprimer" });
+  expect(confirm, "une suppression forte ne se confirme pas sans le mot").toBeDisabled();
+  await user.type(within(dialog).getByRole("textbox"), "supprimer");
+  await user.click(confirm);
+}
+
+/** Confirme « Reprendre » / « Vider » d'une grille de période, une fois l'annonce lue (le bouton l'attend, A3-7). */
+async function confirmGridAction(label: "Reprendre" | "Vider"): Promise<void> {
+  const button = screen.getByRole("button", { name: label });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.setup().click(button);
 }
 
 /** Les écritures de ligne envoyées pour un gymnase, corps aplati (`{ id, body }` ou `{ id, …champs }`). */
@@ -228,6 +283,10 @@ afterEach(() => {
   periodSlotOverride.value = null;
   periodSlotsState.failed = false;
   entryState.data = { periodType: "closure" };
+  slotImpactState.value = quietSlotImpact();
+  seasonSlotsState.value = [];
+  fetchGridImpact.mockReset();
+  fetchGridImpact.mockImplementation(() => noLockedSession());
 });
 // Remis AVANT chaque cas, pas après : l'étape encore montée se re-rendrait hors `act` à la remise du store.
 beforeEach(() => openPlanInStore(null));
@@ -246,6 +305,26 @@ describe("étape Gymnases unique — la case « participe » de chaque planning"
     expect(venueWrites("v1")).toEqual([expect.objectContaining({ participates: false })]);
     expect(seasonCreateSlot).not.toHaveBeenCalled();
     expect(setMode).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Lot 6, PR 2 (A3b), ligne A3-3 du plan : supprimer un créneau du planning de SAISON qui porte une séance verrouillée
+   * demande d'écrire « supprimer » et envoie le jeton de l'annonce (jumeau serveur : plan de scénario A3-2 de
+   * `supprimer-emporte-ce-qui-en-depend.feature`). Aujourd'hui l'écran envoie l'identifiant seul : le serveur refuserait.
+   */
+  it("planning de saison : supprimer un créneau qui porte une séance verrouillée envoie le jeton de l'annonce", async () => {
+    const user = userEvent.setup();
+    openPlanInStore(null);
+    seasonSlotsState.value = [{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "18:00:00", durationMinutes: 90, capacity: 1, schedulePlanId: "plan-saison" }];
+    slotImpactState.value = strongSlotImpact("jeton-s1");
+    renderWithProviders(<VenuesStep />);
+
+    await user.click(screen.getByTitle(/^18:00 .*modifier$/));
+    await user.click(screen.getByRole("button", { name: WIZARD_TEXTS.deleteLabel }));
+    expect(seasonDeleteSlot, "pas avant confirmation").not.toHaveBeenCalled();
+    await confirmStrongDeletion();
+
+    expect(seasonDeleteSlot.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ id: "s1", confirm: "jeton-s1" }));
   });
 
   it("période : la case se lit sur la ligne du plan de la période", () => {
@@ -400,13 +479,34 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     // La confirmation propose un bouton « Supprimer » définitif.
     const confirmButtons = screen.getAllByRole("button", { name: /Supprimer/ });
     await user.click(confirmButtons[confirmButtons.length - 1]);
-    expect(del).toHaveBeenCalledWith("ps1", expect.anything());
+    // Lot 6, PR 2 (A3b) : la mutation reçoit `{ id, confirm }` (patron `useDeleteTeam`), le jeton porté à part.
+    expect(del).toHaveBeenCalledWith(expect.objectContaining({ id: "ps1" }), expect.anything());
     deletePeriodSlotImpl.value = deleteSlot;
   updateSlot.mockClear();
   delReservation.mockClear();
   venueCanSplitState.value = false;
   reservationsState.data = [];
   periodSlotOverride.value = null;
+  });
+
+  /**
+   * Lot 6, PR 2 (A3b), ligne A3-3 du plan : supprimer un cr\u00e9neau de P\u00c9RIODE qui porte une s\u00e9ance verrouill\u00e9e envoie le
+   * jeton de l'annonce, sans quoi le serveur refuse (409 `impact_to_confirm`). Jumeau serveur : sc\u00e9nario \u00ab \u2026 sans jeton \u00e0
+   * jour, la suppression est refus\u00e9e \u00bb de `supprimer-emporte-ce-qui-en-depend.feature`.
+   */
+  it("supprimer un cr\u00e9neau de p\u00e9riode qui porte une s\u00e9ance verrouill\u00e9e envoie le jeton de l'annonce", async () => {
+    const del = vi.fn();
+    deletePeriodSlotImpl.value = del;
+    slotImpactState.value = strongSlotImpact("jeton-ps1");
+    const user = userEvent.setup();
+    renderPeriodStep();
+    await user.click(screen.getByTitle(/^20:00 .*modifier$/));
+    await user.click(screen.getByRole("button", { name: "Supprimer" }));
+
+    await confirmStrongDeletion();
+
+    expect(del.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ id: "ps1", confirm: "jeton-ps1" }));
+    deletePeriodSlotImpl.value = deleteSlot;
   });
 
   it("gymnase d\u00e9coch\u00e9 : la grille est inerte au CLAVIER (fieldset disabled), pas juste \u00e0 la souris", () => {
@@ -652,7 +752,13 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     expect(screen.getByLabelText("Jour")).toHaveValue("7");
   });
 
-  it("rend visible et supprimable un créneau sur un jour ABERRANT", async () => {
+  /**
+   * CE TEST A CHANGÉ DE SENS (lot 6, PR 2, tranche A3b, ligne A3-3 du plan) : le créneau « hors grille » se supprimait
+   * d'un clic ; il passe désormais par la même fenêtre que les autres créneaux, qui annonce ce qui part et, quand il porte
+   * une séance verrouillée, demande d'écrire « supprimer » et envoie le jeton de l'annonce (jumeau serveur : scénario
+   * « Un créneau qui porte une séance verrouillée se supprime en confirmant… », `supprimer-emporte-ce-qui-en-depend.feature`).
+   */
+  it("rend visible un créneau sur un jour ABERRANT, et sa suppression passe par la fenêtre qui envoie le jeton", async () => {
     // Round 2 finding #6 : un créneau sur un jour que la grille ne montre pas serait servi
     // au solveur tout en restant invisible. On le montre dans un bandeau d'alerte, avec un
     // bouton Supprimer, plutôt que de le laisser agir en silence.
@@ -661,13 +767,16 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     // dérive — et c'est ce cas-là que ce test garde désormais.
     const del = vi.fn();
     deletePeriodSlotImpl.value = del;
+    slotImpactState.value = strongSlotImpact("jeton-odd1");
     periodSlotOverride.value = [{ id: "odd1", venueId: "v1", dayOfWeek: 9, startTime: "10:00:00", durationMinutes: 90, capacity: 1, schedulePlanId: "plan-1" }];
     const user = userEvent.setup();
     renderPeriodStep();
 
     expect(screen.getByText(/jour non affichable/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Supprimer/ }));
-    expect(del).toHaveBeenCalledWith("odd1");
+    expect(del, "plus aucune suppression d'un clic").not.toHaveBeenCalled();
+    await confirmStrongDeletion();
+    expect(del.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ id: "odd1", confirm: "jeton-odd1" }));
     deletePeriodSlotImpl.value = deleteSlot;
   });
 
@@ -701,7 +810,7 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     expect(screen.getByText(/2 réservations sur ce gymnase seront supprimées/)).toBeInTheDocument();
     expect(resetGrid).not.toHaveBeenCalled(); // rien avant la confirmation
 
-    await user.click(screen.getByRole("button", { name: "Reprendre" }));
+    await confirmGridAction("Reprendre");
     expect(resetGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
   });
 
@@ -715,9 +824,79 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     await user.click(screen.getByRole("button", { name: "Vider la grille" }));
     expect(clearGrid).not.toHaveBeenCalled(); // rien avant confirmation
 
-    await user.click(screen.getByRole("button", { name: "Vider" }));
+    await confirmGridAction("Vider");
     expect(clearGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
     expect(setMode).not.toHaveBeenCalled(); // jamais par un mode
+  });
+
+  /**
+   * Lot 6, PR 2 (A3b), ligne A3-7 du plan : vider la grille d'une période annonce, avant confirmation, chaque séance
+   * verrouillée qu'elle emporte — lue au serveur (`GET /api/plan_venues/{id}/grid-impact`) — et dit qu'elle part de
+   * toutes les versions ; le bouton attend la lecture. Jumeau serveur : scénario A3-7 de
+   * `supprimer-emporte-ce-qui-en-depend.feature`.
+   */
+  it("vider la grille nomme la séance verrouillée qui part, et n'est confirmable qu'une fois l'annonce lue", async () => {
+    const sessions = [{ teamName: "U15M1", dayOfWeek: 2, startTime: "18:00" }];
+    let resolve: (value: { lockedSessions: LockedSessionRow[] }) => void = () => {};
+    fetchGridImpact.mockImplementation(() => new Promise((r) => (resolve = r)));
+    const user = userEvent.setup();
+    renderPeriodStep();
+
+    await user.click(screen.getByRole("button", { name: "Vider la grille" }));
+    const dialog = screen.getByRole("dialog");
+    expect(fetchGridImpact).toHaveBeenCalledWith("pv-v1");
+    expect(within(dialog).getByRole("button", { name: "Vider" }), "pas de confirmation à l'aveugle").toBeDisabled();
+
+    resolve({ lockedSessions: sessions });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Vider" })).toBeEnabled());
+    expect(dialog).toHaveTextContent(WIZARD_TEXTS.gridLockedSessionsLine(sessions));
+    expect(dialog).toHaveTextContent(DELETE_CONFIRM_TEXTS.lockedSessionsLeaveEveryVersion(1));
+
+    await user.click(within(dialog).getByRole("button", { name: "Vider" }));
+    expect(clearGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
+  });
+
+  /** Lot 6, PR 2 (A3b), ligne A3-7 : reprendre la grille nomme CHAQUE séance verrouillée qui part (pluriel). */
+  it("reprendre la grille nomme chacune des séances verrouillées qui partent", async () => {
+    const sessions = [
+      { teamName: "U15M1", dayOfWeek: 2, startTime: "18:00" },
+      { teamName: "U13M1", dayOfWeek: 2, startTime: "19:30" },
+    ];
+    fetchGridImpact.mockImplementation(() => Promise.resolve({ lockedSessions: sessions }));
+    const user = userEvent.setup();
+    renderPeriodStep();
+
+    await user.click(screen.getByRole("button", { name: /Reprendre la grille/ }));
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveTextContent(WIZARD_TEXTS.gridLockedSessionsLine(sessions)));
+    expect(dialog).toHaveTextContent("U13M1");
+    expect(dialog).toHaveTextContent(DELETE_CONFIRM_TEXTS.lockedSessionsLeaveEveryVersion(2));
+  });
+
+  /**
+   * Lot 6, PR 2 (A3b), ligne A3-7 : une annonce de grille qui n'a pas pu être lue ne se lit jamais comme « rien ne part » —
+   * l'échec se dit, avec « Réessayer », et la confirmation reste fermée jusqu'à une lecture réussie.
+   */
+  it("une annonce de grille illisible se dit, se relit, et ferme la confirmation en attendant", async () => {
+    fetchGridImpact
+      .mockImplementationOnce(() => Promise.reject(new Error("réseau")))
+      .mockImplementation(() => Promise.resolve({ lockedSessions: [{ teamName: "U15M1", dayOfWeek: 2, startTime: "18:00" }] }));
+    const user = userEvent.setup();
+    renderPeriodStep();
+
+    await user.click(screen.getByRole("button", { name: "Vider la grille" }));
+    const dialog = screen.getByRole("dialog");
+    const retry = await within(dialog).findByRole("button", { name: "Réessayer" });
+    expect(within(dialog).getByRole("alert")).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: "Vider" });
+    expect(confirm, "l'échec de lecture n'ouvre pas la confirmation").toBeDisabled();
+    await user.click(confirm);
+    expect(clearGrid).not.toHaveBeenCalled();
+
+    await user.click(retry);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Vider" })).toBeEnabled());
+    expect(fetchGridImpact).toHaveBeenCalledTimes(2);
+    expect(dialog).toHaveTextContent("U15M1");
   });
 
   it("reprendre appelle toujours l'action atomique reset-grid, jamais un enchaînement d'appels", async () => {
@@ -729,7 +908,7 @@ describe("étape Gymnases unique, période — la grille de la période, gymnase
     renderPeriodStep();
 
     await user.click(screen.getByRole("button", { name: /Reprendre la grille/ }));
-    await user.click(screen.getByRole("button", { name: "Reprendre" }));
+    await confirmGridAction("Reprendre");
     expect(resetGrid).toHaveBeenCalledWith("pv-v1", expect.anything());
     expect(clearMode).not.toHaveBeenCalled();
   });

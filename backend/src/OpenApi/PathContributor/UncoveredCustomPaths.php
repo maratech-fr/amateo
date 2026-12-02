@@ -86,7 +86,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'postApiScheduleValidate',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived'),
+                    '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived; a season version validated while another one is in force adopts what waits, without moving a session'),
                     '401' => $unauthorized,
                     '409' => new Response('The schedule is not COMPLETED, not the loaded version, or a sibling is generating'),
                 ],
@@ -96,7 +96,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiScheduleValidateImpact',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger — read-only, open to any member.', [
+                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings of the working state of the day that differ from the version in force, family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger — read-only, open to any member.', [
                         'type' => 'object',
                         'properties' => [
                             'orphanedFixtures' => ['type' => 'integer', 'description' => 'Home matches that will go back to « à placer » on validation'],
@@ -202,7 +202,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     '401' => $unauthorized,
                     '403' => new Response('Not a manager of the club'),
                     '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
-                    '409' => new Response('A period plan, no version in force, nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)'),
+                    '409' => new Response('A period plan, no version in force, a work version is open (code=work_version_open), nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)'),
                 ],
                 summary: 'Validate the pending changes of the season plan without regenerating (body: confirmChanges)',
             )),
@@ -374,12 +374,23 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiVenueTrainingSlotDeletionImpact',
                 tags: ['Deletion'],
                 responses: [
-                    '200' => new Response('What deleting this availability slot would destroy — announced BEFORE confirmation. Its children never cite the slot id: reservations and the HARD locks they materialised attach by (venue, weekday, start time) AND by LAYER, so the counts are bounded to the slot own layer (season grid vs a period copy). Solver-chosen SOFT/NONE placements are results, never touched. Read-only.'),
+                    '200' => new Response('What deleting this availability slot would destroy — announced BEFORE confirmation. Its children never cite the slot id: reservations and the HARD locks they materialised attach by (venue, weekday, start time) AND by LAYER, so the counts are bounded to the slot own layer (season grid vs a period copy). Solver-chosen SOFT/NONE placements are results, never touched. `lockedSessions` = the locked sessions the slot carries, `{teamName, dayOfWeek, startTime: "HH:MM"}`, once each whatever the number of versions of its plan carrying them (they leave every version, the one in force included), sorted. `strong` = that list is not empty: `DELETE /api/venue_training_slots/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement and nothing written. `confirmToken` = signed fingerprint of the lines and of the reservations and locked sessions themselves. Read-only.'),
                     '401' => $unauthorized,
                     '403' => new Response('Slot belongs to another club'),
                     '404' => $notFound,
                 ],
                 summary: 'Impact of deleting this availability slot, computed server-side',
+            )),
+            '/api/plan_venues/{id}/grid-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiPlanVenueGridImpact',
+                tags: ['Deletion'],
+                responses: [
+                    '200' => new Response('What emptying or resetting the grid of this venue in this period takes away — announced BEFORE confirmation: `lockedSessions`, the locked sessions of the venue in every version of the plan, `{teamName, dayOfWeek, startTime: "HH:MM"}`, once each, sorted. Read outside the season scope (a period of the next season is read without a season header). Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => new Response('Unknown line, or a line of another club (same status, same body)'),
+                    '422' => new Response('The line belongs to the season plan: the grid is set on a period'),
+                ],
+                summary: 'Locked sessions taken away by emptying or resetting a period venue grid',
             )),
             '/api/venues/{id}/deletion-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiVenueDeletionImpact',

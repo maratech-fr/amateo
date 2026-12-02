@@ -93,11 +93,15 @@ final class ReworkScheduleController extends AbstractController implements Seaso
         $planId = $inForce->getSchedulePlanId();
 
         return $this->entityManager->wrapInTransaction(function () use ($inForce, $planId): JsonResponse {
-            // Sous le verrou du plan (celui de la validation) : le pointeur relu (une validation concurrente a pu le
-            // déplacer).
+            // Sous le verrou du plan (celui de la validation et du lancement d'une génération) : le pointeur relu (une
+            // validation concurrente a pu le déplacer).
             $this->schedulePlanProvisioner->lockPlanScope($this->schedulePlanProvisioner->planScopeOf($inForce));
             if (!$this->schedulePlanProvisioner->isChosen($inForce->getId())) {
                 return $this->json(['error' => self::NOT_IN_FORCE_MESSAGE], Response::HTTP_CONFLICT);
+            }
+            // Relu sous le verrou : une génération lancée entre le premier contrôle et le verrou réécrirait l'étoile.
+            if ($this->capabilityResolver->inFlightInSeason($inForce->getClubId(), $inForce->getSeasonId())) {
+                return $this->json(['code' => 'generation_in_progress', 'error' => 'Une génération est en cours — attendez sa fin avant de retravailler le planning.'], Response::HTTP_CONFLICT);
             }
 
             $upToDate = $this->pendingChanges->changesOf($planId, $inForce->getId())->isEmpty();
