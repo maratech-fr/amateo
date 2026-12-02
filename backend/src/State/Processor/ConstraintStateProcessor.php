@@ -6,6 +6,7 @@ namespace App\State\Processor;
 
 use App\ApiResource\ConstraintResource;
 use App\Dto\ConstraintInput;
+use App\Entity\Coach;
 use App\Entity\Constraint;
 use App\Entity\Team;
 use App\Entity\Venue;
@@ -127,7 +128,8 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         $entity->setName($input->name ?? '');
         $entity->setDescription($input->description);
         $entity->setScope($this->parseScope($input->scope));
-        $entity->setScopeTargetId($input->scopeTargetId);
+        // Une règle de tout le club ne vise rien : une cible envoyée est effacée, comme à la mise à jour.
+        $entity->setScopeTargetId(ConstraintScope::CLUB === $entity->getScope() ? null : $input->scopeTargetId);
         $entity->setFamily($this->parseFamily($input->family));
         $entity->setRuleType($this->parseRuleType($input->ruleType));
         if (ConstraintFamily::SEASON_SLOTS === $entity->getFamily()) {
@@ -152,6 +154,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         $entity->setSortOrder($input->sortOrder ?? 0);
         $this->assertPreferredVenueIsNotMandatory($entity);
         $this->assertClosedVenueBelongsToTheClub($entity);
+        $this->assertScopeTargetBelongsToTheClub($entity);
 
         return $entity;
     }
@@ -242,6 +245,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             $this->refuse('Modifiez la fermeture depuis le calendrier.');
         }
         $this->assertClosedVenueBelongsToTheClub($entity);
+        $this->assertScopeTargetBelongsToTheClub($entity);
     }
 
     /**
@@ -290,6 +294,29 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         $venueId = $entity->getScopeTargetId();
         if (null !== $venueId && !$this->entityManager->getRepository(Venue::class)->findOneBy(['id' => $venueId]) instanceof Venue) {
             $this->refuse('Le gymnase de cette fermeture est inconnu du club.');
+        }
+    }
+
+    /**
+     * La cible d'une règle (`scopeTargetId`, selon la portée : une équipe, un entraîneur, un gymnase) appartient au club
+     * ET à la saison de la requête, jugée sur l'état FINAL, à la création comme à la mise à jour. Aucune clé étrangère ne
+     * tient cette colonne : la lecture sous les filtres tenant et saison (`findOneBy`, jamais `find()` qui sert l'identity
+     * map et saute les filtres) rend null pour l'objet d'un autre club ou d'une autre saison, qui se signale inconnu
+     * (422). Une fermeture garde son propre message ({@see assertClosedVenueBelongsToTheClub}).
+     */
+    private function assertScopeTargetBelongsToTheClub(Constraint $entity): void
+    {
+        $targetId = $entity->getScopeTargetId();
+        if (null === $targetId || ConstraintScope::CLUB === $entity->getScope() || $this->isVenueClosed($entity)) {
+            return;
+        }
+        [$class, $message] = match ($entity->getScope()) {
+            ConstraintScope::TEAM => [Team::class, 'Équipe inconnue pour ce club.'],
+            ConstraintScope::COACH => [Coach::class, 'Entraîneur inconnu pour ce club.'],
+            default => [Venue::class, 'Gymnase inconnu pour ce club.'],
+        };
+        if (null === $this->entityManager->getRepository($class)->findOneBy(['id' => $targetId])) {
+            $this->refuse($message);
         }
     }
 
