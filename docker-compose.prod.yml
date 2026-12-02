@@ -366,7 +366,7 @@ services:
     # Pinned to an EXACT 1.x tag — same immutability contract as our own images: a routine
     # `docker compose pull` must never silently swap the hub version. MÊME tag que
     # `docker-compose.yml` (cutover direct dev = prod, Mercure 1.0 — gardé par MercureHardeningTest).
-    image: dunglas/mercure:v1.1.5
+    image: dunglas/mercure:v1.1.6
     container_name: amateo-mercure
     environment:
       SERVER_NAME: ":80"
@@ -416,7 +416,7 @@ services:
   # (docs/ops/backup-restore.md). Create the db + expose stats.amateo.app:
   # founder runbook docs/ops/deploy.md § Umami.
   umami:
-    image: ghcr.io/umami-software/umami:3.4.1@sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8
+    image: ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc
     container_name: amateo-umami
     environment:
       # Dedicated role/db in the SAME cluster. `:?` → a deploy without the

@@ -54,7 +54,7 @@ services:
       context: .
       dockerfile: docker/e2e/Dockerfile
       args:
-        PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.64.1-noble
+        PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble
     # Chromium sous Docker : le /dev/shm par défaut (64 Mo) le fait planter sur les pages lourdes.
     shm_size: "1gb"
     working_dir: /app/frontend
@@ -365,7 +365,7 @@ services:
     # (jeton `at+jwt` + `authorization_details`), abonnement `match`/`match_urlpattern`, cookie
     # renommé. Épinglé à une 1.x EXACTE (jamais `latest`, jamais 0.x) — MÊME tag que `.prod.yml`
     # (gardé par MercureHardeningTest).
-    image: dunglas/mercure:v1.1.5
+    image: dunglas/mercure:v1.1.6
     container_name: ${AMATEO_STACK:-amateo}-mercure
     environment:
       SERVER_NAME: ":80"
@@ -397,7 +397,7 @@ services:
 
   mailpit:
     restart: unless-stopped
-    image: axllent/mailpit:v1.33.0
+    image: axllent/mailpit:v1.34.0
     container_name: ${AMATEO_STACK:-amateo}-mailpit
     ports:
       - "127.0.0.1:${MAILPIT_SMTP_PORT}:1025"

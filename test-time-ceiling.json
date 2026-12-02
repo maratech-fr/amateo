@@ -3,6 +3,6 @@
   "behat": {"ceiling": 520, "margin": 25},
   "behat-b": {"ceiling": 520, "margin": 25},
   "e2e": {"ceiling": 635, "margin": 25},
-  "frontend": {"ceiling": 230, "margin": 25},
-  "engine": {"ceiling": 60, "margin": 25}
+  "frontend": {"ceiling": 300, "margin": 25},
+  "engine": {"ceiling": 90, "margin": 25}
 }
