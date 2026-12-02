@@ -401,7 +401,7 @@ describe("mode saison, socle validé (lot 5)", () => {
     vi.mocked(structureApi.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
-    expect(await screen.findByText(/Le planning de saison validé reste en vigueur/)).toBeInTheDocument();
+    expect(await screen.findByText(/Le planning de saison reste en vigueur/)).toBeInTheDocument();
     expect(screen.queryByText(/Rouvrez le planning de saison/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Contraintes/ })).toBeEnabled();
     await waitFor(() => expect(screen.getByRole("button", { name: /Génération/ })).toBeEnabled());
