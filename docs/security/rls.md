@@ -140,14 +140,27 @@ amateo_app`, `admin_all` (`amateo_owner`) et `readonly_tenant` (`amateo_read`), 
 ne l'écrit : `app:plans:convert-period-rules` en convertit les lignes en copies de règle (ADR-0008) puis les supprime ;
 l'entité `App\Entity\PlanConstraint` reste mappée jusqu'à la migration qui supprimera la table.
 
-## `constraint` et `team_link` — chaque ligne rangée dans son plan, une clé composée vers le plan
+## `constraint` rangée dans son plan, `team_link` dans la structure, `plan_team_link` dans le plan — des clés composées vers le plan
 
-`constraint` et `team_link` (déjà sous RLS) portent `schedule_plan_id`, obligatoire (`Version20261210120000`). Sa clé vers le
-plan est COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
+`constraint` (déjà sous RLS) porte `schedule_plan_id`, obligatoire (`Version20261210120000`). Sa clé vers le plan est
+COMPOSÉE, posée à la main (invisible de Doctrine : ne jamais committer le DROP que propose `migration-diff`) :
 `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`, car une vérification de clé étrangère
-ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Seule la création d'une passerelle (`POST /api/team_links {schedulePlanId}`) nomme un plan. Un plan de
-période porte des COPIES de ces lignes (`copied_from_id`, sans clé, unique par plan) : `GET /api/constraints?schedulePlanId=` et `GET /api/team_links?schedulePlanId=` (comme `POST /api/team_links {schedulePlanId}`) répondent 404, identique, pour un plan inconnu, d'un autre club ou d'une autre saison (le plan se cherche par `findOneBy` sous les filtres du club et de la saison, jamais par `find()`), et `PUT`/`DELETE` d'une copie inconnue ou d'un autre club répondent 404 de même ; `POST /api/schedule_plans/{id}/retake-season-rules` cherche son plan de la même façon (404 identique) et écrit sous `lockClubWindows` puis `lockPlanScope`, dans les verrous du club (`StructureDeletionGate::underClubLocks`). Gardé par `tests/Api/PlanRulesApiTest.php` et
-`tests/Security/PlanCompositionTenantIsolationTest.php` (step bloquant).
+ignore la RLS : une ligne ne désigne jamais le plan d'un autre club. Un plan de période porte des COPIES de ces lignes
+(`copied_from_id`, sans clé, unique par plan) : `GET /api/constraints?schedulePlanId=` répond 404, identique, pour un plan
+inconnu, d'un autre club ou d'une autre saison (le plan se cherche par `findOneBy` sous les filtres du club et de la saison,
+jamais par `find()`), et `PUT`/`DELETE` d'une copie inconnue ou d'un autre club répondent 404 de même ;
+`POST /api/schedule_plans/{id}/retake-season-rules` cherche son plan de la même façon (404 identique) et écrit sous
+`lockClubWindows` puis `lockPlanScope`, dans les verrous du club (`StructureDeletionGate::underClubLocks`).
+
+`team_link` n'a plus de plan (`Version20261217120000`) : la passerelle est de la structure de la saison, unique par couple
+(club, saison, A, B). Aucune route ne nomme un plan pour elle : `schedulePlanId` envoyé (corps ou paramètre) → 422, la
+lecture se filtre par `?seasonId=` / `?teamId=` sous les filtres du club ; un `seasonId` ou un `teamId` d'un autre club ne
+rend jamais sa passerelle. Chaque planning porte sa case, `plan_team_link` (une ligne par (plan, passerelle), couple
+recopié, jamais changé) : table neuve sous RLS (`ENABLE` + `FORCE`, `tenant_isolation`, `admin_all`, `readonly_tenant`,
+patron `plan_venue`), clé composée `(schedule_plan_id, club_id)` → `schedule_plan` en `ON DELETE CASCADE`, clé vers
+`team_link` en cascade, clés composées `(team_a_id|team_b_id, club_id)` → `team` en NO ACTION (cascade applicative :
+`CascadePlan`). Gardé par `tests/Api/PlanRulesApiTest.php` et `tests/Security/PlanCompositionTenantIsolationTest.php`
+(step bloquant).
 
 ## `schedule_plan.structure_changed_at` — la marque « à revoir », écrite en SQL borné au club
 
