@@ -187,7 +187,7 @@ en tête de lot.
 
 **Adapté chez nous** : comme à chaque montée de `@playwright/test`, l'image Docker qui lance
 Playwright en local/CI doit porter la MÊME version que le paquet — tag aligné sur
-`v1.64.1-noble` dans `docker-compose.yml` (service `e2e`), gardé par
+`v1.64.1-noble` dans `docker-compose.yml` (argument de build `PLAYWRIGHT_IMAGE` du service `e2e`), gardé par
 `backend/tests/Unit/Dependency/PlaywrightImageMatchesLockTest.php`.
 
 ### Paquets du moteur (PR #1240 — 7 montées mineures/patch)

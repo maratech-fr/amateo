@@ -14,8 +14,9 @@ permissions:
   contents: read
 
 # Trois régimes, triés par l'événement et la branche cible (jamais par dossier touché) :
-#   - PR vers `main` (dont la PR finale d'un lot) : le gate COMPLET, 16 jobs — les 15 checks
-#     requis de `main` et `engine-perf` —, `if: github.event_name == 'pull_request' &&
+#   - PR vers `main` (dont la PR finale d'un lot) : le gate COMPLET, 18 jobs — les 15 checks
+#     requis de `main`, `engine-perf` et les deux moitiés de Behat (jugées par le check requis
+#     « Functional Tests (Behat) ») —, `if: github.event_name == 'pull_request' &&
 #     github.base_ref == 'main'`, sur la VM par CI_RUNS_ON / CI_RUNS_ON_HEAVY ;
 #   - PR vers `lot/<sujet>` : le seul job `lot-gate` (« Lot Gate »), hébergé par défaut
 #     (CI_RUNS_ON_LOT) ; ce qu'il ne joue pas se rejoue à la PR finale vers `main` ;
@@ -35,7 +36,7 @@ jobs:
   # Garde fork du gate complet (ceinture YAML ; le garde réel est le réglage « Require approval
   # for all external contributors » du dépôt) : une PR venue d'un AUTRE dépôt vers `main`
   # n'exécute rien sur le runner auto-hébergé. Aucun checkout ici — le code d'un fork n'atterrit
-  # jamais sur le runner. Les 15 autres jobs du gate complet `needs: preflight` ; « Preflight »
+  # jamais sur le runner. Les 17 autres jobs du gate complet `needs: preflight` ; « Preflight »
   # est un required check (un job sauté vaudrait succès). `lot-gate` porte sa propre garde en
   # premier step ; `main-verdict` ne tourne que sur un push `main`, qu'un fork ne peut pas faire.
   preflight:
@@ -104,6 +105,14 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 -I scripts/suite-time.py --never-rises "origin/${BASE_REF}"
 
+      # Jumeau pour le volume (`test-volume-ceiling.json`) : un plafond de volume ne monte que sur
+      # la ligne datée du fondateur, une clé neuve se crée de même.
+      - name: Test volume never rises
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 -I scripts/test-volume.py --never-rises "origin/${BASE_REF}"
+
       - name: suite-time self-test
         run: python3 -I scripts/suite-time-test.py
 
@@ -112,6 +121,9 @@ jobs:
 
       - name: tests-retires self-test
         run: python3 -I scripts/tests-retires-test.py
+
+      - name: test-volume self-test
+        run: python3 -I scripts/test-volume-test.py
 
       - name: ci-verdict self-test
         run: python3 -I scripts/ci-verdict-test.py
@@ -582,6 +594,9 @@ jobs:
           # chaque PR vers main, gate de lot vers lot/**, verdict sur push main), étanchéité des
           # jobs sur le démon partagé, bloquants en deux processus.
           FILES="$FILES tests/Unit/Documentation/CiWorkflowRegimeTest.php"
+          # Behat joué en deux moitiés (`behat-moitie.php`) : leur union est exactement la
+          # suite de behat.dist.php — une suite oubliée par les deux sortirait du gate en silence.
+          FILES="$FILES tests/Unit/Documentation/BehatHalvesCoverEverySuiteTest.php"
           # L'axe auth/memberships : sans ce test dans le gate BLOQUANT, une
           # re-suppression de `eraseCredentials` (bump Rector + `make rector` pour
           # verdir le job de style) passe tous les checks requis.
@@ -1717,10 +1732,10 @@ jobs:
       # Docker Hub injoignable au PULL a rougi « Start services » (run 2026-09-15 : i/o timeout
       # sur `dunglas/mercure`). On pré-tire les images TIERCES à part, avec relance : un aléa de
       # registre ne doit plus déguiser une infra saine en échec. `--ignore-buildable` laisse de
-      # côté les images bâties localement (php déjà chargée par l'action ci-dessus, engine ci-après).
+      # côté les images bâties localement (php déjà chargée par l'action ci-dessus, engine et e2e ci-après).
       - name: Pre-pull third-party images
         id: prepull
-        run: .github/scripts/retry.sh 3 docker compose --profile tools pull --ignore-buildable nginx mercure redis postgres mailpit e2e
+        run: .github/scripts/retry.sh 3 docker compose --profile tools pull --ignore-buildable nginx mercure redis postgres mailpit
 
       # `engine` est la SEULE image du démarrage à être bâtie localement (les autres sont tierces
       # ou déjà chargées). On la bâtit À PART, avec relance : « Start services » n'a alors plus
@@ -1729,6 +1744,13 @@ jobs:
       - name: Build the engine image
         id: buildengine
         run: .github/scripts/retry.sh 2 docker compose build engine
+
+      # L'image du conteneur Playwright porte les paquets du front CUITS (docker/e2e/Dockerfile) :
+      # la suite ne réinstalle plus rien. Bâtie à part, avec relance, comme le moteur : une base
+      # Playwright injoignable au build est une panne d'infra, pas un échec de test.
+      - name: Build the e2e image
+        id: builde2e
+        run: .github/scripts/retry.sh 2 docker compose --profile tools build e2e
 
       # The journey drives the real stack: nginx (/api), engine (solve),
       # mercure, redis, postgres, mailpit (vérification d'e-mail à l'inscription, lue par la
@@ -1779,8 +1801,8 @@ jobs:
       # Vite dans le conteneur `frontend-dev` (profil dev, code vivant bind-monté), joint par le
       # conteneur Playwright à `http://frontend-dev:5173` sur le réseau du projet — aucun Node ni
       # navigateur sur l'hôte : mêmes polices, mêmes PNG chez GitHub et sur le runner
-      # auto-hébergé. Attente bornée à 300 essais (~5 min) : sur volume neuf, `npm ci` seul prend
-      # plus de 3 min ; `frontend-dev` est busybox : `wget`, jamais `curl`. Sonde sur
+      # auto-hébergé. Sous l'overlay `docker-compose.test.yml`, Vite démarre sans `npm ci` (volume
+      # neuf rempli depuis l'image tooling). Attente bornée à 300 essais (~5 min) ; `frontend-dev` est busybox : `wget`, jamais `curl`. Sonde sur
       # `127.0.0.1`, jamais `localhost` : sous Alpine `localhost` se résout en `::1` (IPv6) alors
       # que Vite écoute `--host 0.0.0.0` (IPv4 seul) — « Connection refused » même Vite prêt.
       - name: Start Vite dev server
@@ -1792,13 +1814,6 @@ jobs:
           done
           docker compose --profile dev logs --tail 80 frontend-dev
           echo "Vite dev server did not come up" && exit 1
-
-      # Le volume `e2e_node_modules` naît neuf avec le projet du job, possédé par root, alors que
-      # le conteneur e2e tourne sous l'uid du runner : on le lui rend. Guillemets DOUBLES — c'est
-      # l'HÔTE qui expanse `$(id -u)` ; sous apostrophes, l'expansion se ferait dans ce conteneur
-      # root et vaudrait 0.
-      - name: Hand the e2e node_modules volume to the runner uid
-        run: docker compose --profile tools run --rm --no-deps --user root e2e sh -lc "chown -R $(id -u):$(id -g) /app/frontend/node_modules"
 
       # Préflight SUPERADMIN — miroir de la cible `make -C frontend e2e`, sans quoi
       # `modal-reachability.spec.ts` se SKIPPERAIT ici en silence. C'est exactement le piège
@@ -1839,7 +1854,7 @@ jobs:
             -e E2E_SUPERADMIN_EMAIL='e2e-admin@clubscheduler.test' \
             -e E2E_SUPERADMIN_PASSWORD='E2eAdminPass!2026' \
             -e E2E_SUPERADMIN_TOTP_SECRET="$(sed -n 's/.*setup key: *//p' "$RUNNER_TEMP/e2e-sa.txt" | tr -d '\r\n')" \
-            e2e sh -lc 'PUPPETEER_SKIP_DOWNLOAD=1 npm ci --legacy-peer-deps && npx playwright test' 2>&1 | tee "$RUNNER_TEMP/playwright-list.log"
+            e2e sh -lc 'npx --no-install playwright test' 2>&1 | tee "$RUNNER_TEMP/playwright-list.log"
           python3 -I ../scripts/suite-time.py --suite e2e --seconds "$SECONDS"
 
       # D-04 — les en-têtes A17 (CSP, HSTS, X-Frame-Options, nosniff) ne vivent QUE sur
@@ -1864,7 +1879,7 @@ jobs:
         # rien — run réel #968 : « No files were found with the provided path ». Deux dossiers
         # distincts → l'upload les ramasse tous les deux, y compris LA trace d'A17 si elle rougit.
         # Cible : le service nginx `frontend` sur le réseau du projet (port 80, aucun port hôte).
-        run: docker compose --profile tools run --rm --no-deps -e CI=true -e E2E_BASE_URL=http://frontend -e E2E_A17_REQUIRED=1 e2e npx playwright test tests/e2e/security-headers.spec.ts --output test-results-a17
+        run: docker compose --profile tools run --rm --no-deps -e CI=true -e E2E_BASE_URL=http://frontend -e E2E_A17_REQUIRED=1 e2e npx --no-install playwright test tests/e2e/security-headers.spec.ts --output test-results-a17
 
       # Boussole d'échec : distinguer une panne d'INFRA (avant que Playwright tourne) d'un vrai
       # échec de test, pour ne pas envoyer chercher un bug produit quand c'est le registre, BuildKit
@@ -1878,13 +1893,14 @@ jobs:
             if [ "${{ steps.playwright.outcome }}" = "failure" ] || [ "${{ steps.a17.outcome }}" = "failure" ]; then
               echo "❌ **Échec Playwright** — la suite a démarré et au moins un test a rougi. Voir l'artefact \`playwright-results\`."
             else
-              echo "⚠️ **Échec AVANT Playwright (infra)** — la suite n'a pas démarré. La cause est en amont (pull d'images, build engine/frontend, démarrage de la stack), pas dans les tests."
+              echo "⚠️ **Échec AVANT Playwright (infra)** — la suite n'a pas démarré. La cause est en amont (pull d'images, build engine/e2e/frontend, démarrage de la stack), pas dans les tests."
             fi
             echo ""
             echo "| Step | Résultat |"
             echo "| --- | --- |"
             echo "| Pre-pull images | ${{ steps.prepull.outcome }} |"
             echo "| Build engine | ${{ steps.buildengine.outcome }} |"
+            echo "| Build e2e image | ${{ steps.builde2e.outcome }} |"
             echo "| Start services | ${{ steps.startservices.outcome }} |"
             echo "| Build frontend nginx | ${{ steps.buildfrontend.outcome }} |"
             echo "| Run Playwright | ${{ steps.playwright.outcome }} |"
@@ -2032,8 +2048,13 @@ jobs:
   # prouvent le rail ASYNC réel (Messenger → worker → moteur → import), ce qu'un
   # transport in-process ne prouverait plus. La génération du planning de saison,
   # naguère le smoke « season solver », vit ici désormais.
-  functional-tests:
-    name: Functional Tests (Behat)
+  #
+  # La suite se joue en deux moitiés parallèles, `functional-tests-a|b` : mêmes steps (ancre
+  # `&behat_half_steps`, alias dans la 2/2), la moitié et sa clé de plafond dans l'`env` du job.
+  # Le partage des suites vit dans `backend/behat-moitie.php`. Le check requis de `main` reste
+  # « Functional Tests (Behat) », porté par le chapeau `functional-tests` qui juge les deux moitiés.
+  functional-tests-a:
+    name: Functional Tests (Behat) 1/2
     runs-on: ${{ vars.CI_RUNS_ON_HEAVY || 'ubuntu-24.04' }}
     # PR vers `main` seulement (une PR vers `lot/**` le rejoue à la PR finale du lot).
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
@@ -2046,13 +2067,15 @@ jobs:
       COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
       AMATEO_STACK: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
       COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml:${{ github.workspace }}/docker-compose.test.yml
+      # La moitié jouée (`backend/behat-moitie.php`) et sa clé de `test-time-ceiling.json`.
+      BEHAT_MOITIE: a
+      BEHAT_PLAFOND: behat
     # Un step bloqué (verrou apt, téléchargement figé) consommerait sinon le défaut
     # GitHub de 6 h : il occupe un exécutant, bloque la file, et ne dit RIEN.
-    timeout-minutes: 40
-    # AUCUN `needs`, comme engine-semantics et rector : la question « la fonctionnalité marche-t-elle ? »
-    # ne dépend d'aucune suite unitaire, et démarrer à t=0 la fait répondre tôt.
-    # ⚠ À ajouter aux required status checks de `main` pour qu'il BLOQUE — côté GitHub.
-    steps:
+    timeout-minutes: 30
+    # `needs: preflight` seul, comme engine-semantics et rector : la question « la fonctionnalité
+    # marche-t-elle ? » ne dépend d'aucune suite unitaire, et démarrer tôt la fait répondre tôt.
+    steps: &behat_half_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Runner auto-hébergé PERSISTANT et partagé : les identifiants Docker de ce job (logins
@@ -2073,10 +2096,12 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # Behat tourne sur SA base, amateo_behat (nom : `behat-base-env.sh`), jamais sur amateo_dev.
       - name: Prepare .env
         run: |
           cp .env.dist .env
           printf 'USER_ID=%s\nGROUP_ID=%s\n' "$(id -u)" "$(id -g)" >> .env
+          bash backend/scripts/lib/behat-base-env.sh > backend/.env.local
 
       # P4-90 — la couche chère de l'image php vient du cache GHA (voir l'action).
       - name: Pre-build php image (GHA cache)
@@ -2095,12 +2120,13 @@ jobs:
       - name: Generate JWT keys
         run: docker compose exec -T php-fpm sh -c 'cd /app/backend && php bin/console lexik:jwt:generate-keypair --skip-if-exists --no-interaction'
 
-      - name: Migrate dev database
-        run: docker compose exec -T php-fpm sh -c 'cd /app/backend && php bin/console doctrine:migrations:migrate --no-interaction'
+      # Une base neuve n'existe pas sur le serveur (l'init Postgres ne crée que amateo_dev).
+      - name: Create and migrate the Behat database
+        run: docker compose exec -T php-fpm sh -c 'cd /app/backend && php bin/console doctrine:database:create --if-not-exists --connection admin && php bin/console doctrine:migrations:migrate --no-interaction'
 
       # Le club dev seedé que la feature pilote. Même danse admin-URL que le job
       # e2e (le seeder BCCL refuse la connexion amateo_app).
-      - name: Seed dev data
+      - name: Seed the Behat base
         run: |
           docker compose exec -T php-fpm sh -c '
             cd /app/backend
@@ -2114,22 +2140,67 @@ jobs:
       - name: Start messenger worker
         run: docker compose up -d --wait messenger-worker
 
-      # Dernier acte : la durée de la suite contre son plafond (`test-time-ceiling.json`), sur
-      # l'hôte ; verdict sur la VM seulement.
+      # La moitié du job (`BEHAT_MOITIE`), puis, dernier acte, sa durée contre SON plafond
+      # (`BEHAT_PLAFOND`, clé de `test-time-ceiling.json`), sur l'hôte ; verdict sur la VM seulement.
       - name: Functional tests (Behat, Gherkin FR — API-only, real async rail)
         run: |
-          docker compose exec -T -e APP_ENV=dev php-fpm vendor/bin/behat --format=pretty --no-interaction
-          python3 -I scripts/suite-time.py --suite behat --seconds "$SECONDS"
+          docker compose exec -T -e APP_ENV=dev -e BEHAT_MOITIE="$BEHAT_MOITIE" php-fpm vendor/bin/behat --config behat-moitie.php --format=pretty --no-interaction
+          python3 -I scripts/suite-time.py --suite "$BEHAT_PLAFOND" --seconds "$SECONDS"
 
+      # Un export PDF qui échoue en DÉBUT de suite sort de la queue de 120 lignes : ses lignes
+      # (`PDF export failed` et le réessai `PDF export attempt failed` côté handler, `Generation
+      # error` côté pdf-worker) sont extraites à part, sur tout le journal, avec leur trace ; les
+      # durées par phase de chaque rendu (`PDF render ok|failed`, une ligne) suivent, sans contexte.
+      # `|| true` : grep rend 1 quand rien ne correspond.
       - name: Dump service logs on failure
         if: failure()
-        run: docker compose logs --tail 120 php-fpm engine messenger-worker
+        run: |
+          docker compose logs --tail 120 php-fpm engine messenger-worker pdf-worker
+          echo '--- PDF export failures (whole log) ---'
+          docker compose logs --no-color messenger-worker pdf-worker | grep -E -A20 'PDF export failed|PDF export attempt failed|Generation error' || true
+          echo '--- PDF render durations (whole log) ---'
+          docker compose logs --no-color pdf-worker | grep -E 'PDF render (ok|failed)' || true
 
       # Démonte TOUJOURS la stack du job (conteneurs, volumes, images locales, orphelins) — même
       # job rouge ou annulé en cours : le démon du runner auto-hébergé est partagé et persistant.
       - name: Tear down the compose stack (always)
         if: always()
         uses: ./.github/actions/ci-stack-down
+
+  functional-tests-b:
+    name: Functional Tests (Behat) 2/2
+    runs-on: ${{ vars.CI_RUNS_ON_HEAVY || 'ubuntu-24.04' }}
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: preflight
+    env:
+      COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      AMATEO_STACK: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml:${{ github.workspace }}/docker-compose.test.yml
+      BEHAT_MOITIE: b
+      BEHAT_PLAFOND: behat-b
+    timeout-minutes: 30
+    steps: *behat_half_steps
+
+  # Chapeau de Behat : porte le check requis « Functional Tests (Behat) » de `main` (nom et id
+  # inchangés) et ne joue AUCUN test — il juge les deux moitiés. `always()` : il tourne même
+  # quand une moitié échoue ou est annulée (un check requis sauté vaut succès). Classe légère.
+  functional-tests:
+    name: Functional Tests (Behat)
+    runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-24.04' }}
+    if: always() && needs.preflight.result == 'success' && github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: [preflight, functional-tests-a, functional-tests-b]
+    timeout-minutes: 5
+    steps:
+      - name: Behat halves verdict
+        env:
+          HALF_A: ${{ needs.functional-tests-a.result }}
+          HALF_B: ${{ needs.functional-tests-b.result }}
+        run: |
+          echo "Functional Tests (Behat) 1/2 : $HALF_A · 2/2 : $HALF_B"
+          if [ "$HALF_A" != success ] || [ "$HALF_B" != success ]; then
+            echo "Behat rouge : ce job ne joue aucun test, le verdict est dans la moitié qui n'a pas réussi."
+            exit 1
+          fi
 
   build-docker:
     name: Build Docker Images
@@ -2322,6 +2393,18 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 -I scripts/suite-time.py --never-rises "origin/${BASE_REF}"
+
+      - name: Test volume never rises
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 -I scripts/test-volume.py --never-rises "origin/${BASE_REF}"
+
+      # Self-tests d'outils joués aussi ici : un rouge se voit dès le Lot Gate, pas à la PR finale.
+      - name: test-volume self-test
+        run: python3 -I scripts/test-volume-test.py
+      - name: ci-releve self-test
+        run: python3 -I scripts/ci-releve-test.py
 
       - name: Prepare .env
         run: |

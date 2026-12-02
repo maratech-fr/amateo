@@ -18,6 +18,7 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
+use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Mercure\HubInterface;
 use Symfony\Component\Mercure\Update;
@@ -91,6 +92,7 @@ final class ExportPdfHandlerRlsTest extends KernelTestCase
             $pdfGenerator,
             $hub,
             $container->get(TenantConnectionContext::class),
+            new NullLogger,
         );
 
         $handler(new ExportPdfMessage(scheduleId: $schedule->getId(), clubId: $club->getId()));
@@ -162,7 +164,7 @@ final class ExportPdfHandlerRlsTest extends KernelTestCase
         $hub = $this->createMock(HubInterface::class);
         $hub->method('publish')->willReturnCallback(static fn (Update $u): string => 'id');
 
-        $handler = new ExportPdfHandler($em, $pdfGenerator, $hub, $container->get(TenantConnectionContext::class));
+        $handler = new ExportPdfHandler($em, $pdfGenerator, $hub, $container->get(TenantConnectionContext::class), new NullLogger);
         $handler(new ExportPdfMessage(scheduleId: $scheduleId, clubId: $club->getId(), showCoaches: true));
 
         self::assertTrue($captured, 'le handler doit relayer showCoaches=true du message au générateur');

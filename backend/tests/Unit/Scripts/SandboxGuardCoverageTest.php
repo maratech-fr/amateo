@@ -61,6 +61,16 @@ final class SandboxGuardCoverageTest extends TestCase
                 continue;
             }
 
+            // `with-behat-base.sh` bascule l'application sur la base de Behat, amateo_behat, puis
+            // rend le mode play (trap). La garde refuse amateo_behat (seuls amateo_dev et *_test
+            // passent) : sourcée, elle le tuerait. Sa propre garde tient le fail-closed — rien ne
+            // s'écrit tant que `current_database()` ne rend pas amateo_behat (section G de
+            // `lib/stack-resolve-test.sh`) ; le premier scénario refuse toute autre base
+            // (`Unit/Behat/BehatBaseGuardTest`).
+            if ('with-behat-base.sh' === $file->getFilename()) {
+                continue;
+            }
+
             // `migration-rollback-drill.sh` (INF-05) ne mute JAMAIS une base partagée :
             // il crée puis DÉTRUIT sa propre base JETABLE (amateo_migration_drill), lit
             // son URL admin depuis backend/.env (jamais .env.local), et REFUSE toute URL
