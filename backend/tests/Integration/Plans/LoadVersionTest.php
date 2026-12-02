@@ -22,11 +22,13 @@ use App\Enum\TeamLevel;
 use App\Enum\TeamLinkType;
 use App\Plans\PlanBirth;
 use App\Plans\PlanComposition;
+use App\Plans\PlanState;
 use App\Plans\PlanStates;
 use App\Tests\ConfirmsStrongDeletionTrait;
 use App\Tests\LoadsVersionDecorTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -330,6 +332,53 @@ final class LoadVersionTest extends WebTestCase
     }
 
     /**
+     * Lot 11 : une copie de version qui porte encore la famille `TeamLink` (ancienne forme, passerelle rangée au plan)
+     * n'est pas convertie ; la charger se tromperait en silence (les coches de passerelle perdues). « Charger » lève en
+     * nommant la commande de conversion, et n'écrit rien : ni la ligne d'équipe, ni la case, ni la passerelle.
+     * Témoin d'écriture : la ligne d'équipe, que la même copie convertie remet
+     * ({@see self::testLoadingAConvertedCopyWithoutAnyCaseRestoresNormally}).
+     */
+    #[DataProvider('plansOfASeason')]
+    public function testLoadingACopyThatStillCarriesTheOldLinkFamilyIsRefusedNamingTheCommandAndWritesNothing(bool $seasonPlan): void
+    {
+        [$planId, $link, $team, $copy] = $this->versionWithALinkThenWorkChanged($seasonPlan);
+        unset($copy['PlanTeamLink']);
+        $copy['TeamLink'] = [$link->getId() => ['linkType' => 'NOT_SIMULTANEOUS', 'teamAId' => $link->getTeamAId(), 'teamBId' => $link->getTeamBId(), 'trainingIntensity' => 'MANDATORY']];
+        ksort($copy);
+
+        $this->scopeGucToClub($this->clubId);
+        try {
+            self::getContainer()->get(PlanStates::class)->restore($planId, new PlanState($copy));
+            self::fail('« Charger » une copie qui porte encore la famille TeamLink doit lever');
+        } catch (LogicException $refused) {
+            self::assertStringContainsString('app:plans:convert-structure-links', $refused->getMessage(), 'le refus nomme la commande de conversion');
+        }
+
+        self::assertSame(3, (int) $this->loadScalar('SELECT sessions_per_week FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$planId, $team->getId()]), 'rien n\'est remis : la ligne d\'équipe reste telle qu\'en travail');
+        self::assertSame('false', $this->linkCaseOf($planId, $link->getId()), 'la case reste telle qu\'en travail');
+        self::assertSame('PREFERRED', $this->loadScalar('SELECT training_intensity FROM team_link WHERE id = ?', [$link->getId()]), 'la passerelle n\'est pas touchée');
+        self::assertSame(1, (int) $this->loadScalar('SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = ?', [$planId]), 'aucune case ne naît ni ne part');
+    }
+
+    /**
+     * Lot 11, garde de non-régression du refus ci-dessus : une copie convertie (famille `PlanTeamLink`, même vide, plus
+     * de `TeamLink`) se charge normalement — la ligne d'équipe est remise, la case sans ligne dans la copie reste telle
+     * qu'en travail.
+     */
+    #[DataProvider('plansOfASeason')]
+    public function testLoadingAConvertedCopyWithoutAnyCaseRestoresNormally(bool $seasonPlan): void
+    {
+        [$planId, $link, $team, $copy] = $this->versionWithALinkThenWorkChanged($seasonPlan);
+        $copy['PlanTeamLink'] = [];
+
+        $this->scopeGucToClub($this->clubId);
+        self::getContainer()->get(PlanStates::class)->restore($planId, new PlanState($copy));
+
+        self::assertSame(2, (int) $this->loadScalar('SELECT sessions_per_week FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$planId, $team->getId()]), 'la ligne d\'équipe est remise d\'après la copie');
+        self::assertSame('false', $this->linkCaseOf($planId, $link->getId()), 'la case absente de la copie reste telle qu\'en travail');
+    }
+
+    /**
      * Ligne 16 : une équipe supprimée depuis la version ne revient pas, ni ses lignes ; de même, une ligne dont le
      * gymnase ou le coach a disparu est ignorée (filtre du §3.4) — créneau, règle de coach, coach principal.
      */
@@ -535,6 +584,28 @@ final class LoadVersionTest extends WebTestCase
         $this->em->flush();
 
         return $planId;
+    }
+
+    /**
+     * Une passerelle SM1 ↔ U15 cochée, la copie du plan prise (SM1 à 2 séances) ; puis en travail SM1 passe à 3 séances
+     * et la case est décochée.
+     *
+     * @return array{0: string, 1: TeamLink, 2: Team, 3: array<string, array<string, array<string, mixed>>>}
+     */
+    private function versionWithALinkThenWorkChanged(bool $seasonPlan): array
+    {
+        $sm1 = $this->loadTeam('SM1', sessions: 2);
+        $link = $this->seasonLink($sm1, $this->loadTeam('U15', 'U15', 3));
+        $planId = $seasonPlan ? $this->soclePlanId : $this->bornPeriodPlan('Vacances de février', '2027-02-13', '2027-02-28');
+        $copy = self::getContainer()->get(PlanStates::class)->of($this->loadVersionOf($planId)->getId())->toArray();
+        self::assertArrayHasKey('PlanTeamLink', $copy, 'témoin : la copie prise aujourd\'hui porte la famille des cases');
+        self::assertArrayNotHasKey('TeamLink', $copy, 'témoin : ni la famille de l\'ancienne forme');
+
+        $this->scopeGucToClub($this->clubId);
+        $this->em->getConnection()->executeStatement('UPDATE plan_team SET sessions_per_week = 3 WHERE schedule_plan_id = ? AND team_id = ?', [$planId, $sm1->getId()]);
+        $this->em->getConnection()->executeStatement('UPDATE plan_team_link SET participates = false WHERE schedule_plan_id = ? AND team_link_id = ?', [$planId, $link->getId()]);
+
+        return [$planId, $link, $sm1, $copy];
     }
 
     /** Une passerelle de la structure de la saison, sa case posée dans chaque planning par la porte des lignes. */
