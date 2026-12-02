@@ -197,7 +197,7 @@ final class PendingChangesApplyContext extends BaseContext
     public function lesSeancesDesU13m1SontTenuesParEden(): void
     {
         $holders = $this->dbalScalar(
-            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'-\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->inForceId, $this->smallClubTeamIds['U13M1']),
+            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'aucun\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->inForceId, $this->smallClubTeamIds['U13M1']),
             admin: true,
         );
         if ($holders !== $this->successorCoachId) {
@@ -360,10 +360,10 @@ final class PendingChangesApplyContext extends BaseContext
             throw new RuntimeException('valider la version de travail ne déplace, n\'ajoute, ne retire ni ne verrouille aucune séance');
         }
         $holders = $this->dbalScalar(
-            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'-\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->workCopyId, $this->smallClubTeamIds['U13M1']),
+            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'aucun\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->workCopyId, $this->smallClubTeamIds['U13M1']),
             admin: true,
         );
-        $expected = 'personne' === $coach ? '-' : $this->successorCoachId;
+        $expected = 'personne' === $coach ? 'aucun' : $this->successorCoachId;
         if ($holders !== $expected) {
             throw new RuntimeException(\sprintf('les séances des U13M1 devraient être tenues par %s ; lu : %s', $coach, $holders));
         }
