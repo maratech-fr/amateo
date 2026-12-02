@@ -409,6 +409,40 @@ describe("AdminDashboardPage", () => {
     expect(single.textContent).not.toContain("2027-2028");
   });
 
+  /**
+   * La ligne d'un club dit « N équipes pour une offre limitée à M » quand le serveur sert un plafond
+   * (`maxTeams`) que les équipes comptées dépassent ; au plafond pile, ou sans plafond (null), elle dit
+   * le seul compte. La valeur servie est gardée par `AdminMonitoringClubsPlanTest::
+   * testClubRowServesTheEffectiveOfferTeamCapOrNullWhenNothingCaps`.
+   */
+  it("says when a club counts more teams than its offer allows", async () => {
+    const capped = (id: string, name: string, teamsCounted: number, maxTeams: number | null) => ({
+      ...clubs.items[0],
+      id,
+      name,
+      subscription: { seasonYear: 2026, planCode: "complete", planName: "Offre complète", tierCode: "palier-1", paidAt: "2026-09-02T10:00:00+00:00", origin: "support" },
+      teamsCounted,
+      maxTeams,
+      effectivePlan: { code: "complete", name: "Offre complète" },
+    });
+    mockClubs.mockReset().mockResolvedValue({
+      items: [capped("club-over", "Club au-dessus", 23, 20), capped("club-at", "Club au plafond", 20, 20), capped("club-free", "Club sans plafond", 51, null)],
+      pagination: { page: 1, limit: 25, total: 3, pages: 1 },
+      metricsWindowDays: 30,
+    });
+    renderWithProviders(<AdminDashboardPage />, { route: "/admin?tab=clubs" });
+
+    const over = (await screen.findByText("Club au-dessus")).closest("tr") as HTMLElement;
+    expect(over.textContent).toContain(ADMIN_DASHBOARD_TEXTS.clubTeamsOverCap(23, 20));
+
+    const atCap = screen.getByText("Club au plafond").closest("tr") as HTMLElement;
+    expect(atCap.textContent).toContain(ADMIN_DASHBOARD_TEXTS.clubTeamsCounted(20));
+    expect(atCap.textContent).not.toContain(ADMIN_DASHBOARD_TEXTS.clubTeamsOverCap(20, 20));
+
+    const free = screen.getByText("Club sans plafond").closest("tr") as HTMLElement;
+    expect(free.textContent).toContain(ADMIN_DASHBOARD_TEXTS.clubTeamsCounted(51));
+  });
+
   it("renders the usage stats: plans by type, time-to-close and club sizes (SA2-stats)", async () => {
     renderWithProviders(<AdminDashboardPage />, { route: "/admin?tab=statistiques" });
 
