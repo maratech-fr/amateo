@@ -146,7 +146,7 @@ final class SeasonTransitionContext extends BaseContext
     public function unePasserelle(string $a, string $b): void
     {
         $this->expectStatus($this->apiPost('team_links', [
-            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'teamAId' => $this->smallClubTeamIds[$a], 'teamBId' => $this->smallClubTeamIds[$b],
+            'teamAId' => $this->smallClubTeamIds[$a], 'teamBId' => $this->smallClubTeamIds[$b],
             'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
         ], $this->smallClubToken), [200, 201], \sprintf('la passerelle %s – %s', $a, $b));
     }

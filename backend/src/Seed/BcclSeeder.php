@@ -1658,7 +1658,6 @@ final class BcclSeeder
             $existing = $manager->getRepository(TeamLink::class)->findOneBy([
                 'clubId' => $clubId,
                 'seasonId' => $season->getId(),
-                'schedulePlanId' => $this->soclePlanOf($season),
                 'teamAId' => $teamAId,
                 'teamBId' => $teamBId,
             ]);
@@ -1668,7 +1667,6 @@ final class BcclSeeder
             $link = new TeamLink;
             $link->setClubId($clubId);
             $link->setSeasonId($season->getId());
-            $link->setSchedulePlanId($this->soclePlanOf($season));
             $link->setTeamAId($teamAId);
             $link->setTeamBId($teamBId);
             $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
@@ -1676,6 +1674,8 @@ final class BcclSeeder
             $manager->persist($link);
         }
         $manager->flush();
+        // Lot 11 : la case de chaque passerelle dans chaque planning de la saison.
+        $this->planComposition->ensureLines($season->getId());
 
         // --- 8 mutualisations SOCLE : purge des blocs de socle puis recréation. ---
         foreach ($manager->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $clubId, 'seasonId' => $season->getId(), 'schedulePlanId' => $this->soclePlanOf($season)]) as $existingBlock) {

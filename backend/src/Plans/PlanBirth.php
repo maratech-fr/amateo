@@ -8,11 +8,11 @@ use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
-use App\Entity\TeamLink;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ImplicitRuleKey;
@@ -34,12 +34,12 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  *   d'un gymnase. Recopie les familles déclarées `copiedAtPlanBirth` ({@see FamilyCatalog::copiedAtPlanBirth}) :
  *   la grille sans libellé de groupe, les occupations d'un gymnase présent, les groupes mutualisés et leurs
  *   membres si la nature du plan cible le veut ({@see SchedulePlanType::copiesSharedBlocksAtBirth}, sans le nom
- *   du groupe), les règles de bien-être (copie totale), et (bulle, PR 3b) une copie de chaque règle permanente et de
- *   chaque passerelle en vigueur, par les entités, sous {@see Constraint::copyId} / {@see TeamLink::copyId}. Jamais les
- *   réservations. Bornée à un gymnase : sa grille et ses occupations, rien d'autre.
+ *   du groupe), les règles de bien-être (copie totale), et (bulle, PR 3b) une copie de chaque règle permanente en
+ *   vigueur, par les entités, sous {@see Constraint::copyId}. Jamais les réservations. Bornée à un gymnase : sa grille
+ *   et ses occupations, rien d'autre. Les cases de passerelle naissent par {@see PlanComposition::ensureLines} (lot 11).
  * - {@see copyAll} : la copie d'un plan de période vers un plan sœur. Toutes les familles que le plan porte
  *   ({@see FamilyCatalog::carriedByPlan}), telles quelles : libellés de grille et noms de groupe compris,
- *   réservations et lignes de composition comprises ; les copies de règle et de passerelle gardent l'origine de la
+ *   réservations, lignes de composition et cases de passerelle comprises ; les copies de règle gardent l'origine de la
  *   source et remplacent celles que la cible a reçues à sa naissance.
  *
  * Limite héritée, conservée telle quelle : la naissance ne copie pas le nom d'un groupe mutualisé, la copie
@@ -103,11 +103,6 @@ final readonly class PlanBirth
                         $this->copySeasonRules($target, atBirth: true);
                     }
                     break;
-                case TeamLink::class:
-                    if (null === $venueId) {
-                        $this->copySeasonLinks($target);
-                    }
-                    break;
                 case ImplicitRuleSetting::class:
                     if (null === $venueId) {
                         // Copie TOTALE des règles de bien-être du plan de saison (valeur, sinon défaut ; opt-in à OFF) :
@@ -152,9 +147,14 @@ final readonly class PlanBirth
                         $this->persistRuleCopy($target, $row, $row->getCopiedFromId() ?? $row->getId(), $row->getIsActive());
                     }
                     break;
-                case TeamLink::class:
-                    foreach ($this->entityManager->getRepository(TeamLink::class)->ofPlan($sourcePlanId) as $row) {
-                        $this->persistLinkCopy($target, $row, $row->getCopiedFromId() ?? $row->getId());
+                case PlanTeamLink::class:
+                    foreach ($this->entityManager->getRepository(PlanTeamLink::class)->findBy(['schedulePlanId' => $sourcePlanId]) as $row) {
+                        $this->entityManager->persist(
+                            PlanTeamLink::of($row->getTeamLinkId(), $row->getTeamAId(), $row->getTeamBId())
+                                ->setId(PlanTeamLink::lineId($targetPlanId, $row->getTeamLinkId()))
+                                ->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($targetPlanId)
+                                ->setParticipating($row->isParticipating())->setTrainingIntensity($row->getTrainingIntensity()),
+                        );
                     }
                     break;
                 case PlanVenue::class:
@@ -247,7 +247,8 @@ final readonly class PlanBirth
         $target = $this->planRow($planId);
         $this->purgeCopiesOf($planId);
 
-        return ['rules' => $this->copySeasonRules($target, atBirth: false), 'links' => $this->copySeasonLinks($target)];
+        // Lot 11 : la passerelle vit dans la structure, le plan n'en porte plus de copie ; seule sa case reste au plan.
+        return ['rules' => $this->copySeasonRules($target, atBirth: false), 'links' => 0];
     }
 
     /**
@@ -258,12 +259,6 @@ final readonly class PlanBirth
     public function copyRuleInto(string $planId, Constraint $rule, bool $isActive): void
     {
         $this->persistRuleCopy($this->planRow($planId), $rule, $rule->getId(), $isActive);
-    }
-
-    /** La conversion d'une base d'avant la PR 3b : la copie d'une passerelle en vigueur dans un plan de période. Ne flush pas. */
-    public function copyLinkInto(string $planId, TeamLink $link): void
-    {
-        $this->persistLinkCopy($this->planRow($planId), $link, $link->getId());
     }
 
     /**
@@ -291,24 +286,6 @@ final readonly class PlanBirth
     }
 
     /**
-     * Bulle, PR 3b : une copie par passerelle en vigueur du planning de saison, lue par la porte ; origine = la passerelle.
-     *
-     * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
-     *
-     * @return int les copies écrites
-     */
-    private function copySeasonLinks(array $target): int
-    {
-        $copied = 0;
-        foreach ($this->inForce->rows($target['seasonId'], TeamLink::class) as $link) {
-            $this->persistLinkCopy($target, $link, $link->getId());
-            ++$copied;
-        }
-
-        return $copied;
-    }
-
-    /**
      * La copie d'une règle dans le plan cible, sous l'identifiant de copie de son origine. Ne flush pas.
      *
      * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
@@ -327,21 +304,6 @@ final readonly class PlanBirth
     }
 
     /**
-     * La copie d'une passerelle dans le plan cible, sous l'identifiant de copie de son origine. Ne flush pas.
-     *
-     * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
-     */
-    private function persistLinkCopy(array $target, TeamLink $link, string $originId): void
-    {
-        $this->entityManager->persist((new TeamLink)
-            ->setId(TeamLink::copyId($target['id'], $originId))
-            ->setClubId($target['clubId'])->setSeasonId($target['seasonId'])->setSchedulePlanId($target['id'])
-            ->setCopiedFromId($originId)
-            ->setTeamAId($link->getTeamAId())->setTeamBId($link->getTeamBId())
-            ->setLinkType($link->getLinkType())->setTrainingIntensity($link->getTrainingIntensity()));
-    }
-
-    /**
      * La copie sœur remplace les copies que le plan cible a reçues à sa naissance : elles partent d'abord (écrites tout
      * de suite, la copie sœur reprend leurs identifiants).
      */
@@ -349,10 +311,6 @@ final readonly class PlanBirth
     {
         $gone = false;
         foreach ($this->entityManager->getRepository(Constraint::class)->permanentOfPlan($planId) as $row) {
-            $this->entityManager->remove($row);
-            $gone = true;
-        }
-        foreach ($this->entityManager->getRepository(TeamLink::class)->ofPlan($planId) as $row) {
             $this->entityManager->remove($row);
             $gone = true;
         }

@@ -12,12 +12,12 @@ use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
+use App\Entity\PlanTeamLink;
 use App\Entity\Reservation;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\TeamLink;
 use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
@@ -80,7 +80,8 @@ final class EngineRequestOrderIsStableTest extends KernelTestCase
         VenueTrainingSlot::class,
         ScheduleSlotTemplate::class,
         Reservation::class,
-        TeamLink::class,
+        // Lot 11 : la case de passerelle de chaque plan ; réécrire `team_link` emporterait ses cases (cascade).
+        PlanTeamLink::class,
         SportCategory::class,
         Fixture::class,
         VenueMatchWindow::class,

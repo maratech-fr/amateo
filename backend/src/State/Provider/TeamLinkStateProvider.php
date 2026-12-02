@@ -6,12 +6,10 @@ namespace App\State\Provider;
 
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\TeamLinkResource;
-use App\Entity\SchedulePlan;
 use App\Entity\TeamLink;
-use App\Enum\SchedulePlanType;
-use Doctrine\ORM\Query\Expr\Join;
+use App\State\Processor\TeamLinkStateProcessor;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 /**
  * @extends AbstractStateProvider<TeamLink, TeamLinkResource>
@@ -42,22 +40,13 @@ class TeamLinkStateProvider extends AbstractStateProvider
     {
         $qb = $this->entityManager->createQueryBuilder()
             ->select('e')
-            ->from(TeamLink::class, 'e')
-            // Le plan de chaque passerelle, borné ci-dessous : au planning de saison, ou au plan nommé.
-            ->innerJoin(SchedulePlan::class, 'p', Join::WITH, 'p.id = e.schedulePlanId');
+            ->from(TeamLink::class, 'e');
 
         $request = $this->requestStack->getCurrentRequest();
-        $planId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
-        if (null !== $planId) {
-            // Lot 6, PR 8b — les passerelles du plan nommé, celles que sa génération émet. Le plan se cherche sous les
-            // filtres du club et de la saison : introuvable, il répond comme un plan inconnu.
-            if (!$this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $planId]) instanceof SchedulePlan) {
-                throw new NotFoundHttpException('Ressource introuvable.');
-            }
-            $qb->andWhere('e.schedulePlanId = :plan')->setParameter('plan', $planId);
-        } else {
-            // Sans plan nommé : les passerelles du planning de saison (bulle, PR 3a).
-            $qb->andWhere('p.type = :seasonPlan')->setParameter('seasonPlan', SchedulePlanType::SEASON);
+        // Lot 11 : la passerelle vit dans la structure de la saison ; nommer un plan est refusé, sans le chercher
+        // (un identifiant mal formé reste une erreur d'appel, 400, comme pour tout filtre).
+        if ($request instanceof Request && null !== $this->uuidQueryParam($request, 'schedulePlanId')) {
+            throw new UnprocessableEntityHttpException(TeamLinkStateProcessor::NOT_IN_A_PLAN);
         }
 
         if (null !== $clubId) {

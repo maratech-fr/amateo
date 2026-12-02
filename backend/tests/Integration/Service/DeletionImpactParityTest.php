@@ -575,7 +575,7 @@ final class DeletionImpactParityTest extends KernelTestCase
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]])->setIsActive(true);
         $ids = [$doomed->getId(), $other->getId()];
         sort($ids);
-        $link = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlan)->setTeamAId($ids[0])->setTeamBId($ids[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
+        $link = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamAId($ids[0])->setTeamBId($ids[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
         foreach ([$teamRule, $clubRule, $link] as $row) {
             $this->ensureReferencedStructureOf($row);
             $this->em->persist($row);
@@ -591,8 +591,8 @@ final class DeletionImpactParityTest extends KernelTestCase
             $plans[$key] = (string) $provisioner->provisionPeriodPlan($entry->getId());
         }
         $connection = $this->em->getConnection();
-        $carried = 'SELECT (SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = :t) || \' \' || (SELECT COUNT(*) FROM team_link WHERE team_a_id = :t OR team_b_id = :t) || \' \' || (SELECT COUNT(*) FROM "constraint" WHERE id = :c OR copied_from_id = :c)';
-        self::assertSame('3 3 3', $connection->fetchOne($carried, ['t' => $doomed->getId(), 'c' => $clubRule->getId()]), 'témoin : la règle d\'équipe, la passerelle et la règle de club, au planning de saison et copiées dans les deux périodes');
+        $carried = 'SELECT (SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = :t) || \' \' || (SELECT COUNT(*) FROM plan_team_link WHERE team_a_id = :t OR team_b_id = :t) || \' \' || (SELECT COUNT(*) FROM "constraint" WHERE id = :c OR copied_from_id = :c)';
+        self::assertSame('3 3 3', $connection->fetchOne($carried, ['t' => $doomed->getId(), 'c' => $clubRule->getId()]), 'témoin : la règle d\'équipe, la case de la passerelle et la règle de club, au planning de saison et copiées dans les deux périodes');
 
         $impact = self::getContainer()->get(DeletionImpactCounter::class)->forTeam($doomed);
 

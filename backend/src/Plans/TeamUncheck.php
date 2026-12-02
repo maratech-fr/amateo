@@ -96,7 +96,7 @@ final readonly class TeamUncheck
             'plan_team_group_reservation' => \count($group),
             'plan_team_locked_session' => \count($lockedSessions),
             'plan_team_rule' => (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = :p AND scope = \'TEAM\' AND scope_target_id = :t AND is_active', $params),
-            'plan_team_link' => (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = :p AND (team_a_id = :t OR team_b_id = :t)', $params),
+            'plan_team_link' => (int) $connection->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = :p AND participates AND (team_a_id = :t OR team_b_id = :t)', $params),
             'plan_team_group' => $groups,
             'plan_team_group_left' => $groupsLeft,
         ];

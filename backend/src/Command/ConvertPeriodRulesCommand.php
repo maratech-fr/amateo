@@ -7,7 +7,6 @@ namespace App\Command;
 use App\Entity\Club;
 use App\Entity\Constraint;
 use App\Entity\Schedule;
-use App\Entity\TeamLink;
 use App\Plans\InForce;
 use App\Plans\PlanBirth;
 use App\Plans\PlanState;
@@ -53,7 +52,7 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  */
 #[AsCommand(
     name: SeasonSlotPhoto::CONVERSION_COMMAND,
-    description: 'Give every period plan born before the bubble rules copies of its season rules and links, and every keep-season-slots rule its photo. Run once by the release procedure; --check only verifies.',
+    description: 'Give every period plan born before the bubble rules copies of its season rules, and every keep-season-slots rule its photo. Run once by the release procedure; --check only verifies.',
 )]
 final class ConvertPeriodRulesCommand extends Command
 {
@@ -172,15 +171,14 @@ final class ConvertPeriodRulesCommand extends Command
             'SELECT p.id, p.season_id, EXISTS (SELECT 1 FROM plan_constraint l WHERE l.schedule_plan_id = p.id) AS has_lines FROM schedule_plan p'
             . ' WHERE p.type <> \'SEASON\' AND (EXISTS (SELECT 1 FROM plan_constraint l WHERE l.schedule_plan_id = p.id)'
             . ' OR (p.created_at < CAST(:bornBefore AS timestamptz)'
-            . ' AND NOT EXISTS (SELECT 1 FROM "constraint" c WHERE c.schedule_plan_id = p.id AND c.copied_from_id IS NOT NULL)'
-            . ' AND NOT EXISTS (SELECT 1 FROM team_link t WHERE t.schedule_plan_id = p.id AND t.copied_from_id IS NOT NULL)))'
+            . ' AND NOT EXISTS (SELECT 1 FROM "constraint" c WHERE c.schedule_plan_id = p.id AND c.copied_from_id IS NOT NULL)))'
             . ' ORDER BY p.season_id, p.id',
             ['bornBefore' => $this->copiesMigrationExecutedAt()],
         ) as $row) {
             $plan = ['id' => (string) $row['id'], 'seasonId' => (string) $row['season_id']];
             if (true !== $row['has_lines']) {
                 $analysis = $this->analysed($plan['id'], $plan['seasonId']);
-                if ([] === $analysis['rules'] && [] === $analysis['links'] && [] === $analysis['errors']) {
+                if ([] === $analysis['rules'] && [] === $analysis['errors']) {
                     continue; // rien à copier : le plan est converti tel quel
                 }
             }
@@ -207,7 +205,7 @@ final class ConvertPeriodRulesCommand extends Command
     /**
      * Ce que la conversion d'un plan écrirait, et ce qui l'en empêche.
      *
-     * @return array{rules: list<array{rule: Constraint, applies: bool}>, links: list<TeamLink>, lines: array<string, bool>, sourceActive: array<string, bool>, errors: list<string>}
+     * @return array{rules: list<array{rule: Constraint, applies: bool}>, lines: array<string, bool>, sourceActive: array<string, bool>, errors: list<string>}
      */
     private function analysed(string $planId, string $seasonId): array
     {
@@ -240,7 +238,7 @@ final class ConvertPeriodRulesCommand extends Command
             }
         }
 
-        return ['rules' => $rules, 'links' => $this->inForce->rows($seasonId, TeamLink::class), 'lines' => $lines, 'sourceActive' => $sourceActive, 'errors' => $errors];
+        return ['rules' => $rules, 'lines' => $lines, 'sourceActive' => $sourceActive, 'errors' => $errors];
     }
 
     private function convertPlan(string $planId, string $seasonId): void
@@ -249,9 +247,7 @@ final class ConvertPeriodRulesCommand extends Command
         foreach ($analysis['rules'] as ['rule' => $rule, 'applies' => $applies]) {
             $this->planBirth->copyRuleInto($planId, $rule, $applies && $rule->getIsActive());
         }
-        foreach ($analysis['links'] as $link) {
-            $this->planBirth->copyLinkInto($planId, $link);
-        }
+        // Lot 11 : la passerelle vit dans la structure ; ses cases de plan naissent par la porte des lignes.
         $this->entityManager->flush();
 
         $this->convertVersionStates($planId, $analysis['lines'], $analysis['sourceActive']);

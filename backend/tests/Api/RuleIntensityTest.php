@@ -49,7 +49,7 @@ final class RuleIntensityTest extends WebTestCase
     {
         [$user, $teamA, $teamB] = $this->seed();
 
-        $this->postJson($user, '/api/team_links', ['teamAId' => $teamA->getId(), 'teamBId' => $teamB->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'HARD', 'schedulePlanId' => $this->seasonPlanId]);
+        $this->postJson($user, '/api/team_links', ['teamAId' => $teamA->getId(), 'teamBId' => $teamB->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'HARD']);
         self::assertResponseStatusCodeSame(201, 'HARD est le mot de « Obligatoire » pour une passerelle');
         $id = $this->body()['id'] ?? null;
         self::assertIsString($id);
@@ -74,7 +74,7 @@ final class RuleIntensityTest extends WebTestCase
         $bodies = [
             '/api/constraints' => ['name' => 'Pas le samedi', 'scope' => 'CLUB', 'family' => 'DAY', 'config' => ['forbiddenDays' => [6]], 'sortOrder' => 1],
             '/api/match_constraints' => ['daysOfWeek' => [6], 'kickoffMax' => '21:00'],
-            '/api/team_links' => ['teamAId' => $teamA->getId(), 'teamBId' => $teamB->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $this->seasonPlanId],
+            '/api/team_links' => ['teamAId' => $teamA->getId(), 'teamBId' => $teamB->getId(), 'linkType' => 'NOT_SIMULTANEOUS'],
         ];
 
         $this->postJson($user, $route, $bodies[$route] + [$field => $word]);

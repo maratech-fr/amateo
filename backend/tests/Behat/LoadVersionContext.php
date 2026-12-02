@@ -183,7 +183,7 @@ final class LoadVersionContext extends BaseContext
         $this->buildSmallClub();
         $this->reserve('SF1', 'Gymnase Centre', 1, '18:00');
         $this->linkId = $this->createdId($this->apiPost('team_links', [
-            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['U20M1'], 'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
+            'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['U20M1'], 'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
         ], $this->smallClubToken), 'la passerelle SM1 – U20M1');
         $this->rulePreferenceId = $this->addRule('U15F1 pas le mardi', 'U15F1', 'DAY', ['forbiddenDays' => [2]]);
         $this->blockId = $this->createdId($this->apiPost('shared_training_blocks', [

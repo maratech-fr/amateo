@@ -748,7 +748,7 @@ final class SoclePlansContext extends BaseContext
     public function laPasserelleAjouteeAuPlanningDeSaison(): void
     {
         $link = $this->apiPost('team_links', [
-            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['SF1'], 'linkType' => 'NOT_SIMULTANEOUS',
+            'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['SF1'], 'linkType' => 'NOT_SIMULTANEOUS',
         ], $this->token);
         $this->seasonLinkId = $this->idOf($link, 'passerelle « SM1 ↔ SF1 »');
     }
@@ -1423,7 +1423,7 @@ final class SoclePlansContext extends BaseContext
         ], $this->token);
         $this->u17fRuleId = $this->idOf($rule, 'règle « U17F1 pas avant 19:30 »');
         $this->idOf($this->apiPost('team_links', [
-            'schedulePlanId' => $this->soclePlanId(), 'teamAId' => $u17f, 'teamBId' => $this->smallClubTeamIds['U15F1'], 'linkType' => 'NOT_SIMULTANEOUS',
+            'teamAId' => $u17f, 'teamBId' => $this->smallClubTeamIds['U15F1'], 'linkType' => 'NOT_SIMULTANEOUS',
         ], $this->token), 'passerelle « U17F1 ↔ U15F1 »');
         $this->reserveU17f($this->soclePlanId());
         $this->jeValideLePlanningDeSaison('je valide ces modifications');

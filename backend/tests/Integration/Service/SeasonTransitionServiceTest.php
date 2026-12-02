@@ -269,7 +269,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $this->em->flush();
         $connection = $this->em->getConnection();
         self::assertGreaterThan(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id IS NOT NULL', [$plan->getId()]), 'témoin : la fermeture porte les copies des règles de saison');
-        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = ? AND copied_from_id IS NOT NULL', [$plan->getId()]), 'témoin : et la copie de la passerelle');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = ?', [$plan->getId()]), 'témoin : et la case de la passerelle');
 
         $target = $this->service->transition($season, $this->inPreparationWindow());
 
@@ -281,7 +281,7 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         );
         self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE season_id = ?', [$target->getId()]), 'une passerelle, celle du planning de saison');
         self::assertSame(0, (int) $connection->fetchOne(
-            'SELECT (SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND (schedule_plan_id <> :p OR copied_from_id IS NOT NULL)) + (SELECT COUNT(*) FROM team_link WHERE season_id = :s AND (schedule_plan_id <> :p OR copied_from_id IS NOT NULL))',
+            'SELECT (SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND (schedule_plan_id <> :p OR copied_from_id IS NOT NULL)) + (SELECT COUNT(*) FROM plan_team_link WHERE season_id = :s AND schedule_plan_id <> :p)',
             ['s' => $target->getId(), 'p' => $nextSocle],
         ), 'tout ce qui passe est rangé dans le planning de saison suivant, sans rattachement à une copie');
     }
@@ -782,7 +782,6 @@ final class SeasonTransitionServiceTest extends KernelTestCase
         $teamLink = new TeamLink;
         $teamLink->setClubId($club->getId());
         $teamLink->setSeasonId($season->getId());
-        $teamLink->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $ids = [$teamA->getId(), $teamB->getId()];
         sort($ids);
         $teamLink->setTeamAId($ids[0]);
