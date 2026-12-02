@@ -1,4 +1,4 @@
-# Roadmap (202) — ce qui reste à faire
+# Roadmap (203) — ce qui reste à faire
 
 > **Ce fichier ne tient QUE l'ouvert.** Bugs, évolutions, dettes techniques : tout ce qu'on trace pour ne pas
 > l'oublier un jour. Rien de livré n'y figure — un item livré **quitte** ce fichier et laisse sa trace dans
@@ -294,6 +294,7 @@
 | P4-626 | **Export PDF : rendu lent en CI, cause inconnue** | ⚪ | S | En local le rendu complet prend 2,3 à 3,7 s (12 essais) ; en CI le premier export d'un run a dépassé le délai du client (30 s) et a été réessayé une fois (`ExportPdfHandler::renderRetryingOnce`). Le worker écrit la durée de chaque phase au journal (`frontend/worker.js`, lignes « PDF render ok » et « PDF render failed »). À faire : lire ces durées sur un run où le réessai a servi, nommer la phase lente, la corriger. |
 | P4-627 | **Export PDF : environ 2 s d'attente fixe à chaque rendu** | ⚪ | S | Le chargement de la page attend `networkidle0` (`frontend/worker.js:66`), soit environ 2 s constantes par PDF, quel que soit le contenu. Exemple : un export dont le contenu est prêt en 0,5 s en attend quand même 2. À faire : remplacer cette attente par un signal de fin de rendu, sans perdre polices ni images. |
 | P4-628 | **`make build` sur une stack déjà montée : nginx répond 502 sur tout `/api/*`** | ⚪ | XS | `make build` reconstruit puis relance (`up -d`) : php-fpm renaît avec une autre adresse et nginx garde l'ancienne. Exemple : après `make build`, chaque appel `/api/*` répond 502 jusqu'au redémarrage de nginx ; son contrôle de santé ne le voit pas, `/api/health` étant un `return 200` qui ne passe pas par php. À faire : relancer nginx dans la recette `build` du `Makefile`. |
+| P4-629 | **Routes d'API Platform : un identifiant qui n'est pas un UUID répond 500 au lieu de 404** | 🟡 | S | Les routes qui lisent un élément par son identifiant laissent remonter l'erreur de la base (`22P02`, « invalid input syntax for type uuid »). Concernées : l'annonce de suppression (`deletion-impact`) des gymnases, équipes, coachs et entrées de calendrier, et le `DELETE` des gymnases, équipes et coachs. Exemple : `GET /api/venues/pas-un-uuid/deletion-impact` répond 500 ; il devrait répondre 404, comme les routes déjà corrigées. À faire : attraper le refus de la base comme le fait `WriteTargetSeasonResolver::fetchSeasonId` (`backend/src/Service/WriteTargetSeasonResolver.php:78`), sans pré-filtrer l'identifiant (la base tranche ce qu'est un UUID), puis une ligne d'`Exemples` par route dans le test d'abus. GO fondateur 2026-12-02, proposée par la PR 2 des Restes du lot 6. |
 
 ---
 
