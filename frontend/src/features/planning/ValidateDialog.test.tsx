@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { PLANNING_TEXTS } from "./texts";
 import { type OrphanImpact, ValidateDialog } from "./ValidateDialog";
 
 const readyImpact = (over: Partial<OrphanImpact> = {}): OrphanImpact => ({
@@ -65,5 +66,30 @@ describe("ValidateDialog — l'annonce « salle perdue » (P2-52)", () => {
     const { onConfirm } = renderDialog(readyImpact({ loading: true }));
     await user.click(screen.getByRole("button", { name: "Valider" }));
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Lot 11, tranche 1d — le bandeau « ce qui change » nomme un changement de passerelle d'un planning (famille servie
+ * `PlanTeamLink` : case cochée, décochée, retirée, intensité) ; il ne tombe jamais dans la ligne générique qui le
+ * dirait « réglage de bien-être ». Le libellé lui-même se prouve par captures (plan §6).
+ */
+describe("ValidateDialog — la ligne d'une passerelle du planning (lot 11)", () => {
+  it.each([1, 3])("famille PlanTeamLink, %i changement(s) : sa propre ligne, jamais la ligne générique", (count) => {
+    render(
+      <ValidateDialog
+        hasAlerts={false}
+        missingSessions={[]}
+        siblingCount={0}
+        busy={false}
+        orphan={readyImpact()}
+        announcement={{ changes: [{ family: "PlanTeamLink", count, cold: false, structure: false }], coachChanges: [] }}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const line = screen.getByRole("listitem");
+    expect(line.textContent).not.toBe(PLANNING_TEXTS.validateChangeLine("famille-sans-ligne", count));
   });
 });
