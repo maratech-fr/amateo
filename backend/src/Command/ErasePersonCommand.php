@@ -24,9 +24,10 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * La recherche des lignes se fait sous le contexte du club désigné (RLS) ET avec le club en clause : une ligne d'un
  * autre club, ou inconnue, parmi les désignées rend « introuvable » (code 1) et rien ne bouge. Une ligne du même nom
  * qui n'est pas désignée n'est jamais effacée (elle peut être celle d'une homonyme) : la sortie la nomme par son
- * identifiant. La sortie ne parle qu'en identifiants et en comptes, jamais en nom ni en adresse ; la trace d'audit est
- * posée par {@see PersonEraser}, sans acteur (une commande de support n'a pas d'utilisateur connecté). Une génération
- * ou un placement de matchs en cours dans le club refuse l'effacement (code 1, rien ne bouge). `--club <uuid>
+ * identifiant, comme une ligne non désignée de même e-mail ou même téléphone (un nom corrigé d'une saison à l'autre).
+ * La sortie ne parle qu'en identifiants et en comptes, jamais en nom ni en adresse ; la trace d'audit est posée par
+ * {@see PersonEraser}, sans acteur (une commande de support n'a pas d'utilisateur connecté). Une génération ou un
+ * placement de matchs en cours dans le club refuse l'effacement (code 1, rien ne bouge). `--club <uuid>
  * --sweep-files` rejoue la suppression des PDF stockés du club après un arrêt entre la validation et les fichiers.
  */
 #[AsCommand(
@@ -108,6 +109,7 @@ final class ErasePersonCommand extends Command
             if (true === $input->getOption('dry-run')) {
                 $io->success(\sprintf('[dry-run] %d coach line(s) of club %s would be erased (%s).', \count($coachIds), $clubId, implode(', ', $coachIds)));
                 $this->warnSameName($io, $this->personEraser->sameNameCoachIdsOf($clubId, $coachIds));
+                $this->warnSameContact($io, $this->personEraser->sameContactCoachIdsOf($clubId, $coachIds));
 
                 return Command::SUCCESS;
             }
@@ -134,6 +136,7 @@ final class ErasePersonCommand extends Command
                 $result['rewrittenMailboxMessages'],
             ));
             $this->warnSameName($io, $result['sameNameCoachIds']);
+            $this->warnSameContact($io, $result['sameContactCoachIds']);
 
             return Command::SUCCESS;
         } finally {
@@ -149,6 +152,17 @@ final class ErasePersonCommand extends Command
             $io->warning(\sprintf(
                 'Not erased, same name but not designated (may be a namesake): %s. Re-run with these lines if they are the same person.',
                 implode(', ', $sameNameCoachIds),
+            ));
+        }
+    }
+
+    /** @param list<string> $sameContactCoachIds */
+    private function warnSameContact(SymfonyStyle $io, array $sameContactCoachIds): void
+    {
+        if ([] !== $sameContactCoachIds) {
+            $io->warning(\sprintf(
+                'Not erased, same e-mail or phone but not designated (may be the same person under a corrected name): %s. Re-run with these lines if they are the same person.',
+                implode(', ', $sameContactCoachIds),
             ));
         }
     }

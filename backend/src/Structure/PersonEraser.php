@@ -90,7 +90,7 @@ final class PersonEraser
      * @throws InvalidArgumentException      aucune ligne désignée, ou l'une n'existe pas dans ce club : rien n'est écrit
      * @throws PersonErasureBlockedException une génération ou un placement de matchs est en cours dans le club
      *
-     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>}
+     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>, sameContactCoachIds: list<string>}
      */
     public function erase(string $clubId, array $coachIds): array
     {
@@ -180,6 +180,32 @@ final class PersonEraser
     }
 
     /**
+     * Pour l'essai à blanc : les lignes du club de même e-mail ou même téléphone qu'une ligne désignée, non désignées,
+     * par identifiant (la même règle que {@see erase()}), sans rien écrire.
+     *
+     * @param list<string> $coachIds
+     *
+     * @return list<string>
+     */
+    public function sameContactCoachIdsOf(string $clubId, array $coachIds): array
+    {
+        return $this->asClub($clubId, function () use ($clubId, $coachIds): array {
+            $emails = [];
+            $phones = [];
+            foreach ($this->entityManager->getConnection()->fetchAllAssociative(
+                'SELECT email, phone FROM coach WHERE club_id = ? AND id IN (?)',
+                [$clubId, $coachIds],
+                [1 => ArrayParameterType::STRING],
+            ) as $row) {
+                $emails[] = null === $row['email'] ? null : (string) $row['email'];
+                $phones[] = null === $row['phone'] ? null : (string) $row['phone'];
+            }
+
+            return $this->sameContactCoachIds($clubId, $emails, $phones, array_fill_keys($coachIds, true));
+        });
+    }
+
+    /**
      * Reprise de ce qui suit la validation (arrêt entre le commit et la suppression des fichiers) :
      * les rendus `schedule-<id>-*` de chaque planning du club, et le cache de ses demandes. Aucun
      * fichier d'un autre club : seuls les plannings du club sont lus (club en clause, RLS).
@@ -209,7 +235,7 @@ final class PersonEraser
     /**
      * @param list<Coach> $coaches les lignes désignées, toutes du club
      *
-     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>, scheduleIds: list<string>}
+     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>, sameContactCoachIds: list<string>, scheduleIds: list<string>}
      */
     private function eraseInTransaction(string $clubId, array $coaches): array
     {
@@ -219,15 +245,18 @@ final class PersonEraser
         // peut porter un autre nom ou une autre adresse que celle d'une autre saison).
         $names = [];
         $emails = [];
+        $phones = [];
         foreach ($coaches as $coach) {
             $names[$coach->getFirstName() . "\0" . $coach->getLastName()] = [$coach->getFirstName(), $coach->getLastName()];
             if (null !== $coach->getEmail()) {
                 $emails[] = $coach->getEmail();
             }
+            $phones[] = $coach->getPhone();
         }
         $names = array_values($names);
         $namePattern = $this->namePattern($names);
         $sameNameCoachIds = $this->sameNameCoachIds($clubId, $names, $byId);
+        $sameContactCoachIds = $this->sameContactCoachIds($clubId, $emails, $phones, $byId);
         // Ses règles, relevées par identifiant AVANT que la cascade ne les supprime : les diagnostics
         // et signalements qui restent en citent l'identifiant et le nom.
         $herRules = $this->rulesOf($clubId, $coachIds);
@@ -342,6 +371,7 @@ final class PersonEraser
             'rewrittenFeedbacks' => $rewrittenFeedbacks,
             'rewrittenMailboxMessages' => $rewrittenMailboxMessages,
             'sameNameCoachIds' => $sameNameCoachIds,
+            'sameContactCoachIds' => $sameContactCoachIds,
         ];
         // 8. Trace d'audit : identifiants et comptes, jamais un nom ni une adresse. Acteur non tracé
         // (null) : la commande de support n'a pas d'utilisateur connecté.
@@ -375,6 +405,47 @@ final class PersonEraser
             }
         }
         $ids = array_map(strval(...), array_keys($ids));
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * Les lignes de coach du club, toutes saisons, de même e-mail (casse ignorée) ou de même téléphone que l'une des
+     * lignes désignées, sans être désignées : jamais effacées (un nom corrigé d'une saison à l'autre), rendues par leur
+     * identifiant. Un contact absent ou vide n'est jamais « le même ».
+     *
+     * @param list<string|null>   $emails
+     * @param list<string|null>   $phones
+     * @param array<string, true> $designated
+     *
+     * @return list<string>
+     */
+    private function sameContactCoachIds(string $clubId, array $emails, array $phones, array $designated): array
+    {
+        $emails = array_values(array_unique(array_filter(array_map(static fn (?string $email): string => mb_strtolower(trim((string) $email)), $emails), static fn (string $email): bool => '' !== $email)));
+        $phones = array_values(array_unique(array_filter(array_map(static fn (?string $phone): string => trim((string) $phone), $phones), static fn (string $phone): bool => '' !== $phone)));
+        // Une condition par liste non vide (`IN ()` n'est pas du SQL) ; le club reste en clause dans tous les cas.
+        $conditions = [];
+        $params = [$clubId];
+        $types = [];
+        foreach (['LOWER(TRIM(email)) IN (?)' => $emails, 'TRIM(phone) IN (?)' => $phones] as $condition => $values) {
+            if ([] !== $values) {
+                $conditions[] = $condition;
+                $types[\count($params)] = ArrayParameterType::STRING;
+                $params[] = $values;
+            }
+        }
+        if ([] === $conditions) {
+            return [];
+        }
+        /** @var list<string> $found */
+        $found = $this->entityManager->getConnection()->fetchFirstColumn(
+            'SELECT id FROM coach WHERE club_id = ? AND (' . implode(' OR ', $conditions) . ')',
+            $params,
+            $types,
+        );
+        $ids = array_values(array_filter(array_map(strval(...), $found), static fn (string $id): bool => !isset($designated[$id])));
         sort($ids);
 
         return $ids;
