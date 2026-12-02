@@ -185,6 +185,22 @@ export function useDeletionImpact(kind: wizardApi.DeletableKind, id: string | nu
   });
 }
 
+/**
+ * Lot 6, PR 2 — les séances verrouillées que « Vider » / « Reprendre » la grille de la ligne `planVenueId` emporterait.
+ * Lue seulement fenêtre ouverte (`null` = aucune lecture), relue à chaque ouverture (jamais servie du cache) ; l'écran
+ * dit l'échec lui-même (`LoadErrorHint`, confirmation fermée) : pas de toast générique.
+ */
+export function useGridImpact(planVenueId: string | null) {
+  return useQuery({
+    queryKey: ["wizard", "grid_impact", planVenueId],
+    queryFn: () => wizardApi.fetchGridImpact(planVenueId ?? ""),
+    enabled: null !== planVenueId,
+    staleTime: 0,
+    gcTime: 0,
+    meta: { ownsError: true },
+  });
+}
+
 // --- Travel-time matrix + geocoding (P2-53 RMM-8) ---
 
 const TRAVEL_TIMES_KEY = ["wizard", "venue_travel_times"] as const;
@@ -282,7 +298,7 @@ export function useUpdateSlot() {
 export function useDeleteSlot() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteSlot(id),
+    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteSlot(id, confirm),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wizard", "venue_slots"] }),
   });
 }
@@ -464,7 +480,7 @@ export function useUpdatePeriodSlot(schedulePlanId: string | null) {
 export function useDeletePeriodSlot(schedulePlanId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => wizardApi.deleteSlot(id),
+    mutationFn: ({ id, confirm }: { id: string; confirm?: string }) => wizardApi.deleteSlot(id, confirm),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["wizard", "period_slots", schedulePlanId] });
       // Supprimer un créneau emporte ses réservations en cascade — même raison que

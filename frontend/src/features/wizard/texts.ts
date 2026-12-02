@@ -1,3 +1,6 @@
+import type { LockedSession } from "@/shared/api/deletionImpact";
+import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
+
 /**
  * Textes centralisés de l'assistant (wizard) — fondation PR7 (vague 1).
  * Une clé par intention ; valeur = copie byte-identique du libellé rendu par l'écran.
@@ -344,4 +347,7 @@ export const WIZARD_TEXTS = {
     "Les règles et les passerelles de ce planning sont remplacées par celles du planning de saison en vigueur. Ce que vous aviez modifié, éteint ou supprimé ici est perdu. Les fermetures et les règles propres à cette période restent.",
   retakeSeasonRulesConfirm: "Reprendre",
   retakeSeasonRulesDone: "Règles du planning de saison reprises.",
+  // Lot 6, PR 2 — « Vider » / « Reprendre » la grille d'une période : les séances verrouillées qui partent, lues au serveur.
+  gridLockedSessionsLine: (sessions: readonly LockedSession[]) =>
+    `${sessions.length} ${sessions.length > 1 ? "séances verrouillées seront supprimées" : "séance verrouillée sera supprimée"} : ${DELETE_CONFIRM_TEXTS.lockedSessionList(sessions)}.`,
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

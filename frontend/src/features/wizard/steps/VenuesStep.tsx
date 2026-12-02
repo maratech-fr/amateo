@@ -161,10 +161,10 @@ function SlotEditor({
         impact={slotImpact.data ?? undefined}
         impactLoading={slotImpact.isPending && confirmDelete}
         impactFailed={slotImpact.isError}
-        onConfirm={() => {
+        onConfirm={(confirmToken) => {
           // Close only once the delete succeeds (same as save()): a rejected
           // write keeps the editor open instead of silently vanishing.
-          del.mutate(slot.id, { onSuccess: onClose });
+          del.mutate({ id: slot.id, confirm: confirmToken }, { onSuccess: onClose });
           setConfirmDelete(false);
         }}
         onCancel={() => setConfirmDelete(false)}

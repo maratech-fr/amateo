@@ -30,6 +30,13 @@ export interface DeletionImpactPlan {
   rules: number;
 }
 
+/** Lot 6, PR 2 — une séance verrouillée qu'une suppression emporte de toutes les versions du planning (« 18:00 », jour ISO). */
+export interface LockedSession {
+  teamName: string;
+  dayOfWeek: number;
+  startTime: string;
+}
+
 export interface DeletionImpact {
   /** Le serveur REFUSERA le geste : ne pas l'offrir. Depuis le lot 6 (PR 2), toujours faux pour une équipe, un gymnase ou un coach. */
   blocked: boolean;
@@ -53,4 +60,6 @@ export interface DeletionImpact {
   strong: boolean;
   /** L'empreinte de cette annonce, renvoyée à la suppression (`?confirm=`). */
   confirmToken: string;
+  /** Les séances verrouillées que la suppression d'un créneau emporte, sans doublon entre versions ; vide hors créneau. */
+  lockedSessions: LockedSession[];
 }

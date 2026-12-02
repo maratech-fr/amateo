@@ -2,7 +2,7 @@ import { HTTPError } from "ky";
 
 import { api } from "@/shared/api/client";
 import { collection, collectionAll } from "@/shared/api/collection";
-import type { DeletionImpact } from "@/shared/api/deletionImpact";
+import type { DeletionImpact, LockedSession } from "@/shared/api/deletionImpact";
 import type { ToReplaceEntry } from "@/features/planning/lib/toReplaceReason";
 import type { ActiveRuleIntensity, RuleIntensity } from "@/shared/lib/ruleIntensity";
 import type { CoachPlayerMembership, TeamCoach, TeamCoachRole } from "@/shared/structure/coaches";
@@ -196,7 +196,9 @@ export const fetchDeletionImpact = (kind: DeletableKind, id: string): Promise<De
 
 export const createSlot = (body: SlotPayload): Promise<VenueTrainingSlot> => api.post("venue_training_slots", { json: body }).json();
 export const updateSlot = (id: string, body: SlotPayload): Promise<VenueTrainingSlot> => api.put(`venue_training_slots/${id}`, { json: body }).json();
-export const deleteSlot = (id: string): Promise<void> => api.delete(`venue_training_slots/${id}`).then(() => undefined);
+/** Lot 6, PR 2 — `confirm` : le jeton de l'annonce vue, que le serveur exige quand le créneau porte une séance verrouillée. */
+export const deleteSlot = (id: string, confirm?: string): Promise<void> =>
+  api.delete(`venue_training_slots/${id}`, undefined === confirm || "" === confirm ? undefined : { searchParams: { confirm } }).then(() => undefined);
 
 /**
  * Une OCCUPATION de gymnase : un moment où le gymnase n'est pas au club (« École », mardi
@@ -336,6 +338,9 @@ export const updatePlanVenue = (id: string, body: PlanVenuePayload): Promise<Pla
 export const resetPlanVenueGrid = (lineId: string): Promise<unknown> => api.post(`plan_venues/${lineId}/reset-grid`, { json: {} }).json();
 /** Action atomique : vider la grille du gymnase dans la période. Destructif, rejouable. */
 export const clearPlanVenueGrid = (lineId: string): Promise<unknown> => api.post(`plan_venues/${lineId}/clear-grid`, { json: {} }).json();
+/** Lot 6, PR 2 — les séances verrouillées que vider ou reprendre la grille de cette ligne emporterait, lues au serveur. */
+export const fetchGridImpact = (planVenueId: string): Promise<{ lockedSessions: LockedSession[] }> =>
+  api.get(`plan_venues/${planVenueId}/grid-impact`).json<{ lockedSessions: LockedSession[] }>();
 
 /**
  * A persistent HARD pin (base plan or a period overlay). Server-backed. Lot 4bis — une réservation

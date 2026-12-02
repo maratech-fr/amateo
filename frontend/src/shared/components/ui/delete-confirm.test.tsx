@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirm } from "./delete-confirm";
 
 describe("DeleteConfirm", () => {
-  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", ...over });
+  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", lockedSessions: [], ...over });
 
   /**
    * Lot 6, PR 2 (ligne 9 du plan) — une suppression FORTE (le serveur dit `strong`) ne se confirme qu'après avoir écrit

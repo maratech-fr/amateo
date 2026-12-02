@@ -97,17 +97,25 @@ export function DeleteConfirm({
   // phrase est rendue, pour ne pas dire deux fois la même chose. Filtre par CLÉ (jamais le libellé,
   // porté par le serveur). placedFixtures = 0 → la puce n'existe de toute façon pas.
   const lines = (impact?.lines ?? []).filter((line) => !(placedFixtures > 0 && "venue_fixture" === line.key));
+  // Lot 6, PR 2 — un créneau qui porte des séances verrouillées les NOMME (servies par le serveur) : leur ligne remplace
+  // la ligne comptée `slot_hard_lock`, et la fenêtre dit qu'elles quittent toutes les versions du planning.
+  const lockedSessions = impact?.lockedSessions ?? [];
   const plans = impact?.plans ?? [];
   const impactLines = (
     <>
       La suppression de « {entityName} » retirera aussi&nbsp;:
       <ul className="mt-2 list-disc space-y-0.5 pl-5">
-        {lines.map((line) => (
-          <li key={line.one}>
-            {line.count} {line.count > 1 ? line.many : line.one}
-          </li>
-        ))}
+        {lines.map((line) =>
+          lockedSessions.length > 0 && "slot_hard_lock" === line.key ? (
+            <li key={line.key}>{DELETE_CONFIRM_TEXTS.lockedSessionsLine(lockedSessions)}</li>
+          ) : (
+            <li key={line.one}>
+              {line.count} {line.count > 1 ? line.many : line.one}
+            </li>
+          ),
+        )}
       </ul>
+      {lockedSessions.length > 0 ? <p className="mt-2">{DELETE_CONFIRM_TEXTS.lockedSessionsLeaveEveryVersion(lockedSessions.length)}</p> : null}
     </>
   );
   const description = (

@@ -11,6 +11,7 @@ import { dayLabelLong, dayLabelLongCap } from "@/shared/lib/days";
 import { Button } from "@/shared/components/ui/button";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { DeleteConfirm } from "@/shared/components/ui/delete-confirm";
+import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
 import { Input } from "@/shared/components/ui/input";
 import { Modal } from "@/shared/components/ui/modal";
 import { Select } from "@/shared/components/ui/select";
@@ -37,6 +38,7 @@ import {
   useCreateVenueOccupancy,
   useDeletePeriodSlot,
   useDeletionImpact,
+  useGridImpact,
   usePeriodSlots,
   usePlanVenues,
   useReservations,
@@ -265,6 +267,12 @@ function PeriodVenueGrid({
   onPosingDuration: (minutes: number) => void;
 }) {
   const [pending, setPending] = useState<"reset" | "clear" | null>(null);
+  // Lot 6, PR 2 — les séances verrouillées que « Reprendre » / « Vider » emporte, lues au serveur à l'ouverture de la fenêtre.
+  const gridImpact = useGridImpact(null !== pending && null !== line ? line.id : null);
+  const lockedSessions = gridImpact.data?.lockedSessions ?? [];
+  // Le créneau « hors grille » dont la suppression attend confirmation : même fenêtre, même annonce que les autres.
+  const [offGridDeleting, setOffGridDeleting] = useState<VenueTrainingSlot | null>(null);
+  const offGridImpact = useDeletionImpact("slot", offGridDeleting?.id ?? null);
   const { data: reservations = [] } = useReservations(schedulePlanId);
   const createSlot = useCreatePeriodSlot(schedulePlanId);
   const deleteSlot = useDeletePeriodSlot(schedulePlanId);
@@ -485,7 +493,7 @@ function PeriodVenueGrid({
                 <span>
                   {dayLabelLongCap(sl.dayOfWeek) || `jour ${sl.dayOfWeek}`} {hhmm(sl.startTime)} ({formatDuration(sl.durationMinutes)})
                 </span>
-                <Button type="button" size="sm" variant="destructive" disabled={deleteSlot.isPending} onClick={() => deleteSlot.mutate(sl.id)}>
+                <Button type="button" size="sm" variant="destructive" disabled={deleteSlot.isPending} onClick={() => setOffGridDeleting(sl)}>
                   <Trash2 className="size-4" />
                   Supprimer
                 </Button>
@@ -494,6 +502,21 @@ function PeriodVenueGrid({
           </ul>
         </NoticeBanner>
       ) : null}
+      {/* affectsPeriodPlans non posé : un créneau de période ne touche que cette période (comme `PeriodSlotEditor`). */}
+      <DeleteConfirm
+        open={null !== offGridDeleting}
+        entityName={null === offGridDeleting ? "" : `créneau ${dayLabelLong(offGridDeleting.dayOfWeek) || `jour ${offGridDeleting.dayOfWeek}`} ${hhmm(offGridDeleting.startTime)}`}
+        impact={offGridImpact.data ?? undefined}
+        impactLoading={offGridImpact.isPending && null !== offGridDeleting}
+        impactFailed={offGridImpact.isError}
+        onConfirm={(confirmToken) => {
+          if (null !== offGridDeleting) {
+            deleteSlot.mutate({ id: offGridDeleting.id, confirm: confirmToken });
+          }
+          setOffGridDeleting(null);
+        }}
+        onCancel={() => setOffGridDeleting(null)}
+      />
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="outline" disabled={isDisabled || gridBusy} onClick={() => setPending("reset")}>
@@ -536,11 +559,22 @@ function PeriodVenueGrid({
         destructive
         title={"reset" === pending ? `Reprendre la grille de ${venue.name} ?` : `Vider la grille de ${venue.name} ?`}
         description={
-          "reset" === pending
-            ? `Les créneaux et les occupations de ${venue.name} pour cette période seront remplacés par ceux de votre planning de saison.${reservationCount > 0 ? ` ${reservationCount} réservation${reservationCount > 1 ? "s" : ""} sur ce gymnase ser${reservationCount > 1 ? "ont" : "a"} supprimée${reservationCount > 1 ? "s" : ""}.` : ""}`
-            : `Tous les créneaux et toutes les occupations de ${venue.name} pour cette période seront supprimés, à ressaisir.${reservationCount > 0 ? ` ${reservationCount} réservation${reservationCount > 1 ? "s" : ""} sur ce gymnase part${reservationCount > 1 ? "iront" : "ira"} avec eux.` : ""}`
+          <>
+            {"reset" === pending
+              ? `Les créneaux et les occupations de ${venue.name} pour cette période seront remplacés par ceux de votre planning de saison.${reservationCount > 0 ? ` ${reservationCount} réservation${reservationCount > 1 ? "s" : ""} sur ce gymnase ser${reservationCount > 1 ? "ont" : "a"} supprimée${reservationCount > 1 ? "s" : ""}.` : ""}`
+              : `Tous les créneaux et toutes les occupations de ${venue.name} pour cette période seront supprimés, à ressaisir.${reservationCount > 0 ? ` ${reservationCount} réservation${reservationCount > 1 ? "s" : ""} sur ce gymnase part${reservationCount > 1 ? "iront" : "ira"} avec eux.` : ""}`}
+            {/* Une annonce illisible ne se lit jamais comme « rien ne part » : l'échec se dit, la confirmation reste fermée. */}
+            {gridImpact.isError ? <LoadErrorHint className="mt-3" onRetry={() => void gridImpact.refetch()} /> : null}
+            {lockedSessions.length > 0 ? (
+              <p className="mt-3 text-foreground">
+                {WIZARD_TEXTS.gridLockedSessionsLine(lockedSessions)} {DELETE_CONFIRM_TEXTS.lockedSessionsLeaveEveryVersion(lockedSessions.length)}
+              </p>
+            ) : null}
+          </>
         }
         confirmLabel={"reset" === pending ? "Reprendre" : "Vider"}
+        // Pas de confirmation à l'aveugle : le bouton attend l'annonce lue.
+        confirmDisabled={!gridImpact.isSuccess}
         onConfirm={() => {
           // Actions atomiques sur la ligne du gymnase : elles agissent à chaque appel.
           if (null !== line && "reset" === pending) {
@@ -731,8 +765,8 @@ function PeriodSlotEditor({
         impact={slotImpact.data ?? undefined}
         impactLoading={slotImpact.isPending && confirmDelete}
         impactFailed={slotImpact.isError}
-        onConfirm={() => {
-          del.mutate(slot.id, { onSuccess: onClose });
+        onConfirm={(confirmToken) => {
+          del.mutate({ id: slot.id, confirm: confirmToken }, { onSuccess: onClose });
           setConfirmDelete(false);
         }}
         onCancel={() => setConfirmDelete(false)}
