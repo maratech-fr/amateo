@@ -326,6 +326,46 @@ final class MatchTenantIsolationTest extends WebTestCase
         self::assertResponseStatusCodeSame(201, 'témoin : un amical pour une équipe du club passe');
     }
 
+    /**
+     * Abus (lot 6 « Restes ») : le gymnase d'un autre club ne se pose jamais sur un match. Un amical à domicile du club A
+     * qui désigne le gymnase du club B, en création comme en modification, est refusé (422 « Gymnase inconnu pour ce
+     * club. ») et rien n'est écrit. Témoin : le même match avec le gymnase du club A passe. Le gymnase inexistant et
+     * celui d'une autre saison sont prouvés par la feature `un-match-federal-vient-de-fbi.feature` (gestes du gestionnaire).
+     */
+    public function testAMatchNeverTakesTheVenueOfAnotherClub(): void
+    {
+        [$clubA, $userA, $seasonA] = $this->createClubUser('vgya');
+        [$clubB, , $seasonB] = $this->createClubUser('vgyb');
+        $teamA = $this->createTeam($clubA, $seasonA, 'U15 A');
+        $venueA = $this->createVenue($clubA, $seasonA, 'Gymnase A');
+        $venueB = $this->createVenue($clubB, $seasonB, 'Gymnase B');
+        $friendly = ['teamId' => $teamA->getId(), 'matchDate' => '2026-10-04', 'homeAway' => 'HOME', 'opponentLabel' => 'Amical'];
+        $json = ['CONTENT_TYPE' => 'application/json'];
+
+        $this->client->request('POST', '/api/fixtures', [], [], $this->authHeaders($userA) + $json, json_encode($friendly + ['venueId' => $venueB->getId()], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(422, 'création : le gymnase d\'un autre club est refusé');
+        self::assertSame('Gymnase inconnu pour ce club.', $this->responseData()['violations'][0]['message'] ?? null);
+        foreach ([$clubA, $clubB] as $club) {
+            $this->scopeGucToClub($club->getId());
+            self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM fixture WHERE team_id = ? OR venue_id = ?', [$teamA->getId(), $venueB->getId()]), 'création : aucun match écrit');
+        }
+
+        $this->client->request('POST', '/api/fixtures', [], [], $this->authHeaders($userA) + $json, json_encode($friendly, \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, 'témoin : l\'amical sans gymnase naît');
+        $created = $this->responseData();
+        $fixtureId = (string) ($created['id'] ?? '');
+
+        $this->client->request('PUT', '/api/fixtures/' . $fixtureId, [], [], $this->authHeaders($userA) + $json, json_encode(['venueId' => $venueB->getId(), 'competitionId' => $created['competitionId'] ?? null] + $friendly, \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(422, 'modification : le gymnase d\'un autre club est refusé');
+        self::assertSame('Gymnase inconnu pour ce club.', $this->responseData()['violations'][0]['message'] ?? null);
+        $this->scopeGucToClub($clubA->getId());
+        self::assertNull($this->em->getConnection()->fetchOne('SELECT venue_id FROM fixture WHERE id = ?', [$fixtureId]), 'modification : le match garde son gymnase vide');
+
+        $this->client->request('PUT', '/api/fixtures/' . $fixtureId, [], [], $this->authHeaders($userA) + $json, json_encode(['venueId' => $venueA->getId(), 'competitionId' => $created['competitionId'] ?? null] + $friendly, \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(200, 'témoin : le gymnase du club se pose');
+        self::assertSame($venueA->getId(), $this->responseData()['venueId'] ?? null);
+    }
+
     public function testWriteOnArchivedSeasonIsRefused(): void
     {
         [$clubA, $userA] = $this->createClubUser('a');

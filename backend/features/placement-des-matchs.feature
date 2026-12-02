@@ -218,9 +218,10 @@ Fonctionnalité: Le placement des matchs honore les fenêtres d'accès et nomme 
     Alors le domicile « Amical PNF » n'est jamais proposé au solveur et reste sans créneau
     Et je peux poser le domicile « Amical PNF » à la main à 20h00, hors de la fenêtre d'accès match, en renvoyant sa compétition
 
-  Scénario: Un match créé à la main passe d'un championnat à « Amicaux » et revient, tant que la fédération ne le connaît pas
-    Un match que le gestionnaire a créé et pas encore saisi dans FBI change librement de compétition,
-    vers « Amicaux » comme retour. Une fois saisi, la fédération le connaît : il reste dans sa compétition.
+  Scénario: Un match créé à la main passe d'un championnat à « Amicaux » et revient, tant que sa compétition ne vient pas de FBI
+    Un match d'une compétition créée par le club change librement de compétition, vers « Amicaux » comme
+    retour. Quand la fédération reprend la compétition, ses matchs viennent de FBI : le gestionnaire les pose
+    et les marque « saisi », il ne les sort plus de leur compétition.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
     Et deux équipes et un gymnase jetables
     Et une fenêtre d'accès le samedi de 14h00 à 18h00 sur ce gymnase
@@ -229,8 +230,9 @@ Fonctionnalité: Le placement des matchs honore les fenêtres d'accès et nomme 
     Alors ce match est un amical de « Amicaux »
     Quand je le remets dans « Championnat jetable »
     Alors ce match est de nouveau un match de championnat
-    Quand je le pose à la main le samedi à 15h00 sur ce gymnase, puis le marque « saisi »
-    Alors le ranger dans « Amicaux » est refusé : « Ce match est connu de la fédération : il reste dans sa compétition. »
+    Quand la fédération reprend « Championnat jetable »
+    Et je le pose à la main le samedi à 15h00 sur ce gymnase, puis le marque « saisi »
+    Alors le ranger dans « Amicaux » est refusé : « Ce match vient de FBI : son équipe, sa compétition, sa date, son adversaire et son côté ne se modifient pas ici. »
     Et ce match est toujours un match de championnat
 
   Scénario: « Placer » ne propose jamais une coupe : la coupe à placer attend la main, celle déjà posée par le système ne bouge pas

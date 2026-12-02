@@ -26,15 +26,16 @@ use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
- * Promesse (lot 9, PR 6, lignes 42 et 43 du plan) : le jour de match d'une équipe n'a qu'un porteur, son habitude de
- * match ; le gymnase imposé n'en a qu'un, la règle « impose ce gymnase ». Un `matchDay` ou un `forcedVenueId` envoyé à
- * l'API des équipes est ignoré (jamais refusé, limite 13), jamais servi en retour, et n'atteint jamais le moteur :
- * `teams[].forcedVenueId` part toujours nul, `teams[].matchDay` est le jour de l'habitude, nul sans habitude.
+ * Promesse : un champ envoyé que l'API ne lit pas est REFUSÉ, jamais ignoré en silence. `matchDay`, `forcedVenueId` et
+ * `schedulePlanId`, envoyés en création ou en modification à l'API des équipes, des règles de match ou des habitudes de
+ * match, valent un 422 qui nomme le champ, et rien n'est écrit. Le jour de match d'une équipe n'a qu'un porteur, son
+ * habitude de match : `teams[].matchDay` est le jour de l'habitude, nul sans habitude ; `teams[].forcedVenueId` part nul.
  *
  * NR des axes *sens des contraintes* et *contrat avec le moteur* : bloquant (step `Blocking suite` de `ci.yml`,
  * `docs/testing/blocking-tests.md`). Jumeau, cité : {@see HabitPayloadParityTest} (le jour de
@@ -51,17 +52,34 @@ final class TeamMatchDayAndForcedVenueTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /** @return iterable<string, array{string, string, string, string}> */
+    public static function unreadFields(): iterable
+    {
+        $messages = [
+            'matchDay' => 'Le champ matchDay n\'est plus lu : le jour de match vient de l\'habitude de match de l\'équipe.',
+            'forcedVenueId' => 'Le champ forcedVenueId n\'est plus lu : le gymnase imposé se pose par une règle.',
+            'schedulePlanId' => 'Le champ schedulePlanId n\'est pas lu par cette API.',
+        ];
+        foreach (['teams', 'match_constraints', 'team_match_habits'] as $api) {
+            foreach (['POST', 'PUT'] as $method) {
+                foreach ($messages as $field => $message) {
+                    yield \sprintf('%s %s %s', $method, $api, $field) => [$api, $method, $field, $message];
+                }
+            }
+        }
+    }
+
     /**
-     * Créée avec un jour de match et un gymnase imposé, une équipe sans habitude ne les sert pas et part au moteur sans
-     * jour de match ni gymnase imposé ; son habitude du samedi posée ensuite, elle part le samedi.
+     * Une équipe sans habitude part au moteur sans jour de match ni gymnase imposé ; son habitude du samedi posée
+     * ensuite, elle part le samedi.
      */
     public function testTheMatchDayComesOnlyFromTheHabitAndTheForcedVenueNeverReachesTheEngine(): void
     {
-        [$user, $season, $category, $venue] = $this->seed();
+        [$user, $season, $category] = $this->seed();
 
-        $this->send($user, 'POST', '/api/teams', ['name' => 'SM1', 'sportCategoryId' => $category, 'priorityTierId' => 1, 'matchDay' => 3, 'forcedVenueId' => $venue->getId()]);
+        $this->send($user, 'POST', '/api/teams', ['name' => 'SM1', 'sportCategoryId' => $category, 'priorityTierId' => 1]);
 
-        self::assertResponseStatusCodeSame(201, 'les deux champs envoyés sont ignorés, pas refusés');
+        self::assertResponseStatusCodeSame(201, 'l\'équipe est créée');
         $served = $this->body();
         self::assertArrayNotHasKey('matchDay', $served, 'le jour de match n\'est plus servi');
         self::assertArrayNotHasKey('forcedVenueId', $served, 'le gymnase imposé n\'est plus servi');
@@ -74,26 +92,52 @@ final class TeamMatchDayAndForcedVenueTest extends WebTestCase
         $this->send($user, 'POST', '/api/team_match_habits', ['teamId' => $teamId, 'dayOfWeek' => 6, 'kickoffTime' => '20:00', 'week' => MatchWeek::A->value]);
         self::assertResponseStatusCodeSame(201, 'l\'habitude du samedi est posée');
 
-        self::assertSame(['matchDay' => 6, 'forcedVenueId' => null], $this->sentToTheEngine($season, $teamId), 'le jour de match est celui de l\'habitude, le 3 envoyé ne compte pas');
+        self::assertSame(['matchDay' => 6, 'forcedVenueId' => null], $this->sentToTheEngine($season, $teamId), 'le jour de match est celui de l\'habitude');
     }
 
-    /** Modifiée avec un jour hors de la semaine, l'équipe est enregistrée : le champ est ignoré, il ne se valide plus. */
-    public function testAMatchDaySentOnUpdateIsIgnoredEvenOutsideTheWeek(): void
+    /**
+     * Un champ que l'API ne lit pas, envoyé en création ou en modification, est refusé par un 422 qui le nomme ; rien
+     * n'est écrit (aucune ligne créée, la ligne modifiée intacte). Un PUT renvoie l'objet avec UNE valeur changée : sans
+     * le refus, elle serait écrite.
+     */
+    #[DataProvider('unreadFields')]
+    public function testAnUnreadFieldIsRefusedAndNothingIsWritten(string $api, string $method, string $field, string $message): void
     {
-        [$user, $season, $category] = $this->seed();
+        [$user, $season, $category, $venue] = $this->seed();
         $team = (new Team)->setClubId($season->getClubId())->setSeasonId($season->getId())->setName('U15 M')->setSportCategoryId($category)->setPriorityTierId(1);
         $this->em->persist($team);
         $this->em->flush();
         self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
-        $teamId = $team->getId();
 
-        $this->send($user, 'PUT', '/api/teams/' . $teamId, ['name' => 'U15 M renommée', 'sportCategoryId' => $category, 'priorityTierId' => 1, 'matchDay' => 99]);
+        [$table, $created, $modified] = match ($api) {
+            'teams' => ['team', ['name' => 'U17 M', 'sportCategoryId' => $category, 'priorityTierId' => 1], ['name' => 'U17 M renommée', 'sportCategoryId' => $category, 'priorityTierId' => 1]],
+            'match_constraints' => ['match_constraint', ['ruleType' => 'HARD', 'daysOfWeek' => [6], 'kickoffMax' => '21:00'], ['ruleType' => 'HARD', 'daysOfWeek' => [6], 'kickoffMax' => '20:00']],
+            'team_match_habits' => ['team_match_habit', ['teamId' => $team->getId(), 'dayOfWeek' => 7, 'kickoffTime' => '17:30', 'week' => MatchWeek::A->value], ['teamId' => $team->getId(), 'dayOfWeek' => 7, 'kickoffTime' => '10:30', 'week' => MatchWeek::A->value]],
+            default => self::fail('API inconnue : ' . $api),
+        };
+        $value = match ($field) {
+            'matchDay' => 3,
+            'forcedVenueId' => $venue->getId(),
+            default => SeasonPlanOf::id(self::getContainer(), $season->getId()),
+        };
 
-        self::assertResponseIsSuccessful('un jour de match envoyé n\'est plus lu, donc plus refusé');
-        $served = $this->body();
-        self::assertSame('U15 M renommée', $served['name'] ?? null, 'le reste de la modification est écrit');
-        self::assertArrayNotHasKey('matchDay', $served, 'le jour de match n\'est plus servi');
+        $route = '/api/' . $api;
+        $rowId = null;
+        if ('PUT' === $method) {
+            $this->send($user, 'POST', $route, $created);
+            self::assertResponseStatusCodeSame(201, 'l\'objet à modifier naît sans le champ');
+            $rowId = $this->body()['id'] ?? null;
+            self::assertIsString($rowId);
+            $route .= '/' . $rowId;
+        }
+        $before = $this->rowsOf($season->getClubId(), $table, $rowId);
+
+        $this->send($user, $method, $route, ('PUT' === $method ? $modified : $created) + [$field => $value]);
+
+        self::assertResponseStatusCodeSame(422, \sprintf('%s %s avec %s : le champ non lu est refusé, jamais ignoré', $method, $api, $field));
+        self::assertSame($message, $this->body()['violations'][0]['message'] ?? null, 'le refus nomme le champ');
+        self::assertSame($before, $this->rowsOf($season->getClubId(), $table, $rowId), 'rien n\'est écrit');
     }
 
     protected function setUp(): void
@@ -118,6 +162,22 @@ final class TeamMatchDayAndForcedVenueTest extends WebTestCase
             }
         }
         self::fail('l\'équipe n\'est pas dans la demande : ' . $teamId);
+    }
+
+    /**
+     * L'état écrit à comparer : la ligne entière quand un identifiant est donné (PUT), sinon toutes les lignes du club
+     * dans la table (POST : aucune ne doit naître).
+     */
+    private function rowsOf(string $clubId, string $table, ?string $id): string
+    {
+        $this->scopeGucToClub($clubId);
+        $connection = $this->em->getConnection();
+        $rows = null === $id
+            ? $connection->fetchOne(\sprintf('SELECT COALESCE(string_agg(row_to_json(t)::text, \'|\' ORDER BY t.id), \'\') FROM %s t WHERE t.club_id = ?', $table), [$clubId])
+            : $connection->fetchOne(\sprintf('SELECT row_to_json(t)::text FROM %s t WHERE t.id = ?', $table), [$id]);
+        self::assertIsString($rows, 'la lecture de ' . $table . ' rend une ligne');
+
+        return $rows;
     }
 
     /** @param array<string, mixed> $body */

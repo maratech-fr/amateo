@@ -464,11 +464,13 @@ qui le désigne. Chute attendue si « Charger » écrit une ligne désignée par
 se lit et s'écrit pour le plan nommé : le plan d'un autre club est refusé en 422, même réponse qu'un plan inconnu, et
 sa règle ne bouge ni ne se lit par lui ; un Membre (403), une saison archivée (409) et des minutes hors bornes (422)
 ne la touchent pas. Chute attendue si un `schedulePlanId` d'un autre club écrit ou lit chez lui) ·
-`Api/TeamMatchDayAndForcedVenueTest` (axes *sens des contraintes* et *contrat backend↔engine*, lot conception 9 PR 6 —
-le jour de match n'a qu'un porteur, l'habitude, et le gymnase imposé la règle « impose ce gymnase » : un `matchDay` ou
-un `forcedVenueId` envoyé à l'API des équipes est ignoré, jamais servi ni refusé ; la demande au moteur porte
-`teams[].forcedVenueId` nul et `teams[].matchDay` = jour de l'habitude, nul sans habitude. Chute attendue si un champ
-d'équipe reporte encore un jour de match ou un gymnase imposé au moteur) ·
+`Api/TeamMatchDayAndForcedVenueTest` (axes *sens des contraintes* et *contrat backend↔engine*, lot conception 9 PR 6,
+lot 6 « Restes » — un champ envoyé que l'API ne lit pas est refusé, jamais ignoré : `matchDay`, `forcedVenueId` ou
+`schedulePlanId` envoyé en création ou en modification aux API des équipes, des règles de match et des habitudes de
+match vaut un 422 qui nomme le champ, rien n'est écrit ; le jour de match n'a qu'un porteur, l'habitude, et la demande
+au moteur porte `teams[].forcedVenueId` nul et `teams[].matchDay` = jour de l'habitude, nul sans habitude. Chute
+attendue si l'un de ces champs est accepté en silence, ou si un champ d'équipe reporte encore un jour de match ou un
+gymnase imposé au moteur) ·
 `Integration/Migration/Lot4MigrationChainTest` (axe *generation pipeline*, lot conception 4 PR 1 — le décor
 des quinze références, écrit en SQL dans le schéma figé d'avant le lot 4 [`tests/Fixtures/lot-4/`], chargé
 dans une base dédiée par référence, donne les mêmes demandes une fois toutes les migrations jouées ; la

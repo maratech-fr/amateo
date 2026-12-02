@@ -347,6 +347,22 @@ describe("PlacementPanel", () => {
     expect(onDelete).toHaveBeenCalledOnce();
   });
 
+  // Lot 6, restes A2 : le serveur refuse toute modification à la main d'un match suivi par la fédération ; l'écran
+  // n'offre donc plus « Modifier » sur lui, « Supprimer » reste. Critère unique : `fbiTracked`.
+  it.each([
+    { fbiTracked: true, editable: false },
+    { fbiTracked: false, editable: true },
+  ])("un match avec fbiTracked=$fbiTracked offre « Modifier » : $editable, et « Supprimer » toujours", ({ fbiTracked, editable }) => {
+    renderPanel(openEnvelope, vi.fn(), { fixture: { ...placedFixture, fbiTracked } });
+    const edit = screen.queryByRole("button", { name: MATCHES_TEXTS.panelEdit });
+    if (editable) {
+      expect(edit).toBeInTheDocument();
+    } else {
+      expect(edit).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: MATCHES_TEXTS.panelDelete })).toBeInTheDocument();
+  });
+
   // ── Weekly loop close (RMM-1 PR 1) ───────────────────────────────────────
 
   it("offers « Marquer saisi dans FBI » on a placed match and emits onSubmit", async () => {

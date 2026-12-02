@@ -1488,9 +1488,10 @@ jobs:
           # club écrirait chez lui en passant le Lot Gate.
           FILES="$FILES tests/Api/VenueTravelRuleSettingApiTest.php"
           # NR d'axes SENS DES CONTRAINTES et CONTRAT BACKEND-MOTEUR (lot conception 9, PR 6) — le jour de match n'a
-          # qu'un porteur, l'habitude ; le gymnase imposé, la règle « impose ce gymnase » : envoyés à l'API des équipes,
-          # ils sont ignorés, jamais servis, et n'atteignent pas le moteur. Sans ce gate, un script pourrait encore
-          # imposer un gymnase ou un jour de match hors de la règle en passant le Lot Gate.
+          # qu'un porteur, l'habitude ; le gymnase imposé, la règle « impose ce gymnase ». Lot 6 « Restes » : un champ
+          # non lu (matchDay, forcedVenueId, schedulePlanId) envoyé aux API des équipes, des règles de match ou des
+          # habitudes est refusé en 422, rien n'est écrit. Sans ce gate, un script croirait encore imposer un gymnase
+          # ou un jour de match hors de la règle, accepté en silence, en passant le Lot Gate.
           FILES="$FILES tests/Api/TeamMatchDayAndForcedVenueTest.php"
           # NR d'axe GENERATION PIPELINE (lot conception 4, PR 1) — le décor des quinze demandes de
           # référence, écrit en SQL dans le schéma figé d'avant le lot 4, donne les mêmes demandes une
