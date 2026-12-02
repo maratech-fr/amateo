@@ -6,6 +6,7 @@ namespace App\Tests\Architecture;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
+use App\Entity\PlanTeamLink;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamLink;
@@ -38,13 +39,15 @@ use SplFileInfo;
  *  - les sept lectures du pointeur : aucune lecture directe du pointeur du socle.
  *
  * Les ensembles se lisent sur les déclarations `#[Family]`, jamais sur une liste tenue ici :
- *  - `froid du socle` : niveau saison, `ofSocle`, `cold` non vide (équipe, gymnase, coach principal, passerelle,
- *    coach-joueur, contrainte permanente), plus les règles et les passerelles rangées au plan de saison
- *    ({@see self::RULES_OF_THE_SEASON_PLAN}) ;
+ *  - `froid du socle` : niveau saison, `ofSocle`, `cold` non vide (équipe, gymnase, coach principal, coach-joueur,
+ *    contrainte permanente), plus les règles rangées au plan de saison ({@see self::RULES_OF_THE_SEASON_PLAN}) ;
  *  - `froid copié à la naissance` : niveau plan, `copiedAtPlanBirth`, `cold` non vide (grille, groupes et leurs
- *    membres, bien-être, et depuis la bulle PR 3b les règles et les passerelles ; les occupations, libres, n'y sont pas) ;
- *  - `froid du socle sans ses règles ni ses passerelles` : celui de la demande d'une période, qui lit ses règles et ses
- *    passerelles dans son plan (bulle, PR 3b).
+ *    membres, bien-être, et depuis la bulle PR 3b les règles ; les occupations, libres, n'y sont pas) ;
+ *  - `froid du socle sans ses règles ni ses passerelles` : celui de la demande d'une période, qui lit ses règles dans
+ *    son plan (bulle, PR 3b).
+ *
+ * Lot 11 : la passerelle vit dans la structure, hors de toute copie, et n'est dans aucun ensemble ; aucun code de `src/`
+ * ne la lit par la porte (balayage entier, {@see self::testNoCodeReadsALinkThroughTheDoor()}).
  *
  * Formes refusées dans la portée (commentaires retirés) :
  *  - `F::class` d'une famille de l'ensemble, sauf en argument de `rows(` (la porte) ou derrière `case` ;
@@ -89,12 +92,20 @@ final class InForceDoorTest extends TestCase
     private const string COLD = 'famille froide lue hors de la porte';
 
     /**
-     * Chantier « bulle », PR 3a : les règles et les passerelles quittent le niveau saison pour leur plan, sans `ofSocle`
-     * (la déclaration ne les range plus dans le froid du socle) ; un lecteur du planning de saison les lit par la porte.
-     * Nommées ici pour que l'ensemble ne les perde pas en silence. PR 3b : une période lit ses copies, rangées dans son
-     * plan, sans la porte (ensemble {@see self::PERIOD}) ; la naissance les lit par la porte (ensemble {@see self::BORN}).
+     * Chantier « bulle », PR 3a : les règles quittent le niveau saison pour leur plan, sans `ofSocle` (la déclaration ne
+     * les range plus dans le froid du socle) ; un lecteur du planning de saison les lit par la porte. Nommées ici pour
+     * que l'ensemble ne les perde pas en silence. PR 3b : une période lit ses copies, rangées dans son plan, sans la
+     * porte (ensemble {@see self::PERIOD}) ; la naissance les lit par la porte (ensemble {@see self::BORN}).
+     * Lot 11 : la passerelle n'y est plus — elle vit dans la structure, hors de toute copie ; chaque planning porte sa
+     * case (`PlanTeamLink`), et c'est la case que la porte rend ({@see self::testNoCodeReadsALinkThroughTheDoor()}).
      */
-    private const array RULES_OF_THE_SEASON_PLAN = [Constraint::class, TeamLink::class];
+    private const array RULES_OF_THE_SEASON_PLAN = [Constraint::class];
+
+    /**
+     * Lot 11 (T4, T12) : une lecture de la passerelle par la porte — `rows(…, TeamLink::class)` ou `sourceRows(…,
+     * TeamLink::class)` —, commentaires retirés. `PlanTeamLink::class` n'y répond pas (aucune frontière de mot).
+     */
+    private const string LINK_THROUGH_THE_DOOR = '/\b(?:sourceRows|rows)\s*\([^()]*,\s*(?:\\\\?App\\\\Entity\\\\)?TeamLink\s*::\s*class\s*\)/';
 
     /**
      * Les lecteurs du froid : fichier sous `src/` => [méthodes racines (null = la classe entière), ensemble].
@@ -141,7 +152,7 @@ final class InForceDoorTest extends TestCase
         yield 'dépôt par l\'EntityManager' => ['return $this->em->getRepository(Team::class)->findBy([]);', self::SOCLE, self::COLD . ' (Team)'];
         yield 'aide du lecteur' => ['return $this->findByClubSeason(TeamCoach::class, $c, $s, $em);', self::SOCLE, self::COLD . ' (TeamCoach)'];
         yield 'DQL par concaténation' => ['return $this->em->createQuery(\'SELECT t FROM \' . Team::class . \' t\')->getResult();', self::SOCLE, self::COLD . ' (Team)'];
-        yield 'DQL en chaîne' => ['return $this->em->createQuery(\'SELECT l FROM App\Entity\TeamLink l\')->getResult();', self::SOCLE, self::COLD . ' (TeamLink)'];
+        yield 'DQL en chaîne' => ['return $this->em->createQuery(\'SELECT l FROM App\Entity\TeamCoach l\')->getResult();', self::SOCLE, self::COLD . ' (TeamCoach)'];
         yield 'dépôt injecté' => ['return $this->teamRepository->findBy([\'clubId\' => $c]);', self::SOCLE, self::COLD . ' (Team)'];
         yield 'règles permanentes par le dépôt injecté' => ['return $this->constraintRepository->findPermanentByClubSeason($c, $s);', self::SOCLE, self::COLD . ' (Constraint)'];
         yield 'toutes les règles' => ['return $this->em->getRepository(Constraint::class)->findBy($scope);', self::SOCLE, self::COLD . ' (Constraint)'];
@@ -196,19 +207,25 @@ final class InForceDoorTest extends TestCase
         $socle = $this->familiesOf(self::SOCLE);
         self::assertContains(Team::class, $socle, 'témoin : une famille froide du socle est vue');
         self::assertContains(Constraint::class, $socle, 'témoin : les contraintes permanentes sont froides du socle');
-        self::assertContains(TeamLink::class, $socle, 'témoin : les passerelles du plan de saison sont froides du socle');
+        // Lot 11 (T1) : la passerelle vit dans la structure, dans aucune copie de version ; elle n'est froide nulle part.
+        self::assertNotContains(TeamLink::class, $socle, 'la passerelle n\'est pas froide du socle');
         self::assertNotContains(Coach::class, $socle, 'témoin : une famille libre n\'y est pas');
 
         $born = $this->familiesOf(self::BORN);
         self::assertContains(VenueTrainingSlot::class, $born, 'témoin : la grille est copiée à la naissance');
-        // Bulle, PR 3b : les règles et les passerelles sont copiées à la naissance d'une période, par la porte.
+        // Bulle, PR 3b : les règles sont copiées à la naissance d'une période, par la porte.
         self::assertContains(Constraint::class, $born, 'les règles sont copiées à la naissance d\'une période');
-        self::assertContains(TeamLink::class, $born, 'les passerelles sont copiées à la naissance d\'une période');
+        self::assertNotContains(TeamLink::class, $born, 'la passerelle n\'est pas copiée à la naissance d\'une période');
+        // Lot 11 (T2, T3) : la case naît par `ensureLines`, jamais par la copie de naissance.
+        self::assertArrayHasKey(PlanTeamLink::class, $this->families(), 'la case de passerelle est une famille déclarée');
+        self::assertSame(Level::PLAN, $this->families()[PlanTeamLink::class]['level'], 'la case de passerelle est au niveau du plan');
+        self::assertSame(Family::ALL, $this->families()[PlanTeamLink::class]['cold'], 'la case de passerelle est froide en entier');
+        self::assertNotContains(PlanTeamLink::class, $born, 'la case de passerelle n\'est pas copiée à la naissance');
 
         $period = $this->familiesOf(self::PERIOD);
         self::assertContains(Team::class, $period, 'témoin : une période lit la structure par la porte');
         self::assertNotContains(Constraint::class, $period, 'une période lit ses règles dans son plan, pas celles du socle');
-        self::assertNotContains(TeamLink::class, $period, 'une période lit ses passerelles dans son plan, pas celles du socle');
+        self::assertNotContains(TeamLink::class, $period, 'une période ne lit pas la passerelle par la porte');
         self::assertNotContains(VenueOccupancy::class, $born, 'témoin : les occupations, libres, n\'y sont pas');
 
         self::assertContains(SharedTrainingBlockTeam::class, $this->familiesOf(self::SOCLE_AND_ITS_GROUPS));
@@ -235,6 +252,44 @@ final class InForceDoorTest extends TestCase
             . 'pour une famille froide. Sinon, en PR 5, ce lecteur resterait sur l\'état de travail.',
             implode("\n  - ", $found),
         ));
+    }
+
+    /**
+     * Lot 11 (T4, T12) : aucun code ne lit la passerelle par la porte de l'en vigueur — les matchs et la saison suivante
+     * lisent la structure du jour (`TeamLinkRepository::ofSeason`), les entraînements la case du planning. Une lecture
+     * restante servirait une passerelle d'une copie qui n'en porte plus. Tout `src/` est balayé, commentaires retirés.
+     */
+    public function testNoCodeReadsALinkThroughTheDoor(): void
+    {
+        $root = realpath(self::SRC);
+        self::assertIsString($root);
+        $found = [];
+        /** @var SplFileInfo $file */
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS)) as $file) {
+            if ('php' === $file->getExtension() && $this->readsALinkThroughTheDoor((string) file_get_contents($file->getPathname()))) {
+                $found[] = 'src/' . substr($file->getPathname(), \strlen($root) + 1);
+            }
+        }
+
+        self::assertSame([], $found, "Ces fichiers lisent encore la passerelle par la porte de l'en vigueur :\n  - " . implode("\n  - ", $found)
+            . "\nLa passerelle se lit par TeamLinkRepository::ofSeason (structure du jour), la case par PlanLinks ou rows(\$s, PlanTeamLink::class).");
+    }
+
+    /** @return iterable<string, array{0: string, 1: bool}> extrait, lu par la porte */
+    public static function linkReads(): iterable
+    {
+        yield 'par la porte' => ['return $this->inForce->rows($seasonId, TeamLink::class);', true];
+        yield 'par la porte, nom complet' => ['return $this->inForce->rows($t[\'seasonId\'], \App\Entity\TeamLink::class);', true];
+        yield 'par la saison suivante' => ['foreach ($this->sourceRows($run, TeamLink::class) as $l) {}', true];
+        yield 'la case par la porte' => ['return $this->inForce->rows($seasonId, PlanTeamLink::class);', false];
+        yield 'la structure du jour' => ['return $this->links->ofSeason($seasonId);', false];
+        yield 'commentaire' => ["// ancien : \$this->inForce->rows(\$s, TeamLink::class)\nreturn [];", false];
+    }
+
+    #[DataProvider('linkReads')]
+    public function testTheLinkSweepSeesTheDoorAndOnlyIt(string $body, bool $seen): void
+    {
+        self::assertSame($seen, $this->readsALinkThroughTheDoor($this->example($body)), $seen ? 'la lecture par la porte est vue' : 'la forme propre passe');
     }
 
     #[DataProvider('forbiddenForms')]
@@ -730,6 +785,14 @@ final class InForceDoorTest extends TestCase
         }
 
         return $tokens;
+    }
+
+    /** Le code, commentaires retirés, lit-il la passerelle par la porte ({@see self::LINK_THROUGH_THE_DOOR}) ? */
+    private function readsALinkThroughTheDoor(string $code): bool
+    {
+        $code = implode(' ', array_column($this->significantTokens($code), 1));
+
+        return 1 === preg_match(self::LINK_THROUGH_THE_DOOR, $code);
     }
 
     /** @return list<string> */
