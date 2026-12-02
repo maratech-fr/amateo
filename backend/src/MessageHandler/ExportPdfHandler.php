@@ -134,7 +134,7 @@ final readonly class ExportPdfHandler
     /** @return array{pending: string, filename: string, url: string} */
     private function render(Schedule $schedule, ExportPdfMessage $message): array
     {
-        return $this->pdfGenerator->renderPending($schedule,$message->getVenueId(), $message->getShowCoaches(), $message->getShowOccupancies());
+        return $this->pdfGenerator->renderPending($schedule, $message->getVenueId(), $message->getShowCoaches(), $message->getShowOccupancies());
     }
 
     /** True when an HTTP client exception (pdf-worker unreachable, idle timeout) is in the cause chain. */
