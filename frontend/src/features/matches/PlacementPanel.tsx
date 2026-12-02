@@ -435,7 +435,13 @@ export function PlacementPanel({
                   {MATCHES_TEXTS.panelEdit}
                 </Button>
               ) : null}
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                className={false === fixture.fbiTracked ? undefined : "col-span-2"}
+                onClick={() => setConfirmDelete(true)}
+              >
                 <Trash2 className="size-3.5" />
                 {MATCHES_TEXTS.panelDelete}
               </Button>
