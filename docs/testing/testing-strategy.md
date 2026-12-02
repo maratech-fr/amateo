@@ -89,7 +89,7 @@ Weekly », cron lundi 05:00 UTC et `workflow_dispatch`, classe lourde de la VM) 
 ne tourne sur une PR ni un push :
 - `Coverage (backend)` : la suite PHPUnit sous `pcov` (`-d pcov.enabled=1`, `memory_limit=1G`), puis
   `backend/scripts/coverage-gate.php` (lit le clover, compare au plancher `backend` de
-  `coverage-floor.json`, sort 1 dessous — PHPUnit 11 n'a pas de `--fail-under` natif). `pcov` est
+  `coverage-floor.json`, sort 1 dessous — PHPUnit n'a pas de `--fail-under` natif). `pcov` est
   **chargé mais INERTE** (`pcov.enabled = 0` dans `docker/php/Dockerfile`) et n'existe QUE dans
   l'image dev/test (`ARG WITH_PCOV=0` par défaut, mis à `1` par `docker-compose.yml` et l'action
   `build-php-cached`) ; l'image de PROD ne l'embarque jamais.
@@ -214,7 +214,7 @@ All PHP test jobs first **create + migrate the test DB** (`doctrine:database:cre
 | `lot-gate` (**Lot Gate**) | le seul job d'une PR vers `lot/<sujet>` : gitleaks, gardes de cliquet (temps, volume), self-tests `test-volume` et `ci-releve`, moteur (pytest + cliquet moteur, ruff, format, mypy, bandit, deptry), front (build, gardes statiques Vitest, Vitest lié au diff par `--changed`), PHPStan, puis la liste bloquante — les steps `Blocking suite` et `ParcImportCorrectionTenantNR` de `blocking-tests`, rejoués par alias d'ancres YAML. Sans `needs`, garde fork en premier step. Contenu, ordre, ce qu'il ne joue pas : `docs/ops/ci-runner.md` § Branche de lot |
 | `main-verdict` (**Main Verdict**) | le seul job d'un `push main` : `scripts/ci-verdict.py` prouve par l'API GitHub que la PR mergée qui porte le commit a joué le gate complet (chaque job de son run de PR hors « Lot Gate » et « Main Verdict » réussi). Sans `needs`, aucun Docker, aucun secret. Codes de retour, réessai, faux rouge : `docs/ops/ci-runner.md` § Branche de lot |
 
-All PHP jobs invoke `vendor/bin/phpunit` (PHPUnit 11, the direct `phpunit/phpunit` dep) — same binary as `Makefile` and `composer test`.
+All PHP jobs invoke `vendor/bin/phpunit` (PHPUnit 13, the direct `phpunit/phpunit` dep) — same binary as `Makefile` and `composer test`.
 
 ---
 

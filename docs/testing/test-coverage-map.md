@@ -214,7 +214,7 @@ recopiées ici). C'est la maison UNIQUE du **cliquet de couverture** (décisions
 fermées, `specs/courantes/etat-des-lieux.md` §2) :
 - **Rôle** : le plancher en dessous duquel la mesure de la zone rougit — le job `engine-tests` à
   chaque run pour le moteur, `quality-weekly.yml` chaque lundi pour le backend et le front, sans
-  bloquer de merge (`--cov-fail-under` côté engine, `thresholds.lines` côté frontend ; **PHPUnit 11 n'a pas de
+  bloquer de merge (`--cov-fail-under` côté engine, `thresholds.lines` côté frontend ; **PHPUnit n'a pas de
   seuil natif** — côté backend, le gate est `backend/scripts/coverage-gate.php`, un script sans
   dépendance qui lit le clover produit par `--coverage-clover` et compare au plancher `backend`).
   `null` = zone pas encore mesurée — `frontend/vitest.config.ts` lève une erreur explicite si sa

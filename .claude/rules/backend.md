@@ -20,7 +20,7 @@ Ce fichier ne remplace pas `backend/AGENTS.md` : référence du domaine, à lire
   **Correctif d'une dérive : `composer update <les paquets>`** — surtout PAS un pin dans
   `composer.json`. Audit : `composer show "symfony/*"` (hors `*-contracts`, `flex`, `mercure`,
   `polyfill-*`) ; gardé par `SymfonyStackAlignmentTest` (lit l'INSTALLÉ, pas le lock).
-- **PHPUnit 11** via `vendor/bin/phpunit` — même binaire en CI, `Makefile` et `composer test`.
+- **PHPUnit 13** via `vendor/bin/phpunit` — même binaire en CI, `Makefile` et `composer test`.
   Les conteneurs sont en `APP_ENV=dev` par défaut : les tests exigent `-e APP_ENV=test` explicite.
 - Piège tests : browser-kit rejoue le cookie JWT d'une requête à l'autre →
   `App\Tests\StartsFreshBrowserSession` là où l'identité change.

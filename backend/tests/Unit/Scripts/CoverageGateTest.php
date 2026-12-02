@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Test unitaire du cliquet de couverture backend (P4-166, décision B3).
  *
- * `scripts/coverage-gate.php` remplace le seuil natif ABSENT de PHPUnit 11 : il lit la
+ * `scripts/coverage-gate.php` remplace le seuil natif ABSENT de PHPUnit : il lit la
  * couverture de lignes d'un rapport clover et la compare au plancher `backend` de
  * `coverage-floor.json`. Ce test vérifie la LECTURE (fixture clover minimale) et la
  * DÉCISION (au-dessus / au-dessous du plancher) — sans conteneur ni base.
