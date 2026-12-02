@@ -14,7 +14,7 @@ Fonctionnalité: Au-dessus du palier, plus de sorties
     Étant donné le petit club, son planning de saison généré et validé, et un PDF de ce planning déjà produit
     Et le club compte 21 équipes, dont 3 désactivées
     Quand le support règle l'offre complète au palier 1 pour la saison en cours
-    Alors le club est prévenu : « Votre club compte 21 équipes, votre palier en permet 20. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n'ont pas de match, ou changez de palier. »
+    Alors le club est prévenu : « Votre club compte 21 équipes pour une offre limitée à 20. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n'ont pas de match, ou changez d'offre. »
     Et chacune de ces sorties m'est refusée (403) avec ce message :
       | sortie                         |
       | générer le planning            |
@@ -40,7 +40,7 @@ Fonctionnalité: Au-dessus du palier, plus de sorties
   Scénario: Charger reste ouvert au-dessus du palier ; supprimer une équipe sans match rouvre les sorties, et charger la version de 21 équipes ne la ramène pas
     Étant donné le petit club, avec 21 équipes, et une version de son planning de saison générée sans être validée
     Quand le support règle l'offre complète au palier 1 pour la saison en cours
-    Alors le club est prévenu : « Votre club compte 21 équipes, votre palier en permet 20. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n'ont pas de match, ou changez de palier. »
+    Alors le club est prévenu : « Votre club compte 21 équipes pour une offre limitée à 20. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n'ont pas de match, ou changez d'offre. »
     Et charger cette version m'est toujours ouvert
     Quand je supprime une équipe qui n'a pas de match
     Alors le club n'est plus prévenu

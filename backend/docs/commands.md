@@ -64,6 +64,8 @@ Une stack pointe **une base à la fois**. Le défaut committé est le **bac à s
 
 `BaseContext::guardSandbox()` refuse toute autre base que `amateo_behat`, sur les deux connexions (applicative et admin). CI, jobs `functional-tests-a` et `-b` : le même `behat-base-env.sh` écrit le `.env.local`, et la base est créée avant la première migration.
 
+⚠ **Limite** : `BaseContext::purgeRowsReferencing` (Behat) ne lit pas `FamilyCatalog` — Behat tourne sans noyau Symfony (`behat.dist.php`), la liste des tables à purger est écrite à la main ; à reprendre si une commande console expose le catalogue.
+
 À savoir :
 
 - **Run TUÉ** (`kill -9`, fermeture de WSL) : le verrou et le `.env.local` marqué restent. Le run suivant refuse d'abord sur le verrou ; le message donne le geste : s'assurer qu'aucun run ne tourne, puis `rmdir backend/var/with-behat-base/run.lock`. Il refuse ensuite sur la marque (« un run Behat précédent a été interrompu ; `make play` pour revenir au mode jeu ») : `make play` (ou `make sandbox` si la stack était en bac à sable). Jamais `rmdir` pendant qu'un run tourne : deux runs détruiraient la base l'un sous l'autre.

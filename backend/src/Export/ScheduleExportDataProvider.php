@@ -251,7 +251,7 @@ final class ScheduleExportDataProvider
         }
 
         $occupancies = $showOccupancies
-            ? $this->occupanciesOf($clubId, $seasonId, $layer, $venueId, $venues, $usedVenues, $hiddenVenueIds, $occupancyBlockers)
+            ? $this->occupanciesOf($clubId, $seasonId, $layer, $venueId, $usedVenues, $hiddenVenueIds, $occupancyBlockers)
             : [];
 
         return new ScheduleExportData($slots, $teamNames, $teamCategories, $venues, $coachNames, $emptySlots, $teamRanks, $groupLabels, $freeSlots, $coachShortNames, $teamMainCoachIds, $teamCoachIds, $occupancies);
@@ -262,17 +262,15 @@ final class ScheduleExportDataProvider
      * occupation suit le sort d'une fenêtre vide (D22) : à l'export d'ensemble, son gymnase doit être
      * « utilisé » (séance placée ou créneau libre réservé — une occupation ne le rend jamais utilisé)
      * et ni désactivé ni entièrement fermé pour la période ; l'export d'un seul gymnase les montre
-     * toutes. Jamais une dormante (gymnase absent), jamais une qui partage du temps avec une séance
-     * ou une fenêtre de la couche (D12).
+     * toutes. Jamais une qui partage du temps avec une séance ou une fenêtre de la couche (D12).
      *
-     * @param array<string, mixed>                                                                  $venues
      * @param array<string, true>                                                                   $usedVenues
      * @param array<string, mixed>                                                                  $hiddenVenueIds
      * @param list<array{venueId: string, dayOfWeek: int, startTime: string, durationMinutes: int}> $blockers
      *
      * @return list<ExportReservedWindow>
      */
-    private function occupanciesOf(string $clubId, string $seasonId, string $layer, ?string $venueId, array $venues, array $usedVenues, array $hiddenVenueIds, array $blockers): array
+    private function occupanciesOf(string $clubId, string $seasonId, string $layer, ?string $venueId, array $usedVenues, array $hiddenVenueIds, array $blockers): array
     {
         $criteria = ['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $layer];
         if (null !== $venueId) {
@@ -282,9 +280,6 @@ final class ScheduleExportDataProvider
         $occupancies = [];
         foreach ($this->entityManager->getRepository(VenueOccupancy::class)->findBy($criteria, ['dayOfWeek' => 'ASC', 'startTime' => 'ASC']) as $occupancy) {
             $occupancyVenueId = $occupancy->getVenueId();
-            if (!isset($venues[$occupancyVenueId])) {
-                continue;
-            }
             if (null === $venueId && !isset($usedVenues[$occupancyVenueId])) {
                 continue;
             }

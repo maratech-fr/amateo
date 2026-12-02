@@ -24,11 +24,6 @@ use Symfony\Component\HttpClient\Response\MockResponse;
  * C4, cache-first : un trajet entre deux gymnases calculé par l'autofill de la matrice entre dans le
  * cache de trajets du club (indexé par coordonnées, lues sur chaque gymnase), si bien qu'un
  * second calcul de la même paire ne repart jamais vers IGN.
- *
- * Garde VIVANTE de la règle qu'amorçait le seed one-shot de `Version20260920120000` (le cache connaît
- * les trajets de la matrice des gymnases) : ce seed, appliqué en production, ne rejoue plus jamais ; son
- * test, qui relisait `venue.latitude/longitude` supprimées au lot 3 (PR 4), est retiré au profit de
- * celui-ci (charte docs/testing/tests-par-parcours.md, patron « NR de migration de données »).
  */
 #[Group('integration')]
 final class VenueTravelTimeAutofillCacheTest extends WebTestCase

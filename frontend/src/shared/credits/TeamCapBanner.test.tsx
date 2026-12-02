@@ -23,7 +23,7 @@ import { TeamCapBanner } from "./TeamCapBanner";
 
 /** Une donnée SERVIE (pas un libellé de l'écran) : le texte exact du contrat serveur. */
 const SERVED_MESSAGE =
-  "Votre club compte 23 équipes, votre palier en permet 20. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n'ont pas de match, ou changez de palier.";
+  "Votre club compte 23 équipes pour une offre limitée à 20. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n'ont pas de match, ou changez d'offre.";
 
 function meWith(teamCapMessage: string | null): Partial<MeResponse> {
   const entitlements = {

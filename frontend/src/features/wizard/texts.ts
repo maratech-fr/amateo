@@ -102,6 +102,7 @@ export const WIZARD_TEXTS = {
   deleteCopyHint: "Pour la retrouver plus tard, éteignez-la au lieu de la supprimer.",
   periodRuleAppliesAria: (name: string) => `${name} appliquée cette période`,
   periodRuleTeamNotInPlan: "Cette équipe ne participe pas à ce planning.",
+  periodRuleTeamsPending: "En attente de la liste des équipes du planning.",
   periodRulesOff: (count: number) =>
     `${count} contrainte${count > 1 ? "s" : ""} du planning de saison ${count > 1 ? "sont désactivées" : "est désactivée"} pour cette période — activez celles qui s'appliquent pendant les vacances.`,
   coachDaysUnavailableLegend: "Jours d'indisponibilité",

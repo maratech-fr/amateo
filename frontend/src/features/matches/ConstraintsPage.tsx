@@ -19,7 +19,7 @@ import { DAYS, dayLabelLong } from "@/shared/lib/days";
 import { readFailed } from "@/shared/lib/readState";
 import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
-import { useMe } from "@/shared/session/queries";
+import { useMe, useWorkingSeason } from "@/shared/session/queries";
 import { ReadOnlyNotice } from "@/shared/session/ReadOnlyNotice";
 
 import type { ClubLeagueWindow, ClubLeagueWindowInput, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, PriorityTier } from "./api";
@@ -138,6 +138,20 @@ function LeagueSection() {
   // Le repli de ligue est décidé par le SERVEUR (`leagueFallback`) : l'écran l'affiche, il ne le
   // redérive pas. Lecture annexe : son échec ne masque pas la copie club.
   const leagueFallback = useLeagueWindows().data?.leagueFallback ?? null;
+  // « J'ai vérifié » : retenu dans CE navigateur, par club, saison et ligue de référence (un autre
+  // poste revoit le bandeau ; une autre saison ou une autre ligue de référence aussi).
+  const clubId = useMe().data?.club?.id;
+  const seasonId = useWorkingSeason()?.id;
+  const fallbackKey =
+    null === leagueFallback || undefined === clubId || undefined === seasonId ? null : `league-fallback-checked-${clubId}-${seasonId}-${leagueFallback.referenceLeagueLabel}`;
+  const [checkedKey, setCheckedKey] = useState<string | null>(null);
+  const fallbackChecked = null !== fallbackKey && (checkedKey === fallbackKey || null !== window.localStorage.getItem(fallbackKey));
+  const markFallbackChecked = () => {
+    if (null !== fallbackKey) {
+      window.localStorage.setItem(fallbackKey, "1");
+      setCheckedKey(fallbackKey);
+    }
+  };
 
   if (readFailed(windows)) {
     return <LoadErrorHint onRetry={() => void windows.refetch()} />;
@@ -150,8 +164,14 @@ function LeagueSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      {null !== leagueFallback ? (
-        <NoticeBanner tone="accent" role="status" message={MATCHES_TEXTS.leagueFallbackNotice(leagueFallback.referenceLeagueLabel)} />
+      {null !== leagueFallback && !fallbackChecked ? (
+        <NoticeBanner tone="accent" role="status" message={MATCHES_TEXTS.leagueFallbackNotice(leagueFallback.referenceLeagueLabel)}>
+          <div className="flex justify-end">
+            <Button size="sm" variant="outline" onClick={markFallbackChecked}>
+              {MATCHES_TEXTS.leagueFallbackChecked}
+            </Button>
+          </div>
+        </NoticeBanner>
       ) : null}
 
       <p className="text-sm text-muted-foreground">

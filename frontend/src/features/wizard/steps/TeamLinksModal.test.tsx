@@ -70,20 +70,19 @@ const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
 const TEAMS: Team[] = [team({ id: "t1", name: "SM1" }), team({ id: "t2", name: "SM2" })];
 const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null }];
 
-const renderModal = (readOnlyLinks = false, schedulePlanId: string | null = null) =>
+const renderModal = (schedulePlanId: string | null = null) =>
   renderWithProviders(
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} readOnlyLinks={readOnlyLinks} onClose={vi.fn()} />,
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} onClose={vi.fn()} />,
   );
 
 /** Même modale, mais sur un parc d'équipes DONNÉ — pour piloter l'entente de l'équipe d'ouverture (t1). */
-const renderModalWith = (teams: Team[], opts: { readOnlyLinks?: boolean; schedulePlanId?: string | null } = {}) =>
+const renderModalWith = (teams: Team[]) =>
   renderWithProviders(
     <TeamLinksModal
       team={{ id: "t1", name: "SM1" }}
       teams={teams}
       tiers={TIERS}
-      schedulePlanId={opts.schedulePlanId ?? null}
-      readOnlyLinks={opts.readOnlyLinks ?? false}
+      schedulePlanId={null}
       onClose={vi.fn()}
     />,
   );
@@ -96,7 +95,7 @@ const renderModalWith = (teams: Team[], opts: { readOnlyLinks?: boolean; schedul
 function CloseHarness({ teams }: { teams: Team[] }) {
   const [open, setOpen] = useState(true);
   return open ? (
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={teams} tiers={TIERS} schedulePlanId={null} readOnlyLinks={false} onClose={() => setOpen(false)} />
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={teams} tiers={TIERS} schedulePlanId={null} onClose={() => setOpen(false)} />
   ) : (
     <div>modale fermée</div>
   );
@@ -139,7 +138,7 @@ const Providers = ({ children }: { children: ReactNode }) => {
   );
 };
 
-const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} readOnlyLinks={false} onClose={vi.fn()} />;
+const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} onClose={vi.fn()} />;
 
 /** La modale s'ouvre là où l'équipe a quelque chose à voir, et ne change plus d'onglet ensuite. */
 describe("TeamLinksModal — l'onglet d'ouverture", () => {
@@ -158,7 +157,7 @@ describe("TeamLinksModal — l'onglet d'ouverture", () => {
 
   it("depuis une période, le groupe de cette période compte : s'ouvre sur Mutualisation", () => {
     blocksState.data = [groupOf(["t1", "t2"], "plan-9")];
-    renderModal(false, "plan-9");
+    renderModal("plan-9");
     expectOpenOn("Mutualisation");
   });
 
@@ -241,22 +240,10 @@ describe("TeamLinksModal — deux ONGLETS (Passerelles · Mutualisation)", () =>
     expect(screen.queryByRole("button", { name: "Gérer les passerelles" })).toBeNull();
   });
 
-  it("readOnlyLinks=false : passerelles éditables (onglet actif), mutualisation éditable (onglet voisin)", async () => {
+  it("passerelles éditables (onglet actif), mutualisation éditable (onglet voisin)", async () => {
     const user = userEvent.setup();
-    renderModal(false);
+    renderModal();
     expect(screen.getByRole("button", { name: "Ajouter la passerelle" })).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Mutualisation" }));
-    await user.click(screen.getByRole("button", { name: "Nouveau groupe" }));
-    expect(screen.getByRole("button", { name: "Créer le groupe" })).toBeInTheDocument();
-  });
-
-  it("readOnlyLinks=true : passerelles en lecture seule (raison dite, pas d'ajout), mutualisation TOUJOURS éditable", async () => {
-    const user = userEvent.setup();
-    renderModal(true, "plan-9");
-    // Onglet Passerelles (actif) : raison dite, aucun ajout.
-    expect(screen.getByText(/se déclarent au niveau de la saison/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Ajouter la passerelle" })).toBeNull();
-    // La mutualisation reste éditable (ancrée au plan) même quand les passerelles ne le sont pas.
     await user.click(screen.getByRole("tab", { name: "Mutualisation" }));
     await user.click(screen.getByRole("button", { name: "Nouveau groupe" }));
     expect(screen.getByRole("button", { name: "Créer le groupe" })).toBeInTheDocument();
@@ -418,20 +405,5 @@ describe("TeamLinksModal — onglet « Entente (CTC) » (D4)", () => {
     expect(screen.getByText("modale fermée")).toBeInTheDocument(); // la modale a bien été démontée
     expect(updateMut).toHaveBeenCalled();
     expect(updateMut.mock.calls.at(-1)?.[0].body.ctcPartner).toBe("AS Voisine");
-  });
-
-  // L'onglet Entente n'hérite PAS de `readOnlyLinks` (décision 2) : un repère de club, valable toute
-  // la saison, se règle même en période où les passerelles, elles, sont en lecture seule.
-  it("readOnlyLinks=true (période) : Passerelles en lecture seule MAIS Entente ÉDITABLE (le PUT part)", async () => {
-    const user = userEvent.setup();
-    renderModalWith(ctcTeams({ isCtc: false, ctcPartner: null }), { readOnlyLinks: true, schedulePlanId: "plan-9" });
-
-    // Les passerelles (onglet actif) restent en lecture seule.
-    expect(screen.queryByRole("button", { name: "Ajouter la passerelle" })).toBeNull();
-
-    await openEntente(user);
-    await user.click(screen.getByRole("checkbox", { name: TEAMS_TEXTS.ctcCheckboxLabel }));
-    expect(updateMut).toHaveBeenCalledOnce();
-    expect(updateMut.mock.calls[0][0].body.isCtc).toBe(true);
   });
 });

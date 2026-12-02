@@ -202,6 +202,8 @@ export interface AdminClub {
   effectivePlan: { code: string; name: string };
   /** Équipes de la saison en cours que le plafond du palier compte (désactivées comprises). */
   teamsCounted: number;
+  /** Plafond d'équipes de l'offre effective ; null = sans plafond (Découverte, Bêta, illimité, démo). */
+  maxTeams: number | null;
   billingCycle: string | null;
   generationCountSeason: number;
   createdAt: string;

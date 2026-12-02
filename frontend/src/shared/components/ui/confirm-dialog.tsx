@@ -84,6 +84,9 @@ export function ConfirmDialog({
   const phraseSatisfied =
     undefined === confirmPhrase || phraseInput.trim().toLowerCase() === confirmPhrase.trim().toLowerCase();
   const confirmBlocked = confirmDisabled || !phraseSatisfied;
+  // Grisé, le rouge à demi-opacité devenait illisible : le bouton destructif désactivé passe en
+  // surface neutre, texte plein.
+  const blockedDestructive = destructive ? "disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" : undefined;
 
   // ⚠ Hauteur bornée + contenu défilant : MÊME défaut, MÊME correctif que `modal.tsx`, dont
   // le docblock porte le pourquoi complet. Les deux panneaux sont deux copies du même markup
@@ -143,7 +146,7 @@ export function ConfirmDialog({
             </Button>
             <Button
               variant={destructive ? "destructive" : "outline"}
-              className="mt-2 w-full sm:mt-0 sm:mr-auto sm:w-auto"
+              className={cn("mt-2 w-full sm:mt-0 sm:mr-auto sm:w-auto", blockedDestructive)}
               disabled={confirmBlocked}
               onClick={onConfirm}
             >
@@ -155,7 +158,7 @@ export function ConfirmDialog({
             <Button variant="ghost" onClick={onCancel}>
               {cancelLabel}
             </Button>
-            <Button variant={destructive ? "destructive" : "default"} disabled={confirmBlocked} onClick={onConfirm}>
+            <Button variant={destructive ? "destructive" : "default"} className={blockedDestructive} disabled={confirmBlocked} onClick={onConfirm}>
               {confirmLabel}
             </Button>
           </div>

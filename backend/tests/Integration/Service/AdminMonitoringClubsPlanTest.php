@@ -116,6 +116,47 @@ final class AdminMonitoringClubsPlanTest extends KernelTestCase
     }
 
     /**
+     * La console sert le plafond d'équipes de l'offre EFFECTIVE (`maxTeams`), pour qu'elle dise
+     * « N équipes pour une offre limitée à M » : l'entier du palier quand l'offre complète réglée a
+     * un palier plafonné, null partout où rien ne plafonne — palier illimité (0 en base), offre non
+     * réglée (effective Découverte), Bêta, aucune ligne, club de démonstration (droits pleins).
+     * Même règle que `PlanEntitlements::teamCap` ; l'affichage est gardé par
+     * `AdminDashboardPage.test.tsx` (« says when a club counts more teams than its offer allows »).
+     */
+    public function testClubRowServesTheEffectiveOfferTeamCapOrNullWhenNothingCaps(): void
+    {
+        $year = SeasonResolver::seasonYear(new DateTimeImmutable('today'));
+        $complete = $this->planId('complete');
+        $beta = $this->planId('beta');
+
+        $overId = $this->seedClub('over', $complete, $year, $year, 'palier-1');
+        $seasonId = $this->admin->fetchOne('SELECT id FROM season WHERE club_id = ?', [$overId]);
+        \assert(\is_string($seasonId));
+        for ($i = 0; $i < 21; ++$i) {
+            $this->seedTeam($overId, $seasonId, true);
+        }
+        $this->seedClub('palier2', $complete, $year, $year, 'palier-2');
+        $this->seedClub('unlimited', $complete, $year, $year, 'palier-3');
+        $this->seedClub('unpaid', $complete, null, $year, 'palier-1');
+        $this->seedClub('beta', $beta, $year, $year);
+        $this->seedClub('noline', null, null, $year);
+        $demoId = $this->seedClub('demo', $complete, $year, $year, 'palier-1');
+        $this->admin->executeStatement('UPDATE club SET is_demo = TRUE WHERE id = ?', [$demoId]);
+
+        $byName = array_column(self::getContainer()->get(AdminMonitoringService::class)->clubs(1, 100, $this->tag)['items'], null, 'name');
+        $cap = fn (string $suffix): mixed => $this->picked($byName[$this->tag . ' ' . $suffix], ['maxTeams'])['maxTeams'];
+
+        self::assertSame(21, $byName[$this->tag . ' over']['teamsCounted']);
+        self::assertSame(20, $cap('over'), 'palier 1 réglé : le plafond de 20 est servi, le club le dépasse');
+        self::assertSame(34, $cap('palier2'), 'palier 2 réglé : 34');
+        self::assertNull($cap('unlimited'), 'palier 3 (0 en base) : illimité, aucun plafond servi');
+        self::assertNull($cap('unpaid'), 'offre non réglée : effective Découverte, sans plafond');
+        self::assertNull($cap('beta'), 'Bêta : sans palier, sans plafond');
+        self::assertNull($cap('noline'), 'aucune ligne : Découverte, sans plafond');
+        self::assertNull($cap('demo'), 'club de démonstration : droits pleins, aucun plafond');
+    }
+
+    /**
      * PR2 « stats par club » — chaque item porte des COMPTEURS par club (membres actifs /
      * en attente, crédits de sortie consommés, signalements non traités) et l'état
      * d'onboarding, SANS la moindre donnée personnelle. Le « en attente » n'est que

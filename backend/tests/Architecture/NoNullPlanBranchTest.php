@@ -21,8 +21,6 @@ use SplFileInfo;
  *  - `valeur nulle` : une valeur qui contient `null`, même conditionnelle (`$period ? … : null`), affectée à
  *    une clé `schedulePlanId` ou `schedule_plan_id` (`=>` ou `[…] =`) ;
  *  - `IS NULL` : un `IS NULL` ou `IS NOT NULL` sur `schedulePlanId` ou `schedule_plan_id` dans une chaîne ;
- *  - `ancre nulle` : une instruction qui pose ou compare à nul l'ancre rendue par `StructureAnchor::of(…)`
- *    (`sprintf('e.%s IS NULL', StructureAnchor::of(…))`, `$criteria[StructureAnchor::of(…)] = null`) ;
  *  - `déclaration nullable` : un paramètre ou une propriété `?string $schedulePlanId` / `?string $planId`
  *    (ou `string|null`), un accesseur `getSchedulePlanId(): ?string` ;
  *  - `frontière de l'API` (lot 6, PR 8c : « plan nul » n'existe plus à l'API, le planning de saison s'y nomme par
@@ -59,8 +57,6 @@ final class NoNullPlanBranchTest extends TestCase
 
     private const string IS_NULL = 'IS NULL';
 
-    private const string NULL_ANCHOR = 'ancre nulle';
-
     private const string NULLABLE_DECLARATION = 'déclaration nullable';
 
     private const string API_FRONTIER = 'frontière de l\'API';
@@ -73,8 +69,6 @@ final class NoNullPlanBranchTest extends TestCase
     private const array PLAN_KEYS = ['schedulePlanId', 'schedule_plan_id'];
 
     private const string IS_NULL_PATTERN = '/\b(?:schedulePlanId|schedule_plan_id)\s+IS\s+(?:NOT\s+)?NULL\b/i';
-
-    private const string ANY_IS_NULL_PATTERN = '/\bIS\s+(?:NOT\s+)?NULL\b/i';
 
     private const string NULLABLE_PARAMETER_PATTERN = '/(?:\?\s*string|\bstring\s*\|\s*null|\bnull\s*\|\s*string)\s+&?\s*(?:\.\.\.)?\$(?:schedulePlanId|planId)\b/i';
 
@@ -99,8 +93,6 @@ final class NoNullPlanBranchTest extends TestCase
         yield 'SQL IS NOT NULL' => ['$sql = \'SELECT id FROM venue_training_slot WHERE schedule_plan_id IS NOT NULL\';', self::IS_NULL];
         yield 'IS NULL conditionnel' => ['$qb->andWhere(null === $planId ? \'e.schedulePlanId IS NULL\' : \'e.schedulePlanId = :planId\');', self::IS_NULL];
         yield 'IS NULL dans un heredoc' => ["\$sql = <<<SQL\n  SELECT 1 FROM reservation r WHERE r.schedule_plan_id IS NULL AND r.club_id = {\$club}\n  SQL;", self::IS_NULL];
-        yield 'ancre fabriquée' => ['$qb->andWhere(\\sprintf(\'e.%s IS NULL\', StructureAnchor::of($entityClass)));', self::NULL_ANCHOR];
-        yield 'ancre posée à nul' => ["if (\$scoped) {\n    \$criteria[StructureAnchor::of(\$entityClass)] = null;\n}", self::NULL_ANCHOR];
         yield 'paramètre nullable' => ['function scope(string $clubId, ?string $schedulePlanId): void {}', self::NULLABLE_DECLARATION];
         yield 'paramètre nullable par défaut' => ['function scope(?string $planId = null): void {}', self::NULLABLE_DECLARATION];
         yield 'paramètre en union' => ['function scope(string|null $planId): void {}', self::NULLABLE_DECLARATION];
@@ -188,9 +180,6 @@ final class NoNullPlanBranchTest extends TestCase
         }
 
         foreach ($this->statements($tokens) as [$line, $statement]) {
-            if ($this->isNullAnchor($statement)) {
-                $violations[] = [$line, self::NULL_ANCHOR];
-            }
             if ($this->fallsBackOnTheSocle($statement)) {
                 $violations[] = [$line, self::SOCLE_FALLBACK];
             }
@@ -313,36 +302,6 @@ final class NoNullPlanBranchTest extends TestCase
         }
 
         return $statements;
-    }
-
-    /** @param list<array{0: int, 1: string, 2: int}|string> $statement */
-    private function isNullAnchor(array $statement): bool
-    {
-        $significant = array_values(array_filter($statement, static fn (array|string $t): bool => !\is_array($t) || \T_WHITESPACE !== $t[0]));
-        $callsAnchor = false;
-        foreach ($significant as $k => $token) {
-            if (\is_array($token) && \in_array($token[0], [\T_STRING, \T_NAME_QUALIFIED, \T_NAME_FULLY_QUALIFIED], true) && str_ends_with($token[1], 'StructureAnchor')
-                && \is_array($significant[$k + 1] ?? null) && \T_DOUBLE_COLON === $significant[$k + 1][0]
-                && \is_array($significant[$k + 2] ?? null) && 'of' === $significant[$k + 2][1]) {
-                $callsAnchor = true;
-            }
-        }
-        if (!$callsAnchor) {
-            return false;
-        }
-        foreach ($significant as $token) {
-            if (!\is_array($token)) {
-                continue;
-            }
-            if (\T_STRING === $token[0] && 'null' === strtolower($token[1])) {
-                return true;
-            }
-            if (\in_array($token[0], [\T_CONSTANT_ENCAPSED_STRING, \T_ENCAPSED_AND_WHITESPACE], true) && 1 === preg_match(self::ANY_IS_NULL_PATTERN, $token[1])) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

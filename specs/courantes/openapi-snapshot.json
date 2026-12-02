@@ -1814,6 +1814,10 @@
                                                     "teamsCounted": {
                                                         "type": "integer"
                                                     },
+                                                    "maxTeams": {
+                                                        "type": "integer",
+                                                        "nullable": true
+                                                    },
                                                     "billingCycle": {
                                                         "type": "string",
                                                         "nullable": true

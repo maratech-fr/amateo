@@ -190,9 +190,8 @@ class TeamStateProcessor extends AbstractStateProcessor
         // déclare même pas — donc l'écrire inconditionnellement le mettait à NULL à CHAQUE
         // édition, et renommer une équipe effaçait son plancher.
         //
-        // Même idiome que `SeasonStateProcessor` (« absent dates keep the current
-        // values »). Il ne devient pas non plus effaçable par l'API : il ne l'a jamais
-        // été — aucun client ne peut le poser.
+        // Il ne devient pas non plus effaçable par l'API : il ne l'a jamais été — aucun
+        // client ne peut le poser.
         if (null !== $input->minSessionsOverride) {
             $entity->setMinSessionsOverride($input->minSessionsOverride);
         }

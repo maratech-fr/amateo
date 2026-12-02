@@ -405,7 +405,8 @@ export function PlacementPanel({
             </Button>
 
             {placed ? (
-              <div className="grid grid-cols-2 gap-1.5">
+              // Une colonne : en demi-largeur, « Rendre au système » débordait de son bouton.
+              <div className="flex flex-col gap-1.5">
                 <Button variant="outline" size="sm" disabled={busy} onClick={onUnplace}>
                   <Undo2 className="size-3.5" />
                   {MATCHES_TEXTS.panelUnplace}
@@ -420,7 +421,7 @@ export function PlacementPanel({
                   {locked ? <LockOpen className="size-3.5" /> : <Lock className="size-3.5" />}
                   {locked ? MATCHES_TEXTS.panelUnlock : MATCHES_TEXTS.panelLock}
                 </Button>
-                <Button variant="outline" size="sm" disabled={busy} className="col-span-2" onClick={onStartSwap}>
+                <Button variant="outline" size="sm" disabled={busy} onClick={onStartSwap}>
                   <ArrowLeftRight className="size-3.5" />
                   {MATCHES_TEXTS.panelSwap}
                 </Button>

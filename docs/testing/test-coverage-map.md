@@ -303,7 +303,7 @@ Calendrier, ouvre la liste « FBI — à faire », coche « saisi » sur sa renc
 
 | Feature | Ce qu'elle prouve |
 |---|---|
-| `plan-de-periode-en-overlay.feature` | une période génère son plan en overlay sur sa propre grille (copie de celle de la saison, occupations comprises : la modifier ne touche pas la saison, « Reprendre » la recopie), le remplissage recolle un membre de bloc libéré sur la case de son partenaire épinglé, et le re-datage découpé s'annonce par un aperçu avant confirmation (remplace `smoke-overlay.sh`) |
+| `plan-de-periode-en-overlay.feature` | une période génère son plan en overlay sur sa propre grille (copie de celle de la saison, occupations comprises : la modifier ne touche pas la saison, « Reprendre » la recopie), le remplissage recolle un membre de bloc libéré sur la case de son partenaire épinglé, et le re-datage découpé s'annonce par un aperçu avant confirmation (remplace `smoke-overlay.sh`) ; ⚠ le plan du scénario « Une règle de saison ajoutée après la naissance d'une période n'apparaît pas dans la période » a été vu rouge une fois, non reproduit : relever le message exact au prochain rouge avant de conclure |
 
 **Règles métier (socle, contrainte, bloc, verrou)** — périmètre engagé et « à régénérer » repliés au plus bas (axes « Périmètre engagé » et « Cycle de vie des plans »)
 

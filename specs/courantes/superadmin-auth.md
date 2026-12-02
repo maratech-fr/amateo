@@ -144,7 +144,10 @@ réutilisent ni le firewall ni le JWT club :
   `effectivePlan` (l'offre qui S'APPLIQUE, calculée par la même règle que `PlanEntitlements` :
   payante/bêta effective seulement si cette ligne est réglée, sinon Découverte ; club sans
   saison → pivot sur l'horloge réelle). `teamsCounted` est le nombre d'équipes que le plafond du
-  palier compte (toutes celles de la saison courante, désactivées comprises). `plan` et
+  palier compte (toutes celles de la saison courante, désactivées comprises) ; `maxTeams` est le
+  plafond de ce palier (`null` = illimité ou sans palier, `AdminMonitoringService`, schéma
+  `AdminMonitoringPaths`) : la ligne du club dit « N équipes pour une offre limitée à M » quand
+  `teamsCounted` le DÉPASSE (au plafond pile, rien). `plan` et
   `paidSeasonYear` ne sont plus servis.
   ⚠ **Limite** : pour un club de démonstration à date simulée, `subscription` pivote sur sa saison
   mais `nextSubscription` calcule « aujourd'hui » sur l'horloge RÉELLE

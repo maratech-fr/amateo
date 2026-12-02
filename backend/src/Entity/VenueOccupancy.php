@@ -22,9 +22,8 @@ use Doctrine\ORM\Mapping as ORM;
  * fenêtre par des séances) : homonymie de vocabulaire seulement.
  *
  * `schedulePlanId` : le plan de saison pour une occupation du socle, un plan de période pour la copie
- * qu'il porte (prise à sa naissance, comme la grille de créneaux — ADR-0002). Aucune clé étrangère sur
- * `venueId` : une occupation dont le gymnase est absent de la version chargée DORT (en base,
- * absente de la liste) et revient avec lui.
+ * qu'il porte (prise à sa naissance, comme la grille de créneaux — ADR-0002). `venueId` porte une clé
+ * `(venue_id, club_id) → venue(id, club_id)` : une occupation désigne toujours un gymnase existant.
  */
 #[Family(Level::PLAN, copiedAtPlanBirth: true, cold: [], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: VenueOccupancyRepository::class)]
