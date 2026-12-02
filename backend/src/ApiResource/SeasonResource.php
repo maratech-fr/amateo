@@ -11,9 +11,7 @@ use ApiPlatform\Metadata\GetCollection;
 use App\Access\Audience;
 use App\Access\ClubResource;
 use App\Access\Module;
-use App\Dto\SeasonInput;
 use App\Entity\Season;
-use App\State\Processor\SeasonStateProcessor;
 use App\State\Provider\SeasonStateProvider;
 use DateTimeImmutable;
 use Symfony\Component\Serializer\Attribute\Groups;
@@ -23,7 +21,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 #[ApiResource(shortName: 'Season', operations: [
     new GetCollection,
     new Get,
-], input: SeasonInput::class, paginationEnabled: true, paginationItemsPerPage: 30, provider: SeasonStateProvider::class, processor: SeasonStateProcessor::class)]
+], paginationEnabled: true, paginationItemsPerPage: 30, provider: SeasonStateProvider::class)]
 #[ClubResource(module: Module::CLUB, read: Audience::MEMBER, write: Audience::MANAGER)]
 class SeasonResource
 {
