@@ -286,6 +286,13 @@ describe("AdminDashboardPage", () => {
     mockSession.mockReset().mockResolvedValue({ id: "admin-1", email: "ops@example.test", csrfToken: "csrf-123" });
     useAdminStore.setState({ identity: { id: "admin-1", email: "ops@example.test" }, csrfToken: "csrf-123" });
   });
+  // L'horloge partagée est un état de module : un test qui la fige la relâche, sinon les
+  // suivants héritent de la date posée. `cleanup()` d'abord : relâcher l'horloge notifie ses
+  // abonnés, et un écran encore monté se re-rendrait hors act().
+  afterEach(() => {
+    cleanup();
+    setTodayOverride(null);
+  });
 
   it("renders fleet, health and club data from the SA2 APIs", async () => {
     renderWithProviders(<AdminDashboardPage />, { route: "/admin" });
@@ -699,15 +706,17 @@ describe("AdminDashboardPage", () => {
     });
 
     it("allume Incidents pour une erreur système des 7 derniers jours, en passant la fenêtre `since` au backend", async () => {
+      // « Aujourd'hui » vient de l'horloge PARTAGÉE (jamais l'horloge réelle) : figée ici,
+      // l'attendu est un littéral et le test ne dépend ni du jour ni du fuseau de la machine.
+      setTodayOverride("2026-11-10");
       allGreen();
       mockSystemErrors.mockReset().mockResolvedValue(systemErrorsResponse(1));
       renderWithProviders(<AdminDashboardPage />, { route: "/admin" });
 
       expect(await screen.findByRole("tab", { name: /Incidents.*à vérifier/i })).toBeInTheDocument();
       // Le comptage de la pastille borne la fenêtre à 7 j : au moins un appel porte un
-      // `since` (une date ISO), distinct du sous-onglet paginé qui n'en passe pas.
-      const sevenDaysAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-      expect(mockSystemErrors.mock.calls.some((args) => args[2] === sevenDaysAgo)).toBe(true);
+      // `since` = aujourd'hui − 7 j, distinct du sous-onglet paginé qui n'en passe pas.
+      expect(mockSystemErrors.mock.calls.some((args) => args[2] === "2026-11-03")).toBe(true);
     });
 
     it("allume Incidents quand la lecture des erreurs système échoue (isError)", async () => {

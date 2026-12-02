@@ -89,7 +89,27 @@ if settings.sentry_dsn:
     try:
         import sentry_sdk
 
-        sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.environment, traces_sample_rate=0.0)
+        # sentry-sdk 3 drops send_default_pii and its data_collection defaults collect more
+        # (identity, bodies, cookies, headers, locals): the engine receives club schedules,
+        # so everything is switched off explicitly — lock pinned by test_sentry_data_collection.
+        sentry_sdk.init(
+            dsn=settings.sentry_dsn,
+            environment=settings.environment,
+            traces_sample_rate=0.0,
+            data_collection={
+                "user_info": False,
+                "http_bodies": [],
+                "cookies": {"mode": "off"},
+                "http_headers": {"request": {"mode": "off"}},
+                "url_query_params": {"mode": "off"},
+                "stack_frame_variables": False,
+                "graphql": {"document": False, "variables": False},
+                "gen_ai": {"inputs": False, "outputs": False},
+                "mcp": {"inputs": False, "outputs": False},
+                "database_query_data": False,
+                "queues": False,
+            },
+        )
     except Exception as sentry_error:  # any init failure must not kill the engine
         logger.warning("Sentry init failed (engine runs WITHOUT error capture): %s", sentry_error)
 
@@ -349,13 +369,15 @@ class _RssSampler:
         self.peak_mb: float | None = None
 
     async def run(self) -> None:
-        # Sample IMMEDIATELY, then on cadence: even a sub-interval solve yields a
-        # first (baseline) sample, so rss_before_mb is never left unset.
+        # Cadence sampling only. The baseline and end-of-solve samples are taken
+        # synchronously by build_schedule (sample() before the task starts, again
+        # when the solve returns): an instant solve may finish before this task
+        # ever runs, so run() alone guarantees nothing.
         while True:
-            self._sample()
+            self.sample()
             await asyncio.sleep(self._interval)
 
-    def _sample(self) -> None:
+    def sample(self) -> None:
         rss = _read_vmrss_mb()
         if rss is None:
             return
@@ -395,9 +417,11 @@ async def build_schedule(
         engine_wait_ms = round((solve_start - received_at) * 1000)
         rusage_before = resource.getrusage(resource.RUSAGE_SELF)
         sampler = _RssSampler()
+        sampler.sample()
         sampler_task = asyncio.create_task(sampler.run())
         try:
             solver_status, solver, model, conflicts, solve_stats = await asyncio.to_thread(_solve, data, input_data)
+            sampler.sample()
         finally:
             sampler_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

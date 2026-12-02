@@ -23,7 +23,7 @@ final class SeasonGenerationContext extends BaseContext
 {
     private const string USER_EMAIL = 'dev-bccl@amateo.local';
 
-    private const int POLL_INTERVAL_SECONDS = 5;
+    private const int POLL_INTERVAL_SECONDS = 1;
 
     private const int TIMEOUT_SECONDS = 650;
 

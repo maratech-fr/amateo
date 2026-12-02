@@ -22,6 +22,7 @@ use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
+use DateTimeZone;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
@@ -41,8 +42,12 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Décor : `clearGuc()` avant chaque requête — en prod le listener d'authentification tourne AVANT
  * que le tenant soit posé (firewall, priorité 8 > 7) ; un GUC resté d'un amorçage scoperait
  * `club_user` et cacherait la trace multi-clubs (f).
- * Les assertions de date sont en fenêtre glissante (`>= NOW() - 1 minute`), jamais
- * `::date = CURRENT_DATE` : un run entre minuit Paris et minuit UTC mentirait.
+ * « Marqué / tracé maintenant » se juge en fenêtre glissante (`>= NOW() - 1 minute`), jamais
+ * `::date = CURRENT_DATE` : un run entre minuit Paris et minuit UTC mentirait. Les traces d'avant
+ * la requête (c1, c2) sont des valeurs LITTÉRALES calculées en PHP à l'horloge réelle, celle que
+ * lit le listener (une seule horloge) ; (c2) juge « rien de réécrit » par la valeur lue avant/après,
+ * jamais par la fenêtre d'une minute : le test ne dépend pas de l'heure où la suite tourne (minute
+ * 00:00 Paris comprise, minuit franchi pendant le test compris).
  *
  * Falsification : commenter l'`UPDATE club` de `LoginSuccessListener` → (a)(b)(c1)(f)(e, volet
  * connexion) rougissent ; retirer l'appel `markGeneration` d'un guichet → son cas (k1/k2/k3)
@@ -62,9 +67,6 @@ final class ClubActivityTraceTest extends WebTestCase
     /** Adresses de `.env.test` (`APP_ACTIVITY_EXCLUDED_EMAILS`) : la 1ʳᵉ y est en casse mixte, la 2ᵉ précédée d'une espace. */
     private const string EXCLUDED = 'activity-excluded@example.test';
     private const string SECOND_EXCLUDED = 'second-excluded@example.test';
-
-    /** Minuit Paris d'aujourd'hui, exprimé dans le repère d'écriture de `app_user.last_login_at` (UTC sans fuseau). */
-    private const string PARIS_MIDNIGHT_UTC = '((date_trunc(\'day\', NOW() AT TIME ZONE \'Europe/Paris\') AT TIME ZONE \'Europe/Paris\') AT TIME ZONE \'UTC\')';
 
     private KernelBrowser $client;
 
@@ -96,34 +98,48 @@ final class ClubActivityTraceTest extends WebTestCase
     }
 
     /**
-     * (c1) Le throttle compte en JOURS CALENDAIRES Europe/Paris : une trace d'hier 23:59 (Paris) ne
+     * (c1) Le throttle compte en JOURS CALENDAIRES Europe/Paris : une trace d'hier 23:59:59 (Paris) ne
      * dispense pas d'écrire aujourd'hui, même si elle a moins de 24 h. Rouge sur l'ancien throttle
-     * « 24 h glissantes ».
+     * « 24 h glissantes ». Trace à 23:59:59 la veille : à moins de 24 h à toute heure du jour (sauf
+     * sa dernière seconde) ; minuit franchi pendant le test, elle reste d'un autre jour.
      */
     public function testATraceFromYesterdayParisIsRewrittenEvenWithinTwentyFourHours(): void
     {
         $user = $this->member($this->club, 'admin');
-        $this->setLastLoginAt($user, self::PARIS_MIDNIGHT_UTC . ' - INTERVAL \'1 minute\'');
+        $this->setLastLoginAt($user, $this->parisMidnight(new DateTimeImmutable)->modify('-1 second'));
 
         $this->me($user);
 
-        self::assertTrue($this->clubMarkedNow($this->club->getId()), 'hier 23:59 Paris ≠ aujourd\'hui : la trace du jour est posée');
+        self::assertTrue($this->clubMarkedNow($this->club->getId()), 'hier 23:59:59 Paris ≠ aujourd\'hui : la trace du jour est posée');
         self::assertTrue($this->loginTracedNow($user), 'last_login_at réécrit');
     }
 
     /**
      * (c2) Une trace posée à minuit Paris AUJOURD'HUI dispense d'écrire : même jour Paris, zéro
      * écriture. Rouge sur un throttle au jour UTC (minuit Paris = la veille en UTC).
+     * Juge par la valeur lue avant/après la requête, selon le jour de Paris relevé avant et après :
+     * si minuit Paris passe pendant le test, la trace devient celle d'hier et DOIT être réécrite.
      */
     public function testATraceFromParisMidnightTodayIsKept(): void
     {
         $user = $this->member($this->club, 'admin');
-        $this->setLastLoginAt($user, self::PARIS_MIDNIGHT_UTC);
+        $before = new DateTimeImmutable;
+        $this->setLastLoginAt($user, $this->parisMidnight($before));
+        $traceBefore = $this->lastLoginAt($user);
 
         $this->me($user);
 
-        self::assertNull($this->clubActivity($this->club->getId()), 'même jour Paris : le club n\'est pas réécrit');
-        self::assertFalse($this->loginTracedNow($user), 'last_login_at inchangé (minuit Paris)');
+        $after = new DateTimeImmutable;
+        $traceAfter = $this->lastLoginAt($user);
+        if ($this->parisDay($before) === $this->parisDay($after)) {
+            self::assertSame($traceBefore, $traceAfter, 'même jour Paris : last_login_at inchangé (minuit Paris)');
+            self::assertNull($this->clubActivity($this->club->getId()), 'même jour Paris : le club n\'est pas réécrit');
+
+            return;
+        }
+        // Minuit Paris franchi pendant le test : la trace d'avant est d'hier, la règle du jour la réécrit.
+        self::assertNotSame($traceBefore, $traceAfter, 'minuit Paris franchi : last_login_at réécrit');
+        self::assertNotNull($this->clubActivity($this->club->getId()), 'minuit Paris franchi : le club est marqué');
     }
 
     /** (d) Une adhésion inactive (en attente, désactivée) ne fait pas d'un compte un utilisateur du club. */
@@ -309,7 +325,7 @@ final class ClubActivityTraceTest extends WebTestCase
     private function excludedManagerAlreadyTracedToday(): User
     {
         $user = $this->member($this->club, 'admin', email: self::EXCLUDED);
-        $this->setLastLoginAt($user, 'NOW() AT TIME ZONE \'UTC\'');
+        $this->setLastLoginAt($user, new DateTimeImmutable);
 
         return $user;
     }
@@ -372,10 +388,31 @@ final class ClubActivityTraceTest extends WebTestCase
         ], '{}');
     }
 
-    /** @param string $sql expression SQL d'un instant UTC sans fuseau (repère de `last_login_at`) */
-    private function setLastLoginAt(User $user, string $sql): void
+    /** Pose `last_login_at` en valeur littérale, dans son repère d'écriture (UTC sans fuseau, comme le listener). */
+    private function setLastLoginAt(User $user, DateTimeImmutable $at): void
     {
-        $this->connection()->executeStatement('UPDATE app_user SET last_login_at = ' . $sql . ' WHERE id = :id', ['id' => $user->getId()]);
+        $this->connection()->executeStatement(
+            'UPDATE app_user SET last_login_at = :at WHERE id = :id',
+            ['at' => $at->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'), 'id' => $user->getId()],
+        );
+    }
+
+    private function lastLoginAt(User $user): ?string
+    {
+        $value = $this->connection()->fetchOne('SELECT last_login_at FROM app_user WHERE id = :id', ['id' => $user->getId()]);
+
+        return \is_string($value) ? $value : null;
+    }
+
+    /** Minuit Paris du jour (Paris) de `$now`. */
+    private function parisMidnight(DateTimeImmutable $now): DateTimeImmutable
+    {
+        return $now->setTimezone(new DateTimeZone('Europe/Paris'))->setTime(0, 0);
+    }
+
+    private function parisDay(DateTimeImmutable $at): string
+    {
+        return $at->setTimezone(new DateTimeZone('Europe/Paris'))->format('Y-m-d');
     }
 
     private function resetClubActivity(string $clubId): void
