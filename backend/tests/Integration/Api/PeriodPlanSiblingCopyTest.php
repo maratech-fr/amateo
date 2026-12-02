@@ -10,6 +10,7 @@ use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -91,7 +92,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
     private const array ANCHORED_FAMILIES = [
         PlanTeam::class,
         Constraint::class,
-        TeamLink::class,
+        PlanTeamLink::class,
         VenueTrainingSlot::class,
         Reservation::class,
         PlanVenue::class,
@@ -203,6 +204,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
      * Bulle, PR 3b (ligne 25) : la copie sœur garde l'identifiant de la source d'origine — une copie venue du planning de
      * saison reste rattachée à la règle (ou passerelle) de saison, une règle propre à la période source à elle-même —,
      * reprend le contenu et la coche de la période source, et ne double pas la copie que le plan sœur reçoit à sa naissance.
+     * Lot 11 : la passerelle n'a plus de copie ; le plan sœur reprend sa case et son intensité de la période source.
      */
     public function testTheSiblingCopyKeepsTheOriginalSourceOfEachCopiedRuleAndLink(): void
     {
@@ -213,7 +215,7 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $seasonPlanId = SeasonPlanOf::id(self::getContainer(), $season->getId());
         $seasonRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlanId)->setName('Pas le dimanche')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [7]])->setIsActive(true);
-        $seasonLink = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($seasonPlanId)->setTeamAId(self::TEAM_ID)
+        $seasonLink = (new TeamLink)->setClubId($club->getId())->setSeasonId($season->getId())->setTeamAId(self::TEAM_ID)
             ->setTeamBId('99999999-9999-4999-8999-999999999999')->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
         $this->ensureReferencedStructureOf($seasonRule);
         $this->em->persist($seasonRule);
@@ -227,6 +229,8 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$sourcePlanId, $seasonRule->getId()]), 'témoin : la période source, née après la règle de saison, en porte la copie');
         $connection->executeStatement('UPDATE "constraint" SET is_active = false, config = ? WHERE schedule_plan_id = ? AND copied_from_id = ?', ['{"forbiddenDays":[6,7]}', $sourcePlanId, $seasonRule->getId()]);
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = ? AND team_link_id = ?', [$sourcePlanId, $seasonLink->getId()]), 'témoin : la période source porte la case de la passerelle');
+        $connection->executeStatement('UPDATE plan_team_link SET participates = false, training_intensity = ? WHERE schedule_plan_id = ? AND team_link_id = ?', [RuleIntensity::HARD->value, $sourcePlanId, $seasonLink->getId()]);
         $ownRule = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($sourcePlanId)->setName('Pas le lundi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [1]])->setIsActive(true);
         $this->ensureReferencedStructureOf($ownRule);
@@ -243,11 +247,14 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
             array_map('strval', $connection->fetchFirstColumn('SELECT copied_from_id || \' \' || is_active || \' \' || config::jsonb::text FROM "constraint" WHERE schedule_plan_id = ? ORDER BY name', [$targetPlanId])),
             'le plan sœur porte une copie par règle de la source, rattachée à sa source d\'origine, au contenu et à la coche de la période source',
         );
+        // Lot 11 (T3, copie sœur ; ligne d'Exemples de C1) : la case née avec le plan sœur (cochée, intensité de la
+        // structure) est remplacée par celle de la source.
         self::assertSame(
-            [$seasonLink->getId()],
-            array_map('strval', $connection->fetchFirstColumn('SELECT copied_from_id FROM team_link WHERE schedule_plan_id = ?', [$targetPlanId])),
-            'la passerelle copiée reste rattachée à la passerelle de saison',
+            ['false HARD'],
+            array_map('strval', $connection->fetchFirstColumn('SELECT participates || \' \' || training_intensity FROM plan_team_link WHERE schedule_plan_id = ? AND team_link_id = ?', [$targetPlanId, $seasonLink->getId()])),
+            'la semaine ajoutée reprend la case décochée et l\'intensité « obligatoire » de la semaine source',
         );
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM team_link WHERE club_id = ?', [$club->getId()]), 'la copie sœur ne crée aucune passerelle : elle vit dans la structure');
     }
 
     /**
@@ -431,12 +438,14 @@ final class PeriodPlanSiblingCopyTest extends WebTestCase
         $this->em->persist((new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId(self::TEAM_ID));
         $this->em->flush();
 
-        // Bulle, PR 3a : une règle et une passerelle rangées dans le plan source (familles de niveau plan).
+        // Bulle, PR 3a : une règle rangée dans le plan source (famille de niveau plan). Lot 11 : la passerelle vit dans la
+        // structure de la saison ; le plan source en porte la case, posée par la porte.
         $this->em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setName('Pas le vendredi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [5]]));
-        $this->em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setTeamAId(self::TEAM_ID)
+        $this->em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setTeamAId(self::TEAM_ID)
             ->setTeamBId(self::CHECKED_TEAM_ID)->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
         $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($seasonId);
 
         // Une occupation propre au plan source, en plus de la copie de saison née avec lui.
         $this->seedOccupancy($club, $season, $venueId, 5, '10:00', 'Mairie', $planId);

@@ -187,6 +187,17 @@ final class InForceDoorTest extends TestCase
         yield 'commentaire' => ["// l'ancienne lecture : chosenOfSeasonPlan(\$s), getRepository(Team::class), FROM team\nreturn [];", self::SOCLE];
     }
 
+    /** @return iterable<string, array{0: string, 1: bool}> extrait, lu par la porte */
+    public static function linkReads(): iterable
+    {
+        yield 'par la porte' => ['return $this->inForce->rows($seasonId, TeamLink::class);', true];
+        yield 'par la porte, nom complet' => ['return $this->inForce->rows($t[\'seasonId\'], \App\Entity\TeamLink::class);', true];
+        yield 'par la saison suivante' => ['foreach ($this->sourceRows($run, TeamLink::class) as $l) {}', true];
+        yield 'la case par la porte' => ['return $this->inForce->rows($seasonId, PlanTeamLink::class);', false];
+        yield 'la structure du jour' => ['return $this->links->ofSeason($seasonId);', false];
+        yield 'commentaire' => ["// ancien : \$this->inForce->rows(\$s, TeamLink::class)\nreturn [];", false];
+    }
+
     public function testTheDoorExistsWithItsContract(): void
     {
         self::assertTrue(class_exists(self::DOOR), 'la porte App\Plans\InForce existe (plan du lot 5, §5, PR 4)');
@@ -273,17 +284,6 @@ final class InForceDoorTest extends TestCase
 
         self::assertSame([], $found, "Ces fichiers lisent encore la passerelle par la porte de l'en vigueur :\n  - " . implode("\n  - ", $found)
             . "\nLa passerelle se lit par TeamLinkRepository::ofSeason (structure du jour), la case par PlanLinks ou rows(\$s, PlanTeamLink::class).");
-    }
-
-    /** @return iterable<string, array{0: string, 1: bool}> extrait, lu par la porte */
-    public static function linkReads(): iterable
-    {
-        yield 'par la porte' => ['return $this->inForce->rows($seasonId, TeamLink::class);', true];
-        yield 'par la porte, nom complet' => ['return $this->inForce->rows($t[\'seasonId\'], \App\Entity\TeamLink::class);', true];
-        yield 'par la saison suivante' => ['foreach ($this->sourceRows($run, TeamLink::class) as $l) {}', true];
-        yield 'la case par la porte' => ['return $this->inForce->rows($seasonId, PlanTeamLink::class);', false];
-        yield 'la structure du jour' => ['return $this->links->ofSeason($seasonId);', false];
-        yield 'commentaire' => ["// ancien : \$this->inForce->rows(\$s, TeamLink::class)\nreturn [];", false];
     }
 
     #[DataProvider('linkReads')]
