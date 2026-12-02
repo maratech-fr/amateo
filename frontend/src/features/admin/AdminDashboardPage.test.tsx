@@ -103,6 +103,7 @@ const clubs: AdminClubsResponse = {
       subscription: null,
       nextSubscription: null,
       teamsCounted: 12,
+      maxTeams: null,
       effectivePlan: { code: "decouverte", name: "Découverte" },
       billingCycle: null,
       generationCountSeason: 3,
@@ -374,6 +375,7 @@ describe("AdminDashboardPage", () => {
           subscription: { seasonYear: 2026, planCode: "complete", planName: "Offre complète", tierCode: "palier-2", paidAt: "2027-05-12T10:00:00+00:00", origin: "support" },
           nextSubscription: { seasonYear: 2027, planCode: "complete", planName: "Offre complète", tierCode: "palier-1", paidAt: "2027-05-20T10:00:00+00:00", origin: "support" },
           teamsCounted: 28,
+          maxTeams: null,
           effectivePlan: { code: "complete", name: "Offre complète" },
         },
         {
@@ -383,6 +385,7 @@ describe("AdminDashboardPage", () => {
           subscription: { seasonYear: 2026, planCode: "complete", planName: "Offre complète", tierCode: "palier-1", paidAt: "2026-09-02T10:00:00+00:00", origin: "support" },
           nextSubscription: null,
           teamsCounted: 17,
+          maxTeams: null,
           effectivePlan: { code: "complete", name: "Offre complète" },
         },
       ],

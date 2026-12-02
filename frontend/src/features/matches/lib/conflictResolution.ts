@@ -34,9 +34,10 @@ export const RESOLUTION_LABEL: Record<ConflictResolutionStatus, { label: string;
 
 /**
  * Les statuts EN PLUS de la base, PAR FAMILLE — TABLE (jamais un `switch` décideur :
- * `.claude/rules/frontend.md`), miroir de présentation de `ConflictResolutionStatus::FAMILY_EXTRA`
- * côté serveur. Les 2 statuts « joue/coache » des familles de personne restent CONDITIONNÉS à un
- * côté PLAYER (voir `resolutionChoicesFor`), donc absents de cette table statique.
+ * `.claude/rules/frontend.md`), miroir de présentation de `ConflictResolutionStatus::casesForFamily`
+ * côté serveur. Les 2 statuts « joue/coache », que le serveur range sous MATCH_MATCH et
+ * MATCH_TRAINING, ne sont proposés ici que si un côté servi porte le rôle PLAYER (voir
+ * `resolutionChoicesFor`), donc absents de cette table statique.
  */
 const FAMILY_EXTRA_STATUSES: Partial<Record<ConflictType, ConflictResolutionStatus[]>> = {
   COMPETITION_INCOMPLETE: ["IMPORT_MISSING_MATCHES"],

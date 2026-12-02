@@ -122,7 +122,9 @@ export function AppLayout() {
                 laisser « Matchs » + la nav tenir sans chevauchement à 360 px — le canal de
                 signalement reste joignable par le menu du compte. Chacune décide elle-même sa
                 visibilité (null hors de son offre), le wrapper ne fait que gérer le palier. */}
-            <div className="hidden min-w-0 items-center gap-2 md:flex">
+            {/* `shrink-0` : rétrécie, la grappe laissait sa pastille « Démo » glisser sous l'horloge ;
+                c'est le nom du club qui se tronque. */}
+            <div className="hidden shrink-0 items-center gap-2 md:flex">
               <BetaBadge onReport={() => setFeedbackOpen(true)} />
               <CreditBadge />
               <DemoBadge />

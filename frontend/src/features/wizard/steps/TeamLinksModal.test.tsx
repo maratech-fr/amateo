@@ -70,20 +70,19 @@ const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
 const TEAMS: Team[] = [team({ id: "t1", name: "SM1" }), team({ id: "t2", name: "SM2" })];
 const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null }];
 
-const renderModal = (readOnlyLinks = false, schedulePlanId: string | null = null) =>
+const renderModal = (schedulePlanId: string | null = null) =>
   renderWithProviders(
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} readOnlyLinks={readOnlyLinks} onClose={vi.fn()} />,
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} onClose={vi.fn()} />,
   );
 
 /** Même modale, mais sur un parc d'équipes DONNÉ — pour piloter l'entente de l'équipe d'ouverture (t1). */
-const renderModalWith = (teams: Team[], opts: { readOnlyLinks?: boolean; schedulePlanId?: string | null } = {}) =>
+const renderModalWith = (teams: Team[]) =>
   renderWithProviders(
     <TeamLinksModal
       team={{ id: "t1", name: "SM1" }}
       teams={teams}
       tiers={TIERS}
-      schedulePlanId={opts.schedulePlanId ?? null}
-      readOnlyLinks={opts.readOnlyLinks ?? false}
+      schedulePlanId={null}
       onClose={vi.fn()}
     />,
   );
@@ -96,7 +95,7 @@ const renderModalWith = (teams: Team[], opts: { readOnlyLinks?: boolean; schedul
 function CloseHarness({ teams }: { teams: Team[] }) {
   const [open, setOpen] = useState(true);
   return open ? (
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={teams} tiers={TIERS} schedulePlanId={null} readOnlyLinks={false} onClose={() => setOpen(false)} />
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={teams} tiers={TIERS} schedulePlanId={null} onClose={() => setOpen(false)} />
   ) : (
     <div>modale fermée</div>
   );
@@ -136,7 +135,7 @@ const Providers = ({ children }: { children: ReactNode }) => (
   </QueryClientProvider>
 );
 
-const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} readOnlyLinks={false} onClose={vi.fn()} />;
+const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} onClose={vi.fn()} />;
 
 /** La modale s'ouvre là où l'équipe a quelque chose à voir, et ne change plus d'onglet ensuite. */
 describe("TeamLinksModal — l'onglet d'ouverture", () => {
@@ -155,7 +154,7 @@ describe("TeamLinksModal — l'onglet d'ouverture", () => {
 
   it("depuis une période, le groupe de cette période compte : s'ouvre sur Mutualisation", () => {
     blocksState.data = [groupOf(["t1", "t2"], "plan-9")];
-    renderModal(false, "plan-9");
+    renderModal("plan-9");
     expectOpenOn("Mutualisation");
   });
 
@@ -240,7 +239,7 @@ describe("TeamLinksModal — deux ONGLETS (Passerelles · Mutualisation)", () =>
 
   it("passerelles éditables (onglet actif), mutualisation éditable (onglet voisin)", async () => {
     const user = userEvent.setup();
-    renderModal(false);
+    renderModal();
     expect(screen.getByRole("button", { name: "Ajouter la passerelle" })).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Mutualisation" }));
     await user.click(screen.getByRole("button", { name: "Nouveau groupe" }));

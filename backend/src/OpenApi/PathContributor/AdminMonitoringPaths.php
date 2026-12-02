@@ -226,6 +226,7 @@ final readonly class AdminMonitoringPaths implements CustomPathContributor
                                     'name' => ['type' => 'string'],
                                 ]],
                                 'teamsCounted' => ['type' => 'integer'],
+                                'maxTeams' => ['type' => 'integer', 'nullable' => true],
                                 'billingCycle' => ['type' => 'string', 'nullable' => true],
                                 'generationCountSeason' => ['type' => 'integer'],
                                 'createdAt' => ['type' => 'string', 'format' => 'date-time'],
