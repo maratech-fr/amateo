@@ -180,7 +180,7 @@ final class TsFieldsMatchOpenApiSchemaTest extends TestCase
         // La carte peut être vide (P4-148 a résorbé les deux écarts d'amorçage) : on garde une
         // assertion toujours exécutée pour que le test reste MEANINGFUL, et on vérifie chaque
         // raison quand il en existe.
-        self::assertContainsOnly('string', self::DECLARED_ENUM_DRIFTS);
+        self::assertContainsOnlyString(self::DECLARED_ENUM_DRIFTS);
 
         foreach (self::DECLARED_ENUM_DRIFTS as $key => $reason) {
             self::assertNotSame('', trim($reason), \sprintf(

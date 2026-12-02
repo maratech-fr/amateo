@@ -22,7 +22,7 @@ use RuntimeException;
  */
 final class OnboardingContext extends BaseContext
 {
-    private const int POLL_INTERVAL_SECONDS = 5;
+    private const int POLL_INTERVAL_SECONDS = 1;
 
     private const int TIMEOUT_SECONDS = 300;
 

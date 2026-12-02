@@ -155,9 +155,11 @@ updates:
       # 1.x, on borne donc par version.
       - dependency-name: "dunglas/mercure"
         versions: [">=2.0.0"]
-      # Image e2e Playwright : son tag DOIT égaler la version de `@playwright/test` du
-      # package-lock (garde `PlaywrightImageMatchesLockTest`). Elle monte AVEC le paquet npm,
-      # à la main dans la même PR — jamais seule (#1209, #1215 fermées). Nom SANS registre
-      # (`mcr.microsoft.com/`), comme le titre de #1215 « Bump playwright … ».
+      # Image e2e Playwright : sa version vit désormais dans l'argument de build
+      # `PLAYWRIGHT_IMAGE` du service `e2e` (bâti par docker/e2e/Dockerfile), hors de vue de
+      # Dependabot ; elle DOIT égaler la version de `@playwright/test` du package-lock (garde
+      # `PlaywrightImageMatchesLockTest`) et monte AVEC le paquet npm, à la main dans la même
+      # PR — jamais seule (#1209, #1215 fermées). L'entrée reste en filet si l'image redevenait
+      # une clé `image:`. Nom SANS registre (`mcr.microsoft.com/`), comme le titre de #1215.
       - dependency-name: "playwright"
     labels: ["dependencies", "docker"]

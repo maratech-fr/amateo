@@ -528,7 +528,7 @@ trait SmallClubFixtureTrait
             if (\in_array($status, ['COMPLETED', 'FAILED'], true)) {
                 return $status;
             }
-            sleep(5);
+            sleep(1);
         } while (time() < $deadline);
 
         throw new RuntimeException(\sprintf('la génération du socle n\'a pas abouti dans le délai (dernier statut « %s »)', $status));

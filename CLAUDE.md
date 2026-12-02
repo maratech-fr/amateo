@@ -44,12 +44,13 @@ make start | stop | install | test | lint     # root orchestration
 make bootstrap              # JWT keypair + create/migrate dev DB — re-run after a pull adds migrations
 cd backend && make test     # PHPStan(lvl8) + CS-Fixer + PHPUnit testsuite Unit SEULEMENT (§10.1)
 cd backend && make tests-complete             # miroir exact de la CI — vert requis AVANT de demander le GO de merge (§10.1)
-cd backend && make behat    # tests fonctionnels Gherkin FR (API réelle) — `with-sandbox.sh` en mode play
+cd backend && make behat    # tests fonctionnels Gherkin FR (API réelle) — base `amateo_behat` recréée à chaque run (`backend/docs/commands.md`)
 cd engine  && make test     # ruff (+format --check) + mypy + bandit + deptry + pytest  | make format
 make -C frontend dev        # Dockerized Vite :5173 (proxies /api, /.well-known/mercure)
 make -C frontend e2e        # Playwright entièrement dockerisé — exige stack + dev lancés
 make ci-releve [DAYS=14]    # POURQUOI chaque job CI rouge l'a été (API GitHub par `gh`, sans Docker) — avant de dire « flaky » (docs/ops/ci-runner.md §8)
 make ci-mesure [DAYS=30] [PART=origin/<base>] [RUN=<id>]   # minutes hébergées contre le quota (seuils de réserve), plafonds de temps, relevé hebdo, part de test (docs/ops/ci-runner.md §8-§9)
+make behat-temps LOG=<journal> | JOB=<id de job GitHub>   # où part le temps d'un run Behat, par feature (docs/ops/ci-runner.md §8)
 make epreuve-up WT=<worktree> | epreuve-status | epreuve-down   # worktree : Behat/e2e sur la stack d'épreuve (:8181, §10.5)
 ```
 
@@ -68,6 +69,7 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   `lot/**`, pièges : **`docs/ops/ci-runner.md` § Branche de lot** ; jobs : `docs/testing/testing-strategy.md` §1.
 - **Un plafond de temps de suite** (`test-time-ceiling.json`) ne remonte que sur la ligne datée du
   fondateur dans le corps de la PR ; couverture hebdomadaire : `docs/testing/testing-strategy.md` §1.
+- **Un plafond de volume de tests** (`test-volume-ceiling.json` : scénarios Behat, tests e2e) suit la même règle, par exécution ajoutée ; `make test-volume`, détail `docs/ops/ci-runner.md` §8.
 - **Bloquant = chemin listé dans le step `Blocking suite` (ou le step filtré) du job
   `blocking-tests` dans `.github/workflows/ci.yml`** — jamais l'annotation `#[Group('phase1')]`
   (bien plus de fichiers la portent que le step n'en liste). Un test annoté mais non listé tourne
@@ -76,7 +78,8 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
   unique, gardée par `BlockingTestsListMatchesCiTest` (⇄ `ci.yml`, les deux sens). Ce que chaque
   test garde en détail : **son propre docblock**.
 - Dans `ci.yml`, tout job du gate complet a `needs: preflight` ; seul `build-docker` attend en plus
-  `blocking-tests` et `engine-tests`. Les autres required checks (`rector`, `dependency-audit`,
+  `blocking-tests` et `engine-tests` ; le chapeau `functional-tests` (Behat) attend ses deux moitiés
+  `functional-tests-a` et `-b`. Les autres required checks (`rector`, `dependency-audit`,
   `secrets-scan`, `semgrep`, `engine-semantics`, `functional-tests`, `backend-tests`, `frontend`…)
   ne dépendent pas du gate bloquant.
 
@@ -221,11 +224,13 @@ prouve sur la stack d'épreuve, `make -C backend tests-complete` tourne en local
    test que MÉCANIQUEMENT (renommage/signature), jamais n'en crée ni n'en supprime (option A, charte
    `docs/testing/tests-par-parcours.md`). Un plan de plus d'une tranche (découpage de `morpheus`)
    ne se confie jamais en entier à un seul `neo` ni `tank` : un agent NEUF par tranche, qui commite et rend la main.
+   Un agent arrêté à sa limite de tours est coupé net, sans tour de conclusion : avant de le relancer (SendMessage) ou de confier la suite à un autre, l'orchestrateur lit `git status` et `git log` de son worktree ; seul ce qui est commité est acquis.
 4. **NR obligatoire si axe §7.1 touché — même PR, porté par `tank`.** ⚠ `phase1` ne gate pas (§4) :
    un NR qui doit gater = step `ci.yml` **ET** ligne `docs/testing/blocking-tests.md`, même PR — sinon le dire.
 5. **« Résolu » ne se dit qu'après avoir JOUÉ les variantes du cas** (réservé, libre, période ; règle
-   fondateur 2026-10-30) : une variante qui change le résultat devient une ligne d'`Exemples` du
-   scénario, pas un test de plus.
+   fondateur 2026-10-30) ; où ranger chaque variante (ligne « Quand / Alors », ou ligne d'`Exemples`
+   comptée) : `docs/testing/tests-par-parcours.md` §0.
+   - **Pas de suite lourde en local pendant qu'un run de CI tourne dans la VM** (`tests-complete`, Behat, e2e, `make -C frontend test`, stack d'épreuve ; décision fondateur 2026-12-01) : on la lance avant de pousser, ou on attend la fin du run. Contrôle et raison : `docs/ops/ci-runner.md` §8.
    - **Tests verts en local avant de proposer le merge** : `/validation-runner` (suite ciblée +
      contrats cross-zone). Table feature↔zone d'un Behat rouge en CI : `.claude/skills/validation-runner/SKILL.md`.
    - **Behat** : le gate est le job CI `functional-tests` ; la suite entière ne se rejoue pas en
@@ -302,8 +307,8 @@ maison unique, c'est l'agent qui l'exécute. Tout plan produit doit la remplir l
 
 1. ⚠ **`make phpunit` = `--group phase1` seul (un fichier : `make -C backend phpunit F=tests/… [FILTER=…]`) · `make test` = testsuite `Unit` seule** — or la CI
    `backend-tests` lance `phpunit tests/` ENTIER. **`make -C backend tests-complete`
-   vert avant tout merge — PR vers `lot/<sujet>` comprise, où `backend-tests` ne tourne pas** (miroir CI — détail : `backend/docs/commands.md`) ; la PR
-   se pousse dès le rebase, cette suite tourne en parallèle de la CI (décision fondateur 2026-10-11). Chaque
+   vert avant tout merge — PR vers `lot/<sujet>` comprise, où `backend-tests` ne tourne pas** (miroir CI — détail : `backend/docs/commands.md`) ; vers `lot/<sujet>`, la PR
+   se pousse dès le rebase et cette suite tourne en parallèle du Lot Gate ; vers `main`, elle tourne AVANT de pousser (§7 étape 5). Chaque
    dossier de `tests/` est dans une testsuite (garde `TestsuitesCoverEveryTestDirectoryTest`).
 2. Pas de `contracts/` ni `tests/` à la racine du dépôt — les tests cross-stack vivent dans
    `backend/tests/`.

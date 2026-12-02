@@ -20,8 +20,11 @@ des COUTURES de test, écrites dans le brief de `neo` :
 - `diagnose(run_id, suite, seconds, recent, older, margin) -> str` : les trois cas du § 8
   (correction 1 de la relecture ciblée : la PR qui grossit elle-même la suite) ;
 - `classify_path(path) -> "test" | "produit" | None` et `part_line(test_lines, product_lines) -> str` ;
-- CLI : `--cycle-day N` ; code 2 si `gh` est absent, non authentifié, ou si la facturation ne se
-  lit pas ; sinon le code du quota.
+- CLI : `--cycle-day N` (1-31 : un jour absent du mois se cale sur son dernier jour) ;
+  `--today AAAA-MM-JJ` (défaut : jour UTC courant), seule horloge du cycle et de la fenêtre des
+  runs — le self-test passe toujours une date littérale, il ne dépend jamais du jour où il tourne
+  (il rougissait les 29, 30 et 31) ; code 2 si `gh` est absent, non authentifié, ou si la
+  facturation ne se lit pas ; sinon le code du quota.
 
 - relevé hebdomadaire : conclusion du dernier run terminé de `quality-weekly.yml`, lue par
   `gh run list --workflow quality-weekly.yml … --json …` (sortie JSON brute) ; `failure` = ligne
@@ -42,7 +45,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -105,6 +108,12 @@ class BillingCycle(MesureCase):
             (date(2026, 12, 2), 4): date(2026, 11, 4),
             (date(2027, 1, 2), 4): date(2026, 12, 4),
             (date(2026, 12, 10), 1): date(2026, 12, 1),
+            # Jour de cycle absent du mois : calé sur le dernier jour de ce mois.
+            (date(2026, 2, 15), 31): date(2026, 1, 31),
+            (date(2026, 2, 28), 31): date(2026, 2, 28),
+            (date(2026, 3, 15), 31): date(2026, 2, 28),
+            (date(2026, 4, 30), 31): date(2026, 4, 30),
+            (date(2028, 2, 29), 30): date(2028, 2, 29),
         }
         for (today, day), expected in cases.items():
             with self.subTest(today=today.isoformat(), cycle_day=day):
@@ -202,10 +211,44 @@ class TestShare(MesureCase):
         self.assertEqual(MSG_PART, M.part_line(1310, 420))
 
 
+def vm_job(name, step_name, start="2026-12-01T10:00:00Z", end="2026-12-01T10:07:55Z"):
+    """Un job conclu sur la VM, avec un seul step daté."""
+    return {
+        "name": name,
+        "runner_name": "amateo-1",
+        "steps": [{"name": step_name, "conclusion": "success", "started_at": start, "completed_at": end}],
+    }
+
+
+class EveryCeilingHasASeries(MesureCase):
+    def test_each_ceiling_key_is_measured_on_its_own_job_and_the_behat_halves_are_two_series(self):
+        """Promesse : `ci-mesure` trouve une série de durées pour CHAQUE clé de `test-time-ceiling.json` — Behat joué
+        en deux jobs donne deux séries, `behat` (« … 1/2 ») et `behat-b` (« … 2/2 »), et le chapeau « Functional Tests
+        (Behat) », qui ne joue aucun test, n'en donne aucune."""
+        keys = set(json.loads((ROOT / "test-time-ceiling.json").read_text(encoding="utf-8")))
+        self.assertEqual(keys, set(M.SUITE_STEPS), "Une clé de plafond sans série (ou une série sans plafond) dans SUITE_STEPS.")
+
+        behat_step = "Functional tests (Behat, Gherkin FR — API-only, real async rail)"
+        self.assertEqual(("Functional Tests (Behat) 1/2", "Functional tests (Behat"), M.SUITE_STEPS["behat"])
+        self.assertEqual(("Functional Tests (Behat) 2/2", "Functional tests (Behat"), M.SUITE_STEPS["behat-b"])
+
+        jobs = [
+            vm_job("Functional Tests (Behat)", "Behat halves verdict", end="2026-12-01T10:00:04Z"),
+            vm_job("Functional Tests (Behat) 1/2", behat_step, end="2026-12-01T10:07:55Z"),
+            vm_job("Functional Tests (Behat) 2/2", behat_step, end="2026-12-01T10:07:41Z"),
+        ]
+        found = M.suite_seconds(jobs)
+        self.assertEqual(475, found.get("behat"), found)
+        self.assertEqual(461, found.get("behat-b"), found)
+
+
 FAKE_GH = """#!{python} -I
 import json, sys
 data = json.load(open({data!r}, encoding="utf-8"))
 args = sys.argv[1:]
+if data.get("log"):
+    with open(data["log"], "a", encoding="utf-8") as log:
+        log.write(json.dumps(args) + "\\n")
 if data.get("unauthenticated"):
     sys.stderr.write("To get started with GitHub CLI, please run:  gh auth login\\n")
     sys.exit(4)
@@ -235,15 +278,6 @@ if "actions/" in path and "runs" in path:
 sys.stderr.write("gh: Not Found (HTTP 404)\\n")
 sys.exit(1)
 """
-
-
-def current_cycle():
-    """Jour de renouvellement valable quel que soit le jour de la CI (la CLI refuse 29-31 : borné à
-    28) et la date de renouvellement que la CLI en tire aujourd'hui — ce jour du mois en cours,
-    jamais après aujourd'hui."""
-    today = datetime.now(timezone.utc).date()
-    cycle_day = min(today.day, 28)
-    return cycle_day, today.replace(day=cycle_day)
 
 
 class CliCase(MesureCase):
@@ -286,13 +320,45 @@ class Cli(CliCase):
         self.assertNotIn("Minutes facturées", done.stdout)
 
     def test_the_quota_code_is_the_exit_code(self):
-        """De bout en bout : 2 310 minutes depuis le dernier renouvellement — code 3, la phrase de la réserve imprimée avec sa date."""
-        cycle_day, since = current_cycle()
-        billing = {"usageItems": [item(since.isoformat(), 2310)]}
-        done = self.run_cli({"billing": billing}, "--cycle-day", str(cycle_day))
+        """De bout en bout : 2 310 minutes depuis le dernier renouvellement — code 3, la phrase de la réserve imprimée avec sa date.
+        Joué un 29, un 30 et un 31 : les jours où ce test rougissait quand il lisait l'horloge."""
+        for today, since in (("2026-11-29", "2026-11-04"), ("2026-11-30", "2026-11-04"), ("2026-12-31", "2026-12-04")):
+            with self.subTest(today=today):
+                billing = {"usageItems": [item(since, 2310)]}
+                done = self.run_cli({"billing": billing}, "--today", today, "--cycle-day", "4")
+
+                self.assertEqual(3, done.returncode, done.stdout + done.stderr)
+                self.assertIn(f"Minutes facturées depuis le {since} : 2 310 sur 3 000 (77 %). {LOT_SWITCH}", done.stdout)
+
+    def test_the_cycle_and_the_runs_window_follow_the_given_date(self):
+        """`--today` est la seule horloge : le cycle facturé et la fenêtre des runs de `ci.yml` partent de la date donnée, jamais du jour courant."""
+        cases = (
+            # today, renouvellement, plancher de la fenêtre (today - 29 jours pour --days 30)
+            ("2026-01-31", "2026-01-04", "2026-01-02"),
+            ("2026-03-01", "2026-02-04", "2026-01-31"),
+        )
+        for today, since, floor in cases:
+            with self.subTest(today=today):
+                log = Path(self.tmp.name) / f"gh-{today}.log"
+                billing = {"usageItems": [item(since, 1200)]}
+                done = self.run_cli({"billing": billing, "log": str(log)}, "--today", today, "--cycle-day", "4", "--days", "30")
+
+                self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+                self.assertIn(f"Minutes facturées depuis le {since} : 1 200 sur 3 000 (40 %).", done.stdout)
+                calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+                paths = [call[1] for call in calls if call[:1] == ["api"]]
+                self.assertIn("organizations/exemple/settings/billing/usage?year=2026", paths)
+                runs = [path for path in paths if "workflows/ci.yml/runs" in path]
+                self.assertEqual(1, len(runs), paths)
+                self.assertTrue(runs[0].endswith(f"&created=%3E%3D{floor}"), runs[0])
+
+    def test_a_cycle_day_missing_from_the_month_falls_on_its_last_day(self):
+        """Jour de renouvellement 31 un 28 février : le cycle a renouvelé ce jour-là (jamais un refus, jamais le 31 janvier)."""
+        billing = {"usageItems": [item("2026-02-28", 2310)]}
+        done = self.run_cli({"billing": billing}, "--today", "2026-02-28", "--cycle-day", "31")
 
         self.assertEqual(3, done.returncode, done.stdout + done.stderr)
-        self.assertIn(f"Minutes facturées depuis le {since.isoformat()} : 2 310 sur 3 000 (77 %). {LOT_SWITCH}", done.stdout)
+        self.assertIn(f"Minutes facturées depuis le 2026-02-28 : 2 310 sur 3 000 (77 %). {LOT_SWITCH}", done.stdout)
 
 
 def weekly_run(conclusion):
@@ -304,9 +370,8 @@ class WeeklyCoverageReading(CliCase):
     (décision de l'orchestrateur, PR 2) : `failure` = un plancher est franchi."""
 
     def run_weekly(self, runs):
-        cycle_day, since = current_cycle()
-        billing = {"usageItems": [item(since.isoformat(), 100)]}
-        return self.run_cli({"billing": billing, "weekly": runs}, "--cycle-day", str(cycle_day))
+        billing = {"usageItems": [item("2026-12-04", 100)]}
+        return self.run_cli({"billing": billing, "weekly": runs}, "--today", "2026-12-07", "--cycle-day", "4")
 
     def test_a_red_weekly_run_prints_the_roadmap_line_to_open(self):
         """Relevé rouge : la ligne de roadmap à ouvrir dans la prochaine PR est imprimée."""

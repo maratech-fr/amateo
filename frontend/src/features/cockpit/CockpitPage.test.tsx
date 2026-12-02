@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTodayOverride } from "@/shared/lib/clock";
 
 import { CockpitPage } from "./CockpitPage";
-import { addDays, monthWindow, todayISO } from "./lib/date";
 import { PUBLIC_HOLIDAY_HORIZON_DAYS } from "./RadarPanel";
 import { COCKPIT_TEXTS } from "./texts";
 
@@ -83,7 +82,10 @@ describe("CockpitPage state machine", () => {
     meData = null;
     publicHolidayWindows.length = 0;
   });
-  afterEach(() => setTodayOverride(null));
+  afterEach(() => {
+    setTodayOverride(null);
+    vi.useRealTimers();
+  });
 
   // Revue #344 round 2 — l'horloge de dev décalait tous les filtres mais pas le mois
   // d'ouverture du calendrier : `?today=2026-12-20` ouvrait sur le mois RÉEL, où chaque
@@ -127,16 +129,22 @@ describe("CockpitPage state machine", () => {
     expect(document.body).not.toHaveTextContent(COCKPIT_TEXTS.socleNotValidatedHint);
   });
 
+  // Les deux fenêtres partent de l'horloge PARTAGÉE, jamais de l'horloge réelle : figée au
+  // 2026-12-20, la grille de décembre 2026 (lundi-premier, 6 semaines) court du 30 novembre au
+  // 10 janvier, et l'horizon du radar du 20 décembre au 20 + PUBLIC_HOLIDAY_HORIZON_DAYS.
+  // L'horloge système est mise À DISTANCE (juin) : un écran qui lirait `new Date()` tomberait
+  // sur un autre mois quel que soit le jour réel du run, et le test le verrait.
   it("fetches public holidays on two explicit windows: visible month grid + radar horizon", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-15T12:00:00"));
+    setTodayOverride("2026-12-20");
     meData = { seasonPlan: { id: "p1", name: "Planning", chosenScheduleId: "s1", hasFinishedVersion: true } };
     renderCockpit();
 
-    const now = new Date();
-    const grid = monthWindow(now.getFullYear(), now.getMonth());
-    const today = todayISO();
+    expect(PUBLIC_HOLIDAY_HORIZON_DAYS).toBe(30);
     expect(publicHolidayWindows).toEqual([
-      [grid.from, grid.to],
-      [today, addDays(today, PUBLIC_HOLIDAY_HORIZON_DAYS)],
+      ["2026-11-30", "2027-01-10"],
+      ["2026-12-20", "2027-01-19"],
     ]);
   });
 });
