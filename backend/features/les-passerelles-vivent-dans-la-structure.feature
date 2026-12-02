@@ -24,13 +24,15 @@ Fonctionnalité: Les passerelles vivent dans la structure
     Alors sa case est décochée dans les vacances de Pâques
     Et créer une passerelle en nommant les vacances de février m'est refusé (422), et rien n'est créé
 
-  Scénario: Planning de saison validé, la demande de placement des matchs suit les passerelles de la structure
+  Scénario: Planning de saison validé, la demande de placement des matchs suit les passerelles de la structure, et le bandeau ne compte que ce qui touche les entraînements
+    Le bandeau du planning de saison compte une passerelle supprimée que la version validée respectait ;
+    une passerelle créée, modifiée, ou emportée avec son équipe n'y figure pas.
     Étant donné un petit club dont le planning de saison est validé avec les passerelles « U17F1 ↔ U15F1 » et « U15M1 ↔ U13M1 » cochées
     Et un match à domicile des SM1 à placer samedi
-    Alors après chacun de ces gestes, dans l'ordre, la demande de placement des matchs suit la structure
-      | geste                                                                                      | demande                                      |
-      | je crée « U20M1 ↔ SM1 »                                                                     | la porte, de type « pas en même temps »      |
-      | je change le type de « U17F1 ↔ U15F1 » en « à la suite »                                    | la porte, de type « à la suite »             |
-      | je supprime « U17F1 ↔ U15F1 », cochée dans la version validée                               | ne la porte plus                             |
-      | je supprime « U20M1 ↔ SM1 », créée après la validation                                      | ne la porte plus                             |
-      | je supprime l'équipe « U15M1 », dont la passerelle était cochée dans la version validée     | ne porte plus « U15M1 ↔ U13M1 »              |
+    Alors après chacun de ces gestes, dans l'ordre, la demande de placement des matchs suit la structure, et le bandeau du planning de saison aussi
+      | geste                                                                                      | demande                                      | bandeau                       |
+      | je crée « U20M1 ↔ SM1 »                                                                     | la porte, de type « pas en même temps »      | ne compte aucune passerelle   |
+      | je change le type de « U17F1 ↔ U15F1 » en « à la suite »                                    | la porte, de type « à la suite »             | ne compte aucune passerelle   |
+      | je supprime « U17F1 ↔ U15F1 », cochée dans la version validée                               | ne la porte plus                             | compte 1 passerelle           |
+      | je supprime « U20M1 ↔ SM1 », créée après la validation                                      | ne la porte plus                             | compte 1 passerelle           |
+      | je supprime l'équipe « U15M1 », dont la passerelle était cochée dans la version validée     | ne porte plus « U15M1 ↔ U13M1 »              | compte 1 passerelle           |

@@ -68,6 +68,15 @@ final class LoadVersionTest extends WebTestCase
         ];
     }
 
+    /** @return array<string, array{bool}> */
+    public static function plansOfASeason(): array
+    {
+        return [
+            'planning de saison' => [true],
+            'plan de période' => [false],
+        ];
+    }
+
     /**
      * « Charger » une version dont la structure a changé depuis (rang, catégorie, niveau, nom d'une équipe, « divisible »
      * d'un gymnase) ne crée ni ne supprime aucune équipe, aucun gymnase, aucune catégorie, aucune version, et l'étoile
@@ -284,15 +293,6 @@ final class LoadVersionTest extends WebTestCase
 
         $this->assertLoadAccepted('charger l\'ancienne version de février');
         self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ?', [$fevrier]), 'la copie emportée ne revient pas');
-    }
-
-    /** @return array<string, array{bool}> */
-    public static function plansOfASeason(): array
-    {
-        return [
-            'planning de saison' => [true],
-            'plan de période' => [false],
-        ];
     }
 
     /**

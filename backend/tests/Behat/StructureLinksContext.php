@@ -15,11 +15,13 @@ use RuntimeException;
 use Symfony\Component\Filesystem\Filesystem;
 
 /**
- * Promesse (lot 11, C1, C3 part matchs, C4) : une passerelle vit dans la structure de la saison ; chaque planning en
+ * Promesse (lot 11, C1, C3, C4) : une passerelle vit dans la structure de la saison ; chaque planning en
  * porte une case — décochée dans un planning validé, cochée dans un planning en préparation, prise du planning de saison
  * par un planning créé ensuite ; une période qui reçoit la case d'une passerelle créée après elle est « à revoir ». Une
  * passerelle ne se crée jamais en nommant un planning (422). La demande de placement des matchs lit toutes les
- * passerelles de la structure, en direct : ni la case, ni la version validée ne la filtrent.
+ * passerelles de la structure, en direct : ni la case, ni la version validée ne la filtrent. Le bandeau du planning de
+ * saison validé ne compte qu'une passerelle supprimée que la version validée respectait (les cas, un à un :
+ * `Integration/Plans/PendingLinkChangesTest`).
  *
  * La demande de placement s'observe par `app:engine-requests:record` (empreintes : les identifiants d'équipe et le
  * type de passerelle y sont en clair). Plus bas : la copie sœur des cases, `Integration/Api/PeriodPlanSiblingCopyTest::
@@ -154,11 +156,20 @@ final class StructureLinksContext extends BaseContext
         }
     }
 
-    #[Then('après chacun de ces gestes, dans l\'ordre, la demande de placement des matchs suit la structure')]
+    #[Then('après chacun de ces gestes, dans l\'ordre, la demande de placement des matchs suit la structure, et le bandeau du planning de saison aussi')]
     public function laDemandeSuitLaStructure(TableNode $table): void
     {
         foreach ($table->getColumnsHash() as $row) {
             $link = $this->gesture($row['geste']);
+            $banner = $this->bannerLinkCount();
+            $expectedBanner = match ($row['bandeau']) {
+                'ne compte aucune passerelle' => 0,
+                'compte 1 passerelle' => 1,
+                default => throw new RuntimeException(\sprintf('bandeau inconnu : « %s »', $row['bandeau'])),
+            };
+            if ($expectedBanner !== $banner) {
+                throw new RuntimeException(\sprintf('après « %s », le bandeau du planning de saison devrait compter %d passerelle(s) ; il en compte %d', $row['geste'], $expectedBanner, $banner));
+            }
             $carried = $this->placementLinks();
             $demand = $row['demande'];
             if (1 === preg_match('/^ne porte plus « (?P<link>[^»]+) »$/u', $demand, $named)) {
@@ -261,6 +272,30 @@ final class StructureLinksContext extends BaseContext
         }
 
         return $links;
+    }
+
+    /**
+     * Le bandeau du planning de saison (`GET …/pending-changes`), tel que l'écran le lit : le compte de la ligne des
+     * cases de passerelle (0 sans ligne). Une ligne de l'ancienne famille `TeamLink` est un rouge : seule la case parle
+     * des passerelles au bandeau.
+     */
+    private function bannerLinkCount(): int
+    {
+        $pending = $this->apiGet(\sprintf('schedule_plans/%s/pending-changes', $this->seasonPlanId()), $this->smallClubToken);
+        if (200 !== $pending['status'] || !\is_array($pending['json']['changes'] ?? null)) {
+            throw new RuntimeException(\sprintf('le bandeau du planning de saison a répondu %d (200 attendu) — corps : %s', $pending['status'], json_encode($pending['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $count = 0;
+        foreach ($pending['json']['changes'] as $line) {
+            if ('TeamLink' === ($line['family'] ?? null)) {
+                throw new RuntimeException(\sprintf('le bandeau porte encore une ligne de passerelle de structure : %s', json_encode($line, \JSON_UNESCAPED_UNICODE)));
+            }
+            if ('PlanTeamLink' === ($line['family'] ?? null)) {
+                $count = (int) ($line['count'] ?? 0);
+            }
+        }
+
+        return $count;
     }
 
     private function createLink(string $link, string $type): void

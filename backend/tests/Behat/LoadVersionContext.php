@@ -31,8 +31,9 @@ use RuntimeException;
  *
  * Route : `POST /api/schedules/{id}/load`, la seule porte de « Charger » depuis la PR 3 du lot 5.
  *
- * Second scénario : les réglages du planning de saison reviennent — passerelle, règle, groupe mutualisé, bien-être,
- * règle de trajet — mais jamais la structure : coachs principaux et coachs-joueurs restent ceux d'aujourd'hui (la
+ * Second scénario : les réglages du planning de saison reviennent — règle, groupe mutualisé, bien-être, règle de
+ * trajet — mais jamais la structure : passerelles (lot 11 : supprimée après la version 1, elle ne renaît pas), coachs
+ * principaux et coachs-joueurs restent ceux d'aujourd'hui (la
  * structure décide, le planning suit) ; rien de ce qui est libre ou vit hors du planning ne bouge : durée de match, catégories, noms, adjoints, libellés ; aucune
  * équipe, aucun gymnase, aucun coach, aucune catégorie ne naît ni ne part. Les séances de la version 1 — réservée,
  * libre, de groupe — retrouvent ce qui les tient. Même témoin : avant le chargement, chaque famille diffère. Les cas
@@ -51,8 +52,8 @@ final class LoadVersionContext extends BaseContext
     /** Les quatre familles comparées, dans l'ordre des messages. */
     private const array FAMILIES = ['grille', 'réservations', 'règles', 'séances par équipe'];
 
-    /** Les familles de la structure que « Charger » ne remet jamais (la structure décide, le planning suit). */
-    private const array STRUCTURE_FAMILIES = ['coachs principaux', 'coachs-joueurs'];
+    /** Les familles de la structure que « Charger » ne remet jamais (la structure décide, le planning suit ; passerelles : lot 11). */
+    private const array STRUCTURE_FAMILIES = ['passerelles', 'coachs principaux', 'coachs-joueurs'];
 
     private string $versionOneId = '';
 
@@ -177,7 +178,7 @@ final class LoadVersionContext extends BaseContext
         $this->expectStatus($loaded, [200], '« Charger » la version 1');
     }
 
-    #[Given('un planning de saison généré avec une passerelle, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal et un coach-joueur')]
+    #[Given('un planning de saison généré avec une passerelle cochée, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal et un coach-joueur')]
     public function unPlanningDeSaisonGenereAvecToutLeFroid(): void
     {
         $this->buildSmallClub();
@@ -195,6 +196,9 @@ final class LoadVersionContext extends BaseContext
             'coachId' => $this->smallClubCoachIds['Dominique'], 'teamId' => $this->smallClubTeamIds['U20M1'], 'isActive' => true,
         ], $this->smallClubToken), 'Dominique joue en U20M1');
         $this->versionOneId = $this->generateSmallClubSeason();
+        if ('1' !== $this->linkCaseCount('true')) {
+            throw new RuntimeException('témoin : la passerelle SM1 – U20M1, créée avant toute validation, devrait être cochée au planning de saison de la version 1');
+        }
         $this->colderOfVersionOne = $this->socleColdState();
     }
 
@@ -232,7 +236,7 @@ final class LoadVersionContext extends BaseContext
         $this->putBack('shared_training_blocks', $this->blockId, ['label' => 'Groupe des filles']);
     }
 
-    #[Then('les passerelles, les règles, les groupes mutualisés, le bien-être et la règle de trajet sont ceux de la version 1')]
+    #[Then('les règles, les groupes mutualisés, le bien-être et la règle de trajet sont ceux de la version 1')]
     public function lesReglagesDuPlanningSontCeuxDeLaVersion1(): void
     {
         $now = $this->socleColdState();
@@ -240,6 +244,20 @@ final class LoadVersionContext extends BaseContext
             if ($now[$family] !== $state) {
                 throw new RuntimeException(\sprintf("%s après chargement ≠ version 1\n  attendu : %s\n  obtenu  : %s", $family, $state, $now[$family]));
             }
+        }
+    }
+
+    /**
+     * Lot 11 (C7) : la passerelle vit dans la structure ; supprimée après la version 1, où sa case était cochée, elle
+     * ne renaît pas au chargement — ni sa ligne, ni sa case dans le planning de saison.
+     */
+    #[Then('la passerelle supprimée depuis n\'est pas revenue')]
+    public function laPasserelleSupprimeeNEstPasRevenue(): void
+    {
+        $line = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM team_link WHERE id = \'%s\'', $this->linkId), admin: true);
+        $case = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM plan_team_link WHERE team_link_id = \'%s\'', $this->linkId), admin: true);
+        if ('0' !== $line || '0' !== $case) {
+            throw new RuntimeException(\sprintf('« Charger » la version 1 a ramené la passerelle SM1 – U20M1 supprimée depuis (ligne : %s, case : %s)', $line, $case));
         }
     }
 
@@ -472,6 +490,17 @@ final class LoadVersionContext extends BaseContext
                 $plan,
             ), admin: true),
         ];
+    }
+
+    /** Le nombre de cases de la passerelle SM1 – U20M1 au planning de saison dont `participates` vaut `$participates`. */
+    private function linkCaseCount(string $participates): string
+    {
+        return $this->dbalScalar(\sprintf(
+            'SELECT COUNT(*) AS behatval FROM plan_team_link WHERE team_link_id = \'%s\' AND participates = %s AND schedule_plan_id = (SELECT id FROM schedule_plan WHERE club_id = \'%s\' AND type = \'SEASON\')',
+            $this->linkId,
+            $participates,
+            $this->smallClubId,
+        ), admin: true);
     }
 
     /**

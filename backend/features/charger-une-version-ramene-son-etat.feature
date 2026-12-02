@@ -16,12 +16,13 @@ Fonctionnalité: Charger une version ramène son état
     Et « U17F1 » et le « Gymnase Sud » sont de nouveau cochés dans le planning de saison
 
   Scénario: Charger la version 1 remet les réglages du planning de saison, jamais la structure ni ce qui vit hors du planning
-    La structure décide, le planning suit : les coachs principaux et les coachs-joueurs restent ceux d'aujourd'hui.
-    Étant donné un planning de saison généré avec une passerelle, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal et un coach-joueur
+    La structure décide, le planning suit : les passerelles, les coachs principaux et les coachs-joueurs restent ceux d'aujourd'hui.
+    Étant donné un planning de saison généré avec une passerelle cochée, une règle, un groupe mutualisé, une règle de bien-être, une règle de trajet, un coach principal et un coach-joueur
     Et une version 2 générée après avoir changé chacun d'eux
     Et une durée de match modifiée, une catégorie créée, une équipe renommée, un adjoint ajouté et un groupe renommé après la version 1
     Quand je charge la version 1
-    Alors les passerelles, les règles, les groupes mutualisés, le bien-être et la règle de trajet sont ceux de la version 1
+    Alors les règles, les groupes mutualisés, le bien-être et la règle de trajet sont ceux de la version 1
+    Et la passerelle supprimée depuis n'est pas revenue
     Et les coachs principaux et les coachs-joueurs sont ceux d'aujourd'hui
     Et la durée de match, les catégories, les noms, les adjoints et les libellés sont inchangés
     Et aucune équipe, aucun gymnase, aucun coach ni aucune catégorie n'est créé ni supprimé

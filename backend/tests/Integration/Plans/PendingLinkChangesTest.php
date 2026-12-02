@@ -63,6 +63,13 @@ final class PendingLinkChangesTest extends WebTestCase
         yield 'supprimée, recréée, recochée' => ['supprimée, recréée, recochée', ['PlanTeamLink' => 2]];
     }
 
+    /** @return iterable<string, array{0: bool}> */
+    public static function versionGeneratedBeforeOrAfter(): iterable
+    {
+        yield 'version à valider générée avant la suppression' => [true];
+        yield 'version à valider générée après la suppression' => [false];
+    }
+
     /** Chaque cas du bandeau : ce que compte la famille des cases, et aucune ligne `TeamLink`. */
     #[DataProvider('bannerCases')]
     public function testTheBannerCountsALinkByItsCase(string $gesture, array $expected): void
@@ -88,13 +95,6 @@ final class PendingLinkChangesTest extends WebTestCase
 
         self::assertSame([], $this->linkLines($this->banner()), 'après « Ne pas retravailler », la suppression est intégrée');
         self::assertNotNull($this->coldChangedAt(), 'la date de changement est posée');
-    }
-
-    /** @return iterable<string, array{0: bool}> */
-    public static function versionGeneratedBeforeOrAfter(): iterable
-    {
-        yield 'version à valider générée avant la suppression' => [true];
-        yield 'version à valider générée après la suppression' => [false];
     }
 
     /** Annonce de validation : une passerelle supprimée que la version en vigueur respectait compte 1, quelle que soit la naissance de la version à valider. */
