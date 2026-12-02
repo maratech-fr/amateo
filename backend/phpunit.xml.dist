@@ -42,7 +42,7 @@
         <server name="SYMFONY_DEPRECATIONS_HELPER" value="max[direct]=0" />
     </php>
     <!-- Périmètre de couverture (P4-166, décision B4) : le code applicatif `src`,
-         exclusions DÉCLARÉES (jamais implicites). PHPUnit 11 n'a pas de seuil natif
+         exclusions DÉCLARÉES (jamais implicites). PHPUnit n'a pas de seuil natif
          (option « fail-under » absente) : le cliquet vit dans scripts/coverage-gate.php,
          lu de coverage-floor.json. Les migrations sont hors `src` (backend/migrations/)
          donc déjà exclues sans avoir à les lister ici. -->

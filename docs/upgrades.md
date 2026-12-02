@@ -12,6 +12,71 @@
 > `.claude/skills/dependabot/SKILL.md` étape 4) — cette permanence-là ne dépend pas du bornage
 > d'ici.
 
+## 2026-12-02 — lot Dependabot sur la branche `lot/dependabot` (5 majeures)
+
+### sentry-sdk 2.73 → 3.0.0 (majeure, MOTEUR)
+
+**C'est quoi** : la bibliothèque qui remonte les erreurs du moteur de calcul vers Sentry. Elle tourne
+en production, dans le moteur, seulement si un DSN Sentry est configuré.
+
+**Ça apporte** : la version 2 sort du suivi. Mais la 3 change ce qu'elle collecte par défaut (identité,
+corps de requêtes, cookies, en-têtes, variables locales) : or le moteur reçoit des plannings de clubs.
+
+**Adapté chez nous** : `data_collection` est entièrement coupé dans `sentry_sdk.init`
+(`engine/app/main.py`) ; le test `engine/tests/test_sentry_data_collection.py` fige les options
+effectives (une catégorie inconnue le fait rougir). L'extra `[fastapi]` n'existe plus : la dépendance
+devient `sentry-sdk>=3,<4` (`engine/pyproject.toml`).
+
+### python-dateutil 2.9 → 4.0 (majeure)
+
+**C'est quoi** : une bibliothèque de dates que nous n'importons jamais ; elle vient avec pandas, lui-même
+tiré par OR-Tools (le solveur). Elle tourne dans le moteur, en production.
+
+**Ça apporte** : rien de visible ; on suit la version que pandas accepte plutôt que de la bloquer.
+
+**Adapté chez nous** : la version 4 exige `tzdata` (base des fuseaux horaires) : il est épinglé avec ses
+empreintes dans `engine/requirements.txt`.
+
+### PHPUnit 11 → 13 et Behat 3.33 → 4.1 (majeures, tests seulement)
+
+**C'est quoi** : PHPUnit fait tourner les tests PHP du serveur ; Behat joue les scénarios en français
+contre l'API réelle. Aucun des deux n'est dans l'image de production.
+
+**Ça apporte** : outils de test à jour.
+
+**Adapté chez nous** : deux ajustements mécaniques dans les tests. `assertContainsOnly('string', …)`
+devient `assertContainsOnlyString(…)` (`TsFieldsMatchOpenApiSchemaTest`), et la méthode d'aide `setStatus`
+de `FbiFixtureImporterTest` est renommée `setFixtureStatus` (le nom est devenu `final` dans la classe de
+base de PHPUnit). Behat : rien. Les mentions « PHPUnit 11 » des docs sont corrigées.
+
+### @testing-library/jest-dom 7 → 8 (majeure, tests seulement)
+
+**C'est quoi** : des vérifications en plus pour les tests d'écrans du frontend (« ce bouton est
+désactivé »). Hors production.
+
+**Ça apporte** : suivi de l'outillage de test.
+
+**Adapté chez nous** : rien.
+
+### Groupes de mineures sans impact visible
+
+- **Backend** (groupe de 12) : Doctrine ORM 3.8 et bundle 3.4, `sentry-symfony` 5.17, `mercure-bundle`
+  0.7, `phpspreadsheet` 5.12 (exports Excel), `phpdoc-parser` 2.6 et outils de test/qualité. Symfony
+  reste en 7.4.x (Flex : les splits partis en 8.0 sont ramenés par `composer update` dans le conteneur,
+  sans pin). **Rector reste `~2.7.0` et PHPStan `2.3.1`** : Rector 2.9 réécrirait les écouteurs du
+  tenant et PHPStan ≥ 2.3.4 casse Rector 2.7 (roadmap P4-80). Rien à adapter dans notre code.
+- **Frontend** (groupe de 33) : Sentry, TanStack Query, Tiptap, Vite, Vitest, Playwright 1.65.1, etc.
+  Une règle du plugin ESLint TanStack Query (`stable-query-client`) a exigé un `QueryClient` stable dans
+  `TeamLinksModal.test.tsx` (test seulement). L'image Playwright des tests e2e (`docker-compose.yml`)
+  est alignée sur 1.65.1, version du lock.
+- **Docker** : Mercure 1.1.6, Mailpit 1.34, Umami 3.5.0 (`docker-compose.yml` et
+  `docker-compose.prod.yml`), et l'action CI `docker/login-action` 4.8. Rien à adapter.
+
+### Plafonds de temps de la CI
+
+Décision fondateur 2026-12-02 : plafond de la suite frontend 230 → 300 s et engine 60 → 90 s
+(`test-time-ceiling.json`).
+
 ## 2026-11-27 — correctifs de sécurité Twig et Symfony (hors Dependabot)
 
 ### Paquets du backend
@@ -121,7 +186,7 @@ et l'outillage (`typescript-eslint`, `knip`, plugin eslint de react-query).
 
 **Adapté chez nous** : rien.
 
-### En attente : deux montées majeures (fiches présentées au fondateur)
+### Deux montées majeures (traitées dans le lot du 2026-12-02)
 
 - **PHPUnit 11 → 13** (PR #1332) : l'outil qui fait tourner les tests PHP.
 - **python-dateutil 2 → 3** (PR #1334) : gestion des dates, que nous n'utilisons pas directement (il
@@ -200,21 +265,3 @@ d'analyse), `httptools` 0.9, NumPy 2.5.4 et `sentry-sdk` 2.72.
 **Ça apporte** : correctifs et suivi de routine.
 
 **Adapté chez nous** : rien.
-
-## 2026-10-24 — modern-screenshot (nouvelle dépendance frontend, hors Dependabot — P4-323)
-
-**C'est quoi** : `modern-screenshot`, une librairie qui rend un nœud du DOM en image (PNG/WebP)
-côté navigateur — sans passer par une capture d'écran système ni un service tiers.
-
-**Ça apporte** : la capture d'écran optionnelle jointe à un signalement (chantier F PR3,
-`canal-signalement.md` §3sexies) : une image de l'écran courant, générée par le navigateur lui-même,
-à l'identique de ce que l'utilisateur voit (texte sélectionnable rendu, pas une vidéo ni un flux
-système).
-
-**Adapté chez nous** : chargée en **import dynamique** (`frontend/src/shared/feedback/
-captureScreen.ts`) — un chunk séparé, jamais dans le bundle principal, puisque la capture reste
-l'exception (case cochée par défaut mais décochable, et seulement dans la modale de signalement).
-Jamais de `workerUrl` : le worker de la librairie chargerait un script externe, que la CSP du
-produit bloque. Aucun réglage serveur ni schéma à adapter — la sortie (WebP/PNG, ≤1920 px,
-≤2 Mo) est validée côté serveur comme n'importe quel fichier joint, indépendamment de la
-librairie qui l'a produite.

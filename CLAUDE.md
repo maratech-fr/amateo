@@ -86,7 +86,7 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
 ## 5. Conventions (core — détail par zone dans `.claude/rules/`)
 
 - **Backend** : PHPStan lvl 8 · CS-Fixer risky · **Rector PHP 8.4 FAIT convention** (`src/` ET
-  `tests/`) · **Symfony LTS 7.4** (dérive → `composer update`, JAMAIS un pin) · PHPUnit 11.
+  `tests/`) · **Symfony LTS 7.4** (dérive → `composer update`, JAMAIS un pin) · PHPUnit 13.
 - **Engine** : ruff — **`ruff format` fait convention, gardé en CI** · mypy `strict` · pytest +
   goldens + invariants + hypothesis.
 

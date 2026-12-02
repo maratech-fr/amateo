@@ -561,6 +561,8 @@ avant son renouvellement empêche tout déploiement, d'où la réserve. Le compt
 - **Rebase final** : `lot/<sujet>` rebasée sur `main` à jour, `git push --force-with-lease`, quand
   aucune PR vers le lot n'est ouverte. **Jamais « Update branch »** (il crée un merge commit dans le
   lot). Si `main` avance, re-rebase. Les PR Dependabot visent `main` : le rebase final les ramène.
+  Sans `target-branch` dans `.github/dependabot.yml`, un `@dependabot rebase` remet la base d'une PR
+  sur `main` : vérifier la base (et que « Lot Gate » apparaît) après chaque rebase demandé.
 - **Merge de la PR finale** : merge commit (jamais squash), titre posé par `gh pr merge --merge
   --subject "(IA Claude) <titre> (#N)"`. On tague ensuite le merge commit ou un commit de `main`
   (`docs/ops/deploy.md`).
