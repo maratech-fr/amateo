@@ -55,6 +55,7 @@ class TeamMatchHabitStateProcessor extends AbstractStateProcessor
 
     private function applyInput(TeamMatchHabit $entity, TeamMatchHabitInput $input): void
     {
+        $this->refuseUnreadFields();
         if (null !== $input->teamId) {
             $entity->setTeamId($input->teamId);
         }

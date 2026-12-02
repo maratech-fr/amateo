@@ -346,6 +346,28 @@ abstract class AbstractStateProcessor implements ProcessorInterface
     }
 
     /**
+     * Un champ que l'API ne lit plus est refusé, jamais ignoré en silence : 422 qui le nomme, avant toute écriture. Liste
+     * FERMÉE, lue dans le corps brut (le désérialiseur, lui, ignore un champ absent du DTO) — jamais un refus général
+     * des champs inconnus. Appelé par les écritures des équipes, des règles de match et des habitudes de match.
+     */
+    protected function refuseUnreadFields(): void
+    {
+        $body = json_decode((string) $this->requestStack->getCurrentRequest()?->getContent(), true);
+        if (!\is_array($body)) {
+            return;
+        }
+        foreach ([
+            'matchDay' => 'Le champ matchDay n\'est plus lu : le jour de match vient de l\'habitude de match de l\'équipe.',
+            'forcedVenueId' => 'Le champ forcedVenueId n\'est plus lu : le gymnase imposé se pose par une règle.',
+            'schedulePlanId' => 'Le champ schedulePlanId n\'est pas lu par cette API.',
+        ] as $field => $message) {
+            if (\array_key_exists($field, $body)) {
+                $this->refuse($message);
+            }
+        }
+    }
+
+    /**
      * SEC-13 — la saison de l'entité ciblée, ou null quand elle n'en porte pas encore
      * une : sur un POST frais la propriété typée `seasonId` n'est pas initialisée (elle
      * l'est plus loin, dans processPost), et y accéder lèverait une Error. On retombe

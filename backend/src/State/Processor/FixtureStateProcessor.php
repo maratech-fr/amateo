@@ -13,6 +13,7 @@ use App\Entity\Fixture;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
+use App\Enum\CompetitionSource;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
@@ -37,6 +38,8 @@ use Symfony\Contracts\Service\Attribute\Required;
  */
 class FixtureStateProcessor extends AbstractStateProcessor
 {
+    private const string FBI_MATCHES_NOT_CREATED = 'Les matchs de cette compétition viennent de FBI : ils ne se créent pas à la main.';
+
     private SocleGuard $socleGuard;
 
     private CompetitionRegistry $competitionRegistry;
@@ -138,11 +141,15 @@ class FixtureStateProcessor extends AbstractStateProcessor
             $this->assertTeamInScope($input->teamId);
             $entity->setTeamId($input->teamId);
         }
+        $this->assertVenueFitsSide(null === $input->homeAway ? null : FixtureHomeAway::from($input->homeAway), '' === $input->venueId ? null : $input->venueId);
         // Lot 7, PR 4a (C55) — à la création, une compétition absente, nulle ou vide range le match dans « Amicaux ».
         if (null === $input->competitionId || '' === $input->competitionId) {
             $entity->setCompetitionId($this->defaultFriendlyFor($entity));
         } else {
             $this->assertCompetitionInScope($input->competitionId);
+            if ($this->isFromFbi($input->competitionId)) {
+                $this->refuse(self::FBI_MATCHES_NOT_CREATED);
+            }
             $entity->setCompetitionId($input->competitionId);
         }
         $this->assertTeamEngaged($entity);
@@ -201,6 +208,13 @@ class FixtureStateProcessor extends AbstractStateProcessor
         $enteredBefore = $this->followUp->isEntered($entity);
         $competitionBefore = $entity->getCompetitionId();
         $homeAwayBefore = $entity->getHomeAway();
+        $this->assertManualRewriteAllowed($entity, $input);
+        // Le gymnase se juge quand le côté ou le gymnase change : un match écrit avant la règle reste modifiable.
+        $sideAfter = null === $input->homeAway ? $homeAwayBefore : FixtureHomeAway::from($input->homeAway);
+        $venueAfter = null === $input->venueId ? $entity->getVenueId() : ('' === $input->venueId ? null : $input->venueId);
+        if ($sideAfter !== $homeAwayBefore || $venueAfter !== $entity->getVenueId()) {
+            $this->assertVenueFitsSide($sideAfter, $venueAfter);
+        }
         if (null !== $input->teamId) {
             $this->assertTeamInScope($input->teamId);
             $entity->setTeamId($input->teamId);
@@ -395,6 +409,57 @@ class FixtureStateProcessor extends AbstractStateProcessor
                 implode(', ', array_map(static fn (array $window): string => \sprintf('%s – %s', $window['startTime'], $window['endTime']), $applicable)),
             ));
         }
+    }
+
+    /**
+     * Le gymnase d'un match est un gymnase du club et de la saison, et seulement à domicile : à l'extérieur, le match
+     * garde la salle reçue de FBI, jamais un gymnase du club. Gymnase lu sous les filtres club et saison (`findOneBy`) :
+     * celui d'un autre club, d'une autre saison ou inexistant est inconnu.
+     */
+    private function assertVenueFitsSide(?FixtureHomeAway $side, ?string $venueId): void
+    {
+        if (null === $venueId) {
+            return;
+        }
+        if (FixtureHomeAway::HOME !== $side) {
+            $this->refuse('Un match à l\'extérieur n\'a pas de gymnase du club.');
+        }
+        if (!$this->entityManager->getRepository(Venue::class)->findOneBy(['id' => $venueId]) instanceof Venue) {
+            $this->refuse('Gymnase inconnu pour ce club.');
+        }
+    }
+
+    /**
+     * Un match d'une compétition FBI vient de la fédération : son équipe, sa compétition, sa date, son adversaire et son
+     * côté ne changent pas à la main (comparaison sur la valeur : l'écran renvoie le match entier). Le poser, le
+     * déplacer, le verrouiller, le marquer « saisi » et le supprimer restent permis. Un match hors FBI n'entre pas dans
+     * une compétition FBI. Jugé avant toute autre garde de la modification.
+     */
+    private function assertManualRewriteAllowed(Fixture $fixture, FixtureInput $input): void
+    {
+        if ($this->followUp->isTracked($fixture)) {
+            $changed = (null !== $input->teamId && $input->teamId !== $fixture->getTeamId())
+                || (null !== $input->competitionId && $input->competitionId !== $fixture->getCompetitionId())
+                || (null !== $input->matchDate && new DateTimeImmutable($input->matchDate)->format('Y-m-d') !== $fixture->getMatchDate()->format('Y-m-d'))
+                || (null !== $input->opponentLabel && $input->opponentLabel !== $fixture->getOpponentLabel())
+                || (null !== $input->homeAway && $input->homeAway !== $fixture->getHomeAway()->value);
+            if ($changed) {
+                $this->refuse('Ce match vient de FBI : son équipe, sa compétition, sa date, son adversaire et son côté ne se modifient pas ici.');
+            }
+
+            return;
+        }
+        if (null !== $input->competitionId && $input->competitionId !== $fixture->getCompetitionId() && $this->isFromFbi($input->competitionId)) {
+            $this->refuse(self::FBI_MATCHES_NOT_CREATED);
+        }
+    }
+
+    /** La compétition vient de FBI (source FBI) ; une compétition introuvable est jugée ailleurs. */
+    private function isFromFbi(string $competitionId): bool
+    {
+        $competition = '' === $competitionId ? null : $this->entityManager->find(Competition::class, $competitionId);
+
+        return $competition instanceof Competition && CompetitionSource::FBI === $competition->getSource();
     }
 
     /** Le nom HUMAIN du gymnase pour un message 422, ou un repli neutre s'il est introuvable. */

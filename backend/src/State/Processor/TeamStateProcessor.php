@@ -84,6 +84,7 @@ class TeamStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): Team
     {
+        $this->refuseUnreadFields();
         // P1-3 — cap payant aux portes de création : au-delà du cap de l'offre effective, refus
         // 422 nommant le palier supérieur. Découverte/Bêta/démo (cap null) passent sans test.
         $this->assertWithinTeamCap();
@@ -122,6 +123,7 @@ class TeamStateProcessor extends AbstractStateProcessor
      */
     protected function updateEntityFromInput(object $entity, object $input): void
     {
+        $this->refuseUnreadFields();
         $entity->setSportCategoryId($input->sportCategoryId ?? '33333333-3333-3333-3333-333333333333');
         $entity->setPriorityTierId($input->priorityTierId ?? 1);
         if (null !== $input->tierOrder) {
