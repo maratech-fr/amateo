@@ -6,7 +6,10 @@ namespace App\Tests\Security;
 
 use App\Entity\Coach;
 use App\Entity\Reservation;
+use App\Entity\Schedule;
+use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
+use App\Enum\LockLevel;
 use App\Enum\TeamLevel;
 use App\Plans\LoadFeasibility;
 use App\Tests\LoadsVersionDecorTrait;
@@ -24,7 +27,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Abus nommés : recharger le planning de saison EN VIGUEUR pour annuler un changement de coach (refusé 409
  * `load_blocked`, et la capacité le dit avant le clic, mot pour mot) ; « Retravailler » puis « Charger » la version née
  * de « Retravailler » pour ramener l'ancien coach (accepté, le coach reste le nouveau). Un plan de période, lui, garde
- * « Charger » sur sa version en vigueur.
+ * « Charger » sur sa version en vigueur. Et le changement acquis se prend aussi en validant une version de travail non
+ * régénérée : la fenêtre l'annonce, la validation l'adopte sans déplacer de séance, rien n'attend plus.
  *
  * Décor : {@see LoadsVersionDecorTrait} (copies prises par le vrai `PlanStates::capture`, geste par la route
  * `POST /api/schedules/{id}/load`, « Retravailler » par `POST /api/schedules/{id}/rework`). Angle jumeau, cité :
@@ -184,6 +188,49 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
         self::assertSame($inForce->getId(), $this->loadedOf($noel), 'l\'étoile passe sur la version en vigueur');
     }
 
+    /**
+     * (6) Valider une version de travail non régénérée, après un changement de coach, prend le changement : rien n'attend
+     * plus, aucune séance n'a bougé, les séances des U13 sont tenues par Camille, la date du changement de froid est posée.
+     */
+    public function testValidatingAWorkVersionNotRegeneratedTakesThePendingCoachChangeWithoutMovingASession(): void
+    {
+        [$u13, $camille, $inForce, $work] = $this->reworkedAfterACoachChange();
+        $before = $this->placesOf($inForce->getId());
+
+        $this->client->request('POST', '/api/schedules/' . $work . '/validate', [], [], [
+            'HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+        ], '{}');
+
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'valider la version de travail — corps : ' . $this->client->getResponse()->getContent());
+        $this->client->request('GET', '/api/schedule_plans/' . $this->soclePlanId . '/pending-changes', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'HTTP_ACCEPT' => 'application/json']);
+        $pending = $this->loadResponse();
+        self::assertSame([false, false, []], [$pending['pending'] ?? null, $pending['hasWorkVersion'] ?? null, $pending['changes'] ?? null], 'rien n\'attend plus la validation — lu : ' . json_encode($pending));
+        self::assertSame($before, $this->placesOf($work), 'aucune séance n\'a bougé (équipe, gymnase, jour, heure, durée, verrou)');
+        self::assertSame(
+            [$camille->getId()],
+            array_values(array_unique(array_column($this->em->getConnection()->fetchAllAssociative('SELECT coach_id FROM schedule_slot_template WHERE schedule_id = ? AND team_id = ?', [$work, $u13->getId()]), 'coach_id'))),
+            'les séances des U13 sont tenues par Camille',
+        );
+        self::assertNotNull($this->loadScalar('SELECT cold_changed_at FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'la date du changement de froid est posée');
+    }
+
+    /** (7) La fenêtre de validation de cette version de travail annonce le nouveau coach des U13. */
+    public function testTheValidationImpactOfAWorkVersionNotRegeneratedAnnouncesTheNewCoach(): void
+    {
+        [$u13, $camille, , $work] = $this->reworkedAfterACoachChange();
+
+        $this->client->request('GET', '/api/schedules/' . $work . '/validate-impact', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'HTTP_ACCEPT' => 'application/json']);
+
+        self::assertResponseIsSuccessful();
+        $coachChanges = $this->loadResponse()['coachChanges'] ?? null;
+        self::assertIsArray($coachChanges);
+        self::assertSame(
+            [[$u13->getId(), $camille->getId()]],
+            array_map(static fn (array $change): array => [$change['teamId'] ?? null, $change['coachId'] ?? null], $coachChanges),
+            'la fenêtre annonce Camille, nouveau coach des U13 — lu : ' . json_encode($coachChanges),
+        );
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -211,6 +258,44 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
         $conn->executeStatement(
             'INSERT INTO team_coach (id, created_at, updated_at, club_id, season_id, team_id, coach_id, role) VALUES (gen_random_uuid(), now(), now(), ?, ?, ?, ?, \'MAIN\')',
             [$this->clubId, $this->seasonId, $team->getId(), $coach->getId()],
+        );
+    }
+
+    /**
+     * Le décor de (6) et (7) : les U13, tenus par Eden, ont une séance le lundi 18:00 au Gymnase Nord dans l'en vigueur ;
+     * ils passent à Camille, sans valider ; « Retravailler » fait naître la version de travail (non régénérée).
+     *
+     * @return array{Team, Coach, Schedule, string} U13, Camille, l'en vigueur, la version de travail
+     */
+    private function reworkedAfterACoachChange(): array
+    {
+        $u13 = $this->loadTeam('U13');
+        [$eden, $camille] = $this->twoCoaches();
+        $this->setMainCoach($u13, $eden);
+        $nord = $this->loadVenue('Gymnase Nord');
+        $inForce = $this->loadVersionOf($this->soclePlanId);
+        $this->em->persist((new ScheduleSlotTemplate)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setScheduleId($inForce->getId())
+            ->setTeamId($u13->getId())->setVenueId($nord->getId())->setCoachId($eden->getId())->setDayOfWeek(1)
+            ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::NONE));
+        $this->em->flush();
+        $this->choosePlanVersion($inForce);
+        $this->makeLoaded($inForce);
+        $this->setMainCoach($u13, $camille);
+
+        $this->client->request('POST', '/api/schedules/' . $inForce->getId() . '/rework', [], [], [
+            'HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+        ], '{}');
+        self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'décor : « Retravailler » — corps : ' . $this->client->getResponse()->getContent());
+
+        return [$u13, $camille, $inForce, (string) ($this->loadResponse()['id'] ?? '')];
+    }
+
+    /** @return list<array<string, mixed>> la place de chaque séance de la version, sans son identifiant ni son coach */
+    private function placesOf(string $versionId): array
+    {
+        return $this->em->getConnection()->fetchAllAssociative(
+            'SELECT team_id, venue_id, day_of_week, start_time, duration_minutes, lock_level FROM schedule_slot_template WHERE schedule_id = ? ORDER BY team_id, day_of_week, start_time',
+            [$versionId],
         );
     }
 
