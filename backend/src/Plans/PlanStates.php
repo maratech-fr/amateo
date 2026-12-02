@@ -158,6 +158,10 @@ final class PlanStates
      */
     public function restore(string $planId, PlanState $state): void
     {
+        // Une copie qui range encore les passerelles au plan n'est pas convertie : la charger perdrait ses coches en silence.
+        if (\array_key_exists('TeamLink', $state->toArray())) {
+            throw new LogicException(\sprintf('La copie à charger dans le plan %s porte encore les passerelles de l\'ancienne forme : jouez la commande app:plans:convert-structure-links.', $planId));
+        }
         $plan = $this->planOf($planId);
         $type = SchedulePlanType::from($plan['type']);
         $families = $this->withoutDeadReferences($planId, $state)->toArray();
