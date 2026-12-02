@@ -230,10 +230,10 @@ final class Lot11StructureLinksConversionTest extends KernelTestCase
         self::assertSame(0, $code, 'la conversion des copies réussit : ' . $output);
         self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM schedule_state WHERE (data::jsonb -> \'TeamLink\') IS NOT NULL'), 'aucune copie ne garde la famille TeamLink');
         self::assertSame(0, (int) $admin->fetchOne('SELECT COUNT(*) FROM schedule_state WHERE (data::jsonb -> \'PlanTeamLink\') IS NULL'), 'toute copie porte la famille PlanTeamLink, même vide');
-        self::assertSame([
+        self::assertSame($this->sortedById([
             PlanTeamLink::lineId($seasonPlan, self::GONE_KEPT) => $this->box(self::T2, self::T16, self::GONE_KEPT, 'HARD'),
             PlanTeamLink::lineId($seasonPlan, self::L1) => $this->box(self::T1, self::T2, self::L1, 'PREFERRED'),
-        ], $this->boxesOf($admin, self::VERSION), 'version en vigueur du planning de saison : la case du couple présent, et celle du couple disparu aux deux équipes vivantes, rien pour celui dont une équipe a disparu');
+        ]), $this->boxesOf($admin, self::VERSION), 'version en vigueur du planning de saison : la case du couple présent, et celle du couple disparu aux deux équipes vivantes, rien pour celui dont une équipe a disparu');
         self::assertSame([
             PlanTeamLink::lineId(self::PV, self::L1) => $this->box(self::T1, self::T2, self::L1, 'HARD'),
         ], $this->boxesOf($admin, self::PV_VERSION), 'version de la Toussaint : la copie devient la case de la passerelle de structure du couple, à l\'intensité de la copie ; le couple disparu n\'est pas écrit');
@@ -448,6 +448,21 @@ final class Lot11StructureLinksConversionTest extends KernelTestCase
             ksort($box);
             $boxes[(string) $id] = $box;
         }
+        ksort($boxes);
+
+        return $boxes;
+    }
+
+    /**
+     * L'attendu trié par identifiant de case, comme `boxesOf()` trie le constaté : l'ordre de la famille ne compte pas,
+     * chaque case et chacun de ses champs restent comparés à l'identique.
+     *
+     * @param array<string, array<string, mixed>> $boxes
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function sortedById(array $boxes): array
+    {
         ksort($boxes);
 
         return $boxes;
