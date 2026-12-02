@@ -22016,7 +22016,7 @@
                         "description": "Unknown plan, or another club's (never an existence oracle)"
                     },
                     "409": {
-                        "description": "A period plan, no version in force, nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)"
+                        "description": "A period plan, no version in force, a work version is open (code=work_version_open), nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)"
                     }
                 },
                 "summary": "Validate the pending changes of the season plan without regenerating (body: confirmChanges)"
@@ -22496,7 +22496,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Version pointed as the plan in force; COMPLETED siblings are archived"
+                        "description": "Version pointed as the plan in force; COMPLETED siblings are archived; a season version validated while another one is in force adopts what waits, without moving a session"
                     },
                     "401": {
                         "description": "Unauthorized"
@@ -22516,7 +22516,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger \u2014 read-only, open to any member.",
+                        "description": "What validating this version changes: the matches that lose their venue, the cold settings of the working state of the day that differ from the version in force, family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger \u2014 read-only, open to any member.",
                         "content": {
                             "application/json": {
                                 "schema": {

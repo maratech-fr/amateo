@@ -86,7 +86,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'postApiScheduleValidate',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived'),
+                    '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived; a season version validated while another one is in force adopts what waits, without moving a session'),
                     '401' => $unauthorized,
                     '409' => new Response('The schedule is not COMPLETED, not the loaded version, or a sibling is generating'),
                 ],
@@ -96,7 +96,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiScheduleValidateImpact',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings that differ from the version in force family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger — read-only, open to any member.', [
+                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings of the working state of the day that differ from the version in force, family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger — read-only, open to any member.', [
                         'type' => 'object',
                         'properties' => [
                             'orphanedFixtures' => ['type' => 'integer', 'description' => 'Home matches that will go back to « à placer » on validation'],
@@ -202,7 +202,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     '401' => $unauthorized,
                     '403' => new Response('Not a manager of the club'),
                     '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
-                    '409' => new Response('A period plan, no version in force, nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)'),
+                    '409' => new Response('A period plan, no version in force, a work version is open (code=work_version_open), nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)'),
                 ],
                 summary: 'Validate the pending changes of the season plan without regenerating (body: confirmChanges)',
             )),

@@ -10,6 +10,7 @@ use App\Access\Module;
 use App\Entity\Fixture;
 use App\Entity\Schedule;
 use App\Enum\ScheduleStatus;
+use App\Plans\PendingChanges;
 use App\Plans\PlanChanges;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
@@ -42,7 +43,10 @@ use Throwable;
  * (season versions share calendarEntryId=null, a period's versions share that
  * period's id): the plan holds the one version that counts, not a graveyard.
  * Validating never deletes a period plan and needs no token, whatever cold
- * change it brings (ADR-0008); the request body is ignored. A sibling still
+ * change it brings (ADR-0008); the request body is ignored. Validating a
+ * season version while another one is in force also adopts what waits since
+ * (the working state of the day, by {@see PendingChanges::apply}): no session
+ * moves, nothing waits afterwards. A sibling still
  * generating blocks the choice (409) — a running solve cannot be deleted out
  * from under the worker.
  */
@@ -66,6 +70,7 @@ final class ValidateScheduleController extends AbstractController implements Sea
         private readonly ValidationImpact $validationImpact,
         private readonly ClockInterface $clock,
         private readonly StructureMark $structureMark,
+        private readonly PendingChanges $pendingChanges,
     ) {}
 
     // SEC-13 — la cible est le Schedule nommé dans l'URL (id de version).
@@ -225,6 +230,12 @@ final class ValidateScheduleController extends AbstractController implements Sea
             // copiées à sa naissance, ne suivent pas le socle qui entre en vigueur (ADR-0008).
             if ($socleChanges) {
                 $this->planComposition->ensureLines($schedule->getSeasonId());
+            }
+            // La structure décide, le planning suit : la version qui entre en vigueur adopte ce qui attend depuis sa
+            // naissance (sa copie, le coach de ses séances, son entrée figée), sans déplacer de séance. Après les lignes
+            // manquantes : son entrée figée se recalcule sur le plan complet.
+            if ($socleChanges && null !== $currentlyChosen) {
+                $this->pendingChanges->apply($planId);
             }
             // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
             $this->structureMark->markWhereChecked($schedule->getClubId(), $schedule->getSeasonId(), $changes);
