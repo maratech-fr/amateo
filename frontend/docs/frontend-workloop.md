@@ -525,12 +525,11 @@ déjà partie d'un groupe de mutualisation. »).
 ### 6.7 quater « Régénérer » un overlay repart des données en cours ; « Charger » (lot verrous V1/V1bis, lot conception 5)
 
 `PlanningToolbar` expose **« Charger cette version »** (icône `History`, §3.1 de [`planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md)) quand
-`selected.capabilities.canLoad` est vrai — une version **terminée**, rien en cours dans la saison, plan non validé,
-version chargeable, et qui n'est **pas déjà** la version chargée de son plan (le geste ne changerait rien : il n'est pas
+`selected.capabilities.canLoad` est vrai — une version **terminée**, rien en cours dans la saison,
+version chargeable (jamais la version en vigueur d'un plan de saison : le serveur sert `canLoad: false` et le motif en `loadBlockedReason`), et qui n'est **pas déjà** la version chargée de son plan (le geste ne changerait rien : il n'est pas
 offert) ; la même capacité pour le socle et pour une période. Version non chargeable : `loadBlockedReason` en dit le
 motif. Le clic ouvre une `ConfirmDialog` **NON destructive** (`destructive={false}`) dont le texte (`texts.ts`,
-`loadVersionDescription`) annonce que les réglages du planning reviennent à ceux de la version sans créer ni supprimer
-équipe, gymnase ou coach, et — s'il y a des modifications non générées — `loadVersionUnsavedLost` ; il ne nomme plus la
+`loadVersionDescription`) annonce que les séances et les réglages du planning reviennent à ceux de la version, et que la structure du club (équipes, gymnases, coachs, coach principal compris) ne change pas, et — s'il y a des modifications non générées — `loadVersionUnsavedLost` (« Les réglages modifiés depuis la génération seront perdus. ») ; il ne nomme plus la
 version. Confirmé, `POST /api/schedules/{id}/load` (`useLoadVersion`) rend l'état de travail, pose le pointeur serveur,
 sans générer, et invalide la liste des versions ainsi que les équipes, gymnases, coachs et catégories.
 
