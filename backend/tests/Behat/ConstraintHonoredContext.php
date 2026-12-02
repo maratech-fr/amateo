@@ -32,7 +32,7 @@ final class ConstraintHonoredContext extends BaseContext
 
     private const string TEAM_NAME = 'SM1';
 
-    private const int POLL_INTERVAL_SECONDS = 5;
+    private const int POLL_INTERVAL_SECONDS = 1;
 
     private const int TIMEOUT_SECONDS = 650;
 

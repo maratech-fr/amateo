@@ -11,6 +11,11 @@ services:
   frontend-dev:
     restart: "no"
     ports: !reset []
+    # Vite seul, sans `npm ci` : le volume `frontend_node_modules` naît neuf avec le projet
+    # (un par job CI), rempli depuis l'image tooling bâtie sur le même verrou. Un worktree nu ne
+    # lève jamais `frontend-dev` (stack-resolve refuse `make -C frontend dev|e2e` en nu).
+    command: >-
+      sh -lc 'exec npm run dev -- --host 0.0.0.0'
   php-fpm:
     restart: "no"
   nginx:

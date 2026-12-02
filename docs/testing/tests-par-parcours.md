@@ -19,9 +19,11 @@
 - **E2E = parcours navigateur + les contrôles que seul le navigateur peut faire** (contraste,
   reflow, en-têtes nginx, hit-testing, pixel-diff, flux SSE Mercure).
 - **Réduire le nombre sans baisser la qualité** — règle de retrait au §3. Deux scénarios qui paient
-  la même génération se fondent : le second devient une ligne « Alors » du premier. Sous le plafond
+  la même mise en place chère (une génération, un petit club, un décor de plusieurs objets créés puis supprimés) se fondent : le second devient une ligne « Quand / Alors » du premier. Sous le plafond
   de temps d'une suite (`test-time-ceiling.json`), l'ordre est : accélérer, fusionner, puis
   question au fondateur ; le plafond ne remonte que sur sa ligne datée dans le corps de la PR.
+- **Une variante se range selon sa mise en place.** Elle partage la mise en place du scénario : elle devient une ligne « Quand / Alors » de ce scénario, et ne coûte rien de plus. Elle demande une autre mise en place : elle devient une ligne d'« Exemples », qui rejoue mise en place et nettoyage et que le cliquet de volume compte (`make test-volume`). Un pas ne boucle jamais sur des variantes qui rejouent une mise en place : ce serait une ligne d'« Exemples » cachée au cliquet. Exemple : « réservé » et « libre » partagent la mise en place, deux lignes « Quand / Alors » ; « période » demande un plan de période, donc une autre mise en place : une ligne d'« Exemples », comptée.
+- **Une ligne d'« Exemples » coûte un scénario entier.** Son prix est le champ `seconds` de sa clé dans `test-volume-ceiling.json`, mesuré sur la VM de CI par `make behat-temps`. Un plan qui ajoute des scénarios ou des lignes d'exemples écrit ce prix dans son budget de temps.
 - **Décor réaliste** : la préparation passe par l'API (le geste réel du gestionnaire) ; le SQL
   direct est réservé au nettoyage et au pointage.
 - **Les parcours décrivent comment PENSE le gestionnaire**, pas ce que fait Amateo : un écart entre
@@ -395,10 +397,10 @@ chantiers à comportement serveur avancent en parallèle.
 | Falsification | `tank` | Couper la garde et voir le rouge, la rétablir et voir le vert, puis jouer les suites de la zone touchée | À la fin |
 
 - **Prendre** : `make epreuve-status`, puis `make epreuve-up WT=<worktree>`. Une seule suite :
-  `vendor/bin/behat --suite=<nom>` dans le conteneur PHP de la stack d'épreuve (`make -C backend
-  behat` joue tout et redémarre les workers).
+  `make -C backend behat SUITE=<nom>` (sans `SUITE`, il joue tout) ; la base `amateo_behat` est
+  recréée à chaque run et `vendor/bin/behat` lancé à la main est refusé par la garde de Behat.
 - **Rendre** : aucun run Behat en cours (on attend sa fin : un run tué laisse des générations
-  fantômes) ; `make epreuve-down` ; son travail commité dans son worktree ; une ligne au rapport —
+  fantômes, un verrou et un `backend/.env.local` marqué — gestes dans `backend/docs/commands.md` §Behat a sa base) ; `make epreuve-down` ; son travail commité dans son worktree ; une ligne au rapport —
   suite jouée, verdict, durée. L'occupant suivant repart d'une base PostgreSQL vide et reseedée
   (`epreuve-up` la refait à chaque montée).
 - **Redis garde ses volumes à la descente** : file Messenger et verrous de génération et de

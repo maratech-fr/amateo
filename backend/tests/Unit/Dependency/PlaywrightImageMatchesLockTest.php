@@ -18,6 +18,10 @@ use Symfony\Component\Yaml\Yaml;
  * `@playwright/test` en `1.63.0` — les navigateurs préinstallés dans l'image ne
  * correspondaient plus au client qui les lance.
  *
+ * Le service `e2e` se construit depuis `docker/e2e/Dockerfile`, qui part de
+ * l'image officielle : la version vit dans `docker-compose.yml`, en argument de
+ * build `services.e2e.build.args.PLAYWRIGHT_IMAGE` — c'est elle que ce test lit.
+ *
  * Le job e2e de la CI (et `visual-baselines.yml`) tourne désormais DANS cette
  * image : une dérive rougirait aussi la CI, mais seulement au lancement de la
  * suite, après le démarrage de toute la stack, avec une erreur de navigateur
@@ -52,7 +56,7 @@ final class PlaywrightImageMatchesLockTest extends TestCase
             . "de @playwright/test (%s dans frontend/package-lock.json).\n"
             . 'Une dérive = « Executable doesn\'t exist » au premier `make -C frontend e2e`, et la CI '
             . "ne l'attrape pas (elle installe son propre navigateur, cache keyé sur le lock).\n"
-            . 'Correctif : aligner le tag du service « %s » sur `mcr.microsoft.com/playwright:v%s-noble`.',
+            . 'Correctif : aligner l\'argument de build `PLAYWRIGHT_IMAGE` du service « %s » sur `mcr.microsoft.com/playwright:v%s-noble`.',
             $image,
             $inImage,
             $locked,
@@ -62,8 +66,9 @@ final class PlaywrightImageMatchesLockTest extends TestCase
     }
 
     /**
-     * Le tag d'image du service e2e, lu dans le YAML (pas au regex sur le brut :
-     * plusieurs services portent une image, seul « e2e » fait foi ici).
+     * L'image de base du service e2e, lue dans le YAML (pas au regex sur le brut :
+     * plusieurs services portent une image, seul « e2e » fait foi ici) — argument de
+     * build `PLAYWRIGHT_IMAGE`, en mapping (`KEY: valeur`) ou en liste (`- KEY=valeur`).
      */
     private function e2eImageTag(): string
     {
@@ -75,8 +80,21 @@ final class PlaywrightImageMatchesLockTest extends TestCase
             \sprintf('Le service « %s » a disparu de docker-compose.yml.', self::SERVICE),
         );
 
-        $image = $compose['services'][self::SERVICE]['image'] ?? null;
-        self::assertIsString($image, \sprintf('Le service « %s » n’a plus de clé `image`.', self::SERVICE));
+        $args = $compose['services'][self::SERVICE]['build']['args'] ?? null;
+        self::assertIsArray($args, \sprintf(
+            'Le service « %s » n’a pas de `build.args` : l’image e2e se construit depuis docker/e2e/Dockerfile, sa base en argument `PLAYWRIGHT_IMAGE`.',
+            self::SERVICE,
+        ));
+
+        $image = $args['PLAYWRIGHT_IMAGE'] ?? null;
+        if (null === $image) {
+            foreach ($args as $entry) {
+                if (\is_string($entry) && str_starts_with($entry, 'PLAYWRIGHT_IMAGE=')) {
+                    $image = substr($entry, \strlen('PLAYWRIGHT_IMAGE='));
+                }
+            }
+        }
+        self::assertIsString($image, \sprintf('Le service « %s » n’a pas d’argument de build `PLAYWRIGHT_IMAGE`.', self::SERVICE));
 
         return $image;
     }

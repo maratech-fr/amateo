@@ -37,7 +37,7 @@ jetable créée à la volée) — raison documentée dans le test lui-même.
   vérification **manuelle**, pré-merge, jouée par un humain sur la stack de dev, pas un gate
   automatisé (la CI garde son propre `migrate` sur base neuve, qui ne rejoue jamais un `down()`).
 - **Hors `with-sandbox.sh`** : ce wrapper bascule le mode play (`.env.local` + redémarrage de
-  workers) pour viser le bac à sable Behat partagé — inutile et indésirable ici, puisque le drill
+  workers) pour viser le bac à sable partagé — inutile et indésirable ici, puisque le drill
   ne touche déjà ni `amateo_local` ni le bac à sable.
 
 ## Usage
