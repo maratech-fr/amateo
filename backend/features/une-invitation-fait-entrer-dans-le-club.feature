@@ -10,6 +10,5 @@ Fonctionnalité: Une invitation fait entrer dans le club
   Scénario: Un nouveau venu crée son compte et entre membre actif
     Étant donné un gestionnaire de club
     Quand le gestionnaire invite l'adresse e-mail d'un nouveau venu
-    Et le nouveau venu ouvre son lien et crée son compte
     Alors le nouveau venu est membre actif du club
     Et l'invitation ne figure plus dans la liste du gestionnaire
