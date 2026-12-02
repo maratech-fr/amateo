@@ -39,9 +39,6 @@ final class StrongDeletionAbuseTest extends WebTestCase
 
     private KernelBrowser $client;
 
-    /** La version du planning de saison qui porte les séances verrouillées des créneaux du décor. */
-    private ?Schedule $slotVersion = null;
-
     /**
      * Deux coachs liés chacun à une équipe : leurs annonces sont identiques (une ligne « équipe coachée », les mêmes
      * plannings). Le jeton de l'un ne supprime pas l'autre — le cas qui fait rougir une empreinte qui oublie l'objet.
@@ -117,21 +114,22 @@ final class StrongDeletionAbuseTest extends WebTestCase
     }
 
     /**
-     * Deux créneaux du même mardi 18:00, chacun dans son gymnase, portent la même séance verrouillée : leurs annonces se
-     * lisent ligne pour ligne pareilles. Le jeton de l'un ne supprime pas l'autre.
+     * Deux créneaux du Gymnase Nord le même mardi 18:00 (deux demi-terrains) portent la même séance verrouillée : leurs
+     * annonces sont identiques, seul l'objet diffère. Le jeton de l'un ne supprime pas l'autre — le cas qui fait rougir
+     * une empreinte qui oublie l'objet.
      */
     public function testATokenOfAnotherSlotDoesNotConfirm(): void
     {
-        $team = $this->deletionTeam('U13M1');
-        $north = $this->lockedSlot($this->deletionVenue('Gymnase Nord'), $team);
-        $south = $this->lockedSlot($this->deletionVenue('Gymnase Sud'), $team);
-        $tokenOfNorth = $this->impactOf('venue_training_slots', $north->getId())['confirmToken'] ?? null;
-        self::assertIsString($tokenOfNorth, 'l\'annonce du créneau du Nord sert un jeton');
+        $north = $this->deletionVenue('Gymnase Nord');
+        $first = $this->lockedSlot($north, $this->deletionTeam('U13M1'));
+        $second = $this->slot($north);
+        $tokenOfFirst = $this->impactOf('venue_training_slots', $first->getId())['confirmToken'] ?? null;
+        self::assertIsString($tokenOfFirst, 'l\'annonce du premier demi-terrain sert un jeton');
 
-        self::assertSame(409, $this->deleteObject('venue_training_slots', $south->getId(), $tokenOfNorth), 'le jeton du Nord ne confirme pas la suppression du Sud');
+        self::assertSame(409, $this->deleteObject('venue_training_slots', $second->getId(), $tokenOfFirst), 'le jeton du premier ne confirme pas la suppression du second');
         self::assertSame('impact_to_confirm', $this->responseJson()['code'] ?? null);
-        self::assertTrue($this->rowExists('venue_training_slot', $south->getId()), 'le créneau du Sud reste');
-        self::assertTrue($this->rowExists('venue_training_slot', $north->getId()), 'celui du Nord aussi');
+        self::assertTrue($this->rowExists('venue_training_slot', $second->getId()), 'le second demi-terrain reste');
+        self::assertTrue($this->rowExists('venue_training_slot', $first->getId()), 'le premier aussi');
     }
 
     /** Un créneau d'un autre club, qui porte une séance verrouillée : même 404 qu'un créneau inconnu, à l'annonce et à la suppression. */
@@ -239,27 +237,31 @@ final class StrongDeletionAbuseTest extends WebTestCase
         return $season;
     }
 
-    /** Un créneau du mardi 18:00 au gymnase donné, du planning de saison, qui porte la séance verrouillée de `$team`. */
-    private function lockedSlot(Venue $venue, Team $team): VenueTrainingSlot
+    /** Un créneau du mardi 18:00 au gymnase donné, dans le planning de saison. */
+    private function slot(Venue $venue): VenueTrainingSlot
     {
         $this->scopeGucToClub($this->club->getId());
+        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
+            ->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(1);
+        $this->em()->persist($slot);
+        $this->em()->flush();
+
+        return $slot;
+    }
+
+    /** Un créneau du mardi 18:00 au gymnase donné, qui porte la séance verrouillée de `$team` dans une version du planning de saison. */
+    private function lockedSlot(Venue $venue, Team $team): VenueTrainingSlot
+    {
+        $slot = $this->slot($venue);
         $em = $this->em();
-        $planId = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
-        $at = new DateTimeImmutable('18:00');
-        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId($planId)
-            ->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime($at)->setDurationMinutes(90)->setCapacity(1);
-        $em->persist($slot);
-        $version = $this->slotVersion;
-        if (!$version instanceof Schedule || $version->getSchedulePlanId() !== $planId) {
-            $version = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V1')
-                ->setSchedulePlanId($planId)->setStatus(ScheduleStatus::COMPLETED);
-            $em->persist($version);
-            $this->slotVersion = $version;
-        }
+        $version = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V1')
+            ->setSchedulePlanId($slot->getSchedulePlanId())->setStatus(ScheduleStatus::COMPLETED);
+        $em->persist($version);
         $em->flush();
         $em->persist((new ScheduleSlotTemplate)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setScheduleId($version->getId())->setTeamId($team->getId())->setVenueId($venue->getId())
-            ->setDayOfWeek(2)->setStartTime($at)->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
+            ->setDayOfWeek(2)->setStartTime($slot->getStartTime())->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
         $em->flush();
 
         return $slot;
