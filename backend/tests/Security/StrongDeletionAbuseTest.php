@@ -39,6 +39,23 @@ final class StrongDeletionAbuseTest extends WebTestCase
 
     private KernelBrowser $client;
 
+    /** @return iterable<string, array{string, string}> */
+    public static function routesReadingAPathId(): iterable
+    {
+        foreach (['venues', 'teams', 'coaches', 'venue_training_slots', 'calendar_entries'] as $route) {
+            yield 'annonce ' . $route => ['GET', '/api/' . $route . '/%s/deletion-impact'];
+        }
+        yield 'annonce de la grille' => ['GET', '/api/plan_venues/%s/grid-impact'];
+        foreach (['venues', 'teams', 'coaches', 'venue_training_slots'] as $route) {
+            yield 'suppression ' . $route => ['DELETE', '/api/' . $route . '/%s'];
+        }
+        yield 'charger' => ['POST', '/api/schedules/%s/load'];
+        yield 'retravailler' => ['POST', '/api/schedules/%s/rework'];
+        yield 'valider' => ['POST', '/api/schedules/%s/validate'];
+        yield 'annonce de la validation' => ['GET', '/api/schedules/%s/validate-impact'];
+        yield 'valider les modifications en attente' => ['POST', '/api/schedule_plans/%s/apply-pending-changes'];
+    }
+
     /**
      * Deux coachs liés chacun à une équipe : leurs annonces sont identiques (une ligne « équipe coachée », les mêmes
      * plannings). Le jeton de l'un ne supprime pas l'autre — le cas qui fait rougir une empreinte qui oublie l'objet.
@@ -181,23 +198,6 @@ final class StrongDeletionAbuseTest extends WebTestCase
 
         self::assertSame(404, $unknown[0], 'témoin : un identifiant inconnu est introuvable');
         self::assertSame($unknown, $malformed, 'un identifiant mal formé : même statut, même corps qu\'un identifiant inconnu');
-    }
-
-    /** @return iterable<string, array{string, string}> */
-    public static function routesReadingAPathId(): iterable
-    {
-        foreach (['venues', 'teams', 'coaches', 'venue_training_slots', 'calendar_entries'] as $route) {
-            yield 'annonce ' . $route => ['GET', '/api/' . $route . '/%s/deletion-impact'];
-        }
-        yield 'annonce de la grille' => ['GET', '/api/plan_venues/%s/grid-impact'];
-        foreach (['venues', 'teams', 'coaches', 'venue_training_slots'] as $route) {
-            yield 'suppression ' . $route => ['DELETE', '/api/' . $route . '/%s'];
-        }
-        yield 'charger' => ['POST', '/api/schedules/%s/load'];
-        yield 'retravailler' => ['POST', '/api/schedules/%s/rework'];
-        yield 'valider' => ['POST', '/api/schedules/%s/validate'];
-        yield 'annonce de la validation' => ['GET', '/api/schedules/%s/validate-impact'];
-        yield 'valider les modifications en attente' => ['POST', '/api/schedule_plans/%s/apply-pending-changes'];
     }
 
     protected function setUp(): void
