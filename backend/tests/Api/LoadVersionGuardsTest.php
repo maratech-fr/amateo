@@ -17,7 +17,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * `POST /api/schedules/{id}/load`, pour tout plan, et ses refus sont nommés. La version d'un autre club répond le
  * même 404 qu'une version inconnue ; une version non terminée, sans copie, ou pendant une génération répond 409 ; sous un
  * socle en vigueur, une autre version se charge (PR 5). La capacité `canLoad` vaut le verdict. Les deux anciennes routes,
- * `regenerate-from` et `load-locks`, n'existent plus. Une autre version d'un plan de période validé se charge aussi
+ * `regenerate-from` et `load-locks`, n'existent plus. La version en vigueur d'un plan de SAISON ne se recharge pas :
+ * `Security/StructureDecidesPlanningFollowsTest`. Une autre version d'un plan de période validé se charge aussi
  * (lot 6, PR 9) : `Security/LoadedVersionIsTheOnlyEditableTest::testLoadingAnotherVersionOfAValidatedPeriodKeepsItInForceAndNotEditable`.
  *
  * Le Membre (403) est joué par `Security/MemberWriteSweepTest`, la saison archivée par `Security/SeasonReadonlyTest` ;
@@ -101,6 +102,18 @@ final class LoadVersionGuardsTest extends WebTestCase
         $this->loadVersionOf($this->soclePlanId, ScheduleStatus::GENERATING, withCopy: false);
 
         $this->assertRefusedAndAnnounced($v1->getId(), 'charger pendant une génération');
+    }
+
+    /** « Charger » une version de période attend la génération de cette période : 409 `generation_in_progress`. */
+    public function testLoadingAPeriodVersionIsRefusedWhileThatPeriodGenerates(): void
+    {
+        $this->loadTeam('SM1');
+        $noel = $this->loadPeriodPlan('Vacances de Noël', '2026-12-19', '2027-01-03');
+        $v1 = $this->loadVersionOf($noel);
+        $this->loadVersionOf($noel, ScheduleStatus::GENERATING, withCopy: false);
+
+        $this->assertRefusedAndAnnounced($v1->getId(), 'charger une version de période pendant sa génération');
+        self::assertSame('generation_in_progress', $this->loadResponse()['code'] ?? null);
     }
 
     /**
