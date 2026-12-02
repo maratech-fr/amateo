@@ -40,3 +40,27 @@ Fonctionnalité: Valider des modifications sans régénérer
       | le coach principal des U13M1 confié à Eden           | une incohérence sur la séance des U13M1 au même moment qu'Eden, qui nomme sa règle | dit que les séances des U13M1 seront tenues par Eden           |
       | le coach principal des U13M1 retiré                  | aucune incohérence                                                                 | dit que les U13M1 n'auront plus de coach principal             |
       | les U13M1 passés à 3 séances                         | 1 séance manquante pour les U13M1                                                  | ne nomme aucun changement de coach                             |
+
+  Plan du scénario: Une version de travail se supprime ou se valide ; validée sans régénérer, elle prend la modification qui attend
+    Supprimée, une version de travail rend la main à la précédente. Tant qu'une version de travail est ouverte,
+    « Ne pas retravailler le planning » est refusé. Valider la version de travail sans la régénérer prend la
+    modification : la fenêtre de validation l'annonce, aucune séance ne bouge, plus rien n'attend.
+    Étant donné un petit club dont le planning de saison est en vigueur, Eden coach principal des U13F1
+    Et <modification>, sans valider
+    Quand je retravaille le planning de saison
+    Et je supprime la version de travail
+    Alors le planning en vigueur est de nouveau la version chargée, et la modification attend toujours
+    Quand je retravaille le planning de saison
+    Et une nouvelle version est générée, puis supprimée
+    Alors la version née de « Retravailler » est de nouveau la version chargée, et une version de travail est ouverte
+    Et « Ne pas retravailler le planning » est refusé : une version de travail est ouverte
+    Quand je demande ce que change la validation de la version de travail
+    Alors la fenêtre de validation <annonce>
+    Quand je valide la version de travail
+    Alors rien n'attend plus la validation
+    Et les séances de la version validée sont à la même place qu'au planning en vigueur, celles des U13M1 tenues par <coach>
+
+    Exemples:
+      | modification                                         | annonce                                                        | coach          |
+      | le coach principal des U13M1 confié à un coach libre | dit que les séances des U13M1 seront tenues par le coach libre | le coach libre |
+      | le coach principal des U13M1 retiré                  | dit que les U13M1 n'auront plus de coach principal             | personne       |
