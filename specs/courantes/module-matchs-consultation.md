@@ -55,14 +55,26 @@ le layout — la nav des onglets reste inchangée.
   enchaînés ; bande « sans heure » en tête pour un AWAY sans heure ni habitude) ; bande `AwayList`
   (détail : salle fichier, n° rencontre, rôle coach) ; radar `ConflictRadar` en dernier. Mode
   échange : Échap désarme, les candidates (autres domiciles PLACED) portent un anneau, les autres
-  s'estompent. **Ouvrir un extérieur** (clic grille ou crayon de la bande) : un extérieur IMPORTÉ
-  (FBI `externalRef` ou canal API `ffbbRencontreId`, `lib/fixtureOrigin.ts::isImportedFixture`)
-  s'ouvre en LECTURE SEULE (`AwayFixtureCard` — logo fédéral de l'adversaire (repli initiales) +
+  s'estompent. **Ouvrir un extérieur** (clic grille ou crayon de la bande) : un extérieur SUIVI par
+  la fédération (`fbiTracked`, seul critère, `lib/fixtureOrigin.ts::isEditableAway` ; les références d'import n'y
+  entrent pas) s'ouvre en LECTURE SEULE (`AwayFixtureCard` — logo fédéral de l'adversaire (repli initiales) +
   libellé, lieu, adresse postale du gymnase (rendue SEULEMENT si le lien apparié la porte — jamais
   une ligne vide), date, coup d'envoi, durée, trajet, statut, aucun bouton de modification, « la
-  fédération en est la source ») ; un extérieur SAISI À
-  LA MAIN reste éditable (`FixtureFormDialog`), même logique côté grille et côté bande — une seule
+  fédération en est la source ») ; un extérieur NON suivi (amical saisi à
+  la main) reste éditable (`FixtureFormDialog`), même logique côté grille et côté bande — une seule
   maison (`openAway`).
+- **Ce qui s'écrit à la main sur un match (`FixtureStateProcessor`, 422)** : la mise en place d'un match fédéral
+  vient de FBI seule. (1) Aucun match ne se crée ni ne se range dans une compétition de source FBI
+  (`assertManualRewriteAllowed`, `isFromFbi`) ; un amical, ou une compétition créée à la main, reste libre. (2) Un
+  match suivi par la fédération (`FederalFollowUp::isTracked`) ne change ni d'équipe, ni de compétition, ni de date,
+  ni d'adversaire, ni de côté : comparaison sur la valeur, l'écran renvoie le match entier ; le poser, le déplacer,
+  le verrouiller, le marquer « saisi » et le supprimer restent permis. Aucune exception pour la coupe : sa date se
+  change dans FBI et arrive par l'import. (3) Le gymnase d'un match (`assertVenueFitsSide`) n'existe qu'à
+  domicile et est un gymnase du club ET de la saison (lu sous les filtres, `findOneBy`) ; à l'extérieur le match
+  garde la salle reçue de FBI (`fbiVenueLabel`), jamais un gymnase du club ; en modification, jugé seulement quand
+  le côté ou le gymnase change (un match écrit avant la règle reste modifiable). Côté écrans : « Ajouter un match »
+  (`FixtureFormDialog`) n'offre aucune compétition FBI (« Amicaux » reste) ; le panneau d'un match suivi
+  (`PlacementPanel`) n'a pas « Modifier », seulement « Supprimer ».
 - **Refus serveur du placement (D2)** : `FixtureStateProcessor::assertVenueAccessAllowed` (geste
   gestionnaire, create ET update d'un domicile) refuse en 422 (0, P4-300) toute rencontre — amical
   compris — posée dans un gymnase couvert par une FERMETURE du calendrier (`venue_closed`) à sa

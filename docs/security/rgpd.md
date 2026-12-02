@@ -129,12 +129,15 @@ Le nom, le mail, le téléphone et le genre d'un coach vivent sur sa ligne `coac
   lignes de coach** (`--coach` répété, une par saison où elle entraîne) : `App\Structure\PersonEraser::erase($clubId,
   $coachIds)` joue tout dans une transaction, sous le contexte du club, sur toutes les saisons du club (lecture seule
   comprise). Une ligne inconnue ou d'un autre club : refus (code 1), rien ne bouge.
-  - **Homonymes** : une ligne du même nom qui n'est pas désignée n'est JAMAIS effacée (elle peut être celle d'une
-    homonyme) ; la sortie la nomme par identifiant (`sameNameCoachIds`), `--dry-run` compris, pour que le support
-    relance avec elle si c'est la même personne.
-  - **Limite écrite, tant qu'elle n'est pas levée** : `sameNameCoachIds` ne repère les lignes que par le nom.
-    Une ligne d'une autre saison dont le nom a été corrigé entre-temps n'est pas signalée, ni une ligne qui partage
-    l'e-mail ou le téléphone d'une ligne désignée : le support vérifie lui-même qu'il a désigné toutes les lignes.
+  - **Homonymes et même contact** : une ligne du club, toutes saisons, qui n'est pas désignée n'est JAMAIS effacée ;
+    la sortie la nomme par identifiant, `--dry-run` compris, pour que le support relance avec elle si c'est la même
+    personne. Deux repérages : le même nom (`sameNameCoachIds` : elle peut être une homonyme) et le même e-mail
+    (casse et espaces ignorés) ou le même téléphone (`sameContactCoachIds`, `PersonEraser::sameContactCoachIds` :
+    un nom corrigé d'une saison à l'autre ne la cache plus). Un e-mail ou un téléphone absent ou vide n'est jamais
+    « le même » ; la requête est bornée au club (`club_id` en clause), un même contact dans un autre club n'est
+    jamais signalé.
+  - **Limite écrite** : le support vérifie lui-même qu'il a désigné toutes les lignes de la personne si elles
+    n'ont ni le même nom ni le même contact (nom corrigé ET e-mail ou téléphone changés).
   - Ce qui est **effacé** : les lignes `coach` désignées (cascade de suppression d'un coach), le commentaire de leurs
     doléances, leurs jetons de collecte (resynchronisés), leurs diagnostics qui portent leur identifiant, leurs
     liens de coach principal, de joueur et leurs règles dans les copies du froid des versions (`schedule_state`),
