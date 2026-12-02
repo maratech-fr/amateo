@@ -336,7 +336,7 @@ final class PendingChangesApplyContext extends BaseContext
             \is_array($this->impact['coachChanges'] ?? null) ? $this->impact['coachChanges'] : ['absent'],
         );
         if ([[$this->smallClubTeamIds['U13M1'], '' === $this->successorCoachId ? null : $this->successorCoachId]] !== $read) {
-            throw new RuntimeException(\sprintf('la fenêtre de validation devrait %s ; lu : %s', $coach, json_encode($this->impact['coachChanges'] ?? null, \JSON_UNESCAPED_UNICODE)));
+            throw new RuntimeException(\sprintf('la fenêtre de validation devrait annoncer « %s » ; lu : %s', $coach, json_encode($this->impact['coachChanges'] ?? null, \JSON_UNESCAPED_UNICODE)));
         }
     }
 
