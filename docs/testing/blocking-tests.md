@@ -468,11 +468,13 @@ qui le désigne. Chute attendue si « Charger » écrit une ligne désignée par
 se lit et s'écrit pour le plan nommé : le plan d'un autre club est refusé en 422, même réponse qu'un plan inconnu, et
 sa règle ne bouge ni ne se lit par lui ; un Membre (403), une saison archivée (409) et des minutes hors bornes (422)
 ne la touchent pas. Chute attendue si un `schedulePlanId` d'un autre club écrit ou lit chez lui) ·
-`Api/TeamMatchDayAndForcedVenueTest` (axes *sens des contraintes* et *contrat backend↔engine*, lot conception 9 PR 6 —
-le jour de match n'a qu'un porteur, l'habitude, et le gymnase imposé la règle « impose ce gymnase » : un `matchDay` ou
-un `forcedVenueId` envoyé à l'API des équipes est ignoré, jamais servi ni refusé ; la demande au moteur porte
-`teams[].forcedVenueId` nul et `teams[].matchDay` = jour de l'habitude, nul sans habitude. Chute attendue si un champ
-d'équipe reporte encore un jour de match ou un gymnase imposé au moteur) ·
+`Api/TeamMatchDayAndForcedVenueTest` (axes *sens des contraintes* et *contrat backend↔engine*, lot conception 9 PR 6,
+lot 6 « Restes » — un champ envoyé que l'API ne lit pas est refusé, jamais ignoré : `matchDay`, `forcedVenueId` ou
+`schedulePlanId` envoyé en création ou en modification aux API des équipes, des règles de match et des habitudes de
+match vaut un 422 qui nomme le champ, rien n'est écrit ; le jour de match n'a qu'un porteur, l'habitude, et la demande
+au moteur porte `teams[].forcedVenueId` nul et `teams[].matchDay` = jour de l'habitude, nul sans habitude. Chute
+attendue si l'un de ces champs est accepté en silence, ou si un champ d'équipe reporte encore un jour de match ou un
+gymnase imposé au moteur) ·
 `Integration/Migration/Lot4MigrationChainTest` (axe *generation pipeline*, lot conception 4 PR 1 — le décor
 des quinze références, écrit en SQL dans le schéma figé d'avant le lot 4 [`tests/Fixtures/lot-4/`], chargé
 dans une base dédiée par référence, donne les mêmes demandes une fois toutes les migrations jouées ; la
@@ -584,6 +586,13 @@ planning de saison s'écrit et se relit avec l'identifiant de son plan ; `schedu
 qu'un plan inconnu, rien n'est écrit chez l'un ni chez l'autre, et la même requête avec le plan du club passe. Chute
 attendue si une route retombe sur le planning de saison sans qu'on le nomme, ou distingue un plan d'un autre club
 d'un plan inconnu) ·
+`Security/ConstraintScopeTargetTenantIsolationTest` (axe *tenant isolation*, test d'abus, lot conception 6 Restes PR 1 —
+une règle de planning [`POST`/`PUT /api/constraints`] dont la cible est l'équipe, le coach ou le gymnase d'un autre
+club est refusée 422 au message de sa portée [« Équipe inconnue pour ce club. », « Entraîneur inconnu pour ce
+club. », « Gymnase inconnu pour ce club. »] : rien n'est écrit à la création, la cible enregistrée ne bouge pas à la
+correction ; témoin, la même règle vers l'objet du club passe ; une règle de club créée avec une cible la perd ; une
+fermeture de gymnase visant un autre club garde son propre message. `scope_target_id` n'a pas de clé étrangère, seule
+la route la tient. Chute attendue si une portée accepte une cible sans la chercher dans le club) ·
 `Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
 de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
 de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la

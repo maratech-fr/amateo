@@ -65,7 +65,7 @@ describe("AwayList (P1-4 PR E2 — l'extérieur visible)", () => {
     const user = userEvent.setup();
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    render(<AwayList fixtures={[away()]} teams={teams} habits={[]} onEdit={onEdit} onDelete={onDelete} />);
+    render(<AwayList fixtures={[away({ fbiTracked: false })]} teams={teams} habits={[]} onEdit={onEdit} onDelete={onDelete} />);
 
     await user.click(screen.getByRole("button", { name: "Modifier le match contre Grenoble" }));
     expect(onEdit).toHaveBeenCalledOnce();
@@ -77,11 +77,11 @@ describe("AwayList (P1-4 PR E2 — l'extérieur visible)", () => {
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "fx-away" }));
   });
 
-  // ── Correctif 3b — un extérieur IMPORTÉ ouvre en LECTURE SEULE (« Voir »), pas en édition ─────
-  it("un extérieur IMPORTÉ (externalRef) porte « Voir » (œil), jamais « Modifier » (crayon)", async () => {
+  // ── Restes A2 — un extérieur SUIVI par la fédération (fbiTracked) ouvre en LECTURE SEULE (« Voir ») ; le seul critère ─────
+  it("un extérieur SUIVI (fbiTracked), même sans référence d'import, porte « Voir » (œil), jamais « Modifier » (crayon)", async () => {
     const user = userEvent.setup();
     const onEdit = vi.fn();
-    render(<AwayList fixtures={[away({ externalRef: "777" })]} teams={teams} habits={[]} onEdit={onEdit} onDelete={vi.fn()} />);
+    render(<AwayList fixtures={[away({ externalRef: null, ffbbRencontreId: null, fbiTracked: true })]} teams={teams} habits={[]} onEdit={onEdit} onDelete={vi.fn()} />);
 
     // Un extérieur fédéral n'est pas modifiable : le pictogramme dit « Voir », pas « Modifier ».
     expect(screen.queryByRole("button", { name: "Modifier le match contre Grenoble" })).not.toBeInTheDocument();
@@ -89,8 +89,8 @@ describe("AwayList (P1-4 PR E2 — l'extérieur visible)", () => {
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "fx-away" }));
   });
 
-  it("un extérieur SAISI À LA MAIN garde « Modifier » (crayon)", () => {
-    render(<AwayList fixtures={[away({ externalRef: null, ffbbRencontreId: null })]} teams={teams} habits={[]} onEdit={vi.fn()} onDelete={vi.fn()} />);
+  it("un extérieur NON SUIVI, même porteur de références d'import, garde « Modifier » (crayon)", () => {
+    render(<AwayList fixtures={[away({ externalRef: "777", ffbbRencontreId: "r-9", fbiTracked: false })]} teams={teams} habits={[]} onEdit={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Modifier le match contre Grenoble" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Voir le match contre Grenoble" })).not.toBeInTheDocument();
   });

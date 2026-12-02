@@ -179,12 +179,13 @@ final class FixtureApiTest extends WebTestCase
         ]);
         // A forged reviewState in the PUT body is ignored (FixtureInput has no such
         // field); the D6 rule alone drives it — placing treats the fixture.
+        $this->persistVenue(); // un domicile se pose dans un gymnase du club
         $this->putFixture($created['id'], [
             'teamId' => self::TEAM_ID,
             'matchDate' => '2026-11-08',
             'homeAway' => 'HOME',
             'opponentLabel' => 'À placer',
-            'venueId' => '22222222-2222-4222-8222-222222222222',
+            'venueId' => self::VENUE_ID,
             'kickoffTime' => '16:30',
             'status' => 'PLACED',
             'reviewState' => 'NEW',
@@ -203,12 +204,13 @@ final class FixtureApiTest extends WebTestCase
         ]);
 
         // PUT = full replace → resend the required identity fields plus the placement.
+        $this->persistVenue(); // un domicile se pose dans un gymnase du club
         $this->client->request('PUT', '/api/fixtures/' . $created['id'], [], [], $this->authHeaders() + ['CONTENT_TYPE' => 'application/json'], json_encode([
             'teamId' => self::TEAM_ID,
             'matchDate' => '2026-11-08',
             'homeAway' => 'HOME',
             'opponentLabel' => 'À placer',
-            'venueId' => '22222222-2222-4222-8222-222222222222',
+            'venueId' => self::VENUE_ID,
             'kickoffTime' => '16:30',
             'status' => 'PLACED',
         ], \JSON_THROW_ON_ERROR));
@@ -216,7 +218,7 @@ final class FixtureApiTest extends WebTestCase
         $data = $this->responseData();
         self::assertSame('16:30', $data['kickoffTime']);
         self::assertSame('PLACED', $data['status']);
-        self::assertSame('22222222-2222-4222-8222-222222222222', $data['venueId']);
+        self::assertSame(self::VENUE_ID, $data['venueId']);
     }
 
     public function testHandBackToSolverOnUntouchedPlacementEcho(): void
@@ -277,7 +279,7 @@ final class FixtureApiTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
         $reloaded = $this->em->getRepository(Fixture::class)->find($placed['id']);
         self::assertNotNull($reloaded);
-        self::assertSame('22222222-2222-4222-8222-222222222222', $reloaded->getVenueId(), 'la salle n\'a pas été vidée');
+        self::assertSame(self::VENUE_ID, $reloaded->getVenueId(), 'la salle n\'a pas été vidée');
         self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($reloaded, $this->em), 'le statut n\'a pas bougé');
     }
 
@@ -562,6 +564,7 @@ final class FixtureApiTest extends WebTestCase
         // A2 : « Marquer saisi », « Corriger », « Verrouiller », « Rendre au système » sont des PUT d'écho :
         // ils ne posent rien et ne doivent plus buter sur la garde d'accès (cul-de-sac des 422 d'aujourd'hui).
         [$id, $body] = $this->placedOutOfAccess();
+        $this->turnFederal((string) $body['competitionId']);
 
         foreach ([
             'Marquer saisi' => ['status' => 'SUBMITTED'],
@@ -578,6 +581,7 @@ final class FixtureApiTest extends WebTestCase
     {
         // D3bis : un match VALIDATED à l'import garde toujours la sortie « Corriger ».
         [$id, $body] = $this->placedOutOfAccess();
+        $this->turnFederal((string) $body['competitionId']);
         $fixture = $this->em->find(Fixture::class, $id);
         self::assertInstanceOf(Fixture::class, $fixture);
         $this->stageFixture($fixture, FixtureStatus::VALIDATED, new DateTimeImmutable, $this->em);
@@ -684,6 +688,7 @@ final class FixtureApiTest extends WebTestCase
     {
         // A2 : les étapes indisponibilité et fermeture restent à chaque PUT, seule l'étape accès s'allège.
         [$id, $body] = $this->placedOutOfAccess();
+        $this->turnFederal((string) $body['competitionId']);
         $this->persistClosure('2026-11-07', '2026-11-07', 'Fermeture mairie');
 
         $this->putFixture($id, ['status' => 'SUBMITTED'] + $body);
@@ -855,11 +860,13 @@ final class FixtureApiTest extends WebTestCase
         self::assertSame(['status' => 'PLACED', 'fbiTracked' => false], array_intersect_key($this->responseData(), ['status' => true, 'fbiTracked' => true]), 'le match reste « Placé », non suivi');
 
         $this->scopeGucToClub($this->club->getId());
-        $championnat = $this->fbiCompetitionFor(self::TEAM_ID, 'Championnat FBI');
+        $championnat = $this->competitionFor(self::TEAM_ID, 'Championnat FBI');
         $away = ['teamId' => self::TEAM_ID, 'competitionId' => $championnat->getId(), 'matchDate' => '2026-12-12', 'homeAway' => 'AWAY', 'opponentLabel' => 'Adversaire', 'kickoffTime' => '15:00'];
         $created = $this->post($away);
         self::assertResponseStatusCodeSame(201);
-        self::assertTrue($created['fbiTracked'] ?? null, 'témoin : un match d\'une compétition FBI est servi suivi');
+        $this->turnFederal($championnat->getId());
+        $this->client->request('GET', '/api/fixtures/' . $created['id'], [], [], $this->authHeaders());
+        self::assertTrue($this->responseData()['fbiTracked'] ?? null, 'témoin : un match d\'une compétition FBI est servi suivi');
         $this->putFixture((string) $created['id'], ['status' => $stage] + $away);
         self::assertResponseStatusCodeSame(200, 'témoin : le même geste sur un match suivi passe : ' . $this->client->getResponse()->getContent());
         self::assertSame($stage, $this->responseData()['status'] ?? null);
@@ -888,12 +895,15 @@ final class FixtureApiTest extends WebTestCase
         self::assertSame(0, (int) $em->getConnection()->fetchOne('SELECT COUNT(*) FROM fixture_federal_tracking WHERE fixture_id = ?', [$placed['id']]), 'aucune ligne de suivi écrite');
         self::assertSame(FixtureStatus::PLACED, $followUp->stageOf($fixture), 'il reste « Placé »');
 
-        $championnat = $this->fbiCompetitionFor(self::TEAM_ID, 'Championnat FBI');
+        $championnat = $this->competitionFor(self::TEAM_ID, 'Championnat FBI');
         $tracked = $this->post(['teamId' => self::TEAM_ID, 'competitionId' => $championnat->getId(), 'matchDate' => '2026-12-12', 'homeAway' => 'AWAY', 'opponentLabel' => 'Adversaire', 'kickoffTime' => '15:00']);
         self::assertResponseStatusCodeSame(201);
+        $this->turnFederal($championnat->getId());
         $this->scopeGucToClub($this->club->getId());
         $em = self::getContainer()->get(EntityManagerInterface::class);
         $followUp = self::getContainer()->get(FederalFollowUp::class);
+        // La compétition en mémoire date d'avant la reprise par la fédération : relue en base.
+        $em->clear();
         $trackedFixture = $em->find(Fixture::class, (string) $tracked['id']);
         self::assertInstanceOf(Fixture::class, $trackedFixture);
         $followUp->markValidated($trackedFixture, new DateTimeImmutable);
@@ -902,18 +912,24 @@ final class FixtureApiTest extends WebTestCase
     }
 
     /**
-     * Abus (lot 7, PR 6b, ligne 33 du plan) : un match déjà saisi dans FBI ne quitte pas sa compétition FBI pour une
-     * compétition hors FBI (créée par `POST /api/competitions`, servie de source `MANUAL`) — 422 au texte du plan, le
-     * match reste dans sa compétition et « saisi ». Témoin : un match encore à saisir de la même compétition y passe,
-     * et n'y est plus suivi. La garde compare la compétition d'avant et celle demandée : renvoyer la sienne passe.
+     * Abus : un match d'une compétition FBI ne quitte jamais sa compétition pour une compétition hors FBI (créée par
+     * `POST /api/competitions`, servie de source `MANUAL`), qu'il soit déjà saisi ou encore à saisir — 422 « Ce match
+     * vient de FBI… », le match reste dans sa compétition et à son stade. Renvoyer sa propre compétition passe (la
+     * garde compare la valeur). Avant la tranche A2, le match encore à saisir passait : il ne passe plus. Second angle
+     * voulu (test d'abus) du plan de scénario de `features/un-match-federal-vient-de-fbi.feature` (« la compétition »),
+     * qui le joue de bout en bout sur un match à placer.
      */
-    public function testAMatchEnteredInFbiNeverLeavesItsCompetitionForOneOutsideFbi(): void
+    public function testAFederalMatchNeverLeavesItsCompetitionEnteredOrNot(): void
     {
         $this->scopeGucToClub($this->club->getId());
-        $championnat = $this->fbiCompetitionFor(self::TEAM_ID, 'Championnat FBI');
+        $championnat = $this->competitionFor(self::TEAM_ID, 'Championnat FBI');
         $away = ['teamId' => self::TEAM_ID, 'competitionId' => $championnat->getId(), 'matchDate' => '2026-12-12', 'homeAway' => 'AWAY', 'opponentLabel' => 'Adversaire', 'kickoffTime' => '15:00'];
+        $second = ['matchDate' => '2026-12-19', 'opponentLabel' => 'Second adversaire'] + $away;
         $entered = (string) $this->post($away)['id'];
         self::assertResponseStatusCodeSame(201);
+        $toEnter = (string) $this->post($second)['id'];
+        self::assertResponseStatusCodeSame(201);
+        $this->turnFederal($championnat->getId());
         $this->putFixture($entered, ['status' => 'SUBMITTED'] + $away);
         self::assertResponseStatusCodeSame(200, 'témoin : le match est saisi dans FBI');
         $this->putFixture($entered, ['status' => 'SUBMITTED'] + $away);
@@ -924,23 +940,17 @@ final class FixtureApiTest extends WebTestCase
         $manual = $this->responseData();
         self::assertSame('MANUAL', $manual['source'] ?? null, 'une compétition créée à la main est servie hors FBI');
 
-        // Sans renvoyer le stade d'abord : seule cette garde parle (le refus « non suivi » ne juge qu'un stade demandé).
-        $this->putFixture($entered, ['competitionId' => (string) $manual['id']] + $away);
-        self::assertResponseStatusCodeSame(422, 'le changement de compétition seul est refusé');
-        self::assertSame('Ce match est déjà saisi dans FBI : il ne peut pas quitter sa compétition.', $this->firstViolation());
-
-        $this->putFixture($entered, ['status' => 'SUBMITTED', 'competitionId' => (string) $manual['id']] + $away);
-
-        self::assertResponseStatusCodeSame(422);
-        self::assertSame('Ce match est déjà saisi dans FBI : il ne peut pas quitter sa compétition.', $this->firstViolation());
-        $this->client->request('GET', '/api/fixtures/' . $entered, [], [], $this->authHeaders());
-        self::assertSame(['competitionId' => $championnat->getId(), 'status' => 'SUBMITTED'], array_intersect_key($this->responseData(), ['competitionId' => true, 'status' => true]), 'le match reste dans sa compétition, saisi');
-
-        $toEnter = (string) $this->post(['matchDate' => '2026-12-19', 'opponentLabel' => 'Second adversaire'] + $away)['id'];
-        self::assertResponseStatusCodeSame(201);
-        $this->putFixture($toEnter, ['competitionId' => (string) $manual['id'], 'matchDate' => '2026-12-19', 'opponentLabel' => 'Second adversaire'] + $away);
-        self::assertResponseStatusCodeSame(200, 'témoin : un match encore à saisir change de compétition : ' . $this->client->getResponse()->getContent());
-        self::assertFalse($this->responseData()['fbiTracked'] ?? null, 'hors FBI, il n\'est plus suivi');
+        foreach ([
+            'saisi, compétition seule' => [$entered, ['competitionId' => (string) $manual['id']] + $away, 'SUBMITTED'],
+            'saisi, avec son stade' => [$entered, ['status' => 'SUBMITTED', 'competitionId' => (string) $manual['id']] + $away, 'SUBMITTED'],
+            'encore à saisir' => [$toEnter, ['competitionId' => (string) $manual['id']] + $second, 'UNPLACED'],
+        ] as $case => [$id, $body, $stage]) {
+            $this->putFixture($id, $body);
+            self::assertResponseStatusCodeSame(422, $case . ' : ' . $this->client->getResponse()->getContent());
+            self::assertSame('Ce match vient de FBI : son équipe, sa compétition, sa date, son adversaire et son côté ne se modifient pas ici.', $this->firstViolation(), $case);
+            $this->client->request('GET', '/api/fixtures/' . $id, [], [], $this->authHeaders());
+            self::assertSame(['competitionId' => $championnat->getId(), 'status' => $stage, 'fbiTracked' => true], array_intersect_key($this->responseData(), ['competitionId' => true, 'status' => true, 'fbiTracked' => true]), $case . ' : le match reste dans sa compétition, à son stade, suivi');
+        }
 
         $this->client->request('GET', '/api/competitions', [], [], $this->authHeaders());
         self::assertResponseIsSuccessful();
@@ -1071,12 +1081,13 @@ final class FixtureApiTest extends WebTestCase
             'homeAway' => 'HOME',
             'opponentLabel' => 'Boucle manuelle',
         ]);
+        $this->persistVenue(); // un domicile se pose dans un gymnase du club
         $body = [
             'teamId' => self::TEAM_ID,
             'matchDate' => $date,
             'homeAway' => 'HOME',
             'opponentLabel' => 'Boucle manuelle',
-            'venueId' => '22222222-2222-4222-8222-222222222222',
+            'venueId' => self::VENUE_ID,
             'kickoffTime' => '16:30',
             'status' => 'PLACED',
         ];
@@ -1261,11 +1272,23 @@ final class FixtureApiTest extends WebTestCase
 
     private function createCompetition(): string
     {
-        // Un championnat de la fédération : ses matchs sont suivis (« Marquer saisi », « validé »).
+        // Un championnat créé par le club (source MANUAL) : ses matchs se créent à la main et passent les accès
+        // match comme tout match de compétition. Un match FBI ne se crée plus par l'API : {@see self::turnFederal}.
         $this->scopeGucToClub($this->club->getId());
-        $competition = $this->fbiCompetitionFor(self::TEAM_ID, 'Championnat', CompetitionType::CHAMPIONSHIP);
+        $competition = $this->competitionFor(self::TEAM_ID, 'Championnat', CompetitionType::CHAMPIONSHIP);
 
         return $competition->getId();
+    }
+
+    /**
+     * La fédération reprend la compétition après la création de ses matchs : le décor d'un match FBI, qui ne se crée
+     * plus à la main (« Les matchs de cette compétition viennent de FBI »). Même geste que `fbiCompetitionFor`.
+     */
+    private function turnFederal(string $competitionId): void
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
+        self::assertSame(1, $connection->executeStatement('UPDATE competition SET source = \'FBI\' WHERE id = ?', [$competitionId]), 'décor : la compétition devient FBI');
     }
 
     /**

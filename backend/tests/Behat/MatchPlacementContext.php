@@ -933,13 +933,24 @@ final class MatchPlacementContext extends BaseContext
             $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => $name, 'competitionType' => 'CHAMPIONSHIP'], $this->token),
             'championnat ' . $name,
         );
-        // Lot 7, PR 6b : le championnat de l'équipe vient de la fédération (source FBI) — ses matchs, même créés à la
-        // main, sont suivis : « saisi » s'y écrit. Une compétition créée par l'API naît MANUAL.
-        $this->dbalExec(\sprintf('UPDATE competition SET source = \'FBI\' WHERE id = \'%s\'', $this->competitionId), true);
+        // Une compétition créée par l'API naît MANUAL : ses matchs se créent et changent de compétition à la main.
         $this->fxSat = $this->createdId(
             $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $this->saturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Adversaire du championnat', 'competitionId' => $this->competitionId], $this->token),
             'match de championnat créé à la main',
         );
+    }
+
+    /**
+     * Lot 7, PR 6b : la compétition passe de source FBI, comme quand l'import la reprend (`Competition.php:221-225`) ;
+     * ses matchs sont alors suivis (« saisi » s'y écrit) et viennent de FBI.
+     */
+    #[When('/^la fédération reprend « (?P<name>[^»]+) »$/u')]
+    public function laFederationReprend(string $name): void
+    {
+        $this->dbalExec(\sprintf('UPDATE competition SET source = \'FBI\' WHERE id = \'%s\'', $this->competitionId), true);
+        if ('FBI' !== $this->dbalScalar(\sprintf('SELECT source AS behatval FROM competition WHERE id = \'%s\'', $this->competitionId), true)) {
+            throw new RuntimeException(\sprintf('« %s » devait passer de source FBI', $name));
+        }
     }
 
     /** Le geste « Modifier le match » : l'option « Amicaux » envoie `""` quand l'écran ne connaît pas encore la compétition d'office. */

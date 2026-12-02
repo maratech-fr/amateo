@@ -6,12 +6,14 @@ namespace App\Tests\Unit\State\Processor;
 
 use App\Dto\ConstraintInput;
 use App\Entity\Constraint;
+use App\Entity\Team;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\State\Processor\AbstractStateProcessor;
 use App\State\Processor\ConstraintStateProcessor;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
@@ -107,6 +109,12 @@ final class ConstraintStateProcessorTest extends TestCase
         // services), so bypass the constructor — its deps (SeasonResolver, guards)
         // are all final and unmockable.
         $processor = new ReflectionClass(ConstraintStateProcessor::class)->newInstanceWithoutConstructor();
+        // La garde de la cible lit l'objet visé sous les filtres : ici, il est du club.
+        $repository = $this->createMock(EntityRepository::class);
+        $repository->method('findOneBy')->willReturn(new Team);
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->method('getRepository')->willReturn($repository);
+        new ReflectionProperty(AbstractStateProcessor::class, 'entityManager')->setValue($processor, $em);
         $method = new ReflectionMethod($processor, 'updateEntityFromInput');
         $method->setAccessible(true);
         $method->invoke($processor, $entity, $input);

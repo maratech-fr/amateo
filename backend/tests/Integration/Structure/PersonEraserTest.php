@@ -231,6 +231,94 @@ final class PersonEraserTest extends KernelTestCase
         self::assertCount(1, $this->em->getRepository(TeamCoach::class)->findBy(['coachId' => $this->decor['coachPast']]), 'et son lien d\'équipe de la saison passée');
     }
 
+    /**
+     * Lot 6, Restes (A6) : une fiche du club, d'une autre saison, au nom corrigé, qui porte le même e-mail qu'une fiche
+     * désignée (et un autre téléphone) est SIGNALÉE par son identifiant (`sameContactCoachIds`), à l'essai à blanc comme
+     * à l'effacement, et n'est jamais effacée : elle garde nom, e-mail et téléphone. Le même nom ne la trouverait pas.
+     * « Même e-mail » ignore la casse et les espaces autour : la fiche signalée le porte en majuscules, entouré d'espaces.
+     */
+    public function testALineOfAnotherSeasonWithACorrectedNameAndTheSameEmailIsSignalledNeverErased(): void
+    {
+        $this->seedErasureDecor();
+        $sameEmail = '  ' . mb_strtoupper($this->decor['email']) . ' ';
+        $correctedId = $this->seedContactLine($this->decor['club'], $this->decor['previous'], $sameEmail, '0611111111');
+
+        $this->assertSignalledAtDryRunAndErasure([$correctedId], 'même e-mail, casse et espaces ignorés');
+
+        $kept = $this->em->find(Coach::class, $correctedId);
+        self::assertInstanceOf(Coach::class, $kept, 'la fiche de même e-mail n\'est pas effacée');
+        self::assertSame(['Camile', 'Durand', $sameEmail, '0611111111'], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'elle garde nom, e-mail et téléphone, tels que saisis');
+    }
+
+    /**
+     * Lot 6, Restes (A6) : une fiche du club au nom corrigé qui porte le même téléphone (et un autre e-mail) est signalée,
+     * jamais effacée. « Même téléphone » ignore les espaces autour : la fiche signalée le porte entouré d'espaces.
+     */
+    public function testALineWithACorrectedNameAndTheSamePhoneIsSignalledNeverErased(): void
+    {
+        $this->seedErasureDecor();
+        $correctedId = $this->seedContactLine($this->decor['club'], $this->decor['previous'], 'autre.' . $this->decor['uid'] . '@exemple.fr', ' ' . $this->decor['phone'] . '  ');
+
+        $this->assertSignalledAtDryRunAndErasure([$correctedId], 'même téléphone');
+
+        self::assertInstanceOf(Coach::class, $this->em->find(Coach::class, $correctedId), 'la fiche de même téléphone n\'est pas effacée');
+    }
+
+    /**
+     * Lot 6, Restes (A6) : une fiche du club qui n'a ni le même e-mail ni le même téléphone n'est pas signalée ; une
+     * fiche désignée SANS e-mail ni téléphone ne signale pas les autres fiches sans contact (deux contacts absents ne
+     * sont pas « le même »), qu'ils soient absents (NULL) ou stockés vides (`''`, blancs) : l'entité accepte un contact
+     * vide et la reprise de saison le recopie tel quel. Le cas NULL ne prouve pas le cas vide (`NULL IN ('')` ne
+     * matche jamais en SQL) : seul le cas vide garde le filtre des contacts vides de {@see PersonEraser}.
+     */
+    public function testALineWithNeitherTheSameEmailNorTheSamePhoneIsNotSignalled(): void
+    {
+        $this->seedErasureDecor();
+        $this->seedContactLine($this->decor['club'], $this->decor['previous'], 'autre.' . $this->decor['uid'] . '@exemple.fr', '0611111111');
+
+        $this->assertSignalledAtDryRunAndErasure([], 'ni e-mail ni téléphone en commun');
+
+        $this->scopeGucToClub($this->decor['club']);
+        $lou = $this->newCoach($this->decor['club'], $this->decor['current'], 'Lou', 'Bernard');
+        $this->em->flush();
+        $louId = $lou->getId();
+        $this->em->clear();
+        self::assertNull($this->em->find(Coach::class, $this->decor['dominique'])?->getEmail(), 'témoin : Dominique n\'a pas d\'e-mail');
+        $this->em->clear();
+        $eraser = self::getContainer()->get(PersonEraser::class);
+        self::assertSame([], $eraser->sameContactCoachIdsOf($this->decor['club'], [$louId]), 'essai à blanc : une fiche sans contact ne signale pas celles qui n\'en ont pas non plus');
+        self::assertSame([], $eraser->erase($this->decor['club'], [$louId])['sameContactCoachIds'], 'effacement : idem');
+        $this->em->clear();
+
+        $this->seedContactLine($this->decor['club'], $this->decor['previous'], '', '');
+        $blankId = $this->seedContactLine($this->decor['club'], $this->decor['current'], '', '   ');
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertSame([], $eraser->sameContactCoachIdsOf($this->decor['club'], [$blankId]), 'essai à blanc : une fiche aux contacts vides ne signale pas celles aux contacts vides');
+        self::assertSame([], $eraser->erase($this->decor['club'], [$blankId])['sameContactCoachIds'], 'effacement : idem pour les contacts vides');
+    }
+
+    /**
+     * Isolation entre clubs (abus) — Lot 6, Restes (A6) : la fiche d'un AUTRE club qui porte le même e-mail et le même
+     * téléphone qu'une fiche désignée n'est jamais signalée, ni à l'essai à blanc ni à l'effacement, même appelé depuis
+     * le contexte de cet autre club ; elle reste. Signalée, elle livrerait au support l'identifiant d'une personne d'un
+     * autre club.
+     */
+    public function testALineOfAnotherClubWithTheSameEmailAndPhoneIsNeverSignalled(): void
+    {
+        $this->seedErasureDecor();
+        $otherClubId = $this->seedContactLine($this->decor['clubB'], $this->decor['seasonB'], $this->decor['email'], $this->decor['phone']);
+
+        $this->scopeGucToClub($this->decor['clubB']);
+        $eraser = self::getContainer()->get(PersonEraser::class);
+        self::assertSame([], $eraser->sameContactCoachIdsOf($this->decor['club'], $this->erasedCoachLines()), 'essai à blanc depuis le contexte du club B : la fiche du club B n\'est pas signalée');
+        $result = $eraser->erase($this->decor['club'], $this->erasedCoachLines());
+        $this->em->clear();
+        self::assertSame([], $result['sameContactCoachIds'], 'effacement depuis le contexte du club B : la fiche du club B n\'est pas signalée');
+
+        $this->scopeGucToClub($this->decor['clubB']);
+        self::assertInstanceOf(Coach::class, $this->em->find(Coach::class, $otherClubId), 'la fiche du club B reste');
+    }
+
     /** Étapes 1 et 3 : la doléance qu'elle a écrite reste, sans son commentaire ; la collecte ouverte désigne le coach suivant. */
     public function testHerWishLosesItsCommentAndTheOpenCollecteNamesTheNextCoach(): void
     {
@@ -734,7 +822,7 @@ final class PersonEraserTest extends KernelTestCase
     /**
      * Le support désigne ses deux lignes de coach, saison en cours et saison passée.
      *
-     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>}
+     * @return array{removedCoachIds: list<string>, blankedWishes: int, rewrittenSchedules: int, rewrittenFeedbacks: int, rewrittenMailboxMessages: int, sameNameCoachIds: list<string>, sameContactCoachIds: list<string>}
      */
     private function erase(): array
     {
@@ -744,6 +832,32 @@ final class PersonEraserTest extends KernelTestCase
         $this->scopeGucToClub($this->decor['club']);
 
         return $result;
+    }
+
+    /** Une fiche de coach au nom corrigé (« Camile Durand »), avec ces contacts : son identifiant. */
+    private function seedContactLine(string $clubId, string $seasonId, ?string $email, ?string $phone): string
+    {
+        $this->scopeGucToClub($clubId);
+        $coach = $this->newCoach($clubId, $seasonId, 'Camile', 'Durand')->setEmail($email)->setPhone($phone);
+        $this->em->flush();
+        $id = $coach->getId();
+        $this->em->clear();
+
+        return $id;
+    }
+
+    /**
+     * Ses deux fiches désignées : l'essai à blanc puis l'effacement signalent exactement `$expected`.
+     *
+     * @param list<string> $expected
+     */
+    private function assertSignalledAtDryRunAndErasure(array $expected, string $case): void
+    {
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertSame($expected, self::getContainer()->get(PersonEraser::class)->sameContactCoachIdsOf($this->decor['club'], $this->erasedCoachLines()), 'essai à blanc (' . $case . ')');
+        $result = $this->erase();
+        self::assertSame($expected, $result['sameContactCoachIds'], 'effacement (' . $case . ')');
+        self::assertSame([], $result['sameNameCoachIds'], 'témoin (' . $case . ') : le même nom ne la trouve pas');
     }
 
     /**

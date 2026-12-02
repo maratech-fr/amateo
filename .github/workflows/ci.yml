@@ -1503,9 +1503,10 @@ jobs:
           # club écrirait chez lui en passant le Lot Gate.
           FILES="$FILES tests/Api/VenueTravelRuleSettingApiTest.php"
           # NR d'axes SENS DES CONTRAINTES et CONTRAT BACKEND-MOTEUR (lot conception 9, PR 6) — le jour de match n'a
-          # qu'un porteur, l'habitude ; le gymnase imposé, la règle « impose ce gymnase » : envoyés à l'API des équipes,
-          # ils sont ignorés, jamais servis, et n'atteignent pas le moteur. Sans ce gate, un script pourrait encore
-          # imposer un gymnase ou un jour de match hors de la règle en passant le Lot Gate.
+          # qu'un porteur, l'habitude ; le gymnase imposé, la règle « impose ce gymnase ». Lot 6 « Restes » : un champ
+          # non lu (matchDay, forcedVenueId, schedulePlanId) envoyé aux API des équipes, des règles de match ou des
+          # habitudes est refusé en 422, rien n'est écrit. Sans ce gate, un script croirait encore imposer un gymnase
+          # ou un jour de match hors de la règle, accepté en silence, en passant le Lot Gate.
           FILES="$FILES tests/Api/TeamMatchDayAndForcedVenueTest.php"
           # NR d'axe GENERATION PIPELINE (lot conception 4, PR 1) — le décor des quinze demandes de
           # référence, écrit en SQL dans le schéma figé d'avant le lot 4, donne les mêmes demandes une
@@ -1629,6 +1630,12 @@ jobs:
           # avec une version d'avant est vide. Sans ce gate, une copie non convertie ferait annoncer « des
           # modifications attendent la validation » à chaque club au déploiement, en passant le Lot Gate.
           FILES="$FILES tests/Integration/Migration/Lot6CopiesConversionTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, Restes PR 1) — une règle de planning
+          # (`/api/constraints`) ne vise jamais l'équipe, le coach ou le gymnase d'un autre club, à la création comme à
+          # la correction (422 nommé par portée, rien d'écrit, cible enregistrée inchangée) ; une règle de club ne garde
+          # aucune cible. `scope_target_id` n'a pas de clé étrangère : sans ce gate, une cible forgée ferait peser une
+          # règle sur l'objet d'un autre club en passant le Lot Gate.
+          FILES="$FILES tests/Security/ConstraintScopeTargetTenantIsolationTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la

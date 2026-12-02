@@ -70,6 +70,7 @@ class MatchConstraintStateProcessor extends AbstractStateProcessor
 
     private function applyInput(MatchConstraint $entity, MatchConstraintInput $input): void
     {
+        $this->refuseUnreadFields();
         // Le scope tranche la forme. CLUB (③), TEAM (④) et COACH (⑤) sont éditables ;
         // FACILITY reste refusé — un scope non honoré par le solveur laisserait une règle
         // inerte et illisible. Refus NOMMÉ (jamais muet).
