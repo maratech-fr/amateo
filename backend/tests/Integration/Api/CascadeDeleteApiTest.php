@@ -195,7 +195,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setTeamId('55555555-5555-4555-8555-555555555555')->setVenueId($venueId)->setDayOfWeek(3)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::SOFT));
 
-        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot, [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot . $this->confirmQuery('venue_training_slots', $slot), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -239,7 +239,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setTeamId('11111111-1111-4111-8111-111111111111')->setVenueId($venueId)->setDayOfWeek(3)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
 
-        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot, [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot . $this->confirmQuery('venue_training_slots', $slot), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();

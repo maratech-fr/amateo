@@ -14,6 +14,7 @@ use App\Entity\Coach;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Plans\SoclePlan;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -43,6 +44,7 @@ final class DeletionImpactController extends AbstractController
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
         private readonly DeletionImpactCounter $counter,
+        private readonly SoclePlan $soclePlan,
     ) {}
 
     #[Route('/api/venues/{id}/deletion-impact', name: 'api_venue_deletion_impact', methods: ['GET'])]
@@ -114,6 +116,31 @@ final class DeletionImpactController extends AbstractController
         }
 
         return $this->serialize($this->counter->forCalendarEntry($entry));
+    }
+
+    /**
+     * Lot 6, Restes — l'annonce de « Vider » et « Reprendre » la grille d'un gymnase dans une période : les séances
+     * verrouillées qui partiront. La ligne se lit comme le geste l'écrit (`VenuePeriodGridActionController`) : en SQL,
+     * le club en clause explicite et sous la RLS, hors filtre de saison (une période de la saison suivante se vise sans
+     * en-tête de saison). Celle d'un autre club répond le même 404 qu'une ligne inconnue, avant le 422 du planning de saison.
+     */
+    #[Route('/api/plan_venues/{id}/grid-impact', name: 'api_plan_venue_grid_impact', methods: ['GET'])]
+    public function grid(string $id): JsonResponse
+    {
+        $clubId = $this->resolveCurrentClubId($this->requestStack);
+        $line = null === $clubId ? false : $this->entityManager->getConnection()->fetchAssociative(
+            'SELECT schedule_plan_id, venue_id FROM plan_venue WHERE id = :id AND club_id = :club',
+            ['id' => $id, 'club' => $clubId],
+        );
+        if (false === $line) {
+            return $this->json(['error' => 'Ressource introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $planId = (string) $line['schedule_plan_id'];
+        if ($this->soclePlan->isSeasonPlan($planId)) {
+            return $this->json(['error' => 'La grille se règle sur une période, pas sur le planning de la saison.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $this->json(['lockedSessions' => $this->counter->lockedSessionsOfGrid($clubId, $planId, (string) $line['venue_id'])]);
     }
 
     private function notFound(): JsonResponse

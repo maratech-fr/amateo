@@ -374,12 +374,23 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiVenueTrainingSlotDeletionImpact',
                 tags: ['Deletion'],
                 responses: [
-                    '200' => new Response('What deleting this availability slot would destroy — announced BEFORE confirmation. Its children never cite the slot id: reservations and the HARD locks they materialised attach by (venue, weekday, start time) AND by LAYER, so the counts are bounded to the slot own layer (season grid vs a period copy). Solver-chosen SOFT/NONE placements are results, never touched. Read-only.'),
+                    '200' => new Response('What deleting this availability slot would destroy — announced BEFORE confirmation. Its children never cite the slot id: reservations and the HARD locks they materialised attach by (venue, weekday, start time) AND by LAYER, so the counts are bounded to the slot own layer (season grid vs a period copy). Solver-chosen SOFT/NONE placements are results, never touched. `lockedSessions` = the locked sessions the slot carries, `{teamName, dayOfWeek, startTime: "HH:MM"}`, once each whatever the number of versions of its plan carrying them (they leave every version, the one in force included), sorted. `strong` = that list is not empty: `DELETE /api/venue_training_slots/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement and nothing written. `confirmToken` = signed fingerprint of the lines and of the reservations and locked sessions themselves. Read-only.'),
                     '401' => $unauthorized,
                     '403' => new Response('Slot belongs to another club'),
                     '404' => $notFound,
                 ],
                 summary: 'Impact of deleting this availability slot, computed server-side',
+            )),
+            '/api/plan_venues/{id}/grid-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiPlanVenueGridImpact',
+                tags: ['Deletion'],
+                responses: [
+                    '200' => new Response('What emptying or resetting the grid of this venue in this period takes away — announced BEFORE confirmation: `lockedSessions`, the locked sessions of the venue in every version of the plan, `{teamName, dayOfWeek, startTime: "HH:MM"}`, once each, sorted. Read outside the season scope (a period of the next season is read without a season header). Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => new Response('Unknown line, or a line of another club (same status, same body)'),
+                    '422' => new Response('The line belongs to the season plan: the grid is set on a period'),
+                ],
+                summary: 'Locked sessions taken away by emptying or resetting a period venue grid',
             )),
             '/api/venues/{id}/deletion-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiVenueDeletionImpact',
