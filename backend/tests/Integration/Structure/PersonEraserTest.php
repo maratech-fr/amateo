@@ -262,7 +262,9 @@ final class PersonEraserTest extends KernelTestCase
     /**
      * Lot 6, Restes (A6) : une fiche du club qui n'a ni le même e-mail ni le même téléphone n'est pas signalée ; une
      * fiche désignée SANS e-mail ni téléphone ne signale pas les autres fiches sans contact (deux contacts absents ne
-     * sont pas « le même »).
+     * sont pas « le même »), qu'ils soient absents (NULL) ou stockés vides (`''`, blancs) : l'entité accepte un contact
+     * vide et la reprise de saison le recopie tel quel. Le cas NULL ne prouve pas le cas vide (`NULL IN ('')` ne
+     * matche jamais en SQL) : seul le cas vide garde le filtre des contacts vides de {@see PersonEraser}.
      */
     public function testALineWithNeitherTheSameEmailNorTheSamePhoneIsNotSignalled(): void
     {
@@ -281,6 +283,13 @@ final class PersonEraserTest extends KernelTestCase
         $eraser = self::getContainer()->get(PersonEraser::class);
         self::assertSame([], $eraser->sameContactCoachIdsOf($this->decor['club'], [$louId]), 'essai à blanc : une fiche sans contact ne signale pas celles qui n\'en ont pas non plus');
         self::assertSame([], $eraser->erase($this->decor['club'], [$louId])['sameContactCoachIds'], 'effacement : idem');
+        $this->em->clear();
+
+        $this->seedContactLine($this->decor['club'], $this->decor['previous'], '', '');
+        $blankId = $this->seedContactLine($this->decor['club'], $this->decor['current'], '', '   ');
+        $this->scopeGucToClub($this->decor['club']);
+        self::assertSame([], $eraser->sameContactCoachIdsOf($this->decor['club'], [$blankId]), 'essai à blanc : une fiche aux contacts vides ne signale pas celles aux contacts vides');
+        self::assertSame([], $eraser->erase($this->decor['club'], [$blankId])['sameContactCoachIds'], 'effacement : idem pour les contacts vides');
     }
 
     /**
