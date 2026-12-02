@@ -83,8 +83,9 @@ Fonctionnalité: Un championnat commencé valide seul ses matchs à domicile
     Et il ne compte pas parmi les matchs à saisir dans FBI
 
   Scénario: Un match posé à la main dans un championnat FBI est suivi, et dé-placé il redevient à saisir
-    Un championnat venu du fichier FBI est suivi par la fédération, même pour un match que le
-    gestionnaire y crée à la main : placé, il est à saisir ; marqué « saisi », il quitte ce compte.
+    Un championnat venu du fichier FBI est suivi par la fédération, même pour un match absent du
+    fichier (créé avant que le championnat passe à FBI) que le gestionnaire pose à la main : placé,
+    il est à saisir ; marqué « saisi », il quitte ce compte.
     Remis « à placer », son suivi repart de « à saisir » : il n'est plus « saisi », et replacé il
     compte de nouveau parmi les matchs à saisir dans FBI.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur

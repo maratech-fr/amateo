@@ -65,7 +65,7 @@ describe("AwayList (P1-4 PR E2 — l'extérieur visible)", () => {
     const user = userEvent.setup();
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    render(<AwayList fixtures={[away()]} teams={teams} habits={[]} onEdit={onEdit} onDelete={onDelete} />);
+    render(<AwayList fixtures={[away({ fbiTracked: false })]} teams={teams} habits={[]} onEdit={onEdit} onDelete={onDelete} />);
 
     await user.click(screen.getByRole("button", { name: "Modifier le match contre Grenoble" }));
     expect(onEdit).toHaveBeenCalledOnce();

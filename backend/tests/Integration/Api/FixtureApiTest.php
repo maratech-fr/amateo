@@ -179,12 +179,13 @@ final class FixtureApiTest extends WebTestCase
         ]);
         // A forged reviewState in the PUT body is ignored (FixtureInput has no such
         // field); the D6 rule alone drives it — placing treats the fixture.
+        $this->persistVenue(); // un domicile se pose dans un gymnase du club
         $this->putFixture($created['id'], [
             'teamId' => self::TEAM_ID,
             'matchDate' => '2026-11-08',
             'homeAway' => 'HOME',
             'opponentLabel' => 'À placer',
-            'venueId' => '22222222-2222-4222-8222-222222222222',
+            'venueId' => self::VENUE_ID,
             'kickoffTime' => '16:30',
             'status' => 'PLACED',
             'reviewState' => 'NEW',
@@ -203,12 +204,13 @@ final class FixtureApiTest extends WebTestCase
         ]);
 
         // PUT = full replace → resend the required identity fields plus the placement.
+        $this->persistVenue(); // un domicile se pose dans un gymnase du club
         $this->client->request('PUT', '/api/fixtures/' . $created['id'], [], [], $this->authHeaders() + ['CONTENT_TYPE' => 'application/json'], json_encode([
             'teamId' => self::TEAM_ID,
             'matchDate' => '2026-11-08',
             'homeAway' => 'HOME',
             'opponentLabel' => 'À placer',
-            'venueId' => '22222222-2222-4222-8222-222222222222',
+            'venueId' => self::VENUE_ID,
             'kickoffTime' => '16:30',
             'status' => 'PLACED',
         ], \JSON_THROW_ON_ERROR));
@@ -216,7 +218,7 @@ final class FixtureApiTest extends WebTestCase
         $data = $this->responseData();
         self::assertSame('16:30', $data['kickoffTime']);
         self::assertSame('PLACED', $data['status']);
-        self::assertSame('22222222-2222-4222-8222-222222222222', $data['venueId']);
+        self::assertSame(self::VENUE_ID, $data['venueId']);
     }
 
     public function testHandBackToSolverOnUntouchedPlacementEcho(): void
@@ -277,7 +279,7 @@ final class FixtureApiTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
         $reloaded = $this->em->getRepository(Fixture::class)->find($placed['id']);
         self::assertNotNull($reloaded);
-        self::assertSame('22222222-2222-4222-8222-222222222222', $reloaded->getVenueId(), 'la salle n\'a pas été vidée');
+        self::assertSame(self::VENUE_ID, $reloaded->getVenueId(), 'la salle n\'a pas été vidée');
         self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($reloaded, $this->em), 'le statut n\'a pas bougé');
     }
 
@@ -1079,12 +1081,13 @@ final class FixtureApiTest extends WebTestCase
             'homeAway' => 'HOME',
             'opponentLabel' => 'Boucle manuelle',
         ]);
+        $this->persistVenue(); // un domicile se pose dans un gymnase du club
         $body = [
             'teamId' => self::TEAM_ID,
             'matchDate' => $date,
             'homeAway' => 'HOME',
             'opponentLabel' => 'Boucle manuelle',
-            'venueId' => '22222222-2222-4222-8222-222222222222',
+            'venueId' => self::VENUE_ID,
             'kickoffTime' => '16:30',
             'status' => 'PLACED',
         ];

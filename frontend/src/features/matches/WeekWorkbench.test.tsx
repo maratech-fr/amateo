@@ -404,7 +404,7 @@ describe("WeekWorkbench — membre non gestionnaire : voit, n'agit pas (2026-10-
   });
 
   it("un gestionnaire, lui, voit « Placer ce week-end » et le panneau de placement", async () => {
-    const sel = fx({ id: "fx-sel", teamId: "team-a", opponentLabel: "AdvSel", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", placementSource: "MANUAL" });
+    const sel = fx({ id: "fx-sel", teamId: "team-a", opponentLabel: "AdvSel", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", placementSource: "MANUAL", fbiTracked: false });
     useMatchesStore.setState({ selectedFixtureId: "fx-sel" });
     renderWorkbench({ weekendFixtures: [sel], allFixtures: [sel], canManage: true });
     expect(await screen.findByRole("button", { name: /Placer ce week-end/ })).toBeInTheDocument();

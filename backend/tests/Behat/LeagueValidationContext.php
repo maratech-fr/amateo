@@ -515,8 +515,14 @@ final class LeagueValidationContext extends BaseContext
         $body = ['teamId' => $this->teamId, 'matchDate' => $this->matchDate, 'homeAway' => 'HOME', 'opponentLabel' => 'Match posé à la main'];
         if (null !== $competitionId) {
             $body['competitionId'] = $competitionId;
+            // Décor : un match FBI ne se crée pas par l'API. Le championnat déposé repasse un instant hors FBI le temps
+            // de créer le match, puis redevient FBI : le match est alors d'un championnat FBI, sans venir du fichier.
+            $this->dbalExec(\sprintf('UPDATE competition SET source = \'MANUAL\' WHERE id = \'%s\'', $competitionId), admin: true);
         }
         $this->manualFixtureId = $this->createdId($this->apiPost('fixtures', $body, $this->token), 'match posé à la main');
+        if (null !== $competitionId) {
+            $this->dbalExec(\sprintf('UPDATE competition SET source = \'FBI\' WHERE id = \'%s\'', $competitionId), admin: true);
+        }
         $this->putManual(['venueId' => $this->venueId, 'kickoffTime' => self::MANUAL_KICKOFF, 'status' => 'PLACED'], 'placer à la main');
     }
 
