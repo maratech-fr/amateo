@@ -235,24 +235,29 @@ final class PersonEraserTest extends KernelTestCase
      * Lot 6, Restes (A6) : une fiche du club, d'une autre saison, au nom corrigé, qui porte le même e-mail qu'une fiche
      * désignée (et un autre téléphone) est SIGNALÉE par son identifiant (`sameContactCoachIds`), à l'essai à blanc comme
      * à l'effacement, et n'est jamais effacée : elle garde nom, e-mail et téléphone. Le même nom ne la trouverait pas.
+     * « Même e-mail » ignore la casse et les espaces autour : la fiche signalée le porte en majuscules, entouré d'espaces.
      */
     public function testALineOfAnotherSeasonWithACorrectedNameAndTheSameEmailIsSignalledNeverErased(): void
     {
         $this->seedErasureDecor();
-        $correctedId = $this->seedContactLine($this->decor['club'], $this->decor['previous'], $this->decor['email'], '0611111111');
+        $sameEmail = '  ' . mb_strtoupper($this->decor['email']) . ' ';
+        $correctedId = $this->seedContactLine($this->decor['club'], $this->decor['previous'], $sameEmail, '0611111111');
 
-        $this->assertSignalledAtDryRunAndErasure([$correctedId], 'même e-mail');
+        $this->assertSignalledAtDryRunAndErasure([$correctedId], 'même e-mail, casse et espaces ignorés');
 
         $kept = $this->em->find(Coach::class, $correctedId);
         self::assertInstanceOf(Coach::class, $kept, 'la fiche de même e-mail n\'est pas effacée');
-        self::assertSame(['Camile', 'Durand', $this->decor['email'], '0611111111'], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'elle garde nom, e-mail et téléphone');
+        self::assertSame(['Camile', 'Durand', $sameEmail, '0611111111'], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'elle garde nom, e-mail et téléphone, tels que saisis');
     }
 
-    /** Lot 6, Restes (A6) : une fiche du club au nom corrigé qui porte le même téléphone (et un autre e-mail) est signalée, jamais effacée. */
+    /**
+     * Lot 6, Restes (A6) : une fiche du club au nom corrigé qui porte le même téléphone (et un autre e-mail) est signalée,
+     * jamais effacée. « Même téléphone » ignore les espaces autour : la fiche signalée le porte entouré d'espaces.
+     */
     public function testALineWithACorrectedNameAndTheSamePhoneIsSignalledNeverErased(): void
     {
         $this->seedErasureDecor();
-        $correctedId = $this->seedContactLine($this->decor['club'], $this->decor['previous'], 'autre.' . $this->decor['uid'] . '@exemple.fr', $this->decor['phone']);
+        $correctedId = $this->seedContactLine($this->decor['club'], $this->decor['previous'], 'autre.' . $this->decor['uid'] . '@exemple.fr', ' ' . $this->decor['phone'] . '  ');
 
         $this->assertSignalledAtDryRunAndErasure([$correctedId], 'même téléphone');
 
