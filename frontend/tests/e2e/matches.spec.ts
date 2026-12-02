@@ -905,18 +905,26 @@ test("fbi — le compteur « FBI à faire » ouvre la liste ; cocher marque sais
   const clubName = String((await meRes.json()).club?.name ?? "");
   expect(clubName, "le club seedé a un nom (l'import y reconnaît son côté)").not.toBe("");
 
-  // Un championnat FBI : déposé par un fichier FBI (source FBI), une rencontre extérieure (aucune salle à apparier).
+  // Un championnat FBI : déposé par un fichier FBI (source FBI). Un match FBI ne se crée pas à la main : le domicile
+  // suivi arrive par le fichier (sans salle : le gymnase du domicile est choisi au dépôt) et le gestionnaire le POSE.
   const division = "E2E Championnat FBI suivi";
   const saturday = nextSaturdayAtLeast(7);
   const [yyyy, mm, dd] = saturday.split("-");
+  const stamp = Date.now();
+  const tracked = `E2E-FBI-${stamp}`;
+  const byHand = `E2E-AMICAL-${stamp}`;
   const importRes = await page.request.post("/api/fixtures/import", {
     multipart: {
       file: {
         name: "rencontres.xlsx",
         mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        buffer: buildFixturesXlsx([{ division, numero: "E2EFBI01", equipe1: "ADVERSAIRE E2E", equipe2: clubName, date: `${dd}/${mm}/${yyyy}`, heure: "20:00" }]),
+        buffer: buildFixturesXlsx([
+          { division, numero: "E2EFBI01", equipe1: "ADVERSAIRE E2E", equipe2: clubName, date: `${dd}/${mm}/${yyyy}`, heure: "20:00" },
+          { division, numero: "E2EFBI02", equipe1: clubName, equipe2: tracked, date: `${dd}/${mm}/${yyyy}`, heure: kickoffTime },
+        ]),
       },
       mappings: JSON.stringify([{ division, fbiTeamLabel: null, teamId }]),
+      venueChoices: JSON.stringify([{ division, venueId }]),
     },
   });
   expect(importRes.ok(), `POST /api/fixtures/import : ${await importRes.text()}`).toBeTruthy();
@@ -924,18 +932,24 @@ test("fbi — le compteur « FBI à faire » ouvre la liste ; cocher marque sais
   const championship = competitions.find((c) => division === c.name);
   expect(championship?.source, "le championnat déposé est de source FBI").toBe("FBI");
 
-  const stamp = Date.now();
-  const tracked = `E2E-FBI-${stamp}`;
-  const byHand = `E2E-AMICAL-${stamp}`;
   const createdIds: string[] = [];
   try {
-    for (const [opponentLabel, competitionId] of [[tracked, championship?.id], [byHand, null]] as const) {
-      const created = await page.request.post("/api/fixtures", {
-        data: { teamId, matchDate: saturday, homeAway: "HOME", opponentLabel, venueId, kickoffTime, status: "PLACED", competitionId },
-      });
-      expect(created.ok(), `POST /api/fixtures (${opponentLabel}) : ${await created.text()}`).toBeTruthy();
-      createdIds.push((await created.json()).id as string);
-    }
+    const trackedFixture = membersOf(await (await page.request.get("/api/fixtures?itemsPerPage=200")).json())
+      .find((f) => championship?.id === f.competitionId && "HOME" === f.homeAway);
+    expect(trackedFixture, `le domicile ${tracked} est arrivé par le fichier FBI`).toBeTruthy();
+    const placed = await page.request.put(`/api/fixtures/${String(trackedFixture?.id)}`, {
+      data: {
+        teamId, matchDate: saturday, homeAway: "HOME", opponentLabel: trackedFixture?.opponentLabel, venueId, kickoffTime, status: "PLACED",
+        competitionId: championship?.id,
+      },
+    });
+    expect(placed.ok(), `PUT /api/fixtures (${tracked}) : ${await placed.text()}`).toBeTruthy();
+    createdIds.push(String(trackedFixture?.id));
+    const created = await page.request.post("/api/fixtures", {
+      data: { teamId, matchDate: saturday, homeAway: "HOME", opponentLabel: byHand, venueId, kickoffTime, status: "PLACED", competitionId: null },
+    });
+    expect(created.ok(), `POST /api/fixtures (${byHand}) : ${await created.text()}`).toBeTruthy();
+    createdIds.push((await created.json()).id as string);
 
     await page.goto("/matchs");
     await landOnMatchesCalendar(page);
