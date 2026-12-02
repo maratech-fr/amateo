@@ -12,7 +12,7 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
-import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { applyPendingChanges, createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
 import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
 import type { Schedule } from "./api";
@@ -146,6 +146,9 @@ vi.mock("./api", () => {
   // P2-52 : par défaut aucun match ne perd sa salle → l'annonce de validation ne s'affiche pas,
   // « Valider » part comme aujourd'hui (les cas dédiés surchargent).
   getValidateImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] })),
+  // Restes A5 : l'annonce de « Ne pas retravailler le planning » (un coach changé, aucune incohérence) et le geste.
+  getPendingImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [{ family: "TeamCoach", count: 1, cold: true, structure: true }], changesToken: "jeton", coachChanges: [], incoherences: [], missingSessions: [], checkInconclusive: false, checkPerformed: true })),
+  applyPendingChanges: vi.fn(() => Promise.resolve({ id: SID })),
   getDiagnostics: vi.fn(() =>
     Promise.resolve([
       { id: "diag-1", scheduleId: SID, type: "conflict", severity: "ERROR", teamId: null, venueId: "venue-1", coachId: null, dayOfWeek: null, startTime: null, ruleKey: null, message: "Conflit de gymnase.", suggestions: [], causes: [], openCandidates: null },
@@ -842,12 +845,79 @@ describe("PlanningPage (integration)", () => {
    * (servi par `GET /api/schedule_plans/{id}/pending-changes`), et ne dit rien quand rien n'attend. Jumeau Behat, cité :
    * `chaque-planning-vit-dans-sa-bulle.feature`, « L'écran sait quand des modifications attendent la validation ».
    */
-  it("lot 5 — sur la version EN VIGUEUR, annonce les modifications qui attendent la validation", async () => {
-    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }]);
+  /**
+   * Restes A5-1 — la structure décide, le planning suit : sur le planning de saison en vigueur, un changement en
+   * attente n'offre que deux gestes, « Ne pas retravailler le planning » et « Retravailler » ; aucun bouton du
+   * planning ne l'annule (ni « Revenir au planning en vigueur », ni « Régénérer »). Jumeaux serveur, cités :
+   * `valider-des-modifications-sans-regenerer.feature:46-56` et `Security/StructureDecidesPlanningFollowsTest`.
+   */
+  it("Restes A5-1 — un changement en attente, sans version de travail : le bandeau n'offre que « Ne pas retravailler » et « Retravailler »", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, isLiveContext: true }]);
     vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
     renderWithProviders(<PlanningPage />);
 
-    expect(await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).toBeInTheDocument();
+    const banner = (await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).closest("[role='status']") as HTMLElement;
+    expect(banner).not.toBeNull();
+    // Exactement deux gestes, dans cet ordre : le bandeau ne porte aucun autre bouton.
+    expect(within(banner).getAllByRole("button").map((button) => button.textContent)).toEqual([PLANNING_TEXTS.applyPendingChanges, PLANNING_TEXTS.rework]);
+  });
+
+  it("Restes A5-1 — une version de travail est chargée : le planning en vigueur ne montre que le second bandeau, sans geste sur le changement", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([
+      { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true },
+      { id: "work-1", name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isLiveContext: true },
+    ]);
+    // Du froid attend ET une version de travail est ouverte : c'est elle qui portera le changement.
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    usePlanningStore.setState({ selectedScheduleId: SID });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(PLANNING_TEXTS.inForceWithWorkVersionNotice)).toBeInTheDocument();
+    expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: PLANNING_TEXTS.applyPendingChanges })).not.toBeInTheDocument();
+  });
+
+  /**
+   * Restes A5-2 — après un refus de « Ne pas retravailler le planning » (409 `work_version_open` : un autre onglet a
+   * ouvert une version de travail), l'écran se remet à jour : le message du serveur s'affiche, la fenêtre se ferme,
+   * `pending-changes` et `schedules` sont relus, et le bandeau à deux boutons laisse la place au second bandeau.
+   * Le refus lui-même est prouvé côté serveur : `valider-des-modifications-sans-regenerer.feature:56`.
+   */
+  it("Restes A5-2 — « Ne pas retravailler » refusé (version de travail ouverte ailleurs) : message du serveur, fenêtre fermée, écran relu", async () => {
+    const inForce = { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true } as const;
+    vi.mocked(listSchedules).mockResolvedValue([{ ...inForce, isLiveContext: true }]);
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    const refusal = new HTTPError(
+      new Response(JSON.stringify({ code: "work_version_open", error: "Une version de travail est ouverte : validez-la ou supprimez-la." }), { status: 409, headers: { "content-type": "application/json" } }),
+      new Request("http://localhost/api/schedule_plans/season-plan/apply-pending-changes"),
+      {} as never,
+    );
+    vi.mocked(applyPendingChanges).mockRejectedValue(refusal);
+    useToastStore.setState({ toasts: [] });
+    usePlanningStore.setState({ selectedScheduleId: SID });
+    const user = userEvent.setup();
+    renderWithProviders(<PlanningPage />);
+
+    const banner = (await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).closest("[role='status']") as HTMLElement;
+    await user.click(within(banner).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }));
+    const dialog = await screen.findByRole("dialog", { name: PLANNING_TEXTS.applyPendingChangesTitle });
+    const confirm = within(dialog).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges });
+    await waitFor(() => expect(confirm).toBeEnabled());
+
+    // Ce que le serveur sait déjà : l'autre onglet a ouvert une version de travail.
+    vi.mocked(listSchedules).mockResolvedValue([inForce, { ...inForce, id: "work-1", isChosen: false, isLiveContext: true, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z" }]);
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    const pendingReads = vi.mocked(getPendingChanges).mock.calls.length;
+    const scheduleReads = vi.mocked(listSchedules).mock.calls.length;
+    await user.click(confirm);
+
+    const message = await errorMessage(refusal);
+    await waitFor(() => expect(useToastStore.getState().toasts.some((t) => "error" === t.variant && message === t.message)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: PLANNING_TEXTS.applyPendingChangesTitle })).not.toBeInTheDocument());
+    await waitFor(() => expect(vi.mocked(getPendingChanges).mock.calls.length).toBeGreaterThan(pendingReads));
+    await waitFor(() => expect(vi.mocked(listSchedules).mock.calls.length).toBeGreaterThan(scheduleReads));
+    expect(await screen.findByText(PLANNING_TEXTS.inForceWithWorkVersionNotice)).toBeInTheDocument();
+    expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
   });
 
   it("lot 5 — rien n'attend la validation : aucune annonce", async () => {

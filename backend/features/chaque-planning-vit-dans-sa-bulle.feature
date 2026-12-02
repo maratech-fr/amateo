@@ -189,14 +189,15 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Quand je retravaille le planning de saison
     Alors le changement de coach est toujours en attente
 
-  Scénario: L'écran sait quand des modifications attendent la validation ; revenir au planning en vigueur les abandonne
+  Scénario: L'écran sait quand des modifications attendent la validation ; recharger le planning en vigueur ne les abandonne pas
+    La structure décide, le planning suit : le planning de saison en vigueur ne se recharge pas pour annuler un changement de coach.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
     Alors rien n'attend la validation
     Quand le coach principal d'une équipe est changé, sans valider
     Alors des modifications attendent la validation
-    Quand je reviens au planning en vigueur
-    Alors rien n'attend la validation
-    Et l'équipe a retrouvé son coach principal
+    Quand je tente de recharger le planning en vigueur
+    Alors c'est refusé : le planning en vigueur ne se recharge pas
+    Et des modifications attendent la validation
     Quand je retravaille le planning de saison
     Alors des modifications attendent la validation, sur une copie de travail
     Quand je valide la copie de travail

@@ -19,7 +19,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
  *                       version CHOISIE reste validable — re-pointage no-op accepté)
  *  - canLoad         ⇄ LoadVersionController (« Charger », tout plan, validé ou non) : version terminée,
  *                       aucune génération en cours dans la saison, chargeable (LoadFeasibility : copie
- *                       présente, niveau des équipes engagées intact) ET pas DÉJÀ la version chargée (le
+ *                       présente, pas la version en vigueur du plan de saison) ET pas DÉJÀ la version chargée (le
  *                       geste ne changerait rien — on ne l'offre pas) ; loadBlockedReason dit le motif d'une
  *                       version terminée qui ne se charge pas, mot pour mot le `error` du refus
  *  - canEdit         ⇄ les neuf guichets de retouche (VersionEditability) ; editBlockedReason dit le code

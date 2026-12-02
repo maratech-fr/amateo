@@ -370,6 +370,54 @@ final class DeletionImpactParityTest extends KernelTestCase
     }
 
     /**
+     * Lot 6, Restes A3b (A3-5) : un créneau qui porte une séance verrouillée s'annonce fort et nomme cette séance une
+     * seule fois (« U13 F1, mardi 18:00 »), même quand elle est posée dans deux versions du plan ; la cascade la retire
+     * de TOUTES les versions, celle en vigueur comprise — ce que l'annonce a nommé est exactement ce qui part. Le jeton
+     * que la confirmation doit rendre est servi. Jumeau au niveau du scénario : `supprimer-emporte-ce-qui-en-depend.feature`
+     * (« Supprimer un créneau qui porte une séance verrouillée se confirme »).
+     */
+    public function testASlotThatCarriesALockedSessionAnnouncesItOnceAndTheCascadeTakesItFromEveryVersion(): void
+    {
+        [$club, $season] = $this->seed();
+        $venue = $this->venue($club, $season, 'Matéo');
+        $team = $this->team($club, $season);
+        $inForce = $this->schedule($club, $season);
+        $this->choosePlanVersion($inForce);
+        $working = $this->schedule($club, $season)->setName('V2');
+        $at = new DateTimeImmutable('18:00');
+
+        $slot = (new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
+            ->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime($at)->setDurationMinutes(90)->setCapacity(1);
+        $this->ensureReferencedStructureOf($slot);
+        $this->em->persist($slot);
+        $this->em->persist((new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
+            ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime($at)->setDurationMinutes(90));
+        foreach ([$inForce, $working] as $version) {
+            $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($season->getId())
+                ->setScheduleId($version->getId())->setTeamId($team->getId())->setVenueId($venue->getId())
+                ->setDayOfWeek(2)->setStartTime($at)->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
+        }
+        $this->em->flush();
+
+        $impact = self::getContainer()->get(DeletionImpactCounter::class)->forSlot($slot)->toArray();
+
+        self::assertSame(
+            [['teamName' => 'U13 F1', 'dayOfWeek' => 2, 'startTime' => '18:00']],
+            $impact['lockedSessions'] ?? null,
+            'la séance verrouillée est nommée une seule fois, quel que soit le nombre de versions qui la portent',
+        );
+        self::assertTrue($impact['strong'] ?? null, 'un créneau qui porte une séance verrouillée se supprime en confirmant');
+        self::assertNotSame('', $impact['confirmToken'] ?? '', 'le jeton à rendre est servi avec l\'annonce');
+
+        self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfSlot($slot);
+        $this->em->flush();
+        $this->em->clear();
+
+        self::assertSame(0, $this->countHardLocks($venue->getId()), 'la séance verrouillée a quitté toutes les versions, celle en vigueur comprise');
+        self::assertSame(0, $this->countBaseReservations($venue->getId()), 'la réservation annoncée est partie aussi');
+    }
+
+    /**
      * P2-51 — la cascade d'une ÉQUIPE membre de BLOCS, EXÉCUTÉE en base : supprimer une équipe TUE
      * le bloc entier (décision fondateur, D12), pas seulement sa ligne. L'annonce dit TOUT ce qui
      * tombe et RIEN de plus : `team_shared_block` = les blocs où elle FIGURE (pas les autres) →

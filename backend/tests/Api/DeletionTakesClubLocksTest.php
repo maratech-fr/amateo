@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Tests\Api;
 
 use App\Entity\Coach;
+use App\Entity\Venue;
+use App\Entity\VenueTrainingSlot;
 use App\Service\ClubGenerationLock;
 use App\Service\MatchPlacementLock;
+use App\Tests\SeasonPlanOf;
 use App\Tests\StrongDeletionDecorTrait;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Events;
 use Doctrine\Persistence\Event\LifecycleEventArgs;
@@ -60,6 +64,23 @@ final class DeletionTakesClubLocksTest extends WebTestCase
         self::assertTrue($this->rowExists('coach', $coach->getId()), 'rien n\'est écrit');
         self::assertSame($held, $this->redis()->get('match_placement:club:' . $this->club->getId()), 'le verrou reste au placement qui le tient');
         self::assertFalse((bool) $this->redis()->exists('schedule_generation:club:' . $this->club->getId()), 'et la suppression refusée ne garde pas celui de génération');
+    }
+
+    /**
+     * Lot 6, Restes A3b (A3-6) : un créneau de gymnase ne se supprime pas non plus pendant une génération du club — la
+     * séance qu'il porte pourrait partir sous le moteur. Créneau libre (suppression simple) : le refus ne dépend pas de
+     * la force.
+     */
+    public function testASlotDeletionIsRefusedWhileAGenerationHoldsTheClubLock(): void
+    {
+        $slot = $this->slotAt($this->deletionVenue('Nord'));
+        $held = self::getContainer()->get(ClubGenerationLock::class)->acquire($this->club->getId(), 60);
+        self::assertIsString($held, 'décor : le verrou de génération du club est libre');
+
+        self::assertSame(409, $this->deleteObject('venue_training_slots', $slot->getId()), 'une génération en cours refuse la suppression du créneau');
+        self::assertSame('generation_in_progress', $this->responseJson()['code'] ?? null);
+        self::assertTrue($this->rowExists('venue_training_slot', $slot->getId()), 'le créneau est toujours là');
+        self::assertSame($held, $this->redis()->get('schedule_generation:club:' . $this->club->getId()), 'le verrou reste à la génération qui le tient');
     }
 
     /** Pendant la cascade, les deux verrous sont tenus : une génération lancée à cet instant ne prend pas le sien. */
@@ -122,6 +143,19 @@ final class DeletionTakesClubLocksTest extends WebTestCase
             $redis->del('match_placement:club:' . $this->club->getId());
         }
         parent::tearDown();
+    }
+
+    /** Un créneau libre du gymnase, mardi 18:00, dans la grille du planning de saison. */
+    private function slotAt(Venue $venue): VenueTrainingSlot
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setVenueId($venue->getId())
+            ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(1);
+        $this->em()->persist($slot);
+        $this->em()->flush();
+
+        return $slot;
     }
 
     /** Appelle `$probe` au moment où la ligne du coach est effacée, dans la requête de suppression. */

@@ -31,12 +31,13 @@ use RuntimeException;
  *
  * Route : `POST /api/schedules/{id}/load`, la seule porte de « Charger » depuis la PR 3 du lot 5.
  *
- * Second scénario (PR 3, lignes 11 et 12 du plan) : tout le froid du planning de saison revient — passerelle,
- * règle, groupe mutualisé, bien-être, règle de trajet, coach principal, coach-joueur — et rien de
- * ce qui est libre ou vit hors du planning ne bouge : durée de match, catégories, noms, adjoints, libellés ; aucune
+ * Second scénario : les réglages du planning de saison reviennent — passerelle, règle, groupe mutualisé, bien-être,
+ * règle de trajet — mais jamais la structure : coachs principaux et coachs-joueurs restent ceux d'aujourd'hui (la
+ * structure décide, le planning suit) ; rien de ce qui est libre ou vit hors du planning ne bouge : durée de match, catégories, noms, adjoints, libellés ; aucune
  * équipe, aucun gymnase, aucun coach, aucune catégorie ne naît ni ne part. Les séances de la version 1 — réservée,
  * libre, de groupe — retrouvent ce qui les tient. Même témoin : avant le chargement, chaque famille diffère. Les cas
- * nombreux (références disparues, autres plans, équipe engagée) sont prouvés par `Integration/Plans/LoadVersionTest`.
+ * nombreux (références disparues, autres plans) sont prouvés par `Integration/Plans/LoadVersionTest`, la structure qui
+ * ne revient pas (coach, équipe, gymnase, équipe engagée) par `Security/StructureDecidesPlanningFollowsTest`.
  *
  * Lot 6, PR 7a (ligne 43 du plan) : un coach supprimé n'est pas ramené par « Charger » une version d'avant, ni sa ligne,
  * ni son nom, son e-mail ou son téléphone, ni ses liens de coach principal ; dans le planning de saison (un solve) comme
@@ -49,6 +50,9 @@ final class LoadVersionContext extends BaseContext
 
     /** Les quatre familles comparées, dans l'ordre des messages. */
     private const array FAMILIES = ['grille', 'réservations', 'règles', 'séances par équipe'];
+
+    /** Les familles de la structure que « Charger » ne remet jamais (la structure décide, le planning suit). */
+    private const array STRUCTURE_FAMILIES = ['coachs principaux', 'coachs-joueurs'];
 
     private string $versionOneId = '';
 
@@ -65,6 +69,9 @@ final class LoadVersionContext extends BaseContext
 
     /** @var array<string, string> famille du froid du socle → son état à la génération de la version 1 */
     private array $colderOfVersionOne = [];
+
+    /** @var array<string, string> le froid du socle juste avant le chargement */
+    private array $coldBeforeLoad = [];
 
     /** @var array<string, string> ce qui est libre ou vit hors du planning, juste avant le chargement */
     private array $freeBeforeLoad = [];
@@ -159,6 +166,7 @@ final class LoadVersionContext extends BaseContext
     public function jeChargeLaVersion1(): void
     {
         $this->freeBeforeLoad = $this->freeState();
+        $this->coldBeforeLoad = '' === $this->blockId ? [] : $this->socleColdState();
         $this->versionOneSessions = $this->versionOneSessionsByKind();
         foreach ('' === $this->blockId ? [] : $this->versionOneSessions as $kind => $sessions) {
             if ('' === $sessions) {
@@ -224,13 +232,25 @@ final class LoadVersionContext extends BaseContext
         $this->putBack('shared_training_blocks', $this->blockId, ['label' => 'Groupe des filles']);
     }
 
-    #[Then('les passerelles, les règles, les groupes mutualisés, le bien-être, la règle de trajet, les coachs principaux et les coachs-joueurs sont ceux de la version 1')]
-    public function toutLeFroidEstCeluiDeLaVersion1(): void
+    #[Then('les passerelles, les règles, les groupes mutualisés, le bien-être et la règle de trajet sont ceux de la version 1')]
+    public function lesReglagesDuPlanningSontCeuxDeLaVersion1(): void
     {
         $now = $this->socleColdState();
-        foreach ($this->colderOfVersionOne as $family => $state) {
+        foreach (array_diff_key($this->colderOfVersionOne, array_flip(self::STRUCTURE_FAMILIES)) as $family => $state) {
             if ($now[$family] !== $state) {
                 throw new RuntimeException(\sprintf("%s après chargement ≠ version 1\n  attendu : %s\n  obtenu  : %s", $family, $state, $now[$family]));
+            }
+        }
+    }
+
+    /** La structure décide, le planning suit : Alex tient toujours les U17M1 et Dominique ne joue plus, comme avant « Charger ». */
+    #[Then('les coachs principaux et les coachs-joueurs sont ceux d\'aujourd\'hui')]
+    public function lesCoachsSontCeuxDAujourdhui(): void
+    {
+        $now = $this->socleColdState();
+        foreach (self::STRUCTURE_FAMILIES as $family) {
+            if ($now[$family] !== $this->coldBeforeLoad[$family]) {
+                throw new RuntimeException(\sprintf("%s : « Charger » la version 1 a remis la structure\n  avant : %s\n  après : %s", $family, $this->coldBeforeLoad[$family], $now[$family]));
             }
         }
     }

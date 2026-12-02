@@ -25,12 +25,16 @@ use Doctrine\ORM\EntityManagerInterface;
  *   - `settings` : ses autres lignes (participation cochée, règle ou coche de règle, passerelle, créneau de grille,
  *     réservation), comptées par planning : une règle et une passerelle vivent au planning de saison et, copiées, dans
  *     chaque période née après elles (bulle, PR 3b) ;
+ *   - `rules` : parmi ces lignes, les règles et coches de règle que le planning perd ; elles disent pourquoi un planning
+ *     sans séance de l'objet est touché (« 1 règle sur ce coach, aucune séance ») ;
  *   - `finished` : un planning de période dont la fin est passée au jour du club ({@see StructureMark::FINISHED_SQL}).
+ * Un groupe mutualisé ou une occupation ne rendent aucun planning touché : ce sont des gestes du planning, chacun a les
+ * siens, et leur départ est annoncé par sa ligne.
  * Ordre : le planning de saison, puis par date de début ; les périodes terminées comprises.
  *
  * SQL brut borné au club et à la saison de la cible (les filtres Doctrine sont coupés par l'appelant) ; la RLS le double.
  *
- * @phpstan-type TouchedPlan array{planId: string, name: string, finished: bool, sessions: int, settings: int}
+ * @phpstan-type TouchedPlan array{planId: string, name: string, finished: bool, sessions: int, settings: int, rules: int}
  */
 final readonly class TouchedPlans
 {
@@ -111,20 +115,22 @@ final readonly class TouchedPlans
         if ('team' === $kind) {
             $add($connection->fetchAllAssociative($perPlan('team_link', '(team_a_id = :id OR team_b_id = :id)'), $scope));
         }
+        /** @var array<string, int> $rules */
+        $rules = [];
         $ruleIds = $this->rulesCarriedAway($steps, $target);
         if ([] !== $ruleIds) {
-            $rules = ['club' => $target->clubId, 'season' => $target->seasonId, 'rules' => $ruleIds];
-            $add($connection->fetchAllAssociative(
+            $scopeOfRules = ['club' => $target->clubId, 'season' => $target->seasonId, 'rules' => $ruleIds];
+            foreach ([
                 'SELECT schedule_plan_id AS plan, COUNT(*) AS n FROM "constraint" WHERE club_id = :club AND season_id = :season AND id IN (:rules) GROUP BY schedule_plan_id',
-                $rules,
-                ['rules' => ArrayParameterType::STRING],
-            ));
-            // Les lignes de règle de l'ancienne forme, d'une base non convertie.
-            $add($connection->fetchAllAssociative(
+                // Les lignes de règle de l'ancienne forme, d'une base non convertie.
                 'SELECT schedule_plan_id AS plan, COUNT(*) AS n FROM plan_constraint WHERE club_id = :club AND season_id = :season AND constraint_id IN (:rules) GROUP BY schedule_plan_id',
-                $rules,
-                ['rules' => ArrayParameterType::STRING],
-            ));
+            ] as $sql) {
+                $rows = $connection->fetchAllAssociative($sql, $scopeOfRules, ['rules' => ArrayParameterType::STRING]);
+                $add($rows);
+                foreach ($rows as $row) {
+                    $rules[(string) $row['plan']] = ($rules[(string) $row['plan']] ?? 0) + (int) $row['n'];
+                }
+            }
         }
 
         $touched = [];
@@ -135,7 +141,7 @@ final readonly class TouchedPlans
             if (0 === $planSessions && 0 === $planSettings && !isset($inSomeVersion[$planId])) {
                 continue;
             }
-            $touched[] = ['planId' => $planId, 'name' => (string) $plan['name'], 'finished' => (bool) $plan['finished'], 'sessions' => $planSessions, 'settings' => $planSettings + ($participation[$planId] ?? 0)];
+            $touched[] = ['planId' => $planId, 'name' => (string) $plan['name'], 'finished' => (bool) $plan['finished'], 'sessions' => $planSessions, 'settings' => $planSettings + ($participation[$planId] ?? 0), 'rules' => $rules[$planId] ?? 0];
         }
 
         return $touched;

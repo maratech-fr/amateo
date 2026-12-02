@@ -68,6 +68,8 @@ vi.mock("../api", async (importOriginal) => ({
   updateSlot: h.updateSlot,
   resetPlanVenueGrid: h.resetPlanVenueGrid,
   clearPlanVenueGrid: h.clearPlanVenueGrid,
+  // Lot 6, PR 2 (A3b) : l'annonce d'une grille de période (aucune séance verrouillée ici), que le bouton attend.
+  fetchGridImpact: async () => ({ lockedSessions: [] }),
   deleteVenuePeriodOverride: h.deleteVenuePeriodOverride,
   listPlanVenues: async (schedulePlanId: string) =>
     (h.venues as Venue[]).map((v) => ({ id: `pv-${v.id}`, schedulePlanId, venueId: v.id, participates: !h.sidelined.includes(v.id), closureLifted: false, dayOverrides: null })),
@@ -396,7 +398,9 @@ describe("Gymnases d'une période — gestionnaire", () => {
     const readsBefore = h.listVenueOccupancies.mock.calls.length;
 
     await user.click(screen.getByRole("button", { name: "Vider la grille" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Vider" }));
+    const clear = within(screen.getByRole("dialog")).getByRole("button", { name: "Vider" });
+    await waitFor(() => expect(clear).toBeEnabled()); // A3b : le bouton attend l'annonce de la grille
+    await user.click(clear);
 
     await waitFor(() => expect(h.listVenueOccupancies.mock.calls.length).toBeGreaterThan(readsBefore));
     await waitFor(() => expect(screen.queryByText("École")).not.toBeInTheDocument());
@@ -415,7 +419,9 @@ describe("Gymnases d'une période — gestionnaire", () => {
     await screen.findByText("École");
 
     await user.click(screen.getByRole("button", { name: "Reprendre la grille du planning de saison" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reprendre" }));
+    const reset = within(screen.getByRole("dialog")).getByRole("button", { name: "Reprendre" });
+    await waitFor(() => expect(reset).toBeEnabled()); // A3b : le bouton attend l'annonce de la grille
+    await user.click(reset);
     await waitFor(() => expect(screen.getByRole("button", { name: /Occupation École · .*14:00 – 16:15/ })).toBeInTheDocument());
 
     await user.click(screen.getByRole("button", { name: /Occupation École · .*14:00 – 16:15/ }));

@@ -46,6 +46,8 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Étant donné un petit club dont le planning de saison est en vigueur, avec des vacances de Noël terminées et des vacances de février en cours, chacune avec sa version
     Et <objet>
     Alors sa suppression annonce le planning de saison, les vacances de février et les vacances de Noël terminées, chacun avec ses séances
+    # Un planning touché sans séance dit pourquoi il l'est : les règles de l'objet qu'il perd.
+    Et les vacances de février y sont annoncées avec <règles> de l'objet
     Quand je le supprime
     Alors le planning de saison et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »
     Et les vacances de Noël ne l'affichent pas
@@ -55,11 +57,71 @@ Fonctionnalité: Supprimer emporte ce qui en dépend, et rien d'autre
     Alors les vacances de février ne l'affichent plus
 
     Exemples:
-      | objet                                                                                |
-      | le « Gymnase Nord », sans match                                                      |
-      | l'équipe « SM1 »                                                                     |
-      | le coach « Camille », qui tient des séances                                          |
-      | un coach sans séance, dont l'indisponibilité est cochée dans les vacances de février |
+      | objet                                                                                | règles       |
+      | le « Gymnase Nord », sans match                                                      | aucune règle |
+      | l'équipe « SM1 »                                                                     | aucune règle |
+      | le coach « Camille », qui tient des séances                                          | aucune règle |
+      | un coach sans séance, dont l'indisponibilité est cochée dans les vacances de février | 1 règle      |
+
+  Plan du scénario: Un jeton de suppression ne confirme que ce qui a été annoncé
+    Remplacer ce dont l'objet dépend par autant, entre l'annonce et la confirmation, périme le jeton : l'annonce a changé.
+    Étant donné un petit club inscrit, sans planning généré
+    Et <objet>
+    Et j'ai lu l'annonce de sa suppression
+    Quand <remplacement>
+    Et je le supprime avec le jeton de l'annonce lue
+    Alors c'est refusé avec l'annonce à jour, et il existe toujours
+    Quand je le supprime
+    Alors il n'existe plus
+
+    Exemples:
+      | objet                                                                         | remplacement                                                    |
+      | l'équipe « U13M1 », qui a une réservation au « Gymnase Nord » le mardi à 18:00 | sa réservation est remplacée par une autre le jeudi à 19:00     |
+      | le « Gymnase Nord », où « U13M1 » a une réservation le mardi à 18:00           | cette réservation est remplacée par une autre le jeudi à 19:00  |
+      | le coach « Eden », qui entraîne « U13M1 »                                     | son lien avec « U13M1 » est remplacé par un lien avec « U15M1 » |
+
+  Plan du scénario: Un créneau qui porte une séance verrouillée se supprime en confirmant, et la séance quitte toutes les versions de son planning
+    Une réservation générée est devenue une séance verrouillée. L'annonce la nomme ; sans confirmation, rien n'est écrit.
+    Étant donné un petit club où « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00, et dont le planning de saison généré est en vigueur
+    Et <créneau>
+    Alors la suppression de ce créneau annonce la séance verrouillée « U15M1, mardi 18:00 », à confirmer
+    Quand je supprime ce créneau sans confirmer
+    Alors c'est refusé, et le créneau et sa séance verrouillée sont toujours là
+    Quand je le supprime
+    Alors le créneau n'existe plus, et aucune version de son planning ne porte la séance verrouillée de « U15M1 » le mardi à 18:00
+
+    Exemples:
+      | créneau                                                                                                     |
+      | le créneau du mardi 18:00 au « Gymnase Nord » du planning de saison, que je retravaille                     |
+      | le créneau du mardi 18:00 au « Gymnase Nord » dans la grille des vacances de février, transcrites du socle |
+
+  Scénario: Le jeton d'un créneau ne confirme que les séances verrouillées annoncées
+    La même séance verrouillée, dans deux versions, s'annonce une fois. Qu'une version la perde entre l'annonce et la
+    confirmation laisse l'annonce identique, et périme pourtant le jeton.
+    Étant donné un petit club où « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00, et dont le planning de saison généré est en vigueur
+    Et le créneau du mardi 18:00 au « Gymnase Nord » du planning de saison, que je retravaille
+    Et j'ai lu l'annonce de sa suppression
+    Quand la séance verrouillée de « U15M1 » est déverrouillée dans la version de travail
+    Et je le supprime avec le jeton de l'annonce lue
+    Alors c'est refusé avec l'annonce à jour, et il existe toujours
+    Quand je le supprime
+    Alors il n'existe plus
+
+  Scénario: Un créneau réservé mais jamais généré se supprime sans confirmation à taper
+    Étant donné un petit club inscrit, sans planning généré
+    Et « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00
+    Alors la suppression du créneau du mardi 18:00 au « Gymnase Nord » annonce 1 réservation d'équipe, sans séance verrouillée
+    Quand je supprime ce créneau sans confirmer
+    Alors le créneau n'existe plus, ni la réservation de « U15M1 »
+
+  Scénario: Vider ou reprendre la grille d'un gymnase de période nomme les séances verrouillées qui partent
+    La grille d'une période se lit hors du planning de saison ; celle du planning de saison ne se vide ni ne se reprend.
+    Étant donné un petit club où « U15M1 » a une réservation au « Gymnase Nord » le mardi à 18:00, et dont le planning de saison généré est en vigueur
+    Et un « Gymnase Est » ajouté depuis, avec un créneau le mardi à 18:00
+    Et les vacances de février, transcrites du socle
+    Alors l'annonce de la grille du « Gymnase Nord » dans les vacances de février nomme chacune de ses séances verrouillées, dont « U15M1, mardi 18:00 »
+    Et l'annonce de la grille du « Gymnase Est » dans les vacances de février ne nomme aucune séance
+    Et l'annonce de la grille du « Gymnase Nord » dans le planning de saison est refusée : la grille se règle sur une période
 
   Scénario: Supprimer une équipe, un coach, puis un gymnase ; puis remettre la saison à zéro
     Étant donné un petit club de trois équipes sans compétition, deux gymnases et deux coachs, dont le planning de saison est généré

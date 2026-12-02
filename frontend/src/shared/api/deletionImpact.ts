@@ -26,6 +26,15 @@ export interface DeletionImpactPlan {
   finished: boolean;
   sessions: number;
   settings: number;
+  /** Parmi `settings`, les règles de l'objet que le planning perd : la cause d'un planning touché sans séance. */
+  rules: number;
+}
+
+/** Lot 6, PR 2 — une séance verrouillée qu'une suppression emporte de toutes les versions du planning (« 18:00 », jour ISO). */
+export interface LockedSession {
+  teamName: string;
+  dayOfWeek: number;
+  startTime: string;
 }
 
 export interface DeletionImpact {
@@ -51,4 +60,6 @@ export interface DeletionImpact {
   strong: boolean;
   /** L'empreinte de cette annonce, renvoyée à la suppression (`?confirm=`). */
   confirmToken: string;
+  /** Les séances verrouillées que la suppression d'un créneau emporte, sans doublon entre versions ; vide hors créneau. */
+  lockedSessions: LockedSession[];
 }

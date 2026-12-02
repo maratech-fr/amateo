@@ -49,7 +49,7 @@ gestionnaire avait déjà validé.
 Livré (PR 1, 2, 3a et 3b du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
 quatre PR) : valider un planning de saison ne supprime aucun plan de période, n'exige aucun jeton et ne répond
 plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte que `changes[].cold` et
-`changes[].structure`, sans liste de plannings supprimés ; « Valider ces modifications » garde le jeton de la liste vue ; une
+`changes[].structure`, sans liste de plannings supprimés ; « Ne pas retravailler le planning » garde le jeton de la liste vue ; une
 ligne posée hors naissance d'un plan (équipe, gymnase, règle créés ensuite) naît décochée ; changer la portée d'une règle ne
 touche aucune ligne de période ; raccourcir une fermeture s'annonce `shift`, jamais `vanish`.
 

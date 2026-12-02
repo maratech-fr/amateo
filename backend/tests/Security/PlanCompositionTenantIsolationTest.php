@@ -157,6 +157,24 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     }
 
     /**
+     * Abus (lot 6, Restes A3b, A3-7) : l'annonce « vider ou reprendre la grille » de la ligne de gymnase du club B,
+     * demandée par le club A, rend la même réponse qu'une ligne inconnue — 404 « Ressource introuvable. » — et jamais la
+     * liste des séances verrouillées du club B ; témoin, le club A lit l'annonce de sa propre ligne.
+     */
+    public function testTheGridImpactOfAnotherClubsLineIsNeverRead(): void
+    {
+        $theirLine = $this->lineOf($this->b, 'plan_venue', 'venue');
+        $this->client->request('GET', '/api/plan_venues/' . $theirLine . '/grid-impact', [], [], $this->headers($this->a));
+        $foreign = $this->answerWithoutTrace();
+        $this->client->request('GET', '/api/plan_venues/00000000-0000-4000-8000-0000000000e3/grid-impact', [], [], $this->headers($this->a));
+        self::assertSame([404, ['error' => 'Ressource introuvable.']], $foreign, 'la ligne du club B est introuvable pour le club A');
+        self::assertSame($this->answerWithoutTrace(), $foreign, 'même statut et même corps qu\'une ligne inconnue');
+
+        $this->client->request('GET', '/api/plan_venues/' . $this->lineOf($this->a, 'plan_venue', 'venue') . '/grid-impact', [], [], $this->headers($this->a));
+        self::assertResponseStatusCodeSame(200, 'témoin : le club A lit l\'annonce de sa propre ligne');
+    }
+
+    /**
      * Abus (lot 4, PR 4, ligne 33 ; chantier « bulle », PR 3b, sur les copies) : la copie d'une règle dans les vacances
      * du club B ne se coche ni ne se lit depuis le club A, et la liste des coches du club A ne sert jamais une copie du
      * club B ; la copie du club B garde sa coche.

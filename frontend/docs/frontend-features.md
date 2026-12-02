@@ -140,18 +140,18 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   dépointe alors ces matchs (`UNPLACED` + raison persistante `venue_lost`, heure conservée) —
   détail métier : `specs/courantes/module-matchs-perimetre-engage.md` §11 « Le périmètre engagé ».
   **Ce qui change (lot 5)** : la même annonce dit, famille par famille, ce que la validation change par
-  rapport au planning en vigueur (« Rien ne change » sinon), le coach qui tiendra les séances d'une équipe
+  rapport au planning en vigueur (rien quand rien ne change : la ligne « Rien ne change » n'existe plus), le coach qui tiendra les séances d'une équipe
   dont le coach principal change, et, au dialogue de validation d'un planning de saison seulement, la phrase « Vos plannings de période gardent leurs
   règles, leur grille et leurs séances » (`validateKeepsPeriodPlans`) ; aucun planning de période n'est supprimé, le
   bouton reste « Valider » ; le serveur décide, l'écran affiche. `validateSchedule` n'envoie plus de jeton ; seul
-  « Valider ces modifications » le garde : son 409 `changes_to_confirm` (`ChangesToConfirmError`) est un état
-  d'UI, un toast demande de relire la liste. **« Valider ces
-  modifications »** (`ApplyPendingChangesDialog`, bandeau du planning de saison, seulement quand du froid
-  attend) lit `GET /api/schedule_plans/{id}/pending-impact` et y ajoute les incohérences avec le planning
+  « Ne pas retravailler le planning » le garde : son 409 `changes_to_confirm` (`ChangesToConfirmError`) est un état
+  d'UI, un toast demande de relire la liste. **« Ne pas retravailler le
+  planning »** (`ApplyPendingChangesDialog`, bandeau du planning de saison, seulement quand du froid
+  attend et qu'aucune version de travail n'est ouverte ; le bandeau n'offre que ce geste et « Retravailler », jamais « Revenir au planning en vigueur » ni « Régénérer » : la structure décide, le planning suit, ADR-0007) ; un refus autre que `changes_to_confirm` (dont `work_version_open`) relit `pending-changes` et `schedules` et ferme la fenêtre ; il lit `GET /api/schedule_plans/{id}/pending-impact` et y ajoute les incohérences avec le planning
   en vigueur, qui avertissent sans bloquer.
   **Structure (bulle, PR 2)** : le serveur dit par ligne si elle porte de la structure (`changes[].structure`,
   lu par `ValidateDialog`, jamais redérivé) ; au dialogue de validation d'un planning de saison la phrase
-  `validateStructureNote` s'ajoute à celle des plannings de période, dans « Valider ces modifications » une phrase
+  `validateStructureNote` s'ajoute à celle des plannings de période, dans « Ne pas retravailler le planning » une phrase
   autonome (`applyStructureNote`) ; la ligne gymnase se lit « 1 gymnase ajouté, retiré ou modifié ».
   **« La structure du club a changé : ce planning est à revoir. »** : `SchedulePlan.structureChanged` (servi) ouvre
   `StructureChangedBanner` sur `/planning` (planning validé compris ; quand il s'affiche, le bandeau « périmé » ne dit
@@ -182,9 +182,9 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   (coach déclaré tard, équipe, gymnase) pendant la saison ; aucune validation ne supprime ensuite de plan de
   période (§2bis de `accueil-cockpit-temporel.md`). `WizardLayout` affiche, en mode
   saison avec socle en vigueur et pour un gestionnaire (`seasonInForceNotice`), un bandeau (`NoticeBanner`, ton
-  `accent`) : le planning de saison validé reste en vigueur, ce qu'on modifie ne vaut qu'après validation et ne
-  change ni les règles, ni la grille, ni les séances d'un planning de période déjà créé ; les équipes, gymnases et
-  coachs restent communs à tous les plannings. Toutes les étapes restent modifiables (plus aucun verrou de
+  `accent`) : « Le planning de saison reste en vigueur. Après une modification, l'écran du planning vous propose de le
+  retravailler ou non. Les plannings de période déjà créés gardent leurs règles, leur grille et leurs séances ; les
+  équipes, gymnases et coachs restent communs à tous les plannings. » Toutes les étapes restent modifiables (plus aucun verrou de
   `StepRail` ni champ en lecture seule sur un socle validé).
 - **Équipes, gymnases, coachs et leurs deux liens (équipe↔coach, coach↔joueur) : UNE déclaration**
   (`shared/structure/{teams,venues,coaches,api}.ts` — types, clés `["structure", …]`, hooks

@@ -129,15 +129,22 @@ final class ScheduleCapabilityResolver
         }
         $planStats = $this->planStats(array_keys($planIds));
 
-        // Motif pour lequel une version terminée non choisie ne se charge pas : une fois pour tout le lot.
+        // Motif pour lequel une version terminée ne se charge pas : une fois pour tout le lot. La version choisie d'un
+        // plan de période se charge toujours ; celle du plan de SAISON jamais (motif « en vigueur »).
+        $inForceSeasonIds = array_filter(
+            $chosenIds,
+            static fn (string $id): bool => SchedulePlanType::SEASON->value === ($planTypeById[$id] ?? null),
+            \ARRAY_FILTER_USE_KEY,
+        );
         $loadReasons = $this->loadFeasibility->blockedReasons(
             array_values(array_filter(
                 $schedules,
                 static fn (Schedule $s): bool => ScheduleStatus::COMPLETED === $s->getStatus()
                     && null !== ($planTypeById[$s->getId()] ?? null)
-                    && !isset($chosenIds[$s->getId()]),
+                    && (!isset($chosenIds[$s->getId()]) || isset($inForceSeasonIds[$s->getId()])),
             )),
             $withCopy,
+            $inForceSeasonIds,
         );
 
         $seasonInFlight = []; // seasonId => bool, résolu une fois par saison
@@ -162,8 +169,8 @@ final class ScheduleCapabilityResolver
             }
 
             // « Charger » (tout plan, validé ou non) : version d'un plan (jamais une version anomale sans plan)
-            // TERMINÉE, aucune génération en cours dans la saison, chargeable (copie présente, niveau des
-            // équipes engagées intact), ET pas DÉJÀ la version chargée (sinon le geste ne changerait rien — on
+            // TERMINÉE, aucune génération en cours dans la saison, chargeable (copie présente, pas la version en
+            // vigueur du plan de saison), ET pas DÉJÀ la version chargée (sinon le geste ne changerait rien — on
             // ne l'offre pas). Miroir des gardes de LoadVersionController.
             $hasPlan = null !== ($planTypeById[$id] ?? null);
 

@@ -31,7 +31,8 @@ use Throwable;
  *
  * Exige le jeton de la liste vue (`confirmChanges`, celui de `GET …/pending-impact`) : sans lui, ou sur une liste qui a
  * changé depuis, 409 `changes_to_confirm` avec l'annonce du jour, rien écrit. Refus 409 aussi sur un plan de période,
- * sans version en vigueur, sans rien en attente, pendant une génération dans la saison. Un plan inconnu ou d'un autre
+ * sans version en vigueur, avec une version de travail ouverte (`work_version_open`), sans rien en attente, pendant une
+ * génération dans la saison. Un plan inconnu ou d'un autre
  * club répond le même 404. Le jeton est relu sous le verrou de la saison.
  */
 #[AsController]
@@ -92,6 +93,12 @@ final class ApplyPendingChangesController extends AbstractController implements 
             $inForceId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($seasonId);
             if (null === $inForceId) {
                 return $this->json(['error' => 'Aucun planning de saison n\'est en vigueur : validez d\'abord une version.'], Response::HTTP_CONFLICT);
+            }
+            // Une version de travail ouverte se valide ou se supprime : adopter ce qui attend dans la version en vigueur
+            // pendant qu'elle le porte aussi ferait deux vérités. Lue par la maison de la version chargée.
+            $loaded = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($id);
+            if (null !== $loaded && $loaded !== $inForceId) {
+                return $this->json(['code' => 'work_version_open', 'error' => 'Une version de travail est ouverte : validez-la ou supprimez-la.'], Response::HTTP_CONFLICT);
             }
             $impact = $this->validationImpact->ofPendingChanges($id, $clubId, $seasonId);
             if ($impact['changes']->isEmpty()) {

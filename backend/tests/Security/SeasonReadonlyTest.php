@@ -8,13 +8,16 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Schedule;
+use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
+use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
+use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
@@ -323,6 +326,42 @@ final class SeasonReadonlyTest extends WebTestCase
         self::assertResponseStatusCodeSame(200);
         self::assertStringNotContainsString('Cette saison est archivée — elle est en lecture seule.', (string) $this->client->getResponse()->getContent());
         self::assertSame(0, $this->slotCount($club, $planId), 'la grille de la saison N+1 est vidée');
+    }
+
+    /**
+     * Lot 6, Restes A3b (A3-7) : l'annonce « vider ou reprendre la grille » d'une période de la saison N+1, demandée sans
+     * en-tête de saison, nomme la séance verrouillée que son créneau porte — elle se lit comme le geste qu'elle annonce
+     * (jumeau du geste juste au-dessus) : hors filtre de saison, sinon la ligne serait introuvable (404) ou ses séances
+     * tues (liste vide), et la fenêtre dirait « rien ne part » d'une grille qui emporte une séance verrouillée.
+     */
+    public function testGridImpactOnFuturePeriodPlanWithoutHeaderNamesItsLockedSession(): void
+    {
+        [$user, $club, $seasons] = $this->createClubWithThreeSeasons();
+        [, , $draft] = $seasons;
+        [$lineId, $planId] = $this->periodVenueLineWithASlot($club, $draft);
+        $this->scopeGucToClub($club->getId());
+        $venueId = (string) $this->em->getConnection()->fetchOne('SELECT venue_id FROM plan_venue WHERE id = ?', [$lineId]);
+        $team = (new Team)->setClubId($club->getId())->setSeasonId($draft->getId())->setSportCategoryId('33333333-3333-3333-3333-333333333333')
+            ->setPriorityTierId(1)->setName('U15')->setIsActive(true);
+        $this->em->persist($team);
+        $version = (new Schedule)->setClubId($club->getId())->setSeasonId($draft->getId())->setSchedulePlanId($planId)
+            ->setVersionNumber(1)->setName('V1')->setStatus(ScheduleStatus::COMPLETED);
+        $this->em->persist($version);
+        $this->em->flush();
+        $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($draft->getId())
+            ->setScheduleId($version->getId())->setTeamId($team->getId())->setVenueId($venueId)
+            ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
+        $this->em->flush();
+        $this->clearGuc();
+
+        $this->client->request('GET', '/api/plan_venues/' . $lineId . '/grid-impact', [], [], $this->authHeaders($user));
+
+        self::assertResponseStatusCodeSame(200, 'la ligne d\'une période de la saison N+1 se lit sans en-tête : ' . $this->client->getResponse()->getContent());
+        self::assertSame(
+            [['teamName' => 'U15', 'dayOfWeek' => 2, 'startTime' => '18:00']],
+            json_decode((string) $this->client->getResponse()->getContent(), true)['lockedSessions'] ?? null,
+            'la séance verrouillée de la saison N+1 est nommée',
+        );
     }
 
     protected function setUp(): void

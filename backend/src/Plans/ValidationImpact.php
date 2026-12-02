@@ -49,7 +49,8 @@ final readonly class ValidationImpact
     }
 
     /**
-     * Valider cette version.
+     * Valider cette version : ce qui change entre la copie de la version en vigueur et l'état de travail du jour, plus
+     * les séances déplacées d'une version à l'autre.
      *
      * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
      */
@@ -67,13 +68,13 @@ final readonly class ValidationImpact
             return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
         }
 
+        // Valider adopte l'état de travail du jour ({@see PendingChanges::apply}) : la comparaison porte sur lui, pas sur
+        // la copie de la version, qu'une modification faite après sa naissance laisserait en arrière.
         $planId = $version->getSchedulePlanId();
-        $after = $this->planStates->withoutDeadReferences($planId, $this->planStates->of($version->getId()));
-        $changes = $this->planStates->withoutDeadReferences($planId, $this->planStates->of($inForceId))
-            ->changesTo($after)
+        $changes = $this->pendingChanges->changesOf($planId, $inForceId)
             ->withMovedSessions($this->movedSessions($inForceId, $version->getId()));
 
-        return $this->impact($version->getClubId(), $version->getSeasonId(), $changes, $after);
+        return $this->impact($version->getClubId(), $version->getSeasonId(), $changes, $this->planStates->capture($planId));
     }
 
     /**
@@ -116,7 +117,7 @@ final readonly class ValidationImpact
     }
 
     /**
-     * `$after` : l'état que la validation fait entrer en vigueur (la copie de la version, ou l'état de travail), d'où se
+     * `$after` : l'état que la validation fait entrer en vigueur (l'état de travail du jour), d'où se
      * lit le nouveau coach principal des équipes dont il change.
      *
      * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}

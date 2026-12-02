@@ -151,7 +151,7 @@ trait StrongDeletionDecorTrait
     /**
      * L'annonce servie à la fenêtre de suppression.
      *
-     * @param 'teams'|'venues'|'coaches' $route
+     * @param 'teams'|'venues'|'coaches'|'venue_training_slots' $route
      *
      * @return array<string, mixed>
      */
@@ -166,7 +166,7 @@ trait StrongDeletionDecorTrait
     /**
      * Le geste « Supprimer » : sans jeton quand `$confirm` est `null`.
      *
-     * @param 'teams'|'venues'|'coaches' $route
+     * @param 'teams'|'venues'|'coaches'|'venue_training_slots' $route
      */
     private function deleteObject(string $route, string $id, ?string $confirm = null, ?User $as = null, ?Season $season = null): int
     {

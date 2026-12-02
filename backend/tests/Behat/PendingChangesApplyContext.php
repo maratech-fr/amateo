@@ -19,7 +19,10 @@ use RuntimeException;
  * planning de période, et l'annonce n'en nomme aucun (ADR-0008) ; rien n'attend plus ; « Retravailler » juste après donne une copie de
  * travail à jour. Avant confirmation, le contrôle d'incohérences dit ce que le changement casse sur le planning en
  * vigueur (règle cassée, séances manquantes) et laisse valider ; l'annonce nomme le coach qui tiendra les séances d'une
- * équipe dont le coach principal change, ou dit que plus personne ne les tient.
+ * équipe dont le coach principal change, ou dit que plus personne ne les tient. Une version de travail supprimée rend
+ * la main à la précédente (le planning en vigueur, ou la version née de « Retravailler ») ; tant qu'une version de
+ * travail est ouverte, « Ne pas retravailler » est refusé ; valider une version de travail non régénérée prend la
+ * modification qui attend : sa fenêtre l'annonce, aucune séance ne bouge.
  *
  * Décor : `SmallClubFixtureTrait` (11 équipes, 3 gymnases, palier 60 s), plus un coach, Eden, principal des U13F1, et
  * deux réservations au même moment, lundi 18:00 : U13M1 au Gymnase Centre, U13F1 au Gymnase Nord. Le socle est généré
@@ -27,8 +30,11 @@ use RuntimeException;
  *
  * Les cas nombreux du contrôle (table des séances touchées, découpage par 50, refus et délai du moteur) :
  * `Integration/Plans/InForceCoherenceTest` ; ce que le geste écrit, colonne par colonne :
- * `Security/LoadedVersionIsTheOnlyEditableTest`. « Revenir au planning en vigueur » qui abandonne les modifications :
- * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « L'écran sait quand des modifications attendent la validation ».
+ * `Security/LoadedVersionIsTheOnlyEditableTest`. Recharger le planning en vigueur n'abandonne pas les modifications :
+ * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « L'écran sait quand des modifications attendent la validation ;
+ * recharger le planning en vigueur ne les abandonne pas ». Ce que la validation d'une version de travail écrit, et le
+ * refus de « Ne pas retravailler », au niveau du dessous : `Security/StructureDecidesPlanningFollowsTest` (6) et (7),
+ * `Api/ApplyPendingChangesGuardsTest`.
  */
 final class PendingChangesApplyContext extends BaseContext
 {
@@ -54,6 +60,9 @@ final class PendingChangesApplyContext extends BaseContext
     private string $versionsBefore = '';
 
     private string $workCopyId = '';
+
+    /** Les places des séances du planning en vigueur, sans identifiant ni coach, relevées avant de valider la version de travail. */
+    private string $placesBefore = '';
 
     #[Given('un petit club dont le planning de saison est en vigueur, Eden coach principal des U13F1')]
     public function unPetitClubAvecEden(): void
@@ -188,7 +197,7 @@ final class PendingChangesApplyContext extends BaseContext
     public function lesSeancesDesU13m1SontTenuesParEden(): void
     {
         $holders = $this->dbalScalar(
-            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'-\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->inForceId, $this->smallClubTeamIds['U13M1']),
+            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'aucun\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->inForceId, $this->smallClubTeamIds['U13M1']),
             admin: true,
         );
         if ($holders !== $this->successorCoachId) {
@@ -256,6 +265,107 @@ final class PendingChangesApplyContext extends BaseContext
         $currentHash = $current['json']['currentStructureHash'] ?? null;
         if (!\is_string($snapshotHash) || $snapshotHash !== $currentHash) {
             throw new RuntimeException(\sprintf('retravailler juste après le geste donne une copie à jour (empreinte de la copie = celle du plan) ; lu : %s contre %s', json_encode($snapshotHash), json_encode($currentHash)));
+        }
+    }
+
+    #[When('je supprime la version de travail')]
+    public function jeSupprimeLaVersionDeTravail(): void
+    {
+        $this->deleteVersion($this->workCopyId, 'la version de travail');
+    }
+
+    /**
+     * Supprimée, la seule version de travail rend la main au planning en vigueur (la version chargée, ★, de la maison
+     * `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan`) ; la modification attend toujours, sans version de travail :
+     * le bandeau du planning en vigueur offre de nouveau ses deux choix.
+     */
+    #[Then('le planning en vigueur est de nouveau la version chargée, et la modification attend toujours')]
+    public function lEnVigueurEstDeNouveauLaVersionChargee(): void
+    {
+        $this->assertLoaded($this->inForceId, 'le planning en vigueur');
+        $this->assertPending(hasWorkVersion: false);
+    }
+
+    #[When('une nouvelle version est générée, puis supprimée')]
+    public function uneNouvelleVersionEstGenereePuisSupprimee(): void
+    {
+        $generated = $this->generateSmallClubSeason();
+        $this->assertLoaded($generated, 'témoin : la version générée');
+        $this->deleteVersion($generated, 'la version générée');
+    }
+
+    /** Deux versions de travail, la plus récente supprimée : la main revient à la précédente, une version de travail reste ouverte. */
+    #[Then('la version née de « Retravailler » est de nouveau la version chargée, et une version de travail est ouverte')]
+    public function laVersionNeeDeRetravaillerEstChargee(): void
+    {
+        $this->assertLoaded($this->workCopyId, 'la version née de « Retravailler »');
+        $this->assertPending(hasWorkVersion: true);
+    }
+
+    #[Then('« Ne pas retravailler le planning » est refusé : une version de travail est ouverte')]
+    public function nePasRetravaillerEstRefuse(): void
+    {
+        $before = $this->inForceSessions();
+        $this->jeDemandeCeQueChangeValiderCesModifications();
+        $refused = $this->apiPost(\sprintf('schedule_plans/%s/apply-pending-changes', $this->planId), ['confirmChanges' => $this->impact['changesToken'] ?? null], $this->smallClubToken);
+        if (409 !== $refused['status'] || 'work_version_open' !== ($refused['json']['code'] ?? null)) {
+            throw new RuntimeException(\sprintf('« Ne pas retravailler » avec une version de travail ouverte devrait répondre 409 work_version_open ; lu : %d — %s', $refused['status'], json_encode($refused['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        if ($before !== $this->inForceSessions()) {
+            throw new RuntimeException('le refus ne touche à aucune séance du planning en vigueur');
+        }
+    }
+
+    #[When('je demande ce que change la validation de la version de travail')]
+    public function jeDemandeCeQueChangeLaValidationDeLaVersionDeTravail(): void
+    {
+        $this->placesBefore = $this->sessionPlaces($this->inForceId);
+        $impact = $this->apiGet(\sprintf('schedules/%s/validate-impact', $this->workCopyId), $this->smallClubToken);
+        if (200 !== $impact['status'] || !\is_string($impact['json']['changesToken'] ?? null)) {
+            throw new RuntimeException(\sprintf('l\'annonce de la validation a répondu %d, sans jeton de liste ? corps : %s', $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->impact = $impact['json'];
+    }
+
+    /** La fenêtre de validation d'une version de travail non régénérée nomme le coach qui tiendra les séances (`coachChanges`) ; le libellé n'est pas lu. */
+    #[Then('/^la fenêtre de validation (?P<coach>dit que les séances des U13M1 seront tenues par le coach libre|dit que les U13M1 n\'auront plus de coach principal)$/u')]
+    public function laFenetreDeValidationAnnonce(string $coach): void
+    {
+        $read = array_map(
+            static fn (mixed $change): array => \is_array($change) ? [$change['teamId'] ?? null, $change['coachId'] ?? null] : [],
+            \is_array($this->impact['coachChanges'] ?? null) ? $this->impact['coachChanges'] : ['absent'],
+        );
+        if ([[$this->smallClubTeamIds['U13M1'], '' === $this->successorCoachId ? null : $this->successorCoachId]] !== $read) {
+            throw new RuntimeException(\sprintf('la fenêtre de validation devrait annoncer « %s » ; lu : %s', $coach, json_encode($this->impact['coachChanges'] ?? null, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[When('je valide la version de travail')]
+    public function jeValideLaVersionDeTravail(): void
+    {
+        $validated = $this->apiPost(\sprintf('schedules/%s/validate', $this->workCopyId), ['confirmChanges' => $this->impact['changesToken'] ?? null], $this->smallClubToken);
+        if (200 !== $validated['status']) {
+            throw new RuntimeException(\sprintf('valider la version de travail a répondu %d (200 attendu) — corps : %s', $validated['status'], json_encode($validated['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('/^les séances de la version validée sont à la même place qu\'au planning en vigueur, celles des U13M1 tenues par (?P<coach>le coach libre|personne)$/u')]
+    public function lesSeancesDeLaVersionValideeSontALaMemePlace(string $coach): void
+    {
+        $pointer = $this->dbalScalar(\sprintf('SELECT chosen_schedule_id AS behatval FROM schedule_plan WHERE id=\'%s\'', $this->planId), admin: true);
+        if ($pointer !== $this->workCopyId) {
+            throw new RuntimeException('témoin : la version de travail est le planning en vigueur');
+        }
+        if ($this->placesBefore !== $this->sessionPlaces($this->workCopyId)) {
+            throw new RuntimeException('valider la version de travail ne déplace, n\'ajoute, ne retire ni ne verrouille aucune séance');
+        }
+        $holders = $this->dbalScalar(
+            \sprintf('SELECT string_agg(DISTINCT COALESCE(coach_id::text, \'aucun\'), \',\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'', $this->workCopyId, $this->smallClubTeamIds['U13M1']),
+            admin: true,
+        );
+        $expected = 'personne' === $coach ? 'aucun' : $this->successorCoachId;
+        if ($holders !== $expected) {
+            throw new RuntimeException(\sprintf('les séances des U13M1 devraient être tenues par %s ; lu : %s', $coach, $holders));
         }
     }
 
@@ -373,6 +483,43 @@ final class PendingChangesApplyContext extends BaseContext
             ),
             admin: true,
         );
+    }
+
+    /** La place de chaque séance de la version, sans son identifiant ni son coach : `équipe|gymnase|jour|heure|durée|verrou`, triées. */
+    private function sessionPlaces(string $versionId): string
+    {
+        return $this->dbalScalar(
+            \sprintf(
+                'SELECT string_agg(s.place, \';\' ORDER BY s.place) AS behatval FROM (SELECT team_id || \'|\' || venue_id || \'|\' || day_of_week || \'|\' || to_char(start_time, \'HH24:MI\') || \'|\' || duration_minutes || \'|\' || lock_level AS place FROM schedule_slot_template WHERE schedule_id=\'%s\') s',
+                $versionId,
+            ),
+            admin: true,
+        );
+    }
+
+    private function deleteVersion(string $versionId, string $what): void
+    {
+        $deleted = $this->apiDelete(\sprintf('schedules/%s', $versionId), $this->smallClubToken);
+        if (204 !== $deleted['status']) {
+            throw new RuntimeException(\sprintf('supprimer %s a répondu %d (204 attendu) — corps : %s', $what, $deleted['status'], json_encode($deleted['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** La version porte l'étoile (★, `isLiveContext`) : c'est la version chargée du planning de saison. */
+    private function assertLoaded(string $versionId, string $what): void
+    {
+        $version = $this->apiGet(\sprintf('schedules/%s', $versionId), $this->smallClubToken);
+        if (200 !== $version['status'] || true !== ($version['json']['isLiveContext'] ?? null)) {
+            throw new RuntimeException(\sprintf('%s devrait être la version chargée (HTTP %d, isLiveContext = %s)', $what, $version['status'], json_encode($version['json']['isLiveContext'] ?? null)));
+        }
+    }
+
+    private function assertPending(bool $hasWorkVersion): void
+    {
+        $pending = $this->apiGet(\sprintf('schedule_plans/%s/pending-changes', $this->planId), $this->smallClubToken);
+        if (200 !== $pending['status'] || true !== ($pending['json']['pending'] ?? null) || $hasWorkVersion !== ($pending['json']['hasWorkVersion'] ?? null)) {
+            throw new RuntimeException(\sprintf('la modification devrait attendre, %s version de travail ouverte ; lu : %s', $hasWorkVersion ? 'une' : 'sans', json_encode($pending['json'], \JSON_UNESCAPED_UNICODE)));
+        }
     }
 
     private function versionCount(): string
