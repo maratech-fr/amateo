@@ -7,7 +7,7 @@ paths:
 
 Ce fichier ne remplace pas `engine/AGENTS.md` : référence du domaine, à lire quand on touche le sujet.
 
-- **ruff** : line 120, py314, double quotes, LF. **`ruff format` fait convention et est GARDÉ**
+- **ruff** : line 120, double quotes, LF. **`ruff format` fait convention et est GARDÉ**
   (`ruff format --check` dans `make lint`/`make test` et le job CI Engine Tests) —
   `make format` est donc sans danger, il ne churne rien.
 - **mypy `strict`** + plugin `pydantic.mypy` (`ortools.*` ignoré).
