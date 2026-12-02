@@ -32,11 +32,13 @@ final class RoadmapIdentityTest extends TestCase
 
     /**
      * Restaurations ASSUMÉES — un id retiré qui a le droit de revivre, nommé avec sa raison.
-     * Vide par construction : le seul cas rencontré (P2-42, rebase #661) était un accident.
+     * Le seul accident rencontré (P2-42, rebase #661) n'y figure pas.
      *
      * @var array<string, string>
      */
-    private const RESURRECTIONS_ASSUMEES = [];
+    private const RESURRECTIONS_ASSUMEES = [
+        'P4-618' => 'rebase du lot conception sur main : main et le lot avaient chacun attribué P4-618 ; la ligne de main (`make build`, nginx 502) est devenue P4-628, P4-618 reste l\'item du lot (limites du lot 7)',
+    ];
 
     /**
      * Une ligne d'item : `| P4-119 | **…** | … |`. Le tableau porte aussi des lignes sans id
