@@ -24,6 +24,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  *
  * Jumeau, cité : le bilan de la même période, `SocleDeviationCalculatorTest` (`chosenSessions`).
  */
+#[Group('phase1')]
 #[Group('integration')]
 final class PeriodPlanTranscriberTest extends KernelTestCase
 {
@@ -63,7 +64,8 @@ final class PeriodPlanTranscriberTest extends KernelTestCase
      * jamais réalignées.
      *
      * Jumeau, cité : `SessionCoachesTest` prouve la règle d'alignement sur une version qui porte sa référence ; ici, la
-     * référence que la naissance par transcription donne à la version.
+     * référence que la naissance par transcription donne à la version ; `PeriodPlanSiblingCopierTest`, celle que donne
+     * la naissance par copie d'une période sœur.
      */
     public function testAPeriodTranscribedAfterAMainCoachChangeAnnouncesTheCopiedSessionsOfTheFormerCoach(): void
     {

@@ -1607,6 +1607,12 @@ jobs:
           # gardent leur coach. Sans ce gate, « Ne pas retravailler », « Retravailler » ou la validation
           # réécriraient les coaches des séances d'un planning en vigueur en passant le Lot Gate.
           FILES="$FILES tests/Integration/Plans/SessionCoachesTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot 12, PR 2) — une période née d'une transcription du socle ou d'une copie
+          # sœur après un changement de coach principal annonce, à sa validation, les séances copiées au nom de
+          # l'ancien : la référence de la version née nomme les coachs de la version copiée, pas ceux du jour. Sans ce
+          # gate, une référence prise au jour de la naissance tairait l'écart en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Service/PeriodPlanTranscriberTest.php"
+          FILES="$FILES tests/Integration/Service/PeriodPlanSiblingCopierTest.php"
           # NR d'axe TENANT ISOLATION (lot conception 6, PR 3) — chaque colonne déclarée (#[RefersTo]) vers une équipe,
           # un gymnase, un coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé composée
           # (colonne, club_id) → cible (id, club_id), NO ACTION, et toute clé vers ces quatre cibles répond à une telle

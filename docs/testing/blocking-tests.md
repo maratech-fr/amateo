@@ -699,6 +699,11 @@ principal de la référence [les lignes de coach principal de l'entrée figée d
 nouveau principal ; les autres gardent leur coach ; l'écart compté par équipe sert l'annonce. Chute attendue si une
 séance sans lien avec un principal de la référence change de coach, ou si l'écart annoncé diffère des séances
 réécrites) ·
+`Integration/Service/PeriodPlanTranscriberTest` et `Integration/Service/PeriodPlanSiblingCopierTest` (axe *planning
+lifecycle*, lot 12 PR 2 — une période née d'une transcription du socle ou d'une copie sœur après un changement de
+coach principal annonce les séances copiées au nom de l'ancien : la référence de la version née nomme les coachs
+principaux de la version copiée, pas ceux du jour ; le premier garde aussi la réduction de séances de la
+transcription. Chute attendue si la référence de la version née est prise au jour de sa naissance) ·
 `Integration/Api/ParcImportExecuteTest` (axe *tenant isolation*, GO fondateur 2026-10-30 — incident
 d'un club pilote, PR A import du parc : la redéfinition de la composition d'une séance commune par le canal
 `corrections.equipes` [liste ≥ 2 d'UUID d'équipe DU CLUB, ou `import:<index>` vers une ligne Équipes
