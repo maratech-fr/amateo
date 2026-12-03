@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Security;
 
 use App\Entity\CalendarEntry;
+use App\Entity\CoachPlayerMembership;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishMutualization;
@@ -19,8 +20,12 @@ use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
+use App\Entity\Team;
+use App\Entity\TeamCoach;
+use App\Entity\Venue;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
+use App\Enum\SchedulePlanType;
 use App\Service\SeasonTransitionService;
 use App\Structure\Family;
 use App\Structure\FamilyCatalog;
@@ -321,14 +326,41 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
             SharedTrainingBlockTeam::class,
             VenueTrainingSlot::class,
         ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1, plus les règles rangées dans leur plan et la case de passerelle de chaque plan (lot 11) ; les occupations et les lignes de règle de l\'ancienne forme (bulle, PR 3b) sont libres, les versions ne se copient pas elles-mêmes');
+    }
 
-        $ofSocleOutsideTheSeason = [];
+    /**
+     * Lot 12, PR 2 (ligne 16 du plan) — « la copie ne porte plus de structure » : exactement quatre familles déclarent la
+     * structure que le solveur lit (`#[Family(structure: …)]`), toutes de niveau saison et libres (`cold: []`) ; aucune
+     * n'entre dans le froid d'un plan, de saison ou de période (la copie d'une version ne la porte plus) ; le catalogue
+     * rend leurs champs déclarés, et les seules lignes de coach principal pour `TeamCoach` ; une famille qui n'en déclare
+     * pas rend `null`. Ce que le listener de la marque lit : `Integration/Plans/StructureChangeMarkTest`.
+     */
+    public function testExactlyFourSeasonFamiliesDeclareTheStructureAndNoCopyCarriesIt(): void
+    {
+        $structure = [Team::class, Venue::class, TeamCoach::class, CoachPlayerMembership::class];
+        $declaring = [];
         foreach ($this->declaredFamilies() as $class => $family) {
-            if ($family->ofSocle && Level::SEASON !== $family->level) {
-                $ofSocleOutsideTheSeason[] = $class;
+            if (null !== $family->structure) {
+                $declaring[] = $class;
+                self::assertSame(Level::SEASON, $family->level, $class . ' : la structure se déclare au niveau saison');
+                self::assertSame([], $family->cold, $class . ' : une famille de structure est libre, sa copie ne la porte plus');
             }
         }
-        self::assertSame([], $ofSocleOutsideTheSeason, 'ofSocle ne se déclare qu\'au niveau saison : une famille rangée dans son plan est déjà copiée avec les versions de ce plan');
+        sort($declaring);
+        $expected = $structure;
+        sort($expected);
+        self::assertSame($expected, $declaring, 'les familles de structure sont les quatre que le solveur lit');
+
+        $catalog = $this->catalog();
+        foreach ([SchedulePlanType::SEASON, SchedulePlanType::CLOSURE, SchedulePlanType::HOLIDAY] as $type) {
+            self::assertSame([], array_values(array_intersect($structure, $catalog->coldOf($type))), 'aucune famille de structure dans le froid d\'un plan ' . $type->value);
+        }
+
+        self::assertSame(['fields' => ['sportCategoryId', 'priorityTierId', 'level', 'gender'], 'rows' => []], $catalog->structureOf(Team::class), 'l\'équipe : catégorie, rang, niveau, genre');
+        self::assertSame(['fields' => ['canSplit'], 'rows' => []], $catalog->structureOf(Venue::class), 'le gymnase : divisible');
+        self::assertSame(['fields' => ['teamId', 'coachId', 'role'], 'rows' => ['role' => 'MAIN']], $catalog->structureOf(TeamCoach::class), 'le coach : les seules lignes de coach principal');
+        self::assertNotNull($catalog->structureOf(CoachPlayerMembership::class), 'le coach-joueur déclare sa structure');
+        self::assertNull($catalog->structureOf(Constraint::class), 'une règle n\'est pas une structure');
     }
 
     /**

@@ -155,6 +155,34 @@ final class PendingLinkChangesTest extends WebTestCase
         self::assertSame('empreinte-en-vigueur', $this->erEm()->getConnection()->fetchOne('SELECT snapshot_hash FROM schedule WHERE id = ?', [$workId]), 'la copie de travail garde l\'empreinte de la version en vigueur : elle n\'est pas à jour');
     }
 
+    /**
+     * Lot 12, PR 2 (ligne 17 du plan) — le bandeau ne parle jamais de structure : une copie en vigueur qui porte encore
+     * une clé de structure (équipe, coach, gymnase, coach-joueur — copie d'avant la conversion) dont la valeur diffère
+     * du jour n'ajoute aucune ligne de ces familles ; seules les familles froides du plan se comparent.
+     */
+    public function testAStructureKeyLeftInTheCopyInForceNeverReachesTheBanner(): void
+    {
+        $this->validateSocleNow();
+        $leftOver = [
+            'Team' => [self::ER_TEAM_U13 => ['sportCategoryId' => 'categorie-d-avant', 'priorityTierId' => 9, 'level' => 'AUTRE', 'gender' => 'F']],
+            'TeamCoach' => ['0000c0ac-0000-4000-8000-0000000000ff' => ['teamId' => self::ER_TEAM_U13, 'coachId' => 'coach-d-avant', 'role' => 'MAIN']],
+            'Venue' => [self::ER_VENUE_NORD => ['canSplit' => true]],
+            'CoachPlayerMembership' => ['0000c0a1-0000-4000-8000-0000000000ff' => ['coachId' => 'coach-d-avant', 'teamId' => self::ER_TEAM_U13]],
+        ];
+        $written = $this->erEm()->getConnection()->executeStatement(
+            'UPDATE schedule_state SET data = (data::jsonb || ?::jsonb)::json WHERE schedule_id = ?',
+            [json_encode($leftOver, \JSON_THROW_ON_ERROR), $this->inForceId()],
+        );
+        self::assertSame(1, $written, 'témoin : la copie en vigueur porte maintenant des clés de structure qui diffèrent du jour');
+
+        $structureLines = array_values(array_filter(
+            $this->banner()->lines(),
+            static fn (array $line): bool => \in_array($line['family'], ['Team', 'TeamCoach', 'Venue', 'CoachPlayerMembership'], true),
+        ));
+
+        self::assertSame([], $structureLines, 'le bandeau ne compte aucune ligne de structure');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();

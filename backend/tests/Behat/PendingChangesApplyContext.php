@@ -113,8 +113,9 @@ final class PendingChangesApplyContext extends BaseContext
     }
 
     /**
-     * Lot 12 (ligne 10 du plan) : la période à venir reçoit une version, transcrite du planning de saison (aucun solve),
-     * puis validée — c'est le planning en vigueur de la période, où Camille tient encore les séances des U13M1.
+     * Lot 12 (ligne 10 et §7 bis du plan) : la période à venir reçoit une version, transcrite du planning de saison
+     * (aucun solve), puis validée — c'est le planning en vigueur de la période, où Camille tient encore les séances
+     * des U13M1. Seule une période générée se marque : cette version la rend marquable.
      */
     #[Given('un planning de période à venir, avec sa version validée')]
     public function unPlanningDePeriodeAVenirAvecSaVersionValidee(): void
@@ -131,6 +132,18 @@ final class PendingChangesApplyContext extends BaseContext
         $holders = $this->holdersOfU13m1($this->periodInForceId);
         if ($holders !== $this->smallClubCoachIds['Camille']) {
             throw new RuntimeException(\sprintf('témoin : Camille devrait tenir les séances des U13M1 de la période à venir ; lu : %s', $holders));
+        }
+    }
+
+    /** Lot 12, PR 2 (ligne 7 du plan) : le coach principal changé marque, dès l'écriture, le planning de saison et la période générée où l'équipe est cochée. */
+    #[Then('le planning de saison et le planning de période à venir sont à revoir')]
+    public function lesDeuxPlanningsSontARevoir(): void
+    {
+        foreach (['planning de saison' => $this->planId, 'planning de période à venir' => $this->futurePlanId] as $label => $planId) {
+            $plan = $this->apiGet(\sprintf('schedule_plans/%s', $planId), $this->smallClubToken);
+            if (true !== ($plan['json']['structureChanged'] ?? null)) {
+                throw new RuntimeException(\sprintf('le %s devrait être « à revoir » dès le changement de coach (HTTP %d, structureChanged = %s)', $label, $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+            }
         }
     }
 
@@ -247,10 +260,10 @@ final class PendingChangesApplyContext extends BaseContext
     }
 
     /**
-     * Bulle, PR 2 (ligne 11 du plan) : le coach principal remplacé et validé marque « à revoir » (`structureChanged`) la
-     * période à venir où l'équipe est cochée, pas le planning de saison qu'on vient de valider.
+     * Lot 12, PR 2 (§7 bis) : « Valider ces modifications » sur le planning de saison éteint sa marque ; la période à venir,
+     * marquée dès l'écriture, l'est encore : elle attend son propre geste.
      */
-    #[Then('le planning de période à venir, où jouent les U13M1, affiche « La structure du club a changé : ce planning est à revoir. », pas le planning de saison')]
+    #[Then('le planning de période à venir, où jouent les U13M1, est encore à revoir, pas le planning de saison')]
     public function lePlanningDePeriodeAVenirEstARevoir(): void
     {
         $futurePlanId = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE calendar_entry_id=\'%s\'', $this->futureEntryId), admin: true);
