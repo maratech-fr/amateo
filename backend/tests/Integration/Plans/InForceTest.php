@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Plans;
 
-use App\Entity\Coach;
 use App\Entity\Constraint;
+use App\Entity\PlanTeam;
 use App\Entity\PlanTeamLink;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Enum\ConstraintFamily;
+use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\TeamLinkType;
 use App\Plans\InForce;
@@ -21,6 +24,7 @@ use App\Tests\EngineRequestDecorTrait;
 use App\Tests\EngineRequestSocleNetDecorTrait;
 use App\Tests\EngineRequestTravelDecorTrait;
 use App\Tests\Integration\EngineRequestReferenceTest;
+use DateTimeImmutable;
 use LogicException;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -72,16 +76,71 @@ final class InForceTest extends KernelTestCase
     }
 
     /**
-     * Promesse (lot 5, PR 5, ligne 28 du plan) : après la validation, la porte rend la structure en vigueur — les
-     * champs froids d'une équipe pris dans la copie (son rang, changé depuis, revient à celui de la validation), le
-     * libre lu en direct (son nom, changé depuis, est le nouveau) — et une équipe créée après la validation, qui
-     * porte un match, est lue en direct, en entier, son coach principal compris. Les objets rendus ne s'écrivent
-     * jamais : un flush après la lecture laisse l'état de travail tel quel.
+     * Promesse (lot 12) : après la validation, une ligne de réglage née depuis ne vaut que si elle désigne une équipe ou
+     * un gymnase créés depuis — né depuis = une ligne vivante `PlanTeam`/`PlanVenue` au planning de saison, qu'aucune
+     * ligne de la copie en vigueur ne désigne. Une règle neuve sur une équipe ou un gymnase existants, ou sur un coach
+     * (`scopeTargetId` désigne aussi un coach : la règle n'a pas de cas à part), attend la validation.
      *
-     * Jumeau, cité : la référence 21 de {@see EngineRequestReferenceTest} (la demande de placement qui porte cette
-     * équipe) ; ici, la règle de lecture elle-même.
+     * Jumeaux, cités : la référence 21 de {@see EngineRequestReferenceTest} (la demande de placement qui porte U17 F) et
+     * `PlanRulesApiTest::testARuleBornSinceTheValidationIsRetakenOnlyOnAStructureBornSince` (la reprise d'une période,
+     * axe planning lifecycle) ; ici, la règle de lecture elle-même, famille par famille.
      */
-    public function testAfterValidationTheDoorReadsColdFieldsFromTheCopyAndATeamCreatedSinceLive(): void
+    public function testAfterValidationALineBornSinceCountsOnlyWhenItDesignatesATeamOrVenueCreatedSince(): void
+    {
+        $this->validateSocleNow();
+        $em = $this->erEm();
+        $this->seedEngineRequestTeamCreatedAfterValidation();
+        $bornVenue = self::erId('be0e', 61);
+        $em->persist(new Venue()->setId($bornVenue)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setName('Gymnase Ouest')->setCanSplit(false)->setSource('manual'));
+        $em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines(self::ER_SEASON);
+        foreach ([[61, $bornVenue], [62, self::ER_VENUE_NORD]] as [$n, $venueId]) {
+            $em->persist((new VenueTrainingSlot)->setId(self::erId('a7a1', $n))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+                ->setVenueId($venueId)->setDayOfWeek(5)->setStartTime(new DateTimeImmutable('18:00'))
+                ->setDurationMinutes(90)->setCapacity(1)->setSchedulePlanId($this->erSeasonPlanId()));
+        }
+        $this->erConstraint(61, ConstraintScope::TEAM, self::ER_TEAM_U17_AFTER_VALIDATION, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['preferredDays' => [2]]);
+        $this->erConstraint(62, ConstraintScope::TEAM, self::ER_TEAM_U13, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['preferredDays' => [2]]);
+        $this->erConstraint(63, ConstraintScope::COACH, self::ER_COACH_A, ConstraintFamily::COACH_AVAILABILITY, RuleIntensity::HARD, ['unavailableDays' => [2]]);
+        $this->erConstraint(64, ConstraintScope::FACILITY, self::ER_VENUE_NORD, ConstraintFamily::TIME, RuleIntensity::PREFERRED, ['minStartTime' => '19:00']);
+        $em->flush();
+        $em->getConnection()->executeStatement('UPDATE "constraint" SET config = ? WHERE id = ?', ['{"minStartTime": "20:00"}', self::erId('c057', 1)]);
+        $em->clear();
+
+        $door = self::getContainer()->get(InForce::class);
+        $rules = [];
+        foreach ($door->rows(self::ER_SEASON, Constraint::class) as $rule) {
+            $rules[$rule->getId()] = $rule;
+        }
+        self::assertArrayHasKey(self::erId('c057', 1), $rules, 'témoin : la règle d\'U13 validée est lue');
+        self::assertSame(['minStartTime' => '18:00'], $rules[self::erId('c057', 1)]->getConfig(), 'témoin : une règle changée depuis garde la valeur de la copie');
+        self::assertArrayHasKey(self::erId('c057', 61), $rules, '1. la règle sur U17 F, créée depuis la validation, est rendue');
+        self::assertArrayNotHasKey(self::erId('c057', 62), $rules, '3. une règle neuve sur U13, équipe existante, attend la validation');
+        self::assertArrayNotHasKey(self::erId('c057', 63), $rules, '4. une indisponibilité neuve d\'un coach attend la validation');
+        self::assertArrayNotHasKey(self::erId('c057', 64), $rules, '5. une règle neuve sur Nord, gymnase existant, attend la validation');
+
+        $planTeams = array_map(static fn (PlanTeam $line): string => $line->getTeamId(), $door->rows(self::ER_SEASON, PlanTeam::class));
+        self::assertContains(self::ER_TEAM_U13, $planTeams, 'témoin : la ligne d\'U13 validée est lue');
+        self::assertContains(self::ER_TEAM_U17_AFTER_VALIDATION, $planTeams, '2. la ligne de planning d\'U17 F, créée depuis, est rendue');
+
+        $slots = array_map(static fn (VenueTrainingSlot $slot): string => $slot->getId(), $door->rows(self::ER_SEASON, VenueTrainingSlot::class));
+        self::assertContains(self::erId('a7a1', 1), $slots, 'témoin : un créneau validé de Nord est lu');
+        self::assertContains(self::erId('a7a1', 61), $slots, '6. le créneau du gymnase créé depuis est rendu');
+        self::assertNotContains(self::erId('a7a1', 62), $slots, '6. un créneau ajouté à Nord, gymnase existant, attend la validation');
+
+        $em->flush();
+        self::assertSame('20:00', json_decode((string) $em->getConnection()->fetchOne('SELECT config FROM "constraint" WHERE id = ?', [self::erId('c057', 1)]), true)['minStartTime'] ?? null, 'lire la porte n\'écrit rien : l\'état de travail garde sa valeur');
+    }
+
+    /**
+     * Promesse (lot 12) : la structure n'attend pas la validation — la porte la lit en direct, son rang changé depuis et
+     * l'équipe créée depuis avec son coach principal compris ; la copie ne la porte plus (plan v4 §3.2).
+     *
+     * Remplace, retourné, l'ancien « champs froids d'une équipe pris dans la copie » (lot 5) : la promesse d'une
+     * valeur de la copie qui l'emporte sur le travail vit désormais sur une famille de planning, témoin du test
+     * précédent (la règle d'U13 changée depuis).
+     */
+    public function testAfterValidationTheStructureIsReadLive(): void
     {
         $this->validateSocleNow();
         $em = $this->erEm();
@@ -94,44 +153,35 @@ final class InForceTest extends KernelTestCase
         foreach ($door->rows(self::ER_SEASON, Team::class) as $team) {
             $teams[$team->getId()] = $team;
         }
-        self::assertArrayHasKey(self::ER_TEAM_U13, $teams, 'témoin : U13, validée, est lue');
-        self::assertSame(3, $teams[self::ER_TEAM_U13]->getPriorityTierId(), 'le rang d\'U13 est celui de la copie (3), pas celui changé depuis sans valider (1)');
-        self::assertSame('U13 Filles', $teams[self::ER_TEAM_U13]->getName(), 'le nom, libre, est lu en direct');
-        self::assertArrayHasKey(self::ER_TEAM_U17_AFTER_VALIDATION, $teams, 'U17 F, créée après la validation, est lue en direct');
+        self::assertSame(1, $teams[self::ER_TEAM_U13]->getPriorityTierId(), 'le rang d\'U13, changé depuis, est lu en direct');
+        self::assertSame('U13 Filles', $teams[self::ER_TEAM_U13]->getName());
+        self::assertArrayHasKey(self::ER_TEAM_U17_AFTER_VALIDATION, $teams, 'U17 F, créée après la validation, est lue');
 
         $links = array_map(static fn (TeamCoach $link): string => $link->getTeamId() . '→' . $link->getCoachId(), $door->rows(self::ER_SEASON, TeamCoach::class));
-        $u17Links = array_values(array_filter($links, static fn (string $link): bool => str_starts_with($link, self::ER_TEAM_U17_AFTER_VALIDATION)));
-        self::assertNotSame([], $u17Links, 'le coach principal d\'U17 F, créé avec elle après la validation, est lu');
-
-        $em->flush();
-        self::assertSame(1, (int) $em->getConnection()->fetchOne('SELECT priority_tier_id FROM team WHERE id = ?', [self::ER_TEAM_U13]), 'lire la porte n\'écrit rien : l\'état de travail garde le rang 1');
+        self::assertContains(self::ER_TEAM_U17_AFTER_VALIDATION . '→' . self::ER_COACH_B, $links, 'le coach principal d\'U17 F, posé après la validation, est lu');
     }
 
     /**
-     * Promesse (lot 5, PR 5, ligne 28 du plan) : une ligne de coach principal de la copie dont le coach a été supprimé
-     * depuis la validation est ignorée, et une ligne changée depuis sans valider garde la valeur de la copie. Ici :
-     * U13 et U15 étaient tenues par A, SM1 par B ; depuis, U13 est passée à un coach C, puis A a été supprimé. La porte
-     * ne rend que SM1 → B : ni A (supprimé), ni C (pas validé).
+     * Promesse (lot 12) : une règle de la copie dont le coach a été supprimé depuis la validation ne renaît pas — la
+     * porte ne sert jamais au moteur une indisponibilité d'une personne qui n'existe plus.
+     *
+     * Retourne l'ancien « coach principal de la copie supprimé depuis » (lot 5) : `TeamCoach` est de la structure, lu en
+     * direct (test précédent) ; la référence morte se prouve désormais sur la famille de planning qui désigne un coach.
      */
-    public function testAMainCoachOfTheCopyDeletedSinceIsIgnored(): void
+    public function testARuleOfTheCopyOnACoachDeletedSinceIsNeverServed(): void
     {
         $this->validateSocleNow();
-        $em = $this->erEm();
-        $em->persist(new Coach()->setFirstName('Cyd')->setLastName('Nouveau')->setId(self::erId('c0ac', 3))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON));
-        $em->flush();
-        $connection = $em->getConnection();
-        $connection->executeStatement('UPDATE team_coach SET coach_id = ? WHERE id = ?', [self::erId('c0ac', 3), self::erId('7c0a', 1)]);
-        $connection->executeStatement('DELETE FROM coach_player_membership WHERE coach_id = ?', [self::ER_COACH_A]);
-        $connection->executeStatement('DELETE FROM team_coach WHERE coach_id = ?', [self::ER_COACH_A]);
-        $connection->executeStatement('DELETE FROM coach WHERE id = ?', [self::ER_COACH_A]);
-        $em->clear();
+        $door = self::getContainer()->get(InForce::class);
+        self::assertContains(self::erId('c057', 4), array_map(static fn (Constraint $rule): string => $rule->getId(), $door->rows(self::ER_SEASON, Constraint::class)), 'témoin : l\'indisponibilité de B, validée, est lue');
 
-        $links = array_map(
-            static fn (TeamCoach $link): string => $link->getTeamId() . '→' . $link->getCoachId(),
-            self::getContainer()->get(InForce::class)->rows(self::ER_SEASON, TeamCoach::class),
-        );
+        $connection = $this->erEm()->getConnection();
+        $connection->executeStatement('DELETE FROM coach_player_membership WHERE coach_id = ?', [self::ER_COACH_B]);
+        $connection->executeStatement('DELETE FROM team_coach WHERE coach_id = ?', [self::ER_COACH_B]);
+        $connection->executeStatement('DELETE FROM "constraint" WHERE id = ?', [self::erId('c057', 4)]);
+        $connection->executeStatement('DELETE FROM coach WHERE id = ?', [self::ER_COACH_B]);
+        $this->erEm()->clear();
 
-        self::assertSame([self::ER_TEAM_SM1 . '→' . self::ER_COACH_B], $links, 'seul SM1 → B reste : A, supprimé, est ignoré ; C, posé sans valider, ne vaut pas');
+        self::assertNotContains(self::erId('c057', 4), array_map(static fn (Constraint $rule): string => $rule->getId(), $door->rows(self::ER_SEASON, Constraint::class)), 'l\'indisponibilité du coach supprimé ne renaît pas de la copie');
     }
 
     /**
@@ -147,7 +197,7 @@ final class InForceTest extends KernelTestCase
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessageMatches('/n\'a pas de copie de son état/');
-        self::getContainer()->get(InForce::class)->rows(self::ER_SEASON, Team::class);
+        self::getContainer()->get(InForce::class)->rows(self::ER_SEASON, Constraint::class);
     }
 
     /**
