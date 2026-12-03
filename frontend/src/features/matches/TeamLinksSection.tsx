@@ -132,15 +132,20 @@ function PlanLinks({
   const planLinks = usePlanTeamLinks(planId).data ?? [];
   const updatePlanLink = useUpdatePlanTeamLink(planId);
   const disabled = !editable || updatePlanLink.isPending;
+  // Ordre stable (équipe A puis B) : cocher ou décocher ne déplace jamais la ligne, quel que soit l'ordre de l'API.
+  const sortedLinks = [...links].sort(
+    (x, y) => teamName(x.teamAId).localeCompare(teamName(y.teamAId)) || teamName(x.teamBId).localeCompare(teamName(y.teamBId)),
+  );
 
   return (
     <>
-      <p className="text-xs text-muted-foreground">{TEXTS.createdInStructure}</p>
+      {/* Sans droit d'écriture (Membre, période en lecture), l'en-tête informe sans inviter à cocher. */}
+      <p className="text-xs text-muted-foreground">{editable ? TEXTS.createdInStructure : TEXTS.planReadOnly}</p>
       {0 === links.length ? (
         <EmptyHint className="text-xs">{emptyText}</EmptyHint>
       ) : (
         <ul className="flex flex-col gap-1">
-          {links.map((link) => {
+          {sortedLinks.map((link) => {
             const a = teamName(link.teamAId);
             const b = teamName(link.teamBId);
             const planLink = planLinks.find((p) => p.teamLinkId === link.id);
@@ -323,7 +328,7 @@ function EditableLinks<T extends TeamLike>({
             </div>
             <label className="flex flex-col gap-1 text-xs text-muted-foreground">
               {TEXTS.matches}
-              <Select aria-label={TEXTS.linkTypeAria} className="h-9" wrapperClassName="w-full" value={linkType} onChange={(e) => setLinkType(e.target.value as TeamLinkType)}>
+              <Select aria-label={TEXTS.linkTypeAria} wrapperClassName="w-full" value={linkType} onChange={(e) => setLinkType(e.target.value as TeamLinkType)}>
                 <option value="NOT_SIMULTANEOUS">{TEXTS.optionNeverTogether}</option>
                 <option value="BACK_TO_BACK">{TEXTS.optionOneAfterOther}</option>
               </Select>
@@ -333,7 +338,6 @@ function EditableLinks<T extends TeamLike>({
               <Select
                 aria-label={TEXTS.startIntensityLabel}
                 aria-describedby={startIntensityHelpId}
-                className="h-9"
                 wrapperClassName="w-full"
                 value={linkIntensity}
                 onChange={(e) => setLinkIntensity(e.target.value as ActiveRuleIntensity)}

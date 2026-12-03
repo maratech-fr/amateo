@@ -6,6 +6,8 @@ export const MATCHES_TEAM_LINKS_TEXTS = {
   seasonOnly: "Les passerelles se déclarent au niveau de la saison — elles s’appliquent à toutes les périodes.",
   createdInStructure:
     "Les passerelles se créent dans Structure du club. Cochez ici celles que ce planning respecte, et réglez leur intensité. Les matchs tiennent compte de toutes les passerelles, cochées ou non.",
+  planReadOnly:
+    "Les passerelles se créent dans Structure du club. Les cases montrent celles que ce planning respecte, avec leur intensité. Les matchs tiennent compte de toutes les passerelles, cochées ou non.",
   noneInStructure: "Aucune passerelle dans la structure du club.",
   planCheckAria: (a: string, b: string) => `Respecter la passerelle ${a} ↔ ${b} dans ce planning`,
   planIntensityAria: (a: string, b: string) => `Intensité de la passerelle ${a} ↔ ${b} dans ce planning`,
