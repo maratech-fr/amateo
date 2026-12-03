@@ -36,10 +36,14 @@ renommage comme un changement de séances.
    source, libre, froide ou à chaud (`EngineRequestKeySourcesTest`). Le contrat avec le moteur ne change pas.
 4. **Une seule porte pour lire l'en vigueur : `App\Plans\InForce`.** Sans socle validé, elle rend les lignes de travail.
    Avec un socle validé, les familles du plan et du socle viennent de la copie de la version en vigueur (moins les lignes
-   dont l'équipe, le gymnase ou le coach a disparu), la structure garde ses lignes vivantes avec leurs champs froids pris
-   dans la copie (une équipe ou un gymnase né depuis est lu en direct), le libre et le à-chaud se lisent en direct. Matchs,
-   radar, plans de période et saison suivante lisent par elle (`InForceDoorTest`). Une version en vigueur sans copie fait
-   lever la porte.
+   dont l'équipe, le gymnase ou le coach a disparu), le libre et le à-chaud se lisent en direct. **La structure (équipe,
+   gymnase, lien équipe-coach, coach-joueur) ne se lit plus par la porte** : `App\Structure\LiveStructure::rows($clubId,
+   $seasonId, F::class)` la lit du jour, club et saison en clause, tous rôles de lien équipe-coach confondus. Placement
+   des matchs, radar, conflits de personnes, demande d'une période, naissance d'un plan (équipes, gymnases) et saison
+   suivante la lisent ainsi ; ce qui reste par la porte est le planning (pointeur, règles, groupes, lignes de plan,
+   réservations, passerelles-cases). `InForceDoorTest` refuse toute lecture de structure par la porte. La copie de
+   version garde encore ses lignes de structure (et la porte, ses champs froids) : aucun lecteur n'en dépend plus pour
+   les familles ci-dessus. Une version en vigueur sans copie fait lever la porte.
 5. **Retravailler ne détruit rien.** « Retravailler » (`POST /api/schedules/{id}/rework`) copie la version en vigueur en
    version de travail, avec sa copie d'état, son entrée figée et son empreinte, et y pose l'étoile ; le pointeur ne bouge
    pas, la copie n'a aucun effet tant qu'elle n'est pas validée. « Rouvrir » n'existe plus (`/reopen` répond 404) : « Retravailler » accepte tout plan validé, période comprise (409 si la version n'est pas
@@ -76,7 +80,8 @@ renommage comme un changement de séances.
    « non concluant ») ; il avertit, il ne bloque pas.
 9. **La saison suivante reprend le socle en vigueur**, par la déclaration : une routine par famille déclarée reprise
    (`SeasonTransitionService::ROUTINES`, gardée par `FamilyDeclarationSweepTest`), source = la copie de la version en
-   vigueur, ou l'état de travail si rien n'a été validé. Réservations (libres avec leur libellé), règles de
+   vigueur, ou l'état de travail si rien n'a été validé ; équipes, gymnases, liens équipe-coach et coachs-joueurs se
+   recopient du jour (`LiveStructure`). Réservations (libres avec leur libellé), règles de
    bien-être, cran de la règle de trajet, grille et composition suivent ; les passerelles de structure se recopient du jour
    (`TeamLinkRepository::ofSeason`), leur case et leur intensité depuis la version en vigueur, sinon de travail ; les groupes mutualisés et l'entente ne suivent pas.
 10. **Les lignes de règle des périodes suivent le socle en vigueur**, propagées à la validation
@@ -99,5 +104,6 @@ renommage comme un changement de séances.
 - **Rouvrir le pointeur et détruire, comme avant** : écarté, le coût de travailler sur le socle dépassait celui d'une erreur.
 - **Obliger à régénérer pour faire valoir un changement de coach** : écarté, régénérer peut déplacer sans raison des séances
   non verrouillées.
-- **Lire les lignes vivantes comme en vigueur** : écarté, rien ne doit valoir avant validation.
+- **Lire les réglages vivants comme en vigueur** : écarté, aucun réglage ne doit valoir avant validation (la structure,
+  elle, se lit du jour).
 - **Garder la photo de structure** : écarté, deux définitions de « Charger » et dix familles listées à la main.

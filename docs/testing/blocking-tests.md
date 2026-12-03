@@ -443,8 +443,12 @@ partir l'objet ou ce qui le nomme ; le Lot Gate ne joue que cette suite) ·
 conception 5 PR 2 — chaque clé des demandes de référence 11, 12, 13 et 5 a une source écrite dans le
 test, libre, froide ou à chaud : une clé libre ne change pas l'empreinte et son champ n'est pas déclaré
 froid, une clé froide change l'empreinte et son champ est déclaré froid, une clé à chaud change
-l'empreinte seule ; un adjoint et un temps de trajet sont libres. Chute attendue si une clé neuve n'a pas
-de source, si un nom périme le planning ou si un champ froid sort de la copie) ·
+l'empreinte seule ; un adjoint et un temps de trajet sont libres. Cas « non validé » après la validation du
+socle, sans valider : un RÉGLAGE du planning de saison changé ne bouge pas la demande [elle lit l'en vigueur],
+un champ de STRUCTURE changé [rang d'une équipe, « divisible » d'un gymnase, coach principal, coach-joueur]
+l'atteint aussitôt, et elle ne porte que lui [lot 12 PR 1, structure du jour]. Chute attendue si une clé neuve n'a
+pas de source, si un nom périme le planning, si un champ froid sort de la copie, si la structure changée n'atteint
+pas la demande ou si un réglage non validé l'atteint) ·
 `Integration/TravelRuleFingerprintTest` (axes *constraint semantics* + *planning lifecycle*, lot conception 5
 PR 2 — l'empreinte du plan que l'écran compare pour dire « périmé » suit la règle de trajet, froide : passer
 d'obligatoire à souhaitée, ou changer la tolérance, la change, matrice saisie ou non ; elle ignore le temps de
@@ -555,8 +559,11 @@ plans, les sept lectures du pointeur] ne lisent ni le pointeur du socle ni une f
 familles se lisent sur les déclarations `#[Family]`, chaque forme est éprouvée sur un extrait positif et une forme
 propre passe ; lot 11 — la passerelle de structure n'est plus une famille de plan, sa case par planning
 [`PlanTeamLink`] est une famille froide de niveau plan, non copiée à la naissance, et aucun code de `backend/src` ne
-lit la passerelle par la porte [`rows`/`sourceRows` sur `TeamLink`], formes éprouvées dans les deux sens. Chute
-attendue si un lecteur nommé relit le pointeur ou une famille froide en direct, ou relit la passerelle par la porte) ·
+lit la passerelle par la porte [`rows`/`sourceRows` sur `TeamLink`], formes éprouvées dans les deux sens ; lot 12 PR 1
+— aucun code de `backend/src` ne lit l'équipe, le gymnase, le coach principal ni le coach-joueur par la porte
+[`rows($seasonId, F::class)` ou `sourceRows`] : la structure se lit du jour par `App\Structure\LiveStructure`, club et
+saison en clause. Chute attendue si un lecteur nommé relit le pointeur ou une famille froide en direct, relit la
+passerelle par la porte, ou relit la structure par la porte) ·
 `Integration/ForeignKeyMatchesDeclarationTest` (axe *tenant isolation*, lot conception 6 PR 3 — le schéma réel
 contre les déclarations `#[RefersTo]`, dans les deux sens : chaque colonne déclarée vers une équipe, un gymnase, un
 coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé `fk_<table>_<colonne>_club`
