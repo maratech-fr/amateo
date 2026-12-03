@@ -483,8 +483,9 @@ final class EngineRequestReferenceTest extends KernelTestCase
 
     /**
      * Le contrôle d'incohérences avant « Valider ces modifications » (lot 5, PR 6) : le coach principal des U13 passe de
-     * A à B, sans valider ; les trois séances du socle en vigueur sont touchées (U13, et les équipes de A et de B) et
-     * partent au verdict à leur place actuelle, en une demande.
+     * A à B, puis une indisponibilité de B est saisie, sans valider. Lot 12 : la structure est lue du jour et n'attend
+     * aucune validation ; la règle de B, elle, attend, et touche les séances des équipes que B tient aujourd'hui (U13
+     * comprise) ; elles partent au verdict à leur place actuelle, en une demande.
      */
     public function testCoherenceCheckOfTheVersionInForceBeforeApplyingPendingChanges(): void
     {
@@ -496,6 +497,10 @@ final class EngineRequestReferenceTest extends KernelTestCase
         $em->flush();
         $em->persist((new TeamCoach)->setId(self::erId('7c0a', 9))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setTeamId(self::ER_TEAM_U13)->setCoachId(self::ER_COACH_B)->setRole(TeamCoachRole::MAIN));
+        $em->flush();
+        $this->erConstraint(22, ConstraintScope::COACH, self::ER_COACH_B, ConstraintFamily::COACH_AVAILABILITY, RuleIntensity::HARD, ['unavailableDays' => [6]]);
+        $em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines(self::ER_SEASON);
         $em->flush();
         $em->clear();
         $this->purgeEngineRequestCache();
@@ -512,9 +517,9 @@ final class EngineRequestReferenceTest extends KernelTestCase
         $result = self::getContainer()->get(InForceCoherence::class)->check($this->erSeasonPlanId());
 
         self::assertFalse($result['inconclusive'], 'le moteur simulé accepte : le contrôle conclut');
-        self::assertCount(1, $bodies, 'trois séances touchées : une seule demande');
+        self::assertCount(1, $bodies, 'deux séances touchées : une seule demande');
         self::assertIsArray($bodies[0]);
-        self::assertCount(3, \is_array($bodies[0]['candidates'] ?? null) ? $bodies[0]['candidates'] : [], 'témoin 22 : les trois séances sont candidates');
+        self::assertCount(2, \is_array($bodies[0]['candidates'] ?? null) ? $bodies[0]['candidates'] : [], 'témoin 22 : les séances des U13 et des SM1, tenues par B aujourd\'hui, sont candidates — pas celle des U15 de A');
         $this->assertReference('validation-22-controle-en-vigueur', $bodies[0]);
     }
 

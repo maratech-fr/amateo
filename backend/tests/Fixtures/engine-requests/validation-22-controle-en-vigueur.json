@@ -197,9 +197,35 @@
                 ]
             },
             "isActive": true
+        },
+        {
+            "id": "c0570000-0000-4000-8000-000000000022",
+            "scope": "COACH",
+            "scopeTargetId": "c0ac0000-0000-4000-8000-000000000002",
+            "family": "COACH_AVAILABILITY",
+            "ruleType": "HARD",
+            "name": "Contrainte 22",
+            "config": {
+                "unavailableDays": [
+                    6
+                ]
+            },
+            "isActive": true
         }
     ],
     "slotTemplates": [
+        {
+            "id": "51070000-0000-4000-8000-000000000002",
+            "teamId": "7ea00000-0000-4000-8000-000000000002",
+            "venueId": "be0e0000-0000-4000-8000-000000000001",
+            "coachId": null,
+            "dayOfWeek": 3,
+            "startTime": "18:00:00",
+            "durationMinutes": 90,
+            "lockLevel": "NONE",
+            "coachLateToleranceMinutes": 0,
+            "pendingConstraintSuggestion": null
+        },
         {
             "id": "e5e00000-0000-4000-8000-000000000001",
             "teamId": "7ea00000-0000-4000-8000-000000000003",
@@ -244,13 +270,6 @@
             "teamId": "7ea00000-0000-4000-8000-000000000001",
             "venueId": "be0e0000-0000-4000-8000-000000000001",
             "dayOfWeek": 1,
-            "startTime": "18:00",
-            "durationMinutes": 90
-        },
-        {
-            "teamId": "7ea00000-0000-4000-8000-000000000002",
-            "venueId": "be0e0000-0000-4000-8000-000000000001",
-            "dayOfWeek": 3,
             "startTime": "18:00",
             "durationMinutes": 90
         },
