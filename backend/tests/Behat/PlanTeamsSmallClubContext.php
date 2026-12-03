@@ -32,7 +32,10 @@ use RuntimeException;
  * `Integration/Plans/LoadVersionTest` (charger une période laisse le socle, une version ne touche que son plan).
  *
  * Structure lue en direct (lot 12, lignes 2 et 32 du plan) : le coach principal des U17M1 changé sans valider le
- * planning de saison part au moteur pour les vacances, et la version des vacances générée avant se signale périmée.
+ * planning de saison part au moteur pour les vacances, et la version des vacances générée avant se signale périmée. Même
+ * scénario (ligne 6) : « Charger » n'annonce des réglages perdus (`unsavedSettings`) que si un réglage du planning a changé
+ * depuis sa version chargée — coach changé ou équipe créée décochée : non ; règle modifiée, équipe cochée : oui ; au
+ * planning de saison comme aux vacances, chacun dans sa bulle.
  *
  * Jumeaux PHPUnit cités : la publication d'un réglage (`Api/PeriodSettingUpsertTest`), la pré-sélection à la naissance
  * (`Integration/Plans/PlanBirthTeamDefaultTest`), la transcription (`Integration/Service/PeriodPlanTranscriberTest`) ;
@@ -76,24 +79,96 @@ final class PlanTeamsSmallClubContext extends BaseContext
     /** La version des vacances générée avant le changement de coach principal (lot 12, structure lue en direct). */
     private string $holidayVersionBeforeCoachChangeId = '';
 
+    /** La règle « SM1 pas avant 19h00 » du planning de saison, copiée aux vacances à leur naissance (lot 12, ligne 6). */
+    private string $seasonRuleId = '';
+
+    /** L'équipe « U9M1 », créée après la naissance des vacances (lot 12, ligne 6). */
+    private string $u9Id = '';
+
     #[Given('un petit club réaliste dont le planning de saison est en vigueur, et des vacances à venir')]
     public function unPetitClubAvecDesVacancesAVenir(): void
     {
         $this->buildSmallClub();
         $this->generateAndValidateSmallClubSocle();
-        $start = $this->smallClubFutureMonday(35, 5);
-        $end = date('Y-m-d', (int) strtotime($start . ' +4 days'));
-        $entry = $this->apiPost('calendar_entries', [
-            'kind' => 'period',
-            'periodType' => 'holiday',
-            'title' => 'Vacances (équipes d\'un plan)',
-            'startDate' => $start,
-            'endDate' => $end,
+        $this->holidaysAhead();
+    }
+
+    /**
+     * Lot 12, PR 1 (ligne 6 du plan, étapes du scénario de la ligne 2) : une règle d'équipe souhaitée au planning de saison,
+     * généré et validé (sa version chargée), puis les vacances nées du socle, qui en copient la règle. Témoin : la copie.
+     */
+    #[Given('/^un petit club réaliste dont la règle « SM1 pas avant 19h00 » est au planning de saison en vigueur, et des vacances à venir$/u')]
+    public function unPetitClubAvecUneRegleEtDesVacancesAVenir(): void
+    {
+        $this->buildSmallClub();
+        $rule = $this->apiPost('constraints', [
+            'name' => 'SM1 pas avant 19h00', 'scope' => 'TEAM', 'scopeTargetId' => $this->teamId('SM1'),
+            'family' => 'TIME', 'ruleType' => 'PREFERRED', 'config' => ['minStartTime' => '19:00'], 'isActive' => true,
         ], $this->smallClubToken);
-        if (!\in_array($entry['status'], [200, 201], true)) {
-            throw new RuntimeException(\sprintf('déclaration des vacances refusée (HTTP %d) — %s', $entry['status'], json_encode($entry['json'], \JSON_UNESCAPED_UNICODE)));
+        if (!\in_array($rule['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('la règle « SM1 pas avant 19h00 » a été refusée (HTTP %d) — %s', $rule['status'], json_encode($rule['json'], \JSON_UNESCAPED_UNICODE)));
         }
-        $this->holidayPlanId = $this->openSmallClubPeriodPlan($this->smallClubStringField($entry['json'], 'id'));
+        $this->seasonRuleId = $this->smallClubStringField($rule['json'], 'id');
+        $this->generateAndValidateSmallClubSocle();
+        $this->holidaysAhead();
+        $this->holidayRuleCopy();
+    }
+
+    /**
+     * Ce que lit la fenêtre de « Charger » : `unsavedSettings` de `GET /api/schedule_plans/{id}/structure-hash`, vrai si un
+     * réglage du planning diffère de la copie de sa version chargée (lot 12, ligne 6 du plan).
+     */
+    #[Then('/^« Charger » (?P<verdict>annonce des réglages perdus|n\'annonce aucun réglage perdu) (?P<where>au planning de saison|aux vacances)$/u')]
+    public function chargerAnnonceOuNonDesReglagesPerdus(string $verdict, string $where): void
+    {
+        $planId = 'au planning de saison' === $where ? $this->seasonPlanIdFor($this->smallClubToken) : $this->holidayPlanId;
+        $read = $this->apiGet(\sprintf('schedule_plans/%s/structure-hash', $planId), $this->smallClubToken);
+        if (200 !== $read['status']) {
+            throw new RuntimeException(\sprintf('la lecture de l\'empreinte %s a répondu %d', $where, $read['status']));
+        }
+        $unsaved = $read['json']['unsavedSettings'] ?? null;
+        if (!\is_bool($unsaved)) {
+            throw new RuntimeException(\sprintf('l\'empreinte %s devrait dire `unsavedSettings` (vrai ou faux) ; lu : %s', $where, $this->refusalOf($read['json'])));
+        }
+        $expected = 'annonce des réglages perdus' === $verdict;
+        if ($expected !== $unsaved) {
+            throw new RuntimeException(\sprintf('« Charger » %s devrait %s ; `unsavedSettings` vaut %s', $where, $expected ? 'annoncer des réglages perdus' : 'n\'annoncer aucun réglage perdu', json_encode($unsaved)));
+        }
+    }
+
+    /** Le geste de l'écran des règles d'un planning : la règle de SM1 (au planning de saison, ou sa copie aux vacances) passe à 19h30. */
+    #[When('/^je passe la règle de « SM1 » à 19h30 (?P<where>au planning de saison|aux vacances)$/u')]
+    public function jePasseLaRegleDeSm1A1930(string $where): void
+    {
+        $ruleId = 'au planning de saison' === $where ? $this->seasonRuleId : $this->holidayRuleCopy();
+        $current = $this->apiGet(\sprintf('constraints/%s', $ruleId), $this->smallClubToken);
+        $updated = $this->apiPut(\sprintf('constraints/%s', $ruleId), [...$current['json'], 'config' => ['minStartTime' => '19:30']], $this->smallClubToken);
+        if (200 !== $current['status'] || 200 !== $updated['status']) {
+            throw new RuntimeException(\sprintf('passer la règle de SM1 à 19h30 %s : lecture HTTP %d, écriture HTTP %d — %s', $where, $current['status'], $updated['status'], json_encode($updated['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Le geste de l'étape Équipes ; témoin : l'équipe a sa ligne aux vacances, décochée. */
+    #[When('/^je crée l\'équipe « U9M1 », qui naît décochée aux vacances$/u')]
+    public function jeCreeLEquipeU9m1(): void
+    {
+        $category = $this->dbalScalar(\sprintf('SELECT sport_category_id AS behatval FROM team WHERE id = \'%s\'', $this->teamId('Loisir')), admin: true);
+        $created = $this->apiPost('teams', ['name' => 'U9M1', 'sportCategoryId' => $category, 'priorityTierId' => 5, 'sessionsPerWeek' => 1], $this->smallClubToken);
+        if (!\in_array($created['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('la création de U9M1 a été refusée (HTTP %d) — %s', $created['status'], json_encode($created['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->u9Id = $this->smallClubStringField($created['json'], 'id');
+        $case = $this->caseIn($this->holidayPlanId, 'team', $this->u9Id);
+        if ('false' !== $case) {
+            throw new RuntimeException(\sprintf('décor : U9M1, créée après les vacances, devrait y naître décochée (case lue : « %s »)', $case));
+        }
+    }
+
+    /** La case de l'équipe aux vacances, par le geste de l'écran ({@see PlanCheckboxTrait::checkInPlan}). */
+    #[When('/^je (?P<gesture>coche|décoche) « U9M1 » aux vacances$/u')]
+    public function jeCocheOuDecocheU9m1(string $gesture): void
+    {
+        $this->checkInPlan($this->holidayPlanId, 'team', $this->u9Id, 'coche' === $gesture, $this->smallClubToken);
     }
 
     #[Given('/^les (?P<team>\S+) n\'ont rien de particulier dans les vacances$/u')]
@@ -563,6 +638,24 @@ final class PlanTeamsSmallClubContext extends BaseContext
         $this->teardownSmallClub();
     }
 
+    /** Les vacances à venir (entrée de calendrier) et leur plan, né du socle en vigueur ; `$this->holidayPlanId` est posé. */
+    private function holidaysAhead(): void
+    {
+        $start = $this->smallClubFutureMonday(35, 5);
+        $end = date('Y-m-d', (int) strtotime($start . ' +4 days'));
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period',
+            'periodType' => 'holiday',
+            'title' => 'Vacances (équipes d\'un plan)',
+            'startDate' => $start,
+            'endDate' => $end,
+        ], $this->smallClubToken);
+        if (!\in_array($entry['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('déclaration des vacances refusée (HTTP %d) — %s', $entry['status'], json_encode($entry['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $this->holidayPlanId = $this->openSmallClubPeriodPlan($this->smallClubStringField($entry['json'], 'id'));
+    }
+
     /**
      * « Rendre les réglages de saison » sur la ligne de l'équipe dans les vacances : elle reprend la coche et les séances de
      * sa ligne du planning de saison (lot 6, PR 8c : la route d'exception qui le faisait par un DELETE est retirée).
@@ -624,6 +717,17 @@ final class PlanTeamsSmallClubContext extends BaseContext
         }
 
         return [$snapshotHash, $currentHash];
+    }
+
+    /** La copie, aux vacances, de la règle de SM1 du planning de saison ; lève si elle manque. */
+    private function holidayRuleCopy(): string
+    {
+        $copy = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM "constraint" WHERE schedule_plan_id = \'%s\' AND copied_from_id = \'%s\'', $this->holidayPlanId, $this->seasonRuleId), admin: true);
+        if ('' === $copy) {
+            throw new RuntimeException('décor : les vacances devraient porter leur copie de la règle de SM1');
+        }
+
+        return $copy;
     }
 
     private function holidayLockSource(): string

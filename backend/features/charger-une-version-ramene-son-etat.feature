@@ -43,26 +43,3 @@ Fonctionnalité: Charger une version ramène son état
       | planning                |
       | le planning de saison   |
       | les vacances de février |
-
-  Scénario: « Charger » n'annonce des réglages perdus que s'il y en a, au planning de saison comme aux vacances
-    La fenêtre de « Charger » ne dit « les réglages modifiés depuis la génération seront perdus » que si un réglage du
-    planning a changé depuis la version chargée. La structure du club (coach principal, équipe créée) ne se perd pas :
-    elle est lue du jour. Une équipe créée depuis naît décochée dans les vacances : rien à perdre tant qu'on ne la coche
-    pas. Chaque planning est dans sa bulle : une règle changée au planning de saison ne touche pas les vacances.
-    Étant donné un petit club dont la règle « SM1 pas avant 19h00 » est au planning de saison validé et aux vacances de février transcrites
-    Alors « Charger » n'annonce aucun réglage perdu au planning de saison
-    Et « Charger » n'annonce aucun réglage perdu aux vacances de février
-    Quand je confie les « SM1 » à « Alex » comme coach principal
-    Alors « Charger » n'annonce aucun réglage perdu au planning de saison
-    Et « Charger » n'annonce aucun réglage perdu aux vacances de février
-    Quand je passe la règle de « SM1 » à 19h30 au planning de saison
-    Alors « Charger » annonce des réglages perdus au planning de saison
-    Et « Charger » n'annonce aucun réglage perdu aux vacances de février
-    Quand je crée l'équipe « U9M1 », qui naît décochée aux vacances de février
-    Alors « Charger » n'annonce aucun réglage perdu aux vacances de février
-    Quand je coche « U9M1 » aux vacances de février
-    Alors « Charger » annonce des réglages perdus aux vacances de février
-    Quand je décoche « U9M1 » aux vacances de février
-    Alors « Charger » n'annonce aucun réglage perdu aux vacances de février
-    Quand je passe la règle de « SM1 » à 19h30 aux vacances de février
-    Alors « Charger » annonce des réglages perdus aux vacances de février
