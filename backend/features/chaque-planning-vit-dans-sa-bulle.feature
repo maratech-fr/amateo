@@ -207,7 +207,8 @@ Fonctionnalité: Chaque planning vit dans sa bulle
 
   Scénario: L'écran sait quand des modifications attendent la validation ; recharger le planning en vigueur ne les abandonne pas
     La structure décide, le planning suit : le planning de saison en vigueur ne se recharge pas pour annuler un changement de coach.
-    Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
+    Sur le petit club, généré par le moteur : ses séances sont tenues par leur coach principal.
+    Étant donné un petit club dont le planning de saison est en vigueur
     Alors rien n'attend la validation
     Quand le coach principal d'une équipe est changé, sans valider
     Alors des modifications attendent la validation
