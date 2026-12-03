@@ -11,6 +11,7 @@ use App\Entity\TeamLink;
 use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
 use App\Plans\PlanComposition;
+use App\Plans\StructureMark;
 use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
@@ -50,6 +51,7 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
         SeasonAccessGuard $seasonAccessGuard,
         ManagementAccessGuard $managementAccessGuard,
         private readonly PlanComposition $planComposition,
+        private readonly StructureMark $structureMark,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -98,6 +100,16 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
             $this->planComposition->ensureLines($entity->getSeasonId());
         }
         $this->createdByThisWrite = false;
+    }
+
+    /**
+     * Avant la suppression : les plans de période où sa case est cochée deviennent « à revoir ».
+     *
+     * @param TeamLink $entity
+     */
+    protected function cascadeBeforeDelete(object $entity): void
+    {
+        $this->structureMark->markWhereLinkChecked($entity->getId());
     }
 
     /**
