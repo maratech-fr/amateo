@@ -171,6 +171,9 @@ final class SoclePlansContext extends BaseContext
 
     private string $februaryEntryId = '';
 
+    /** @var array<string, string> lot 11, C5 : « A ↔ B » → id de la passerelle créée dans la structure */
+    private array $retakeLinkIds = [];
+
     /** @var array<string, mixed> les règles et les passerelles de Pâques et du planning de saison, relevées avant la reprise */
     private array $beforeRetake = [];
 
@@ -774,6 +777,70 @@ final class SoclePlansContext extends BaseContext
     }
 
     /**
+     * Lot 11, C5 : une passerelle créée dans la structure alors que le planning de saison est en vigueur y arrive
+     * décochée ; le gestionnaire la coche au planning de saison. La validation de l'étape suivante la rend en vigueur,
+     * cochée et préférée, et février naît d'elle.
+     */
+    #[Given('/^la passerelle « (?P<link>[^»]+) » créée dans la structure et cochée au planning de saison$/u')]
+    public function laPasserelleCreeeEtCocheeAuPlanningDeSaison(string $link): void
+    {
+        $linkId = $this->createRetakeLink($link);
+        if ('false:PREFERRED' !== $this->smallClubLinkCaseIn($this->soclePlanId(), $linkId)) {
+            throw new RuntimeException(\sprintf('témoin : « %s », créée sous un planning de saison en vigueur, devrait y arriver décochée et préférée', $link));
+        }
+        $this->writeSmallClubLinkCase($this->soclePlanId(), $linkId, ['participates' => true]);
+        if ('true:PREFERRED' !== $this->smallClubLinkCaseIn($this->soclePlanId(), $linkId)) {
+            throw new RuntimeException(\sprintf('témoin : « %s » devrait être cochée au planning de saison', $link));
+        }
+    }
+
+    /** Lot 11, C5 : février, né cochée et préférée de la version en vigueur, la décoche et la passe en obligatoire. */
+    #[Given('/^dans les vacances de février, je décoche « (?P<link>[^»]+) » et la passe en obligatoire$/u')]
+    public function dansFevrierJeDecocheEtPasseEnObligatoire(string $link): void
+    {
+        $linkId = $this->retakeLinkIds[$link];
+        if ('true:PREFERRED' !== $this->smallClubLinkCaseIn($this->februaryPlanId, $linkId)) {
+            throw new RuntimeException(\sprintf('témoin : février, né du planning de saison en vigueur, devrait porter « %s » cochée et préférée ; lue : « %s »', $link, $this->smallClubLinkCaseIn($this->februaryPlanId, $linkId)));
+        }
+        $this->writeSmallClubLinkCase($this->februaryPlanId, $linkId, ['participates' => false, 'trainingIntensity' => 'HARD']);
+        if ('false:HARD' !== $this->smallClubLinkCaseIn($this->februaryPlanId, $linkId)) {
+            throw new RuntimeException(\sprintf('témoin : « %s » devrait être décochée et obligatoire dans février', $link));
+        }
+    }
+
+    /**
+     * Lot 11, C5 : une passerelle créée après la dernière validation n'a pas de case en vigueur ; elle arrive décochée au
+     * planning de saison validé et cochée dans février, en préparation (témoins seulement).
+     */
+    #[Given('/^la passerelle « (?P<link>[^»]+) » créée depuis, décochée au planning de saison et cochée dans les vacances de février$/u')]
+    public function laPasserelleCreeeDepuis(string $link): void
+    {
+        $linkId = $this->createRetakeLink($link);
+        foreach (['au planning de saison' => [$this->soclePlanId(), 'false:PREFERRED'], 'dans février' => [$this->februaryPlanId, 'true:PREFERRED']] as $where => [$planId, $expected]) {
+            $case = $this->smallClubLinkCaseIn($planId, $linkId);
+            if ($expected !== $case) {
+                throw new RuntimeException(\sprintf('témoin : « %s », créée depuis la validation, devrait être « %s » %s ; lue : « %s »', $link, $expected, $where, $case));
+            }
+        }
+    }
+
+    /**
+     * Lot 11, C5 (T11) : la reprise remet chaque case de février à celle du planning de saison en vigueur, case et
+     * intensité ; une passerelle sans case en vigueur prend la case de travail du planning de saison. Les cas, un à un :
+     * `Api/PlanRulesApiTest::testOnlyWhatTheSeasonPlanValidatedIsRetaken`.
+     */
+    #[Then('/^février porte « (?P<inForce>[^»]+) » cochée et préférée, et « (?P<since>[^»]+) » décochée$/u')]
+    public function fevrierPorteLesCasesDuPlanningDeSaison(string $inForce, string $since): void
+    {
+        foreach ([$inForce => 'true:PREFERRED', $since => 'false:PREFERRED'] as $link => $expected) {
+            $case = $this->smallClubLinkCaseIn($this->februaryPlanId, $this->retakeLinkIds[$link]);
+            if ($expected !== $case) {
+                throw new RuntimeException(\sprintf('après la reprise, février devrait porter « %s » en « %s » ; lue : « %s »', $link, $expected, $case));
+            }
+        }
+    }
+
+    /**
      * Le geste du bouton de l'étape Contraintes (contrat A3 du plan) : `POST /api/schedule_plans/{id}/retake-season-rules`,
      * 200 et les comptes repris. Avant : relevé de ce que servent Pâques et le planning de saison.
      */
@@ -794,8 +861,7 @@ final class SoclePlansContext extends BaseContext
     /**
      * Ce que février sert après la reprise : la copie de « SM1 pas avant 20:30 » telle qu'au planning de saison, allumée
      * comme lui (décision 11 du plan : ce que février avait éteint revient) ; la copie de « U17M1 pas le mercredi »,
-     * allumée. Lot 11 : la passerelle vit dans la structure, aucune ne se supprime dans une période ; la reprise de sa case
-     * et de son intensité est la ligne C5 du lot (PR 2).
+     * allumée. Les cases de passerelle reprises : l'étape suivante du scénario.
      */
     #[Then('/^février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées$/u')]
     public function fevrierPorteLesReglesDuPlanningDeSaison(): void
@@ -1944,8 +2010,22 @@ final class SoclePlansContext extends BaseContext
 
     /**
      * Lot 11 : les cases de passerelle d'un plan (`passerelle:cochée:intensité`, triées). La passerelle vit dans la
-     * structure ; ce qu'un planning en retient est sa case (lue ici en SQL : la route de la case arrive en PR 2).
+     * structure ; ce qu'un planning en retient est sa case, lue ici en base.
      */
+    /** Lot 11, C5 : « A ↔ B » créée dans la structure (`POST /api/team_links`, sans planning) ; rend son id. */
+    private function createRetakeLink(string $link): string
+    {
+        $names = explode(' ↔ ', $link);
+        if (2 !== \count($names) || !isset($this->smallClubTeamIds[$names[0]], $this->smallClubTeamIds[$names[1]])) {
+            throw new RuntimeException(\sprintf('passerelle inconnue du petit club : « %s »', $link));
+        }
+        $created = $this->apiPost('team_links', [
+            'teamAId' => $this->smallClubTeamIds[$names[0]], 'teamBId' => $this->smallClubTeamIds[$names[1]], 'linkType' => 'NOT_SIMULTANEOUS',
+        ], $this->token);
+
+        return $this->retakeLinkIds[$link] = $this->idOf($created, \sprintf('passerelle « %s »', $link));
+    }
+
     private function linkCasesOf(string $planId): string
     {
         return $this->dbalScalar(

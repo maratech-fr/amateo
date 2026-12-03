@@ -392,6 +392,45 @@ trait SmallClubFixtureTrait
     }
 
     /**
+     * Lot 11 : le geste de l'écran sur la case d'une passerelle dans un planning. La case se trouve dans la liste des cases
+     * du planning (`GET /api/plan_team_links?schedulePlanId=`) et s'écrit seule (`PUT /api/plan_team_links/{id}`) :
+     * sa coche, son intensité, ou les deux.
+     *
+     * @param array{participates?: bool, trainingIntensity?: string} $changes
+     */
+    private function writeSmallClubLinkCase(string $planId, string $linkId, array $changes): void
+    {
+        $listed = $this->apiGet(\sprintf('plan_team_links?schedulePlanId=%s', $planId), $this->smallClubToken);
+        if (200 !== $listed['status']) {
+            throw new RuntimeException(\sprintf('lire les cases de passerelle du planning %s a répondu %d (200 attendu)', $planId, $listed['status']));
+        }
+        $caseId = null;
+        $members = $listed['json']['member'] ?? [];
+        foreach (\is_array($members) ? $members : [] as $case) {
+            if (\is_array($case) && $linkId === ($case['teamLinkId'] ?? null)) {
+                $caseId = $case['id'] ?? null;
+            }
+        }
+        if (!\is_string($caseId)) {
+            throw new RuntimeException(\sprintf('le planning %s ne sert aucune case pour la passerelle %s', $planId, $linkId));
+        }
+        $written = $this->apiPut(\sprintf('plan_team_links/%s', $caseId), $changes, $this->smallClubToken);
+        if (200 !== $written['status']) {
+            throw new RuntimeException(\sprintf('écrire la case %s (%s) a répondu %d (200 attendu) — corps : %s', $caseId, json_encode($changes), $written['status'], json_encode($written['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** La case de la passerelle dans le planning, relue en base : « true:PREFERRED », « false:HARD »…, ou « absente ». */
+    private function smallClubLinkCaseIn(string $planId, string $linkId): string
+    {
+        return $this->dbalScalar(\sprintf(
+            'SELECT COALESCE((SELECT participates::text || \':\' || training_intensity FROM plan_team_link WHERE schedule_plan_id=\'%s\' AND team_link_id=\'%s\'), \'absente\') AS behatval',
+            $planId,
+            $linkId,
+        ), admin: true);
+    }
+
+    /**
      * Verrouille (HARD, via l'API manual-edit/lock) les `$count` premières séances LIBRES (lock_level
      * NONE) de la version donnée, triées par id (déterministe). Rend la liste de leurs cases.
      *

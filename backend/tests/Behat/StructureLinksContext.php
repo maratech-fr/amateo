@@ -15,10 +15,12 @@ use RuntimeException;
 use Symfony\Component\Filesystem\Filesystem;
 
 /**
- * Promesse (lot 11, C1, C3, C4) : une passerelle vit dans la structure de la saison ; chaque planning en
+ * Promesse (lot 11, C1, C2, C3, C4) : une passerelle vit dans la structure de la saison ; chaque planning en
  * porte une case — décochée dans un planning validé, cochée dans un planning en préparation, prise du planning de saison
  * par un planning créé ensuite ; une période qui reçoit la case d'une passerelle créée après elle est « à revoir ». Une
- * passerelle ne se crée jamais en nommant un planning (422). La demande de placement des matchs lit toutes les
+ * passerelle ne se crée jamais en nommant un planning (422). La case et son intensité s'écrivent planning par planning et
+ * ne changent que la demande de ce planning (C2) ; supprimer une passerelle met « à revoir » les périodes où elle était
+ * cochée, et elles seules (T7). La demande de placement des matchs lit toutes les
  * passerelles de la structure, en direct : ni la case, ni la version validée ne la filtrent. Le bandeau du planning de
  * saison validé ne compte qu'une passerelle supprimée que la version validée respectait (les cas, un à un :
  * `Integration/Plans/PendingLinkChangesTest`).
@@ -160,6 +162,77 @@ final class StructureLinksContext extends BaseContext
         }
     }
 
+    /** Lot 11, T7 : le drapeau « à revoir » d'une période, tel que l'écran le lit (`structureChanged`). */
+    #[Then('/^les vacances de (?P<name>Pâques|février) (?P<verdict>sont|ne sont pas) à revoir$/u')]
+    public function lesVacancesSontARevoir(string $name, string $verdict): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->periodPlanIds[$name]), $this->smallClubToken);
+        $expected = 'sont' === $verdict;
+        if (200 !== $plan['status'] || $expected !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('les vacances de %s %s à revoir (HTTP %d, structureChanged = %s)', $name, $expected ? 'devraient être' : 'ne devraient pas être', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
+    /** Lot 11, T7 : la suppression dans la structure, après un témoin de la case de la passerelle dans les vacances de Pâques. */
+    #[When('/^je supprime la passerelle « (?P<link>[^»]+) », (?P<etat>cochée|décochée) dans les vacances de Pâques$/u')]
+    public function jeSupprimeLaPasserelle(string $link, string $etat): void
+    {
+        $case = $this->caseIn($this->periodPlanIds['Pâques'], $this->linkIds[$link]);
+        if (('cochée' === $etat ? 'true' : 'false') !== $case) {
+            throw new RuntimeException(\sprintf('témoin : « %s » devrait être %s dans les vacances de Pâques ; lue : « %s »', $link, $etat, $case));
+        }
+        $deleted = $this->apiDelete(\sprintf('team_links/%s', $this->linkIds[$link]), $this->smallClubToken);
+        if (204 !== $deleted['status']) {
+            throw new RuntimeException(\sprintf('supprimer « %s » a répondu %d (204 attendu)', $link, $deleted['status']));
+        }
+    }
+
+    /** Des vacances de février nées du planning de saison validé, avec une version chargée : leur demande est « Combler ». */
+    #[Given('les vacances de février préparées avec une version')]
+    public function lesVacancesDeFevrierPrepareesAvecUneVersion(): void
+    {
+        $this->transcribeSmallClubSocleToPlan($this->prepareHolidays('février', 35));
+    }
+
+    /**
+     * Lot 11, C2 : chaque geste porte sur la case d'un seul planning (`PUT /api/plan_team_links/{id}`) ; la demande de
+     * chaque planning se relit après chaque geste, sans solve — « Régénérer » pour le planning de saison, « Combler »
+     * pour février. La seconde passerelle, jamais touchée, est portée partout, préférée : un geste ne vide pas la
+     * demande. L'invalidation du cache de la demande, un à un : `Api/PlanRulesApiTest::
+     * testACaseIsWrittenInItsOwnPlanAndItsDemandFollowsAtOnce`.
+     */
+    #[Then('/^après chacun de ces gestes, dans l\'ordre, la demande de chaque planning porte « (?P<link>[^»]+) » ainsi, et « (?P<witness>[^»]+) » toujours$/u')]
+    public function laDemandeDeChaquePlanningSuitSaCase(string $link, string $witness, TableNode $table): void
+    {
+        $plans = ['planning de saison' => $this->seasonPlanId(), 'vacances de février' => $this->periodPlanIds['février']];
+        foreach ($table->getColumnsHash() as $row) {
+            if (1 === preg_match('/^je la (?P<geste>décoche|recoche|passe en obligatoire|passe en préférée) dans (?:le |les )(?P<plan>planning de saison|vacances de février)$/u', $row['geste'], $m)) {
+                $this->writeSmallClubLinkCase($plans[$m['plan']], $this->linkIds[$link], match ($m['geste']) {
+                    'décoche' => ['participates' => false],
+                    'recoche' => ['participates' => true],
+                    'passe en obligatoire' => ['trainingIntensity' => 'HARD'],
+                    default => ['trainingIntensity' => 'PREFERRED'],
+                });
+            } elseif ('aucun' !== $row['geste']) {
+                throw new RuntimeException(\sprintf('geste inconnu : « %s »', $row['geste']));
+            }
+            $demands = $this->trainingDemandLinks();
+            foreach (array_keys($plans) as $plan) {
+                $carried = $demands[$plan];
+                // « MANDATORY », mot du moteur hors des énumérations PHP, est écrit en empreinte (EngineRequestFingerprint).
+                $expected = match ($row[$plan]) {
+                    'absente' => null,
+                    'préférée' => 'PREFERRED',
+                    'obligatoire' => 'sha256:' . hash('sha256', 'MANDATORY'),
+                    default => throw new RuntimeException(\sprintf('valeur inconnue : « %s »', $row[$plan])),
+                };
+                if ($expected !== ($carried[$this->pairOf($link)] ?? null) || 'PREFERRED' !== ($carried[$this->pairOf($witness)] ?? null)) {
+                    throw new RuntimeException(\sprintf('après « %s », la demande du %s devrait porter « %s » %s et « %s » préférée ; portées : %s', $row['geste'], $plan, $link, $row[$plan], $witness, json_encode($carried)));
+                }
+            }
+        }
+    }
+
     #[Then('après chacun de ces gestes, dans l\'ordre, la demande de placement des matchs suit la structure, et le bandeau du planning de saison aussi')]
     public function laDemandeSuitLaStructure(TableNode $table): void
     {
@@ -252,19 +325,51 @@ final class StructureLinksContext extends BaseContext
      */
     private function placementLinks(): array
     {
+        $this->recordEngineRequests();
+
+        return $this->recordedLinks('placement/all', 'type', 'un match devrait être à placer');
+    }
+
+    /**
+     * Les passerelles des demandes d'entraînement telles qu'elles partiraient au moteur : « Régénérer » du planning de
+     * saison, « Combler » des vacances de février ; par planning, « idA|idB » → intensité.
+     *
+     * @return array{'planning de saison': array<string, string>, 'vacances de février': array<string, string>}
+     */
+    private function trainingDemandLinks(): array
+    {
+        $this->recordEngineRequests();
+
+        return [
+            'planning de saison' => $this->recordedLinks(\sprintf('plan-%s/regenerate', $this->seasonPlanId()), 'intensity', 'le planning de saison a une version'),
+            'vacances de février' => $this->recordedLinks(\sprintf('plan-%s/fill', $this->periodPlanIds['février']), 'intensity', 'les vacances de février ont une version chargée'),
+        ];
+    }
+
+    private function recordEngineRequests(): void
+    {
         if ('' !== $this->outDir) {
             new Filesystem()->remove($this->outDir);
         }
         $this->outDir = \sprintf('%s/behat-passerelles-%s', sys_get_temp_dir(), bin2hex(random_bytes(6)));
         $this->runConsole(['php', 'bin/console', 'app:engine-requests:record', '--club=' . $this->smallClubId, '--out=' . $this->outDir]);
-        $file = \sprintf('%s/requests/club-%s/season-%s/placement/all', $this->outDir, $this->smallClubId, $this->seasonId);
+    }
+
+    /**
+     * Les passerelles d'une demande enregistrée (chemin sous la saison) : « idA|idB » → valeur du champ demandé.
+     *
+     * @return array<string, string>
+     */
+    private function recordedLinks(string $request, string $field, string $why): array
+    {
+        $file = \sprintf('%s/requests/club-%s/season-%s/%s', $this->outDir, $this->smallClubId, $this->seasonId, $request);
         $content = is_file($file) ? file_get_contents($file) : false;
         if (false === $content) {
-            throw new RuntimeException(\sprintf('aucune demande de placement enregistrée (%s) : un match devrait être à placer', $file));
+            throw new RuntimeException(\sprintf('aucune demande enregistrée (%s) : %s', $file, $why));
         }
         $fields = [];
         foreach (explode("\n", $content) as $line) {
-            if (1 === preg_match('/^teamLinks\[(?P<i>[^\]]+)\]\.(?P<field>teamAId|teamBId|type)\t(?P<value>.*)$/', $line, $m)) {
+            if (1 === preg_match('/^teamLinks\[(?P<i>[^\]]+)\]\.(?P<field>teamAId|teamBId|type|intensity)\t(?P<value>.*)$/', $line, $m)) {
                 $fields[$m['i']][$m['field']] = $m['value'];
             }
         }
@@ -272,7 +377,7 @@ final class StructureLinksContext extends BaseContext
         foreach ($fields as $link) {
             $pair = [$link['teamAId'] ?? '', $link['teamBId'] ?? ''];
             sort($pair);
-            $links[implode('|', $pair)] = $link['type'] ?? '';
+            $links[implode('|', $pair)] = $link[$field] ?? '';
         }
 
         return $links;
