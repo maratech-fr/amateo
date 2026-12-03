@@ -66,6 +66,30 @@ final readonly class SessionCoaches
         return $reference;
     }
 
+    /**
+     * L'entrée figée d'une version née par copie des séances de `$source` (transcription, copie de sœur) : la demande
+     * du jour, mais la référence de `$source` — ses séances nomment les coachs que le planning source connaît, pas ceux
+     * du jour. L'empreinte se calcule avant, sur la demande du jour (patron inverse du rafraîchissement d'{@see self::align}).
+     * Source sans référence : la demande du jour telle quelle.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    public static function withReferenceOf(array $payload, Schedule $source): array
+    {
+        $sourceLines = $source->getSnapshotData()['constraints'] ?? null;
+        if (!\is_array($sourceLines)) {
+            return $payload;
+        }
+        $payload['constraints'] = [
+            ...array_values(array_filter($sourceLines, self::isCoachLine(...))),
+            ...array_values(array_filter((array) ($payload['constraints'] ?? []), static fn (mixed $line): bool => !self::isCoachLine($line))),
+        ];
+
+        return $payload;
+    }
+
     /** @phpstan-assert-if-true array<string, mixed> $line */
     private static function isCoachLine(mixed $line): bool
     {

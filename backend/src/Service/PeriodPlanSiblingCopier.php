@@ -10,6 +10,7 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Enum\ScheduleStatus;
 use App\Plans\PlanBirth;
 use App\Plans\PlanStates;
+use App\Plans\SessionCoaches;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
@@ -124,7 +125,9 @@ final class PeriodPlanSiblingCopier
             $entry = $this->entityManager->getRepository(CalendarEntry::class)->find($targetEntryId);
             if ($entry instanceof CalendarEntry) {
                 $payload = $this->constraintBuilder->buildForPlan($targetPlanId);
-                $version->setSnapshotData($payload);
+                // Lot 12 : les séances copiées nomment les coachs de la version source — la référence est la sienne.
+                $source = $this->entityManager->find(Schedule::class, $chosenSourceId);
+                $version->setSnapshotData($source instanceof Schedule ? SessionCoaches::withReferenceOf($payload, $source) : $payload);
                 $version->setSnapshotHash(ScheduleConstraintBuilder::fingerprint($payload, $this->planStates->travelRuleIn($state)));
             }
             $version->setManuallyEditedSinceGeneration(false);
