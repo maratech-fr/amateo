@@ -361,6 +361,23 @@ describe("TeamsStep", () => {
     expect(updateMut).not.toHaveBeenCalled();
   });
 
+  /**
+   * Lot 11, PR 3 (plan v4, T16 : « colonne séances par semaine ») : dans le Wizard de saison, les séances ont un
+   * EN-TÊTE de colonne qui dit « par semaine » — hors de toute ligne, pas le seul petit libellé de la cellule — et le
+   * champ de chaque ligne garde son nom accessible. Contrôle visuel du 2026-12-03 : la colonne n'avait qu'un libellé
+   * « séances » devant le champ. La période partage les mêmes en-têtes (`PlanHeaders`, `TeamsStep.plan.test.tsx`).
+   */
+  it("Wizard de saison : la colonne des séances a un en-tête « par semaine » ; le champ de la ligne garde son nom", () => {
+    renderWithProviders(<TeamsStep />);
+
+    expect(typeof TEAMS_TEXTS.planSessionsColumn, "la clé de l'en-tête de colonne existe").toBe("string");
+    expect(TEAMS_TEXTS.planSessionsColumn).toMatch(/par semaine/i);
+    const field = screen.getByRole("spinbutton", { name: TEAMS_TEXTS.planSessionsAria("SM3") });
+    const headers = screen.getAllByText(TEAMS_TEXTS.planSessionsColumn).filter((el) => !el.closest("label"));
+    expect(headers, "un en-tête de colonne, hors de la cellule de la ligne").toHaveLength(1);
+    expect(headers[0].contains(field)).toBe(false);
+  });
+
 
   it("laisse CRÉER une équipe avec son nombre de séances même socle en vigueur (le verrou porte sur l'édition)", async () => {
     socleState.validated = true;

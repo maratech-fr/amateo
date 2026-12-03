@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { orderedTeams } from "@/features/wizard/lib/ranking";
 import * as structureApi from "@/shared/structure/api";
 import type { Coach, TeamCoach } from "@/shared/structure/coaches";
 import type { Team } from "@/shared/structure/teams";
@@ -114,9 +115,32 @@ describe("useStructureReadiness — le calcul de la condition", () => {
     });
     const { result } = renderReadiness();
     await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.teamsWithoutMainCoach).toEqual(["U15M2", "SF2"]);
+    // Qui est nommé ; l'ordre se prouve au cas suivant (ces équipes n'ont pas de rang).
+    expect([...result.current.teamsWithoutMainCoach].sort()).toEqual(["SF2", "U15M2"]);
     expect(result.current.missing).toEqual([]);
     expect(result.current.ready).toBe(true);
+  });
+
+  /**
+   * Lot 11, PR 3 (contrôle visuel du 2026-12-03) : les équipes sans coach principal se nomment dans l'ordre où la liste
+   * d'équipes et le Wizard les montrent (rang, ordre manuel dans le rang, puis nom — `orderedTeams`), jamais dans
+   * l'ordre où l'API les rend.
+   */
+  it("les équipes sans coach principal sont nommées dans l'ordre d'affichage des équipes, pas dans celui de l'API", async () => {
+    const ranked = (id: string, name: string, priorityTierId: number, tierOrder: number) => ({ id, name, priorityTierId, tierOrder }) as Team;
+    // Rangs connus (1 = S, 5 = D) : l'ordre d'affichage est le même avec ou sans la liste des rangs.
+    const served = [ranked("t3", "SF2", 5, 0), ranked("t1", "U13F1", 1, 1), ranked("t5", "SM1", 1, 0), ranked("t2", "U15M2", 1, 0), ranked("t4", "U11M1", 1, 0)];
+    serve({ teams: served, venues: [venue("v1")], coaches: [coach("c1")], links: [link("t5", "c1", "MAIN")] });
+    const expected = orderedTeams(served)
+      .map(({ team: t }) => t)
+      .filter((t) => "t5" !== t.id)
+      .map((t) => t.name);
+    const serverOrder = served.filter((t) => "t5" !== t.id).map((t) => t.name);
+    expect(expected, "témoin : l'API rend les équipes dans un autre ordre que l'affichage").not.toEqual(serverOrder);
+
+    const { result } = renderReadiness();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.teamsWithoutMainCoach).toEqual(expected);
   });
 
   it("listes encore en chargement : `isLoading` vrai et la structure n'est jamais déclarée suffisante", () => {
