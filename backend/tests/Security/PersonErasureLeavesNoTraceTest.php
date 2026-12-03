@@ -79,13 +79,24 @@ final class PersonErasureLeavesNoTraceTest extends KernelTestCase
     }
 
     /**
-     * Lot conception 5, PR 3 (ligne 20 du plan) : l'effacement retire ses identifiants de rôle de la copie du froid de
-     * chaque version du club, toutes saisons — lien de coach principal, règle à sa portée —, et laisse ceux des autres
-     * coachs. Avant l'effacement, les copies les portent (témoin : sans lui, un zéro ne prouverait rien).
+     * Lot conception 5, PR 3 (ligne 20 du plan) : l'effacement retire ses identifiants de rôle de la copie de chaque
+     * version du club, toutes saisons, et laisse ceux des autres coachs. Lot 12 : la copie ne porte plus la structure
+     * (liens de coach), seulement le planning et ses règles — chaque rôle reçoit donc une règle à sa portée, et la
+     * copie de chaque version terminée est reprise. Avant l'effacement, les copies les portent (témoin : sans lui, un
+     * zéro ne prouverait rien).
      */
     public function testTheErasureRemovesHerIdentifiersFromEveryVersionCopy(): void
     {
         $this->seedErasureDecor();
+        $this->scopeGucToClub($this->decor['club']);
+        $this->coachRule($this->decor['club'], $this->decor['previous'], $this->decor['coachPast'], 'Indispo saison passée');
+        $this->coachRule($this->decor['club'], $this->decor['current'], $this->decor['dominique'], 'Dominique · indispo mardi');
+        $states = self::getContainer()->get(PlanStates::class);
+        foreach ($this->em->getRepository(Schedule::class)->findBy(['clubId' => $this->decor['club'], 'status' => ScheduleStatus::COMPLETED]) as $version) {
+            $states->store($version, $states->capture((string) $version->getSchedulePlanId()));
+        }
+        $this->em->flush();
+        $this->em->clear();
         $herRoles = [$this->decor['coach'], $this->decor['coachPast']];
         self::assertSame(2, $this->copiesCiting($herRoles), 'témoin : les copies des versions de la saison en cours et de la saison passée citent ses rôles');
         self::assertSame(1, $this->copiesCiting([$this->decor['dominique']]), 'témoin : la copie de la saison en cours cite Dominique');
