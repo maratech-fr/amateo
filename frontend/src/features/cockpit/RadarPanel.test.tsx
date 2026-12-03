@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,12 +87,11 @@ let entryImpactData: Record<string, unknown> | undefined;
 // P4-503 — « J'ai vu » sur une alerte de plan de période. `mutate` et `mutateAsync` pointent sur le
 // MÊME espion : le test garde la variable `{planId, kind}`, pas le choix du verbe.
 const markPlanAlertSeen = vi.fn();
-// Bulle, PR 2 — « J'ai vu » sur « La structure du club a changé » (hook `useMarkStructureSeen`, même patron).
-const markStructureSeen = vi.fn();
 
 vi.mock("./queries", () => ({
   useMarkPlanAlertSeen: () => ({ mutate: markPlanAlertSeen, mutateAsync: markPlanAlertSeen, isPending: false }),
-  useMarkStructureSeen: () => ({ mutate: markStructureSeen, mutateAsync: markStructureSeen, isPending: false }),
+  // Lot 12 : le hook disparaît avec la carte « J'ai vu » ; ce bouchon garde le rouge sur une ASSERTION tant que la prod l'appelle (neo le retire avec le hook).
+  useMarkStructureSeen: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
   useCreateHolidayPeriod: () => ({ mutate: createHolidayMutate, mutateAsync: createHolidayMutateAsync, isPending: false }),
   useCreateWeekChildren: () => ({ mutate: createWeekChildrenMutate, isPending: false }),
   useCreatePeriodPlan: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
@@ -1485,27 +1484,33 @@ describe("RadarPanel — alerte d'un planning de période commencé (P4-503)", (
   });
 
   /**
-   * Bulle, PR 2 (ligne 14 du plan) — un planning marqué par le serveur (`structureChanged`, calculé : faux pour une
-   * période terminée) a sa carte à l'accueil, planning de saison validé compris, avec « J'ai vu » pour le gestionnaire ;
-   * « J'ai vu » envoie la vue de CE plan. Jumeau serveur : `backend/tests/Integration/Api/SchedulePlanAlertSeenTest.php`.
+   * Lot 12, PR 2 (plan §6) — un planning marqué par le serveur (`structureChanged`) a sa carte à l'accueil, planning de
+   * saison validé compris ; la carte n'a plus « J'ai vu » (seuls « Ne pas retravailler » et une génération réussie
+   * éteignent la marque) : son geste est « Voir le planning », qui ouvre la version retenue de CE plan, Membre compris.
+   * Jumeau serveur du refus du `kind` `structure_changed` : `backend/tests/Integration/Api/SchedulePlanAlertSeenTest.php`.
    */
-  it("un planning marqué « à revoir » a sa carte à l'accueil, saison comprise, et « J'ai vu » le marque vu", async () => {
-    const user = userEvent.setup();
-    markStructureSeen.mockReset();
-    plansData = [
-      { id: "pl-season", type: "SEASON", name: "Planning de la saison", startDate: "2998-08-01", calendarEntryId: null, chosenScheduleId: "s-season", structureChanged: true },
-      periodPlan("h1", { name: "Hiver — planning", chosenScheduleId: "s-w1", structureChanged: true }),
-    ];
-    schedulesData = [{ schedulePlanId: "pl-h1" }, { schedulePlanId: "pl-season" }];
-    renderRadar({ entries: [startedHoliday("h1", "Vacances d'hiver")] });
+  it.each([true, false])("un planning marqué « à revoir » a sa carte, saison comprise ; « Voir le planning » l'ouvre, jamais « J'ai vu » (gestionnaire : %s)", async (manager) => {
+    canManage = manager;
+    try {
+      const user = userEvent.setup();
+      plansData = [
+        { id: "pl-season", type: "SEASON", name: "Planning de la saison", startDate: "2998-08-01", calendarEntryId: null, chosenScheduleId: "s-season", structureChanged: true },
+        periodPlan("h1", { name: "Hiver — planning", chosenScheduleId: "s-w1", structureChanged: true }),
+      ];
+      schedulesData = [{ schedulePlanId: "pl-h1" }, { schedulePlanId: "pl-season" }];
+      renderRadar({ entries: [startedHoliday("h1", "Vacances d'hiver")] });
 
-    expect(screen.getByRole("button", { name: COCKPIT_TEXTS.seenFor("Planning de la saison") })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: COCKPIT_TEXTS.seenFor("Hiver — planning") })).toBeInTheDocument();
-    expect(screen.getAllByText(COCKPIT_TEXTS.structureChangedNotice)).toHaveLength(2);
-    expect(screen.queryByText(COCKPIT_TEXTS.allClear)).not.toBeInTheDocument();
+      const cards = screen.getAllByText(COCKPIT_TEXTS.structureChangedNotice).map((notice) => notice.closest("div.rounded-md") as HTMLElement);
+      expect(cards).toHaveLength(2);
+      expect(screen.queryByText(COCKPIT_TEXTS.allClear)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.seenFor("Planning de la saison") })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.seenFor("Hiver — planning") })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: COCKPIT_TEXTS.seenFor("Planning de la saison") }));
-    expect(markStructureSeen).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(markStructureSeen.mock.calls[0][0])).toContain("pl-season");
+      const seasonCard = cards.find((card) => within(card).queryByText("Planning de la saison")) as HTMLElement;
+      await user.click(within(seasonCard).getByRole("button", { name: COCKPIT_TEXTS.viewPlanning }));
+      expect(usePlanningStore.getState().selectedScheduleId).toBe("s-season");
+    } finally {
+      canManage = true;
+    }
   });
 });

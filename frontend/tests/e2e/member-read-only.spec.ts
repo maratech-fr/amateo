@@ -218,7 +218,7 @@ async function deleteConfirmed(manager: Page, route: "teams" | "venues" | "coach
  * Bulle, PR 2 (ligne 14 du plan) — décor du bandeau de structure, posé par le GESTIONNAIRE et par l'API (geste réel) :
  * une équipe créée avec une règle à elle (rangée au planning de saison) puis supprimée — le planning de saison est touché,
  * le serveur le marque « à revoir », ainsi que les plannings de période en cours ou à venir où l'équipe est arrivée
- * décochée. Rend l'id du planning de saison ; en `finally`, chaque planning marqué par ce décor s'éteint par « J'ai vu »
+ * décochée. Rend l'id du planning de saison ; en `finally`, chaque planning marqué par ce décor s'éteint par « Ne pas retravailler »
  * ({@link structureMarkedPlanIds}).
  */
 async function markSeasonPlanByDeletingATeam(manager: Page): Promise<string> {
@@ -304,20 +304,19 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       await expect(page.getByRole("checkbox", { name: PLANNING_TEXTS.exportShowOccupancies }), "/planning : le Membre ne voit pas « Afficher les occupations » dans Exporter").toBeVisible();
       expect(watch.violations, `/planning (Exporter) : le Membre a déclenché ${watch.violations.join(" · ")}`).toEqual([]);
       await visit(page, watch, "/planning", false);
-      // Lot 5, PR 6 — du froid attend : le Membre LIT le bandeau « en attente » (témoin positif), mais
-      // ne se voit offrir ni « Ne pas retravailler le planning » ni « Retravailler » ; et s'il force le geste par
-      // l'API, il est refusé (403), rien n'est validé. Jumeaux : `MemberWriteSweepTest`
-      // (`apply-pending-changes`) et `ApplyPendingChangesGuardsTest`.
-      await expect(page.getByRole("status").filter({ hasText: PLANNING_TEXTS.pendingChangesBanner }), "/planning : le Membre lit que des modifications attendent").toBeVisible();
+      // Lot 12, PR 2 — du froid attend ET la structure a changé : le Membre LIT le bandeau unique « à revoir », dont le
+      // message est celui de la structure (`review` « structure » prime), sans second bandeau « en attente » ; il ne se
+      // voit offrir ni « Ne pas retravailler le planning », ni « Retravailler », ni « J'ai vu » ; et s'il force le geste par
+      // l'API, il est refusé (403), rien n'est validé. Jumeaux : `MemberWriteSweepTest` (`apply-pending-changes`),
+      // `ApplyPendingChangesGuardsTest` et `PlanningPage.test.tsx` (« lot 12 — le bandeau unique « à revoir » »).
+      await expect(page.getByRole("status").filter({ hasText: PLANNING_TEXTS.structureChangedNotice }), "/planning : le Membre lit que la structure a changé").toBeVisible();
+      await expect(page.getByText(PLANNING_TEXTS.pendingChangesBanner), "/planning : un second bandeau « en attente » double celui de la structure").toHaveCount(0);
       await expect(page.getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }), "/planning : « Ne pas retravailler le planning » est offert au Membre").toHaveCount(0);
       await expect(page.getByRole("button", { name: PLANNING_TEXTS.rework, exact: true }), "/planning : « Retravailler » est offert au Membre").toHaveCount(0);
       const forced = await page.request.post(`/api/schedule_plans/${pendingDecor.planId}/apply-pending-changes`, { data: { confirmChanges: "jeton" } });
       expect(forced.status(), "le Membre ne valide pas ces modifications").toBe(403);
       const stillPending = (await (await manager.request.get(`/api/schedule_plans/${pendingDecor.planId}/pending-changes`)).json()) as { pending?: boolean };
       expect(stillPending.pending, "refusé : les modifications attendent toujours").toBe(true);
-      // Bulle, PR 2 — la structure a changé : le Membre LIT le bandeau « à revoir » (témoin positif) sans se voir
-      // offrir « J'ai vu » (une écriture). Jumeaux : `SchedulePlanAlertSeenTest` (403 sans écriture), `PlanningPage.test.tsx`.
-      await expect(page.getByText("La structure du club a changé : ce planning est à revoir."), "/planning : le Membre lit que la structure a changé").toBeVisible();
       await expect(page.getByRole("button", { name: /^J'ai vu/ }), "/planning : « J'ai vu » est offert au Membre").toHaveCount(0);
       for (const sub of ["consulter", "semaine-type", "conflits"]) {
         await visit(page, watch, `/matchs/${sub}`, false);
@@ -395,12 +394,14 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       }
       if (null !== markedBeforeDecor) {
         // Le club seedé sert aux autres specs (référence visuelle) : chaque planning que le décor a marqué — le planning de
-        // saison et les périodes en cours ou à venir où l'équipe éphémère est arrivée décochée — s'éteint par « J'ai vu » ;
-        // une marque posée avant le décor reste.
+        // saison et les périodes en cours ou à venir où l'équipe éphémère est arrivée décochée — s'éteint par « Ne pas
+        // retravailler le planning » (lot 12 : « J'ai vu » n'existe plus), sur le jeton de la liste annoncée ; une marque
+        // posée avant le décor reste. Le créneau « en attente » est déjà effacé plus haut.
         const before = markedBeforeDecor;
         const markedByDecor = [...(await structureMarkedPlanIds(manager).catch(() => new Set<string>()))].filter((id) => !before.has(id));
         for (const planId of markedByDecor) {
-          await manager.request.post(`/api/schedule_plans/${planId}/alert-seen`, { data: { kind: "structure_changed" } }).catch(() => undefined);
+          const impact = (await (await manager.request.get(`/api/schedule_plans/${planId}/pending-impact`)).json().catch(() => ({}))) as { changesToken?: string };
+          await manager.request.post(`/api/schedule_plans/${planId}/apply-pending-changes`, { data: { confirmChanges: impact.changesToken ?? "" } }).catch(() => undefined);
         }
       }
       await manager.context().close();
