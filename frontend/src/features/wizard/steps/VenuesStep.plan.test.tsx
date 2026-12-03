@@ -343,21 +343,21 @@ function structureLink(): HTMLElement | undefined {
 
 describe("étape Gymnases unique — ce que l'étape ne fait pas se fait dans « Structure du club » (lignes 29 et 30 du plan)", () => {
   /**
-   * Ligne 29, site gymnases (jumeau équipes : `TeamsStep.test.tsx`, « la corbeille n'est offerte que pendant le parcours
-   * guidé ») : la corbeille d'un gymnase ne reste dans le Wizard que tant que le club n'a rien généré ; ensuite l'étape
-   * mène à la structure. Le nom se corrige toujours dans la fiche du planning de saison.
+   * Lot 11, T16, site gymnases (remplace la « corbeille du parcours guidé » du lot 6, ligne 29 ; jumeau équipes :
+   * `TeamsStep.test.tsx`, « Wizard de saison, … : les équipes se lisent ») : le Wizard de saison lit les gymnases comme
+   * une période, parcours guidé compris — ni ajout, ni renommage, ni corbeille ; l'étape mène à la structure.
    */
-  it("planning de saison : la corbeille d'un gymnase n'est offerte que pendant le parcours guidé", () => {
-    meState.hasFinishedVersion = false;
-    const guided = renderWithProviders(<VenuesStep />);
-    expect(screen.getByRole("button", { name: WIZARD_TEXTS.deleteVenueLabel }), "parcours guidé : la corbeille est là").toBeInTheDocument();
-    guided.unmount();
-
-    meState.hasFinishedVersion = true;
+  it.each([
+    { parcours: "parcours guidé (rien généré)", hasFinishedVersion: false },
+    { parcours: "planning déjà généré", hasFinishedVersion: true },
+  ])("planning de saison, $parcours : ni création ni renommage de gymnase, l'étape mène à la structure", ({ hasFinishedVersion }) => {
+    meState.hasFinishedVersion = hasFinishedVersion;
     renderWithProviders(<VenuesStep />);
-    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.deleteVenueLabel }), "planning déjà généré : plus de corbeille dans le Wizard").toBeNull();
-    expect(structureLink(), "l'étape mène à « Structure du club » pour supprimer").toBeDefined();
-    expect(screen.getByRole("textbox", { name: WIZARD_TEXTS.renameVenueLabel }), "témoin : le nom se corrige encore").toBeEnabled();
+
+    expect(screen.getByRole("textbox", { name: WIZARD_TEXTS.renameVenueLabel }), "témoin : la fiche du gymnase est rendue, en lecture").toBeDisabled();
+    expect(screen.queryByText(WIZARD_TEXTS.addVenuesSectionTitle), "aucun ajout de gymnase").toBeNull();
+    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.deleteVenueLabel })).toBeNull();
+    expect(structureLink(), "créer, renommer, supprimer : l'étape mène à « Structure du club »").toBeDefined();
   });
 
   /**
