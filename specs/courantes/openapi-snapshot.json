@@ -21810,7 +21810,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "The club has seen this alert of the plan (for every manager of the club). A period alert is dated the club day (`alertSeenDate`); `structure_changed` clears the \"the club structure changed: this plan needs a review\" mark of any plan, season plan included, and answers `{id}` only.",
+                        "description": "The club has seen this alert of the plan (for every manager of the club). The alert is dated the club day (`alertSeenDate`). The \"the club structure changed: this plan needs a review\" mark is not cleared here (`structure_changed` is an unknown kind).",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -21859,8 +21859,7 @@
                                         "type": "string",
                                         "enum": [
                                             "auto_validated",
-                                            "started_without_plan",
-                                            "structure_changed"
+                                            "started_without_plan"
                                         ],
                                         "description": "The alert seen"
                                     }
@@ -22250,7 +22249,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "The version in force adopted the pending changes without regenerating: its settings copy, the coach of the sessions of the teams whose main coach changed, its frozen input and fingerprint. No session moves, no version is born.",
+                        "description": "Any plan kept without regenerating: its version in force (the loaded version when none is in force) adopts what waits. The coach of the sessions of the teams whose main coach changed follows; its frozen input and fingerprint are recomputed (only the coach lines of the frozen input when a setting of the plan is not saved, the fingerprint then stays); the validated season plan also adopts its settings copy. The plan is no longer to review. No session moves, no version is born.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -22258,7 +22257,7 @@
                                     "properties": {
                                         "id": {
                                             "type": "string",
-                                            "description": "The version in force"
+                                            "description": "The version that adopted what waits"
                                         }
                                     }
                                 }
@@ -22275,10 +22274,10 @@
                         "description": "Unknown plan, or another club's (never an existence oracle)"
                     },
                     "409": {
-                        "description": "A period plan, no version in force, a work version is open (code=work_version_open), nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)"
+                        "description": "The season is read-only, the plan has no version, a work version is open (code=work_version_open), nothing is to review, a generation is running (code=generation_in_progress), or the body lacks the token of what is announced (code=changes_to_confirm, with the announcement of the day)"
                     }
                 },
-                "summary": "Validate the pending changes of the season plan without regenerating (body: confirmChanges)"
+                "summary": "Keep the plan without regenerating: its version adopts what waits (body: confirmChanges)"
             }
         },
         "/api/schedule_plans/{id}/pending-changes": {
@@ -22289,7 +22288,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What waits for the validation of the season plan: the cold settings that differ from the copy of the version in force, family by family, and whether a work version is loaded. Always false and empty for a period plan or a season plan never validated. Read-only, open to members.",
+                        "description": "The review banner of any plan, season or period: what is to review (the club structure changed, or a setting of the validated season plan differs from the copy of its version in force), which gestures are open, and whether a work version is loaded. The changed families concern the validated season plan only. Read-only, open to members.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -22297,11 +22296,11 @@
                                     "properties": {
                                         "pending": {
                                             "type": "boolean",
-                                            "description": "Something waits for the validation"
+                                            "description": "Something waits for the validation of the season plan"
                                         },
                                         "hasWorkVersion": {
                                             "type": "boolean",
-                                            "description": "A version other than the one in force is loaded"
+                                            "description": "A version is in force and another one is loaded"
                                         },
                                         "changes": {
                                             "type": "array",
@@ -22322,6 +22321,26 @@
                                                     }
                                                 }
                                             }
+                                        },
+                                        "review": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "enum": [
+                                                "structure",
+                                                "settings",
+                                                null
+                                            ],
+                                            "description": "What is to review: structure when the club structure changed since the plan was generated; settings when a setting of the validated season plan waits, no work version open; null otherwise"
+                                        },
+                                        "canApply": {
+                                            "type": "boolean",
+                                            "description": "Something is to review and no work version is open: apply-pending-changes is open"
+                                        },
+                                        "canRework": {
+                                            "type": "boolean",
+                                            "description": "A version is in force and no work version is open: rework is open"
                                         }
                                     }
                                 }
@@ -22335,7 +22354,7 @@
                         "description": "Unknown plan, or another club's (never an existence oracle)"
                     }
                 },
-                "summary": "What waits for the validation of the season plan"
+                "summary": "The review banner of a plan: what is to review and which gestures are open"
             }
         },
         "/api/schedule_plans/{id}/pending-impact": {
@@ -22346,7 +22365,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "What validating the pending changes without regenerating changes: the shape of validate-impact, plus the coherence check of the touched sessions of the version in force (broken rules named with their session, missing sessions, inconclusive check). Empty for a period plan or a season plan never validated. Read-only, open to members.",
+                        "description": "What keeping the plan without regenerating changes, for any plan: the shape of validate-impact on the version in force (the loaded version when none is in force), plus the coherence check of its touched sessions (broken rules named with their session, missing sessions, inconclusive check). The changed families concern the validated season plan only. Read-only, open to members.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -22386,7 +22405,7 @@
                                         },
                                         "changesToken": {
                                             "type": "string",
-                                            "description": "Token of the announced list, to send back as confirmChanges to apply-pending-changes"
+                                            "description": "Token of what is announced (the changed families and the coach changes), to send back as confirmChanges to apply-pending-changes"
                                         },
                                         "coachChanges": {
                                             "type": "array",
@@ -22411,6 +22430,10 @@
                                                             "string",
                                                             "null"
                                                         ]
+                                                    },
+                                                    "sessions": {
+                                                        "type": "integer",
+                                                        "description": "Sessions of the team whose coach will change"
                                                     }
                                                 }
                                             }
@@ -22472,7 +22495,7 @@
                                         },
                                         "checkPerformed": {
                                             "type": "boolean",
-                                            "description": "The coherence check ran (managers only: it calls the engine); false for a member or a period plan, the check lists are then empty"
+                                            "description": "The coherence check ran (managers only, and only when something is to review: it calls the engine); otherwise false and the check lists are empty"
                                         }
                                     }
                                 }
@@ -22486,7 +22509,7 @@
                         "description": "Unknown plan, or another club's (never an existence oracle)"
                     }
                 },
-                "summary": "What validating the pending changes without regenerating changes"
+                "summary": "What keeping the plan without regenerating changes"
             }
         },
         "/api/schedule_plans/{id}/retake-season-rules": {
@@ -22819,7 +22842,7 @@
                                         },
                                         "changesToken": {
                                             "type": "string",
-                                            "description": "Token of the announced list, to send back as confirmChanges to apply-pending-changes"
+                                            "description": "Token of what is announced (the changed families and the coach changes), to send back as confirmChanges to apply-pending-changes"
                                         },
                                         "coachChanges": {
                                             "type": "array",
@@ -22844,6 +22867,10 @@
                                                             "string",
                                                             "null"
                                                         ]
+                                                    },
+                                                    "sessions": {
+                                                        "type": "integer",
+                                                        "description": "Sessions of the team whose coach will change"
                                                     }
                                                 }
                                             }

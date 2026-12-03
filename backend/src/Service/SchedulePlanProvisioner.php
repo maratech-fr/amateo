@@ -624,17 +624,6 @@ final class SchedulePlanProvisioner
     }
 
     /**
-     * « J'ai vu » sur « la structure du club a changé » : n'écrit que la marque, jamais `alert_seen_kind` ni
-     * `alert_seen_date` (le « J'ai vu » d'une alerte de période reste).
-     *
-     * @return bool false si le plan n'existe pas pour ce club
-     */
-    public function markStructureSeen(string $planId): bool
-    {
-        return $this->structureMark->seen($planId);
-    }
-
-    /**
      * Les FAITS d'alerte de plusieurs plans, en UNE requête (D8, zéro N+1) — lus par le provider
      * (collection et item) et par le balayage sous verrou, puis interprétés par le résolveur pur
      * {@see PeriodPlanAlertResolver}. Les dates de la fenêtre sont les dates CIVILES de l'entrée

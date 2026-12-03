@@ -21,12 +21,13 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
 /**
  * Ce qui attend la validation du planning de saison (lot 5) : l'état de travail du plan comparé à la copie de sa
  * version en vigueur, sur les seuls champs froids ({@see PlanState::changesTo}), et la présence d'une version de
- * travail chargée. Rien n'attend sans version en vigueur, ni pour un plan de période (la porte ne couvre que le
- * socle).
+ * travail chargée. Aucune famille n'attend sans version en vigueur, ni pour un plan de période ; le bandeau de tout plan
+ * dit en plus ce qui est à revoir ({@see self::of}).
  *
- * « Valider ces modifications » ({@see self::apply}) fait valoir ce qui attend sur la version en vigueur, sans
- * régénérer : c'est le SEUL écrivain de la version en vigueur (exception à « seule la version chargée se modifie »),
- * et il n'en écrit que trois choses — sa copie du froid, le coach de ses séances, son entrée figée et son empreinte.
+ * « Valider ces modifications » ({@see self::apply}, {@see self::alignWithoutRegenerating}) fait valoir ce qui attend
+ * sur la version en vigueur, sans régénérer : ce sont les SEULS écrivains de la version en vigueur (exception à « seule
+ * la version chargée se modifie »), et ils n'en écrivent que le coach de ses séances, son entrée figée, son empreinte,
+ * et pour le plan de saison sa copie du froid.
  */
 final readonly class PendingChanges
 {
@@ -45,29 +46,63 @@ final readonly class PendingChanges
         private TagAwareCacheInterface $scheduleCache,
         private SchedulePlanProvisioner $schedulePlanProvisioner,
         private SessionCoaches $sessionCoaches,
+        private StructureMark $structureMark,
     ) {}
 
     /**
-     * @return array{pending: bool, hasWorkVersion: bool, changes: list<array{family: string, count: int, cold: bool}>}
+     * Le bandeau d'un plan, quel qu'il soit (lot 12). `review` : `structure` si le plan est marqué
+     * ({@see StructureMark}), sinon `settings` si un réglage du plan de saison validé attend sans copie de travail, sinon
+     * null. `canApply` : quelque chose est à revoir et aucune copie de travail n'est ouverte ; `canRework` : une version
+     * en vigueur, sans copie de travail. Les familles en attente (`changes`) ne concernent que le plan de saison validé.
+     *
+     * @return array{pending: bool, hasWorkVersion: bool, changes: list<array{family: string, count: int, cold: bool}>, review: ?string, canApply: bool, canRework: bool}
      */
     public function of(string $planId): array
     {
         $plan = $this->entityManager->getConnection()->fetchAssociative(
-            'SELECT type, chosen_schedule_id FROM schedule_plan WHERE id = ?',
+            'SELECT club_id, type, chosen_schedule_id FROM schedule_plan WHERE id = ?',
             [$planId],
         );
-        $inForce = false === $plan ? null : $plan['chosen_schedule_id'];
-        if (false === $plan || SchedulePlanType::SEASON->value !== $plan['type'] || !\is_string($inForce)) {
-            return ['pending' => false, 'hasWorkVersion' => false, 'changes' => []];
+        if (false === $plan) {
+            return ['pending' => false, 'hasWorkVersion' => false, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => false];
         }
+        $inForce = \is_string($plan['chosen_schedule_id']) ? $plan['chosen_schedule_id'] : null;
 
-        $changes = $this->changesOf($planId, $inForce)->lines();
+        $changes = null !== $inForce && SchedulePlanType::SEASON->value === $plan['type'] ? $this->changesOf($planId, $inForce)->lines() : [];
         // La version chargée, lue par sa maison (le pointeur s'il désigne une version terminée du plan, sinon la dernière
         // version terminée) : une version de travail supprimée rend la main à la précédente.
         $loaded = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
-        $hasWorkVersion = null !== $loaded && $loaded !== $inForce;
+        $hasWorkVersion = null !== $inForce && null !== $loaded && $loaded !== $inForce;
+        $today = $this->structureMark->todayOfCurrentClub();
+        $marked = null !== $today && [] !== $this->structureMark->markedAmong((string) $plan['club_id'], [$planId], $today);
+        $review = match (true) {
+            $marked => 'structure',
+            !$hasWorkVersion && [] !== $changes => 'settings',
+            default => null,
+        };
 
-        return ['pending' => [] !== $changes || $hasWorkVersion, 'hasWorkVersion' => $hasWorkVersion, 'changes' => $changes];
+        return [
+            'pending' => [] !== $changes || $hasWorkVersion,
+            'hasWorkVersion' => $hasWorkVersion,
+            'changes' => $changes,
+            'review' => $review,
+            'canApply' => null !== $review && !$hasWorkVersion,
+            'canRework' => null !== $inForce && !$hasWorkVersion,
+        ];
+    }
+
+    /**
+     * Un réglage du plan diffère de la copie de sa version chargée ({@see PlanChanges::changesSettings}) : ce que
+     * « Charger » perdrait. Faux sans version chargée ou sans copie.
+     */
+    public function unsavedSettings(string $planId): bool
+    {
+        $loaded = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
+        if (null === $loaded || !$this->planStates->has($loaded)) {
+            return false;
+        }
+
+        return $this->changesOf($planId, $loaded)->changesSettings();
     }
 
     /** Ce qui diffère entre la copie de la version en vigueur et l'état de travail du plan ({@see self::changesBetween}). */
@@ -148,6 +183,31 @@ final readonly class PendingChanges
             ));
             $this->scheduleCache->invalidateTags([ScheduleConstraintBuilder::cacheTag($clubId)]);
         });
+    }
+
+    /**
+     * « Ne pas retravailler le planning » hors du plan de saison validé (lot 12 : plan de période, plan en préparation) :
+     * le coach des séances de `$target` s'aligne sur les coachs principaux du jour ({@see SessionCoaches::align}). Sans
+     * réglage en attente ({@see self::unsavedSettings}), l'entrée figée et l'empreinte de `$target` sont recalculées sur
+     * le plan du jour, sans greffe (patron de {@see self::apply}) ; avec un réglage en attente, seules les lignes de coach
+     * de l'entrée figée changent et l'empreinte reste (« périmé » reste dit). Ni copie du froid adoptée, ni lignes posées,
+     * ni date de changement de froid. Les gardes sont celles de l'appelant.
+     */
+    public function alignWithoutRegenerating(string $planId, Schedule $target): void
+    {
+        if ($this->unsavedSettings($planId)) {
+            $this->sessionCoaches->align($target);
+
+            return;
+        }
+
+        $this->sessionCoaches->align($target, false);
+        $this->scheduleCache->invalidateTags([ScheduleConstraintBuilder::cacheTag($target->getClubId())]);
+        $payload = $this->constraintBuilder->buildForPlan($planId, versionId: $target->getId());
+        $target->setSnapshotData($payload)
+            ->setSnapshotHash(ScheduleConstraintBuilder::fingerprint($payload, $this->constraintBuilder->travelRuleOf($planId)))
+            ->setPayloadGraft(null);
+        $this->entityManager->flush();
     }
 
     /**

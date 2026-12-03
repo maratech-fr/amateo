@@ -12,8 +12,9 @@ use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Ce que change une validation du planning de saison (lot 5), maison unique de l'annonce : la liste famille par
- * famille ({@see PlanChanges}), les séances qui changeront de coach ({@see SessionCoaches::gapOf}), et le jeton de la
- * liste vue (exigé par « Valider ces modifications »).
+ * famille ({@see PlanChanges}), les séances qui changeront de coach ({@see SessionCoaches::gapOf}), et le jeton de ce
+ * qui est vu, familles et séances (exigé par « Valider ces modifications »). « Ne pas retravailler le planning » s'annonce
+ * pour tout plan ({@see self::pendingBody}).
  *
  * Une ligne de champ froid porte `cold: true` ; une séance déplacée s'annonce pour information, un verrou ne s'annonce
  * pas. Valider ne supprime aucun planning de période (ADR-0008). Valider la version déjà en vigueur, une version de
@@ -78,16 +79,22 @@ final readonly class ValidationImpact
     }
 
     /**
-     * Valider les modifications en attente du plan de saison, sans régénérer (rien sans version en vigueur).
+     * « Ne pas retravailler le planning », pour tout plan (lot 12) : la version visée est la version en vigueur, à
+     * défaut la version chargée (plan en préparation) ; ses séances qui changeront de coach s'annoncent. Les familles
+     * en attente ne concernent que le plan de saison validé.
      *
      * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string, sessions: int}>}
      */
-    public function ofPendingChanges(string $planId, string $clubId, string $seasonId): array
+    public function ofPendingChanges(string $planId): array
     {
-        $inForceId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($seasonId);
-        $changes = null === $inForceId ? new PlanChanges([]) : $this->pendingChanges->changesOf($planId, $inForceId);
+        $plan = $this->entityManager->getConnection()->fetchAssociative('SELECT type, chosen_schedule_id FROM schedule_plan WHERE id = ?', [$planId]);
+        $inForceId = false !== $plan && \is_string($plan['chosen_schedule_id']) ? $plan['chosen_schedule_id'] : null;
+        $targetId = $inForceId ?? $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
+        $changes = false !== $plan && null !== $inForceId && SchedulePlanType::SEASON->value === $plan['type']
+            ? $this->pendingChanges->changesOf($planId, $inForceId)
+            : new PlanChanges([]);
 
-        return $this->impact($changes, null === $inForceId ? null : $this->entityManager->find(Schedule::class, $inForceId));
+        return $this->impact($changes, null === $targetId ? null : $this->entityManager->find(Schedule::class, $targetId));
     }
 
     /**
@@ -95,20 +102,19 @@ final readonly class ValidationImpact
      * `validate-impact`, plus le contrôle d'incohérences avec le planning en vigueur ({@see InForceCoherence}).
      *
      * `$withCheck` : le contrôle appelle le moteur (jusqu'à six demandes) ; il n'est fait que pour un gestionnaire, seul
-     * à pouvoir valider. Sans lui, `checkPerformed` est faux et les listes du contrôle sont vides.
+     * à pouvoir valider, et quand quelque chose est à revoir ({@see PendingChanges::of}). Sans lui, `checkPerformed` est
+     * faux et les listes du contrôle sont vides.
      *
      * @return array<string, mixed>
      */
     public function pendingBody(string $planId, string $clubId, string $seasonId, bool $withCheck = true): array
     {
-        // Seul le plan de saison a des modifications qui attendent (la porte ne couvre que le socle).
-        $isSeason = SchedulePlanType::SEASON->value === $this->entityManager->getConnection()->fetchOne('SELECT type FROM schedule_plan WHERE id = ?', [$planId]);
-        $performed = $isSeason && $withCheck;
+        $performed = $withCheck && null !== $this->pendingChanges->of($planId)['review'];
         $check = $performed ? $this->inForceCoherence->check($planId) : ['incoherences' => [], 'missingSessions' => [], 'inconclusive' => false];
 
         return [
             ...$this->orphanedFixtureFinder->impact($clubId, $seasonId),
-            ...self::served($isSeason ? $this->ofPendingChanges($planId, $clubId, $seasonId) : $this->impact(new PlanChanges([]))),
+            ...self::served($this->ofPendingChanges($planId)),
             'incoherences' => $check['incoherences'],
             'missingSessions' => $check['missingSessions'],
             'checkInconclusive' => $check['inconclusive'],
@@ -124,11 +130,13 @@ final readonly class ValidationImpact
      */
     private function impact(PlanChanges $changes, ?Schedule $target = null): array
     {
+        $coachChanges = $target instanceof Schedule ? $this->sessionCoaches->gapOf($target) : [];
+
         return [
             'changes' => $changes,
-            // Le jeton de la liste vue : ce qui change.
-            'token' => $changes->token(),
-            'coachChanges' => $target instanceof Schedule ? $this->sessionCoaches->gapOf($target) : [],
+            // Le jeton de la liste vue : ce qui change, familles et séances qui changeront de coach.
+            'token' => hash('sha256', $changes->token() . '|' . json_encode($coachChanges, \JSON_THROW_ON_ERROR)),
+            'coachChanges' => $coachChanges,
         ];
     }
 

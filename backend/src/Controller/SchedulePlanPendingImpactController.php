@@ -19,14 +19,15 @@ use Symfony\Component\Routing\Attribute\Route;
 use Throwable;
 
 /**
- * Ce que change « Valider ces modifications » (lot 5) : la forme de `validate-impact` (ce qui change famille par
- * famille, les plannings de période supprimés et gardés, les doléances conservées, le jeton de la liste vue), plus le
- * contrôle d'incohérences avec le planning en vigueur — règles cassées nommées avec leur séance, séances manquantes,
- * contrôle non concluant ({@see ValidationImpact::pendingBody}). Rien à dire sans version en vigueur.
+ * Ce que change « Ne pas retravailler le planning », pour tout plan (lot 5, étendu au lot 12) : la forme de
+ * `validate-impact` (ce qui change famille par famille pour le plan de saison validé, les séances qui changeront de
+ * coach, le jeton de ce qui est vu), plus le contrôle d'incohérences avec la version visée — règles cassées nommées avec
+ * leur séance, séances manquantes, contrôle non concluant ({@see ValidationImpact::pendingBody}).
  *
  * Lecture ouverte au Membre, sans écriture (patron {@see SchedulePlanPendingChangesController}) : un plan inconnu,
  * d'un autre club ou un identifiant malformé répondent le même 404. Le contrôle d'incohérences appelle le moteur : il
- * n'est fait que pour un gestionnaire ; un Membre lit l'annonce avec `checkPerformed` faux, sans appel au moteur.
+ * n'est fait que pour un gestionnaire et quand quelque chose est à revoir ; sinon `checkPerformed` est faux, sans appel
+ * au moteur.
  */
 #[AsController]
 #[ClubFunction(module: Module::PLANNING, audience: Audience::MEMBER)]

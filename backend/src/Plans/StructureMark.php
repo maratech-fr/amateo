@@ -22,8 +22,9 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  *
  * Trois écrivains : la suppression d'une équipe, d'un gymnase, d'un coach (les plans touchés) ou d'une passerelle (les
  * plans où sa case est cochée), la ligne posée d'un objet créé depuis ({@see PlanComposition::ensureLines}), l'écriture
- * d'un champ déclaré de la structure ({@see StructureWriteMarkListener} : les plans où l'objet est coché). Deux
- * extinctions : « J'ai vu », une version réussie du plan née après la marque. La validation ne marque rien.
+ * d'un champ déclaré de la structure ({@see StructureWriteMarkListener} : les plans où l'objet est coché). Trois
+ * extinctions ({@see self::clear}) : « Ne pas retravailler le planning », une version réussie du plan née après la
+ * marque, la validation d'une version du plan. La validation ne marque rien.
  *
  * Seul un plan qui a une version réussie se marque ; un plan de période terminé au jour du club, jamais. Toute écriture
  * est bornée au club du contexte (le GUC `app.club_id` que lit la RLS) : un identifiant d'un autre club ne s'écrit pas,
@@ -152,19 +153,6 @@ final class StructureMark
             'UPDATE schedule_plan p SET structure_changed_at = NULL WHERE p.id = :id AND ' . self::OF_CURRENT_CLUB_SQL . ' AND p.structure_changed_at <= CAST(:born AS timestamptz)',
             ['id' => $planId, 'born' => $versionBornAt->format(\DATE_ATOM)],
         );
-    }
-
-    /**
-     * « J'ai vu » : éteint la marque, et elle seule (le « J'ai vu » d'une alerte de période garde ses colonnes).
-     *
-     * @return bool false si le plan n'existe pas pour ce club
-     */
-    public function seen(string $planId): bool
-    {
-        return $this->entityManager->getConnection()->executeStatement(
-            'UPDATE schedule_plan p SET structure_changed_at = NULL WHERE p.id = :id AND ' . self::OF_CURRENT_CLUB_SQL,
-            ['id' => $planId],
-        ) > 0;
     }
 
     /**

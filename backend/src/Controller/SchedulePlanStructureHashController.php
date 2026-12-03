@@ -8,8 +8,6 @@ use App\Access\Audience;
 use App\Access\ClubFunction;
 use App\Access\Module;
 use App\Plans\PendingChanges;
-use App\Plans\PlanChanges;
-use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -46,7 +44,6 @@ final class SchedulePlanStructureHashController extends AbstractController
         private readonly RequestStack $requestStack,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly PendingChanges $pendingChanges,
-        private readonly PlanStates $planStates,
     ) {}
 
     #[Route('/api/schedule_plans/{id}/structure-hash', name: 'api_schedule_plan_structure_hash', methods: ['GET'])]
@@ -65,21 +62,8 @@ final class SchedulePlanStructureHashController extends AbstractController
 
         return $this->json([
             'currentStructureHash' => $this->schedulePlanProvisioner->structureHashOfPlan($id),
-            'unsavedSettings' => $this->unsavedSettings($id),
+            // Ce que « Charger » perdrait.
+            'unsavedSettings' => $this->pendingChanges->unsavedSettings($id),
         ]);
-    }
-
-    /**
-     * Ce que « Charger » perdrait : un réglage du planning qui diffère de la copie de sa version chargée
-     * ({@see PlanChanges::changesSettings}). Faux sans version chargée ou sans copie.
-     */
-    private function unsavedSettings(string $planId): bool
-    {
-        $loaded = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
-        if (null === $loaded || !$this->planStates->has($loaded)) {
-            return false;
-        }
-
-        return $this->pendingChanges->changesOf($planId, $loaded)->changesSettings();
     }
 }
