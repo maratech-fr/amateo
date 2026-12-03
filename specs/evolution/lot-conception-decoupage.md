@@ -408,6 +408,14 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
   `PendingChanges::changesBetween`) ; « Charger » remet case et intensité, jamais la passerelle ; migration
   `Version20261217120000` et commande `app:plans:convert-structure-links` ; `app:plans:convert-period-rules` ne touche plus
   aux passerelles.
+- **Contenu de la PR 2** : la case d'une passerelle dans un planning se lit et s'écrit (`GET`/`PUT /api/plan_team_links`,
+  coche et intensité préférée ou obligatoire, planning de saison compris) ; supprimer une passerelle marque « à revoir »
+  les périodes non terminées où sa case était cochée (`StructureMark::markWhereLinkChecked`) ; « Reprendre les règles du
+  planning de saison » remet aussi coche et intensité des cases (`links` = nombre de cases remises) ; au Wizard, la section
+  Passerelles offre la case et l'intensité par planning, les aides de la structure et la confirmation de suppression
+  selon que le planning de saison est validé. Limites écrites : le `PUT` d'une case n'applique ni « version non chargée →
+  409 » ni le refus pendant une génération (comme les écritures voisines d'un plan : équipe, gymnase) ; aucune route ne
+  crée une case (405), elle naît avec son planning.
 - **Conversion à la mise en production** (à porter dans `docs/ops/deploy.md` par la dernière PR du lot conception), site
   fermé, une seule fois :
   1. `app:plans:convert-structure-links --preview`, AVANT toute migration, sur l'ancien schéma : l'aperçu est **montré au
@@ -485,7 +493,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, PR 1 écrite, PR 2 et 3 à venir ; le lot 12 vient après lui (§3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, PR 1 et 2 écrites, PR 3 à venir ; le lot 12 vient après lui (§3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le

@@ -47,7 +47,9 @@ import {
   useVenueMatchWindows,
   useVenueLabelInventory,
   useCreateTeamLink,
+  usePlanTeamLinks,
   useTeamLinks,
+  useUpdatePlanTeamLink,
 } from "./queries";
 import { useVenues } from "@/shared/structure/venues";
 
@@ -108,6 +110,8 @@ vi.mock("./api", () => ({
   exportFixturesPdf: vi.fn(),
   getTeamLinks: vi.fn().mockResolvedValue([]),
   createTeamLink: vi.fn().mockResolvedValue({ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }),
+  getPlanTeamLinks: vi.fn().mockResolvedValue([]),
+  updatePlanTeamLink: vi.fn().mockResolvedValue({ id: "pl1", schedulePlanId: "plan-1", teamLinkId: "l1", participates: false, trainingIntensity: "PREFERRED" }),
 }));
 vi.mock("@/shared/structure/api", () => ({
   listVenues: vi.fn().mockResolvedValue([]),
@@ -891,5 +895,36 @@ describe("matches queries — une passerelle se crée pour le club, sans plannin
     await waitFor(() => expect(result.current.create.isSuccess).toBe(true));
     expect(vi.mocked(matchesApi.createTeamLink).mock.calls[0][0]).not.toHaveProperty("schedulePlanId");
     await waitFor(() => expect(matchesApi.getTeamLinks).toHaveBeenCalledTimes(2));
+  });
+});
+
+/**
+ * Lot 11, PR 2 — la case d'une passerelle appartient à UN planning : on lit les cases du planning ouvert, on écrit une
+ * case par son identifiant ; après l'écriture, les cases de ce planning se relisent (effet, pas espion) et les
+ * changements en attente du planning (`["pending-changes", …]`, bandeau du planning de saison validé) aussi.
+ */
+describe("matches queries — la case d'une passerelle s'écrit dans son planning (lot 11, PR 2)", () => {
+  it("usePlanTeamLinks lit les cases du planning nommé", async () => {
+    const client = makeClient();
+    const { result } = renderHook(() => usePlanTeamLinks("plan-1"), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(matchesApi.getPlanTeamLinks).toHaveBeenCalledWith("plan-1");
+  });
+
+  it("useUpdatePlanTeamLink écrit la case par son identifiant, puis les cases du planning et ses changements en attente se relisent", async () => {
+    const client = makeClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => ({ cases: usePlanTeamLinks("plan-1"), update: useUpdatePlanTeamLink("plan-1") }), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(result.current.cases.isSuccess).toBe(true));
+    expect(matchesApi.getPlanTeamLinks).toHaveBeenCalledTimes(1);
+
+    result.current.update.mutate({ id: "pl1", participates: false });
+
+    await waitFor(() => expect(result.current.update.isSuccess).toBe(true));
+    expect(matchesApi.updatePlanTeamLink).toHaveBeenCalledWith("pl1", { participates: false });
+    await waitFor(() => expect(matchesApi.getPlanTeamLinks).toHaveBeenCalledTimes(2));
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: expect.arrayContaining(["pending-changes"]) }));
   });
 });

@@ -1014,6 +1014,24 @@ export function useDeleteTeamLink() {
   });
 }
 
+/** Les cases du planning nommé : une par passerelle du club (`participates`, intensité de CE planning). */
+export function usePlanTeamLinks(planId: string) {
+  return useQuery({ queryKey: ["plan_team_links", planId], queryFn: () => matchesApi.getPlanTeamLinks(planId), staleTime: 300_000 });
+}
+
+/** Coche, décoche ou règle l'intensité d'une case ; le bandeau des changements en attente du planning se relit. */
+export function useUpdatePlanTeamLink(planId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: { id: string; participates?: boolean; trainingIntensity?: ActiveRuleIntensity }) => matchesApi.updatePlanTeamLink(id, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["plan_team_links", planId] });
+      void queryClient.invalidateQueries({ queryKey: ["pending-changes", planId] });
+    },
+    onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
+  });
+}
+
 /** Le DERNIER run de placement du club+saison : « un placement est-il en cours, quel est le
  * résultat du dernier ? ». Lu au montage de l'écran (et relu à chaque bascule Mercure, qui
  * invalide cette clé). Ouvert à tout membre. `staleTime` court : une relecture déclenchée par

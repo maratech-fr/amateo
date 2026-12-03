@@ -71,13 +71,19 @@ Fonctionnalité: Chaque planning vit dans sa bulle
 
   Plan du scénario: Reprendre les règles du planning de saison dans une période remplace ses règles ; ses règles datées restent et aucun autre planning ne change
     Ce que février avait modifié, éteint ou supprimé revient tel que le planning de saison en vigueur le porte ; ce qu'il a validé depuis arrive.
+    Chaque case de passerelle revient, case et intensité, à celle du planning de saison en vigueur, ou à sa case de travail
+    pour une passerelle créée depuis la validation.
     Étant donné un petit club dont le planning de saison est en vigueur
+    Et la passerelle « U17F1 ↔ U15F1 » créée dans la structure et cochée au planning de saison
     Et « SM1 pas avant 20:30 » dans le planning de saison en vigueur, et les vacances de février et de Pâques créées, où je l'allume
     Et la fermeture du « Gymnase Nord » datée sur les vacances de février
     Et <geste> dans les vacances de février
+    Et dans les vacances de février, je décoche « U17F1 ↔ U15F1 » et la passe en obligatoire
     Et « U17M1 pas le mercredi » ajoutée depuis au planning de saison et validée
+    Et la passerelle « U15M1 ↔ U13M1 » créée depuis, décochée au planning de saison et cochée dans les vacances de février
     Quand je reprends les règles du planning de saison dans les vacances de février
     Alors février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées
+    Et février porte « U17F1 ↔ U15F1 » cochée et préférée, et « U15M1 ↔ U13M1 » décochée
     Et sa fermeture du « Gymnase Nord » est toujours là
     Et les vacances de Pâques et le planning de saison n'ont pas changé
     Et la génération de février respecte les deux règles
