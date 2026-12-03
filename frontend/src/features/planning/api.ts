@@ -1253,9 +1253,11 @@ export async function mutualizeSlot(id: string, body: MutualizeBody): Promise<Mu
  * P4-266 — l'empreinte de la structure COURANTE d'un plan (SEASON ou période). Le signal
  * « structure modifiée » : si elle diverge du `snapshotHash` figé d'une version, le planning est
  * périmé (à régénérer) ; si elle l'égale, rien à régénérer (bouton « Régénérer » grisé). `null`
- * quand la structure ne peut pas être bâtie (le backend tranche, le front ne re-dérive rien). */
-export const getStructureHash = (planId: string): Promise<{ currentStructureHash: string | null }> =>
-  api.get(`schedule_plans/${planId}/structure-hash`).json<{ currentStructureHash: string | null }>();
+ * quand la structure ne peut pas être bâtie (le backend tranche, le front ne re-dérive rien).
+ * `unsavedSettings` : un réglage du planning diffère de sa version chargée — ce que « Charger » perdrait. */
+interface StructureHash { currentStructureHash: string | null; unsavedSettings: boolean }
+export const getStructureHash = (planId: string): Promise<StructureHash> =>
+  api.get(`schedule_plans/${planId}/structure-hash`).json<StructureHash>();
 /**
  * Les écarts NOMMÉS d'une version de plan de FERMETURE vs le socle pointé (P2-44 PR-5). Lecture pure
  * re-appelable ; le backend calcule, le front présente. Réponse JSON simple (pas une collection).

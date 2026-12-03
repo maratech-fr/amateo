@@ -757,7 +757,8 @@ final class ConflictTruthContext extends BaseContext
         throw new RuntimeException('aucun VENUE_TRAINING_OVERLAP ne porte ce match');
     }
 
-    // ── Lot 5, PR 5 : le radar lit le coach principal et le coach-joueur EN VIGUEUR (la copie de la validation) ──
+    // ── Le radar lit le coach principal et le coach-joueur DU JOUR (lot 12) : le décor part d'un lien
+    // présent dans la copie en vigueur, pour prouver que le geste vaut sans attendre la validation ──
 
     #[Given('un coach principal du planning en vigueur entraîne deux équipes dont les matchs à l\'extérieur se chevauchent')]
     public function unCoachEnVigueurSurDeuxEquipes(): void
@@ -897,19 +898,19 @@ final class ConflictTruthContext extends BaseContext
         $this->inForceAdjointLinkId = $this->idOf($this->apiPost('team_coaches', ['teamId' => $this->inForceTeamAId, 'coachId' => $this->inForceAdjointCoachId, 'role' => 'ASSISTANT'], $this->token), 'lien adjoint');
     }
 
-    #[Then('le radar porte toujours le conflit de ce coach en double')]
-    public function leRadarPorteToujoursLeConflitEnDouble(): void
+    #[Then('le radar ne porte plus le conflit de ce coach en double')]
+    public function leRadarNePortePlusLeConflitEnDouble(): void
     {
-        if (null === $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
-            throw new RuntimeException('le coach principal en vigueur est toujours sur les deux équipes tant que rien n\'est validé : le conflit MATCH_MATCH de ces deux matchs devrait rester');
+        if (null !== $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
+            throw new RuntimeException('la structure se lit en direct : la première équipe a changé de coach principal, le conflit MATCH_MATCH de ces deux matchs devrait disparaître sans attendre la validation');
         }
     }
 
-    #[Then('le radar ne porte aucun conflit entre ces deux matchs')]
-    public function leRadarNePorteAucunConflitEntreCesDeuxMatchs(): void
+    #[Then('le radar porte le conflit de ce coach entre ces deux matchs')]
+    public function leRadarPorteLeConflitEntreCesDeuxMatchs(): void
     {
-        if (null !== $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
-            throw new RuntimeException('un coach-joueur ajouté sans valider ne vaut pas pour les matchs : aucun conflit MATCH_MATCH ne devrait porter ces deux matchs');
+        if (null === $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
+            throw new RuntimeException('la structure se lit en direct : le coach-joueur inscrit vaut tout de suite pour les matchs, un conflit MATCH_MATCH devrait porter ces deux matchs');
         }
     }
 

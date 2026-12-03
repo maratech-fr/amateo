@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Tests\Architecture;
 
 use App\Entity\Coach;
+use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\PlanTeamLink;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
+use App\Entity\TeamCoach;
 use App\Entity\TeamLink;
+use App\Entity\Venue;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
 use App\Structure\Family;
@@ -48,6 +51,10 @@ use SplFileInfo;
  *
  * Lot 11 : la passerelle vit dans la structure, hors de toute copie, et n'est dans aucun ensemble ; aucun code de `src/`
  * ne la lit par la porte (balayage entier, {@see self::testNoCodeReadsALinkThroughTheDoor()}).
+ *
+ * Lot 12 : la porte ne sert plus de structure. Équipe, gymnase, coach principal et coach-joueur se lisent du jour par
+ * `App\Structure\LiveStructure` ; aucun code de `src/` ne les lit par la porte (balayage entier,
+ * {@see self::testNoCodeReadsTheStructureThroughTheDoor()}).
  *
  * Formes refusées dans la portée (commentaires retirés) :
  *  - `F::class` d'une famille de l'ensemble, sauf en argument de `rows(` (la porte) ou derrière `case` ;
@@ -108,7 +115,34 @@ final class InForceDoorTest extends TestCase
     private const string LINK_THROUGH_THE_DOOR = '/\b(?:sourceRows|rows)\s*\([^()]*,\s*(?:\\\\?App\\\\Entity\\\\)?TeamLink\s*::\s*class\s*\)/';
 
     /**
+     * Lot 12 : la structure se lit du jour, par `App\Structure\LiveStructure::rows($clubId, $seasonId, F::class)` (club
+     * et saison en clause), jamais par la porte de l'en vigueur.
+     */
+    private const string LIVE_STRUCTURE = 'App\Structure\LiveStructure';
+
+    /**
+     * Lot 12 : les quatre familles de structure — équipe, gymnase, coach principal, coach-joueur. Nommées ici, pas lues
+     * sur les déclarations : la PR 2 du lot retire la structure de la copie, la liste ne doit pas suivre en silence.
+     *
+     * @var list<class-string>
+     */
+    private const array STRUCTURE = [Team::class, Venue::class, TeamCoach::class, CoachPlayerMembership::class];
+
+    /**
+     * Lot 12 : une lecture de structure par la porte — `rows($seasonId, F::class)` ou `sourceRows($run, F::class)`, DEUX
+     * arguments, F parmi {@see self::STRUCTURE} —, commentaires retirés. La forme du jour, à trois arguments
+     * (`rows($clubId, $seasonId, F::class)`), n'y répond pas : le premier argument ne contient aucune virgule hors
+     * parenthèses. `PlanTeam::class` n'y répond pas (aucune frontière de mot).
+     */
+    private const string STRUCTURE_THROUGH_THE_DOOR = '/\b(?:sourceRows|rows)\s*\(\s*(?:[^(),]|\([^()]*\))*,\s*(?:\\\\?App\\\\Entity\\\\)?(?:Team|Venue|TeamCoach|CoachPlayerMembership)\s*::\s*class\s*\)/';
+
+    /**
      * Les lecteurs du froid : fichier sous `src/` => [méthodes racines (null = la classe entière), ensemble].
+     *
+     * Lot 12 : aucun d'eux ne lit plus une des quatre familles de structure par la porte ; ils la lisent du jour
+     * (`LiveStructure::rows($clubId, $seasonId, F::class)`), seule autre forme `rows(` admise ici, et le balayage
+     * entier {@see self::testNoCodeReadsTheStructureThroughTheDoor()} refuse la forme de la porte. Restent par la porte :
+     * le pointeur, les règles du planning de saison, les groupes du socle, et ce que la naissance copie.
      *
      * @var array<string, array{0: list<string>|null, 1: string}>
      */
@@ -198,6 +232,72 @@ final class InForceDoorTest extends TestCase
         yield 'commentaire' => ["// ancien : \$this->inForce->rows(\$s, TeamLink::class)\nreturn [];", false];
     }
 
+    /** @return iterable<string, array{0: string, 1: bool}> extrait, structure lue par la porte */
+    public static function structureReads(): iterable
+    {
+        yield 'équipe par la porte' => ['return $this->inForce->rows($seasonId, Team::class);', true];
+        yield 'coach principal par la porte, nom complet' => ['return $this->inForce->rows($t[\'seasonId\'], \App\Entity\TeamCoach::class);', true];
+        yield 'coach-joueur, saison lue d\'un appel' => ['return $inForce->rows($run->getSourceSeasonId(), CoachPlayerMembership::class);', true];
+        yield 'gymnase par la saison suivante' => ['foreach ($this->sourceRows($run, Venue::class) as $v) {}', true];
+        yield 'la structure du jour' => ['return $this->liveStructure->rows($clubId, $seasonId, Team::class);', false];
+        yield 'la structure du jour, club lu d\'un appel' => ['return $this->liveStructure->rows($club->getId(), $seasonId, TeamCoach::class);', false];
+        yield 'la ligne d\'un plan par la porte' => ['return $this->inForce->rows($seasonId, PlanTeam::class);', false];
+        yield 'les règles par la porte' => ['return $this->inForce->rows($seasonId, Constraint::class);', false];
+        yield 'commentaire' => ["// ancien : \$this->inForce->rows(\$s, Team::class)\nreturn [];", false];
+    }
+
+    public function testTheLiveStructureExistsWithItsContract(): void
+    {
+        self::assertTrue(class_exists(self::LIVE_STRUCTURE), 'la structure du jour App\Structure\LiveStructure existe (plan du lot 12, §5, PR 1)');
+
+        $rows = new ReflectionMethod(self::LIVE_STRUCTURE, 'rows');
+        self::assertTrue($rows->isPublic());
+        self::assertSame(['string', 'string', 'string'], $this->parameterTypes($rows), 'rows(string $clubId, string $seasonId, string $familyClass)');
+        self::assertSame('array', (string) $rows->getReturnType(), 'rows(…): list<object>');
+    }
+
+    /**
+     * Lot 12 : aucun code ne lit la structure (équipe, gymnase, coach principal, coach-joueur) par la porte de
+     * l'en vigueur — matchs, radar, conflits, génération d'une période, lignes des plans, saison suivante la lisent du
+     * jour. Une lecture restante servirait la structure d'une copie figée à la dernière validation. Tout `src/` est
+     * balayé, commentaires retirés.
+     */
+    public function testNoCodeReadsTheStructureThroughTheDoor(): void
+    {
+        $root = realpath(self::SRC);
+        self::assertIsString($root);
+        $found = [];
+        /** @var SplFileInfo $file */
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS)) as $file) {
+            if ('php' === $file->getExtension() && $this->readsTheStructureThroughTheDoor((string) file_get_contents($file->getPathname()))) {
+                $found[] = 'src/' . substr($file->getPathname(), \strlen($root) + 1);
+            }
+        }
+        sort($found);
+
+        self::assertSame([], $found, "Ces fichiers lisent encore la structure par la porte de l'en vigueur :\n  - " . implode("\n  - ", $found)
+            . "\nLa structure se lit du jour : App\\Structure\\LiveStructure::rows(\$clubId, \$seasonId, F::class).");
+    }
+
+    #[DataProvider('structureReads')]
+    public function testTheStructureSweepSeesTheDoorAndOnlyIt(string $body, bool $seen): void
+    {
+        self::assertSame($seen, $this->readsTheStructureThroughTheDoor($this->example($body)), $seen ? 'la lecture par la porte est vue' : 'la forme propre passe');
+    }
+
+    public function testTheStructureSweepCoversTheFourFamilies(): void
+    {
+        foreach (self::STRUCTURE as $family) {
+            self::assertArrayHasKey($family, $this->families(), \sprintf('%s est une famille déclarée', $family));
+            self::assertSame(Level::SEASON, $this->families()[$family]['level'], \sprintf('%s vit au niveau de la saison', $family));
+            $short = substr($family, (int) strrpos($family, '\\') + 1);
+            self::assertTrue(
+                $this->readsTheStructureThroughTheDoor($this->example(\sprintf('return $this->inForce->rows($s, %s::class);', $short))),
+                \sprintf('le balayage voit %s lu par la porte', $short),
+            );
+        }
+    }
+
     public function testTheDoorExistsWithItsContract(): void
     {
         self::assertTrue(class_exists(self::DOOR), 'la porte App\Plans\InForce existe (plan du lot 5, §5, PR 4)');
@@ -234,7 +334,7 @@ final class InForceDoorTest extends TestCase
         self::assertNotContains(PlanTeamLink::class, $born, 'la case de passerelle n\'est pas copiée à la naissance');
 
         $period = $this->familiesOf(self::PERIOD);
-        self::assertContains(Team::class, $period, 'témoin : une période lit la structure par la porte');
+        self::assertContains(Team::class, $period, 'témoin : une période ne lit la structure que par un rows( — celui du jour depuis le lot 12');
         self::assertNotContains(Constraint::class, $period, 'une période lit ses règles dans son plan, pas celles du socle');
         self::assertNotContains(TeamLink::class, $period, 'une période ne lit pas la passerelle par la porte');
         self::assertNotContains(VenueOccupancy::class, $born, 'témoin : les occupations, libres, n\'y sont pas');
@@ -260,7 +360,8 @@ final class InForceDoorTest extends TestCase
         self::assertSame([], $found, \sprintf(
             "Ces lecteurs de l'en vigueur lisent encore le pointeur ou une famille froide hors de la porte :\n  - %s\n"
             . "Lire par App\\Plans\\InForce : socleVersionId(\$seasonId) pour le pointeur, rows(\$seasonId, F::class)\n"
-            . 'pour une famille froide. Sinon, en PR 5, ce lecteur resterait sur l\'état de travail.',
+            . "pour une famille froide hors structure ; la structure (équipe, gymnase, coach principal, coach-joueur) par\n"
+            . 'App\Structure\LiveStructure::rows($clubId, $seasonId, F::class), du jour.',
             implode("\n  - ", $found),
         ));
     }
@@ -793,6 +894,13 @@ final class InForceDoorTest extends TestCase
         $code = implode(' ', array_column($this->significantTokens($code), 1));
 
         return 1 === preg_match(self::LINK_THROUGH_THE_DOOR, $code);
+    }
+
+    private function readsTheStructureThroughTheDoor(string $code): bool
+    {
+        $code = implode(' ', array_column($this->significantTokens($code), 1));
+
+        return 1 === preg_match(self::STRUCTURE_THROUGH_THE_DOOR, $code);
     }
 
     /** @return list<string> */

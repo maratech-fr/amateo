@@ -372,9 +372,9 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
   const regenerateReference = "COMPLETED" === selectedSchedule?.status ? (loadedVersion ?? selectedSchedule) : selectedSchedule;
   const regenerateDisabled =
     null !== currentStructureHash && null !== regenerateReference && regenerateReference.snapshotHash === currentStructureHash && true !== regenerateReference.manuallyEditedSinceGeneration;
-  // Décision 3 du fondateur (lot 5) : des réglages changés depuis la génération de la version CHARGÉE
-  // (l'empreinte servie diffère de la sienne) sont perdus au chargement ; le dialogue le dit.
-  const unsavedSettingsLost = null !== currentStructureHash && undefined !== loadedVersion && loadedVersion.snapshotHash !== currentStructureHash;
+  // Des réglages du planning changés depuis la version CHARGÉE sont perdus au chargement ; le dialogue le dit. Le
+  // serveur le sert (`unsavedSettings`) : l'écart d'empreintes couvre aussi la structure, que « Charger » ne remet pas.
+  const unsavedSettingsLost = true === structureHashQuery.data?.unsavedSettings;
   // loadMutation.isPending: "Charger cette version" creates no PENDING schedule (nothing sets
   // isGenerating), so its own call must disable the action here — else a second click double-runs it.
   const actionBusy = validateMutation.isPending || reworkMutation.isPending || deleteMutation.isPending || loadMutation.isPending;

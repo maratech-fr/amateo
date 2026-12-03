@@ -16,6 +16,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Service\PlanTeamSelectionSeeder;
 use App\Service\SchedulePlanProvisioner;
+use App\Structure\LiveStructure;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -72,6 +73,8 @@ final class PlanComposition
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly InForce $inForce,
+        // Lot 12 : les équipes et les gymnases de la saison, du jour.
+        private readonly LiveStructure $liveStructure,
         // Absent d'un lecteur construit à la main (`TeamCaseOccupancyGuard`), qui ne pose aucune ligne.
         private readonly ?StructureMark $structureMark = null,
         // Lot 11 : les plans de période validés, où une passerelle créée ensuite arrive décochée. LAZY :
@@ -123,10 +126,10 @@ final class PlanComposition
         $unchecked = [];
         $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId, $socleVenueValues, $unchecked);
         $wrote = $this->ensureLinkLines($seasonId, $plans, $bornPlanId, $socleLinkValues, $unchecked) || $wrote;
-        // Les équipes de la saison, lues par la porte de l'en vigueur (triées par id).
+        // Les équipes de la saison, du jour (triées par id) ; les plans d'une saison sont ceux d'un seul club.
         $teams = array_map(
             static fn (Team $team): array => ['id' => $team->getId(), 'club_id' => $team->getClubId(), 'priority_tier_id' => $team->getPriorityTierId()],
-            $this->inForce->rows($seasonId, Team::class),
+            $this->liveStructure->rows($plans[0]['club_id'], $seasonId, Team::class),
         );
         if ([] === $teams) {
             if ($wrote) {
@@ -420,8 +423,8 @@ final class PlanComposition
     private function ensureVenueLines(string $seasonId, array $plans, ?string $bornPlanId, array $socleVenueValues, array &$unchecked): bool
     {
         $connection = $this->entityManager->getConnection();
-        // Les gymnases de la saison, lus par la porte de l'en vigueur (triés par id).
-        $venues = array_map(static fn (Venue $venue): string => $venue->getId(), $this->inForce->rows($seasonId, Venue::class));
+        // Les gymnases de la saison, du jour (triés par id) ; les plans d'une saison sont ceux d'un seul club.
+        $venues = array_map(static fn (Venue $venue): string => $venue->getId(), $this->liveStructure->rows($plans[0]['club_id'], $seasonId, Venue::class));
         if ([] === $venues) {
             return false;
         }
