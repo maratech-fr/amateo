@@ -42,45 +42,28 @@ function ChangesList({ announcement, keepsPeriodPlansNote = false }: { announcem
       !("PlanConstraint" === line.family && announcement.changes.some((other) => "Constraint" === other.family)) &&
       !("SharedTrainingBlockTeam" === line.family && announcement.changes.some((other) => "SharedTrainingBlock" === other.family)),
   );
-  // Bulle, PR 2 — le serveur dit quelles lignes portent de la structure (`structure`) ; l'écran ne le redérive pas.
-  const touchesStructure = lines.some((line) => line.structure);
   return (
     <div className="mt-3 text-sm text-foreground">
-      {0 === lines.length ? null : (
+      {0 === lines.length && 0 === announcement.coachChanges.length ? null : (
         <>
           <p>{PLANNING_TEXTS.validateChangesHeader}</p>
           <ul className="mt-1 list-disc pl-5">
             {lines.map((line) => (
-              <li key={line.family}>
-                {PLANNING_TEXTS.validateChangeLine(line.family, line.count)}
-                {/* Sous la ligne du coach principal : le coach qui tiendra les séances de chaque équipe (servi par le
-                    serveur), ou l'équipe qui n'en a plus. Le nom du coach ne se coupe pas. */}
-                {"TeamCoach" === line.family && announcement.coachChanges.length > 0 ? (
-                  <ul className="mt-1 list-[circle] pl-5">
-                    {announcement.coachChanges.map((change) =>
-                      null === change.coachId ? (
-                        <li key={change.teamId}>{PLANNING_TEXTS.noMainCoachAnyMore(change.teamName)}</li>
-                      ) : null === change.coachName ? null : (
-                        <li key={change.teamId}>{PLANNING_TEXTS.coachTakesOver(change.teamName, change.coachName.replaceAll(" ", " "))}</li>
-                      ),
-                    )}
-                  </ul>
-                ) : null}
-              </li>
+              <li key={line.family}>{PLANNING_TEXTS.validateChangeLine(line.family, line.count)}</li>
             ))}
+            {/* Lot 12 — une ligne par coach servi (les séances de l'équipe qu'il tiendra), ou par équipe dont des séances
+                n'ont plus de coach, sans dépendre d'une ligne TeamCoach. Le nom du coach ne se coupe pas. */}
+            {announcement.coachChanges.map((change) =>
+              null === change.coachId ? (
+                <li key={`${change.teamId}|`}>{PLANNING_TEXTS.noMainCoachAnyMore(change.teamName, change.sessions)}</li>
+              ) : null === change.coachName ? null : (
+                <li key={`${change.teamId}|${change.coachId}`}>{PLANNING_TEXTS.coachTakesOver(change.teamName, change.coachName.replaceAll(" ", " "), change.sessions)}</li>
+              ),
+            )}
           </ul>
         </>
       )}
-      {keepsPeriodPlansNote ? (
-        <p className="mt-2">
-          {PLANNING_TEXTS.validateKeepsPeriodPlans}
-          {/* Bulle, PR 2 — la liste porte un changement de structure : les plannings qu'il concerne seront à revoir. */}
-          {touchesStructure ? <> {PLANNING_TEXTS.validateStructureNote}</> : null}
-        </p>
-      ) : touchesStructure ? (
-        // « Ne pas retravailler le planning » (où se valide un changement de coach principal) : la même annonce, autonome.
-        <p className="mt-2">{PLANNING_TEXTS.applyStructureNote}</p>
-      ) : null}
+      {keepsPeriodPlansNote ? <p className="mt-2">{PLANNING_TEXTS.validateKeepsPeriodPlans}</p> : null}
     </div>
   );
 }
