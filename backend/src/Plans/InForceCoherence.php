@@ -52,9 +52,12 @@ final readonly class InForceCoherence
     ) {}
 
     /**
+     * `$wholeVersion` : la cause est un changement de structure (plan marqué), que la copie ne porte pas — aucune ligne
+     * ne dit quelles séances il touche : toutes celles du planning en vigueur sont soumises.
+     *
      * @return array{incoherences: list<array{slotId: string, teamId: string, teamName: string, dayOfWeek: int, startTime: string, rule: string, label: string}>, missingSessions: list<array{teamId: string, teamName: string, count: int}>, inconclusive: bool}
      */
-    public function check(string $planId): array
+    public function check(string $planId, bool $wholeVersion = false): array
     {
         $inForceId = $this->inForceIdOf($planId);
         if (null === $inForceId) {
@@ -65,7 +68,7 @@ final readonly class InForceCoherence
         $teamNames = $this->teamNames($planId);
         $missing = $this->missingSessions($changes, $sessions, $teamNames);
 
-        $touched = $this->touchedSlotIds($planId, $changes);
+        $touched = $wholeVersion ? array_keys($sessions) : $this->touchedSlotIds($planId, $changes);
         if ([] === $touched) {
             return ['incoherences' => [], 'missingSessions' => $missing, 'inconclusive' => false];
         }

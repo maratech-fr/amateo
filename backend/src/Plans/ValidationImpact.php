@@ -109,8 +109,10 @@ final readonly class ValidationImpact
      */
     public function pendingBody(string $planId, string $clubId, string $seasonId, bool $withCheck = true): array
     {
-        $performed = $withCheck && null !== $this->pendingChanges->of($planId)['review'];
-        $check = $performed ? $this->inForceCoherence->check($planId) : ['incoherences' => [], 'missingSessions' => [], 'inconclusive' => false];
+        $review = $this->pendingChanges->of($planId)['review'];
+        $performed = $withCheck && null !== $review;
+        // Un changement de structure ne laisse aucune ligne dans la copie : toute la version est contrôlée.
+        $check = $performed ? $this->inForceCoherence->check($planId, 'structure' === $review) : ['incoherences' => [], 'missingSessions' => [], 'inconclusive' => false];
 
         return [
             ...$this->orphanedFixtureFinder->impact($clubId, $seasonId),
