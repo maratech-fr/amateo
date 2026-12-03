@@ -248,9 +248,15 @@ prouve sur la stack d'épreuve, `make -C backend tests-complete` tourne en local
    - **Le scénario du chantier** se joue sur la stack d'épreuve : rouge `tank`, vert `neo`, falsifié
      `tank` (créneaux, correctif urgent prioritaire : `docs/testing/tests-par-parcours.md` §7).
    - **Avant le merge d'une PR vers `lot/<sujet>`** : `/validation-runner` ET `make -C backend
-     tests-complete` verts en local, ET les features Behat / specs e2e de la zone touchée sur la
-     stack d'épreuve (décision fondateur 2026-11-10) ; un rouge à la PR finale se diagnostique par
-     `git bisect` (`docs/ops/ci-runner.md` § Branche de lot).
+     tests-complete` (complet, obligatoire) verts en local, ET sur la stack d'épreuve (décision
+     fondateur 2026-11-10) **seulement** les features Behat et specs e2e qui prouvent DIRECTEMENT la
+     PR : celles qu'elle crée ou réécrit, plus la feature « de zone » nommée par son plan (décision
+     fondateur 2026-12-03). Avant de choisir, `grep` des consommateurs de ce que la PR change
+     (symbole, clé de copie, texte, route) dans `backend/features/`, `backend/tests/Behat/` et
+     `frontend/tests/e2e/` : une suite dont les étapes lisent ce qui change est jouée. Le corps de
+     la PR liste ce qui est joué et « le reste : gate de la PR finale » (`functional-tests` et
+     `e2e` de la PR `lot/<sujet>` → `main`), où un rouge se diagnostique par `git bisect`
+     (`docs/ops/ci-runner.md` § Branche de lot).
    - **Contrôle visuel** (agent `switch`) si le plan nomme des écrans dont l'apparence change :
      captures sur un club de test du bac à sable + passe de design, AVANT de dire au user « prêt ».
 6. Résumé (liste des détails tranchés par l'orchestrateur, pour que le fondateur puisse en contester un ;
