@@ -1,5 +1,6 @@
 import { useRef } from "react";
 
+import { compareTeamsByRank } from "@/shared/lib/teamTiers";
 import { useMe } from "@/shared/session/queries";
 import { useCoaches, useTeamCoaches } from "@/shared/structure/coaches";
 import { useTeams } from "@/shared/structure/teams";
@@ -65,6 +66,9 @@ export function useStructureReadiness(enabled = true): StructureReadiness {
     isLoading,
     counts,
     missing,
-    teamsWithoutMainCoach: teamList.filter((team) => !withMainCoach.has(team.id)).map((team) => team.name),
+    teamsWithoutMainCoach: teamList
+      .filter((team) => !withMainCoach.has(team.id))
+      .sort(compareTeamsByRank)
+      .map((team) => team.name),
   };
 }

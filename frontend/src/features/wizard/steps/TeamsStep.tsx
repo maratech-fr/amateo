@@ -67,7 +67,7 @@ function PlanHeaders({ withSessions }: { withSessions: boolean }) {
   return (
     <>
       <span className="w-16 shrink-0 text-center">{TEAMS_TEXTS.participates}</span>
-      {withSessions ? <span className="w-16 shrink-0 text-center">{TEAMS_TEXTS.colSessions}</span> : null}
+      {withSessions ? <span className="w-16 shrink-0 text-center">{TEAMS_TEXTS.planSessionsColumn}</span> : null}
     </>
   );
 }
