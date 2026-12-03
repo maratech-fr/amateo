@@ -23,8 +23,10 @@ use RuntimeException;
  * puis une correction (adresse, minutes) ne vaut que dans la saison où on la fait ; dissocier un gymnase de sa salle
  * fédérale dans la saison suivante vide sa ligne de cette saison et ses temps de trajet, la saison en cours intacte.
  * Lot 5, PR 7 : la saison suivante reprend aussi réservations (d'équipe et libres), passerelles, règles de bien-être et
- * séances par équipe, jamais les groupes mutualisés ni l'entente ; elle part de la copie du planning de saison en
- * vigueur (une modification en attente ne suit pas), ou de l'état de travail si rien n'a jamais été validé. Le reste de
+ * séances par équipe, jamais les groupes mutualisés ni l'entente ; ses réglages partent de la copie du planning de
+ * saison en vigueur (un réglage en attente ne suit pas), ou de l'état de travail si rien n'a jamais été validé. Lot 12 :
+ * sa structure (équipes, gymnases, coachs principaux, coachs-joueurs) est celle du jour — un coach principal changé
+ * sans valider la suit, que le planning soit validé ou non. Le reste de
  * la promesse au niveau de la demande au moteur : `EngineRequestReferenceTest`, cas 20 ; la liste des familles reprises
  * et de leurs routines : `FamilyDeclarationSweepTest`.
  *
@@ -209,6 +211,41 @@ final class SeasonTransitionContext extends BaseContext
         $read = $this->teamOfSeason($team, $this->nextSeasonId);
         if ((int) $sessions !== ($read['sessionsPerWeek'] ?? null)) {
             throw new RuntimeException(\sprintf('dans la saison suivante, les %s ont %s séance(s) par semaine, %s attendue(s)', $team, json_encode($read['sessionsPerWeek'] ?? null), $sessions));
+        }
+    }
+
+    /** Le geste du Wizard, sous le planning de saison : retirer le lien du coach principal de l'équipe, poser le nouveau. */
+    #[Given('/^le coach principal des « (?P<team>[^»]+) » confié à « (?P<coach>[^»]+) », sans valider$/u')]
+    public function leCoachPrincipalConfie(string $team, string $coach): void
+    {
+        $coachId = $this->smallClubCoachIds[$coach] ?? throw new RuntimeException(\sprintf('aucun coach « %s » dans le petit club', $coach));
+        $teamId = $this->smallClubTeamIds[$team] ?? throw new RuntimeException(\sprintf('aucune équipe « %s » dans le petit club', $team));
+        $links = $this->dbalScalar(\sprintf('SELECT COALESCE(string_agg(id::text || \'=\' || coach_id::text, \',\'), \'\') AS behatval FROM team_coach WHERE team_id=\'%s\' AND role=\'MAIN\'', $teamId), admin: true);
+        $parts = explode('=', $links);
+        if (str_contains($links, ',') || 2 !== \count($parts) || $coachId === $parts[1]) {
+            throw new RuntimeException(\sprintf('témoin : les %s doivent avoir un seul coach principal, autre que %s ; lu : « %s »', $team, $coach, $links));
+        }
+        $removed = $this->apiDelete(\sprintf('team_coaches/%s', $parts[0]), $this->smallClubToken);
+        if (204 !== $removed['status']) {
+            throw new RuntimeException(\sprintf('retirer le coach principal des %s a répondu %d (204 attendu)', $team, $removed['status']));
+        }
+        $added = $this->apiPost('team_coaches', ['teamId' => $teamId, 'coachId' => $coachId, 'role' => 'MAIN'], $this->smallClubToken);
+        if (!\in_array($added['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('confier les %s à %s a été refusé (HTTP %d) — %s', $team, $coach, $added['status'], json_encode($added['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Lu dans la saison suivante : les liens « coach principal » de l'équipe homonyme, par le prénom du coach recopié. */
+    #[Then('/^les « (?P<team>[^»]+) » ont « (?P<coach>[^»]+) » pour seul coach principal dans la saison suivante$/u')]
+    public function lEquipeAPourCoachPrincipalDansLaSaisonSuivante(string $team, string $coach): void
+    {
+        $teamId = $this->idOfNamed($this->nextSeasonId, 'team', $team);
+        $mains = $this->dbalScalar(\sprintf(
+            'SELECT COALESCE(string_agg(c.first_name, \',\' ORDER BY c.first_name), \'aucun\') AS behatval FROM team_coach tc JOIN coach c ON c.id = tc.coach_id WHERE tc.team_id=\'%s\' AND tc.role=\'MAIN\'',
+            $teamId,
+        ), admin: true);
+        if ($coach !== $mains) {
+            throw new RuntimeException(\sprintf('dans la saison suivante, les %s ont pour coach(s) principal(aux) « %s », %s seul attendu : la structure recopiée doit être celle du jour', $team, $mains, $coach));
         }
     }
 
