@@ -44,8 +44,8 @@ use Doctrine\ORM\EntityManagerInterface;
  *  - un adjoint nommé sur une séance ne la tient jamais (décision fondateur 2026-11-02) : ce sont
  *    les principaux de l'équipe qui restent attendus ({@see sessionCoachesOf}). Une équipe sans
  *    principal n'a donc personne d'attendu : le radar se tait, sans repli sur l'adjoint ;
- *  - planning scanné : la version POINTÉE du plan SEASON seulement (plans de période
- *    hors V1) ;
+ *  - planning scanné : la version AFFICHÉE (lot 12), avec ses règles et ses groupes — à défaut, la version en
+ *    vigueur du plan SEASON. Sans version en vigueur, aucun conflit n'est calculé (`seasonPlanChosen` = false) ;
  *  - indisponibilités déclarées et trajets entre gymnases : hors V1.
  *
  * La RÈGLE PURE de collision n'est PAS réécrite : on réutilise
@@ -76,7 +76,7 @@ final class PlacedSessionPersonConflictDetector
     ) {}
 
     /**
-     * Les conflits COURANTS du club+saison sur le planning d'entraînement en vigueur.
+     * Les conflits COURANTS du club+saison sur la version affichée (`$displayed`), à défaut sur la version en vigueur.
      * `seasonPlanChosen` = false quand aucune version du plan SEASON n'est pointée
      * (espace de travail) : il n'y a alors PAS de planning en vigueur à scanner, et
      * `conflicts: []` ne veut pas dire « tout va bien » — le consommateur en tient compte.
@@ -101,13 +101,18 @@ final class PlacedSessionPersonConflictDetector
     {
         $seasonScheduleId = $this->inForce->socleVersionId($seasonId);
         $version = $displayed ?? (null !== $seasonScheduleId ? $this->entityManager->getRepository(Schedule::class)->find($seasonScheduleId) : null);
-        $absences = $version instanceof Schedule ? $this->absencesOn($version, $clubId) : [];
-        if (null === $seasonScheduleId || null === $seasonId) {
+        $onVersion = $version instanceof Schedule ? $this->absencesOn($version, $clubId) : ['absences' => [], 'constraints' => [], 'groups' => []];
+        $absences = $onVersion['absences'];
+        if (null === $seasonScheduleId || null === $seasonId || !$version instanceof Schedule) {
             return ['seasonPlanChosen' => false, 'conflicts' => [], 'relays' => [], 'absences' => $absences];
         }
 
+        // Lot 12 : conflits et relais se lisent sur la version regardée, avec ses règles et ses groupes. La version en
+        // vigueur garde ceux figés à la validation (porte de l'en vigueur) ; une autre version, ceux que rend `absencesOn`.
+        $inForceVersion = $version->getId() === $seasonScheduleId;
+
         /** @var list<ScheduleSlotTemplate> $slots */
-        $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $seasonScheduleId]);
+        $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $version->getId()]);
         if (\count($slots) < 2) {
             return ['seasonPlanChosen' => true, 'conflicts' => [], 'relays' => [], 'absences' => $absences];
         }
@@ -144,15 +149,18 @@ final class PlacedSessionPersonConflictDetector
         $matrix = $this->travelMatrix($scope);
         [$coachNames, $coachVehicled] = $this->coachIndex($scope);
         $blockedByCoach = CoachDoubleBookingDetector::blockedIntervalsByCoach(
-            $this->inForce->rows($seasonId, Constraint::class),
+            $inForceVersion ? $this->inForce->rows($seasonId, Constraint::class) : $onVersion['constraints'],
         );
         $coachBookings = $this->coachBookings($slots, $sessionCoachesByTeam, $assistantsByTeam);
-        // Les groupes déclarés du socle : seul le plan SEASON est scanné ici.
-        $groups = [];
-        foreach ($this->inForce->rows($seasonId, SharedTrainingBlockTeam::class) as $member) {
-            $groups[$member->getBlockId()][] = $member->getTeamId();
+        $groups = $onVersion['groups'];
+        if ($inForceVersion) {
+            $groups = [];
+            foreach ($this->inForce->rows($seasonId, SharedTrainingBlockTeam::class) as $member) {
+                $groups[$member->getBlockId()][] = $member->getTeamId();
+            }
+            $groups = array_values($groups);
         }
-        $unheld = $this->unheldSlots($slots, $sessionCoachesByTeam, $assistantsByTeam, $playersByTeam, $blockedByCoach, array_values($groups));
+        $unheld = $this->unheldSlots($slots, $sessionCoachesByTeam, $assistantsByTeam, $playersByTeam, $blockedByCoach, $groups);
 
         $names = $this->displayNames($pairs, $slots, $clubId, $seasonId);
         $conflicts = [];
@@ -191,17 +199,19 @@ final class PlacedSessionPersonConflictDetector
 
     /**
      * Les séances de cette version sans aucun coach disponible à leur début, une ligne par case, équipes et
-     * coachs réunis. Le coach nommé sur la séance est ignoré, il peut être périmé.
+     * coachs réunis. Le coach nommé sur la séance est ignoré, il peut être périmé. Rend aussi les règles et les
+     * groupes de cette version, lus ici une fois : conflits et relais d'une version hors vigueur se jugent avec eux.
      *
-     * @return list<array{scheduleId: string, dayOfWeek: int, startTime: string, venueName: string, teamNames: list<string>, coachNames: list<string>}>
+     * @return array{absences: list<array{scheduleId: string, dayOfWeek: int, startTime: string, venueName: string, teamNames: list<string>, coachNames: list<string>}>, constraints: list<Constraint>, groups: list<list<string>>}
      */
     private function absencesOn(Schedule $schedule, string $clubId): array
     {
+        $none = ['absences' => [], 'constraints' => [], 'groups' => []];
         $seasonId = (string) $schedule->getSeasonId();
         /** @var list<ScheduleSlotTemplate> $slots */
         $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $schedule->getId()], ['id' => 'ASC']);
         if ([] === $slots) {
-            return [];
+            return $none;
         }
 
         if ($this->schedulePlanProvisioner->isSeasonSchedule($schedule)) {
@@ -217,7 +227,7 @@ final class PlacedSessionPersonConflictDetector
             $entryId = $this->schedulePlanProvisioner->fetchPlanContext($planId)['calendarEntryId'] ?? null;
             $entry = null !== $entryId ? $this->entityManager->getRepository(CalendarEntry::class)->find($entryId) : null;
             if (!$entry instanceof CalendarEntry) {
-                return [];
+                return $none;
             }
             $constraints = $this->periodConstraintSelector->selectForPlan($planId)->kept;
         }
@@ -230,14 +240,15 @@ final class PlacedSessionPersonConflictDetector
             }
         }
 
+        $groups = $this->coachDoubleBookingDetector->declaredGroups($clubId, $seasonId, $planId);
         $absent = CoachDoubleBookingDetector::sessionsWithoutAnyCoachAtStart(
             array_map(fn (ScheduleSlotTemplate $slot): array => ['id' => $slot->getId()] + $this->bookingOf($slot), $slots),
             $mainCoaches,
             CoachDoubleBookingDetector::blockedIntervalsByCoach($constraints),
-            $this->coachDoubleBookingDetector->declaredGroups($clubId, $seasonId, $planId),
+            $groups,
         );
         if ([] === $absent) {
-            return [];
+            return ['absences' => [], 'constraints' => $constraints, 'groups' => $groups];
         }
 
         [$coachNames] = $this->coachIndex($scope);
@@ -275,11 +286,11 @@ final class PlacedSessionPersonConflictDetector
         }
         ksort($byCase);
 
-        return array_values(array_map(static function (array $line): array {
+        return ['absences' => array_values(array_map(static function (array $line): array {
             sort($line['coachNames']);
 
             return $line;
-        }, $byCase));
+        }, $byCase)), 'constraints' => $constraints, 'groups' => $groups];
     }
 
     /**

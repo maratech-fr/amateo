@@ -652,7 +652,7 @@ final class PlacedSessionPersonConflictDetectorTest extends KernelTestCase
         self::assertSame([], $this->detectOnDisplayed($ctx)['absences']);
     }
 
-    /** Une version de travail, non pointée : l'alerte suit la version affichée, les conflits restent ceux de la version en vigueur. */
+    /** Une version de travail, non pointée : l'alerte suit la version affichée (conflits et relais aussi, voir les cas du lot 12 plus bas). */
     public function testAbsencesFollowTheDisplayedVersionNotTheChosenOne(): void
     {
         $ctx = $this->seed();
@@ -706,6 +706,112 @@ final class PlacedSessionPersonConflictDetectorTest extends KernelTestCase
         self::assertCount(1, $this->detectInForce($ctx['clubId'], $ctx['seasonId'], $period)['absences']);
     }
 
+    // ── Lot 12 : conflits, relais et absences sont ceux de la MÊME version, celle qu'on regarde ──
+
+    /** Sur une version de travail où la séance en conflit est déplacée au mercredi, le conflit de la version en vigueur n'est plus signalé. */
+    public function testOnAWorkVersionWhereTheSessionMovedTheConflictIsGone(): void
+    {
+        $ctx = $this->seed();
+        $this->link($ctx, $ctx['teamA'], $ctx['coach'], TeamCoachRole::MAIN);
+        $this->link($ctx, $ctx['teamB'], $ctx['coach'], TeamCoachRole::MAIN);
+        $this->place($ctx, $ctx['teamA'], $ctx['gym1'], 2, '18:00', 90);
+        $this->place($ctx, $ctx['teamB'], $ctx['gym2'], 2, '18:00', 90);
+        $work = $this->workVersion($ctx);
+        $onWork = [...$ctx, 'scheduleId' => $work->getId()];
+        $this->place($onWork, $ctx['teamA'], $ctx['gym1'], 2, '18:00', 90);
+        $this->place($onWork, $ctx['teamB'], $ctx['gym2'], 3, '18:00', 90);
+
+        self::assertCount(1, $this->detectInForce($ctx['clubId'], $ctx['seasonId'])['conflicts'], 'témoin : la version en vigueur garde son conflit');
+        self::assertSame([], $this->detectInForce($ctx['clubId'], $ctx['seasonId'], $work)['conflicts'], 'la version de travail ne porte plus le chevauchement');
+    }
+
+    /** Sur une version de période qui fait se chevaucher Anna, le conflit est signalé même si la version en vigueur n'en a aucun. */
+    public function testOnAPeriodVersionItsOwnConflictIsReported(): void
+    {
+        $ctx = $this->seed();
+        $this->link($ctx, $ctx['teamA'], $ctx['coach'], TeamCoachRole::MAIN);
+        $this->link($ctx, $ctx['teamB'], $ctx['coach'], TeamCoachRole::MAIN);
+        $this->place($ctx, $ctx['teamA'], $ctx['gym1'], 2, '18:00', 90);
+        $this->place($ctx, $ctx['teamB'], $ctx['gym2'], 3, '18:00', 90);
+
+        $entry = (new CalendarEntry)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTitle('Toussaint')
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)
+            ->setStartDate(new DateTimeImmutable('2026-10-19'))->setEndDate(new DateTimeImmutable('2026-11-01'));
+        $this->em->persist($entry);
+        $this->em->flush();
+        $period = (new Schedule)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Toussaint')->setStatus(ScheduleStatus::COMPLETED);
+        $this->linkSeededSchedule($period, $entry->getId());
+        $this->em->flush();
+        $onPeriod = [...$ctx, 'scheduleId' => $period->getId()];
+        $this->place($onPeriod, $ctx['teamA'], $ctx['gym1'], 2, '18:00', 90);
+        $this->place($onPeriod, $ctx['teamB'], $ctx['gym2'], 2, '18:00', 90);
+
+        self::assertSame([], $this->detectInForce($ctx['clubId'], $ctx['seasonId'])['conflicts'], 'témoin : la version en vigueur n\'a aucun chevauchement');
+        $result = $this->detectInForce($ctx['clubId'], $ctx['seasonId'], $period);
+        self::assertCount(1, $result['conflicts'], 'la version de période porte son propre chevauchement');
+        self::assertSame('Anna Dupont', $result['conflicts'][0]['personName']);
+    }
+
+    /**
+     * Le relais se juge avec les règles de la version regardée : Jules, déclaré indisponible le mardi APRÈS la
+     * validation, ouvre encore la séance sur la version en vigueur (règles figées), plus sur la version de travail.
+     */
+    public function testARelayIsJudgedWithTheRulesOfTheDisplayedVersion(): void
+    {
+        $ctx = $this->seed();
+        $this->link($ctx, $ctx['teamA'], $ctx['coach'], TeamCoachRole::MAIN);
+        $this->link($ctx, $ctx['teamB'], $ctx['coach'], TeamCoachRole::MAIN);
+        $jules = $this->createCoach($ctx, 'Jules');
+        $this->link($ctx, $ctx['teamB'], $jules, TeamCoachRole::ASSISTANT);
+        $this->travel($ctx, $ctx['gym1'], $ctx['gym2'], 15);
+        $this->place($ctx, $ctx['teamA'], $ctx['gym1'], 2, '19:00', 75);
+        $this->place($ctx, $ctx['teamB'], $ctx['gym2'], 2, '20:00', 90, tolerance: 30);
+        $work = $this->workVersion($ctx);
+        $onWork = [...$ctx, 'scheduleId' => $work->getId()];
+        $this->place($onWork, $ctx['teamA'], $ctx['gym1'], 2, '19:00', 75);
+        $this->place($onWork, $ctx['teamB'], $ctx['gym2'], 2, '20:00', 90, tolerance: 30);
+        $this->validateInForce($ctx);
+        $this->coachOff($ctx, $jules, ['unavailableDays' => [2]]);
+
+        $inForce = $this->detectAsIs($ctx, null);
+        self::assertCount(1, $inForce['relays'], 'témoin : la version en vigueur garde ses règles validées, Jules ouvre');
+        $onWorkResult = $this->detectAsIs($ctx, $work);
+        self::assertSame([], $onWorkResult['relays'], 'sur la version de travail, Jules est indisponible : pas de relais');
+        self::assertCount(1, $onWorkResult['conflicts'], 'la paire redevient un conflit');
+    }
+
+    /**
+     * Les groupes de la version regardée tiennent ses séances : le groupe {U13F, U11M1} déclaré APRÈS la validation
+     * laisse Bob tenir la séance commune sur la version de travail ; la version en vigueur, sans ce groupe, garde le conflit.
+     */
+    public function testTheGroupsOfTheDisplayedVersionHoldItsSessions(): void
+    {
+        $ctx = $this->seed();
+        $bob = $this->createCoach($ctx, 'Bob');
+        $teamC = $this->thirdTeam($ctx);
+        $this->link($ctx, $ctx['teamA'], $ctx['coach'], TeamCoachRole::MAIN);
+        $this->link($ctx, $ctx['teamB'], $bob, TeamCoachRole::MAIN);
+        $this->link($ctx, $teamC, $ctx['coach'], TeamCoachRole::MAIN);
+        $work = $this->workVersion($ctx);
+        foreach ([$ctx, [...$ctx, 'scheduleId' => $work->getId()]] as $on) {
+            $this->place($on, $ctx['teamA'], $ctx['gym1'], 2, '19:00', 90);
+            $this->place($on, $ctx['teamB'], $ctx['gym1'], 2, '19:00', 90);
+            $this->place($on, $teamC, $ctx['gym2'], 2, '19:00', 90);
+        }
+        $this->validateInForce($ctx);
+        $planId = SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']);
+        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($planId)->setCommonSessions(1);
+        $this->em->persist($block);
+        $this->em->flush();
+        foreach ([$ctx['teamA'], $ctx['teamB']] as $teamId) {
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($teamId));
+        }
+        $this->em->flush();
+
+        self::assertCount(1, $this->detectAsIs($ctx, null)['conflicts'], 'témoin : la version en vigueur n\'a pas ce groupe, Anna est à deux endroits');
+        self::assertSame([], $this->detectAsIs($ctx, $work)['conflicts'], 'sur la version de travail, Bob tient la séance commune du groupe');
+    }
+
     protected function setUp(): void
     {
         self::bootKernel();
@@ -728,6 +834,31 @@ final class PlacedSessionPersonConflictDetectorTest extends KernelTestCase
         SeasonPlanOf::keepTheSeasonInForce(self::getContainer(), $seasonId);
 
         return $this->detector->detect($clubId, $seasonId, $schedule);
+    }
+
+    /**
+     * Fige l'état courant dans la version en vigueur (la validation) : ce qui s'ajoute ensuite ne vit que dans le plan.
+     *
+     * @param array{clubId: string, seasonId: string} $ctx
+     */
+    private function validateInForce(array $ctx): void
+    {
+        $this->scopeGucToClub($ctx['clubId']);
+        SeasonPlanOf::keepTheSeasonInForce(self::getContainer(), $ctx['seasonId']);
+    }
+
+    /**
+     * Le radar SANS re-valider : la version en vigueur garde ce qui a été figé à la dernière validation.
+     *
+     * @param array{clubId: string, seasonId: string} $ctx
+     *
+     * @return array<string, mixed>
+     */
+    private function detectAsIs(array $ctx, ?Schedule $displayed): array
+    {
+        $this->scopeGucToClub($ctx['clubId']);
+
+        return $this->detector->detect($ctx['clubId'], $ctx['seasonId'], $displayed);
     }
 
     private function detectOnDisplayed(array $ctx): array

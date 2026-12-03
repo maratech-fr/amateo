@@ -1673,6 +1673,12 @@ jobs:
           # ni par la demande de placement des matchs, ni par le radar, ni par les conflits de séances placées. Sans ce
           # gate, un worker resté sur un club servirait la structure de ce club à un autre en passant le Lot Gate.
           FILES="$FILES tests/Security/LiveStructureTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 12, PR 3) — `GET /api/training/placed-conflicts
+          # ?scheduleId=` lit conflits, relais et absences sur la version demandée : la version d'un autre club répond
+          # le même 404 qu'une version inconnue, un identifiant mal formé 404 et jamais 500. Seule la méthode d'abus
+          # porte `phase1`. Sans ce gate, un identifiant forgé ferait lire les séances et les personnes d'un autre
+          # club en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Api/TrainingPlacedConflictsApiTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la

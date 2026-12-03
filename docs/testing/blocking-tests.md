@@ -621,6 +621,11 @@ du club B, connexion restée sur B, ne rend rien : ni la lecture en direct elle-
 classe refusée], ni la demande de placement des matchs, ni le radar des matchs, ni les conflits de séances placées ;
 témoin, le même appel au nom de B rend la donnée de B. Chute attendue si un lecteur lit la structure sans le club
 dans la clause et s'en remet à la RLS) ·
+`Integration/Api/TrainingPlacedConflictsApiTest` (axe *tenant isolation*, test d'abus, lot conception 12 PR 3 — la
+seule méthode d'abus est en `phase1` : `GET /api/training/placed-conflicts?scheduleId=` avec la version d'un autre
+club répond 404, au même corps qu'une version inconnue ; un identifiant mal formé répond 404, jamais 500. Les
+conflits, les relais et les absences se lisent sur la version demandée. Chute attendue si le contrôleur passe au
+radar une version sans vérifier son club) ·
 `Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
 de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
 de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la

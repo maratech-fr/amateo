@@ -12,6 +12,8 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
+import { placedConflictLabel } from "./lib/placedConflictLabel";
+import { placedRelayLabel } from "./lib/placedRelayLabel";
 import { applyPendingChanges, createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPendingImpact, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
 import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
@@ -3398,6 +3400,39 @@ describe("PlanningPage — séances sans coach sur la version affichée", () => 
 
     await vi.waitFor(() => expect(vi.mocked(getPlacedConflicts)).toHaveBeenCalled());
     expect(screen.queryByText(/sans coach/)).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Promesse (lot 12 PR 3) : hors de la version en vigueur, l'écran dit les conflits et les relais de la version
+ * AFFICHÉE, pas ceux de la version en vigueur. Jumeau serveur : `TrainingPlacedConflictsApiTest::testConflictsAreThoseOfTheRequestedVersion`.
+ */
+describe("PlanningPage — conflits et relais de la version affichée", () => {
+  const side = (team: string, venue: string) => ({ teamId: `t-${team}`, teamName: team, venueId: `v-${venue}`, venueName: venue, startTime: "18h00" });
+  const ofWork = { personId: "anna", personName: "Anna Dupont", dayOfWeek: 2, first: side("U13F", "Gymnase B"), second: side("U11M1", "Gymnase A") };
+  const ofInForce = { personId: "bob", personName: "Bob Martin", dayOfWeek: 4, first: side("U15", "Nord"), second: side("U17", "Sud") };
+  const relay = { personId: "jules", personName: "Jules", lateMinutes: 30, adjointName: "Paul", dayOfWeek: 2, first: side("SENIORS", "Mont Blanc"), second: side("U21", "Louison Bobet") };
+  const radarOf = (conflicts: typeof ofWork[], relays: typeof relay[]) => ({ clubId: "club-1", seasonId: "s1", seasonPlanChosen: true, absences: [], conflicts, relays });
+
+  it("sur une version de travail : ses conflits et ses relais sont dits, ceux de la version en vigueur non", async () => {
+    vi.mocked(getPlacedConflicts).mockImplementation((scheduleId?: string) => Promise.resolve(SID === scheduleId ? radarOf([ofWork], [relay]) : radarOf([ofInForce], [])));
+    usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(placedConflictLabel(ofWork))).toBeInTheDocument();
+    expect(screen.getByText(placedRelayLabel(relay))).toBeInTheDocument();
+    expect(screen.queryByText(placedConflictLabel(ofInForce))).not.toBeInTheDocument();
+  });
+
+  it("sur une version de période : ses conflits sont dits", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([
+      { id: SID, name: "Toussaint V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
+    ]);
+    vi.mocked(getPlacedConflicts).mockImplementation((scheduleId?: string) => Promise.resolve(SID === scheduleId ? radarOf([ofWork], []) : radarOf([], [])));
+    usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(placedConflictLabel(ofWork))).toBeInTheDocument();
   });
 });
 

@@ -183,9 +183,8 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
   const { data: teamCoaches = [] } = useTeamCoaches();
   const { data: coachPlayers = [] } = useCoachPlayers();
   const { data: constraints = [] } = useConstraints();
-  // P4-269 — le radar « personne à deux endroits » du planning EN VIGUEUR (version pointée du
-  // plan SEASON). Recalculé serveur ; ici on ne fait que l'AFFICHER, sur la version en vigueur.
-  const { data: placedConflicts } = usePlacedConflicts();
+  // Le radar « personne à deux endroits », relais et absences de la version AFFICHÉE (lot 12), recalculés
+  // serveur sur cette version ; ici on ne fait que les AFFICHER.
   const { data: displayedConflicts } = usePlacedConflicts(validScheduleId);
   // Le motif d'un comblement refusé, pour CETTE version : changer de version le fait disparaître.
   const [fillBlocker, setFillBlocker] = useState<{ scheduleId: string; reason: string } | null>(null);
@@ -401,7 +400,7 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
     allSchedulePlans, entryConflicts, conflictsUnresolved, closuresResolved, disabledVenueIds, teamOverridesQuery, slots,
     highlightSlotIds, highlightViolations, highlightSlots, clearHighlight,
     pendingUnlockSlotId, setPendingUnlockSlotId, locksPanelOpen, setLocksPanelOpen, lockLens, setLockLens, lockMutation, manualLocks, closeLocksPanel, requestToggleLock,
-    allDiagnostics, diagnosticsPending, trainingSlots, layerOccupancies, teams, venues, coaches, tiers, categories, teamCoaches, coachPlayers, constraints, placedConflicts, displayedConflicts,
+    allDiagnostics, diagnosticsPending, trainingSlots, layerOccupancies, teams, venues, coaches, tiers, categories, teamCoaches, coachPlayers, constraints, displayedConflicts,
     fillBlocker, setFillBlocker, tagTeamIds, navigate,
     regenerateMutation, regenerateOverlayMutation, fillMutation, deleteMutation, loadMutation, loadConfirmOpen, setLoadConfirmOpen,
     seasonRegenConfirm, setSeasonRegenConfirm, editedRegenConfirm, setEditedRegenConfirm, overlayRegenConfirm, setOverlayRegenConfirm,
