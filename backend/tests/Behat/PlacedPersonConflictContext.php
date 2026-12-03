@@ -26,8 +26,8 @@ use RuntimeException;
  * pose deux séances placées sur la version en vigueur (insertion directe, comme
  * la génération l'aurait fait). Tout est retiré en fin de scénario, quoi qu'il arrive.
  *
- * Même radar, autre promesse : une séance sans aucun coach disponible à son début est dite sur la
- * version AFFICHÉE, y compris une version de travail (`?scheduleId=`). Jumeau plus bas :
+ * Le radar juge la version AFFICHÉE (`?scheduleId=`, lot 12 PR 3) : ses séances, ses règles, ses groupes — pour les
+ * conflits, les relais et les séances sans aucun coach disponible à leur début. Jumeau plus bas :
  * `Integration/PlacedSessionPersonConflictDetectorTest`.
  */
 final class PlacedPersonConflictContext extends BaseContext
@@ -69,6 +69,10 @@ final class PlacedPersonConflictContext extends BaseContext
     private string $workScheduleId = '';
 
     private string $offConstraintId = '';
+
+    private string $periodEntryId = '';
+
+    private string $periodScheduleId = '';
 
     #[Given('le club de démonstration, connecté, avec son planning de saison en vigueur')]
     public function leClubAvecSonPlanningEnVigueur(): void
@@ -129,11 +133,71 @@ final class PlacedPersonConflictContext extends BaseContext
         $this->placeSlot($this->teamBId, $this->venue1Id);
     }
 
-    #[Then('le radar signale que cette personne est à deux endroits en même temps')]
-    public function leRadarSignaleLaPersonne(): void
+    /** Lot 12 PR 3 — témoin : la version en vigueur porte le chevauchement, la version de travail l'a défait. */
+    #[When('la version en vigueur les fait se chevaucher et une version de travail déplace la seconde au mercredi')]
+    public function uneVersionDeTravailQuiDefaitLeChevauchement(): void
     {
-        if (!$this->radarListsCoach()) {
-            throw new RuntimeException('le radar aurait dû signaler la personne à deux endroits (gymnases différents, séances qui se chevauchent)');
+        $this->placeSlot($this->teamAId, $this->venue1Id);
+        $this->placeSlot($this->teamBId, $this->venue2Id);
+        $this->workScheduleId = $this->siblingVersion($this->scheduleId, 'Travail (fonctionnel)');
+        $this->placeSlot($this->teamAId, $this->venue1Id, $this->workScheduleId);
+        $this->placeSlot($this->teamBId, $this->venue2Id, $this->workScheduleId, 3);
+    }
+
+    /** Lot 12 PR 3 — témoin : la version en vigueur sépare les séances, la version des vacances les fait se chevaucher. */
+    #[When('la version en vigueur les tient à des jours différents et une version de la période des vacances les fait se chevaucher')]
+    public function uneVersionDePeriodeQuiLesFaitSeChevaucher(): void
+    {
+        $this->placeSlot($this->teamAId, $this->venue1Id);
+        $this->placeSlot($this->teamBId, $this->venue2Id, null, 3);
+
+        // Le vrai geste : une période de vacances à venir, puis « Adapter » ouvre son planning.
+        $start = date('Y-m-d', (int) strtotime('next monday +133 days'));
+        $this->periodEntryId = $this->createdId($this->apiPost('calendar_entries', [
+            'kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances (radar fonctionnel)',
+            'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +11 days')),
+        ], $this->token), 'vacances');
+        $periodPlanId = $this->createdId($this->apiPost('schedule_plans', ['calendarEntryId' => $this->periodEntryId], $this->token), 'planning des vacances');
+
+        // Une version terminée dans ce planning : rien ne s'y génère, on y pose les séances.
+        $this->periodScheduleId = $this->uuid();
+        $this->dbalExec(
+            \sprintf(
+                'INSERT INTO schedule (id, version, created_at, updated_at, club_id, season_id, name, status, solver_seed, snapshot_data, schedule_plan_id, version_number)'
+                . ' SELECT \'%s\', 1, now(), now(), club_id, season_id, \'Vacances (fonctionnel)\', \'COMPLETED\', solver_seed, snapshot_data, \'%s\', 1 FROM schedule WHERE id=\'%s\'',
+                $this->periodScheduleId,
+                $periodPlanId,
+                $this->scheduleId,
+            ),
+            admin: true,
+        );
+        $this->placeSlot($this->teamAId, $this->venue1Id, $this->periodScheduleId);
+        $this->placeSlot($this->teamBId, $this->venue2Id, $this->periodScheduleId);
+    }
+
+    /**
+     * Lot 12 PR 3 — le radar lu sur une version : celle en vigueur sans paramètre, les autres par `?scheduleId=`.
+     * Jumeaux plus bas : `Integration/PlacedSessionPersonConflictDetectorTest` (cas du lot 12).
+     */
+    #[Then('/^le radar de la version (?P<version>en vigueur|de travail|de période) (?P<verdict>signale que cette personne est à deux endroits en même temps|ne signale aucun conflit pour cette personne)$/u')]
+    public function leRadarDeLaVersion(string $version, string $verdict): void
+    {
+        $path = match ($version) {
+            'de travail' => \sprintf('training/placed-conflicts?scheduleId=%s', $this->workScheduleId),
+            'de période' => \sprintf('training/placed-conflicts?scheduleId=%s', $this->periodScheduleId),
+            default => 'training/placed-conflicts',
+        };
+        $seen = $this->apiGet($path, $this->token);
+        if (200 !== $seen['status']) {
+            throw new RuntimeException(\sprintf('le radar de la version %s a répondu HTTP %d', $version, $seen['status']));
+        }
+        $listed = $this->listsCoach($seen['json']['conflicts'] ?? []);
+        $expected = str_starts_with($verdict, 'signale');
+        if ($expected && !$listed) {
+            throw new RuntimeException(\sprintf('la version %s fait se chevaucher les deux séances dans deux gymnases : la personne aurait dû être signalée', $version));
+        }
+        if (!$expected && $listed) {
+            throw new RuntimeException(\sprintf('la version %s a déplacé la seconde séance au mercredi : le chevauchement de la version en vigueur ne la concerne pas', $version));
         }
     }
 
@@ -190,22 +254,8 @@ final class PlacedPersonConflictContext extends BaseContext
             'isActive' => true,
         ], $this->token), 'indisponibilité');
 
-        // Une version terminée à côté de celle en vigueur, sur le même plan : rien ne s'y génère, on y pose la séance.
-        $this->workScheduleId = $this->uuid();
-        $this->dbalExec(
-            \sprintf(
-                'INSERT INTO schedule (id, version, created_at, updated_at, club_id, season_id, name, status, solver_seed, snapshot_data, schedule_plan_id, version_number)'
-                . ' SELECT \'%s\', 1, now(), now(), club_id, season_id, \'Travail (fonctionnel)\', \'COMPLETED\', solver_seed, snapshot_data, schedule_plan_id,'
-                . ' (SELECT MAX(version_number) + 1 FROM schedule o WHERE o.schedule_plan_id = s.schedule_plan_id) FROM schedule s WHERE id=\'%s\'',
-                $this->workScheduleId,
-                $this->scheduleId,
-            ),
-            admin: true,
-        );
-        $inForce = $this->scheduleId;
-        $this->scheduleId = $this->workScheduleId;
-        $this->placeSlot($this->teamAId, $this->venue1Id);
-        $this->scheduleId = $inForce;
+        $this->workScheduleId = $this->siblingVersion($this->scheduleId, 'Travail (fonctionnel)');
+        $this->placeSlot($this->teamAId, $this->venue1Id, $this->workScheduleId);
     }
 
     #[Then('l\'absence est signalée sur cette version, et la version en vigueur ne dit rien')]
@@ -236,8 +286,14 @@ final class PlacedPersonConflictContext extends BaseContext
         foreach ($this->slotIds as $slotId) {
             $this->dbalExec(\sprintf('DELETE FROM schedule_slot_template WHERE id=\'%s\'', $slotId), admin: true);
         }
-        if ('' !== $this->workScheduleId) {
-            $this->dbalExec(\sprintf('DELETE FROM schedule WHERE id=\'%s\'', $this->workScheduleId), admin: true);
+        foreach ([$this->workScheduleId, $this->periodScheduleId] as $versionId) {
+            if ('' !== $versionId) {
+                $this->dbalExec(\sprintf('DELETE FROM schedule WHERE id=\'%s\'', $versionId), admin: true);
+            }
+        }
+        // L'entrée de calendrier emporte son planning de période.
+        if ('' !== $this->periodEntryId) {
+            $this->apiDelete(\sprintf('calendar_entries/%s', $this->periodEntryId), $this->token);
         }
         if ('' !== $this->offConstraintId) {
             $this->apiDelete(\sprintf('constraints/%s', $this->offConstraintId), $this->token);
@@ -269,6 +325,25 @@ final class PlacedPersonConflictContext extends BaseContext
                 $this->apiDeleteConfirmed('venues', $venueId, $this->token);
             }
         }
+    }
+
+    /** Une version terminée à côté de `$of`, sur le même plan : rien ne s'y génère, on y pose les séances. */
+    private function siblingVersion(string $of, string $name): string
+    {
+        $id = $this->uuid();
+        $this->dbalExec(
+            \sprintf(
+                'INSERT INTO schedule (id, version, created_at, updated_at, club_id, season_id, name, status, solver_seed, snapshot_data, schedule_plan_id, version_number)'
+                . ' SELECT \'%s\', 1, now(), now(), club_id, season_id, \'%s\', \'COMPLETED\', solver_seed, snapshot_data, schedule_plan_id,'
+                . ' (SELECT MAX(version_number) + 1 FROM schedule o WHERE o.schedule_plan_id = s.schedule_plan_id) FROM schedule s WHERE id=\'%s\'',
+                $id,
+                $name,
+                $of,
+            ),
+            admin: true,
+        );
+
+        return $id;
     }
 
     /** @return list<mixed> Les absences qui nomment notre coach jetable. */
@@ -353,23 +428,24 @@ final class PlacedPersonConflictContext extends BaseContext
     }
 
     /**
-     * Pose une séance PLACÉE sur la version en vigueur (le mardi à 18h00, 90 min) — telle que la
-     * génération l'aurait écrite. Insertion directe : la séance n'a pas d'endpoint de création,
-     * et c'est la version pointée qui est scannée par le radar.
+     * Pose une séance PLACÉE (le mardi par défaut, à 18h00, 90 min) sur la version en vigueur ou sur
+     * `$scheduleId` — telle que la génération l'aurait écrite. Insertion directe : la séance n'a pas
+     * d'endpoint de création.
      */
-    private function placeSlot(string $teamId, string $venueId): void
+    private function placeSlot(string $teamId, string $venueId, ?string $scheduleId = null, int $day = 2): void
     {
         $id = $this->uuid();
         $this->dbalExec(
             \sprintf(
                 'INSERT INTO schedule_slot_template (id, version, created_at, updated_at, club_id, season_id, schedule_id, team_id, venue_id, day_of_week, start_time, duration_minutes, lock_level)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'%s\', \'%s\', \'%s\', 2, \'18:00:00\', 90, \'NONE\')',
+                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'%s\', \'%s\', \'%s\', %d, \'18:00:00\', 90, \'NONE\')',
                 $id,
                 $this->clubId,
                 $this->seasonId,
-                $this->scheduleId,
+                $scheduleId ?? $this->scheduleId,
                 $teamId,
                 $venueId,
+                $day,
             ),
             admin: true,
         );

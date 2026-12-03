@@ -1,14 +1,23 @@
 # language: fr
 Fonctionnalité: Une personne à deux endroits en même temps est signalée
   Compléter son modèle après génération — lier un coach déclaré tard, un joueur — peut laisser une
-  séance DÉJÀ placée sans personne pour la tenir. L'application le voit sur le planning en vigueur
-  et le DIT, sans rien régénérer : le seul coach dans deux gymnases différents = conflit ; le même
+  séance DÉJÀ placée sans personne pour la tenir. L'application le voit sur la version affichée
+  (en vigueur, de travail ou de période) et le DIT, sans rien régénérer : le seul coach dans deux gymnases différents = conflit ; le même
   gymnase = mutualisation voulue, donc rien.
 
-  Scénario: Deux gymnases différents au même moment : la personne est signalée
+  Plan du scénario: Deux gymnases différents au même moment : la personne est signalée sur la version qui le porte
+    Chaque version se juge sur ses propres séances : le chevauchement de la version en vigueur ne s'affiche pas
+    sur une version de travail qui l'a défait, et celui d'une version de période s'y voit même quand la version
+    en vigueur n'en a pas.
     Étant donné le club de démonstration, connecté, avec son planning de saison en vigueur
-    Quand je place deux séances qui se chevauchent dans deux gymnases différents, coachées par la même personne
-    Alors le radar signale que cette personne est à deux endroits en même temps
+    Quand <les séances placées>
+    Alors le radar de la version <version regardée> <verdict>
+
+    Exemples:
+      | les séances placées                                                                                                           | version regardée | verdict                                                      |
+      | je place deux séances qui se chevauchent dans deux gymnases différents, coachées par la même personne                        | en vigueur       | signale que cette personne est à deux endroits en même temps |
+      | la version en vigueur les fait se chevaucher et une version de travail déplace la seconde au mercredi                        | de travail       | ne signale aucun conflit pour cette personne                 |
+      | la version en vigueur les tient à des jours différents et une version de la période des vacances les fait se chevaucher      | de période       | signale que cette personne est à deux endroits en même temps |
 
   Scénario: Le même gymnase au même moment : mutualisation, rien n'est signalé
     Étant donné le club de démonstration, connecté, avec son planning de saison en vigueur
