@@ -294,8 +294,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
         $coachB = $this->seedMainCoach($ctx, $slot->getTeamId(), 'Bruno');
         $slot->setCoachId($coachA);
         $occupant = $this->seedOccupant($ctx, 4, '20:00', $ctx['venue1']);
-        $this->em->persist((new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($occupant->getTeamId())->setCoachId($coachA)->setRole(TeamCoachRole::MAIN));
-        $this->em->flush();
+        $this->linkKnownMainCoach($ctx, $occupant->getTeamId(), $coachA);
 
         $this->service(new MockHttpClient(new MockResponse(self::ACCEPT, ['http_code' => 200])))
             ->move($slot, 4, new DateTimeImmutable('20:00'), $ctx['venue2']);
@@ -895,20 +894,31 @@ final class SlotMoveVerdictTest extends KernelTestCase
         $coach = $this->newCoach($ctx['clubId'], $ctx['seasonId'], $firstName, 'Test');
         $this->em->persist($coach);
         $this->em->flush();
-        $link = (new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($teamId)->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN);
+        $this->linkKnownMainCoach($ctx, $teamId, $coach->getId());
+
+        return $coach->getId();
+    }
+
+    /**
+     * Un coach existant devient principal de l'équipe, connu aussi du planning : le lien, et sa ligne `TEAM_COACH` dans
+     * l'entrée figée de la version du contexte (la référence que lit le déplacement, lot 12).
+     *
+     * @param array{clubId: string, seasonId: string, scheduleId: string} $ctx
+     */
+    private function linkKnownMainCoach(array $ctx, string $teamId, string $coachId): void
+    {
+        $link = (new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($teamId)->setCoachId($coachId)->setRole(TeamCoachRole::MAIN);
         $this->em->persist($link);
         $this->em->flush();
         $schedule = $this->em->find(Schedule::class, $ctx['scheduleId']);
         self::assertInstanceOf(Schedule::class, $schedule);
         $snapshot = $schedule->getSnapshotData();
         $snapshot['constraints'] = [...(\is_array($snapshot['constraints'] ?? null) ? $snapshot['constraints'] : []), [
-            'id' => 'team-coach:' . $link->getId(), 'teamId' => $teamId, 'type' => 'TEAM_COACH', 'value' => $coach->getId(),
-            'metadata' => ['coachId' => $coach->getId(), 'role' => TeamCoachRole::MAIN->value],
+            'id' => 'team-coach:' . $link->getId(), 'teamId' => $teamId, 'type' => 'TEAM_COACH', 'value' => $coachId,
+            'metadata' => ['coachId' => $coachId, 'role' => TeamCoachRole::MAIN->value],
         ]];
         $schedule->setSnapshotData($snapshot);
         $this->em->flush();
-
-        return $coach->getId();
     }
 
     /**
