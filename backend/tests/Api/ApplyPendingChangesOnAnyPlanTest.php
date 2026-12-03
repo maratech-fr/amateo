@@ -209,11 +209,15 @@ final class ApplyPendingChangesOnAnyPlanTest extends WebTestCase
         $this->makeLoaded($version);
     }
 
-    /** La marque « structure changée » du plan, posée en SQL (sa pose par les écritures de structure est prouvée ailleurs). */
+    /**
+     * La marque « structure changée » du plan, posée en SQL (sa pose par les écritures de structure est prouvée ailleurs),
+     * à la seconde comme l'écrivain réel (`StructureMark::mark`) : à la microseconde, elle tomberait après l'instant
+     * (tronqué à la seconde) du geste rendu dans la même seconde, et ne s'éteindrait pas.
+     */
     private function mark(string $planId): void
     {
         $this->scopeGucToClub($this->clubId);
-        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = now() WHERE id = ?', [$planId]);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = date_trunc(\'second\', now()) WHERE id = ?', [$planId]);
     }
 
     /** @return array{review: mixed, canApply: mixed, canRework: mixed} */

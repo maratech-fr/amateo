@@ -381,7 +381,7 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
     private function mark(string $planId): void
     {
         $this->scopeGucToClub($this->clubId);
-        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = now() WHERE id = ?', [$planId]);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = date_trunc(\'second\', now()) WHERE id = ?', [$planId]);
     }
 
     private function tokenOfTheAnnouncement(?string $planId = null): string
