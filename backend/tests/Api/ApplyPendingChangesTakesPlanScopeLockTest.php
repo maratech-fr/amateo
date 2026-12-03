@@ -17,6 +17,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Repository\ImplicitRuleSettingRepository;
 use App\Service\EngineClient;
 use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
@@ -206,6 +207,8 @@ final class ApplyPendingChangesTakesPlanScopeLockTest extends WebTestCase
             ->setCalendarEntryId($entry->getId());
         $this->em->persist($plan);
         $this->em->flush();
+        // Un plan de période naît avec ses lignes de règle de bien-être (il ne suit pas le planning de saison).
+        self::getContainer()->get(ImplicitRuleSettingRepository::class)->materializeForPlan($this->clubId, $this->seasonId, $plan->getId());
         self::getContainer()->get(PlanComposition::class)->ensureLines($this->seasonId);
         $this->em->flush();
 

@@ -12,6 +12,7 @@ use App\Entity\SchedulePlan;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Entity\Venue;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
@@ -21,6 +22,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
+use App\Repository\ImplicitRuleSettingRepository;
 use App\Service\EngineClient;
 use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
@@ -83,9 +85,11 @@ final class ApplyPendingChangesOnAnyPlanTest extends WebTestCase
     public function testAValidatedSeasonWithASettingChangedIsToReviewUntilAWorkCopyOpens(): void
     {
         $team = $this->loadTeam('SM1');
+        // Le gymnase de la séance existe avant la version : seul le réglage change depuis, la structure non.
+        $venue = $this->loadVenue('Gymnase Nord');
         $version = $this->loadVersionOf($this->soclePlanId);
         $this->inForceAndLoaded($version);
-        $this->session($version, $team, null);
+        $this->session($version, $team, null, $venue);
         $this->loadTeamRule($team, '19:00');
 
         self::assertSame(['review' => 'settings', 'canApply' => true, 'canRework' => true], $this->reviewOf($this->soclePlanId), 'un réglage changé depuis la validation : à revoir');
@@ -189,6 +193,8 @@ final class ApplyPendingChangesOnAnyPlanTest extends WebTestCase
             ->setCalendarEntryId($entry->getId());
         $this->em->persist($plan);
         $this->em->flush();
+        // Un plan de période naît avec ses lignes de règle de bien-être (il ne suit pas le planning de saison).
+        self::getContainer()->get(ImplicitRuleSettingRepository::class)->materializeForPlan($this->clubId, $this->seasonId, $plan->getId());
         self::getContainer()->get(PlanComposition::class)->ensureLines($this->seasonId);
         $this->em->flush();
 
@@ -217,7 +223,10 @@ final class ApplyPendingChangesOnAnyPlanTest extends WebTestCase
         self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         $body = $this->decoded();
 
-        return ['review' => $body['review'] ?? 'absent', 'canApply' => $body['canApply'] ?? 'absent', 'canRework' => $body['canRework'] ?? 'absent'];
+        // `array_key_exists` et non `??` : un `review: null` rendu par le serveur se distingue d'une clé absente.
+        $read = static fn (string $key): mixed => \array_key_exists($key, $body) ? $body[$key] : 'absent';
+
+        return ['review' => $read('review'), 'canApply' => $read('canApply'), 'canRework' => $read('canRework')];
     }
 
     private function coach(string $firstName, string $lastName): Coach
@@ -265,11 +274,12 @@ final class ApplyPendingChangesOnAnyPlanTest extends WebTestCase
         ]);
     }
 
-    private function session(Schedule $version, Team $team, ?Coach $coach): ScheduleSlotTemplate
+    private function session(Schedule $version, Team $team, ?Coach $coach, ?Venue $venue = null): ScheduleSlotTemplate
     {
+        $venue ??= $this->loadVenue('Gymnase Nord ' . uniqid());
         $this->scopeGucToClub($this->clubId);
         $session = (new ScheduleSlotTemplate)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setScheduleId($version->getId())
-            ->setTeamId($team->getId())->setVenueId($this->loadVenue('Gymnase Nord ' . uniqid())->getId())->setDayOfWeek(1)
+            ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek(1)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::NONE)->setCoachId($coach?->getId());
         $this->em->persist($session);
         $this->em->flush();

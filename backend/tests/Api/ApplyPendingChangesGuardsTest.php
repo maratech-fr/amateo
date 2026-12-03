@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace App\Tests\Api;
 
+use App\Entity\CalendarEntry;
 use App\Entity\ClubUser;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\TeamCoach;
 use App\Entity\User;
+use App\Enum\CalendarEntryKind;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanStates;
+use App\Repository\ImplicitRuleSettingRepository;
 use App\Service\EngineClient;
 use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
@@ -348,11 +352,23 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         return $version;
     }
 
-    /** Une équipe ; un plan de période dont la version 1, pointée et chargée, porte sa copie : la période en vigueur. */
+    /**
+     * Une équipe ; un plan de période né comme un vrai (son entrée de calendrier, ses lignes de règle de bien-être) dont
+     * la version 1, pointée et chargée, porte sa copie : la période en vigueur.
+     */
     private function periodInForce(): string
     {
         $this->loadTeam('SM1');
+        $this->scopeGucToClub($this->clubId);
+        $entry = (new CalendarEntry)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setKind(CalendarEntryKind::PERIOD)
+            ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances de Noël')
+            ->setStartDate(new DateTimeImmutable('2026-12-19'))->setEndDate(new DateTimeImmutable('2027-01-03'));
+        $this->em->persist($entry);
+        $this->em->flush();
         $planId = $this->loadPeriodPlan('Vacances de Noël', '2026-12-19', '2027-01-03');
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET calendar_entry_id = ? WHERE id = ?', [$entry->getId(), $planId]);
+        self::getContainer()->get(ImplicitRuleSettingRepository::class)->materializeForPlan($this->clubId, $this->seasonId, $planId);
+        $this->em->clear();
         $version = $this->loadVersionOf($planId);
         $this->scopeGucToClub($this->clubId);
         self::assertTrue(self::getContainer()->get(SchedulePlanProvisioner::class)->choose($version), 'témoin : la version 1 de la période se pointe');
