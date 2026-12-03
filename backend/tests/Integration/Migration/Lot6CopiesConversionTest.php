@@ -80,7 +80,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $lines = $this->assertTheSeasonPlanHasACheckedLinePerVenue($seasonPlan);
         $this->assertTheCopyCarriesTheLines(self::VERSION, $lines);
         $pending = self::getContainer()->get(PendingChanges::class)->of($seasonPlan);
-        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => []], $pending, 'après la conversion, le planning de saison n\'annonce aucune modification en attente');
+        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => true], $pending, 'après la conversion, le planning de saison n\'annonce aucune modification en attente');
     }
 
     /**
@@ -100,7 +100,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $this->assertTheCopyCarriesTheLines($work, $lines);
         $states = self::getContainer()->get(PlanStates::class);
         self::assertSame([], $states->of($work)->changesTo($states->capture($seasonPlan))->lines(), 'la version de travail d\'avant est égale à son plan après la conversion');
-        self::assertSame(['pending' => true, 'hasWorkVersion' => true, 'changes' => []], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'seule la copie de travail est annoncée, aucune famille ne change');
+        self::assertSame(['pending' => true, 'hasWorkVersion' => true, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => false], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'seule la copie de travail est annoncée, aucune famille ne change');
     }
 
     /**
@@ -120,7 +120,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         self::assertArrayHasKey(self::GONE_VENUE, $copy['Venue'] ?? [], 'témoin : la copie porte toujours le gymnase supprimé depuis');
         self::assertArrayNotHasKey('isActive', $copy['Venue'][self::GONE_VENUE], 'la clé isActive quitte aussi la ligne du gymnase supprimé depuis');
         $this->assertTheCopyCarriesTheLines(self::VERSION, $lines);
-        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => []], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'le gymnase supprimé depuis n\'est pas une modification en attente');
+        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => true], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'le gymnase supprimé depuis n\'est pas une modification en attente');
     }
 
     /**
