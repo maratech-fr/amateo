@@ -86,6 +86,89 @@ final class LoadVersionContext extends BaseContext
     /** La version d'avant la suppression de Camille, que le scénario « charge ». */
     private string $versionBeforeId = '';
 
+    /** Le planning des vacances de février, né du socle validé et transcrit (lot 12). */
+    private string $februaryPlanId = '';
+
+    /** La règle « SM1 pas avant 19h00 » du planning de saison (lot 12). */
+    private string $seasonRuleId = '';
+
+    /** L'équipe « U9M1 », créée après les versions (lot 12). */
+    private string $u9Id = '';
+
+    /**
+     * Lot 12, PR 1 (ligne 6 du plan) : « Charger » n'annonce des réglages perdus que s'il y en a. Une règle d'équipe au
+     * planning de saison, le socle généré et validé (la version chargée de la saison), puis les vacances de février nées
+     * du socle, qui en copient la règle, et transcrites (leur version chargée). Témoin : la copie de la règle aux vacances.
+     */
+    #[Given('/^un petit club dont la règle « SM1 pas avant 19h00 » est au planning de saison validé et aux vacances de février transcrites$/u')]
+    public function unPetitClubAvecUneRegleAuSocleEtAuxVacances(): void
+    {
+        $this->buildSmallClub();
+        $this->seasonRuleId = $this->addRule('SM1 pas avant 19h00', 'SM1', 'TIME', ['minStartTime' => '19:00']);
+        $this->generateAndValidateSmallClubSocle();
+        $this->transcribeFebruaryHolidays();
+        $this->februaryRuleCopy();
+    }
+
+    /** Le geste de l'étape Coachs : le lien de coach principal de Camille aux SM1 retiré, un autre coach nommé. */
+    #[When('/^je confie les « SM1 » à « Alex » comme coach principal$/u')]
+    public function jeConfieLesSm1AAlex(): void
+    {
+        $link = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM team_coach WHERE team_id = \'%s\' AND coach_id = \'%s\' AND role = \'MAIN\'', $this->smallClubTeamIds['SM1'], $this->smallClubCoachIds['Camille']), admin: true);
+        if ('' === $link) {
+            throw new RuntimeException('décor : Camille devrait être la coach principale des SM1');
+        }
+        $this->expectStatus($this->apiDelete(\sprintf('team_coaches/%s', $link), $this->smallClubToken), [204], 'Camille quitte les SM1');
+        $this->createdId($this->apiPost('team_coaches', ['teamId' => $this->smallClubTeamIds['SM1'], 'coachId' => $this->smallClubCoachIds['Alex'], 'role' => 'MAIN'], $this->smallClubToken), 'Alex coach principal des SM1');
+    }
+
+    /** Le geste de l'écran des règles d'un planning : la règle de SM1 (au planning de saison, ou sa copie aux vacances) passe à 19h30. */
+    #[When('/^je passe la règle de « SM1 » à 19h30 (?P<where>au planning de saison|aux vacances de février)$/u')]
+    public function jePasseLaRegleDeSm1A1930(string $where): void
+    {
+        $ruleId = 'au planning de saison' === $where ? $this->seasonRuleId : $this->februaryRuleCopy();
+        $this->putBack('constraints', $ruleId, ['config' => ['minStartTime' => '19:30']]);
+    }
+
+    /** Le geste de l'étape Équipes ; témoin : l'équipe a sa ligne aux vacances, décochée. */
+    #[When('/^je crée l\'équipe « U9M1 », qui naît décochée aux vacances de février$/u')]
+    public function jeCreeLEquipeU9m1(): void
+    {
+        $category = $this->dbalScalar(\sprintf('SELECT sport_category_id AS behatval FROM team WHERE id = \'%s\'', $this->smallClubTeamIds['Loisir']), admin: true);
+        $this->u9Id = $this->createdId($this->apiPost('teams', ['name' => 'U9M1', 'sportCategoryId' => $category, 'priorityTierId' => 5, 'sessionsPerWeek' => 1], $this->smallClubToken), 'la création de U9M1');
+        $case = $this->caseIn($this->februaryPlanId, 'team', $this->u9Id);
+        if ('false' !== $case) {
+            throw new RuntimeException(\sprintf('décor : U9M1, créée après les vacances, devrait y naître décochée (case lue : « %s »)', $case));
+        }
+    }
+
+    /** La case de l'équipe aux vacances, par le geste de l'écran ({@see PlanCheckboxTrait::checkInPlan}). */
+    #[When('/^je (?P<gesture>coche|décoche) « U9M1 » aux vacances de février$/u')]
+    public function jeCocheOuDecocheU9m1(string $gesture): void
+    {
+        $this->checkInPlan($this->februaryPlanId, 'team', $this->u9Id, 'coche' === $gesture, $this->smallClubToken);
+    }
+
+    /**
+     * Ce que lit la fenêtre de « Charger » : `unsavedSettings` de `GET /api/schedule_plans/{id}/structure-hash`, vrai si un
+     * réglage du planning diffère de la copie de sa version chargée.
+     */
+    #[Then('/^« Charger » (?P<verdict>annonce des réglages perdus|n\'annonce aucun réglage perdu) (?P<where>au planning de saison|aux vacances de février)$/u')]
+    public function chargerAnnonceOuNonDesReglagesPerdus(string $verdict, string $where): void
+    {
+        $planId = 'au planning de saison' === $where ? $this->seasonPlanOf($this->smallClubSeason()) : $this->februaryPlanId;
+        $read = $this->apiGet(\sprintf('schedule_plans/%s/structure-hash', $planId), $this->smallClubToken);
+        $this->expectStatus($read, [200], \sprintf('la lecture de l\'empreinte %s', $where));
+        $unsaved = $read['json']['unsavedSettings'] ?? null;
+        if (!\is_bool($unsaved)) {
+            throw new RuntimeException(\sprintf('l\'empreinte %s devrait dire `unsavedSettings` (vrai ou faux) ; lu : %s', $where, $this->refusalOf($read['json'])));
+        }
+        $expected = 'annonce des réglages perdus' === $verdict;
+        if ($expected !== $unsaved) {
+            throw new RuntimeException(\sprintf('« Charger » %s devrait %s ; `unsavedSettings` vaut %s', $where, $expected ? 'annoncer des réglages perdus' : 'n\'annoncer aucun réglage perdu', json_encode($unsaved)));
+        }
+    }
+
     #[Given('un planning de saison en version 2')]
     public function unPlanningDeSaisonEnVersion2(): void
     {
@@ -359,12 +442,7 @@ final class LoadVersionContext extends BaseContext
             $this->versionBeforeId = $this->generateSmallClubSeason();
         } else {
             $this->generateAndValidateSmallClubSocle();
-            $start = $this->smallClubFutureMonday(28, 5);
-            $entry = $this->apiPost('calendar_entries', [
-                'kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances de février',
-                'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
-            ], $this->smallClubToken);
-            $this->versionBeforeId = $this->transcribeSmallClubSocleToPlan($this->openSmallClubPeriodPlan($this->createdId($entry, 'les vacances de février')));
+            $this->versionBeforeId = $this->transcribeFebruaryHolidays();
         }
         $named = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id = \'%s\' AND coach_id = \'%s\'', $this->versionBeforeId, $this->smallClubCoachIds['Camille']), admin: true);
         if ('0' === $named) {
@@ -441,6 +519,33 @@ final class LoadVersionContext extends BaseContext
             throw new RuntimeException('l\'annonce « décocher » doit servir un jeton (E4)');
         }
         $this->expectStatus($this->apiPut(\sprintf('plan_teams/%s?confirm=%s', $lineId, rawurlencode($token)), ['participates' => false], $this->smallClubToken), [200], 'décocher l\'équipe');
+    }
+
+    /**
+     * Les vacances de février : l'entrée de calendrier, son planning né du socle en vigueur, transcrit (une version, sans
+     * solve). Rend la version ; `$this->februaryPlanId` est posé.
+     */
+    private function transcribeFebruaryHolidays(): string
+    {
+        $start = $this->smallClubFutureMonday(28, 5);
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances de février',
+            'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->smallClubToken);
+        $this->februaryPlanId = $this->openSmallClubPeriodPlan($this->createdId($entry, 'les vacances de février'));
+
+        return $this->transcribeSmallClubSocleToPlan($this->februaryPlanId);
+    }
+
+    /** La copie, aux vacances de février, de la règle de SM1 du planning de saison ; lève si elle manque. */
+    private function februaryRuleCopy(): string
+    {
+        $copy = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM "constraint" WHERE schedule_plan_id = \'%s\' AND copied_from_id = \'%s\'', $this->februaryPlanId, $this->seasonRuleId), admin: true);
+        if ('' === $copy) {
+            throw new RuntimeException('décor : les vacances de février devraient porter leur copie de la règle de SM1');
+        }
+
+        return $copy;
     }
 
     private function smallClubSeason(): string
