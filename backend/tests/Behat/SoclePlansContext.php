@@ -1311,15 +1311,17 @@ final class SoclePlansContext extends BaseContext
             \sprintf(
                 'SELECT tc.id || \'|\' || tc.team_id || \'|\' || tc.coach_id || \'|\' || tc.season_id || \'|\' || tc.created_at::text AS behatval FROM team_coach tc'
                 . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
-                . ' AND (SELECT COUNT(*) FROM team_coach o WHERE o.team_id = tc.team_id AND o.role = \'MAIN\') = 1 ORDER BY tc.id LIMIT 1',
+                . ' AND (SELECT COUNT(*) FROM team_coach o WHERE o.team_id = tc.team_id AND o.role = \'MAIN\') = 1'
+                . ' AND EXISTS (SELECT 1 FROM schedule_slot_template s WHERE s.schedule_id = \'%s\' AND s.team_id = tc.team_id) ORDER BY tc.id LIMIT 1',
                 $this->clubId,
                 $this->seasonId,
+                $this->chosenAtEntry,
             ),
             admin: true,
         );
         $parts = explode('|', $row);
         if (5 !== \count($parts)) {
-            throw new RuntimeException('aucun coach principal de la copie en vigueur à changer — la base est-elle seedée ?');
+            throw new RuntimeException('aucune équipe à séances dans le planning en vigueur, tenue par un seul coach principal — la base est-elle seedée ?');
         }
         [$linkId, $teamId, $coachId] = $parts;
         $this->replacingCoachId = $this->dbalScalar(
