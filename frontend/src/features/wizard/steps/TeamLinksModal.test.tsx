@@ -78,10 +78,18 @@ const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
 const TEAMS: Team[] = [team({ id: "t1", name: "SM1" }), team({ id: "t2", name: "SM2" })];
 const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null }];
 
+/**
+ * La modale telle que l'ouvre le Wizard d'un planning (`linksMode="plan"`) : la mutualisation n'y vit que là (lot 11,
+ * T17). Planning de saison par défaut ; une période passe son plan.
+ */
 const renderModal = (schedulePlanId: string | null = null) =>
   renderWithProviders(
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="structure" onClose={vi.fn()} />,
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="plan" linksPlanId={schedulePlanId ?? "plan-saison"} onClose={vi.fn()} />,
   );
+
+/** La modale telle que l'ouvre « Structure du club » (`linksMode="structure"`) : l'entente n'y vit que là (lot 11, T17). */
+const renderStructureModal = () =>
+  renderWithProviders(<TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={null} linksMode="structure" onClose={vi.fn()} />);
 
 /** Même modale, mais sur un parc d'équipes DONNÉ — pour piloter l'entente de l'équipe d'ouverture (t1). */
 const renderModalWith = (teams: Team[]) =>
@@ -149,7 +157,38 @@ const Providers = ({ children }: { children: ReactNode }) => {
   );
 };
 
-const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="structure" onClose={vi.fn()} />;
+const modal = (schedulePlanId: string | null = null) => (
+  <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="plan" linksPlanId={schedulePlanId ?? "plan-saison"} onClose={vi.fn()} />
+);
+
+/**
+ * Lot 11, T17 (décision du fondateur) — la fenêtre « Liens » n'offre que ce qui se règle là où on l'ouvre : dans
+ * « Structure du club », ce qui appartient au club (Passerelles, Entente) ; dans le Wizard d'un planning, ce qui
+ * appartient au planning (Passerelles avec sa case, Mutualisation, Séances par jour). Jumeau écran : `TeamsStep.test.tsx`
+ * (« Wizard de saison : la fenêtre Liens … »), qui prouve que l'étape ouvre la modale en mode planning.
+ */
+describe("TeamLinksModal — les onglets dépendent de l'endroit où on l'ouvre (lot 11, T17)", () => {
+  const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+
+  it("Structure du club : Passerelles et Entente, rien du planning", () => {
+    renderStructureModal();
+    expect(tabNames()).toEqual([TEAMS_TEXTS.passerellesTab, TEAMS_TEXTS.ctcTabLabel]);
+  });
+
+  it("Structure du club : une équipe en groupe sans passerelle s'ouvre quand même sur Passerelles", () => {
+    blocksState.data = [groupOf(["t1", "t2"])];
+    renderStructureModal();
+    expectOpenOn("Passerelles");
+  });
+
+  it.each([
+    { planning: "planning de saison", planId: null },
+    { planning: "période", planId: "plan-9" },
+  ])("Wizard ($planning) : Passerelles, Mutualisation et Séances par jour, sans Entente", ({ planId }) => {
+    renderModal(planId);
+    expect(tabNames()).toEqual([TEAMS_TEXTS.passerellesTab, TEAMS_TEXTS.mutualisationTab, TEAMS_TEXTS.dailyCapTab]);
+  });
+});
 
 /**
  * Lot 11, PR 2 — ouverte depuis le Wizard d'un planning (`linksMode="plan"`), la modale montre, dans l'onglet
@@ -271,10 +310,13 @@ describe("TeamLinksModal — deux ONGLETS (Passerelles · Mutualisation)", () =>
     expect(screen.queryByRole("button", { name: "Gérer les passerelles" })).toBeNull();
   });
 
-  it("passerelles éditables (onglet actif), mutualisation éditable (onglet voisin)", async () => {
+  // Lot 11, T17 : la passerelle se crée dans « Structure du club », la mutualisation dans le Wizard d'un planning.
+  it("passerelles éditables dans Structure du club, mutualisation éditable dans le Wizard (onglet voisin)", async () => {
     const user = userEvent.setup();
-    renderModal();
+    const structure = renderStructureModal();
     expect(screen.getByRole("button", { name: "Ajouter la passerelle" })).toBeInTheDocument();
+    structure.unmount();
+    renderModal();
     await user.click(screen.getByRole("tab", { name: "Mutualisation" }));
     await user.click(screen.getByRole("button", { name: "Nouveau groupe" }));
     expect(screen.getByRole("button", { name: "Créer le groupe" })).toBeInTheDocument();
@@ -295,24 +337,23 @@ describe("TeamLinksModal — onglet « Entente (CTC) » (D4)", () => {
     await user.click(screen.getByRole("tab", { name: TEAMS_TEXTS.ctcTabLabel }));
   };
 
-  it("ajoute un 3ᵉ onglet « Entente (CTC) » APRÈS Passerelles · Mutualisation, inactif par défaut", () => {
-    renderModal();
-    const tabs = screen.getAllByRole("tab");
-    expect(tabs).toHaveLength(4);
-    expect(tabs[2]).toHaveAccessibleName(TEAMS_TEXTS.ctcTabLabel);
+  // Lot 11, T17 : l'onglet ne vit plus que dans « Structure du club » ; sa place parmi les onglets est prouvée par
+  // « les onglets dépendent de l'endroit où on l'ouvre » ci-dessus.
+  it("l'onglet « Entente (CTC) » de Structure du club est inactif par défaut", () => {
+    renderStructureModal();
     expect(screen.getByRole("tab", { name: TEAMS_TEXTS.ctcTabLabel })).toHaveAttribute("aria-selected", "false");
   });
 
   it("la case porte le libellé « Cette équipe joue en entente (CTC) »", async () => {
     const user = userEvent.setup();
-    renderModal();
+    renderStructureModal();
     await openEntente(user);
     expect(screen.getByRole("checkbox", { name: TEAMS_TEXTS.ctcCheckboxLabel })).toBeInTheDocument();
   });
 
   it("fait précéder la case d'une phrase d'aide, reliée par aria-describedby (découvrable au lecteur d'écran)", async () => {
     const user = userEvent.setup();
-    renderModal();
+    renderStructureModal();
     await openEntente(user);
 
     const cb = screen.getByRole("checkbox", { name: TEAMS_TEXTS.ctcCheckboxLabel });
@@ -327,7 +368,7 @@ describe("TeamLinksModal — onglet « Entente (CTC) » (D4)", () => {
 
   it("masque le champ partenaire tant que la case est décochée (divulgation progressive)", async () => {
     const user = userEvent.setup();
-    renderModal(); // t1 sans entente
+    renderStructureModal(); // t1 sans entente
     await openEntente(user);
     expect(screen.getByRole("checkbox", { name: TEAMS_TEXTS.ctcCheckboxLabel })).not.toBeChecked();
     expect(screen.queryByRole("textbox", { name: TEAMS_TEXTS.ctcPartnerLabel })).toBeNull();
@@ -358,7 +399,7 @@ describe("TeamLinksModal — onglet « Entente (CTC) » (D4)", () => {
 
   it("cocher la case PUT le payload COMPLET de l'équipe avec isCtc=true", async () => {
     const user = userEvent.setup();
-    renderModal(); // t1 sans entente, sessionsPerWeek 3, priorityTierId 1
+    renderStructureModal(); // t1 sans entente, sessionsPerWeek 3, priorityTierId 1
     await openEntente(user);
 
     const cb = screen.getByRole("checkbox", { name: TEAMS_TEXTS.ctcCheckboxLabel });

@@ -251,9 +251,8 @@ export function WizardPage() {
     }
   }, [stepId, deepLinkOrigin, clearDeepLinkOrigin]);
 
-  // On first entry of a guided wizard, land on the first incomplete step (no
-  // team → Équipes, …); when everything is filled, land on Récap — the last
-  // stop before generating the main plan.
+  // On first entry of a guided wizard, land on Gymnases if a venue has no slot;
+  // otherwise land on Récap — the last stop before generating the main plan.
   const teams = useTeams();
   const venues = useVenues();
   const slots = useVenueSlots();
@@ -273,37 +272,18 @@ export function WizardPage() {
     const venueList = venues.data ?? [];
     const slotList = slots.data ?? [];
     const matchVenues = matchVenueIds(matchWindows.data ?? []);
-    let gap: WizardStepId | null = null;
-    // P2-21 lot A — des équipes importées AUTOMATIQUEMENT que le gestionnaire
-    // n'a pas encore vues : l'atterrissage vise Équipes (la modale d'annonce y
-    // vit), sinon le « premier trou » (gymnases) court-circuiterait l'écran que
-    // la modale invite justement à corriger. Gate = vérité serveur
-    // `ffbbTeamsImported` (jamais la seule absence du flag localStorage — elle
-    // capturait toute saisie manuelle vue d'un navigateur vierge, e2e comprises) ;
-    // même flag one-shot que TeamsStep.
-    const clubId = me?.club?.id;
-    const importUnseen =
-      true === me?.club?.ffbbTeamsImported &&
-      (teams.data ?? []).length > 0 &&
-      undefined !== clubId &&
-      null === window.localStorage.getItem(`ffbb-teams-import-notice-${clubId}`);
-    if (0 === (teams.data ?? []).length || importUnseen) {
-      gap = "teams";
-      // D-24 : même prédicat que la porte et le bandeau — la règle ne vit plus à trois sites.
-    } else if (0 === venueList.length || venuesWithoutSlot(venueList, slotList, matchVenues).length > 0) {
-      gap = "venues";
-    } else if (0 === (coaches.data ?? []).length) {
-      gap = "coaches";
-    }
-    if (null !== gap) {
-      jumpTo(gap); // pull back to the first incomplete step
+    // Lot 11 : équipes et coachs se saisissent dans « Structure du club » — l'atterrissage ne ramène plus vers ces
+    // étapes, qui se lisent. Seul le trou du planning (un gymnase sans créneau) y ramène encore.
+    // D-24 : même prédicat que la porte et le bandeau — la règle ne vit plus à trois sites.
+    if (0 === venueList.length || venuesWithoutSlot(venueList, slotList, matchVenues).length > 0) {
+      jumpTo("venues"); // pull back to the first incomplete step
     } else if (WIZARD_STEPS.findIndex((s) => s.id === stepId) < WIZARD_STEPS.findIndex((s) => "recap" === s.id)) {
       // Everything filled and the user is before Récap → land on Récap. Do NOT
       // pull a user already ON/AFTER Récap back (e.g. mid first-generation on the
       // génération step — a remount must not yank them off the progress view).
       jumpTo("recap");
     }
-  }, [guided, ready, stepId, teams.data, venues.data, slots.data, coaches.data, matchWindows.data, jumpTo, me?.club?.id, me?.club?.ffbbTeamsImported]);
+  }, [guided, ready, stepId, venues.data, slots.data, matchWindows.data, jumpTo]);
 
   // ── Abandon d'un ajustement de période jamais généré (retour fondateur 2026-07-18) ──
   // « Adapter » crée la période AVANT le wizard (ADR-0002 : le plan naît du geste) ;

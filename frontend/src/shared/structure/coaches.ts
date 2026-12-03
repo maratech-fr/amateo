@@ -70,12 +70,12 @@ export const coachPlayersKey = ["structure", "coach_players"] as const;
 /** Le radar « une personne à deux endroits » du planning en vigueur : un lien coach le change. */
 const placedConflictsKey = ["training", "placed-conflicts"] as const;
 
-export function useCoaches() {
-  return useQuery({ queryKey: coachesKey, queryFn: structureApi.listCoaches, staleTime: 30_000 });
+export function useCoaches({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: coachesKey, queryFn: structureApi.listCoaches, staleTime: 30_000, enabled });
 }
 
-export function useTeamCoaches() {
-  return useQuery({ queryKey: teamCoachesKey, queryFn: structureApi.listTeamCoaches, staleTime: 30_000 });
+export function useTeamCoaches({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: teamCoachesKey, queryFn: structureApi.listTeamCoaches, staleTime: 30_000, enabled });
 }
 
 export function useCoachPlayers() {

@@ -107,10 +107,9 @@ interface RowProps {
 }
 
 function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLinks, rankLabel, canUp, canDown, onMove, linksLabel, planColumns, structureReadOnly, canDelete, inPeriod, paused, wideRank }: RowProps) {
-  // Local edit buffers (saved on blur). name/sessions only change through this row ; l'entente
-  // (CTC) a migré dans la modale Liens (D4), la ligne n'en porte plus que le REPÈRE.
+  // Local edit buffer (saved on blur). L'entente (CTC) a migré dans la modale Liens (D4), la ligne
+  // n'en porte plus que le REPÈRE.
   const [name, setName] = useState(team.name);
-  const [sessions, setSessions] = useState(String(team.sessionsPerWeek));
 
   // Competitive team ranked "Bonus" (D) is likely a mistake — it will be
   // scheduled last. Non-blocking warning (the solver stays the authority).
@@ -201,18 +200,7 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
               </option>
             ))}
           </Select>
-        {inPeriod ? null : (
-          <Input
-            aria-label={TEAMS_TEXTS.colSessionsAria}
-            type="number"
-            min={1}
-            compact
-            className={cn(TEAM_COLUMNS.sessions, paused && "text-muted-foreground")}
-            value={sessions}
-            onChange={(e) => setSessions(e.target.value)}
-            onBlur={() => Number(sessions) !== team.sessionsPerWeek && onField(team, { sessionsPerWeek: Number(sessions) })}
-          />
-        )}
+        {/* Lot 11 : le nombre de séances par semaine se règle dans le Wizard de chaque planning (sa colonne), plus ici. */}
         </ReadOnlyFieldset>
         {planColumns?.(team)}
         {/* Rang is not edited inline: changing a team's tier is done via the
@@ -252,7 +240,7 @@ function TeamRow({ team, number, categories, tiers, onField, onDelete, onOpenLin
 }
 
 /** Les colonnes triables de la liste. `rang` est le défaut, et le seul qui garde les sections. */
-type SortColumn = "rang" | "name" | "category" | "gender" | "level" | "sessions";
+type SortColumn = "rang" | "name" | "category" | "gender" | "level";
 
 /**
  * Comparateur d'une colonne. ⚠ La catégorie se compare sur l'ORDRE SERVI par l'API (le
@@ -280,8 +268,6 @@ function compareOn(column: SortColumn, a: Team, b: Team, categoryRank: Map<strin
       // de l'enum plaçait Départemental avant Élite, et les équipes sans niveau en tête
       // (revue #347). Sans niveau = en fin de liste, là où on va les compléter.
       return levelRank(a.level) - levelRank(b.level) || byName;
-    case "sessions":
-      return a.sessionsPerWeek - b.sessionsPerWeek || byName;
     default:
       return a.priorityTierId - b.priorityTierId || a.tierOrder - b.tierOrder || byName;
   }
@@ -1003,7 +989,6 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
                 <SortHeader column="category" sort={sort} onSort={setSort} className={TEAM_COLUMNS.category} label={TEAMS_TEXTS.colCategory} />
                 <SortHeader column="gender" sort={sort} onSort={setSort} className={TEAM_COLUMNS.gender} label={TEAMS_TEXTS.colGender} />
                 <SortHeader column="level" sort={sort} onSort={setSort} className={TEAM_COLUMNS.level} label={TEAMS_TEXTS.colLevel} />
-                {inPeriod ? null : <SortHeader column="sessions" sort={sort} onSort={setSort} className={TEAM_COLUMNS.sessions} label={TEAMS_TEXTS.colSessions} />}
                 {planHeaders}
                 <span aria-hidden="true" className="w-4 shrink-0" />
                 {/* La place du bouton « Liens » de chaque ligne. */}

@@ -46,6 +46,7 @@ vi.mock("@/features/planning/api", async (orig) => ({
 import * as structureApi from "@/shared/structure/api";
 import * as api from "./api";
 import { useWizardStore } from "./store";
+import { WIZARD_TEXTS } from "./texts";
 import { WizardPage } from "./WizardLayout";
 
 vi.mock("./api", async (orig) => ({
@@ -122,16 +123,17 @@ describe("Wizard (integration)", () => {
     await screen.findByDisplayValue("SF1");
 
     await user.click(screen.getByRole("button", { name: "Suivant" }));
-    // Assert on the Venues step BODY (its own control), not the store-derived
-    // sticky header, so the test still proves the step component actually rendered.
-    expect(await screen.findByLabelText("Nom du gymnase")).toBeInTheDocument();
+    // Assert on the Venues step BODY, not the store-derived sticky header, so the test still proves the step
+    // component actually rendered. In season the step reads the club's venues (lot 11, entry lives in Structure):
+    // its witness is the read list, empty here — a state the Teams step never shows.
+    expect(await screen.findByText(WIZARD_TEXTS.noVenuesYet)).toBeInTheDocument();
   });
 
   it("blocks Suivant + shows an alert when there is no team", async () => {
     vi.mocked(structureApi.listTeams).mockResolvedValue([]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Ajoutez au moins une équipe");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WIZARD_TEXTS.seasonNoTeamGoToStructure);
     expect(screen.getByRole("button", { name: "Suivant" })).toBeDisabled();
   });
 
@@ -275,7 +277,7 @@ describe("Wizard (integration)", () => {
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
 
       // Sur l'ÉCRAN : l'étape Gymnases est rendue…
-      expect(await screen.findByText(/Ajoutez vos gymnases/)).toBeInTheDocument();
+      expect(await screen.findByText(WIZARD_TEXTS.venuesIntro)).toBeInTheDocument();
       // …et sur l'OBJET : l'éditeur du créneau s1 est ouvert. C'EST le cœur du lot — sans
       // positionnement, l'écran serait là mais pas l'objet (falsification).
       expect(await screen.findByText("Modifier le créneau")).toBeInTheDocument();
@@ -286,7 +288,7 @@ describe("Wizard (integration)", () => {
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=ghost" });
 
-      expect(await screen.findByText(/Ajoutez vos gymnases/)).toBeInTheDocument();
+      expect(await screen.findByText(WIZARD_TEXTS.venuesIntro)).toBeInTheDocument();
       expect(screen.queryByText("Modifier le créneau")).not.toBeInTheDocument();
     });
 
@@ -329,7 +331,7 @@ describe("Wizard (integration)", () => {
         vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
-        await screen.findByText(/Ajoutez vos gymnases/);
+        await screen.findByText(WIZARD_TEXTS.venuesIntro);
         expect(screen.queryByRole("button", { name: /Retour à/ })).not.toBeInTheDocument();
       });
 
@@ -356,7 +358,7 @@ describe("Wizard (integration)", () => {
     it("club vierge : Contraintes n'est PAS « terminée » tant qu'Équipes est en erreur", async () => {
       vi.mocked(structureApi.listTeams).mockResolvedValue([]); // aucune équipe → Équipes en erreur
       renderWithProviders(<WizardPage />, { route: "/wizard" });
-      await screen.findByRole("alert"); // l'écran a chargé (« Ajoutez au moins une équipe »)
+      await screen.findByRole("alert"); // l'écran a chargé (renvoi vers Structure du club)
 
       // Le rail ne coche pas Contraintes : son nom accessible n'a pas le suffixe « terminée ».
       const constraints = screen.getByRole("button", { name: /Contraintes/ });
@@ -373,18 +375,6 @@ describe("Wizard (integration)", () => {
 
       expect(await screen.findByRole("button", { name: "Contraintes — étape terminée" })).toBeInTheDocument();
     });
-  });
-
-  it("enters sort mode from the footer « Trier » button and shows the tier drop zones", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<WizardPage />, { route: "/wizard" });
-    await screen.findByDisplayValue("SF1");
-
-    // Nom EXACT : les en-têtes de colonne s'appellent « Trier par catégorie », « Trier par
-    // rang »… depuis P4-36 — un `/trier/i` en attrapait sept (revue #347).
-    await user.click(await screen.findByRole("button", { name: "Trier" }));
-    expect(await screen.findByRole("button", { name: /terminer le tri/i })).toBeInTheDocument();
-    expect(screen.getByText(/par sa poignée/i)).toBeInTheDocument();
   });
 });
 

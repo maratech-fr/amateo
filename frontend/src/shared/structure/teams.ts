@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type UseQueryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
 
@@ -55,8 +55,9 @@ export interface TeamPayload {
 
 export const teamsKey = ["structure", "teams"] as const;
 
-export function useTeams() {
-  return useQuery({ queryKey: teamsKey, queryFn: structureApi.listTeams, staleTime: 30_000 });
+/** `refetchInterval` : la relecture de l'accueil, tant que l'import des équipes de l'inscription n'est pas arrivé (`useStructureReadiness`). */
+export function useTeams({ enabled = true, refetchInterval }: Pick<UseQueryOptions<Team[], Error, Team[], typeof teamsKey>, "enabled" | "refetchInterval"> = {}) {
+  return useQuery({ queryKey: teamsKey, queryFn: structureApi.listTeams, staleTime: 30_000, enabled, refetchInterval });
 }
 
 // Chaque écriture est enregistrée tout de suite, puis la liste est invalidée.

@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "./fixtures";
 
 import { PLANNING_TEXTS } from "../../src/features/planning/texts";
-import { registerAndVerify, uniqueAra } from "./support";
+import { STRUCTURE_TEXTS } from "../../src/features/structure/texts";
+import { WIZARD_TEXTS } from "../../src/features/wizard/texts";
+import { registerAndVerify, settleVeil, uniqueAra } from "./support";
 import { buildTeamsXlsx } from "./support-xlsx";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -83,25 +85,30 @@ function awaitVenuesRefetch(page: Page) {
  * point sensible — pipeline de génération : voir `engine/tests/` invariants + `MatchConflictDetectorTest`
  * côté géométrie) ; ici elles gardent le bout « pipeline → planning servi → rendu » pour un décor réaliste.
  *
- * **Lot 6, PR 8a (ligne 29 du plan) — les gestes du club neuf restent dans le Wizard** : un nom mal tapé se corrige dans
- * sa ligne, une équipe saisie en double se supprime par sa corbeille, l'e-mail d'un coach se saisit à sa création ; une
- * fois un planning généré, la corbeille quitte le Wizard, qui mène à « Structure du club ». Jumeau écran :
- * `TeamsStep.test.tsx` (« la corbeille n'est offerte que pendant le parcours guidé »).
+ * **Lot 11 — la structure d'abord.** Le club neuf atterrit sur « Structure du club » : il y crée ses équipes (un nom mal
+ * tapé se corrige dans sa ligne, un doublon se supprime par sa corbeille), ses gymnases et leurs trajets (« Trajets entre
+ * gymnases »), son coach (e-mail saisi à la création). Le récapitulatif compte ce qui existe et nomme les équipes sans coach
+ * principal ; tant qu'il manque un coach, « Passer au planning de saison » reste fermé et `/wizard` renvoie à la structure.
+ * Le Wizard de saison LIT la structure (aucun ajout) et porte les créneaux, les contraintes et la génération. Jumeaux
+ * écran : `StructureRecap.test.tsx`, `AuthGuard.test.tsx`, `WizardPage.test.tsx`.
  */
-test("parcours complet : 10 équipes FBI → 2 gymnases → génération → planning cohérent → validé → cockpit", async ({ page }) => {
-  test.setTimeout(300_000); // import FBI + vraie génération d'un club de 10 équipes (palier 60 s) + validation.
+test("parcours complet : structure (10 équipes FBI, 2 gymnases, trajets, coach) → Wizard → génération → planning cohérent → validé → cockpit", async ({ page }) => {
+  test.setTimeout(360_000); // import FBI + calcul des trajets + vraie génération d'un club de 10 équipes (palier 60 s) + validation.
 
-  // --- Register a fresh club + verify by email → onboarding wizard.
+  // --- Inscription d'un club neuf : il atterrit sur « Structure du club », la structure ne suffit pas encore.
   const ara = uniqueAra("E2EF");
   const clubName = "E2E Journey Club";
   await registerAndVerify(page, { email: `journey-${ara}@e2e.fr`, ara, firstName: "Flo", lastName: "Journey", clubName });
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page, "le club neuf atterrit sur la structure").toHaveURL(/\/structure/, { timeout: 15_000 });
+  await settleVeil(page);
+  const goToSeasonPlan = page.getByRole("button", { name: STRUCTURE_TEXTS.recapGoToSeasonPlan });
+  await expect(page.getByText(STRUCTURE_TEXTS.recapTeams(0), { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(goToSeasonPlan, "rien n'existe : le planning de saison reste fermé").toBeDisabled();
 
-  // --- Step 1 · équipes : UNE créée à la main (le futur doublon), puis NEUF importées depuis FBI.
-  // ⚑ 20 s ici (pas le sélecteur) : ce point a flaké sur 4 PR à cause du voile de WhatsNewModal
-  // (POST /release-notes/seen sans exemption veil) — corrigé à la source ; si ça re-flake, lire le trace.
-  // Lot 6, PR 8a — le nom est mal tapé (« SMI ») et se corrige dans la ligne : c'est le nom corrigé que l'import
-  // reconnaîtra plus bas comme déjà présent.
+  // --- Équipes : UNE créée à la main (le futur doublon), puis NEUF importées depuis FBI.
+  // Le nom est mal tapé (« SMI ») et se corrige dans la ligne : c'est le nom corrigé que l'import reconnaîtra plus bas
+  // comme déjà présent.
+  await page.getByRole("tab", { name: "Équipes" }).click();
   await page.getByLabel("Nom de l'équipe").fill("SMI");
   await page.getByLabel("Catégorie").selectOption({ label: "Senior" });
   await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
@@ -114,8 +121,7 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   await expect(page.locator('input[value="SM1"]')).toBeVisible({ timeout: 20_000 });
   expect(membersOf(await getJson(page, "/api/teams?itemsPerPage=50")).map((t) => t.name), "le serveur porte le nom corrigé").toEqual(["SM1"]);
 
-  // Lot 6, PR 8a — une équipe saisie en double (« SF 1 », que l'import apportera sous le nom « SF1 ») : elle se
-  // supprimera par sa corbeille, sans quitter le Wizard.
+  // Une équipe saisie en double (« SF 1 », que l'import apportera sous le nom « SF1 ») : elle se supprimera par sa corbeille.
   await page.getByRole("textbox", { name: "Nom de l'équipe" }).fill("SF 1");
   await page.getByRole("combobox", { name: "Catégorie" }).first().selectOption({ label: "Senior" });
   await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
@@ -155,7 +161,7 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   await expect(page.locator('input[value="U11M1"]')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('input[value="SM1"]')).toHaveCount(1);
 
-  // Lot 6, PR 8a — le doublon « SF 1 » se supprime par sa corbeille, dans le parcours guidé, sans quitter l'étape.
+  // Le doublon « SF 1 » se supprime par sa corbeille, après confirmation.
   await page.getByRole("button", { name: "Supprimer l'équipe SF 1" }).click();
   const deleteDialog = page.getByRole("dialog");
   await expect(deleteDialog).toBeVisible();
@@ -163,29 +169,119 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   await deleteDialog.getByRole("button", { name: "Supprimer", exact: true }).click();
   await deleted;
   await expect(page.locator('input[value="SF 1"]'), "le doublon quitte la liste").toHaveCount(0);
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ }), "toujours dans le Wizard, à l'étape Équipes").toBeVisible();
   const teamNames = membersOf(await getJson(page, "/api/teams?itemsPerPage=50")).map((t) => t.name as string);
   expect(teamNames, "le serveur n'a plus le doublon").not.toContain("SF 1");
   expect(teamNames, "les dix équipes du club restent").toHaveLength(10);
+
+  // --- Gymnases : deux, créés dans l'onglet de la structure. Armé AVANT chaque clic : la liste n'affiche le gymnase créé
+  //     qu'APRÈS le refetch de `/api/venues` (invalidé par `useCreateVenue`).
+  await page.getByRole("tab", { name: "Gymnases" }).click();
+  for (const [i, name] of ["Gymnase A", "Gymnase B"].entries()) {
+    if (0 < i) {
+      // L'accordéon d'ajout se referme après un ajout réussi : on le rouvre pour le gymnase suivant.
+      await page.getByRole("button", { name: "Ajouter des gymnases" }).click();
+    }
+    await page.getByLabel("Nom du gymnase").fill(name);
+    const refetched = awaitVenuesRefetch(page);
+    await page.getByRole("button", { name: "Ajouter un gymnase" }).click();
+    expect(await refetched, `${name} : le refetch GET /api/venues n'est jamais revenu après « Ajouter un gymnase ».`).not.toBeNull();
+  }
+  const venues = membersOf(await getJson(page, "/api/venues?itemsPerPage=50"));
+  const venueByName = new Map(venues.map((v) => [v.name as string, v.id as string]));
+  const venueAId = venueByName.get("Gymnase A");
+  const venueBId = venueByName.get("Gymnase B");
+  expect(venueAId && venueBId, "les deux gymnases doivent exister côté serveur").toBeTruthy();
+
+  // --- Trajets entre gymnases : la matrice s'ouvre depuis l'onglet ; première ouverture = le calcul proposé (ces
+  //     gymnases sans adresse ne se résolvent pas), puis un temps saisi à la main dans la case du couple.
+  await page.getByRole("button", { name: WIZARD_TEXTS.venueTravelButton }).click();
+  const travelModal = page.getByRole("dialog", { name: WIZARD_TEXTS.venueTravelButton });
+  await expect(travelModal).toBeVisible();
+  await travelModal.getByRole("button", { name: "Calculer les trajets" }).click();
+  const pairCell = travelModal.getByRole("button", { name: /^Modifier le trajet Gymnase A ↔ Gymnase B/ }).first();
+  await expect(pairCell, "le calcul terminé, la matrice offre la case du couple").toBeVisible({ timeout: 60_000 });
+  await pairCell.click();
+  await page.getByRole("textbox", { name: "En voiture — Gymnase A ↔ Gymnase B (minutes)" }).fill("12");
+  const travelWritten = page.waitForResponse((r) => ["POST", "PUT", "PATCH"].includes(r.request().method()) && new URL(r.url()).pathname.startsWith("/api/venue_travel_times") && r.ok(), { timeout: 20_000 });
+  await page.getByRole("button", { name: WIZARD_TEXTS.save, exact: true }).click();
+  await travelWritten;
+  const travelRows = membersOf(await getJson(page, "/api/venue_travel_times"));
+  expect(
+    travelRows.some((r) => 12 === r.drivingMinutes && [r.venueAId, r.venueBId].includes(venueAId) && [r.venueAId, r.venueBId].includes(venueBId)),
+    "le serveur porte le trajet saisi entre les deux gymnases",
+  ).toBeTruthy();
+  await travelModal.getByRole("button", { name: WIZARD_TEXTS.travelDone, exact: true }).click();
+  await expect(travelModal).toBeHidden();
+
+  // --- Cas inverse : des équipes, des gymnases, mais aucun coach. Le manque est écrit, le passage reste fermé, et
+  //     `/wizard` ramène à la structure.
+  await expect(page.getByText(STRUCTURE_TEXTS.recapMissingCoach)).toBeVisible({ timeout: 20_000 });
+  await expect(goToSeasonPlan, "sans coach, le planning de saison reste fermé").toBeDisabled();
+  await page.goto("/wizard");
+  await expect(page, "sans coach, /wizard ramène à la structure").toHaveURL(/\/structure/, { timeout: 15_000 });
+  await settleVeil(page);
+
+  // --- Personnes : le coach, créé dans l'onglet ; l'e-mail se saisit à la création (la carte s'ouvre en édition).
+  await page.getByRole("tab", { name: "Personnes" }).click();
+  await page.getByLabel("Prénom").fill("Coa");
+  await page.getByLabel("Nom", { exact: true }).fill("Ch");
+  await page.getByRole("button", { name: "Ajouter le coach" }).click();
+  await expect(page.getByRole("button", { name: "Terminer l'édition" })).toBeVisible({ timeout: 15_000 });
+  const createdCard = page.locator("[data-coach-id]").filter({ has: page.getByRole("button", { name: "Terminer l'édition" }) });
+  const emailWritten = page.waitForResponse((r) => "PUT" === r.request().method() && new URL(r.url()).pathname.startsWith("/api/coaches/") && r.ok(), { timeout: 20_000 });
+  await createdCard.getByRole("textbox", { name: "Email" }).fill(`coach-${ara.toLowerCase()}@e2e.fr`);
+  await page.keyboard.press("Tab");
+  await emailWritten;
+  const coaches = membersOf(await getJson(page, "/api/coaches?itemsPerPage=5"));
+  expect(coaches[0]?.email, "le serveur porte l'e-mail saisi à la création").toBe(`coach-${ara.toLowerCase()}@e2e.fr`);
+  const coachId = coaches[0]?.id as string | undefined;
+  expect(coachId, "le coach créé doit exister").toBeTruthy();
+
+  // Le coach lié coach principal de DEUX équipes par l'API (le décor « un coach sur deux équipes » qui donne son sens au
+  // contrôle « jamais à deux endroits »).
+  const teams = membersOf(await getJson(page, "/api/teams?itemsPerPage=50"));
+  expect(teams.length, "les dix équipes doivent exister").toBeGreaterThanOrEqual(10);
+  const coachedTeamIds = [teams[0].id as string, teams[1].id as string];
+  for (const teamId of coachedTeamIds) {
+    const r = await page.request.post("/api/team_coaches", {
+      headers: { "Content-Type": "application/json" },
+      data: { teamId, coachId, role: "MAIN" },
+    });
+    expect(r.ok(), `liaison coach→équipe ${teamId} (HTTP ${r.status()})`).toBeTruthy();
+  }
+
+  // --- Le récapitulatif relu : les compteurs, les huit équipes sans coach principal nommées, le passage ouvert.
+  await page.reload();
+  await settleVeil(page);
+  await expect(page.getByText(STRUCTURE_TEXTS.recapTeams(10), { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(STRUCTURE_TEXTS.recapVenues(2), { exact: true })).toBeVisible();
+  await expect(page.getByText(STRUCTURE_TEXTS.recapCoaches(1), { exact: true })).toBeVisible();
+  const uncoached = teams.filter((t) => !coachedTeamIds.includes(t.id as string)).map((t) => t.name as string);
+  await expect(page.getByText(STRUCTURE_TEXTS.recapTeamsWithoutMainCoach(uncoached), { exact: true }), "les équipes sans coach principal sont nommées").toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(STRUCTURE_TEXTS.recapMissingCoach)).toHaveCount(0);
+  await expect(goToSeasonPlan, "la structure suffit : le planning de saison s'ouvre").toBeEnabled();
+
+  // --- « Passer au planning de saison » ouvre le Wizard, qui LIT la structure : aucun ajout d'équipe.
+  await goToSeasonPlan.click();
+  await expect(page).toHaveURL(/\/wizard/, { timeout: 15_000 });
+  // L'atterrissage guidé (`WizardLayout.tsx`) mène au premier trou du planning : des gymnases sans créneau → Gymnases.
+  await expect(page.getByRole("heading", { name: /Étape 2\/6/ }), "atterrissage : les gymnases n'ont pas encore de créneau").toBeVisible({ timeout: 20_000 });
+  await settleVeil(page);
+  await page.locator("nav").getByRole("button", { name: /^Équipes/ }).click();
+  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("checkbox", { name: "SM1 participe à ce planning" }), "témoin : l'étape Équipes lit la structure").toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Ajouter l'équipe" }), "le Wizard de saison n'ajoute aucune équipe").toHaveCount(0);
   await page.getByRole("button", { name: "Suivant" }).click();
 
-  // --- Step 2 · deux gymnases. On PROUVE le geste (ajout + refus « après minuit » + un créneau) dans
-  //     le navigateur, puis on garnit la capacité par l'API (créneaux non chevauchants) : 10 équipes ×
-  //     2 séances = 20 placements, il faut de la marge. Le geste reste réel, le volume reste robuste.
+  // --- Étape Gymnases · les créneaux. On PROUVE le geste (refus « après minuit » + un créneau par gymnase) dans le
+  //     navigateur, puis on garnit la capacité par l'API (créneaux non chevauchants) : 10 équipes × 2 séances = 20
+  //     placements, il faut de la marge. Le geste reste réel, le volume reste robuste.
   await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible();
-  await page.getByLabel("Nom du gymnase").fill("Gymnase A");
-  // Armé AVANT le clic : le sélecteur n'affiche le gymnase créé qu'APRÈS le refetch de
-  // `/api/venues` (invalidé dans `useCreateVenue`, queries.ts:202) — `VenuesStep.tsx:430`
-  // fait `setSelectedId(created.id)`, mais `selected` (VenuesStep.tsx:317) le résout contre
-  // la liste `venues` ENCORE en cache tant que le GET n'est pas revenu. On attend donc ce GET,
-  // puis seulement le témoin texte — dont les 15 s partent de la liste à jour, pas du clic.
-  const venuesRefetchA = awaitVenuesRefetch(page);
-  await page.getByRole("button", { name: "Ajouter un gymnase" }).click();
-  expect(
-    await venuesRefetchA,
-    "Gymnase A : le refetch GET /api/venues n'est jamais revenu après « Ajouter un gymnase » — la liste des gymnases ne peut pas s'actualiser.",
-  ).not.toBeNull();
-  await expect(page.getByLabel("Gymnase", { exact: true })).toContainText("Gymnase A", { timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Ajouter un gymnase" }), "le Wizard de saison n'ajoute aucun gymnase").toHaveCount(0);
+  const venuePicker = page.getByLabel("Gymnase", { exact: true });
+  await venuePicker.click();
+  await page.getByRole("option", { name: /Gymnase A/ }).click();
+  await expect(venuePicker).toContainText("Gymnase A", { timeout: 15_000 });
   await expect(page.getByText(/cliquez la grille pour ajouter un créneau/i)).toBeVisible();
   // Refus « finirait après minuit » (150 min à 22:45) — la grille reste intacte, aucun créneau posé.
   await page.getByLabel("Durée à poser").selectOption("150");
@@ -195,30 +291,15 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   // Un vrai créneau posé à la grille (Lun 18:00) — le geste prouvé.
   await page.getByRole("button", { name: "Lun 18:00", exact: true }).click();
 
-  // Second gymnase + un créneau à la grille (Mar 18:00 sur B).
-  // L'accordéon d'ajout se referme après un ajout réussi : on le rouvre pour le gymnase suivant.
-  await page.getByRole("button", { name: "Ajouter des gymnases" }).click();
-  await page.getByLabel("Nom du gymnase").fill("Gymnase B");
-  // Même attente de refetch qu'au Gymnase A. ⚠ Ici le sélecteur n'est PAS vide en attendant :
-  // le repli `?? venues[0]` (VenuesStep.tsx:317) le laisse sur le gymnase PRÉCÉDENT (« Gymnase A »)
-  // jusqu'à ce que le refetch ramène B — on ATTEND donc le GET puis que B soit bien le courant
-  // AVANT de poser le créneau à la grille (sinon « Mar 18:00 » tomberait sur A).
-  const venuesRefetchB = awaitVenuesRefetch(page);
-  await page.getByRole("button", { name: "Ajouter un gymnase" }).click();
-  expect(
-    await venuesRefetchB,
-    "Gymnase B : le refetch GET /api/venues n'est jamais revenu après « Ajouter un gymnase » — la liste des gymnases ne peut pas s'actualiser.",
-  ).not.toBeNull();
-  await expect(page.getByLabel("Gymnase", { exact: true })).toContainText("Gymnase B", { timeout: 15_000 });
+  // Second gymnase choisi au sélecteur, puis un créneau à la grille (Mar 18:00 sur B) — B bien courant AVANT le clic,
+  // sinon « Mar 18:00 » tomberait sur A.
+  await venuePicker.click();
+  await page.getByRole("option", { name: /Gymnase B/ }).click();
+  await expect(venuePicker).toContainText("Gymnase B", { timeout: 15_000 });
   await page.getByRole("button", { name: "Mar 18:00", exact: true }).click();
 
-  // Capacité par l'API : les deux gymnases du club, puis une grille lun→ven × {18:00, 19:30, 21:00}
-  // (90 min, dos à dos, JAMAIS chevauchants), en SAUTANT les deux cases déjà posées à la grille.
-  const venues = membersOf(await getJson(page, "/api/venues?itemsPerPage=50"));
-  const venueByName = new Map(venues.map((v) => [v.name as string, v.id as string]));
-  const venueAId = venueByName.get("Gymnase A");
-  const venueBId = venueByName.get("Gymnase B");
-  expect(venueAId && venueBId, "les deux gymnases doivent exister côté serveur").toBeTruthy();
+  // Capacité par l'API : une grille lun→ven × {18:00, 19:30, 21:00} (90 min, dos à dos, JAMAIS chevauchants) sur les
+  // deux gymnases, en SAUTANT les deux cases déjà posées à la grille.
   const times = ["18:00", "19:30", "21:00"];
   const seasonPlanId = ((await getJson(page, "/api/me")) as { seasonPlan?: { id?: string } }).seasonPlan?.id;
   for (const [venueId, skipDayAt18] of [[venueAId, 1] as const, [venueBId, 2] as const]) {
@@ -235,32 +316,9 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   }
   await page.getByRole("button", { name: "Suivant" }).click();
 
-  // --- Step 3 · coach : créé dans le navigateur (geste), PUIS lié à DEUX équipes par l'API (le
-  //     décor « un coach sur deux équipes » qui donne son sens au contrôle « jamais à deux endroits »).
+  // --- Étape Coachs · en lecture (le coach vient de la structure).
   await expect(page.getByRole("heading", { name: /Étape 3\/6/ })).toBeVisible();
-  await page.getByLabel("Prénom").fill("Coa");
-  await page.getByLabel("Nom", { exact: true }).fill("Ch");
-  await page.getByRole("button", { name: "Ajouter le coach" }).click();
-  await expect(page.getByRole("button", { name: "Terminer l'édition" })).toBeVisible({ timeout: 15_000 });
-  // Lot 6, PR 8a — l'e-mail se saisit à la création : la carte du coach créé s'ouvre en édition, le champ y est.
-  const createdCard = page.locator("[data-coach-id]").filter({ has: page.getByRole("button", { name: "Terminer l'édition" }) });
-  const emailWritten = page.waitForResponse((r) => "PUT" === r.request().method() && new URL(r.url()).pathname.startsWith("/api/coaches/") && r.ok(), { timeout: 20_000 });
-  await createdCard.getByRole("textbox", { name: "Email" }).fill(`coach-${ara.toLowerCase()}@e2e.fr`);
-  await page.keyboard.press("Tab");
-  await emailWritten;
-  const coaches = membersOf(await getJson(page, "/api/coaches?itemsPerPage=5"));
-  expect(coaches[0]?.email, "le serveur porte l'e-mail saisi à la création").toBe(`coach-${ara.toLowerCase()}@e2e.fr`);
-  const coachId = coaches[0]?.id as string | undefined;
-  const teams = membersOf(await getJson(page, "/api/teams?itemsPerPage=50"));
-  expect(coachId, "le coach créé doit exister").toBeTruthy();
-  expect(teams.length, "les dix équipes doivent exister").toBeGreaterThanOrEqual(10);
-  for (const teamId of [teams[0].id as string, teams[1].id as string]) {
-    const r = await page.request.post("/api/team_coaches", {
-      headers: { "Content-Type": "application/json" },
-      data: { teamId, coachId, role: "MAIN" },
-    });
-    expect(r.ok(), `liaison coach→équipe ${teamId} (HTTP ${r.status()})`).toBeTruthy();
-  }
+  await expect(page.getByRole("button", { name: "Ajouter le coach" }), "le Wizard de saison n'ajoute aucun coach").toHaveCount(0);
   await page.getByRole("button", { name: "Suivant" }).click();
 
   // --- Step 4 · contraintes (aucune — on passe).
@@ -390,12 +448,11 @@ test("parcours complet : 10 équipes FBI → 2 gymnases → génération → pla
   await expect(page.getByText("SM1").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: "Valider" })).toBeVisible({ timeout: 15_000 });
 
-  // --- Lot 6, PR 8a — un planning généré : la corbeille a quitté l'étape Équipes du Wizard, qui mène à « Structure
-  //     du club » ; le nom, lui, se corrige toujours dans la ligne.
+  // --- L'étape Équipes du Wizard n'offre aucune corbeille et mène à « Structure du club ».
   await page.locator("nav").getByRole("button", { name: /Équipes/ }).click();
   await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('input[value="SM1"]'), "témoin : l'étape Équipes est rendue, la ligne de SM1 aussi").toBeEnabled({ timeout: 20_000 });
-  await expect(page.getByRole("button", { name: "Supprimer l'équipe SM1" }), "plus de corbeille dans le Wizard une fois un planning généré").toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "SM1 participe à ce planning" }), "témoin : l'étape Équipes est rendue, la ligne de SM1 aussi").toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Supprimer l'équipe SM1" }), "aucune corbeille dans le Wizard").toHaveCount(0);
   await expect(page.locator('main a[href="/structure"]').first(), "l'étape mène à « Structure du club »").toBeVisible();
 
   // --- L'accueil ouvre sur le cockpit temporel (calendrier au mois) : « Mois suivant » est son repère.

@@ -276,7 +276,7 @@ test("lot 6 — le Wizard d'une période règle équipes, gymnases et règles, e
  * Équipes, l'écriture de la ligne, puis la génération lancée depuis le Wizard.
  *
  * Décor : un club NEUF, né par l'inscription réelle (le planning de saison du club seedé sert aux autres specs, on ne
- * le régénère pas). Trois équipes saisies dans l'étape Équipes ; un gymnase, dix créneaux et un coach posés par l'API
+ * le régénère pas). Trois équipes saisies dans « Structure du club » (lot 11) ; un gymnase, dix créneaux et un coach posés par l'API
  * (ce que le geste n'éprouve pas). Le compte du gestionnaire s'efface en `finally`.
  *
  * Lot 6, PR 8d (ligne 55 du plan) : l'équipe décochée a un créneau réservé ; décocher ouvre la fenêtre de ce qui la
@@ -290,7 +290,7 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
   const password = "Password123!";
   try {
     await registerAndVerify(page, { email: `wizard-saison-${ara.toLowerCase()}@e2e.fr`, ara, password, clubName: `Club ${ara}` });
-    await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+    await expect(page, "lot 11 : le club neuf atterrit sur la structure").toHaveURL(/\/structure/, { timeout: 15_000 });
 
     // --- Décor (API) : un gymnase, dix créneaux du lundi au vendredi, un coach.
     const venue = await page.request.post("/api/venues", { headers: { "Content-Type": "application/json" }, data: { name: "Gymnase Saison", color: "#3498DB", canSplit: false, source: "manual" } });
@@ -309,15 +309,23 @@ test("lot 6 — dans le planning de saison, une équipe décochée n'a aucune s�
     const coach = await page.request.post("/api/coaches", { headers: { "Content-Type": "application/json" }, data: { firstName: "Coa", lastName: "Ch", isEmployee: false, isActive: true } });
     expect(coach.ok(), `création du coach (HTTP ${coach.status()})`).toBeTruthy();
 
-    // --- Étape Équipes : trois équipes saisies, puis l'une décochée du planning de saison.
+    // --- Trois équipes saisies dans « Structure du club » (lot 11 : le Wizard de saison n'en crée plus), puis l'étape
+    // Équipes du Wizard, où l'une est décochée du planning de saison.
     await page.reload();
     await settleVeil(page);
+    await page.getByRole("tab", { name: "Équipes" }).click();
     for (const name of ["SM1", "SF1", "U13M1"]) {
       await page.getByRole("textbox", { name: "Nom de l'équipe" }).fill(name);
       await page.getByRole("combobox", { name: "Catégorie" }).first().selectOption({ label: "Senior" });
       await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
       await expect(page.locator(`input[value="${name}"]`)).toBeVisible({ timeout: 20_000 });
     }
+    await page.goto("/wizard");
+    // L'atterrissage guidé (`WizardLayout.tsx`) : rien ne manque (chaque gymnase a ses créneaux) → Récapitulatif.
+    await expect(page.getByRole("heading", { name: /Étape 5\/6/ })).toBeVisible({ timeout: 20_000 });
+    await settleVeil(page);
+    await page.locator("nav").getByRole("button", { name: /^Équipes/ }).click();
+    await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
     const sidelined = page.getByRole("checkbox", { name: "U13M1 participe à ce planning" });
     await expect(sidelined, "témoin : une équipe naît cochée dans le planning de saison").toBeChecked({ timeout: 20_000 });
     const sidelinedId = (await collectAll(page, "/api/teams")).find((t) => "U13M1" === t.name)?.id as string;

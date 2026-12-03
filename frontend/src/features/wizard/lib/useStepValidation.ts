@@ -8,6 +8,7 @@ import { type Team, useTeams } from "@/shared/structure/teams";
 import { useVenues, type Venue } from "@/shared/structure/venues";
 import { useConstraintValidation, usePeriodSlots, useReservations, useSharedTrainingBlocks, useTeamPeriodOverrides, useVenuePeriodOverrides, useVenueSlots } from "../queries";
 import { useWizardStore } from "../store";
+import { WIZARD_TEXTS } from "../texts";
 import { DAY_LABEL_LONG } from "@/shared/lib/days";
 
 import { activeTeams, activeVenues, pausedTeamIds } from "./activeLayer";
@@ -182,7 +183,7 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   const constraintValidation = constraintQuery.data;
 
   // On first load the queries default to [], which would flash a false blocking
-  // error ("Ajoutez au moins une équipe") before the data arrives. Stay neutral
+  // error (no team) before the data arrives. Stay neutral
   // but mark pending so gates stay closed (isLoading = first load only).
   if (teamsQuery.isLoading || venuesQuery.isLoading || slotsQuery.isLoading || coachesQuery.isLoading || matchWindowsQuery.isLoading) {
     return { errors: [], warnings: [], pending: true };
@@ -242,8 +243,14 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   const layerVenues = periodMode ? activeVenues(venues, periodOverrides) : venues;
   // Le message doit dire QUOI FAIRE : « ajoutez une équipe » sur une période dont les
   // équipes existent mais sont toutes en pause enverrait le gestionnaire au mauvais écran.
-  const noTeamError = periodMode && teams.length > 0 ? "Aucune équipe n'est active pour cette période — cochez-en au moins une." : "Ajoutez au moins une équipe.";
-  const noVenueError = periodMode && venues.length > 0 ? "Aucun gymnase n'est actif pour cette période — réactivez-en au moins un." : "Ajoutez au moins un gymnase.";
+  // Lot 11 (T16) : en saison, équipes, gymnases et coachs se saisissent dans « Structure du club » — le manque y renvoie.
+  const noTeamError = periodMode
+    ? (teams.length > 0 ? "Aucune équipe n'est active pour cette période — cochez-en au moins une." : "Ajoutez au moins une équipe.")
+    : WIZARD_TEXTS.seasonNoTeamGoToStructure;
+  const noVenueError = periodMode
+    ? (venues.length > 0 ? "Aucun gymnase n'est actif pour cette période — réactivez-en au moins un." : "Ajoutez au moins un gymnase.")
+    : WIZARD_TEXTS.seasonNoVenueGoToStructure;
+  const noCoachError = periodMode ? "Ajoutez au moins un coach." : WIZARD_TEXTS.seasonNoCoachGoToStructure;
 
   if ("teams" === stepId) {
     return { errors: 0 === layerTeams.length ? [noTeamError] : [], warnings: [] };
@@ -284,7 +291,7 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
     const linked = new Set([...teamCoaches.map((l) => l.coachId), ...coachPlayers.map((l) => l.coachId)]);
     const unlinked = coaches.filter((c) => !linked.has(c.id));
     return {
-      errors: 0 === coaches.length ? ["Ajoutez au moins un coach."] : [],
+      errors: 0 === coaches.length ? [noCoachError] : [],
       warnings: unlinked.length > 0 ? [`Coach(s) sans équipe : ${unlinked.map((c) => `${c.firstName} ${c.lastName}`.trim()).join(", ")}.`] : [],
     };
   }
@@ -297,7 +304,7 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
       errors.push(noTeamError);
     }
     if (0 === coaches.length) {
-      errors.push("Ajoutez au moins un coach.");
+      errors.push(noCoachError);
     }
     if (0 === layerVenues.length) {
       errors.push(noVenueError);

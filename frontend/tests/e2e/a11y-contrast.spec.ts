@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "./fixtures";
 
-import { ensureValidated, expectNoA11yViolations, expectNoContrastViolations, forceTheme, landOnMatchesCalendar, loginSeededClub, registerAndVerify, settleVeil, uniqueAra } from "./support";
+import { ensureValidated, expectNoA11yViolations, expectNoContrastViolations, forceTheme, landOnMatchesCalendar, loginSeededClub, registerAndVerify, seedStructure, settleVeil, uniqueAra } from "./support";
 
 /**
  * WCAG 2.2 AA colour-contrast (1.4.3) on the real rendered app — the axis jsdom
@@ -35,28 +35,29 @@ for (const mode of MODES) {
 
     const ara = uniqueAra("A11Y");
     await registerAndVerify(page, { email: `a11y-${ara}@e2e.fr`, ara, firstName: "A11y", lastName: "Contrast", clubName: "A11y Club" });
-    await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+    // Lot 11 — le club neuf atterrit sur « Structure du club », l'écran de saisie de ses équipes : on le scanne là.
+    await expect(page).toHaveURL(/\/structure/, { timeout: 15_000 });
+    await settleVeil(page);
+    await expectNoContrastViolations(page, `structure · équipes (${mode})`);
 
-    await expectNoContrastViolations(page, `wizard · équipes (${mode})`);
-
-    // Add a team + advance to the gym availability grid (dense small text).
-    // ⚠ La catégorie n'a plus de valeur par défaut (revue #347) : la pré-sélection valait
-    // `categories[0]`, que le catalogue réordonné a transformé en « Vétéran » pour tous les
-    // clubs. Le choix est donc explicite — et il PERSISTE d'un ajout à l'autre, si bien
-    // qu'il ne coûte qu'une fois par changement de catégorie.
-    await page.getByLabel("Nom de l'équipe").fill("SM1");
-    await page.getByLabel("Catégorie").selectOption({ label: "Senior" });
-    await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
-    await page.getByRole("button", { name: "Suivant" }).click();
-    await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible();
-    // ⚠ Scanner un écran SETTLED, pas en pleine transition d'étape. Le clic « Suivant » est une
-    // transition (lot C) : le temps qu'elle se pose, la surbrillance de l'étape courante dans le
-    // rail n'a pas encore sa couleur finale (bref `text-muted-foreground` sur `bg-muted` ≈ 3.93).
-    // Avant que le voile ne diffère son blocage à 250 ms, l'`inert` couvrait ce sous-arbre et axe
-    // le SAUTAIT — un faux vert qui ne vérifiait rien de cet écran. On attend donc le settle : axe
-    // valide alors la vraie couleur (`text-foreground`, AA). cf. `settleVeil`.
+    // La structure minimale (équipe, gymnase, coach) posée par l'API ouvre le Wizard de saison, qui la lit ;
+    // puis la grille des gymnases (petit texte dense).
+    await seedStructure(page, { teams: ["SM1"], venues: ["Gymnase A11Y"] });
+    await page.goto("/wizard");
+    // L'atterrissage guidé (`WizardLayout.tsx`) mène au premier trou : un gymnase sans créneau → Gymnases.
+    await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible({ timeout: 20_000 });
+    // ⚠ Scanner un écran SETTLED, pas en pleine transition d'étape : le temps qu'elle se pose, la surbrillance de
+    // l'étape courante dans le rail n'a pas encore sa couleur finale (bref `text-muted-foreground` sur `bg-muted`
+    // ≈ 3.93). Avant que le voile ne diffère son blocage à 250 ms, l'`inert` couvrait ce sous-arbre et axe le
+    // SAUTAIT — un faux vert qui ne vérifiait rien de cet écran. On attend donc le settle : axe valide alors la vraie
+    // couleur (`text-foreground`, AA). cf. `settleVeil`.
     await settleVeil(page);
     await expectNoContrastViolations(page, `wizard · gymnases (${mode})`);
+
+    await page.locator("nav").getByRole("button", { name: /^Équipes/ }).click();
+    await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+    await settleVeil(page);
+    await expectNoContrastViolations(page, `wizard · équipes (${mode})`);
   });
 }
 

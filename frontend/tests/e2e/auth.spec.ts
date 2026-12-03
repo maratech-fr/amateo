@@ -19,9 +19,9 @@ test("les autres portes de l'entrée : check-email, attente d'approbation, login
 
   // --- Porte 2 · rejoindre un club EXISTANT → écran d'attente d'approbation.
   const joinAra = uniqueAra("E2EJ");
-  // Le propriétaire crée + vérifie le club (devient admin actif → wizard).
+  // Le propriétaire crée + vérifie le club (devient admin actif → « Structure du club », lot 11).
   await registerAndVerify(page, { email: `owner-${joinAra}@e2e.fr`, ara: joinAra, firstName: "Owner", lastName: "Admin", clubName: "E2E Existing" });
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page).toHaveURL(/\/structure/, { timeout: 15_000 });
   // Une 2ᵉ personne sur le même ARA → en attente → écran « demande en attente » (après vérification).
   await registerAndVerify(page, { email: `joiner-${joinAra}@e2e.fr`, ara: joinAra, firstName: "Joiner", lastName: "Two" });
   await expect(page.getByText(/demande en attente/i)).toBeVisible();

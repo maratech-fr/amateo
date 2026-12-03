@@ -86,7 +86,9 @@ vi.mock("../store", () => ({
   },
 }));
 
-import { VenuesStep } from "./VenuesStep";
+// Lot 11, T16 : ajouter, renommer, associer un gymnase ne se fait plus que dans « Structure du club » ; la promesse
+// se prouve sur l'éditeur tel que l'ouvre la structure (avant : le Wizard de saison, qui montait le même éditeur).
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
 const GYM_ONE: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] };
 
@@ -94,7 +96,7 @@ function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
     <WizardFooterContext.Provider value={{ setFooterExtra: setExtra, setSuppressScrollJump: () => {} }}>
-      <VenuesStep />
+      <VenueIdentityEditor structure="edit" canDelete />
       <div>{extra}</div>
     </WizardFooterContext.Provider>
   );

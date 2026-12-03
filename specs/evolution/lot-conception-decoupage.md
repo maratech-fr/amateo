@@ -416,6 +416,19 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
   selon que le planning de saison est validé. Limites écrites : le `PUT` d'une case n'applique ni « version non chargée →
   409 » ni le refus pendant une génération (comme les écritures voisines d'un plan : équipe, gymnase) ; aucune route ne
   crée une case (405), elle naît avec son planning.
+- **Contenu de la PR 3** (front seul) : un club en accueil dont la structure ne suffit pas (une équipe, un gymnase et un
+  coach de la saison au moins) atterrit sur `/structure` avec un message, le calcul se faisant côté front par
+  `useStructureReadiness` ; la page Structure porte un récapitulatif (compteurs, manques, équipes sans coach principal,
+  bouton vers le planning de saison) et le bouton « Trajets entre gymnases » (qui quitte le pied du Wizard) dans l'onglet
+  Gymnases ; le Wizard de saison lit la structure (ni création, ni renommage, ni import, ni corbeille d'équipe, de gymnase ou
+  de coach ; renvoi vers Structure ; la colonne « séances par semaine » s'y écrit par `PUT /api/plan_teams`) ; la modale
+  Liens suit son contexte (Structure : Passerelles et Entente ; Wizard : Passerelles, Mutualisation, Séances par jour) ;
+  l'atterrissage guidé ne ramène plus qu'au gymnase sans créneau. Limites écrites : le toast « Trajets recalculés » reste
+  dans l'étape Gymnases du Wizard (sur Structure, la matrice ouverte montre sa propre jauge) ; le Wizard de période garde
+  « Ajoutez au moins une équipe » quand le club n'en a aucune ; le tri des équipes n'existe plus que dans Structure ; un
+  Membre voit le récapitulatif et son bouton ; `journey.spec.ts` et la référence visuelle « wizard coachs » restent à
+  rejouer / régénérer (la régénération se fait une fois, avant la PR finale : `docs/testing/testing-strategy.md` §1) ;
+  `LockedBanner` du Wizard reste un `<p>` fait main.
 - **Conversion à la mise en production** (à porter dans `docs/ops/deploy.md` par la dernière PR du lot conception), site
   fermé, une seule fois :
   1. `app:plans:convert-structure-links --preview`, AVANT toute migration, sur l'ancien schéma : l'aperçu est **montré au
@@ -493,7 +506,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, PR 1 et 2 écrites, PR 3 à venir ; le lot 12 vient après lui (§3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, terminé (PR 1, 2 et 3 écrites) ; le lot 12 vient après lui (§3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le
