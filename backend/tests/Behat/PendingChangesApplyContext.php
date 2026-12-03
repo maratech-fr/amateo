@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Behat;
 
+use App\Plans\LoadFeasibility;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
 use Behat\Step\Then;
@@ -33,9 +34,9 @@ use RuntimeException;
  *
  * Les cas nombreux du contrôle (table des séances touchées, découpage par 50, refus et délai du moteur) :
  * `Integration/Plans/InForceCoherenceTest` ; ce que le geste écrit, colonne par colonne :
- * `Security/LoadedVersionIsTheOnlyEditableTest`. Recharger le planning en vigueur n'abandonne pas les modifications :
- * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « L'écran sait quand des modifications attendent la validation ;
- * recharger le planning en vigueur ne les abandonne pas ». Ce que la validation d'une version de travail écrit, et le
+ * `Security/LoadedVersionIsTheOnlyEditableTest`. Le planning de saison en vigueur ne se recharge pas pour annuler la
+ * modification qui attend (409 `load_blocked`, rien d'écrit), et valider la version de travail éteint sa marque « à
+ * revoir ». Ce que la validation d'une version de travail écrit, et le
  * refus de « Ne pas retravailler », au niveau du dessous : `Security/StructureDecidesPlanningFollowsTest` (6) et (7),
  * `Api/ApplyPendingChangesGuardsTest`.
  */
@@ -79,6 +80,9 @@ final class PendingChangesApplyContext extends BaseContext
     /** Le coach libre qui reprend les U13M1 d'Eden, au second changement. */
     private string $freeCoachId = '';
 
+    /** @var array{status: int, json: array<mixed>} la réponse à « Charger » la version en vigueur du planning de saison */
+    private array $reloadInForce = ['status' => 0, 'json' => []];
+
     #[Given('un petit club dont le planning de saison est en vigueur, Eden coach principal des U13F1')]
     public function unPetitClubAvecEden(): void
     {
@@ -100,6 +104,10 @@ final class PendingChangesApplyContext extends BaseContext
         }
         $this->inForceId = $this->generateAndValidateSmallClubSocle();
         $this->planId = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' LIMIT 1', $this->smallClubId), admin: true);
+        $pending = $this->apiGet(\sprintf('schedule_plans/%s/pending-changes', $this->planId), $this->smallClubToken)['json'];
+        if (false !== ($pending['pending'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || [] !== ($pending['changes'] ?? null) || !\array_key_exists('review', $pending) || null !== $pending['review']) {
+            throw new RuntimeException(\sprintf('témoin : rien ne devrait attendre la validation avant la modification ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
+        }
 
         foreach (['U13M1', 'U13F1'] as $team) {
             $atMonday = $this->dbalScalar(
@@ -286,6 +294,46 @@ final class PendingChangesApplyContext extends BaseContext
         if (200 !== $pending['status'] || false !== ($pending['json']['pending'] ?? null) || !\array_key_exists('review', $pending['json']) || null !== $pending['json']['review']) {
             throw new RuntimeException(\sprintf('après le geste, rien ne devrait attendre la validation (ni copie, ni marque) ; lu : %s', json_encode($pending['json'], \JSON_UNESCAPED_UNICODE)));
         }
+    }
+
+    /** Lot 12 (ligne 12 du plan) : valider la version de travail éteint aussi la marque « à revoir » du planning de saison. */
+    #[Then('rien n\'attend plus la validation, et le planning de saison n\'est plus à revoir')]
+    public function rienNAttendPlusEtLeSocleNEstPlusARevoir(): void
+    {
+        $this->rienNAttendPlusLaValidation();
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->planId), $this->smallClubToken);
+        if (false !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('le planning de saison ne devrait plus être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
+    #[When('je tente de recharger le planning en vigueur')]
+    public function jeTenteDeRechargerLePlanningEnVigueur(): void
+    {
+        $this->reloadInForce = $this->apiPost(\sprintf('schedules/%s/load', $this->inForceId), [], $this->smallClubToken);
+    }
+
+    /**
+     * La structure décide, le planning suit : « Charger » la version en vigueur du planning de saison n'annule pas la
+     * modification (409 `load_blocked`, motif de `LoadFeasibility`) ; le refus n'écrit rien, le coach principal reste
+     * celui posé et la modification attend toujours, sans version de travail.
+     */
+    #[Then('c\'est refusé : le planning en vigueur ne se recharge pas, et la modification attend toujours')]
+    public function cEstRefuseLePlanningEnVigueurNeSeRechargePas(): void
+    {
+        $refusal = $this->reloadInForce;
+        if (409 !== $refusal['status'] || 'load_blocked' !== ($refusal['json']['code'] ?? null) || LoadFeasibility::IN_FORCE_SEASON_MESSAGE !== ($refusal['json']['error'] ?? null)) {
+            throw new RuntimeException(\sprintf('recharger le planning en vigueur devrait être refusé (409 load_blocked, planning en vigueur) ; lu %d — corps : %s', $refusal['status'], json_encode($refusal['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $main = $this->dbalScalar(
+            \sprintf('SELECT COALESCE(string_agg(coach_id::text, \',\'), \'\') AS behatval FROM team_coach WHERE team_id=\'%s\' AND role=\'MAIN\'', $this->smallClubTeamIds['U13M1']),
+            admin: true,
+        );
+        if ($main !== $this->successorCoachId) {
+            throw new RuntimeException(\sprintf('le refus ne doit rien écrire : le coach principal des U13M1 devrait rester « %s » ; lu : « %s »', $this->successorCoachId, $main));
+        }
+        $this->assertLoaded($this->inForceId, 'le planning en vigueur');
+        $this->assertPending(hasWorkVersion: false);
     }
 
     #[When('je retravaille le planning de saison')]

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tests\Behat;
 
-use App\Plans\LoadFeasibility;
 use App\Service\SocleGuard;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
@@ -24,8 +23,8 @@ use RuntimeException;
  * jetable, palier 60 s) ; un nom, un verrou ne s'annoncent pas, une séance déplacée s'annonce sans être du froid (club
  * de démonstration pour les gestes sans génération, remis en place en fin de scénario) ;
  * le retravailler (lot 5, PR 5) ne détruit rien, garde ce qui attend la validation, et l'état « en
- * attente » (`GET /api/schedule_plans/{id}/pending-changes`) le dit ; revenir au planning en vigueur
- * (« Charger » la version en vigueur) abandonne les modifications ; des vacances nées pendant des
+ * attente » (`GET /api/schedule_plans/{id}/pending-changes`) le dit (le planning de saison en vigueur ne se recharge
+ * pas pour l'annuler : `valider-des-modifications-sans-regenerer.feature`) ; des vacances nées pendant des
  * modifications prennent la grille en vigueur ; aucun planning de période ne naît sans socle jamais
  * validé (`SocleGuard::assertSeasonPlanChosen`, décor : un petit club neuf). Lot 6, PR 8b : une règle modifiée, éteinte
  * ou supprimée dans des vacances, par la liste des règles de leur plan (`GET /api/constraints?schedulePlanId=`), ne
@@ -179,9 +178,6 @@ final class SoclePlansContext extends BaseContext
 
     /** @var array<mixed> la dernière annonce lue (`GET /api/schedules/{id}/validate-impact`) */
     private array $impact = [];
-
-    /** @var array{status: int, json: array<mixed>} la réponse à « Charger » le planning de saison en vigueur */
-    private array $reloadInForce = ['status' => 0, 'json' => []];
 
     /** L'équipe renommée par le scénario et son nom d'avant (remis en fin). */
     private string $renamedTeamId = '';
@@ -1364,90 +1360,6 @@ final class SoclePlansContext extends BaseContext
         $live = $this->dbalScalar(\sprintf('SELECT coach_id AS behatval FROM team_coach WHERE team_id = \'%s\' AND role = \'MAIN\'', $teamId), admin: true);
         if ($live !== $this->replacingCoachId) {
             throw new RuntimeException('retravailler ne remet pas l\'état de travail : le nouveau coach principal devrait rester posé');
-        }
-    }
-
-    #[Then('rien n\'attend la validation')]
-    public function rienNAttendLaValidation(): void
-    {
-        $pending = $this->pendingChanges();
-        if (false !== ($pending['pending'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || [] !== ($pending['changes'] ?? null) || !\array_key_exists('review', $pending) || null !== $pending['review']) {
-            throw new RuntimeException(\sprintf('rien ne devrait attendre la validation ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
-        }
-    }
-
-    /** Lot 12, PR 2 : le coach principal changé marque le planning de saison (`review: structure`), sans copie de travail, et « Ne pas retravailler » est offert. */
-    #[Then('des modifications attendent la validation')]
-    public function desModificationsAttendent(): void
-    {
-        $pending = $this->pendingChanges();
-        if ('structure' !== ($pending['review'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || true !== ($pending['canApply'] ?? null)) {
-            throw new RuntimeException(\sprintf('le coach principal changé devrait attendre la validation, sans copie de travail ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
-        }
-    }
-
-    #[Then('des modifications attendent la validation, sur une copie de travail')]
-    public function desModificationsAttendentSurUneCopie(): void
-    {
-        $pending = $this->pendingChanges();
-        if (true !== ($pending['pending'] ?? null) || true !== ($pending['hasWorkVersion'] ?? null)) {
-            throw new RuntimeException(\sprintf('une copie de travail devrait attendre la validation ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
-        }
-    }
-
-    #[When('je tente de recharger le planning en vigueur')]
-    public function jeTenteDeRechargerLePlanningEnVigueur(): void
-    {
-        $this->reloadInForce = $this->apiPost(\sprintf('schedules/%s/load', $this->chosenAtEntry), [], $this->token);
-    }
-
-    /**
-     * La structure décide, le planning suit : « Charger » la version en vigueur du planning de saison n'annule pas un
-     * changement de coach (409 `load_blocked`, motif de `LoadFeasibility`), et le nouveau coach principal reste posé.
-     */
-    #[Then('c\'est refusé : le planning en vigueur ne se recharge pas')]
-    public function cEstRefuseLePlanningEnVigueurNeSeRechargePas(): void
-    {
-        $refusal = $this->reloadInForce;
-        if (409 !== $refusal['status'] || 'load_blocked' !== ($refusal['json']['code'] ?? null)) {
-            throw new RuntimeException(\sprintf('recharger le planning en vigueur devrait être refusé (409 load_blocked) ; lu %d — corps : %s', $refusal['status'], json_encode($refusal['json'], \JSON_UNESCAPED_UNICODE)));
-        }
-        if (LoadFeasibility::IN_FORCE_SEASON_MESSAGE !== ($refusal['json']['error'] ?? null)) {
-            throw new RuntimeException(\sprintf('le refus devrait dire que le planning en vigueur ne se recharge pas ; lu : %s', json_encode($refusal['json'], \JSON_UNESCAPED_UNICODE)));
-        }
-        [, $teamId] = explode('|', $this->originalMainLink);
-        $live = $this->dbalScalar(\sprintf('SELECT string_agg(coach_id::text, \',\') AS behatval FROM team_coach WHERE team_id = \'%s\' AND role = \'MAIN\'', $teamId), admin: true);
-        if ($live !== $this->replacingCoachId) {
-            throw new RuntimeException(\sprintf('le refus ne doit rien écrire : le nouveau coach principal (%s) devrait rester posé ; lu : %s', $this->replacingCoachId, $live));
-        }
-    }
-
-    #[When('je valide la copie de travail')]
-    public function jeValideLaCopieDeTravail(): void
-    {
-        $this->impact = $this->validateImpactOf($this->workCopyId);
-        $this->confirmValidationOf($this->workCopyId);
-    }
-
-    /**
-     * Lot 12 (ligne 12 du plan) : valider la copie de travail née de « Retravailler » pendant qu'un changement de coach
-     * attend fait tenir les séances de l'équipe par son nouveau coach principal (`SessionCoaches::align`), plus aucune par
-     * l'ancien, et éteint « à revoir » sur le planning de saison.
-     */
-    #[Then('les séances de l\'équipe y sont tenues par son nouveau coach principal, et le planning de saison n\'est plus à revoir')]
-    public function lesSeancesDeLEquipeSontTenuesParLeNouveauCoach(): void
-    {
-        [, $teamId, $formerCoachId] = explode('|', $this->originalMainLink);
-        $count = fn (string $coachId): int => (int) $this->dbalScalar(
-            \sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id = \'%s\' AND team_id = \'%s\' AND coach_id = \'%s\'', $this->workCopyId, $teamId, $coachId),
-            admin: true,
-        );
-        if ($count($this->replacingCoachId) < 1 || 0 !== $count($formerCoachId)) {
-            throw new RuntimeException(\sprintf('la version validée devrait tenir les séances de l\'équipe par le nouveau coach principal (%d séance(s)), plus aucune par l\'ancien (%d)', $count($this->replacingCoachId), $count($formerCoachId)));
-        }
-        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->soclePlanId()), $this->token);
-        if (false !== ($plan['json']['structureChanged'] ?? null)) {
-            throw new RuntimeException(\sprintf('le planning de saison ne devrait plus être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
         }
     }
 

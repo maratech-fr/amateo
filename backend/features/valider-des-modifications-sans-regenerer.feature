@@ -58,11 +58,14 @@ Fonctionnalité: Valider des modifications sans régénérer
       | les U13M1 passés à 3 séances                         | 1 séance manquante pour les U13M1                                                  | ne nomme aucun changement de coach                             |
 
   Plan du scénario: Une version de travail se supprime ou se valide ; validée sans régénérer, elle prend la modification qui attend
-    Supprimée, une version de travail rend la main à la précédente. Tant qu'une version de travail est ouverte,
-    « Ne pas retravailler le planning » est refusé. La version née de « Retravailler » tient déjà les séances par le
-    nouveau coach : la validation n'annonce aucun changement de coach, aucune séance ne bouge, plus rien n'attend.
+    La structure décide, le planning suit : le planning de saison en vigueur ne se recharge pas pour annuler la
+    modification. Supprimée, une version de travail rend la main à la précédente. Tant qu'une version de travail est
+    ouverte, « Ne pas retravailler le planning » est refusé. La version née de « Retravailler » tient déjà les séances
+    par le nouveau coach : la validation n'annonce aucun changement de coach, aucune séance ne bouge, plus rien n'attend.
     Étant donné un petit club dont le planning de saison est en vigueur, Eden coach principal des U13F1
     Et <modification>, sans valider
+    Quand je tente de recharger le planning en vigueur
+    Alors c'est refusé : le planning en vigueur ne se recharge pas, et la modification attend toujours
     Quand je retravaille le planning de saison
     Et je supprime la version de travail
     Alors le planning en vigueur est de nouveau la version chargée, et la modification attend toujours
@@ -73,7 +76,7 @@ Fonctionnalité: Valider des modifications sans régénérer
     Quand je demande ce que change la validation de la version de travail
     Alors la fenêtre de validation ne nomme aucun changement de coach : la version de travail tient déjà les séances des U13M1 par <coach>
     Quand je valide la version de travail
-    Alors rien n'attend plus la validation
+    Alors rien n'attend plus la validation, et le planning de saison n'est plus à revoir
     Et les séances de la version validée sont à la même place qu'au planning en vigueur, celles des U13M1 tenues par <coach>
 
     Exemples:

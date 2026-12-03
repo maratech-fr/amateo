@@ -205,22 +205,6 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Alors le planning de saison est à revoir
     Et le planning de période à venir, jamais généré, n'est pas à revoir
 
-  Scénario: L'écran sait quand des modifications attendent la validation ; recharger le planning en vigueur ne les abandonne pas
-    La structure décide, le planning suit : le planning de saison en vigueur ne se recharge pas pour annuler un changement de coach.
-    Sur le petit club, généré par le moteur : ses séances sont tenues par leur coach principal.
-    Étant donné un petit club dont le planning de saison est en vigueur
-    Alors rien n'attend la validation
-    Quand le coach principal d'une équipe est changé, sans valider
-    Alors des modifications attendent la validation
-    Quand je tente de recharger le planning en vigueur
-    Alors c'est refusé : le planning en vigueur ne se recharge pas
-    Et des modifications attendent la validation
-    Quand je retravaille le planning de saison
-    Alors des modifications attendent la validation, sur une copie de travail
-    Quand je valide la copie de travail
-    Alors rien n'attend la validation
-    Et les séances de l'équipe y sont tenues par son nouveau coach principal, et le planning de saison n'est plus à revoir
-
   Scénario: Le planning de saison et les vacances ont chacun leur grille
     Les vacances naissent avec une copie de la grille du planning de saison en vigueur, même quand des modifications attendent ; ensuite chacun garde la sienne.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
