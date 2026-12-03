@@ -198,7 +198,7 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
     /**
      * (6) Valider une version de travail non régénérée, retravaillée AVANT un changement de coach, prend le changement :
      * rien n'attend plus, aucune séance n'a bougé, les séances des U13 sont tenues par Camille, la date du changement de
-     * froid est posée.
+     * froid n'est plus posée (lot 12 : la structure ne date plus le froid).
      */
     public function testValidatingAWorkVersionNotRegeneratedTakesThePendingCoachChangeWithoutMovingASession(): void
     {
@@ -216,7 +216,7 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
         self::assertSame([false, false, []], [$pending['pending'] ?? null, $pending['hasWorkVersion'] ?? null, $pending['changes'] ?? null], 'rien n\'attend plus la validation — lu : ' . json_encode($pending));
         self::assertSame($before, $this->placesOf($work), 'aucune séance n\'a bougé (équipe, gymnase, jour, heure, durée, verrou)');
         self::assertSame([$camille->getId()], $this->holdersOf($work, $u13), 'les séances des U13 sont tenues par Camille');
-        self::assertNotNull($this->loadScalar('SELECT cold_changed_at FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'la date du changement de froid est posée');
+        self::assertNull($this->loadScalar('SELECT cold_changed_at FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'lot 12 : un changement de coach est de la structure, il ne date plus le froid (aucune doléance ne passe « reçue avant le changement »)');
     }
 
     /**
