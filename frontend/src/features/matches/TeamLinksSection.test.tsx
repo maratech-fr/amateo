@@ -344,6 +344,56 @@ describe("TeamLinksSection — dans un Wizard, chaque passerelle du club porte l
     expect(updatePlanLink).not.toHaveBeenCalled();
   });
 
+  /**
+   * Un Membre ne peut rien cocher : l'en-tête ne l'invite pas à cocher (une phrase d'information la remplace).
+   * Témoin : « mode plan, gestionnaire : … l'en-tête dit … ce que fait la case » ci-dessus, même décor.
+   */
+  it("mode plan, Membre : l'en-tête ne l'invite pas à cocher les passerelles", () => {
+    session.canManage = false;
+    twoLinks();
+    renderWithProviders(<TeamLinksSection mode="plan" planId="plan-1" teams={TEAMS} tiers={TIERS} />);
+
+    expect(screen.getAllByText(/SM1 ↔ SM2/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(MATCHES_TEAM_LINKS_TEXTS.createdInStructure)).toBeNull();
+  });
+
+  /**
+   * Cocher ou décocher ne déplace pas la passerelle sous le pointeur : la liste garde le même ordre quel que soit
+   * l'ordre renvoyé par l'API et l'état des cases. La section ne garde aucun état : la relecture après l'écriture se
+   * joue en remontant la section sur les données relues.
+   */
+  it("mode plan : décocher une passerelle ne change pas son rang, même si l'API renvoie la liste dans un autre ordre", async () => {
+    const user = userEvent.setup();
+    const l1 = teamLink({ id: "l1", teamAId: "t1", teamBId: "t2" });
+    const l2 = teamLink({ id: "l2", teamAId: "t2", teamBId: "t3" });
+    const l3 = teamLink({ id: "l3", teamAId: "t1", teamBId: "t3" });
+    linksState.data = [l2, l1, l3];
+    planLinksState.data = [
+      planLink({ id: "pl2", teamLinkId: "l2", participates: true }),
+      planLink({ id: "pl1", teamLinkId: "l1", participates: true }),
+      planLink({ id: "pl3", teamLinkId: "l3", participates: true }),
+    ];
+    const order = (): string[] => screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label") ?? "");
+
+    const first = renderWithProviders(<TeamLinksSection mode="plan" planId="plan-1" teams={TEAMS} tiers={TIERS} />);
+    const before = order();
+    await user.click(screen.getByRole("checkbox", { name: MATCHES_TEAM_LINKS_TEXTS.planCheckAria("SM1", "SM2") }));
+    expect(updatePlanLink).toHaveBeenCalledWith({ id: "pl1", participates: false });
+    first.unmount();
+
+    // Relecture après l'écriture : la case décochée, et les deux listes dans un autre ordre.
+    linksState.data = [l3, l2, l1];
+    planLinksState.data = [
+      planLink({ id: "pl1", teamLinkId: "l1", participates: false }),
+      planLink({ id: "pl3", teamLinkId: "l3", participates: true }),
+      planLink({ id: "pl2", teamLinkId: "l2", participates: true }),
+    ];
+    renderWithProviders(<TeamLinksSection mode="plan" planId="plan-1" teams={TEAMS} tiers={TIERS} />);
+
+    expect(screen.getByRole("checkbox", { name: MATCHES_TEAM_LINKS_TEXTS.planCheckAria("SM1", "SM2") })).not.toBeChecked();
+    expect(order()).toEqual(before);
+  });
+
   it("mode plan : la section lit les passerelles du CLUB, jamais celles du planning ouvert", () => {
     renderWithProviders(<TeamLinksSection mode="plan" planId="plan-1" teams={TEAMS} tiers={TIERS} filterTeamId="t1" />);
 
