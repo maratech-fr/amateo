@@ -48,8 +48,9 @@ renommage comme un changement de séances.
    ligne vivante du plan de saison (`PlanTeam`, `PlanVenue`) qu'aucune ligne de la copie ne désigne : seule une règle ou
    une indisponibilité qui la désigne vaut aussitôt ; une règle ou une indisponibilité neuve sur une équipe ou un coach
    EXISTANT à la validation attend la validation. Exception nommée de l'architecture (`InForceDoorTest::COLD_EXCEPTIONS`) :
-   `PlacedSessionPersonConflictDetector::absencesOn` lit les absences par la porte pour la version en vigueur, et par
-   les règles de travail de son plan pour toute autre version du planning de saison.
+   `PlacedSessionPersonConflictDetector::absencesOn` lit les règles par la porte pour la version en vigueur, et par
+   les règles de travail de son plan pour toute autre version du planning de saison ; les conflits et les relais d'une
+   version hors vigueur se jugent avec ces règles-là.
 5. **Retravailler ne détruit rien.** « Retravailler » (`POST /api/schedules/{id}/rework`) copie la version en vigueur en
    version de travail, avec sa copie d'état, son entrée figée et son empreinte, et y pose l'étoile ; le pointeur ne bouge
    pas, la copie n'a aucun effet tant qu'elle n'est pas validée. « Rouvrir » n'existe plus (`/reopen` répond 404) : « Retravailler » accepte tout plan validé, période comprise (409 si la version n'est pas

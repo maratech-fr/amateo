@@ -1032,6 +1032,32 @@ saison quittée qui portent un mail ou un téléphone, les gymnases d'une saison
 fondateur lit ce compte avant le déploiement. Mesure du 2026-11-30 : zéro saison quittée, la première nuit n'efface
 rien. `app:seasons:purge --dry-run` donne le même compte sur la VM, sans rien écrire.
 
+### Mise en production du lot « conception » — la chaîne de conversion, site fermé, une seule fois
+
+Le lot conception change le schéma ET convertit les données existantes (copies de version, règles de période,
+passerelles, structure des copies). Rien de cela ne tourne dans `scripts/remote-deploy.sh` ni `deploy.yml` : c'est une
+procédure manuelle. **L'ordre des commandes** est celui de
+[`lot-conception-decoupage.md`](../../specs/evolution/lot-conception-decoupage.md) (lot 11, « Conversion à la mise en
+production ») ; **les options et les refus de chaque commande** : [`commands.md`](../../backend/docs/commands.md)
+(`app:plans:*`). Chaque commande se lance sur la VM par
+`docker exec amateo-php-fpm php bin/console <commande>`.
+
+1. **Aperçu, avant toute migration** : `app:plans:convert-structure-links --preview`, sur l'ancien schéma. Il est
+   **montré au fondateur avant toute migration sur sa base**, après annonce et avec son accord ; sans son accord, on
+   n'y va pas.
+2. **Site fermé** (fenêtre de maintenance, § *Maintenance planifiée*), puis les migrations.
+3. Les quatre conversions, dans cet ordre : `app:plans:capture-version-states`, `app:plans:convert-period-rules`,
+   `app:plans:convert-structure-links`, `app:plans:convert-structure-copies` (son `--preview` nomme d'avance les
+   plannings qu'elle marquera « à revoir »).
+4. Les quatre `--check` (une commande chacune) rendent le code 0. Sinon le site ne rouvre pas : relire la sortie, rejouer
+   la commande nommée (chacune est rejouable).
+5. `docker exec amateo-php-fpm php bin/console cache:pool:clear cache.schedule` : la conversion écrit en SQL brut, le
+   pool des demandes au moteur ne le sait pas.
+6. Réouverture du site.
+
+⚠ **Aucune requête applicative entre la migration et les quatre `--check`** : sur une copie non convertie, la porte de
+l'en vigueur lirait les cases du jour comme si elles étaient en vigueur, sans rien lever.
+
 ### Rituel sécurité post-déploiement (ZAP + Nuclei) — obligatoire sauf correctif mineur
 
 **Correctif mineur** (seul cas dispensé) : aucun changement d'authentification, de dépendance,

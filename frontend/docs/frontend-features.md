@@ -198,7 +198,7 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
 - **Radar « une personne à deux endroits » (P4-269, décision fondateur 2026-09-28)** :
   `usePlacedConflicts()` (`planning/queries.ts`, `queryKey: ["training", "placed-conflicts"]`,
   `staleTime: 10 000`) lit `GET /api/training/placed-conflicts` — le backend recalcule à la volée,
-  depuis les séances **placées** de la version **en vigueur** du plan SEASON et les liens COURANTS
+  depuis les séances **placées** de la version demandée (à défaut, la version **en vigueur** du plan SEASON) et les liens COURANTS
   (coach MAIN/ASSISTANT + joueur actif), toute paire qui met la même personne dans deux gymnases
   **différents** au même instant (le même gymnase reste la mutualisation voulue, jamais un
   conflit) ; `seasonPlanChosen: false` (aucune version pointée) veut dire « pas de planning en
@@ -206,8 +206,8 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   présentation, `PlacedConflictsNotice` (`planning/PlacedConflictsNotice.tsx`, `role` réglé par
   l'appelant), **trois rendus** : l'encart de l'étape Coachs du wizard (`CoachesStep`, rafraîchi
   après chaque mutation de lien — `wizard/queries.ts` invalide la clé) ; le bandeau de `/planning`,
-  page **autonome** seulement (`!embedded && !scoped`) et seulement sur la version en vigueur
-  (`isReadOnly`) ; la pastille du bandeau de saison du cockpit (`SeasonPlanBanner`), qui compte les
+  page **autonome** seulement (`!embedded && !scoped`), sur la version AFFICHÉE
+  (`usePlacedConflicts(validScheduleId)`, `?scheduleId=`) ; la pastille du bandeau de saison du cockpit (`SeasonPlanBanner`), qui compte les
   **personnes** distinctes (pas les paires). Détail métier complet :
   [`planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md) §2.
 - **Bandeau « version antérieure » (P4-98, 2026-09-29)** : `pickLandingScheduleId` atterrit

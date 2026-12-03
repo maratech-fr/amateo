@@ -44,12 +44,17 @@ structure (P4-266 — revirement assumé sur l'ancien listener ciblé P4-268, qu
 `TeamCoach`/`CoachPlayerMembership`). Dans tous les cas, le lien peut mettre une personne sur deux
 séances **déjà placées** qui se chevauchent, sans que rien ne le dise. `App\Service\PlacedSessionPersonConflictDetector` ferme
 cet angle mort : feed **recalculé en lecture seule** à chaque appel (rien n'est persisté), il
-croise les séances placées de la version **pointée** du plan SEASON avec les liens COURANTS —
+croise les séances placées de la version **affichée** (à défaut, la version en vigueur du plan SEASON) avec les liens COURANTS —
 coach MAIN, joueur (`CoachPlayerMembership` actif) — amendé le 2026-10-30 (« un coach tient la séance ») : un adjoint ou un coach absent ne fait plus conflit tant qu'un coach tient la séance (`CoachDoubleBookingDetector::holdersFor`), conflit seulement si personne ne peut la tenir, le joueur dans deux équipes restant un conflit ; amendé le 2026-11-02 : **un adjoint NOMMÉ sur une séance ne la tient jamais** (`PlacedSessionPersonConflictDetector::sessionCoachesOf` — le nommé compte s'il n'est pas adjoint de l'équipe, un nommé sans lien compte ; adjoint nommé ⇒ les principaux de l'équipe restent attendus), et une équipe sans principal n'a personne d'attendu : le radar se tait, sans repli sur l'adjoint (le Récap avertit, sans bloquer) — et réutilise, sans le
 réécrire, `CoachDoubleBookingDetector::bookingsCollide` (intervalles réels, gymnases
 **DIFFÉRENTS** uniquement — le même gymnase reste la mutualisation voulue, jamais un conflit). Les indisponibilités de coach y sont jugées à l'heure de début de la séance (règle de l'existant) : seule la pose libre du moteur et le candidat d'un déplacement les testent au chevauchement.
-Périmètre V1 (fondateur 2026-09-28) : la version pointée du plan **SEASON** seulement (les plans
-de période en sont hors scope).
+**Version jugée, règles et groupes** : conflits, relais et absences sont ceux de la version
+demandée (`?scheduleId=`), jugés avec les règles et les groupes de CETTE version — une version de période avec
+les siens (`PeriodConstraintSelector`), la version en vigueur du planning de saison avec ceux figés à la validation, une
+version de travail du planning de saison avec les règles permanentes de travail de son plan. Sans
+`scheduleId`, la version en vigueur. Un `scheduleId` d'un autre club, inconnu ou mal formé répond le même 404. Limite
+écrite : les absences de la version en vigueur lisent les groupes de travail du plan, alors que ses conflits et ses
+relais lisent les groupes figés par la porte.
 
 **Relais de l'adjoint (chantier H)** : une paire dédoublante où la personne est un **coach de
 séance** de l'équipe REJOINTE (la plus tardive — un joueur n'est jamais « ouvert » par un adjoint)
@@ -68,8 +73,8 @@ jamais mélangés aux conflits.
 indisponibles au début ne ferme plus rien au moteur (elle est jugée seule quand ses partenaires de groupe ne
 sont pas tous figés sur sa case) : les déplacements des autres séances restent possibles, et l'écart se dit à
 l'écran. `absences` (`{scheduleId, dayOfWeek, startTime, venueName, teamNames, coachNames}`, toujours présent,
-calculé même sans paire en conflit) suit la version AFFICHÉE : `?scheduleId=` (optionnel ; absent = version
-pointée ; autre club ou inconnu = 404) alors que `conflicts` et `relays` restent ceux de la version pointée.
+calculé même sans paire en conflit) suit la version AFFICHÉE, comme `conflicts` et `relays` : `?scheduleId=` (optionnel ; absent = version
+en vigueur).
 Candidats = principaux de l'équipe et des partenaires de groupe figés sur la même case
 (`CoachDoubleBookingDetector::sessionsWithoutAnyCoachAtStart`) ; un adjoint n'est jamais candidat, un coach
 nommé périmé est ignoré, une équipe sans principal ne déclenche rien. Les indisponibilités lues sont celles de
@@ -78,8 +83,7 @@ datée d'un autre moment n'alerte pas. Rendu : `PlacedAbsencesNotice` (`planning
 `warning`, « Une séance sans coach » / « N séances sans coach »), dès qu'une version est affichée, via `usePlacedConflicts(scheduleId)` (clé `["training","placed-conflicts", scheduleId ?? "season"]`,
 invalidée par préfixe après un déplacement).
 
-`GET /api/training/placed-conflicts` (club-scopé, réservé gestionnaire — déclaré,
-refusé 403 au Membre par le contrôle central avant le contrôleur) rend `{seasonPlanChosen, conflicts,
+`GET /api/training/placed-conflicts` (club-scopé, lecture ouverte à tout membre actif, Membre compris) rend `{seasonPlanChosen, conflicts,
 relays, absences}` : `seasonPlanChosen: false` (aucune version pointée) veut dire « pas de planning en
 vigueur à scanner » — `conflicts: []` n'y signifie alors **pas** « tout va bien ». Un relais toléré
 sort de `conflicts` et entre dans `relays` (`{personId, personName, dayOfWeek, lateMinutes,
@@ -92,8 +96,9 @@ Trois rendus de la même primitive de présentation (`PlacedConflictsNotice`,
 (`planning/queries.ts`, `staleTime: 10 000`) :
 - l'étape Coachs du wizard (`CoachesStep`), rafraîchie après chaque mutation de lien
   coach↔équipe ou coach-joueur ;
-- le bandeau de `/planning`, page **autonome** seulement (`!embedded && !scoped`), et seulement
-  quand la version affichée est **celle en vigueur** (`isReadOnly`) ;
+- le bandeau de `/planning` : conflits et relais de la version AFFICHÉE (`usePlacedConflicts(validScheduleId)`),
+  page **autonome** seulement (`!embedded && !scoped`) — limite écrite : en vue embarquée ou en portée période,
+  seules les absences s'affichent ;
 - la pastille du bandeau de saison du cockpit (`SeasonPlanBanner`) — le nombre de **personnes**
   distinctes concernées (une personne peut porter plusieurs paires en conflit), pas le nombre de
   paires.

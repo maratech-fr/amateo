@@ -429,8 +429,8 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
   Membre voit le récapitulatif et son bouton ; `journey.spec.ts` et la référence visuelle « wizard coachs » restent à
   rejouer / régénérer (la régénération se fait une fois, avant la PR finale : `docs/testing/testing-strategy.md` §1) ;
   `LockedBanner` du Wizard reste un `<p>` fait main.
-- **Conversion à la mise en production** (à porter dans `docs/ops/deploy.md` par la dernière PR du lot conception), site
-  fermé, une seule fois :
+- **Conversion à la mise en production** (l'ordre est ici ; la procédure d'exploitation est dans `docs/ops/deploy.md`,
+  § « Mise en production du lot "conception" »), site fermé, une seule fois :
   1. `app:plans:convert-structure-links --preview`, AVANT toute migration, sur l'ancien schéma : l'aperçu est **montré au
      fondateur avant toute migration sur sa base**, après annonce et avec son accord ;
   2. site fermé, les migrations ;
@@ -456,7 +456,7 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
 
 ### Lot 12 · La structure lue en direct partout
 
-- **Plan** : écrit et validé ; PR 1 (lecteurs passés à `App\Structure\LiveStructure`, `unsavedSettings`) et PR 2 (marque à chaque écriture, bandeau unique, copie sans structure) écrites sur `lot/conception`, PR 3 à venir.
+- **Plan** : écrit et validé ; PR 1 (lecteurs passés à `App\Structure\LiveStructure`, `unsavedSettings`) et PR 2 (marque à chaque écriture, bandeau unique, copie sans structure) et PR 3 (conflits, relais et absences de la version affichée) écrites sur `lot/conception` : lot terminé.
 - **Contenu** : les autres familles de structure (équipes, gymnases, coachs, coach principal, coach-joueurs) se lisent du
   jour partout ; la copie figée du planning de saison ne garde que le planning (règles, séances, verrous). Lecteurs
   concernés : le placement des matchs, les conflits de match et le radar, la naissance et la génération des plans de période.
@@ -467,7 +467,7 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
   une séance appartient au PLANNING : il ne bouge qu'à ces deux gestes. Les règles saisies dans le planning de saison restent
   figées dans la copie (réglages de planning).
 - **Découpage** : un seul bloc en trois PR livrées l'une après l'autre (lecteurs et copie ; marque et bandeau backend ;
-  front), sans état intermédiaire. Embarque les conflits « une personne à deux endroits » sur la version en vigueur ;
+  front), sans état intermédiaire. Embarque les conflits « une personne à deux endroits », qui suivent la version affichée ;
   n'embarque pas la ligne de roadmap P4-622. Les copies existantes se convertissent après un aperçu montré au fondateur.
 - **Abus à prouver** : isolation entre clubs (lecteurs passés au direct, marque posée à chaque écriture), Membre sans droit
   sur le bandeau, saison archivée jamais réécrite.
@@ -509,7 +509,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, terminé (PR 1, 2 et 3 écrites) ; le lot 12 : plan validé, PR 1 et 2 écrites, PR 3 à venir (§3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, terminé (PR 1, 2 et 3 écrites) ; le lot 12 : plan validé, terminé (PR 1, 2 et 3 écrites, §3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le
