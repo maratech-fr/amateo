@@ -119,6 +119,14 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         yield 'gymnases' => ['plan_venues', 'plan_venue', 'venue', ['participates' => false]];
     }
 
+    /** @return iterable<string, array{0: string}> la route seule, des mêmes lignes */
+    public static function lineRouteNames(): iterable
+    {
+        foreach (self::lineRoutes() as $name => [$route]) {
+            yield $name => [$route];
+        }
+    }
+
     /**
      * Abus (lot 4, PR 3a et 3b, lignes 22 et 27 ; réécrit au lot 6, PR 8c, sur `/api/plan_teams` et `/api/plan_venues`) :
      * les lignes du plan de vacances du club A ne portent que ses équipes et ses gymnases ; le gestionnaire du club A qui
@@ -153,7 +161,7 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
      * Les lignes du plan d'un autre club ne se lisent pas, même en nommant son plan : même réponse qu'un plan inconnu,
      * jamais une liste vide (lot 6, PR 8c) ; témoin, le club B lit les siennes.
      */
-    #[DataProvider('lineRoutes')]
+    #[DataProvider('lineRouteNames')]
     public function testTheLinesOfAnotherClubAreNeverRead(string $route): void
     {
         $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . $this->b['holiday'], [], [], $this->headers($this->a));
