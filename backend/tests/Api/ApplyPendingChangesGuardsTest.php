@@ -7,10 +7,12 @@ namespace App\Tests\Api;
 use App\Entity\ClubUser;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
+use App\Entity\Season;
 use App\Entity\TeamCoach;
 use App\Entity\User;
 use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
+use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanStates;
 use App\Service\EngineClient;
@@ -29,9 +31,11 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 /**
  * Promesse (lot conception 5, PR 6, ligne 49 du plan) : « Valider ces modifications »
  * (`POST /api/schedule_plans/{id}/apply-pending-changes`), seul guichet qui écrit la version en vigueur, ne s'ouvre
- * qu'au gestionnaire du club, sur un plan de saison en vigueur dont du froid attend, hors génération, sans version de
- * travail ouverte, et sur le jeton de la liste vue. Le plan d'un autre club répond le même 404, octet pour octet, qu'un plan inconnu ; l'annonce
- * (`GET …/pending-impact`) aussi. Chaque refus n'écrit rien : la copie de la version en vigueur et ses séances restent.
+ * qu'au gestionnaire du club, sur un plan (saison ou période depuis le lot 12) dont du froid attend ou qui est marqué,
+ * hors génération, sans version de travail ouverte, hors saison archivée, et sur le jeton de la liste vue. Le plan d'un
+ * autre club répond le même 404, octet pour octet, qu'un plan inconnu ; l'annonce (`GET …/pending-impact`) et la lecture
+ * de ce qui attend (`GET …/pending-changes`) aussi. Chaque refus n'écrit rien : la copie de la version en vigueur et ses
+ * séances restent. Le geste nominal sur une période et un plan en préparation : `Api/ApplyPendingChangesOnAnyPlanTest`.
  *
  * Le Membre lit l'annonce sans que le moteur travaille (le contrôle d'incohérences est réservé au gestionnaire), cas
  * ci-dessous. Son 403 exact au geste est joué par `Security/MemberWriteSweepTest`, sa ligne de table ; le jeton d'une liste qui a
@@ -91,7 +95,10 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         self::assertGreaterThan(0, $this->engineCalls, 'gestionnaire : le contrôle demande son verdict au moteur');
     }
 
-    /** Le plan d'un autre club : même 404, même corps, qu'un plan inconnu — au geste comme à l'annonce ; rien n'est écrit chez lui. */
+    /**
+     * Le plan d'un autre club : même 404, même corps, qu'un plan inconnu — au geste, à l'annonce et à la lecture de ce
+     * qui attend (lot 12 : les trois routes valent pour tout plan) ; rien n'est écrit chez lui.
+     */
     public function testAnotherClubsPlanAnswersTheSame404AsAnUnknownOne(): void
     {
         $theirs = $this->inForceWithAPendingCoachChange();
@@ -99,7 +106,7 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         $theirCopy = $this->copyOf($theirs);
         $this->seedLoadClub('autre-club');
 
-        foreach (['POST' => 'apply-pending-changes', 'GET' => 'pending-impact'] as $method => $route) {
+        foreach ([['POST', 'apply-pending-changes'], ['GET', 'pending-impact'], ['GET', 'pending-changes']] as [$method, $route]) {
             $this->call($method, '/api/schedule_plans/' . $theirPlan . '/' . $route, ['confirmChanges' => 'jeton']);
             $foreign = [$this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent()];
             $this->call($method, '/api/schedule_plans/00000000-0000-4000-8000-0000000000aa/' . $route, ['confirmChanges' => 'jeton']);
@@ -128,15 +135,56 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         self::assertSame($slots, $this->slotsOf($inForce), 'ses séances non plus');
     }
 
-    /** Le plan d'une période : 409, le geste ne vaut que pour le plan de saison. */
-    public function testAPeriodPlanIsRefused(): void
+    /** Lot 12 : le plan d'une période validée et marquée — le geste passe pour un gestionnaire, la marque s'éteint. */
+    public function testAMarkedPeriodPlanPassesForAManager(): void
     {
-        $this->inForceWithAPendingCoachChange();
-        $periodPlan = $this->loadPeriodPlan('Vacances de Noël', '2026-12-19', '2027-01-03');
+        $periodPlan = $this->periodInForce();
+        $this->mark($periodPlan);
 
-        $this->call('POST', '/api/schedule_plans/' . $periodPlan . '/apply-pending-changes', ['confirmChanges' => 'jeton']);
+        $this->call('POST', '/api/schedule_plans/' . $periodPlan . '/apply-pending-changes', ['confirmChanges' => $this->tokenOfTheAnnouncement($periodPlan)]);
+
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertNull($this->loadScalar('SELECT structure_changed_at FROM schedule_plan WHERE id = ?', [$periodPlan]), 'la marque s\'éteint');
+    }
+
+    /** Lot 12 : un Membre, jeton de l'annonce en main, est refusé (403) sur une période marquée ; rien n'est écrit, la marque reste. */
+    public function testAMemberIsRefusedOnAMarkedPeriodPlanAndNothingIsWritten(): void
+    {
+        $periodPlan = $this->periodInForce();
+        $this->mark($periodPlan);
+        $token = $this->tokenOfTheAnnouncement($periodPlan);
+        $version = $this->em->getRepository(Schedule::class)->findOneBy(['schedulePlanId' => $periodPlan]);
+        self::assertInstanceOf(Schedule::class, $version);
+        $copy = $this->copyOf($version);
+
+        $this->call('POST', '/api/schedule_plans/' . $periodPlan . '/apply-pending-changes', ['confirmChanges' => $token], $this->memberToken());
+
+        self::assertSame(403, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertNotNull($this->loadScalar('SELECT structure_changed_at FROM schedule_plan WHERE id = ?', [$periodPlan]), 'la marque reste');
+        self::assertSame($copy, $this->copyOf($version), 'la copie de la version n\'est pas écrite');
+    }
+
+    /** Lot 12 : une saison archivée refuse le geste, même jeton en main ; ni la copie ni les séances ne changent. */
+    public function testAnArchivedSeasonIsRefusedAndNothingIsWritten(): void
+    {
+        $inForce = $this->inForceWithAPendingCoachChange();
+        $token = $this->tokenOfTheAnnouncement();
+        $this->scopeGucToClub($this->clubId);
+        // Une saison est en lecture seule par ses dates : une saison plus récente et commencée est la saison en cours.
+        $this->em->getConnection()->executeStatement('UPDATE season SET status = ?, start_date = ?, end_date = ? WHERE id = ?', [SeasonStatus::ARCHIVED->value, '2025-08-01', '2026-07-15', $this->seasonId]);
+        $this->em->persist((new Season)->setClubId($this->clubId)->setName('2026-2027 bis')->setStartDate(new DateTimeImmutable('2026-08-01'))
+            ->setEndDate(new DateTimeImmutable('2027-07-15'))->setStatus(SeasonStatus::ACTIVE));
+        $this->em->flush();
+        $this->em->clear();
+        $copy = $this->copyOf($inForce);
+        $slots = $this->slotsOf($inForce);
+
+        $this->call('POST', '/api/schedule_plans/' . $this->soclePlanId . '/apply-pending-changes', ['confirmChanges' => $token]);
 
         self::assertSame(409, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertStringContainsString('lecture seule', (string) json_encode($this->decoded(), \JSON_UNESCAPED_UNICODE), 'le refus est celui de la saison archivée');
+        self::assertSame($copy, $this->copyOf($inForce), 'la copie de la version en vigueur n\'est pas écrite');
+        self::assertSame($slots, $this->slotsOf($inForce), 'ses séances non plus');
     }
 
     /** Rien n'attend la validation : 409, aucune écriture. */
@@ -151,15 +199,22 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         self::assertSame($copy, $this->copyOf($inForce));
     }
 
-    /** Un plan de saison sans version en vigueur : 409 (rien n'attend une validation qui n'a jamais eu lieu). */
-    public function testASeasonPlanWithoutAVersionInForceIsRefused(): void
+    /**
+     * Lot 12 : un plan de saison sans version en vigueur (en préparation) — sans marque, rien n'attend : 409 ; marqué, le
+     * geste passe sur la version chargée.
+     */
+    public function testASeasonPlanWithoutAVersionInForceIsRefusedUnlessMarked(): void
     {
         $this->loadTeam('SM1');
-        $this->loadVersionOf($this->soclePlanId);
+        $this->makeLoaded($this->loadVersionOf($this->soclePlanId));
 
         $this->call('POST', '/api/schedule_plans/' . $this->soclePlanId . '/apply-pending-changes', ['confirmChanges' => 'jeton']);
+        self::assertSame(409, $this->client->getResponse()->getStatusCode(), 'sans marque : ' . $this->client->getResponse()->getContent());
 
-        self::assertSame(409, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $this->mark($this->soclePlanId);
+        $this->call('POST', '/api/schedule_plans/' . $this->soclePlanId . '/apply-pending-changes', ['confirmChanges' => $this->tokenOfTheAnnouncement()]);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'marqué : ' . $this->client->getResponse()->getContent());
+        self::assertNull($this->loadScalar('SELECT structure_changed_at FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'la marque s\'éteint');
     }
 
     /** Une génération court dans la saison : 409, la copie en vigueur reste. */
@@ -207,6 +262,27 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         );
         self::assertSame($copy, $this->copyOf($inForce), 'la copie de la version en vigueur n\'est pas écrite');
         self::assertSame($slots, $this->slotsOf($inForce), 'ses séances gardent leur coach');
+    }
+
+    /**
+     * Lot 12 : sur une période validée et marquée, une version de travail chargée ferme aussi le geste — 409
+     * `work_version_open`, la marque reste, la copie de la version en vigueur n'est pas écrite.
+     */
+    public function testRefusedOnAPeriodWhileAWorkVersionIsOpen(): void
+    {
+        $periodPlan = $this->periodInForce();
+        $inForce = $this->em->getRepository(Schedule::class)->findOneBy(['schedulePlanId' => $periodPlan]);
+        self::assertInstanceOf(Schedule::class, $inForce);
+        $this->makeLoaded($this->loadVersionOf($periodPlan));
+        $this->mark($periodPlan);
+        $copy = $this->copyOf($inForce);
+
+        $this->call('POST', '/api/schedule_plans/' . $periodPlan . '/apply-pending-changes', ['confirmChanges' => $this->tokenOfTheAnnouncement($periodPlan)]);
+
+        self::assertSame(409, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame('work_version_open', $this->decoded()['code'] ?? null);
+        self::assertNotNull($this->loadScalar('SELECT structure_changed_at FROM schedule_plan WHERE id = ?', [$periodPlan]), 'la marque reste');
+        self::assertSame($copy, $this->copyOf($inForce), 'la copie de la version en vigueur n\'est pas écrite');
     }
 
     /** Témoin du décor : le gestionnaire du club, jeton de l'annonce, rien en vol — le geste passe (200, la version en vigueur). */
@@ -272,9 +348,29 @@ final class ApplyPendingChangesGuardsTest extends WebTestCase
         return $version;
     }
 
-    private function tokenOfTheAnnouncement(): string
+    /** Une équipe ; un plan de période dont la version 1, pointée et chargée, porte sa copie : la période en vigueur. */
+    private function periodInForce(): string
     {
-        $this->call('GET', '/api/schedule_plans/' . $this->soclePlanId . '/pending-impact');
+        $this->loadTeam('SM1');
+        $planId = $this->loadPeriodPlan('Vacances de Noël', '2026-12-19', '2027-01-03');
+        $version = $this->loadVersionOf($planId);
+        $this->scopeGucToClub($this->clubId);
+        self::assertTrue(self::getContainer()->get(SchedulePlanProvisioner::class)->choose($version), 'témoin : la version 1 de la période se pointe');
+        $this->makeLoaded($version);
+
+        return $planId;
+    }
+
+    /** La marque « structure changée » du plan, posée en SQL (sa pose par les écritures de structure est prouvée ailleurs). */
+    private function mark(string $planId): void
+    {
+        $this->scopeGucToClub($this->clubId);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = now() WHERE id = ?', [$planId]);
+    }
+
+    private function tokenOfTheAnnouncement(?string $planId = null): string
+    {
+        $this->call('GET', '/api/schedule_plans/' . ($planId ?? $this->soclePlanId) . '/pending-impact');
         self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
         $token = $this->decoded()['changesToken'] ?? null;
         self::assertIsString($token);
