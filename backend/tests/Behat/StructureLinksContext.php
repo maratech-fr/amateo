@@ -200,11 +200,21 @@ final class StructureLinksContext extends BaseContext
      * pour février. La seconde passerelle, jamais touchée, est portée partout, préférée : un geste ne vide pas la
      * demande. L'invalidation du cache de la demande, un à un : `Api/PlanRulesApiTest::
      * testACaseIsWrittenInItsOwnPlanAndItsDemandFollowsAtOnce`.
+     *
+     * Témoin d'entrée : les quatre équipes reprennent en février. Une équipe écartée de la période (par défaut, seuls les
+     * rangs S et A reprennent aux vacances, `PlanTeamSelectionSeeder::keptTeamIds`) sort de la demande avec ses
+     * passerelles, quelle que soit la case.
      */
     #[Then('/^après chacun de ces gestes, dans l\'ordre, la demande de chaque planning porte « (?P<link>[^»]+) » ainsi, et « (?P<witness>[^»]+) » toujours$/u')]
     public function laDemandeDeChaquePlanningSuitSaCase(string $link, string $witness, TableNode $table): void
     {
         $plans = ['planning de saison' => $this->seasonPlanId(), 'vacances de février' => $this->periodPlanIds['février']];
+        foreach ([...$this->teamsOf($link), ...$this->teamsOf($witness)] as $teamId) {
+            $kept = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM plan_team WHERE schedule_plan_id=\'%s\' AND team_id=\'%s\' AND participates', $plans['vacances de février'], $teamId), admin: true);
+            if ('1' !== $kept) {
+                throw new RuntimeException(\sprintf('témoin : l\'équipe %s devrait reprendre aux vacances de février (rang S ou A), sinon ses passerelles sortent de la demande', array_search($teamId, $this->smallClubTeamIds, true)));
+            }
+        }
         foreach ($table->getColumnsHash() as $row) {
             if (1 === preg_match('/^je la (?P<geste>décoche|recoche|passe en obligatoire|passe en préférée) dans (?:le |les )(?P<plan>planning de saison|vacances de février)$/u', $row['geste'], $m)) {
                 $this->writeSmallClubLinkCase($plans[$m['plan']], $this->linkIds[$link], match ($m['geste']) {

@@ -32,9 +32,10 @@ Fonctionnalité: Les passerelles vivent dans la structure
     Alors les vacances de Pâques sont à revoir
 
   Scénario: Décocher une passerelle ou changer son intensité dans un planning ne change que la demande de ce planning
-    Étant donné un petit club dont le planning de saison est validé avec les passerelles « U17F1 ↔ U15F1 » et « U15M1 ↔ U13M1 » cochées
+    Les quatre équipes sont des rangs S et A, les seules qui reprennent par défaut aux vacances.
+    Étant donné un petit club dont le planning de saison est validé avec les passerelles « SM1 ↔ SF1 » et « U20M1 ↔ U17M1 » cochées
     Et les vacances de février préparées avec une version
-    Alors après chacun de ces gestes, dans l'ordre, la demande de chaque planning porte « U17F1 ↔ U15F1 » ainsi, et « U15M1 ↔ U13M1 » toujours
+    Alors après chacun de ces gestes, dans l'ordre, la demande de chaque planning porte « SM1 ↔ SF1 » ainsi, et « U20M1 ↔ U17M1 » toujours
       | geste                                                   | planning de saison | vacances de février |
       | aucun                                                   | préférée           | préférée            |
       | je la décoche dans le planning de saison                | absente            | préférée            |
