@@ -515,7 +515,7 @@ export function RadarPanel({ entries, holidays, publicHolidays, publicHolidaysLo
       {/* Bulle, PR 2 — « La structure du club a changé : ce planning est à revoir. » : un planning marqué par le
           serveur, planning de saison compris. */}
       {structureChangedPlans.map((p) => (
-        <StructureChangedCard key={`structure-${p.id}`} plan={p} />
+        <StructureChangedCard key={`structure-${p.id}`} plan={p} onView={viewOverlay} />
       ))}
 
       {zone === null && !zoneLoading ? (

@@ -241,16 +241,17 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
   // l'écran annonce.
   const reworkMutation = useReworkSchedule();
   const [reworkOpen, setReworkOpen] = useState(false);
-  const pendingChanges = usePendingChanges(!embedded && !scoped && null !== selectedSchedule && isSeasonPlanType(selectedSchedule.planType) ? selectedSchedule.schedulePlanId : null);
-  const seasonInForce = schedules.find((s) => true === s.isChosen && isSeasonPlanType(s.planType)) ?? null;
-  // Lot 5, PR 6 — « Ne pas retravailler le planning », sans régénérer : offert quand du froid attend (pas une simple version
-  // de travail). L'annonce, contrôle d'incohérences compris, ne se lit qu'à l'ouverture du dialogue.
+  // Lot 12 — ce qui attend se lit sur le plan AFFICHÉ, de saison comme de période : le serveur dit s'il est à revoir
+  // (`review`) et quels gestes il offre (`canApply`, `canRework`).
+  const reviewPlanId = !embedded && !scoped && null !== selectedSchedule ? selectedSchedule.schedulePlanId : null;
+  const pendingChanges = usePendingChanges(reviewPlanId);
+  // Lot 5, PR 6 — « Ne pas retravailler le planning », sans régénérer. L'annonce, contrôle d'incohérences compris, ne se
+  // lit qu'à l'ouverture du dialogue.
   const [applyOpen, setApplyOpen] = useState(false);
-  const pendingImpact = usePendingImpact(applyOpen ? (seasonInForce?.schedulePlanId ?? null) : null);
+  const pendingImpact = usePendingImpact(applyOpen ? reviewPlanId : null);
   const applyMutation = useApplyPendingChanges();
-  const coldPending = (pendingChanges.data?.changes ?? []).length > 0;
   const applyPending = () => {
-    const planId = seasonInForce?.schedulePlanId ?? null;
+    const planId = reviewPlanId;
     const token = pendingImpact.data?.changesToken;
     if (null === planId || undefined === token) {
       return;
@@ -305,10 +306,9 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
     const full = (allSchedulePlans ?? []).find((p) => p.id === displayedPlan.id);
     return undefined !== full && "CLOSURE" === full.type ? full : null;
   }, [displayedPlan, allSchedulePlans]);
-  // Bulle, PR 2 — le plan de la version affichée, marqué « à revoir » par le serveur (`structureChanged`) : son bandeau,
-  // et le bandeau « périmé » ne redit plus « vos données ont changé ».
-  const structurePlanId = selectedSchedule?.schedulePlanId ?? displayedPlan?.id ?? null;
-  const structureMarked = null !== structurePlanId && true === (allSchedulePlans ?? []).find((p) => p.id === structurePlanId)?.structureChanged;
+  // Lot 12 — le plan affiché est à revoir pour sa structure (servi par le serveur) : le bandeau « périmé » ne redit plus
+  // « vos données ont changé ».
+  const structureMarked = "structure" === pendingChanges.data?.review;
   const [datesPlan, setDatesPlan] = useState<SchedulePlan | null>(null);
   const isGenerating = null !== selectedSchedule && IN_FLIGHT.includes(selectedSchedule.status);
   // Lot C (défaut terrain fondateur 2026-08-21) — l'écran de génération s'affiche dès qu'une
@@ -407,8 +407,8 @@ export function usePlanningData(embedded: boolean, scopePlanId: string | null, c
     seasonRegenConfirm, setSeasonRegenConfirm, editedRegenConfirm, setEditedRegenConfirm, overlayRegenConfirm, setOverlayRegenConfirm,
     mutualizeMutation, mutualizeOpen, setMutualizeOpen, mutualizeError, setMutualizeError, diagnosticsCollapsed, setDiagnosticsCollapsed,
     validateOpen, setValidateOpen, validateMutation, orphanImpact, announcement, validate,
-    selectedSchedule, reworkOpen, setReworkOpen, pendingChanges, seasonInForce, applyOpen, setApplyOpen, pendingImpact, applyMutation, coldPending, applyPending, rework,
-    editingPlanningName, setEditingPlanningName, renamePlanning, overlayDeleteEntryId, displayedPlan, displayedPlanName, displayedClosurePlan, structurePlanId, structureMarked, datesPlan, setDatesPlan,
+    selectedSchedule, reworkOpen, setReworkOpen, pendingChanges, applyOpen, setApplyOpen, pendingImpact, applyMutation, applyPending, rework,
+    editingPlanningName, setEditingPlanningName, renamePlanning, overlayDeleteEntryId, displayedPlan, displayedPlanName, displayedClosurePlan, structureMarked, datesPlan, setDatesPlan,
     showGenerationWaiting, isReadOnly, canManage, gesturesReadOnly, notLoaded, loadBlockedReason, gesturesBlockedReason, loadedVersion, loadedLabel, showNotLoadedBanner, laterVersionId, openWorkVersionId,
     structureChanged, regenerateDisabled, unsavedSettingsLost, actionBusy,
   };

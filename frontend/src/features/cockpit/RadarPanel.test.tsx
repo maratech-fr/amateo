@@ -90,8 +90,6 @@ const markPlanAlertSeen = vi.fn();
 
 vi.mock("./queries", () => ({
   useMarkPlanAlertSeen: () => ({ mutate: markPlanAlertSeen, mutateAsync: markPlanAlertSeen, isPending: false }),
-  // Lot 12 : le hook disparaît avec la carte « J'ai vu » ; ce bouchon garde le rouge sur une ASSERTION tant que la prod l'appelle (neo le retire avec le hook).
-  useMarkStructureSeen: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
   useCreateHolidayPeriod: () => ({ mutate: createHolidayMutate, mutateAsync: createHolidayMutateAsync, isPending: false }),
   useCreateWeekChildren: () => ({ mutate: createWeekChildrenMutate, isPending: false }),
   useCreatePeriodPlan: () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),

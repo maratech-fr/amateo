@@ -162,14 +162,12 @@ export const PLANNING_TEXTS = {
     }
   },
   validateKeepsPeriodPlans: "Vos plannings de période gardent leurs règles, leur grille et leurs séances.",
-  // Chantier « bulle », PR 2 — sous la liste, quand elle porte un changement de structure (équipe, gymnase, coach).
-  validateStructureNote: "Ceux que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
-  // Même annonce, autonome, dans « Ne pas retravailler le planning ».
-  applyStructureNote: "Les plannings de période que ces changements concernent afficheront « La structure du club a changé : ce planning est à revoir. »",
   // Bandeau de /planning d'un planning marqué par le serveur (même phrase que la carte de l'accueil).
   structureChangedNotice: COCKPIT_TEXTS.structureChangedNotice,
-  coachTakesOver: (team: string, coach: string): string => `Les séances de ${team} sont désormais tenues par ${coach}.`,
-  noMainCoachAnyMore: (team: string): string => `Les séances de ${team} n'ont plus de coach principal.`,
+  coachTakesOver: (team: string, coach: string, sessions: number): string =>
+    (1 === sessions ? `1 séance de ${team} est désormais tenue par ${coach}.` : `${sessions} séances de ${team} sont désormais tenues par ${coach}.`),
+  noMainCoachAnyMore: (team: string, sessions: number): string =>
+    (1 === sessions ? `1 séance de ${team} n'a plus de coach.` : `${sessions} séances de ${team} n'ont plus de coach.`),
   changesToConfirmAgain: "Ce qui change a bougé depuis l'annonce : relisez la liste avant de confirmer.",
   planningViewLabel: "Vue du planning",
   generating: "Génération…",

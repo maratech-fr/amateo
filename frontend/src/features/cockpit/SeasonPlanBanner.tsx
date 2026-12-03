@@ -105,7 +105,11 @@ export function SeasonPlanBanner({ schedules, socleValidated, loading = false, e
                   {COCKPIT_TEXTS.conflictedPeoplePill(conflictedPeople)}
                 </StatusPill>
               ) : null}
-              {true === pendingChanges?.pending ? <StatusPill variant="warning">{COCKPIT_TEXTS.pendingChangesPill}</StatusPill> : null}
+              {null !== (pendingChanges?.review ?? null) ? (
+                <StatusPill variant="warning">{COCKPIT_TEXTS.toReviewPill}</StatusPill>
+              ) : true === pendingChanges?.pending ? (
+                <StatusPill variant="warning">{COCKPIT_TEXTS.pendingChangesPill}</StatusPill>
+              ) : null}
               {relayCount > 0 ? (
                 <StatusPill variant="warning" icon={<CalendarClock className="size-3.5 shrink-0 text-warning" aria-hidden="true" />}>
                   {COCKPIT_TEXTS.relayPill(relayCount)}

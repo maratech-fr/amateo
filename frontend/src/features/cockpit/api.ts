@@ -132,8 +132,8 @@ export interface SchedulePlan {
   radarDismissed?: boolean;
   /**
    * Chantier « bulle », PR 2 — CALCULÉ par le serveur, pour tout plan (saison comprise) : la structure du club a
-   * changé pour ce planning, il est « à revoir » (faux pour une période terminée). Éteint par « J'ai vu »
-   * ({@link markStructureSeen}) ou une version réussie née après.
+   * changé pour ce planning, il est « à revoir » (faux pour une période terminée). Éteint par « Ne pas retravailler le
+   * planning » ou une version réussie née après.
    */
   structureChanged?: boolean;
 }
@@ -145,10 +145,6 @@ export type PlanAlert = { kind: "auto_validated"; chosenVersionNumber: number; k
 /** « J'ai vu » : le club a vu l'alerte `kind` de ce planning de période (vaut pour tout le club). */
 export const markPlanAlertSeen = (planId: string, kind: PlanAlertKind): Promise<{ id: string; alertSeenDate: string }> =>
   api.post(`schedule_plans/${planId}/alert-seen`, { json: { kind } }).json<{ id: string; alertSeenDate: string }>();
-
-/** « J'ai vu » sur « La structure du club a changé » : n'éteint que cette marque (vaut pour tout le club). */
-export const markStructureSeen = (planId: string): Promise<{ id: string }> =>
-  api.post(`schedule_plans/${planId}/alert-seen`, { json: { kind: "structure_changed" } }).json<{ id: string }>();
 
 /** Le plan d'une période. null si l'entrée n'en porte pas (cutoff/mutualisation — inv. 9). */
 export const getSchedulePlanForEntry = async (calendarEntryId: string): Promise<SchedulePlan | null> => {

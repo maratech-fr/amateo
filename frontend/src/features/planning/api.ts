@@ -1112,6 +1112,12 @@ export interface PendingChanges {
   pending: boolean;
   hasWorkVersion: boolean;
   changes: { family: string; count: number; cold: boolean }[];
+  /** Lot 12 — le planning est à revoir : sa structure a changé (`structure`), ou ses réglages attendent (`settings`). */
+  review: "structure" | "settings" | null;
+  /** « Ne pas retravailler le planning » est offert (calculé serveur). */
+  canApply: boolean;
+  /** « Retravailler » est offert (calculé serveur). */
+  canRework: boolean;
 }
 
 /**
@@ -1270,8 +1276,6 @@ export interface ValidateChange {
   family: string;
   count: number;
   cold: boolean;
-  /** Bulle, PR 2 — SERVI : la ligne porte de la structure ; validée, les plannings de période concernés seront « à revoir ». */
-  structure: boolean;
 }
 
 /** Lot 5 — une équipe dont le coach principal change, et le coach qui tiendra ses séances (null : l'équipe n'a plus
@@ -1281,6 +1285,8 @@ export interface ValidateCoachChange {
   teamName: string;
   coachId: string | null;
   coachName: string | null;
+  /** Lot 12 — le nombre de séances de l'équipe que ce changement touche. */
+  sessions: number;
 }
 
 /** P2-52 — combien de matchs perdront leur salle si l'on VALIDE ce planning (gymnase disparu),
