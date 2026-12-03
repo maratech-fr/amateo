@@ -18677,6 +18677,261 @@
                 "summary": "Impact of unchecking this team from this plan, computed server-side"
             }
         },
+        "/api/plan_team_links": {
+            "get": {
+                "operationId": "api_plan_team_links_get_collection",
+                "tags": [
+                    "PlanTeamLink"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanTeamLink collection",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "type": "object",
+                                    "description": "PlanTeamLink.jsonld collection.",
+                                    "allOf": [
+                                        {
+                                            "$ref": "#/components/schemas/HydraCollectionBaseSchemaNoPagination"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "member"
+                                            ],
+                                            "properties": {
+                                                "member": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/PlanTeamLink.jsonld"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanTeamLink"
+                                    }
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/PlanTeamLink.html"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "summary": "Retrieves the collection of PlanTeamLink resources.",
+                "description": "Retrieves the collection of PlanTeamLink resources.",
+                "parameters": []
+            }
+        },
+        "/api/plan_team_links/{id}": {
+            "get": {
+                "operationId": "api_plan_team_links_id_get",
+                "tags": [
+                    "PlanTeamLink"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanTeamLink resource",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeamLink.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeamLink"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeamLink.html"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Retrieves a PlanTeamLink resource.",
+                "description": "Retrieves a PlanTeamLink resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanTeamLink identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ]
+            },
+            "put": {
+                "operationId": "api_plan_team_links_id_put",
+                "tags": [
+                    "PlanTeamLink"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PlanTeamLink resource updated",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeamLink.jsonld"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeamLink"
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlanTeamLink.html"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "400": {
+                        "description": "Invalid input",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "422": {
+                        "description": "An error occurred",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConstraintViolation"
+                                }
+                            }
+                        },
+                        "links": {}
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/ld+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error.jsonld"
+                                }
+                            },
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "links": {}
+                    }
+                },
+                "summary": "Replaces the PlanTeamLink resource.",
+                "description": "Replaces the PlanTeamLink resource.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "PlanTeamLink identifier",
+                        "required": true,
+                        "deprecated": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "style": "simple",
+                        "explode": false
+                    }
+                ],
+                "requestBody": {
+                    "description": "The updated PlanTeamLink resource",
+                    "content": {
+                        "application/ld+json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanTeamLink.PlanTeamLinkInput"
+                            }
+                        },
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanTeamLink.PlanTeamLinkInput"
+                            }
+                        },
+                        "text/html": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlanTeamLink.PlanTeamLinkInput"
+                            }
+                        }
+                    },
+                    "required": true
+                }
+            }
+        },
         "/api/plan_venues": {
             "get": {
                 "operationId": "api_plan_venues_get_collection",
@@ -33533,6 +33788,117 @@
                 ],
                 "description": "La case d'une \u00e9quipe dans un planning, planning de saison compris : la ligne de l'\u00e9quipe dans ce plan (participe,\ns\u00e9ances par semaine, s\u00e9ances par jour). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ; une ligne\ns'\u00e9crit en partie (un champ absent garde sa valeur). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre ligne."
             },
+            "PlanTeamLink": {
+                "type": "object",
+                "description": "La case d'une passerelle dans un planning, planning de saison compris : la passerelle compte-t-elle dans ce planning,\net \u00e0 quelle intensit\u00e9 (pr\u00e9f\u00e9r\u00e9e ou obligatoire). La passerelle elle-m\u00eame (ses deux \u00e9quipes, son type) vit dans la\nstructure de la saison (`/api/team_links`). La liste se lit par planning (`?schedulePlanId=`) ; sans planning nomm\u00e9,\ncelles du planning de saison. Une case s'\u00e9crit en partie (un champ absent garde sa valeur) ; elle na\u00eet avec son\nplanning ou sa passerelle et part avec eux, jamais par l'API.",
+                "properties": {
+                    "id": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "schedulePlanId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "teamLinkId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "participates": {
+                        "default": true,
+                        "type": "boolean"
+                    },
+                    "trainingIntensity": {
+                        "description": "PREFERRED (pr\u00e9f\u00e9r\u00e9e) ou HARD (obligatoire).",
+                        "default": "",
+                        "type": "string"
+                    }
+                }
+            },
+            "PlanTeamLink.PlanTeamLinkInput": {
+                "type": "object",
+                "description": "La case d'une passerelle dans un planning, planning de saison compris : la passerelle compte-t-elle dans ce planning,\net \u00e0 quelle intensit\u00e9 (pr\u00e9f\u00e9r\u00e9e ou obligatoire). La passerelle elle-m\u00eame (ses deux \u00e9quipes, son type) vit dans la\nstructure de la saison (`/api/team_links`). La liste se lit par planning (`?schedulePlanId=`) ; sans planning nomm\u00e9,\ncelles du planning de saison. Une case s'\u00e9crit en partie (un champ absent garde sa valeur) ; elle na\u00eet avec son\nplanning ou sa passerelle et part avec eux, jamais par l'API.",
+                "properties": {
+                    "participates": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ]
+                    },
+                    "trainingIntensity": {
+                        "enum": [
+                            "HARD",
+                            "PREFERRED"
+                        ],
+                        "description": "PREFERRED (pr\u00e9f\u00e9r\u00e9e) ou HARD (obligatoire).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "PlanTeamLink.html": {
+                "type": "object",
+                "description": "La case d'une passerelle dans un planning, planning de saison compris : la passerelle compte-t-elle dans ce planning,\net \u00e0 quelle intensit\u00e9 (pr\u00e9f\u00e9r\u00e9e ou obligatoire). La passerelle elle-m\u00eame (ses deux \u00e9quipes, son type) vit dans la\nstructure de la saison (`/api/team_links`). La liste se lit par planning (`?schedulePlanId=`) ; sans planning nomm\u00e9,\ncelles du planning de saison. Une case s'\u00e9crit en partie (un champ absent garde sa valeur) ; elle na\u00eet avec son\nplanning ou sa passerelle et part avec eux, jamais par l'API.",
+                "properties": {
+                    "id": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "schedulePlanId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "teamLinkId": {
+                        "default": "",
+                        "type": "string"
+                    },
+                    "participates": {
+                        "default": true,
+                        "type": "boolean"
+                    },
+                    "trainingIntensity": {
+                        "description": "PREFERRED (pr\u00e9f\u00e9r\u00e9e) ou HARD (obligatoire).",
+                        "default": "",
+                        "type": "string"
+                    }
+                }
+            },
+            "PlanTeamLink.jsonld": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/HydraItemBaseSchema"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "schedulePlanId": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "teamLinkId": {
+                                "default": "",
+                                "type": "string"
+                            },
+                            "participates": {
+                                "default": true,
+                                "type": "boolean"
+                            },
+                            "trainingIntensity": {
+                                "description": "PREFERRED (pr\u00e9f\u00e9r\u00e9e) ou HARD (obligatoire).",
+                                "default": "",
+                                "type": "string"
+                            }
+                        }
+                    }
+                ],
+                "description": "La case d'une passerelle dans un planning, planning de saison compris : la passerelle compte-t-elle dans ce planning,\net \u00e0 quelle intensit\u00e9 (pr\u00e9f\u00e9r\u00e9e ou obligatoire). La passerelle elle-m\u00eame (ses deux \u00e9quipes, son type) vit dans la\nstructure de la saison (`/api/team_links`). La liste se lit par planning (`?schedulePlanId=`) ; sans planning nomm\u00e9,\ncelles du planning de saison. Une case s'\u00e9crit en partie (un champ absent garde sa valeur) ; elle na\u00eet avec son\nplanning ou sa passerelle et part avec eux, jamais par l'API."
+            },
             "PlanVenue": {
                 "type": "object",
                 "description": "La case d'un gymnase dans un planning, planning de saison compris : la ligne du gymnase dans ce plan (participe ; dans\nune p\u00e9riode, la fermeture lev\u00e9e et le masque de jours). La liste se lit par plan (`?schedulePlanId=`, obligatoire) ;\nune ligne s'\u00e9crit en partie (un champ absent garde sa valeur). La fermeture et le masque ne se r\u00e8glent pas au planning\nde saison, ni les gestes de grille (`reset-grid`, `clear-grid`). Une case \u00e9crite dans un planning n'\u00e9crit aucune autre\nligne ni la grille.",
@@ -37493,7 +37859,7 @@
                     },
                     "schedulePlanId": {
                         "format": "uuid",
-                        "description": "Le planning o\u00f9 la passerelle se cr\u00e9e, planning de saison compris ; nul ou absent : 422. Ignor\u00e9 en modification.",
+                        "description": "Jamais lu : une passerelle se cr\u00e9e dans la structure du club, pas dans un planning ; renseign\u00e9, refus\u00e9 422.",
                         "externalDocs": {
                             "url": "https://schema.org/identifier"
                         },
@@ -39779,6 +40145,10 @@
         {
             "name": "MatchConstraint",
             "description": "Une R\u00c8GLE DE MATCH du club, \u00e9ditable par le gestionnaire (section Club de l'\u00e9cran\ndes contraintes de match). CRUD r\u00e9serv\u00e9 au gestionnaire. `daysOfWeek` = jours ISO\ncouverts ; `kickoffMin`/`kickoffMax` bornent le coup d'envoi (HH:MM), chacune\nfacultative. `scope` CLUB en \u2462 (TEAM/COACH \u00e0 venir)."
+        },
+        {
+            "name": "PlanTeamLink",
+            "description": "La case d'une passerelle dans un planning, planning de saison compris : la passerelle compte-t-elle dans ce planning,\net \u00e0 quelle intensit\u00e9 (pr\u00e9f\u00e9r\u00e9e ou obligatoire). La passerelle elle-m\u00eame (ses deux \u00e9quipes, son type) vit dans la\nstructure de la saison (`/api/team_links`). La liste se lit par planning (`?schedulePlanId=`) ; sans planning nomm\u00e9,\ncelles du planning de saison. Une case s'\u00e9crit en partie (un champ absent garde sa valeur) ; elle na\u00eet avec son\nplanning ou sa passerelle et part avec eux, jamais par l'API."
         },
         {
             "name": "PlanTeam",

@@ -19,7 +19,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * {@see SchedulePlanProvisioner} ; {@see PlanComposition} écrit par cette classe, qu'il ne peut joindre autrement (le
  * provisionneur dépend de lui).
  *
- * Trois écrivains : la suppression d'une équipe, d'un gymnase ou d'un coach (les plans touchés), la ligne posée décochée
+ * Trois écrivains : la suppression d'une équipe, d'un gymnase, d'un coach (les plans touchés) ou d'une passerelle (les
+ * périodes où sa case est cochée), la ligne posée décochée
  * d'un objet créé depuis ({@see PlanComposition::ensureLines}), la validation d'un changement de structure (les plans de
  * période où l'objet est coché). Deux extinctions : « J'ai vu », une version réussie du plan née après la marque.
  *
@@ -105,6 +106,18 @@ final readonly class StructureMark
             'SELECT p.id FROM schedule_plan p WHERE p.club_id = :club AND p.season_id = :season AND p.type <> \'SEASON\' AND (' . implode(' OR ', $checked) . ')',
             $parameters,
             $types,
+        )));
+    }
+
+    /**
+     * La suppression d'une passerelle (lot 11), appelée avant elle : marque les plans de période où sa case est cochée —
+     * jamais le planning de saison, jamais une période où elle est décochée.
+     */
+    public function markWhereLinkChecked(string $teamLinkId): void
+    {
+        $this->markNow(array_map(strval(...), $this->entityManager->getConnection()->fetchFirstColumn(
+            'SELECT p.id FROM schedule_plan p WHERE p.type <> \'SEASON\' AND EXISTS (SELECT 1 FROM plan_team_link l WHERE l.schedule_plan_id = p.id AND l.participates AND l.team_link_id = :link)',
+            ['link' => $teamLinkId],
         )));
     }
 

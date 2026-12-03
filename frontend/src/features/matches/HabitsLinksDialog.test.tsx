@@ -52,7 +52,7 @@ describe("HabitsLinksDialog — l'intensité d'entraînement d'une passerelle (l
 
     await pickListboxOption(user, "Première équipe du lien", "SM1"); // t1
     await pickListboxOption(user, "Seconde équipe du lien", "SM2"); // t2
-    await user.selectOptions(screen.getByLabelText("Intensité d'entraînement du lien"), "HARD");
+    await user.selectOptions(screen.getByLabelText("Intensité de départ"), "HARD");
     await user.click(screen.getByRole("button", { name: "Ajouter la passerelle" }));
 
     expect(createLink).toHaveBeenCalledWith({ teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "HARD" });

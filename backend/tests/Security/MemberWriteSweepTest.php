@@ -134,6 +134,7 @@ final class MemberWriteSweepTest extends WebTestCase
         'PUT /api/team_match_habits/{id}' => ['/api/team_match_habits/{team_match_habit}', '@get', 403],
         'DELETE /api/team_match_habits/{id}' => ['/api/team_match_habits/{team_match_habit}', null, 403],
         'PUT /api/plan_teams/{id}' => ['/api/plan_teams/{plan_team}', '{"participates":false}', 403],
+        'PUT /api/plan_team_links/{id}' => ['/api/plan_team_links/{plan_team_link}', '{"participates":false}', 403],
         'PUT /api/plan_venues/{id}' => ['/api/plan_venues/{plan_venue}', '{"participates":false}', 403],
         'POST /api/plan_venues/{id}/reset-grid' => ['/api/plan_venues/{plan_venue}/reset-grid', '{}', 403],
         'POST /api/plan_venues/{id}/clear-grid' => ['/api/plan_venues/{plan_venue}/clear-grid', '{}', 403],

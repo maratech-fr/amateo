@@ -420,11 +420,11 @@ interface TeamsEditorProps {
   canDelete: boolean;
   /**
    * Le plan de période ouvert au Wizard : ses colonnes portent les séances et le plafond (la ligne n'affiche plus ceux de
-   * la saison), la mutualisation et ses totaux sont ceux du plan, et la modale Liens s'y ancre, passerelles en lecture et
+   * la saison), la mutualisation et ses totaux sont ceux du plan, et la modale Liens s'y ancre (mutualisation) et
    * équipes décochées non offertes.
    */
   periodPlan?: { id: string; sessionsOf: (team: Team) => number };
-  /** Le planning ouvert au Wizard (saison ou période) : la modale Liens y liste les passerelles du club en lecture. Absent (« Structure du club ») : elles s'y éditent. */
+  /** Le planning ouvert au Wizard (saison ou période) : la modale Liens y coche les passerelles du club pour ce planning. Absent (« Structure du club ») : elles s'y éditent. */
   linksPlanId?: string;
 }
 
@@ -1090,7 +1090,7 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
         onCancel={() => setToDelete(null)}
       />
       {/* P2-45 — la modale Liens de l'équipe : mutualisation du plan ouvert (socle en saison, schedulePlanId null ; le
-          plan dans une période, équipes décochées non offertes) ; passerelles du club, en lecture dans un Wizard. */}
+          plan dans une période, équipes décochées non offertes) ; passerelles du club, cochées par planning dans un Wizard. */}
       {null !== linksTeam ? (
         <TeamLinksModal
           team={linksTeam}
@@ -1098,6 +1098,7 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
           tiers={tiers}
           schedulePlanId={planAnchor}
           linksMode={undefined === linksPlanId ? "structure" : "plan"}
+          linksPlanId={linksPlanId}
           pausedTeamIds={inPeriod ? pausedTeamIds : undefined}
           onClose={() => setLinksTeam(null)}
         />

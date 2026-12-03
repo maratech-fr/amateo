@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "@/shared/components/ui/button";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
@@ -7,11 +7,12 @@ import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { Select } from "@/shared/components/ui/select";
 import { TeamSelect } from "@/shared/components/ui/team-select";
 import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
+import { useSocleValidated } from "@/shared/lib/socle";
 import type { TeamLike, TierLike } from "@/shared/lib/teamTiers";
 import { useCanManage } from "@/shared/session/queries";
 
 import type { TeamLink, TeamLinkType } from "./api";
-import { useCreateTeamLink, useDeleteTeamLink, useTeamLinks, useUpdateTeamLink } from "./queries";
+import { useCreateTeamLink, useDeleteTeamLink, usePlanTeamLinks, useTeamLinks, useUpdatePlanTeamLink, useUpdateTeamLink } from "./queries";
 import { INTENSITY_LABEL } from "./lib/teamLinkLabel";
 import { linkableBTeams } from "./lib/linkableTeams";
 import { MATCHES_TEAM_LINKS_TEXTS as TEXTS } from "./texts/teamLinks";
@@ -30,7 +31,8 @@ function linkExample<T extends TeamLike>(teams: T[], filterTeamId: string | unde
  *  - `filterTeamId` : ne montre que les passerelles NOMMANT cette équipe, et pré-remplit
  *    l'équipe A du formulaire (l'écran s'ouvre déjà « côté » de cette équipe).
  *  - `mode` : `structure` (« Structure du club », `/matchs`) crée, règle et retire les passerelles du
- *    club ; `plan` (le Wizard d'un planning, `planId`) les LISTE en lecture et dit où elles se créent.
+ *    club ; `plan` (le Wizard d'un planning, `planId`) coche, décoche et règle l'intensité de la case de
+ *    CE planning, sans créer ni retirer de passerelle.
  *  - `readOnly` : on LIT les passerelles (avec leur intensité) sans jamais les créer/modifier/supprimer.
  *    On dit POURQUOI à l'écran, sinon une section sans contrôle passe pour une panne. La liste reste
  *    en pleine lisibilité (read-only ≠ désactivé).
@@ -43,6 +45,7 @@ export function TeamLinksSection<T extends TeamLike>({
   tiers,
   filterTeamId,
   mode,
+  planId,
   readOnly: periodReadOnly = false,
 }: {
   teams: T[];
@@ -67,7 +70,15 @@ export function TeamLinksSection<T extends TeamLike>({
 
       {linksQuery.isError ? <p className="text-sm text-destructive">{TEXTS.loadError}</p> : null}
 
-      {readOnly ? (
+      {inPlan && undefined !== planId ? (
+        <PlanLinks
+          planId={planId}
+          links={filteredLinks}
+          teamName={teamName}
+          emptyText={0 === links.length ? TEXTS.noneInStructure : TEXTS.noneForTeam}
+          editable={!periodReadOnly && canManage}
+        />
+      ) : readOnly ? (
         <ReadOnlyLinks links={filteredLinks} teamName={teamName} filtered={undefined !== filterTeamId} reason={inPlan ? TEXTS.createdInStructure : TEXTS.seasonOnly} />
       ) : (
         <EditableLinks teams={teams} tiers={tiers} links={filteredLinks} teamName={teamName} filterTeamId={filterTeamId} />
@@ -101,6 +112,84 @@ function ReadOnlyLinks({ links, teamName, filtered, reason }: { links: TeamLink[
   );
 }
 
+/**
+ * Wizard d'un planning : chaque passerelle du club porte la CASE de ce planning (respectée ou non) et, cochée, son
+ * intensité dans ce planning. Ni création ni suppression : la passerelle vit dans la structure. Un Membre lit seulement.
+ */
+function PlanLinks({
+  planId,
+  links,
+  teamName,
+  emptyText,
+  editable,
+}: {
+  planId: string;
+  links: TeamLink[];
+  teamName: (id: string) => string;
+  emptyText: string;
+  editable: boolean;
+}) {
+  const planLinks = usePlanTeamLinks(planId).data ?? [];
+  const updatePlanLink = useUpdatePlanTeamLink(planId);
+  const disabled = !editable || updatePlanLink.isPending;
+  // Ordre stable (équipe A puis B) : cocher ou décocher ne déplace jamais la ligne, quel que soit l'ordre de l'API.
+  const sortedLinks = [...links].sort(
+    (x, y) => teamName(x.teamAId).localeCompare(teamName(y.teamAId)) || teamName(x.teamBId).localeCompare(teamName(y.teamBId)),
+  );
+
+  return (
+    <>
+      {/* Sans droit d'écriture (Membre, période en lecture), l'en-tête informe sans inviter à cocher. */}
+      <p className="text-xs text-muted-foreground">{editable ? TEXTS.createdInStructure : TEXTS.planReadOnly}</p>
+      {0 === links.length ? (
+        <EmptyHint className="text-xs">{emptyText}</EmptyHint>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {sortedLinks.map((link) => {
+            const a = teamName(link.teamAId);
+            const b = teamName(link.teamBId);
+            const planLink = planLinks.find((p) => p.teamLinkId === link.id);
+            return (
+              <li key={link.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-card px-2 py-1.5 text-sm">
+                <label className="flex flex-1 items-center gap-2">
+                  {undefined === planLink ? null : (
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0"
+                      aria-label={TEXTS.planCheckAria(a, b)}
+                      checked={planLink.participates}
+                      disabled={disabled}
+                      onChange={(e) => updatePlanLink.mutate({ id: planLink.id, participates: e.target.checked })}
+                    />
+                  )}
+                  <span>
+                    {a} ↔ {b} · <span className="text-muted-foreground">{"NOT_SIMULTANEOUS" === link.linkType ? TEXTS.neverTogether : TEXTS.oneAfterOther}</span>
+                  </span>
+                </label>
+                {planLink?.participates ? (
+                  <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                    {TEXTS.training}
+                    <Select
+                      aria-label={TEXTS.planIntensityAria(a, b)}
+                      wrapperClassName="w-44"
+                      value={planLink.trainingIntensity}
+                      disabled={disabled}
+                      onChange={(e) => updatePlanLink.mutate({ id: planLink.id, trainingIntensity: e.target.value as ActiveRuleIntensity })}
+                    >
+                      <option value="PREFERRED">{INTENSITY_LABEL.PREFERRED}</option>
+                      <option value="HARD">{INTENSITY_LABEL.HARD}</option>
+                    </Select>
+                  </label>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+}
+
 /** Édition (saison, et le dialog `/matchs`) : liste avec réglage d'intensité + suppression, et formulaire d'ajout. */
 function EditableLinks<T extends TeamLike>({
   teams,
@@ -118,6 +207,9 @@ function EditableLinks<T extends TeamLike>({
   const createLink = useCreateTeamLink();
   const updateLink = useUpdateTeamLink();
   const deleteLink = useDeleteTeamLink();
+  // Planning de saison validé : la confirmation de suppression dit que ses séances ne bougent pas.
+  const seasonValidated = useSocleValidated();
+  const startIntensityHelpId = useId();
 
   // Ancrée (`filterTeamId` fourni) : A est FIGÉE — un FAIT affiché en texte, pas un champ. L'état A
   // n'existe alors plus (`teamAId = filterTeamId`), impossible de créer un lien « côté SM1 » qui ne
@@ -212,55 +304,72 @@ function EditableLinks<T extends TeamLike>({
         // Correctif 4 — les CINQ champs d'ajout sur UNE ligne (grille), chacun avec son libellé
         // AU-DESSUS et aligné en bas (`items-end`) — fini « Équipe A/B » d'un côté, « Match/
         // Entraînement » de l'autre. Repli propre en écran étroit : deux colonnes qui s'empilent.
-        <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
-          {/* Équipe A — `<div>` + légende décorative (jamais `<label>` : le Listbox se nomme
-              via son `aria-label`, un `<label>` doublonnerait l'association). */}
-          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {TEXTS.teamA}
-            {anchored ? (
-              // A FIGÉE : un FAIT en texte (« SM1 ↔ … »), pas un champ désactivé (qui se lirait comme une panne).
-              <span className="flex h-9 items-center gap-1.5 text-sm">
-                <span className="sr-only">{TEXTS.anchoredHint(teamName(teamAId))}</span>
-                <span className="font-medium text-foreground">{teamName(teamAId)}</span>
-                <span aria-hidden className="text-muted-foreground">↔</span>
-              </span>
-            ) : (
-              <TeamSelect aria-label={TEXTS.firstTeamAria} wrapperClassName="w-full" teams={teams} tiers={tiers} placeholder={TEXTS.teamAPlaceholder} value={selectedA} onValueChange={setSelectedA} />
-            )}
+        // Sous la grille : ce que vaut l'intensité de départ, puis ce que vaut une passerelle neuve pour les plannings.
+        <>
+          <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
+            {/* Équipe A — `<div>` + légende décorative (jamais `<label>` : le Listbox se nomme
+                via son `aria-label`, un `<label>` doublonnerait l'association). */}
+            <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+              {TEXTS.teamA}
+              {anchored ? (
+                // A FIGÉE : un FAIT en texte (« SM1 ↔ … »), pas un champ désactivé (qui se lirait comme une panne).
+                <span className="flex h-9 items-center gap-1.5 text-sm">
+                  <span className="sr-only">{TEXTS.anchoredHint(teamName(teamAId))}</span>
+                  <span className="font-medium text-foreground">{teamName(teamAId)}</span>
+                  <span aria-hidden className="text-muted-foreground">↔</span>
+                </span>
+              ) : (
+                <TeamSelect aria-label={TEXTS.firstTeamAria} wrapperClassName="w-full" teams={teams} tiers={tiers} placeholder={TEXTS.teamAPlaceholder} value={selectedA} onValueChange={setSelectedA} />
+              )}
+            </div>
+            <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+              {TEXTS.teamB}
+              <TeamSelect aria-label={TEXTS.secondTeamAria} wrapperClassName="w-full" teams={bTeams} tiers={tiers} placeholder={TEXTS.teamBPlaceholder} value={linkTeamBId} onValueChange={setLinkTeamBId} />
+            </div>
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+              {TEXTS.matches}
+              <Select aria-label={TEXTS.linkTypeAria} wrapperClassName="w-full" value={linkType} onChange={(e) => setLinkType(e.target.value as TeamLinkType)}>
+                <option value="NOT_SIMULTANEOUS">{TEXTS.optionNeverTogether}</option>
+                <option value="BACK_TO_BACK">{TEXTS.optionOneAfterOther}</option>
+              </Select>
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+              {TEXTS.startIntensityLabel}
+              <Select
+                aria-label={TEXTS.startIntensityLabel}
+                aria-describedby={startIntensityHelpId}
+                wrapperClassName="w-full"
+                value={linkIntensity}
+                onChange={(e) => setLinkIntensity(e.target.value as ActiveRuleIntensity)}
+              >
+                <option value="PREFERRED">{INTENSITY_LABEL.PREFERRED}</option>
+                <option value="HARD">{INTENSITY_LABEL.HARD}</option>
+              </Select>
+            </label>
+            <Button
+              size="sm"
+              disabled={"" === teamAId || "" === linkTeamBId || teamAId === linkTeamBId || createLink.isPending}
+              onClick={addLink}
+            >
+              <Plus className="size-3.5" />
+              {TEXTS.add}
+            </Button>
           </div>
-          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {TEXTS.teamB}
-            <TeamSelect aria-label={TEXTS.secondTeamAria} wrapperClassName="w-full" teams={bTeams} tiers={tiers} placeholder={TEXTS.teamBPlaceholder} value={linkTeamBId} onValueChange={setLinkTeamBId} />
-          </div>
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {TEXTS.matches}
-            <Select aria-label={TEXTS.linkTypeAria} className="h-9" wrapperClassName="w-full" value={linkType} onChange={(e) => setLinkType(e.target.value as TeamLinkType)}>
-              <option value="NOT_SIMULTANEOUS">{TEXTS.optionNeverTogether}</option>
-              <option value="BACK_TO_BACK">{TEXTS.optionOneAfterOther}</option>
-            </Select>
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {TEXTS.training}
-            <Select aria-label={TEXTS.newIntensityAria} className="h-9" wrapperClassName="w-full" value={linkIntensity} onChange={(e) => setLinkIntensity(e.target.value as ActiveRuleIntensity)}>
-              <option value="PREFERRED">{INTENSITY_LABEL.PREFERRED}</option>
-              <option value="HARD">{INTENSITY_LABEL.HARD}</option>
-            </Select>
-          </label>
-          <Button
-            size="sm"
-            disabled={"" === teamAId || "" === linkTeamBId || teamAId === linkTeamBId || createLink.isPending}
-            onClick={addLink}
-          >
-            <Plus className="size-3.5" />
-            {TEXTS.add}
-          </Button>
-        </div>
+          <p id={startIntensityHelpId} className="text-xs text-muted-foreground">
+            {TEXTS.startIntensityHelp}
+          </p>
+          <p className="text-xs text-muted-foreground">{TEXTS.structureAddHelp}</p>
+        </>
       )}
 
       <ConfirmDialog
         open={null !== pendingDelete}
         title={TEXTS.deleteTitle}
-        description={pendingDelete ? TEXTS.deleteDescription(teamName(pendingDelete.teamAId), teamName(pendingDelete.teamBId)) : null}
+        description={
+          null === pendingDelete
+            ? null
+            : (seasonValidated ? TEXTS.deleteDescriptionSeasonValidated : TEXTS.deleteDescription)(teamName(pendingDelete.teamAId), teamName(pendingDelete.teamBId))
+        }
         confirmLabel={TEXTS.deleteConfirm}
         destructive
         onConfirm={() => {

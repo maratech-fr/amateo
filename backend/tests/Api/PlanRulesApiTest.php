@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Api;
 
 use App\Entity\CalendarEntry;
+use App\Entity\PlanTeamLink;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamLink;
@@ -15,6 +16,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\TeamLinkType;
 use App\Service\ClubGenerationLock;
 use App\Service\MatchPlacementLock;
+use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
@@ -47,6 +49,15 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * `generation_in_progress`) ; seul ce que le planning de saison a validé est repris. Le geste de bout en bout (février
  * remis au planning de saison, sa fermeture datée gardée, Pâques intactes, la génération qui en tient compte) :
  * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « Reprendre les règles du planning de saison… ».
+ *
+ * Lot 11, PR 2 (plan §5 « Backend, PR 2 », abus §11) : la case d'une passerelle dans un planning
+ * (`/api/plan_team_links`) se lit en nommant le plan et s'écrit seule — sa coche et son intensité, préférée ou
+ * obligatoire (`PREFERRED`/`HARD`, le vocabulaire de `/api/team_links`) ; elle ne se crée ni ne se supprime par l'API.
+ * Mêmes gardes que les règles : plan ou case d'un autre club = le 404 d'une cible inconnue, Membre 403, saison archivée
+ * 409 (forme sans tirets de l'identifiant comprise), un identifiant mal formé refusé proprement. « Reprendre » remet
+ * case et intensité de la période à celles du planning de saison en vigueur, à défaut sa case de travail (T11). Le
+ * geste de bout en bout : `les-passerelles-vivent-dans-la-structure.feature` (C2, la demande par planning) et
+ * `chaque-planning-vit-dans-sa-bulle.feature` (C5, « Reprendre »).
  *
  * Le geste de bout en bout (modifier, éteindre, supprimer une règle dans une période, et la génération qui en
  * tient compte) : `chaque-planning-vit-dans-sa-bulle.feature`. Les sweeps d'accès (`MemberWriteSweepTest`,
@@ -93,13 +104,13 @@ final class PlanRulesApiTest extends WebTestCase
     /** La passerelle SM1 ↔ SM2 de la structure de la saison. */
     private string $linkId;
 
-    /** Lire les règles du plan d'un autre club : le même 404 qu'un plan inconnu, au corps près. */
+    /** Lire les règles ou les cases de passerelle du plan d'un autre club : le même 404 qu'un plan inconnu, au corps près. */
     public function testReadingAnotherClubsPlanAnswersTheSame404AsAnUnknownPlan(): void
     {
         $mine = [$this->seasonPlanId, $this->february];
         $this->seedDeletionClub('regles-du-plan-lecteur');
 
-        foreach (['constraints'] as $route) {
+        foreach (['constraints', 'plan_team_links'] as $route) {
             $this->client->request('GET', '/api/' . $route . '?schedulePlanId=' . self::UNKNOWN, [], [], $this->deletionHeaders(null, null));
             $unknown = $this->answerWithoutTrace();
             self::assertSame(404, $unknown[0], $route . ' : un plan inconnu répond 404');
@@ -111,8 +122,8 @@ final class PlanRulesApiTest extends WebTestCase
     }
 
     /**
-     * Modifier, éteindre ou supprimer la copie d'un autre club, supprimer ou modifier sa passerelle : le même 404 qu'une
-     * cible inconnue, et rien n'est écrit, ni chez lui ni chez celui qui essaie.
+     * Modifier, éteindre ou supprimer la copie d'un autre club, supprimer ou modifier sa passerelle, décocher ou durcir sa
+     * case dans un planning : le même 404 qu'une cible inconnue, et rien n'est écrit, ni chez lui ni chez celui qui essaie.
      */
     public function testWritingIntoAnotherClubsPlanAnswersTheSame404AndWritesNothing(): void
     {
@@ -129,6 +140,8 @@ final class PlanRulesApiTest extends WebTestCase
             'supprimer la copie' => ['DELETE', '/api/constraints/%s', $this->ruleCopy, null],
             'supprimer la passerelle' => ['DELETE', '/api/team_links/%s', $this->linkId, null],
             'modifier la passerelle' => ['PUT', '/api/team_links/%s', $this->linkId, $link],
+            'décocher la case de février' => ['PUT', '/api/plan_team_links/%s', $this->caseIn($this->february), ['participates' => false]],
+            'durcir la case du planning de saison' => ['PUT', '/api/plan_team_links/%s', $this->caseIn($this->seasonPlanId), ['trainingIntensity' => 'HARD']],
         ];
         foreach ($writes as $gesture => [$method, $path, $theirs, $body]) {
             $this->send($method, \sprintf($path, self::UNKNOWN), $body);
@@ -239,7 +252,10 @@ final class PlanRulesApiTest extends WebTestCase
         self::assertSame(50, $this->linkCountOfSeason($this->season->getId()), 'la 51ᵉ n\'est pas écrite');
     }
 
-    /** Un Membre lit les règles de la période et les passerelles de la structure ; il n'écrit ni les unes ni les autres. */
+    /**
+     * Un Membre lit les règles de la période, les passerelles de la structure et leurs cases dans la période ; il n'écrit
+     * ni les unes, ni les autres, ni les cases.
+     */
     public function testAMemberReadsThePlanRulesButCannotWriteThem(): void
     {
         $member = $this->memberOfClub();
@@ -257,8 +273,12 @@ final class PlanRulesApiTest extends WebTestCase
         $links = $this->responseJson();
         $links = \is_array($links['member'] ?? null) ? $links['member'] : $links;
         self::assertSame([$this->linkId], array_column($links, 'id'), 'la structure sert sa passerelle, et elle seule');
+        $cases = $this->listOf('plan_team_links', $this->february, $member);
+        self::assertSame(200, $this->httpStatus(), 'un Membre lit les cases de passerelle de février');
+        self::assertSame([$this->caseIn($this->february)], array_column($cases, 'id'), 'février sert la case de sa passerelle, et elle seule');
 
         $writes = [
+            ['PUT', '/api/plan_team_links/' . $this->caseIn($this->february), ['participates' => false]],
             ['PUT', '/api/constraints/' . $this->ruleCopy, $this->ruleBody(['isActive' => false])],
             ['DELETE', '/api/constraints/' . $this->ruleCopy, null],
             ['DELETE', '/api/team_links/' . $this->linkId, null],
@@ -273,7 +293,7 @@ final class PlanRulesApiTest extends WebTestCase
 
     /**
      * Une saison archivée est en lecture seule : modifier, supprimer une copie de sa période, supprimer ou créer une
-     * passerelle de sa structure est refusé.
+     * passerelle de sa structure, décocher ou durcir la case d'une passerelle dans l'un de ses plannings est refusé.
      */
     public function testAnArchivedSeasonRefusesEveryWriteOnItsPlans(): void
     {
@@ -282,6 +302,8 @@ final class PlanRulesApiTest extends WebTestCase
         $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
 
         $writes = [
+            ['PUT', '/api/plan_team_links/' . $this->caseIn($this->february), ['participates' => false]],
+            ['PUT', '/api/plan_team_links/' . $this->caseIn($this->seasonPlanId), ['trainingIntensity' => 'HARD']],
             ['PUT', '/api/constraints/' . $this->ruleCopy, $this->ruleBody(['isActive' => false])],
             ['DELETE', '/api/constraints/' . $this->ruleCopy, null],
             ['DELETE', '/api/team_links/' . $this->linkId, null],
@@ -297,6 +319,8 @@ final class PlanRulesApiTest extends WebTestCase
     /**
      * L'en-tête nomme la saison ouverte, le plan visé est une période de la saison archivée : refusé, et rien n'est écrit,
      * ni dans la période archivée, ni au planning de la saison ouverte (le plan nommé n'est jamais remplacé par un autre).
+     * La case d'une passerelle de la saison archivée non plus, sous son identifiant comme sous sa forme sans tirets, que
+     * la base lit comme le même identifiant : la garde de saison ne se contourne pas par l'écriture de l'identifiant.
      */
     public function testAPlanOfTheArchivedSeasonCannotBeWrittenFromTheOpenSeason(): void
     {
@@ -306,10 +330,108 @@ final class PlanRulesApiTest extends WebTestCase
 
         $this->send('PUT', '/api/constraints/' . $this->ruleCopy, $this->ruleBody(['isActive' => false]), null, $current);
         self::assertContains($this->httpStatus(), [404, 409], 'modifier une copie de la saison archivée est refusé');
+        foreach ([$this->caseIn($this->february), str_replace('-', '', $this->caseIn($this->february))] as $caseId) {
+            $this->send('PUT', '/api/plan_team_links/' . $caseId, ['participates' => false], null, $current);
+            self::assertContains($this->httpStatus(), [404, 409], 'décocher la case ' . $caseId . ' d\'une période archivée est refusé — ' . $this->client->getResponse()->getContent());
+        }
         $this->send('DELETE', '/api/team_links/' . $this->linkId, null, null, $current);
         self::assertContains($this->httpStatus(), [404, 409], 'supprimer une passerelle de la saison archivée est refusé');
 
         self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter, $currentPlan]), 'rien n\'est écrit, ni dans la saison archivée, ni dans la saison ouverte');
+    }
+
+    /**
+     * Lot 11, PR 2 (contrat §5) : la case d'une passerelle s'écrit dans son seul planning, et la demande de ce planning
+     * suit tout de suite, même mise en cache. Décocher la case du planning de saison la retire de la demande du planning
+     * de saison (déjà construite, donc en cache) ; passer celle de février en obligatoire la fait partir `MANDATORY` dans
+     * la demande de février ; Pâques ne bouge pas. Les cases se lisent par plan (sans plan : le planning de saison), sans
+     * le couple d'équipes, que porte la passerelle. Angle nommé : le contrat de la route et l'invalidation du cache ; le
+     * jumeau de bout en bout, sans cache prouvé (l'enregistrement des demandes purge avant de composer), est C2,
+     * `les-passerelles-vivent-dans-la-structure.feature`, « Décocher ou durcir une passerelle dans un planning… ».
+     */
+    public function testACaseIsWrittenInItsOwnPlanAndItsDemandFollowsAtOnce(): void
+    {
+        $seasonCase = $this->caseIn($this->seasonPlanId);
+        $februaryCase = $this->caseIn($this->february);
+        $easterBefore = $this->rulesAndLinksOf([$this->easter])[$this->easter]['cases'];
+
+        $listed = $this->itemWithId($this->listOf('plan_team_links', $this->february), $februaryCase);
+        self::assertSame(200, $this->httpStatus(), 'février sert ses cases de passerelle');
+        self::assertSame(
+            ['id' => $februaryCase, 'schedulePlanId' => $this->february, 'teamLinkId' => $this->linkId, 'participates' => true, 'trainingIntensity' => 'PREFERRED'],
+            array_intersect_key($listed ?? [], array_flip(['id', 'schedulePlanId', 'teamLinkId', 'participates', 'trainingIntensity'])),
+            'la case de février dit son plan, sa passerelle, sa coche et son intensité',
+        );
+        self::assertArrayNotHasKey('teamAId', $listed ?? [], 'la case ne sert pas le couple d\'équipes');
+        self::assertArrayNotHasKey('teamBId', $listed ?? [], 'la case ne sert pas le couple d\'équipes');
+        $this->client->request('GET', '/api/plan_team_links', [], [], $this->deletionHeaders(null, null));
+        self::assertSame(200, $this->httpStatus(), 'sans plan nommé, les cases se lisent');
+        $json = $this->responseJson();
+        self::assertSame([$seasonCase], array_column(\is_array($json['member'] ?? null) ? $json['member'] : $json, 'id'), 'sans plan nommé : les cases du planning de saison');
+
+        self::assertContains($this->linkId, array_column($this->demandOf($this->seasonPlanId), 'id'), 'décor : la demande du planning de saison porte la passerelle, et elle est en cache');
+        $this->setCase($seasonCase, false, 'PREFERRED');
+        self::assertContains($this->linkId, array_column($this->demandOf($this->seasonPlanId), 'id'), 'témoin : une écriture qui ne passe pas par l\'application laisse la demande en cache');
+        $this->setCase($seasonCase, true, 'PREFERRED');
+
+        $this->send('PUT', '/api/plan_team_links/' . $seasonCase, ['participates' => false]);
+        self::assertSame(200, $this->httpStatus(), 'décocher la passerelle au planning de saison — ' . $this->client->getResponse()->getContent());
+        self::assertSame([$seasonCase, false, 'PREFERRED'], [$this->responseJson()['id'] ?? null, $this->responseJson()['participates'] ?? null, $this->responseJson()['trainingIntensity'] ?? null], 'la réponse sert la case écrite');
+        $this->send('PUT', '/api/plan_team_links/' . $februaryCase, ['trainingIntensity' => 'HARD']);
+        self::assertSame(200, $this->httpStatus(), 'passer la passerelle en obligatoire dans février — ' . $this->client->getResponse()->getContent());
+
+        self::assertSame([false, 'PREFERRED'], $this->caseState($seasonCase), 'la case du planning de saison est décochée, son intensité intacte');
+        self::assertSame([true, 'HARD'], $this->caseState($februaryCase), 'la case de février est obligatoire, toujours cochée');
+        self::assertSame($easterBefore, $this->rulesAndLinksOf([$this->easter])[$this->easter]['cases'], 'Pâques ne bouge pas');
+        self::assertNotContains($this->linkId, array_column($this->demandOf($this->seasonPlanId), 'id'), 'la demande du planning de saison ne porte plus la passerelle : le cache a suivi');
+        self::assertSame(
+            [['id' => $this->linkId, 'teamAId' => $this->linkTeams()[0], 'teamBId' => $this->linkTeams()[1], 'intensity' => 'MANDATORY']],
+            $this->demandOf($this->february),
+            'la demande de février porte la passerelle, obligatoire',
+        );
+    }
+
+    /**
+     * Lot 11, PR 2 (abus, §6) : une case de passerelle naît avec son planning ou sa passerelle, jamais par l'API — la créer
+     * ou la supprimer est refusé ; son intensité n'a que deux valeurs, préférée ou obligatoire — « éteinte » ou une valeur
+     * inconnue répond 422. Rien n'est écrit. Témoin : la même case, passée en obligatoire, s'écrit.
+     */
+    public function testACaseIsNeitherCreatedNorDeletedAndHasTwoIntensities(): void
+    {
+        $februaryCase = $this->caseIn($this->february);
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        $this->send('POST', '/api/plan_team_links', ['schedulePlanId' => $this->february, 'teamLinkId' => $this->linkId, 'participates' => true, 'trainingIntensity' => 'PREFERRED']);
+        self::assertContains($this->httpStatus(), [404, 405, 422], 'une case ne se crée pas par l\'API — ' . $this->client->getResponse()->getContent());
+        $this->send('DELETE', '/api/plan_team_links/' . $februaryCase, null);
+        self::assertContains($this->httpStatus(), [404, 405, 422], 'une case ne se supprime pas par l\'API — ' . $this->client->getResponse()->getContent());
+        foreach (['OFF', 'TRES_FORT'] as $intensity) {
+            $this->send('PUT', '/api/plan_team_links/' . $februaryCase, ['trainingIntensity' => $intensity]);
+            self::assertSame(422, $this->httpStatus(), 'l\'intensité « ' . $intensity . ' » est refusée — ' . $this->client->getResponse()->getContent());
+        }
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+
+        $this->send('PUT', '/api/plan_team_links/' . $februaryCase, ['trainingIntensity' => 'HARD']);
+        self::assertSame(200, $this->httpStatus(), 'témoin : la même case, passée en obligatoire, s\'écrit — ' . $this->client->getResponse()->getContent());
+        self::assertSame([true, 'HARD'], $this->caseState($februaryCase), 'témoin : l\'intensité est écrite');
+    }
+
+    /**
+     * Lot 11, PR 2 (abus) : un identifiant de plan ou de case qui n'en est pas un est refusé proprement (400 ou 404, jamais
+     * 500 ni détail SQL), et rien n'est écrit. Témoin : les cases de février se lisent.
+     */
+    public function testAMalformedPlanOrCaseIdIsRefusedCleanly(): void
+    {
+        $before = $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]);
+
+        $this->client->request('GET', '/api/plan_team_links?schedulePlanId=pas-un-identifiant', [], [], $this->deletionHeaders(null, null));
+        self::assertContains($this->httpStatus(), [400, 404], 'lire les cases d\'un plan mal nommé est refusé proprement — ' . $this->client->getResponse()->getContent());
+        $this->send('PUT', '/api/plan_team_links/pas-un-identifiant', ['participates' => false]);
+        self::assertContains($this->httpStatus(), [400, 404], 'écrire une case mal nommée est refusé proprement — ' . $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->rulesAndLinksOf([$this->seasonPlanId, $this->february, $this->easter]), 'rien n\'est écrit');
+
+        $this->listOf('plan_team_links', $this->february);
+        self::assertSame(200, $this->httpStatus(), 'témoin : les cases de février se lisent');
     }
 
     /** L'ancienne route des coches de période n'existe plus : lire ou écrire par elle répond 404, et la copie ne bouge pas. */
@@ -433,13 +555,25 @@ final class PlanRulesApiTest extends WebTestCase
      * Lot 6, PR 8b2 (ligne 51, variante de la ligne 52 ; décision 11) : seul ce que le planning de saison a VALIDÉ est
      * repris. La règle validée revient dans février, telle qu'en saison (la copie éteinte et renommée dans février est
      * remplacée) ; une règle saisie depuis au planning de saison, sans valider, n'arrive pas. La réponse compte les
-     * règles reprises : 1. Pâques et le planning de saison ne bougent pas. Les cases de passerelle reprises (lot 11,
-     * T11) s'ajoutent en PR 2, avec leur compte.
+     * règles reprises : 1. Pâques et le planning de saison ne bougent pas.
+     *
+     * Lot 11, T11 : la case de chaque passerelle revient aussi. SM1 ↔ SM2, cochée et préférée dans la version validée,
+     * décochée et passée en obligatoire dans février : recochée, préférée. SM2 ↔ U15, créée depuis la validation (pas de
+     * case en vigueur), décochée au planning de saison et cochée dans février : décochée, comme la case de travail du
+     * planning de saison. La réponse compte les cases remises : 2. Le geste de bout en bout : C5,
+     * `chaque-planning-vit-dans-sa-bulle.feature`.
      */
     public function testOnlyWhatTheSeasonPlanValidatedIsRetaken(): void
     {
+        self::assertSame([true, 'PREFERRED'], $this->caseState($this->caseIn($this->seasonPlanId)), 'décor : SM1 ↔ SM2 est cochée et préférée au planning de saison');
         $this->settleSeasonPlan($this->season);
         $this->dimTheFebruaryCopy();
+        $this->setCase($this->caseIn($this->february), false, 'HARD');
+        $this->send('POST', '/api/team_links', ['teamAId' => $this->sm2->getId(), 'teamBId' => $this->u15->getId(), 'linkType' => 'NOT_SIMULTANEOUS']);
+        self::assertSame(201, $this->httpStatus(), 'décor : une passerelle se crée après la validation — ' . $this->client->getResponse()->getContent());
+        $sinceLink = $this->createdId();
+        $this->setCase(PlanTeamLink::lineId($this->seasonPlanId, $sinceLink), false, 'PREFERRED');
+        $this->setCase(PlanTeamLink::lineId($this->february, $sinceLink), true, 'PREFERRED');
         $this->send('POST', '/api/constraints', [
             'name' => 'Toutes les équipes · pas le samedi', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD',
             'config' => ['forbiddenDays' => [6]], 'isActive' => true,
@@ -452,6 +586,9 @@ final class PlanRulesApiTest extends WebTestCase
 
         self::assertSame(200, $this->httpStatus(), 'reprendre les règles du planning de saison — ' . $this->client->getResponse()->getContent());
         self::assertSame(1, $this->responseJson()['rules'] ?? null, 'la reprise compte 1 règle');
+        self::assertSame(2, $this->responseJson()['links'] ?? null, 'la reprise compte les 2 cases de passerelle remises');
+        self::assertSame([true, 'PREFERRED'], $this->caseState($this->caseIn($this->february)), 'SM1 ↔ SM2 revient dans février telle que la version validée la porte : cochée, préférée');
+        self::assertSame([false, 'PREFERRED'], $this->caseState(PlanTeamLink::lineId($this->february, $sinceLink)), 'SM2 ↔ U15, sans case en vigueur, revient telle que la case de travail du planning de saison : décochée');
         self::assertSame('', $this->copyIn($this->february, 'constraint', $pending), 'la règle saisie sans valider n\'arrive pas dans février');
         $copy = $this->itemWithId($this->listOf('constraints', $this->february), $this->ruleCopy);
         self::assertNotNull($copy, 'février sert de nouveau la copie de la règle validée');
@@ -630,6 +767,63 @@ final class PlanRulesApiTest extends WebTestCase
         }
 
         return $state;
+    }
+
+    /** L'identifiant de la case de la passerelle SM1 ↔ SM2 dans un planning. */
+    private function caseIn(string $planId): string
+    {
+        return PlanTeamLink::lineId($planId, $this->linkId);
+    }
+
+    /**
+     * Coche et intensité d'une case, telles qu'en base (SQL de pointage).
+     *
+     * @return array{0: bool, 1: string}
+     */
+    private function caseState(string $caseId): array
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $row = $this->em()->getConnection()->fetchAssociative('SELECT participates, training_intensity FROM plan_team_link WHERE id = ?', [$caseId]);
+        self::assertIsArray($row, 'la case ' . $caseId . ' existe');
+
+        return [(bool) $row['participates'], (string) $row['training_intensity']];
+    }
+
+    /** Pose une case en base, sans passer par l'application (décor ; une telle écriture n'invalide pas le cache). */
+    private function setCase(string $caseId, bool $participates, string $intensity): void
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $written = $this->em()->getConnection()->executeStatement(
+            'UPDATE plan_team_link SET participates = ?, training_intensity = ? WHERE id = ?',
+            [$participates ? 'true' : 'false', $intensity, $caseId],
+        );
+        self::assertSame(1, $written, 'décor : la case ' . $caseId . ' est posée');
+    }
+
+    /**
+     * Les passerelles de la demande d'entraînement d'un planning, telle que le serveur la compose (cache compris).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function demandOf(string $planId): array
+    {
+        $this->scopeGucToClub($this->club->getId());
+
+        return self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan($planId)['teamLinks'];
+    }
+
+    /**
+     * Le couple d'équipes de la passerelle SM1 ↔ SM2, tel que la structure le range.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function linkTeams(): array
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $row = $this->em()->getConnection()->fetchAssociative('SELECT team_a_id, team_b_id FROM team_link WHERE id = ?', [$this->linkId]);
+        self::assertIsArray($row);
+
+        return [(string) $row['team_a_id'], (string) $row['team_b_id']];
     }
 
     /** Les passerelles de la structure d'une saison, sous le club courant du test (SQL de pointage). */

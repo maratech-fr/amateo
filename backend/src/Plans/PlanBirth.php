@@ -247,8 +247,7 @@ final readonly class PlanBirth
         $target = $this->planRow($planId);
         $this->purgeCopiesOf($planId);
 
-        // Lot 11 : la passerelle vit dans la structure, le plan n'en porte plus de copie ; seule sa case reste au plan.
-        return ['rules' => $this->copySeasonRules($target, atBirth: false), 'links' => 0];
+        return ['rules' => $this->copySeasonRules($target, atBirth: false), 'links' => $this->retakeSeasonCases($target)];
     }
 
     /**
@@ -259,6 +258,41 @@ final readonly class PlanBirth
     public function copyRuleInto(string $planId, Constraint $rule, bool $isActive): void
     {
         $this->persistRuleCopy($this->planRow($planId), $rule, $rule->getId(), $isActive);
+    }
+
+    /**
+     * Lot 11 : la passerelle vit dans la structure, seule sa case reste au plan. Chaque case du plan reprend la coche et
+     * l'intensité de la case du planning de saison en vigueur, sinon (passerelle créée depuis la validation) de sa case
+     * de travail. SQL brut pour la case de travail : `season_filter` épingle l'ORM à la saison active. Ne flush pas.
+     *
+     * @param array{id: string, clubId: string, seasonId: string, type: SchedulePlanType} $target
+     *
+     * @return int les cases remises
+     */
+    private function retakeSeasonCases(array $target): int
+    {
+        $season = [];
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT l.team_link_id, l.participates, l.training_intensity FROM plan_team_link l JOIN schedule_plan p ON p.id = l.schedule_plan_id WHERE p.season_id = :s AND p.type = :type',
+            ['s' => $target['seasonId'], 'type' => SchedulePlanType::SEASON->value],
+        ) as $row) {
+            $season[(string) $row['team_link_id']] = ['participates' => (bool) $row['participates'], 'intensity' => RuleIntensity::from((string) $row['training_intensity'])];
+        }
+        foreach ($this->inForce->rows($target['seasonId'], PlanTeamLink::class) as $case) {
+            $season[$case->getTeamLinkId()] = ['participates' => $case->isParticipating(), 'intensity' => $case->getTrainingIntensity()];
+        }
+
+        $retaken = 0;
+        foreach ($this->entityManager->getRepository(PlanTeamLink::class)->findBy(['schedulePlanId' => $target['id']]) as $case) {
+            $value = $season[$case->getTeamLinkId()] ?? null;
+            if (null === $value) {
+                continue;
+            }
+            $case->setParticipating($value['participates'])->setTrainingIntensity($value['intensity']);
+            ++$retaken;
+        }
+
+        return $retaken;
     }
 
     /**

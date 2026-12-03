@@ -64,6 +64,9 @@ const h = vi.hoisted(() => ({
   teamLinks: [] as unknown[],
   // Lot 11 : les arguments reçus par `useTeamLinks` — les passerelles se lisent pour le club, jamais pour un planning.
   linksReads: [] as unknown[][],
+  // Lot 11, PR 2 : les cases du planning ouvert, et les plannings demandés à `usePlanTeamLinks`.
+  planLinks: [] as unknown[],
+  planLinksReads: [] as unknown[][],
   deleteLink: vi.fn(),
   constraints: [] as unknown[],
   updatePlanTeam: vi.fn(),
@@ -161,6 +164,11 @@ vi.mock("@/features/matches/queries", () => ({
   useCreateTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteTeamLink: () => ({ mutate: h.deleteLink, isPending: false }),
+  usePlanTeamLinks: (...args: unknown[]) => {
+    h.planLinksReads.push(args);
+    return { data: h.planLinks, isError: false, isPending: false };
+  },
+  useUpdatePlanTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("../parcImport/ParcImportModal", () => ({ ParcImportModal: () => null }));
 
@@ -209,6 +217,8 @@ beforeEach(() => {
   h.sharedBlocks = [];
   h.teamLinks = [];
   h.linksReads.length = 0;
+  h.planLinks = [];
+  h.planLinksReads.length = 0;
   h.deleteLink.mockClear();
   h.constraints = [];
   h.uncheckImpacts = {};
@@ -399,17 +409,19 @@ describe("étape Équipes unique — ce que la période faisait déjà", () => {
   });
 
   /**
-   * Lot 11, tranche 1d — une passerelle est un objet de la structure du club (plus de copie par période) : l'étape
-   * Équipes d'une période et sa fenêtre « Liens » lisent les passerelles du CLUB, avec leur intensité, sans jamais
-   * demander celles du planning ouvert ; la fenêtre les liste sans ajout ni suppression et dit où elles se créent.
+   * Lot 11 — une passerelle est un objet de la structure du club (plus de copie par période) : l'étape Équipes d'une
+   * période et sa fenêtre « Liens » lisent les passerelles du CLUB, avec leur intensité, sans jamais demander celles du
+   * planning ouvert ; la fenêtre les liste sans ajout ni suppression, dit où elles se créent, et (PR 2) porte la case
+   * de la PÉRIODE ouverte (`linksPlanId` → modale → section).
    */
-  it("période : les passerelles du club se lisent avec leur intensité, sans ajout ni suppression", async () => {
+  it("période : les passerelles du club se lisent avec leur intensité et la case de la période, sans ajout ni suppression", async () => {
     const user = userEvent.setup();
     openPeriod();
     // Une troisième équipe, non liée : l'absence d'ajout ne doit rien à « toutes les équipes sont déjà liées ».
     h.teams = [T1, T2, T3];
     h.lines = [line(T1, "plan-1"), line(T2, "plan-1"), line(T3, "plan-1")];
     h.teamLinks = [{ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }] satisfies TeamLink[];
+    h.planLinks = [{ id: "pl1", schedulePlanId: "plan-1", teamLinkId: "l1", participates: true, trainingIntensity: "HARD" }];
     renderWithProviders(<TeamsStep />);
 
     expect(screen.getByText(/Passerelle avec U13 \(Préféré\)/)).toBeInTheDocument();
@@ -420,6 +432,10 @@ describe("étape Équipes unique — ce que la période faisait déjà", () => {
     expect(within(dialog).getByText(MATCHES_TEAM_LINKS_TEXTS.createdInStructure)).toBeInTheDocument();
     expect(h.linksReads.length).toBeGreaterThan(0);
     expect(h.linksReads.every((args) => 0 === args.length)).toBe(true);
+    expect(within(dialog).getByRole("checkbox", { name: MATCHES_TEAM_LINKS_TEXTS.planCheckAria("SM1", "U13") })).toBeChecked();
+    expect(within(dialog).getByRole("combobox", { name: MATCHES_TEAM_LINKS_TEXTS.planIntensityAria("SM1", "U13") })).toHaveValue("HARD");
+    expect(h.planLinksReads.length).toBeGreaterThan(0);
+    expect(h.planLinksReads.every((args) => "plan-1" === args[0])).toBe(true);
   });
 
   /** Porté de « PeriodTeams — garder ses créneaux de saison » (PR 6 / lot 8, décision 9 A). */

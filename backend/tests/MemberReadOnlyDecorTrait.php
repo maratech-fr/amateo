@@ -177,7 +177,7 @@ trait MemberReadOnlyDecorTrait
         $this->ids['period'] = $this->create($token, '/api/calendar_entries', ['kind' => 'period', 'periodType' => 'closure', 'title' => 'Fermeture SW', 'startDate' => $monday->format('Y-m-d'), 'endDate' => $monday->modify('+6 days')->format('Y-m-d')]);
         $this->ids['period_plan'] = $this->create($token, '/api/schedule_plans', ['calendarEntryId' => $this->ids['period']]);
         // Lot 6, PR 4 : les cases d'un plan naissent avec lui, la route ne crée rien ; le décor lit celles de la fermeture.
-        foreach (['plan_team' => 'plan_teams', 'plan_venue' => 'plan_venues'] as $key => $route) {
+        foreach (['plan_team' => 'plan_teams', 'plan_venue' => 'plan_venues', 'plan_team_link' => 'plan_team_links'] as $key => $route) {
             $lines = $this->api($token, 'GET', '/api/' . $route . '?schedulePlanId=' . $this->ids['period_plan'])['member'] ?? [];
             \assert(\is_array($lines) && \is_array($lines[0] ?? null));
             $this->ids[$key] = (string) $lines[0]['id'];

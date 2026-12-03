@@ -588,7 +588,11 @@ ouverte est refusé sans rien écrire dans aucune des deux ; l'ancienne route `/
 404 ; PR 8b2, « Reprendre les règles du planning de saison » [`POST /api/schedule_plans/{id}/retake-season-rules`] :
 plan d'un autre club 404 identique, Membre 403, planning de saison 422, saison archivée 409, génération ou placement
 en cours 409 `generation_in_progress`, rien d'écrit sur un refus, et seul ce que le planning de saison a validé est
-repris. Chute attendue si un plan forgé laisse lire ou écrire les règles d'un autre club ou d'une saison archivée) ·
+repris ; lot 11 PR 2, la case d'une passerelle dans un planning [`/api/plan_team_links`] : un Membre lit
+sans écrire [403], une saison archivée refuse [409], aucune création ni suppression par l'API, une intensité hors
+liste [« éteinte » comprise] est refusée 422 sans rien écrire, un identifiant mal formé est refusé proprement,
+et la reprise des cases remet coche et intensité du planning de saison. Chute attendue si un plan forgé laisse lire ou
+écrire les règles ou les cases d'un autre club ou d'une saison archivée) ·
 `Api/SoclePlanApiFrontierTest` (axes *tenant isolation* et *planning lifecycle*, test d'abus, lot conception 6 PR 8c —
 sur chaque route qui traduisait « plan nul » en planning de saison [grille, occupations, réservations une à une et
 d'un groupe, groupes mutualisés, règles de bien-être, règle de trajet, budget des séances seules] : le

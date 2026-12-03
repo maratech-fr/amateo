@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { TeamLink } from "@/features/matches/api";
+import type { PlanTeamLink, TeamLink } from "@/features/matches/api";
+import { MATCHES_TEAM_LINKS_TEXTS } from "@/features/matches/texts/teamLinks";
 
 import type { PriorityTier, SharedTrainingBlock } from "../api";
 import type { Team } from "@/shared/structure/teams";
@@ -44,11 +45,18 @@ vi.mock("@/shared/structure/teams", async (importOriginal) => ({
   // D4 — l'onglet Entente écrit l'entente de l'équipe d'ouverture (case + partenaire) par ce PUT.
   useUpdateTeam: () => ({ mutate: updateMut }),
 }));
+// Lot 11, PR 2 — les cases du planning ouvert ; le double note le planning demandé.
+const planLinksState: { data: PlanTeamLink[]; reads: unknown[][] } = { data: [], reads: [] };
 vi.mock("@/features/matches/queries", () => ({
   useTeamLinks: () => readOf(teamLinksState),
   useCreateTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
+  usePlanTeamLinks: (...args: unknown[]) => {
+    planLinksState.reads.push(args);
+    return { data: planLinksState.data, isError: false, isPending: false };
+  },
+  useUpdatePlanTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 import { TeamLinksModal } from "./TeamLinksModal";
@@ -112,6 +120,8 @@ beforeEach(() => {
   teamLinksState.data = [];
   teamLinksState.loading = false;
   teamLinksState.failed = false;
+  planLinksState.data = [];
+  planLinksState.reads = [];
   updateMut.mockClear();
 });
 
@@ -140,6 +150,26 @@ const Providers = ({ children }: { children: ReactNode }) => {
 };
 
 const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="structure" onClose={vi.fn()} />;
+
+/**
+ * Lot 11, PR 2 — ouverte depuis le Wizard d'un planning (`linksMode="plan"`), la modale montre, dans l'onglet
+ * Passerelles, la case de CE planning (`linksPlanId`, planning de saison compris, dont `schedulePlanId` est `null`).
+ * Le détail de la case (cocher, intensité, Membre) est prouvé par `matches/TeamLinksSection.test.tsx` ; ici, seul le
+ * passage du planning à la section.
+ */
+describe("TeamLinksModal — l'onglet Passerelles d'un planning montre la case de ce planning (lot 11, PR 2)", () => {
+  it("planning de saison : la case de la passerelle est celle du planning de saison", () => {
+    teamLinksState.data = [bridge];
+    planLinksState.data = [{ id: "pl1", schedulePlanId: "plan-saison", teamLinkId: "l1", participates: true, trainingIntensity: "PREFERRED" }];
+    renderWithProviders(
+      <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={null} linksMode="plan" linksPlanId="plan-saison" onClose={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("checkbox", { name: MATCHES_TEAM_LINKS_TEXTS.planCheckAria("SM1", "SM2") })).toBeChecked();
+    expect(planLinksState.reads.length).toBeGreaterThan(0);
+    expect(planLinksState.reads.every((args) => "plan-saison" === args[0])).toBe(true);
+  });
+});
 
 /** La modale s'ouvre là où l'équipe a quelque chose à voir, et ne change plus d'onglet ensuite. */
 describe("TeamLinksModal — l'onglet d'ouverture", () => {
