@@ -124,7 +124,7 @@ vi.mock("./api", () => {
   getSocleDeviation: vi.fn(() => Promise.resolve({ socleScheduleId: "socle", window: { startDate: "2026-09-07", endDate: "2026-09-13" }, moved: [], unplaced: [], changedSlotIds: [], teams: [], ranks: [] })),
   // P4-266 — l'empreinte de structure servie par plan. Par défaut `null` : aucune cause de
   // péremption dérivée, « Régénérer » non grisé. Les cas dédiés surchargent.
-  getStructureHash: vi.fn(() => Promise.resolve({ currentStructureHash: null })),
+  getStructureHash: vi.fn(() => Promise.resolve({ currentStructureHash: null, unsavedSettings: false })),
   // Lot 5, PR 5 : ce qui attend la validation du planning de saison. Par défaut rien ; les cas dédiés surchargent.
   getPendingChanges: vi.fn(() => Promise.resolve({ pending: false, hasWorkVersion: false, changes: [] })),
   // P2-52 : par défaut aucun match ne perd sa salle → l'annonce de validation ne s'affiche pas,
@@ -523,18 +523,21 @@ describe("PlanningPage (integration)", () => {
 
   // Lot conception 5, PR 3 (ligne 16 du plan, décision 3 du fondateur) — charger une version alors que des
   // réglages ont changé depuis la génération de la version chargée : le dialogue prévient qu'ils seront
-  // perdus, puis charge. Sans réglage en attente, il ne prévient pas. « En attente » = l'empreinte servie
-  // diffère de celle de la version CHARGÉE (★), pas de celle qu'on regarde.
+  // perdus, puis charge. Sans réglage en attente, il ne prévient pas.
+  // Lot 12, PR 1 (ligne 6 du plan) : « en attente » = `unsavedSettings` servi par le serveur (un réglage du planning
+  // diffère de la copie de la version chargée), jamais l'écart d'empreinte : une structure changée seule (coach, équipe
+  // créée) change l'empreinte sans rien faire perdre. Les cas serveur : `charger-une-version-ramene-son-etat.feature`.
   it.each([
-    { currentStructureHash: "H2-modifiée", warns: true },
-    { currentStructureHash: "H2", warns: false },
-  ])("charger une version : prévient que les réglages non générés seront perdus ($warns), puis charge", async ({ currentStructureHash, warns }) => {
+    { currentStructureHash: "H2-modifiée", unsavedSettings: true, warns: true },
+    { currentStructureHash: "H2-modifiée", unsavedSettings: false, warns: false },
+    { currentStructureHash: "H2", unsavedSettings: false, warns: false },
+  ])("charger une version : prévient que les réglages non générés seront perdus ($warns, structure changée : $currentStructureHash), puis charge", async ({ currentStructureHash, unsavedSettings, warns }) => {
     vi.mocked(loadVersion).mockClear();
     vi.mocked(listSchedules).mockResolvedValue([
       { id: "v1", name: "Planning A", status: "COMPLETED", score: 10, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "H1", isLiveContext: false, capabilities: { canDelete: true, canValidate: false, canLoad: true, loadBlockedReason: null, versionsDeletedOnValidate: 0 } },
       { id: "v2", name: "Planning A", status: "COMPLETED", score: 11, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "H2", isLiveContext: true, capabilities: { canDelete: true, canValidate: true, canLoad: false, loadBlockedReason: null, versionsDeletedOnValidate: 0 } },
     ] as Schedule[]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash, unsavedSettings });
     usePlanningStore.setState({ selectedScheduleId: "v1" });
     const user = userEvent.setup();
     renderWithProviders(<PlanningPage />);
