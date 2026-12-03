@@ -608,6 +608,12 @@ club. », « Gymnase inconnu pour ce club. »] : rien n'est écrit à la créati
 correction ; témoin, la même règle vers l'objet du club passe ; une règle de club créée avec une cible la perd ; une
 fermeture de gymnase visant un autre club garde son propre message. `scope_target_id` n'a pas de clé étrangère, seule
 la route la tient. Chute attendue si une portée accepte une cible sans la chercher dans le club) ·
+`Security/LiveStructureTenantIsolationTest` (axe *tenant isolation*, test d'abus, lot conception 12 PR 1 — la
+structure du jour [équipes, gymnases, liens équipe-coach, coachs-joueurs] demandée au nom du club A avec la saison
+du club B, connexion restée sur B, ne rend rien : ni la lecture en direct elle-même [quatre familles ; toute autre
+classe refusée], ni la demande de placement des matchs, ni le radar des matchs, ni les conflits de séances placées ;
+témoin, le même appel au nom de B rend la donnée de B. Chute attendue si un lecteur lit la structure sans le club
+dans la clause et s'en remet à la RLS) ·
 `Integration/Migration/Lot6CopiesConversionTest` (axe *planning lifecycle*, lot conception 6 PR 4 — NR de migration
 de données, obligatoire jusqu'à l'application en production : sur des copies prises avant la conversion, la ligne
 de gymnase du planning de saison, cochée, entre dans la copie de chaque version au même identifiant calculé et la

@@ -1648,6 +1648,12 @@ jobs:
           # aucune cible. `scope_target_id` n'a pas de clé étrangère : sans ce gate, une cible forgée ferait peser une
           # règle sur l'objet d'un autre club en passant le Lot Gate.
           FILES="$FILES tests/Security/ConstraintScopeTargetTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 12, PR 1) — la structure du jour (équipes, gymnases,
+          # liens équipe-coach, coachs-joueurs) se lit en direct avec le club ET la saison dans la clause : demandée au
+          # nom d'un club avec la saison d'un autre, connexion restée sur l'autre, elle ne rend rien, ni par la porte,
+          # ni par la demande de placement des matchs, ni par le radar, ni par les conflits de séances placées. Sans ce
+          # gate, un worker resté sur un club servirait la structure de ce club à un autre en passant le Lot Gate.
+          FILES="$FILES tests/Security/LiveStructureTenantIsolationTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la
