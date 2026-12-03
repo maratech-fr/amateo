@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./fixtures";
 
 import { PLANNING_TEXTS } from "../../src/features/planning/texts";
 import { STRUCTURE_TEXTS } from "../../src/features/structure/texts";
+import { compareTeamsByRank, type TeamLike } from "../../src/shared/lib/teamTiers";
 import { WIZARD_TEXTS } from "../../src/features/wizard/texts";
 import { registerAndVerify, settleVeil, uniqueAra } from "./support";
 import { buildTeamsXlsx } from "./support-xlsx";
@@ -256,7 +257,12 @@ test("parcours complet : structure (10 équipes FBI, 2 gymnases, trajets, coach)
   await expect(page.getByText(STRUCTURE_TEXTS.recapTeams(10), { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(STRUCTURE_TEXTS.recapVenues(2), { exact: true })).toBeVisible();
   await expect(page.getByText(STRUCTURE_TEXTS.recapCoaches(1), { exact: true })).toBeVisible();
-  const uncoached = teams.filter((t) => !coachedTeamIds.includes(t.id as string)).map((t) => t.name as string);
+  // Dans l'ordre d'affichage : le rang canonique (`compareTeamsByRank`, celui de `useStructureReadiness`).
+  const uncoached = (teams as unknown as TeamLike[])
+    .filter((t) => !coachedTeamIds.includes(t.id))
+    .sort(compareTeamsByRank)
+    .map((t) => t.name);
+  expect(uncoached, "huit équipes sans coach principal").toHaveLength(8);
   await expect(page.getByText(STRUCTURE_TEXTS.recapTeamsWithoutMainCoach(uncoached), { exact: true }), "les équipes sans coach principal sont nommées").toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(STRUCTURE_TEXTS.recapMissingCoach)).toHaveCount(0);
   await expect(goToSeasonPlan, "la structure suffit : le planning de saison s'ouvre").toBeEnabled();
