@@ -26,8 +26,8 @@ use Symfony\Component\Uid\Uuid;
  * rien n'est persisté. Feed d'affichage en lecture seule, consommé par l'étape Coachs
  * du wizard, le bandeau de `/planning` et la pastille du plan de saison du cockpit.
  *
- * `scheduleId` (optionnel) : la version AFFICHÉE, sur laquelle se calculent les `absences` (séances
- * sans coach disponible à leur début). `conflicts` et `relays` restent ceux de la version en vigueur.
+ * `scheduleId` (optionnel) : la version AFFICHÉE, sur laquelle se calculent `conflicts`, `relays` et `absences`
+ * (séances sans coach disponible à leur début), avec ses règles et ses groupes. Sans, la version en vigueur.
  *
  * Tenant : tout est chargé via les repositories mappés, donc les filtres Doctrine
  * club+saison s'appliquent (+ RLS) — un club ne voit jamais que ses propres conflits

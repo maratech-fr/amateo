@@ -17,7 +17,7 @@ export function PlanningBanners({ p }: { p: PlanningModel }) {
   const {
     showGenerationWaiting, selectedSchedule, structureChanged, isReadOnly, notLoaded, structureMarked, allSchedulePlans, displayedPlan, entryConflicts,
     showNotLoadedBanner, loadedVersion, loadedLabel, schedules, loadBlockedReason, setSelectedScheduleId, laterVersionId, openWorkVersionId, displayed,
-    validScheduleId, displayedConflicts, embedded, scoped, placedConflicts,
+    validScheduleId, displayedConflicts, embedded, scoped,
   } = p;
   return (
     <>
@@ -86,12 +86,12 @@ export function PlanningBanners({ p }: { p: PlanningModel }) {
         </NoticeBanner>
       ) : null}
 
-      {/* P4-269 — « une personne à deux endroits » sur la version EN VIGUEUR (le radar scanne
-          toujours la version pointée du plan SEASON) : on ne le montre que quand on REGARDE cette
-          version en vigueur (`isReadOnly`), page autonome (ni embarquée, ni en portée période). */}
+      {/* Lot 12 — absences, « une personne à deux endroits » et relais de la version AFFICHÉE, calculés par le
+          serveur sur cette version avec ses règles et ses groupes ; conflits et relais en page autonome (ni
+          embarquée, ni en portée période). */}
       {null !== validScheduleId ? <PlacedAbsencesNotice absences={displayedConflicts?.absences ?? []} className="mb-4" /> : null}
-      {!embedded && !scoped && isReadOnly ? <PlacedConflictsNotice conflicts={placedConflicts?.conflicts ?? []} className="mb-4" /> : null}
-      {!embedded && !scoped && isReadOnly ? <PlacedRelaysNotice relays={placedConflicts?.relays ?? []} className="mb-4" /> : null}
+      {!embedded && !scoped && null !== validScheduleId ? <PlacedConflictsNotice conflicts={displayedConflicts?.conflicts ?? []} className="mb-4" /> : null}
+      {!embedded && !scoped && null !== validScheduleId ? <PlacedRelaysNotice relays={displayedConflicts?.relays ?? []} className="mb-4" /> : null}
     </>
   );
 }
