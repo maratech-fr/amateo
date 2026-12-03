@@ -597,6 +597,41 @@ final class PlanRulesApiTest extends WebTestCase
     }
 
     /**
+     * NR lot 12 (axe planning lifecycle) : après la validation, une règle saisie au planning de saison ne vaut, à la
+     * reprise d'une période, que si elle désigne une équipe créée depuis — elle arrive avec elle. Une règle saisie sur
+     * SM2, équipe validée, et une indisponibilité d'un coach validé attendent la validation : ni l'une ni l'autre
+     * n'arrive dans février. Jumeau, cité : `InForceTest::testAfterValidationALineBornSinceCountsOnlyWhenItDesignatesATeamOrVenueCreatedSince`
+     * (la règle de lecture, famille par famille) ; ici, le geste « Reprendre » qui la sert.
+     */
+    public function testARuleBornSinceTheValidationIsRetakenOnlyOnAStructureBornSince(): void
+    {
+        $coach = $this->deletionCoach('Lou', $this->sm2);
+        $this->settleSeasonPlan($this->season);
+        $this->send('POST', '/api/teams', ['name' => 'U17 F', 'sportCategoryId' => '33333333-3333-3333-3333-333333333333', 'priorityTierId' => 1]);
+        self::assertSame(201, $this->httpStatus(), 'décor : une équipe se crée après la validation — ' . $this->client->getResponse()->getContent());
+        $u17 = $this->createdId();
+        $rules = [
+            'U17 F' => ['scope' => 'TEAM', 'scopeTargetId' => $u17, 'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '18:00']],
+            'SM2' => ['scope' => 'TEAM', 'scopeTargetId' => $this->sm2->getId(), 'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '18:00']],
+            'Lou' => ['scope' => 'COACH', 'scopeTargetId' => $coach->getId(), 'family' => 'COACH_AVAILABILITY', 'ruleType' => 'HARD', 'config' => ['unavailableDays' => [5]]],
+        ];
+        $ids = [];
+        foreach ($rules as $label => $rule) {
+            $this->send('POST', '/api/constraints', ['name' => $label . ' · depuis la validation', 'isActive' => true] + $rule);
+            self::assertSame(201, $this->httpStatus(), 'décor : la règle ' . $label . ' se saisit au planning de saison, sans valider — ' . $this->client->getResponse()->getContent());
+            $ids[$label] = $this->createdId();
+        }
+
+        $this->send('POST', \sprintf(self::RETAKE, $this->february), []);
+
+        self::assertSame(200, $this->httpStatus(), 'reprendre les règles du planning de saison — ' . $this->client->getResponse()->getContent());
+        self::assertNotSame('', $this->copyIn($this->february, 'constraint', $ids['U17 F']), 'la règle sur U17 F, créée depuis la validation, arrive avec elle dans février');
+        self::assertSame('', $this->copyIn($this->february, 'constraint', $ids['SM2']), 'la règle neuve sur SM2, équipe validée, attend la validation');
+        self::assertSame('', $this->copyIn($this->february, 'constraint', $ids['Lou']), 'l\'indisponibilité neuve de Lou, coach validé, attend la validation');
+        self::assertSame(2, $this->responseJson()['rules'] ?? null, 'la reprise compte la règle validée et celle d\'U17 F');
+    }
+
+    /**
      * Lot 6, PR 8b2 (contrat A3) : une génération ou un placement de matchs du club en cours refuse la reprise (409
      * `generation_in_progress`), rien n'est écrit et le verrou reste à qui le tient.
      */
