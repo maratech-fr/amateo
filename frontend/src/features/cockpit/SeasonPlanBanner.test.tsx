@@ -22,7 +22,7 @@ vi.mock("./queries", () => ({ useSchedulePlans: () => ({ data: plansData }) }));
 // P4-269 — le bandeau résume le radar « personne à deux endroits » du planning en vigueur.
 let placedConflictsData: { conflicts: { personId: string }[]; relays?: { personId: string; personName: string; lateMinutes: number; adjointName: string }[] } | undefined = { conflicts: [] };
 // Lot 5, PR 5 : ce qui attend la validation du planning de saison (`GET /api/schedule_plans/{id}/pending-changes`).
-let pendingChangesData: { pending: boolean; hasWorkVersion: boolean; changes: { family: string; count: number; cold: boolean }[] } | undefined = { pending: false, hasWorkVersion: false, changes: [] };
+let pendingChangesData: { pending: boolean; hasWorkVersion: boolean; changes: { family: string; count: number; cold: boolean }[]; review?: "structure" | "settings" | null; canApply?: boolean; canRework?: boolean } | undefined = { pending: false, hasWorkVersion: false, changes: [] };
 vi.mock("@/features/planning/queries", () => ({ usePlacedConflicts: () => ({ data: placedConflictsData }), usePendingChanges: () => ({ data: pendingChangesData }) }));
 // Le bandeau lit le NOM du plan sur me.seasonPlan (retour fondateur 2026-07-18).
 // Chantier Membre (PR 2) : `useCanManage` piloté par cas (gestionnaire par défaut).
@@ -175,6 +175,32 @@ describe("SeasonPlanBanner", () => {
       pendingChangesData = { pending: false, hasWorkVersion: false, changes: [] };
       renderBanner();
       expect(screen.queryByText(COCKPIT_TEXTS.pendingChangesPill)).not.toBeInTheDocument();
+    } finally {
+      pendingChangesData = { pending: false, hasWorkVersion: false, changes: [] };
+    }
+  });
+
+  /**
+   * Lot 12, PR 2 (plan §6) — l'accueil dit « À revoir » quand `pending-changes` sert un `review` (structure ou réglages),
+   * à la place de la pastille « en attente » ; sans `review`, la pastille « en attente » reste pour `pending`.
+   */
+  it.each(["structure", "settings"] as const)("lot 12 — review « %s » : la pastille « À revoir », pas « en attente »", (review) => {
+    try {
+      pendingChangesData = { pending: true, hasWorkVersion: false, changes: [], review, canApply: true, canRework: true };
+      renderBanner();
+      expect(screen.getByText(COCKPIT_TEXTS.toReviewPill)).toBeInTheDocument();
+      expect(screen.queryByText(COCKPIT_TEXTS.pendingChangesPill)).not.toBeInTheDocument();
+    } finally {
+      pendingChangesData = { pending: false, hasWorkVersion: false, changes: [] };
+    }
+  });
+
+  it("lot 12 — sans review, « en attente » pour pending et jamais « À revoir »", () => {
+    try {
+      pendingChangesData = { pending: true, hasWorkVersion: true, changes: [], review: null, canApply: false, canRework: false };
+      renderBanner();
+      expect(screen.getByText(COCKPIT_TEXTS.pendingChangesPill)).toBeInTheDocument();
+      expect(screen.queryByText(COCKPIT_TEXTS.toReviewPill)).not.toBeInTheDocument();
     } finally {
       pendingChangesData = { pending: false, hasWorkVersion: false, changes: [] };
     }

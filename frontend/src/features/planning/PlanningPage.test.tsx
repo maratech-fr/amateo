@@ -12,7 +12,7 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
-import { applyPendingChanges, createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { applyPendingChanges, createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPendingImpact, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
 import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
 import type { Schedule } from "./api";
@@ -126,12 +126,12 @@ vi.mock("./api", () => {
   // péremption dérivée, « Régénérer » non grisé. Les cas dédiés surchargent.
   getStructureHash: vi.fn(() => Promise.resolve({ currentStructureHash: null, unsavedSettings: false })),
   // Lot 5, PR 5 : ce qui attend la validation du planning de saison. Par défaut rien ; les cas dédiés surchargent.
-  getPendingChanges: vi.fn(() => Promise.resolve({ pending: false, hasWorkVersion: false, changes: [] })),
+  getPendingChanges: vi.fn(() => Promise.resolve({ pending: false, hasWorkVersion: false, changes: [], review: null, canApply: false, canRework: false })),
   // P2-52 : par défaut aucun match ne perd sa salle → l'annonce de validation ne s'affiche pas,
   // « Valider » part comme aujourd'hui (les cas dédiés surchargent).
   getValidateImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] })),
   // Restes A5 : l'annonce de « Ne pas retravailler le planning » (un coach changé, aucune incohérence) et le geste.
-  getPendingImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [{ family: "TeamCoach", count: 1, cold: true, structure: true }], changesToken: "jeton", coachChanges: [], incoherences: [], missingSessions: [], checkInconclusive: false, checkPerformed: true })),
+  getPendingImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [{ family: "Constraint", count: 1, cold: true }], changesToken: "jeton", coachChanges: [], incoherences: [], missingSessions: [], checkInconclusive: false, checkPerformed: true })),
   applyPendingChanges: vi.fn(() => Promise.resolve({ id: SID })),
   getDiagnostics: vi.fn(() =>
     Promise.resolve([
@@ -250,13 +250,6 @@ vi.mock("@/features/wizard/queries", async (orig) => ({
   useSharedTrainingBlocks: () => ({ data: sharedBlocksState.blocks }),
 }));
 
-// Bulle, PR 2 — « J'ai vu » sur le bandeau de structure : seul l'appel réseau est simulé (le hook reste réel).
-const { markStructureSeenSpy } = vi.hoisted(() => ({ markStructureSeenSpy: vi.fn(() => Promise.resolve({ id: "season-plan" })) }));
-vi.mock("@/features/cockpit/api", async (orig) => ({
-  ...(await orig<typeof import("@/features/cockpit/api")>()),
-  markStructureSeen: markStructureSeenSpy,
-}));
-
 // Partiel : seul `useSchedulePlans` est simulé (l'en-tête y lit le nom du plan
 // affiché) — le reste du module cockpit reste réel.
 vi.mock("@/features/cockpit/queries", async (orig) => ({
@@ -341,7 +334,7 @@ beforeEach(() => {
   // P4-269 : ré-armement — défaut « aucun conflit de personne », le cas dédié surcharge.
   vi.mocked(getPlacedConflicts).mockResolvedValue({ clubId: "club-1", seasonId: "s1", seasonPlanChosen: true, absences: [], conflicts: [] });
   // Lot 5, PR 5 : ré-armement — défaut « rien n'attend la validation », les cas dédiés surchargent.
-  vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [] });
+  vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [], review: null, canApply: false, canRework: false });
   navigate.mockClear();
   seasonState.isReadonly = false;
   usePlanningStore.setState({ viewMode: "gymnase", selectedScheduleId: null, selectedSlotId: null, resourceFilter: [] });
@@ -840,7 +833,7 @@ describe("PlanningPage (integration)", () => {
    */
   it("Restes A5-1 — un changement en attente, sans version de travail : le bandeau n'offre que « Ne pas retravailler » et « Retravailler »", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, isLiveContext: true }]);
-    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review: "settings", canApply: true, canRework: true });
     renderWithProviders(<PlanningPage />);
 
     const banner = (await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).closest("[role='status']") as HTMLElement;
@@ -855,7 +848,7 @@ describe("PlanningPage (integration)", () => {
       { id: "work-1", name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isLiveContext: true },
     ]);
     // Du froid attend ET une version de travail est ouverte : c'est elle qui portera le changement.
-    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "Constraint", count: 1, cold: true }], review: null, canApply: false, canRework: false });
     usePlanningStore.setState({ selectedScheduleId: SID });
     renderWithProviders(<PlanningPage />);
 
@@ -873,7 +866,7 @@ describe("PlanningPage (integration)", () => {
   it("Restes A5-2 — « Ne pas retravailler » refusé (version de travail ouverte ailleurs) : message du serveur, fenêtre fermée, écran relu", async () => {
     const inForce = { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true } as const;
     vi.mocked(listSchedules).mockResolvedValue([{ ...inForce, isLiveContext: true }]);
-    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review: "settings", canApply: true, canRework: true });
     const refusal = new HTTPError(
       new Response(JSON.stringify({ code: "work_version_open", error: "Une version de travail est ouverte : validez-la ou supprimez-la." }), { status: 409, headers: { "content-type": "application/json" } }),
       new Request("http://localhost/api/schedule_plans/season-plan/apply-pending-changes"),
@@ -893,7 +886,7 @@ describe("PlanningPage (integration)", () => {
 
     // Ce que le serveur sait déjà : l'autre onglet a ouvert une version de travail.
     vi.mocked(listSchedules).mockResolvedValue([inForce, { ...inForce, id: "work-1", isChosen: false, isLiveContext: true, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z" }]);
-    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "TeamCoach", count: 1, cold: true }] });
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "Constraint", count: 1, cold: true }], review: null, canApply: false, canRework: false });
     const pendingReads = vi.mocked(getPendingChanges).mock.calls.length;
     const scheduleReads = vi.mocked(listSchedules).mock.calls.length;
     await user.click(confirm);
@@ -905,6 +898,95 @@ describe("PlanningPage (integration)", () => {
     await waitFor(() => expect(vi.mocked(listSchedules).mock.calls.length).toBeGreaterThan(scheduleReads));
     expect(await screen.findByText(PLANNING_TEXTS.inForceWithWorkVersionNotice)).toBeInTheDocument();
     expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
+  });
+
+  /**
+   * Lot 12, PR 2 (plan §6, ligne 18) — UN seul bandeau « à revoir » : son message suit `review` servi par
+   * `pending-changes` (structure ou réglages), ses gestes suivent `canApply` / `canRework` servis, sur saison, période
+   * et planning en préparation. Une copie de travail ouverte, un Membre ou une saison en lecture seule : le message
+   * seul. Jumeaux serveur, cités : `valider-des-modifications-sans-regenerer.feature` (lignes 10-11 du plan) et
+   * `ApplyPendingChangesGuardsTest` (ligne 13).
+   */
+  describe("lot 12 — le bandeau unique « à revoir »", () => {
+    const inForceSeason = { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, isLiveContext: true } as const;
+    const bannerOf = async (message: string) => (await screen.findByText(message)).closest("[role='status']") as HTMLElement;
+    const buttonsOf = (banner: HTMLElement) => within(banner).queryAllByRole("button").map((button) => button.textContent);
+
+    it("saison validée marquée : le message de structure, « Ne pas retravailler » et « Retravailler », jamais « J'ai vu » ni un second bandeau", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([inForceSeason]);
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review: "structure", canApply: true, canRework: true });
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf(PLANNING_TEXTS.structureChangedNotice);
+      expect(banner).not.toBeNull();
+      expect(buttonsOf(banner)).toEqual([PLANNING_TEXTS.applyPendingChanges, PLANNING_TEXTS.rework]);
+      expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.seen })).not.toBeInTheDocument();
+    });
+
+    it("la marque se lit dans `pending-changes`, plus sur la liste des plans : `review` nul, aucun bandeau", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([inForceSeason]);
+      plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: SID, structureChanged: true }];
+      renderWithProviders(<PlanningPage />);
+
+      expect(await screen.findByText("U11")).toBeInTheDocument();
+      await waitFor(() => expect(getPendingChanges).toHaveBeenCalled());
+      expect(screen.queryByText(PLANNING_TEXTS.structureChangedNotice)).not.toBeInTheDocument();
+    });
+
+    it("planning en préparation marqué : seul « Ne pas retravailler » ; la fenêtre et le geste visent CE plan", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([{ ...workVersion[0], name: "Février V1", planType: "HOLIDAY", schedulePlanId: "ete-plan" }]);
+      plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Février", startDate: "2026-02-14", calendarEntryId: "e-fev", chosenScheduleId: null }];
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [], review: "structure", canApply: true, canRework: false });
+      vi.mocked(applyPendingChanges).mockResolvedValue({ id: SID });
+      // Les appels d'un cas précédent ne comptent pas : seuls ceux de ce rendu prouvent le plan visé.
+      vi.mocked(getPendingChanges).mockClear();
+      vi.mocked(getPendingImpact).mockClear();
+      vi.mocked(applyPendingChanges).mockClear();
+      usePlanningStore.setState({ selectedScheduleId: SID });
+      const user = userEvent.setup();
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf(PLANNING_TEXTS.structureChangedNotice);
+      expect(buttonsOf(banner)).toEqual([PLANNING_TEXTS.applyPendingChanges]);
+      expect(getPendingChanges).toHaveBeenCalledWith("ete-plan");
+
+      await user.click(within(banner).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }));
+      const dialog = await screen.findByRole("dialog", { name: PLANNING_TEXTS.applyPendingChangesTitle });
+      await waitFor(() => expect(getPendingImpact).toHaveBeenCalledWith("ete-plan"));
+      const confirm = within(dialog).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await user.click(confirm);
+      await waitFor(() => expect(applyPendingChanges).toHaveBeenCalledWith("ete-plan", "jeton"));
+    });
+
+    it("copie de travail ouverte (« Retravailler » fait directement) : le message de structure reste, sans bouton", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([
+        { ...inForceSeason, isLiveContext: false },
+        { ...inForceSeason, id: "work-1", isChosen: false, isLiveContext: true, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z" },
+      ]);
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: true, changes: [], review: "structure", canApply: false, canRework: false });
+      usePlanningStore.setState({ selectedScheduleId: "work-1" });
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf(PLANNING_TEXTS.structureChangedNotice);
+      expect(buttonsOf(banner)).toEqual([]);
+    });
+
+    it.each([
+      ["un Membre", "structure", () => { meState.canManage = false; }],
+      ["un Membre", "settings", () => { meState.canManage = false; }],
+      ["une saison en lecture seule", "structure", () => { seasonState.isReadonly = true; }],
+      ["une saison en lecture seule", "settings", () => { seasonState.isReadonly = true; }],
+    ] as const)("%s lit le message (review « %s ») sans aucun bouton", async (_who, review, arrange) => {
+      arrange();
+      vi.mocked(listSchedules).mockResolvedValue([inForceSeason]);
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review, canApply: true, canRework: true });
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf("structure" === review ? PLANNING_TEXTS.structureChangedNotice : PLANNING_TEXTS.pendingChangesBanner);
+      expect(buttonsOf(banner)).toEqual([]);
+    });
   });
 
   it("lot 5 — rien n'attend la validation : aucune annonce", async () => {
@@ -956,34 +1038,16 @@ describe("PlanningPage (integration)", () => {
     expect(screen.queryByText(/périmé/i)).not.toBeInTheDocument();
   });
 
-  // Bulle, PR 2 (ligne 14 du plan) — « La structure du club a changé : ce planning est à revoir. » se lit sur un planning
-  // VALIDÉ (en vigueur), là où le bandeau « périmé » se tait : le serveur le dit (`structureChanged`), l'écran l'affiche.
-  // « J'ai vu » (gestionnaire) poste la vue de CE plan. Jumeau serveur : `backend/tests/Integration/Api/SchedulePlanAlertSeenTest.php`.
-  it("affiche le bandeau de structure sur un planning validé, et « J'ai vu » marque la vue du plan", async () => {
-    const user = userEvent.setup();
-    markStructureSeenSpy.mockClear();
-    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "OLD", unsavedSettings: false });
-    plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: SID, structureChanged: true }];
-    renderWithProviders(<PlanningPage />);
-
-    const seen = await screen.findByRole("button", { name: COCKPIT_TEXTS.seen });
-    expect(screen.getByText(PLANNING_TEXTS.structureChangedNotice)).toBeInTheDocument();
-
-    await user.click(seen);
-    await waitFor(() => expect(markStructureSeenSpy).toHaveBeenCalledTimes(1));
-    expect(markStructureSeenSpy.mock.calls[0]).toEqual(["season-plan"]);
-  });
-
-  // Bulle, PR 2 — un plan à la fois marqué et « périmé » n'a qu'UN bandeau qui dit le changement de données : le bandeau
-  // de structure ; le bandeau « périmé » ne dit plus « vos données ont changé » (`stalenessMessage({structureMarked})`).
-  it("un plan marqué et périmé n'a qu'un bandeau qui dit le changement : celui de la structure", async () => {
+  // Lot 12, PR 2 (plan §6, ligne 18) — un plan marqué et « périmé » n'a qu'UN bandeau qui dit le changement de données : celui
+  // de la structure, dont la marque se lit désormais dans `pending-changes` (`review: "structure"`) ; le bandeau « périmé »
+  // ne dit plus « vos données ont changé ». La règle pure est prouvée par `lib/staleness.test.ts:40-49` ; ici, le câblage.
+  it("un plan marqué (review « structure ») et périmé n'a qu'un bandeau qui dit le changement : celui de la structure", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "OLD" }]);
     vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
-    plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: null, structureChanged: true }];
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [], review: "structure", canApply: true, canRework: false });
     renderWithProviders(<PlanningPage />);
 
-    expect(await screen.findByRole("button", { name: COCKPIT_TEXTS.seen })).toBeInTheDocument();
+    expect(await screen.findByText(PLANNING_TEXTS.structureChangedNotice)).toBeInTheDocument();
     expect(screen.getAllByText(PLANNING_TEXTS.structureChangedNotice)).toHaveLength(1);
     expect(screen.queryByText(stalenessMessage({ manuallyEdited: false, structureChanged: true, readOnly: false }) as string)).not.toBeInTheDocument();
     expect(screen.queryByText(/vos données ont changé/i)).not.toBeInTheDocument();
