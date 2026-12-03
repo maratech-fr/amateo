@@ -307,6 +307,57 @@ final class SlotMoveVerdictTest extends KernelTestCase
         self::assertSame($coachB, $reloaded->getCoachId());
     }
 
+    /**
+     * Lot 12, ligne 27 du plan : déplacer une séance n'avance pas un changement de coach principal pas encore validé —
+     * le coach recalculé vient des coachs principaux de la génération (l'entrée figée), jamais du lien d'aujourd'hui.
+     */
+    public function testAMoveNeverInscribesAMainCoachChangeNotYetValidated(): void
+    {
+        $ctx = $this->seed();
+        $slot = $ctx['slot'];
+        $alice = $this->seedMainCoach($ctx, $slot->getTeamId(), 'Alice');
+        $slot->setCoachId($alice);
+        $this->em->flush();
+        $carla = $this->newCoach($ctx['clubId'], $ctx['seasonId'], 'Carla', 'Nouvelle');
+        $this->em->persist($carla);
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE team_coach SET coach_id = ? WHERE team_id = ? AND role = \'MAIN\'', [$carla->getId(), $slot->getTeamId()]);
+        $this->em->clear();
+        $this->scopeGucToClub($ctx['clubId']);
+        $slot = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
+        self::assertInstanceOf(ScheduleSlotTemplate::class, $slot);
+
+        $this->service(new MockHttpClient(new MockResponse(self::ACCEPT, ['http_code' => 200])))
+            ->move($slot, 4, new DateTimeImmutable('20:00'), $ctx['venue2']);
+
+        $this->em->clear();
+        $this->scopeGucToClub($ctx['clubId']);
+        $reloaded = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
+        self::assertInstanceOf(ScheduleSlotTemplate::class, $reloaded);
+        self::assertSame(4, $reloaded->getDayOfWeek(), 'témoin : la séance a été déplacée');
+        self::assertSame($alice, $reloaded->getCoachId(), 'Carla n\'est coach principale que depuis la génération : la séance garde Alice tant que le changement n\'est pas validé');
+    }
+
+    /** Lot 12, ligne 27 : une séance sans coach déplacée reste sans coach — le déplacement n'inscrit personne. */
+    public function testAMovedSessionWithoutCoachStaysWithoutCoach(): void
+    {
+        $ctx = $this->seed();
+        $slot = $ctx['slot'];
+        $this->seedMainCoach($ctx, $slot->getTeamId(), 'Alice');
+        $slot->setCoachId(null);
+        $this->em->flush();
+
+        $this->service(new MockHttpClient(new MockResponse(self::ACCEPT, ['http_code' => 200])))
+            ->move($slot, 4, new DateTimeImmutable('20:00'), $ctx['venue2']);
+
+        $this->em->clear();
+        $this->scopeGucToClub($ctx['clubId']);
+        $reloaded = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
+        self::assertInstanceOf(ScheduleSlotTemplate::class, $reloaded);
+        self::assertSame(4, $reloaded->getDayOfWeek(), 'témoin : la séance a été déplacée');
+        self::assertNull($reloaded->getCoachId(), 'la séance sans coach le reste après le déplacement');
+    }
+
     /** La baseline envoyée au moteur NE contient PAS la source (sinon l'équipe se heurte à elle-même). */
     public function testSourceIsRemovedFromTheBaseline(): void
     {
@@ -834,14 +885,27 @@ final class SlotMoveVerdictTest extends KernelTestCase
     }
 
     /**
-     * @param array{clubId: string, seasonId: string} $ctx
+     * Un coach principal de l'équipe, connu aussi du planning : sa ligne `TEAM_COACH` rejoint l'entrée figée de la
+     * version du contexte, dans l'ordre d'appel (la référence que lit le déplacement, lot 12).
+     *
+     * @param array{clubId: string, seasonId: string, scheduleId: string} $ctx
      */
     private function seedMainCoach(array $ctx, string $teamId, string $firstName): string
     {
         $coach = $this->newCoach($ctx['clubId'], $ctx['seasonId'], $firstName, 'Test');
         $this->em->persist($coach);
         $this->em->flush();
-        $this->em->persist((new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($teamId)->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
+        $link = (new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($teamId)->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN);
+        $this->em->persist($link);
+        $this->em->flush();
+        $schedule = $this->em->find(Schedule::class, $ctx['scheduleId']);
+        self::assertInstanceOf(Schedule::class, $schedule);
+        $snapshot = $schedule->getSnapshotData();
+        $snapshot['constraints'] = [...(\is_array($snapshot['constraints'] ?? null) ? $snapshot['constraints'] : []), [
+            'id' => 'team-coach:' . $link->getId(), 'teamId' => $teamId, 'type' => 'TEAM_COACH', 'value' => $coach->getId(),
+            'metadata' => ['coachId' => $coach->getId(), 'role' => TeamCoachRole::MAIN->value],
+        ]];
+        $schedule->setSnapshotData($snapshot);
         $this->em->flush();
 
         return $coach->getId();

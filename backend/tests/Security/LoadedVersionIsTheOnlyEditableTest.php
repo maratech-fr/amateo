@@ -276,9 +276,15 @@ final class LoadedVersionIsTheOnlyEditableTest extends WebTestCase
         $this->em->persist($former);
         $this->em->persist($successor);
         $this->em->flush();
-        $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($this->teamA)->setCoachId($former->getId())->setRole(TeamCoachRole::MAIN));
+        $formerLink = (new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($this->teamA)->setCoachId($former->getId())->setRole(TeamCoachRole::MAIN);
+        $this->em->persist($formerLink);
         $this->em->flush();
-        $inForce = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V')->setStatus(ScheduleStatus::COMPLETED);
+        // L'entrée figée de la génération connaît l'ancien coach principal de A (la référence du lot 12).
+        $inForce = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V')->setStatus(ScheduleStatus::COMPLETED)
+            ->setSnapshotData(['constraints' => [[
+                'id' => 'team-coach:' . $formerLink->getId(), 'teamId' => $this->teamA, 'type' => 'TEAM_COACH', 'value' => $former->getId(),
+                'metadata' => ['coachId' => $former->getId(), 'role' => TeamCoachRole::MAIN->value],
+            ]]]);
         $this->choosePlanVersion($inForce);
         $this->seedSlots($inForce);
         $this->em->getConnection()->executeStatement('UPDATE schedule_slot_template SET coach_id = ? WHERE schedule_id = ? AND team_id = ?', [$former->getId(), $inForce->getId(), $this->teamA]);
