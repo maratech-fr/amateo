@@ -1031,7 +1031,8 @@ final class SoclePlansContext extends BaseContext
         $this->desVacancesDeFevrierPreparees();
         $this->periodPlanId = $this->februaryPlanId;
         $this->periodVersionId = $this->transcribeSmallClubSocleToPlan($this->februaryPlanId);
-        $this->easterPlanId = $this->holidayPlanBornNow('Vacances de Pâques (bulle)', $this->smallClubFutureMonday(70, 5));
+        // Pâques loin de la « semaine suivante » (offset 70) que le scénario ouvre ensuite : une même semaine = 409 `window_already_planned`.
+        $this->easterPlanId = $this->holidayPlanBornNow('Vacances de Pâques (bulle)', $this->smallClubFutureMonday(112, 5));
         $this->dbalExec(\sprintf('UPDATE schedule_plan SET structure_changed_at = NULL WHERE id IN (\'%s\', \'%s\', \'%s\')', $this->soclePlanId(), $this->februaryPlanId, $this->easterPlanId), admin: true);
         $versions = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE schedule_plan_id = \'%s\'', $this->easterPlanId), admin: true);
         if ('0' !== $versions) {
@@ -1343,11 +1344,16 @@ final class SoclePlansContext extends BaseContext
         $this->replacingMainLinkId = $this->idOf($this->apiPost('team_coaches', ['teamId' => $teamId, 'coachId' => $this->replacingCoachId, 'role' => 'MAIN'], $this->token), 'nouveau coach principal');
     }
 
+    /**
+     * Lot 12, PR 2 : la copie ne porte plus la structure ; un changement de coach principal se dit par la marque
+     * (`review: structure`), pas par `changes`. Retravailler garde la marque, ouvre la copie de travail (plus de
+     * « Ne pas retravailler ») et ne remet pas l'ancien coach.
+     */
     #[Then('le changement de coach est toujours en attente')]
     public function leChangementDeCoachEstToujoursEnAttente(): void
     {
         $pending = $this->pendingChanges();
-        if (true !== ($pending['pending'] ?? null) || !\in_array('TeamCoach', $this->changedFamilies($pending), true)) {
+        if ('structure' !== ($pending['review'] ?? null) || true !== ($pending['hasWorkVersion'] ?? null) || false !== ($pending['canApply'] ?? null)) {
             throw new RuntimeException(\sprintf('le changement de coach principal devrait toujours attendre la validation ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
         }
         [, $teamId] = explode('|', $this->originalMainLink);
@@ -1361,16 +1367,17 @@ final class SoclePlansContext extends BaseContext
     public function rienNAttendLaValidation(): void
     {
         $pending = $this->pendingChanges();
-        if (false !== ($pending['pending'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || [] !== ($pending['changes'] ?? null)) {
+        if (false !== ($pending['pending'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || [] !== ($pending['changes'] ?? null) || !\array_key_exists('review', $pending) || null !== $pending['review']) {
             throw new RuntimeException(\sprintf('rien ne devrait attendre la validation ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
         }
     }
 
+    /** Lot 12, PR 2 : le coach principal changé marque le planning de saison (`review: structure`), sans copie de travail, et « Ne pas retravailler » est offert. */
     #[Then('des modifications attendent la validation')]
     public function desModificationsAttendent(): void
     {
         $pending = $this->pendingChanges();
-        if (true !== ($pending['pending'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || !\in_array('TeamCoach', $this->changedFamilies($pending), true)) {
+        if ('structure' !== ($pending['review'] ?? null) || false !== ($pending['hasWorkVersion'] ?? null) || true !== ($pending['canApply'] ?? null)) {
             throw new RuntimeException(\sprintf('le coach principal changé devrait attendre la validation, sans copie de travail ; lu : %s', json_encode($pending, \JSON_UNESCAPED_UNICODE)));
         }
     }
@@ -2275,20 +2282,6 @@ final class SoclePlansContext extends BaseContext
         }
 
         return $pending['json'];
-    }
-
-    /**
-     * Les familles nommées par la liste de ce qui attend.
-     *
-     * @param array<mixed> $pending
-     *
-     * @return list<string>
-     */
-    private function changedFamilies(array $pending): array
-    {
-        $changes = \is_array($pending['changes'] ?? null) ? $pending['changes'] : [];
-
-        return array_values(array_filter(array_map(static fn (mixed $line): mixed => \is_array($line) ? ($line['family'] ?? null) : null, $changes), 'is_string'));
     }
 
     private function soclePlanId(): string

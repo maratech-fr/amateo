@@ -283,8 +283,8 @@ final class PendingChangesApplyContext extends BaseContext
     public function rienNAttendPlusLaValidation(): void
     {
         $pending = $this->apiGet(\sprintf('schedule_plans/%s/pending-changes', $this->planId), $this->smallClubToken);
-        if (200 !== $pending['status'] || false !== ($pending['json']['pending'] ?? null)) {
-            throw new RuntimeException(\sprintf('après le geste, rien ne devrait attendre la validation ; lu : %s', json_encode($pending['json'], \JSON_UNESCAPED_UNICODE)));
+        if (200 !== $pending['status'] || false !== ($pending['json']['pending'] ?? null) || !\array_key_exists('review', $pending['json']) || null !== $pending['json']['review']) {
+            throw new RuntimeException(\sprintf('après le geste, rien ne devrait attendre la validation (ni copie, ni marque) ; lu : %s', json_encode($pending['json'], \JSON_UNESCAPED_UNICODE)));
         }
     }
 
@@ -668,10 +668,20 @@ final class PendingChangesApplyContext extends BaseContext
         }
     }
 
+    /**
+     * Lot 12, PR 2 : la copie ne porte plus la structure. Sans version de travail, le changement de coach principal
+     * attend par la marque (`review: structure`) et « Ne pas retravailler » est offert (`canApply`) ; avec une version
+     * de travail ouverte, c'est elle qui attend (`pending`) et « Ne pas retravailler » ne l'est pas — la marque, elle,
+     * s'éteint dès qu'une version est générée, même supprimée ensuite.
+     */
     private function assertPending(bool $hasWorkVersion): void
     {
         $pending = $this->apiGet(\sprintf('schedule_plans/%s/pending-changes', $this->planId), $this->smallClubToken);
-        if (200 !== $pending['status'] || true !== ($pending['json']['pending'] ?? null) || $hasWorkVersion !== ($pending['json']['hasWorkVersion'] ?? null)) {
+        $json = $pending['json'];
+        $waits = $hasWorkVersion
+            ? true === ($json['pending'] ?? null) && true === ($json['hasWorkVersion'] ?? null) && false === ($json['canApply'] ?? null)
+            : 'structure' === ($json['review'] ?? null) && false === ($json['hasWorkVersion'] ?? null) && true === ($json['canApply'] ?? null);
+        if (200 !== $pending['status'] || !$waits) {
             throw new RuntimeException(\sprintf('la modification devrait attendre, %s version de travail ouverte ; lu : %s', $hasWorkVersion ? 'une' : 'sans', json_encode($pending['json'], \JSON_UNESCAPED_UNICODE)));
         }
     }
