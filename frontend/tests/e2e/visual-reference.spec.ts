@@ -87,16 +87,18 @@ async function releaseServerClock(page: Page): Promise<void> {
 }
 
 /**
- * Écran AUTHENTIFIÉ posé : voile levé + plus aucun spinner résiduel + DevClock présent (le header reste
- * déterministe — on MASQUE le widget à la capture, sa boîte étant exclue de la comparaison). Le témoin de
- * DONNÉE propre à l'écran est vérifié par l'appelant.
+ * Écran AUTHENTIFIÉ posé : voile levé + plus aucun spinner résiduel + DevClock monté (le header reste
+ * déterministe). Le widget est masqué (`display:none`) sous 1700 px de large, donc absent des captures à
+ * 1280 px ; le masque de capture reste, inoffensif. Le témoin de DONNÉE propre à l'écran est vérifié par
+ * l'appelant.
  */
 async function settleScreen(page: Page): Promise<void> {
   await settleVeil(page);
   await expect(page.locator(".animate-spin")).toHaveCount(0, { timeout: 30_000 });
-  // DevClock présent : chaque `goto` recharge la page, le widget remonte après sa requête `dev/clock`.
-  // On attend sa présence pour que le header ait toujours la même composition, puis on le masque.
-  await expect(devClock(page)).toBeVisible({ timeout: 15_000 });
+  // DevClock monté : chaque `goto` recharge la page, le widget remonte après sa requête `dev/clock`.
+  // On attend qu'il soit attaché au DOM (pas visible : masqué sous 1700 px) pour que le header ait
+  // toujours la même composition.
+  await expect(devClock(page)).toBeAttached({ timeout: 15_000 });
 }
 
 test("visual reference — écrans publics (clair)", async ({ page }) => {
@@ -130,7 +132,8 @@ test("visual reference — écrans authentifiés (clair)", async ({ page }) => {
     await loginSeededClub(page);
     await freezeServer(page); // APRÈS le login : la route exige le cookie JWT
     await ensureValidated(page); // débloque /planning et /matchs (socle validé)
-    // Chaque capture authentifiée exclut le widget DevClock du diff (présence garantie par settleScreen).
+    // Widget DevClock monté (settleScreen) mais masqué sous 1700 px : absent des captures à 1280 px ;
+    // le masque reste, inoffensif.
     const authShot = { ...SHOT, mask: [devClock(page)] };
 
     // ── Planning (semaine) ───────────────────────────────────────────────────────────────────────
