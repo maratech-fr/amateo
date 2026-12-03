@@ -110,7 +110,38 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
     }
 
     /**
-     * `scheduleId` donné : les absences sont celles de cette version, les conflits restent ceux du plan en vigueur. Une
+     * Lot 12 : `scheduleId` donné, les conflits sont ceux de CETTE version. La version de travail a déplacé la séance
+     * d'U11M1 au mercredi : Anna n'y est plus à deux endroits, alors que la version en vigueur garde son conflit. Le
+     * détail par version (travail, période, règles, groupes) : `PlacedSessionPersonConflictDetectorTest`, cas du lot 12.
+     */
+    public function testConflictsAreThoseOfTheRequestedVersion(): void
+    {
+        [$club, $user] = $this->createClubWithConflict('same');
+        $seasonId = (string) $this->em->getRepository(Season::class)->findOneBy(['clubId' => $club->getId()])?->getId();
+        $work = (new Schedule)->setClubId($club->getId())->setSeasonId($seasonId)->setName('Travail')->setStatus(ScheduleStatus::COMPLETED);
+        $this->linkSeededSchedule($work);
+        $this->em->flush();
+        foreach ([2 => ['U13F', 'Gymnase A'], 3 => ['U11M1', 'Gymnase B']] as $day => [$teamName, $venueName]) {
+            $team = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $club->getId(), 'name' => $teamName]);
+            $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $club->getId(), 'name' => $venueName]);
+            self::assertInstanceOf(Team::class, $team);
+            self::assertInstanceOf(Venue::class, $venue);
+            $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($seasonId)->setScheduleId($work->getId())
+                ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        }
+        $this->em->flush();
+
+        $this->client->request('GET', '/api/training/placed-conflicts', [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(200);
+        self::assertCount(1, $this->responseData()['conflicts'], 'témoin : la version en vigueur garde son conflit');
+
+        $this->client->request('GET', '/api/training/placed-conflicts?scheduleId=' . $work->getId(), [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame([], $this->responseData()['conflicts'], 'la version demandée n\'a plus de chevauchement');
+    }
+
+    /**
+     * `scheduleId` donné : les absences sont celles de cette version (les conflits aussi, voir le cas précédent). Une
      * version de travail du planning de saison lit les règles permanentes de travail du plan (lot 12) : l'indisponibilité
      * saisie après le choix de la version en vigueur y marque la séance. Le pendant sur la version en vigueur :
      * `testOnTheVersionInForceAnAbsenceEnteredSinceTheValidationWaitsForIt`.
@@ -209,7 +240,12 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         self::assertSame([2, 3], $absentDays(), 'adoptée, l\'indisponibilité du mercredi marque sa séance');
     }
 
-    /** Tenant : la version d'un autre club et une version inexistante répondent pareil, 404. */
+    /**
+     * Tenant, test d'abus : la version d'un autre club et une version inexistante répondent pareil, 404 ; un identifiant
+     * mal formé aussi, jamais 500. Depuis le lot 12 PR 3, les trois listes (conflits, relais, absences) se lisent sur la
+     * version demandée : ce refus est la seule porte, d'où le gate (step `Blocking suite`, méthode seule en `phase1`).
+     */
+    #[Group('phase1')]
     public function testAVersionOfAnotherClubOrUnknownIs404(): void
     {
         [$clubA] = $this->createClubWithConflict('admin');
