@@ -4,18 +4,14 @@ declare(strict_types=1);
 
 namespace App\Plans;
 
-use App\Entity\Constraint;
 use App\Entity\Fixture;
 use App\Entity\PlanTeamLink;
 use App\Entity\Schedule;
 use App\Enum\SchedulePlanType;
-use App\Enum\TeamCoachRole;
-use App\Service\CoachDoubleBookingDetector;
 use App\Service\FixtureVenueLossMarker;
 use App\Service\OrphanedFixtureFinder;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
-use App\Support\WeeklySlot;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Symfony\Component\Clock\ClockInterface;
@@ -49,6 +45,7 @@ final readonly class PendingChanges
         private TagAwareCacheInterface $scheduleCache,
         private StructureMark $structureMark,
         private SchedulePlanProvisioner $schedulePlanProvisioner,
+        private SessionCoaches $sessionCoaches,
     ) {}
 
     /**
@@ -103,9 +100,8 @@ final readonly class PendingChanges
 
     /**
      * « Valider ces modifications » : la version en vigueur du plan de saison adopte l'état de travail, sans régénérer.
-     * Elle écrit, et rien d'autre de la version : sa copie du froid (l'état de travail du jour) ; le coach des séances
-     * des équipes dont le coach principal a changé (une séance qui nommait l'ancien nomme le nouveau, par la maison de
-     * la tenue) ; son entrée figée et son empreinte, recalculées sur l'état adopté, sans greffe. Aucune séance ne change
+     * Elle écrit, et rien d'autre de la version : sa copie du froid (l'état de travail du jour) ; le coach de ses
+     * séances, aligné sur les coachs principaux du jour ({@see SessionCoaches::align}) ; son entrée figée et son empreinte, recalculées sur l'état adopté, sans greffe. Aucune séance ne change
      * de place, de jour, d'heure, de gymnase ni de verrou ; aucune version ne naît.
      *
      * Hors de la version, comme toute validation du froid : les lignes manquantes des plans de période sont posées
@@ -124,12 +120,12 @@ final readonly class PendingChanges
         $seasonId = $inForce->getSeasonId();
 
         $this->entityManager->wrapInTransaction(function () use ($planId, $inForce, $clubId, $seasonId): void {
-            $replaced = $this->planStates->of($inForce->getId());
             $changes = $this->changesOf($planId, $inForce->getId());
             $adopted = $this->planStates->capture($planId);
 
             $this->planStates->store($inForce, $adopted);
-            $this->rewriteSessionCoaches($inForce, $replaced, $adopted);
+            // La référence se rafraîchit ci-dessous avec toute l'entrée figée.
+            $this->sessionCoaches->align($inForce, false);
 
             // L'entrée figée et l'empreinte, sur l'état adopté (patron de la transcription) : le cache du payload ne
             // voit pas les écritures SQL ci-dessus.
@@ -198,109 +194,5 @@ final readonly class PendingChanges
 
         return array_filter($candidates, static fn (array $case): bool => !isset($links[(string) ($case['teamLinkId'] ?? '')])
             && isset($teams[(string) ($case['teamAId'] ?? '')], $teams[(string) ($case['teamBId'] ?? '')]));
-    }
-
-    /**
-     * Les séances de la version que tenait un ancien coach principal de leur équipe passent au nouveau, choisi par la
-     * maison de la tenue ({@see CoachDoubleBookingDetector::storedCoachFor}) : le premier coach principal libre de
-     * l'équipe, à défaut le premier. Une équipe qui n'a plus de coach principal rend la séance à personne. Les autres
-     * séances gardent leur coach.
-     */
-    private function rewriteSessionCoaches(Schedule $inForce, PlanState $replaced, PlanState $adopted): void
-    {
-        $mainOf = static function (PlanState $state): array {
-            $byTeam = [];
-            foreach ($state->toArray()['TeamCoach'] ?? [] as $row) {
-                if (TeamCoachRole::MAIN->value === ($row['role'] ?? null)) {
-                    $byTeam[(string) $row['teamId']][] = (string) $row['coachId'];
-                }
-            }
-
-            return $byTeam;
-        };
-        $before = $mainOf($replaced);
-        $after = $this->mainCoachesInOrder($inForce);
-        $changedTeams = [];
-        foreach (array_unique([...array_keys($before), ...array_keys($after)]) as $teamId) {
-            $old = $before[$teamId] ?? [];
-            $new = $after[$teamId] ?? [];
-            sort($old);
-            $sortedNew = $new;
-            sort($sortedNew);
-            if ($old !== $sortedNew) {
-                $changedTeams[(string) $teamId] = array_values(array_diff($old, $new));
-            }
-        }
-        if ([] === $changedTeams) {
-            return;
-        }
-
-        $connection = $this->entityManager->getConnection();
-        $sessions = $connection->fetchAllAssociative(
-            'SELECT id, team_id, venue_id, coach_id, day_of_week, start_time, duration_minutes FROM schedule_slot_template WHERE schedule_id = ? ORDER BY id',
-            [$inForce->getId()],
-        );
-        $bookingOf = static fn (array $row): array => [
-            'teamId' => (string) $row['team_id'],
-            'venueId' => (string) $row['venue_id'],
-            'dayOfWeek' => (int) $row['day_of_week'],
-            'startMinutes' => WeeklySlot::minutesOf((string) $row['start_time']),
-            'durationMinutes' => (int) $row['duration_minutes'],
-        ];
-        $playing = [];
-        foreach ($adopted->toArray()['CoachPlayerMembership'] ?? [] as $membership) {
-            if (true === ($membership['isActive'] ?? false)) {
-                foreach ($sessions as $row) {
-                    if ((string) $row['team_id'] === (string) $membership['teamId']) {
-                        $playing[(string) $membership['coachId']][] = $bookingOf($row);
-                    }
-                }
-            }
-        }
-        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach(
-            $this->entityManager->getRepository(Constraint::class)->findByClubSeason($inForce->getClubId(), $inForce->getSeasonId()),
-        );
-        $holders = [];
-        foreach ($sessions as $row) {
-            $holders[(string) $row['id']] = null === $row['coach_id'] ? null : (string) $row['coach_id'];
-        }
-
-        foreach ($sessions as $row) {
-            $teamId = (string) $row['team_id'];
-            $id = (string) $row['id'];
-            if (!isset($changedTeams[$teamId]) || null === $holders[$id] || !\in_array($holders[$id], $changedTeams[$teamId], true)) {
-                continue;
-            }
-            $others = [];
-            foreach ($sessions as $other) {
-                if ((string) $other['id'] !== $id) {
-                    $others[] = ['coachId' => $holders[(string) $other['id']] ?? ($after[(string) $other['team_id']][0] ?? null)] + $bookingOf($other);
-                }
-            }
-            $holders[$id] = CoachDoubleBookingDetector::storedCoachFor($bookingOf($row), $after[$teamId] ?? [], $others, $blocked, $playing);
-            $connection->executeStatement(
-                'UPDATE schedule_slot_template SET coach_id = ?, updated_at = now() WHERE id = ?',
-                [$holders[$id], $id],
-            );
-        }
-    }
-
-    /**
-     * Les coachs principaux de chaque équipe de la saison, dans l'état de travail, dans l'ordre de leur lien (le premier
-     * lien tient la séance).
-     *
-     * @return array<string, list<string>>
-     */
-    private function mainCoachesInOrder(Schedule $inForce): array
-    {
-        $byTeam = [];
-        foreach ($this->entityManager->getConnection()->fetchAllAssociative(
-            'SELECT team_id, coach_id FROM team_coach WHERE club_id = ? AND season_id = ? AND role = ? ORDER BY created_at, id',
-            [$inForce->getClubId(), $inForce->getSeasonId(), TeamCoachRole::MAIN->value],
-        ) as $row) {
-            $byTeam[(string) $row['team_id']][] = (string) $row['coach_id'];
-        }
-
-        return $byTeam;
     }
 }

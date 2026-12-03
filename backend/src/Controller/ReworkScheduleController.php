@@ -12,6 +12,8 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Enum\ScheduleStatus;
 use App\Plans\PendingChanges;
 use App\Plans\PlanStates;
+use App\Plans\SessionCoaches;
+use App\Plans\StructureMark;
 use App\Service\ScheduleCapabilityResolver;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\WriteTargetSeasonResolver;
@@ -31,8 +33,9 @@ use Throwable;
  * pointeur ne bouge pas : la version validée reste en vigueur (le calendrier, le radar des matchs) tant que la copie
  * n'est pas validée. L'état de travail n'est pas remis : des modifications déjà en attente sont gardées.
  *
- * La copie naît à jour quand rien n'attend : son empreinte est alors celle du plan ; sinon elle garde celle de la
- * version en vigueur (elle se dit périmée, ce qui attend n'a pas été généré).
+ * La copie naît à jour quand rien n'attend et que le plan n'est pas « à revoir » : son empreinte est alors celle du
+ * plan ; sinon elle garde celle de la version en vigueur (elle se dit périmée, ce qui attend n'a pas été généré). Ses
+ * séances naissent alignées sur les coachs principaux du jour ({@see SessionCoaches::align}).
  *
  * Refus : version inconnue ou d'un autre club (le même 404) ; version qui n'est pas celle en vigueur de son plan
  * (409) ; génération en cours dans la saison (409).
@@ -56,6 +59,8 @@ final class ReworkScheduleController extends AbstractController implements Seaso
         private readonly WriteTargetSeasonResolver $writeTargetSeasonResolver,
         private readonly PlanStates $planStates,
         private readonly PendingChanges $pendingChanges,
+        private readonly SessionCoaches $sessionCoaches,
+        private readonly StructureMark $structureMark,
     ) {}
 
     // SEC-13 — la cible est le Schedule nommé dans l'URL (id de version).
@@ -104,7 +109,10 @@ final class ReworkScheduleController extends AbstractController implements Seaso
                 return $this->json(['code' => 'generation_in_progress', 'error' => 'Une génération est en cours — attendez sa fin avant de retravailler le planning.'], Response::HTTP_CONFLICT);
             }
 
-            $upToDate = $this->pendingChanges->changesOf($planId, $inForce->getId())->isEmpty();
+            // À jour : rien n'attend, et le plan n'est pas « à revoir » (la structure a changé depuis sa version).
+            $today = $this->structureMark->todayOfCurrentClub();
+            $marked = null !== $today && [] !== $this->structureMark->markedAmong($inForce->getClubId(), [$planId], $today);
+            $upToDate = !$marked && $this->pendingChanges->changesOf($planId, $inForce->getId())->isEmpty();
             $state = $this->planStates->of($inForce->getId());
             $work = (new Schedule)
                 ->setClubId($inForce->getClubId())
@@ -127,6 +135,8 @@ final class ReworkScheduleController extends AbstractController implements Seaso
 
             $this->copySlots($inForce->getId(), $work->getId());
             $this->planStates->store($work, $state);
+            // La copie naît alignée sur les coachs principaux du jour ; la version en vigueur reste telle quelle.
+            $this->sessionCoaches->align($work);
             $this->schedulePlanProvisioner->pointLockSource($planId, $work->getId());
 
             return $this->json(['id' => $work->getId()], Response::HTTP_CREATED);
