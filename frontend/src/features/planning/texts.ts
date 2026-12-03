@@ -141,8 +141,8 @@ export const PLANNING_TEXTS = {
       case "SharedTrainingBlock":
       case "SharedTrainingBlockTeam":
         return one ? "1 mutualisation ajoutée, retirée ou modifiée" : `${n} mutualisations ajoutées, retirées ou modifiées`;
-      case "TeamLink":
-        return one ? "1 passerelle ajoutée, retirée ou modifiée" : `${n} passerelles ajoutées, retirées ou modifiées`;
+      case "PlanTeamLink":
+        return one ? "1 passerelle cochée, décochée, retirée ou dont l'intensité change" : `${n} passerelles cochées, décochées, retirées ou dont l'intensité change`;
       case "TeamCoach":
         return one ? "1 équipe change de coach principal" : `${n} équipes changent de coach principal`;
       case "CoachPlayerMembership":

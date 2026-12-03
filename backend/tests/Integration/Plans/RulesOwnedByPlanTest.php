@@ -32,9 +32,9 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 /**
- * Promesse (chantier « Les plannings dans leur bulle », PR 3a, ligne 17 du plan) : toute règle et toute passerelle
- * créée est rangée dans le planning de saison de sa saison — règle datée comprise, et sans que l'appelant de l'API
- * puisse choisir le plan. Les créateurs éprouvés : les règles semées à la naissance d'un club
+ * Promesse (chantier « Les plannings dans leur bulle », PR 3a, ligne 17 du plan) : toute règle créée est rangée dans
+ * le planning de saison de sa saison — règle datée comprise, et sans que l'appelant de l'API puisse choisir le plan.
+ * Lot 11 : la passerelle vit dans la structure de sa saison, et sa case dans le planning de saison. Les créateurs éprouvés : les règles semées à la naissance d'un club
  * (`DefaultConstraintSeeder`), l'écriture par l'API (`/api/constraints`, `/api/team_links`), et « Préparer la saison
  * suivante » (`SeasonTransitionService`), qui range ses copies dans le planning de saison de la saison nouvelle.
  *
@@ -92,18 +92,24 @@ final class RulesOwnedByPlanTest extends WebTestCase
         self::assertSame([], array_values(array_filter($rows, static fn (array $r): bool => $r['schedule_plan_id'] !== $r['season_plan'])), 'chaque règle porte le planning de saison de sa saison, datée comprise');
     }
 
-    /** Une passerelle écrite par l'API, puis sa copie dans la saison suivante : chacune porte le planning de saison de sa saison. */
-    public function testEveryCreatorStoresALinkInTheSeasonPlanOfItsSeason(): void
+    /**
+     * Lot 11 (T1, T2) : une passerelle écrite par l'API, sans plan, vit dans la structure de sa saison ; le planning de
+     * saison en reçoit sa case. « Préparer la saison suivante » recopie la passerelle et sa case : chaque case porte le
+     * planning de saison de sa saison, jamais celui de l'autre.
+     */
+    public function testALinkLivesInItsSeasonAndItsCaseInTheSeasonPlanOfItsSeason(): void
     {
         $this->scopeGucToClub($this->club->getId());
-        $this->post('/api/team_links', ['teamAId' => $this->teams[0], 'teamBId' => $this->teams[1], 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $this->season->getId())]);
+        $this->post('/api/team_links', ['teamAId' => $this->teams[0], 'teamBId' => $this->teams[1], 'linkType' => 'NOT_SIMULTANEOUS']);
 
         $next = $this->transition();
 
-        $rows = $this->rowsOf('team_link');
-        self::assertCount(1, array_filter($rows, fn (array $r): bool => $r['season_id'] === $this->season->getId()), 'témoin : la passerelle de la saison');
-        self::assertCount(1, array_filter($rows, static fn (array $r): bool => $r['season_id'] === $next), 'témoin : sa copie dans la saison suivante');
-        self::assertSame([], array_values(array_filter($rows, static fn (array $r): bool => $r['schedule_plan_id'] !== $r['season_plan'])), 'chaque passerelle porte le planning de saison de sa saison');
+        $links = $this->em->getConnection()->fetchFirstColumn('SELECT season_id FROM team_link WHERE club_id = ? ORDER BY season_id', [$this->club->getId()]);
+        self::assertEqualsCanonicalizing([$this->season->getId(), $next], $links, 'une passerelle dans la structure de chaque saison');
+        $cases = $this->rowsOf('plan_team_link');
+        self::assertCount(1, array_filter($cases, fn (array $r): bool => $r['season_id'] === $this->season->getId()), 'la case du planning de saison');
+        self::assertCount(1, array_filter($cases, static fn (array $r): bool => $r['season_id'] === $next), 'sa copie dans la saison suivante');
+        self::assertSame([], array_values(array_filter($cases, static fn (array $r): bool => $r['schedule_plan_id'] !== $r['season_plan'])), 'chaque case porte le planning de saison de sa saison');
     }
 
     protected function setUp(): void

@@ -209,7 +209,15 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         }
         self::getContainer()->get(TenantConnectionContext::class)->setClubId(self::CLUB);
         $states = self::getContainer()->get(PlanStates::class);
+        // Lot 11, PR 1 : la capture d'aujourd'hui lit aussi les cases de passerelle, posées vides pour la seule capture ;
+        // la passerelle est rangée comme le code d'avant la rangeait (famille `TeamLink`).
+        $admin->executeStatement('CREATE TABLE plan_team_link (id uuid, schedule_plan_id uuid, team_link_id uuid, team_a_id uuid, team_b_id uuid, participates boolean, training_intensity varchar(20))');
         $before = $states->capture($seasonPlan)->toArray();
+        $admin->executeStatement('DROP TABLE plan_team_link');
+        unset($before['PlanTeamLink']);
+        foreach ($admin->fetchAllAssociative('SELECT id, link_type, team_a_id, team_b_id, training_intensity FROM team_link WHERE schedule_plan_id = ? ORDER BY id', [$seasonPlan]) as $link) {
+            $before['TeamLink'][(string) $link['id']] = ['linkType' => $link['link_type'], 'teamAId' => $link['team_a_id'], 'teamBId' => $link['team_b_id'], 'trainingIntensity' => $link['training_intensity']];
+        }
         foreach (['"constraint"', 'team_link'] as $table) {
             $admin->executeStatement(\sprintf('ALTER TABLE %s DROP COLUMN schedule_plan_id', $table));
         }
@@ -220,6 +228,8 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         $this->writeCopy($admin, self::VERSION, $before);
 
         $this->migrateOrFail();
+        // Lot 11, PR 1 : la procédure convertit la passerelle de la copie en case (plan §4, ordre de mise en production).
+        self::assertSame(0, $this->console(['command' => 'app:plans:convert-structure-links']), 'la conversion des passerelles des copies se joue');
 
         self::getContainer()->get(EntityManagerInterface::class)->clear();
         $changes = $states->of(self::VERSION)->changesTo($states->capture($seasonPlan));
@@ -307,6 +317,15 @@ final class Lot9CopiesConversionTest extends KernelTestCase
         }
 
         return $rows;
+    }
+
+    /** @param array<string, mixed> $input */
+    private function console(array $input): int
+    {
+        $console = new Application(self::$kernel ?? throw new LogicException('noyau non démarré'));
+        $console->setAutoExit(false);
+
+        return $console->run(new ArrayInput([...$input, '--no-interaction' => true]), new BufferedOutput);
     }
 
     private function migrateOrFail(): void

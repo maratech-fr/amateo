@@ -31,7 +31,7 @@ export function HabitsLinksDialog({ teams, tiers, onClose }: HabitsLinksDialogPr
       }
     >
       <div className="flex flex-col gap-4">
-        <TeamLinksSection teams={teams} tiers={tiers} />
+        <TeamLinksSection mode="structure" teams={teams} tiers={tiers} />
       </div>
     </Modal>
   );

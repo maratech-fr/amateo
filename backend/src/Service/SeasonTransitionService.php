@@ -13,6 +13,7 @@ use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\MatchConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Season;
@@ -26,10 +27,12 @@ use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
 use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Matches\FriendlyCompetitions;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
+use App\Repository\TeamLinkRepository;
 use App\Structure\FamilyCatalog;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -67,6 +70,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *     counts: array{venueTrainingSlots: int, teamCoaches: int, coachPlayerMemberships: int, constraints: int},
  *     socleValues: array<string, array{sessionsPerWeek: int, maxSessionsPerDay: int, participates: bool}>,
  *     socleVenueValues: array<string, bool>,
+ *     links: array<string, string>,
+ *     socleLinkValues: array<string, array{participates: bool, intensity: RuleIntensity}>,
  * }
  */
 final class SeasonTransitionService
@@ -90,6 +95,7 @@ final class SeasonTransitionService
         CoachPlayerMembership::class => 'copyMemberships',
         TeamMatchHabit::class => 'copyMatchHabits',
         TeamLink::class => 'copyTeamLinks',
+        PlanTeamLink::class => 'copyLinkLines',
         ClubLeagueWindow::class => 'copyLeagueWindows',
         MatchConstraint::class => 'copyMatchConstraints',
         Constraint::class => 'copyConstraints',
@@ -110,6 +116,7 @@ final class SeasonTransitionService
         private readonly FriendlyCompetitions $friendlyCompetitions,
         private readonly InForce $inForce,
         private readonly FamilyCatalog $familyCatalog,
+        private readonly TeamLinkRepository $teamLinks,
     ) {}
 
     /**
@@ -272,6 +279,8 @@ final class SeasonTransitionService
             'counts' => ['venueTrainingSlots' => 0, 'teamCoaches' => 0, 'coachPlayerMemberships' => 0, 'constraints' => 0],
             'socleValues' => [],
             'socleVenueValues' => [],
+            'links' => [],
+            'socleLinkValues' => [],
         ];
         foreach (self::ROUTINES as $routine) {
             $this->{$routine}($run);
@@ -301,7 +310,7 @@ final class SeasonTransitionService
         // Nothing stores them, and the closed catalogue has no custom tag.
 
         $this->entityManager->flush();
-        $this->planComposition->ensureLines($target->getId(), $run['socleValues'], socleVenueValues: $run['socleVenueValues']);
+        $this->planComposition->ensureLines($target->getId(), $run['socleValues'], socleVenueValues: $run['socleVenueValues'], socleLinkValues: $run['socleLinkValues']);
 
         return $target;
     }
@@ -598,7 +607,8 @@ final class SeasonTransitionService
     /** @param Run $run */
     private function copyTeamLinks(array &$run): void
     {
-        foreach ($this->sourceRows($run, TeamLink::class) as $link) {
+        // Lot 11 : la passerelle est de la structure de la saison, sans plan ; sa case vient par copyLinkLines.
+        foreach ($this->teamLinks->ofSeason($run['source']) as $link) {
             $teamAId = $run['teams'][$link->getTeamAId()] ?? null;
             $teamBId = $run['teams'][$link->getTeamBId()] ?? null;
             if (null === $teamAId || null === $teamBId) {
@@ -612,7 +622,6 @@ final class SeasonTransitionService
             $copy = new TeamLink;
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
-            $copy->setSchedulePlanId($run['plan']);
             $copy->setTeamAId($teamAId);
             $copy->setTeamBId($teamBId);
             $copy->setLinkType($link->getLinkType());
@@ -620,6 +629,23 @@ final class SeasonTransitionService
             // serait une régression silencieuse — gardé par le test de transition).
             $copy->setTrainingIntensity($link->getTrainingIntensity());
             $this->entityManager->persist($copy);
+            $run['links'][$link->getId()] = $copy->getId();
+        }
+    }
+
+    /**
+     * Lot 11 — la case de chaque passerelle au planning de saison de la source (en vigueur, sinon de travail), reprise
+     * sur la case du planning de saison de la nouvelle saison (posée à la fin, par la seule porte).
+     *
+     * @param Run $run
+     */
+    private function copyLinkLines(array &$run): void
+    {
+        foreach ($this->sourceRows($run, PlanTeamLink::class) as $case) {
+            $linkId = $run['links'][$case->getTeamLinkId()] ?? null;
+            if (null !== $linkId) {
+                $run['socleLinkValues'][$linkId] = ['participates' => $case->isParticipating(), 'intensity' => $case->getTrainingIntensity()];
+            }
         }
     }
 

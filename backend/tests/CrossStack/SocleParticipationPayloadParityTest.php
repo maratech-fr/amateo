@@ -24,6 +24,7 @@ use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLinkType;
+use App\Plans\PlanComposition;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ComposesPlanTeamsTrait;
@@ -365,12 +366,14 @@ final class SocleParticipationPayloadParityTest extends KernelTestCase
 
     private function link(Team $a, Team $b): string
     {
-        $link = (new TeamLink)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId($this->seasonPlanId)
+        $link = (new TeamLink)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setTeamAId($a->getId())->setTeamBId($b->getId())->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
         $this->em->persist($link);
         $this->em->flush();
+        // Lot 11 : la case de la passerelle dans chaque plan de la saison.
+        self::getContainer()->get(PlanComposition::class)->ensureLines($this->season->getId());
 
-        return $link->engineId();
+        return $link->getId();
     }
 
     /**

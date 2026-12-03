@@ -197,7 +197,18 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         self::assertSame(2, (int) $admin->fetchOne('SELECT COUNT(*) FROM venue WHERE season_id = ? AND is_active', [self::SEASON]), 'témoin : deux gymnases, actifs');
 
         self::getContainer()->get(TenantConnectionContext::class)->setClubId(self::CLUB);
+        // Lot 11, PR 1 : la capture d'aujourd'hui lit les cases de passerelle, table que ce schéma n'a pas. Le test la pose
+        // vide pour la seule capture, puis la retire, et range la passerelle comme le code d'avant la rangeait (famille
+        // `TeamLink`, lue par son plan) ; la procédure la convertit (`app:plans:convert-structure-links`, migrateOrFail).
+        $admin->executeStatement('CREATE TABLE plan_team_link (id uuid, schedule_plan_id uuid, team_link_id uuid, team_a_id uuid, team_b_id uuid, participates boolean, training_intensity varchar(20))');
         $state = self::getContainer()->get(PlanStates::class)->capture($seasonPlan)->toArray();
+        $admin->executeStatement('DROP TABLE plan_team_link');
+        unset($state['PlanTeamLink']);
+        foreach ($admin->fetchAllAssociative('SELECT id, link_type, team_a_id, team_b_id, training_intensity FROM team_link WHERE schedule_plan_id = ? ORDER BY id', [$seasonPlan]) as $link) {
+            $state['TeamLink'][(string) $link['id']] = ['linkType' => $link['link_type'], 'teamAId' => $link['team_a_id'], 'teamBId' => $link['team_b_id'], 'trainingIntensity' => $link['training_intensity']];
+        }
+        self::assertNotSame([], $state['TeamLink'] ?? [], 'témoin : la copie porte la passerelle du décor, dans la forme d\'avant');
+        ksort($state);
         self::assertNotSame([], $state['Venue'] ?? [], 'témoin : la copie porte les gymnases');
         self::assertSame([], $state['PlanVenue'] ?? [], 'témoin : la copie ne porte aucune ligne de gymnase');
         foreach (array_keys($state['Venue']) as $venueId) {
@@ -218,6 +229,11 @@ final class Lot6CopiesConversionTest extends KernelTestCase
     {
         [$code, $output] = $this->runFrozenMigrations();
         self::assertSame(0, $code, 'la conversion se joue sur les copies d\'avant : ' . $output);
+        // Lot 11, PR 1 : la procédure de mise en production convertit ensuite les passerelles des copies en cases.
+        $console = new Application(self::$kernel ?? throw new LogicException('noyau non démarré'));
+        $console->setAutoExit(false);
+        $converted = new BufferedOutput;
+        self::assertSame(0, $console->run(new ArrayInput(['command' => 'app:plans:convert-structure-links', '--no-interaction' => true]), $converted), 'la conversion des passerelles des copies se joue : ' . $converted->fetch());
         self::getContainer()->get(EntityManagerInterface::class)->clear();
     }
 

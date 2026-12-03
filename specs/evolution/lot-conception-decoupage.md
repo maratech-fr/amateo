@@ -71,6 +71,8 @@ flowchart LR
 | 8 · L'abonnement | L'offre payante a des paliers ; au-dessus du palier, plus de sorties | Léger | Non |
 | 9 · Les règles | Rien | Moyen | Sens des contraintes |
 | 10 · Entrées, sorties, envois, signalements | Tous les exports et imports se comportent pareil | Moyen | Non |
+| 11 · La structure d'abord | Une passerelle se crée une fois, dans la structure ; chaque planning a sa case et son intensité ; les matchs la lisent du jour | Lourd | Cycle des plans, génération |
+| 12 · La structure lue en direct partout | Un seul bandeau « à revoir » pour tout planning ; la structure n'est plus figée dans la copie du planning de saison | Lourd | Cycle des plans, isolation |
 
 Le poids est relatif, tiré du nombre de tables et de fichiers touchés ; ce n'est pas une durée.
 
@@ -393,6 +395,60 @@ peuvent avancer dans un espace de travail à part pendant qu'un lot principal at
 - **Défait** : la suppression des plans de période futurs à la validation, la propagation des lignes de règle (`PlanComposition::propagateSocleChanges`), la lecture directe des règles du socle par une période (`PeriodConstraintSelector`). **Touche** les plans des lots 5 (comportements livrés) et 9 (décision 6, ligne A2, `onSocleAppliesChanged`, ligne 29), qui portent un bloc daté.
 - **Ordre** : après la PR 3 du lot 9 ; avant le lot 6.
 
+### Lot 11 · La structure d'abord, la passerelle monte dans la structure
+
+- **Plan d'exécution** : plan validé par le fondateur le 2026-12-02 (version 4), trois PR l'une après l'autre : (1) le modèle,
+  les matchs et la conversion ; (2) la case, l'intensité et l'écran ; (3) la structure d'abord (atterrissage, récapitulatif,
+  Wizard de saison en lecture de structure). Décision : [ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)
+  (passerelle de structure). Le moteur ne change pas (`CONTRACT_VERSION` inchangée).
+- **Contenu de la PR 1** : la passerelle (`TeamLink`) devient un objet de structure de la saison, unique par couple, 50 par
+  saison, couple immuable ; les matchs la lisent en direct (`TeamLinkRepository::ofSeason`), sans bandeau ; chaque planning
+  porte sa case et son intensité (`PlanTeamLink`) — arrivée décochée dans un planning déjà validé, cochée dans les autres ;
+  le bandeau du planning de saison ne parle des passerelles que pour les entraînements (famille `PlanTeamLink`,
+  `PendingChanges::changesBetween`) ; « Charger » remet case et intensité, jamais la passerelle ; migration
+  `Version20261217120000` et commande `app:plans:convert-structure-links` ; `app:plans:convert-period-rules` ne touche plus
+  aux passerelles.
+- **Conversion à la mise en production** (à porter dans `docs/ops/deploy.md` par la dernière PR du lot conception), site
+  fermé, une seule fois :
+  1. `app:plans:convert-structure-links --preview`, AVANT toute migration, sur l'ancien schéma : l'aperçu est **montré au
+     fondateur avant toute migration sur sa base**, après annonce et avec son accord ;
+  2. site fermé, les migrations ;
+  3. `app:plans:capture-version-states`, puis `app:plans:convert-period-rules`, puis `app:plans:convert-structure-links` ;
+  4. les trois `--check` à code 0, sinon le site ne rouvre pas ;
+  5. `cache:pool:clear cache.schedule` (la conversion écrit en SQL brut) ;
+  6. réouverture.
+
+  **Aucune requête applicative entre la migration et les trois `--check`** : sur une copie non convertie, la porte de
+  l'en vigueur lirait les cases du jour comme si elles étaient en vigueur, sans rien lever.
+- **Limites écrites** : la migration importe `ConvertStructureLinksCommand::PREPARE` (constante à garder stable, l'aperçu et la
+  migration jouent les mêmes requêtes) ; une copie de période dont le couple est déplacé de son origine, une copie orpheline
+  ou une création de période est PROMUE en passerelle de structure et compte pour les matchs de toute la saison dès la
+  conversion (l'aperçu la nomme) ; la règle (c) peut ranger à tort une passerelle ramenée par « Charger » après la naissance
+  d'un planning (l'aperçu la nomme, à relire) ; la migration ne pose aucune marque « à revoir » ; la sortie de `--check`
+  nomme des identifiants (outil d'exploitation) ; supprimée puis recréée sur le même couple, une passerelle compte 1 au
+  bandeau, 2 si on recoche la nouvelle.
+- **Dépend de** : la PR « Restes » du lot 6 (mergée). **Preuve** : `docs/testing/blocking-tests.md`, chaîne de conversion
+  `Lot11StructureLinksConversionTest`.
+
+### Lot 12 · La structure lue en direct partout
+
+- **Plan** : à écrire, après la livraison du lot 11 (cadrage d'`oracle`, décisions du fondateur du 2026-12-02).
+- **Contenu** : les autres familles de structure (équipes, gymnases, coachs, coach principal, coach-joueurs) se lisent du
+  jour partout ; la copie figée du planning de saison ne garde que le planning (règles, séances, verrous). Lecteurs
+  concernés : le placement des matchs, les conflits de match et le radar, la naissance et la génération des plans de période.
+  La naissance d'un plan de période copie le planning (règles, grille, séances, verrous) et sa contrainte ; la structure est
+  commune, jamais copiée. La saison suivante copie la structure du jour.
+- **Bandeau unique** : même geste pour tout planning (« à revoir », « Ne pas retravailler », « Retravailler »), « Ne pas
+  retravailler » éteignant le « à revoir » et donnant au nouveau coach principal les séances de l'ancien. Le coach inscrit sur
+  une séance appartient au PLANNING : il ne bouge qu'à ces deux gestes. Les règles saisies dans le planning de saison restent
+  figées dans la copie (réglages de planning).
+- **Découpage** : un seul bloc en trois PR livrées l'une après l'autre (lecteurs et copie ; marque et bandeau backend ;
+  front), sans état intermédiaire. Embarque les conflits « une personne à deux endroits » sur la version en vigueur ;
+  n'embarque pas la ligne de roadmap P4-622. Les copies existantes se convertissent après un aperçu montré au fondateur.
+- **Abus à prouver** : isolation entre clubs (lecteurs passés au direct, marque posée à chaque écriture), Membre sans droit
+  sur le bandeau, saison archivée jamais réécrite.
+- **Dépend de** : lot 11.
+
 ## 4. Ce qui n'est pas dans ces lots
 
 | Sujet | Où |
@@ -429,7 +485,7 @@ est livré sur `lot/conception`, non déployé** (PR 1, 2a, 2b, 3, 4 et 5 : « L
 [`lot-conception-8-abonnement.md`](lot-conception-8-abonnement.md),
 [`lot-conception-9-les-regles.md`](lot-conception-9-les-regles.md) et
 [`lot-conception-10-entrees-sorties-envois-signalements.md`](lot-conception-10-entrees-sorties-envois-signalements.md)
-(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
+(le lot 10 : plan écrit et validé le 2026-11-27, rien de construit ; le lot 9 : livré, voir plus haut) ; le lot 6 : plan validé le 2026-11-30, livré sur `lot/conception` jusqu'à la PR 10 comprise ; reste la PR « Restes », puis la PR finale ([`lot-conception-6-les-gestes-et-les-ecrans.md`](lot-conception-6-les-gestes-et-les-ecrans.md)). Le lot 11 : plan validé le 2026-12-02, PR 1 écrite, PR 2 et 3 à venir ; le lot 12 vient après lui (§3). Le chantier « défaire » (hors numérotation, [`lot-conception-bulle-des-plannings.md`](lot-conception-bulle-des-plannings.md)) est livré (PR 1, 2, 3a et 3b) sur `lot/conception`, non déployé. Un plan s'écrit lot par lot, dans un fichier à lui (`specs/evolution/`), et se valide en entier avant tout
 code. Une seule PR est ouverte à la fois sur `lot/conception` (les lots 1 et 2 modifient ce fichier et l'état des lieux).
 
 **Jalons de la mise en production unique** (décision du fondateur, 2026-11-21) : (1) copie de production n° 1, avant le

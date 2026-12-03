@@ -71,7 +71,7 @@ Invariants qui tiennent le mécanisme :
 
 **Revalider une AUTRE version de saison ne détruit aucun plan de période** (ADR-0008) : une copie transcrite garde ce
 qu'elle était, et la période ne suit pas le socle après sa naissance. Ce qu'elle reprend à sa naissance comprend les règles
-permanentes et les passerelles en vigueur, copiées dans son plan. En comblement, la référence émise au moteur est encore
+permanentes en vigueur, copiées dans son plan, et la case de chaque passerelle de structure (ADR-0008). En comblement, la référence émise au moteur est encore
 lue sur la version pointée du socle, au moment du geste (`EngineRequestComposer::socleReferenceSlots`) ; la photo de
 « garder ses créneaux de saison » ne la relit pas.
 

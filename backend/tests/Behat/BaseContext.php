@@ -155,7 +155,7 @@ abstract class BaseContext implements Context
     protected function purgeRowsReferencing(string $target, string $ids): void
     {
         $columns = [
-            'team' => ['coach_player_membership.team_id', 'coach_wish.team_id', 'coach_wish_mutualization.team_id', 'schedule_diagnostic.team_id', 'schedule_slot_template.team_id', 'shared_training_block_team.team_id', 'team_coach.team_id', 'team_link.team_a_id', 'team_link.team_b_id', 'team_match_habit.team_id', 'reservation.team_id', 'plan_team.team_id', 'fixture.team_id', 'engagement.team_id'],
+            'team' => ['coach_player_membership.team_id', 'coach_wish.team_id', 'coach_wish_mutualization.team_id', 'schedule_diagnostic.team_id', 'schedule_slot_template.team_id', 'shared_training_block_team.team_id', 'team_coach.team_id', 'plan_team_link.team_a_id', 'plan_team_link.team_b_id', 'team_link.team_a_id', 'team_link.team_b_id', 'team_match_habit.team_id', 'reservation.team_id', 'plan_team.team_id', 'fixture.team_id', 'engagement.team_id'],
             'venue' => ['match_constraint.venue_id', 'plan_venue.venue_id', 'reservation.venue_id', 'schedule_diagnostic.venue_id', 'schedule_slot_template.venue_id', 'venue_match_window.venue_id', 'venue_occupancy.venue_id', 'venue_training_slot.venue_id'],
         ][$target];
         $deletes = [];

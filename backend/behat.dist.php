@@ -46,6 +46,7 @@ use App\Tests\Behat\SeasonTransitionContext;
 use App\Tests\Behat\SeasonWorkLoopContext;
 use App\Tests\Behat\SmallClubSmokeContext;
 use App\Tests\Behat\SoclePlansContext;
+use App\Tests\Behat\StructureLinksContext;
 use App\Tests\Behat\SubscriptionBySeasonContext;
 use App\Tests\Behat\TeamCapContext;
 use App\Tests\Behat\TeamsImportContext;
@@ -334,6 +335,11 @@ return (new Config)
                 new Suite('matchs-apres-socle')
                     ->withPaths('%paths.base%/features/les-matchs-attendent-le-planning-de-saison.feature')
                     ->withContexts(MatchesAwaitSocleContext::class),
+            )
+            ->withSuite(
+                new Suite('passerelles-structure')
+                    ->withPaths('%paths.base%/features/les-passerelles-vivent-dans-la-structure.feature')
+                    ->withContexts(StructureLinksContext::class),
             )
             ->withSuite(
                 new Suite('charger-une-version')

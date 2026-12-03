@@ -773,7 +773,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         $rows = $this->connection->fetchAllAssociative(
             'SELECT ta.name AS a, tb.name AS b, l.link_type, l.training_intensity '
             . 'FROM team_link l JOIN team ta ON ta.id = l.team_a_id JOIN team tb ON tb.id = l.team_b_id '
-            . 'WHERE l.club_id = ? AND l.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')',
+            . 'WHERE l.club_id = ?',
             [$club->getId()],
         );
         self::assertCount(10, $rows, 'le socle déclare exactement 10 passerelles');

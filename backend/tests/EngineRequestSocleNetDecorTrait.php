@@ -317,11 +317,11 @@ trait EngineRequestSocleNetDecorTrait
             $params[] = $new;
         }
         $alternation = implode('|', array_keys($map));
-        // Les clés étrangères (lot 6, PR 3) refusent qu'un identifiant d'équipe, de gymnase ou de coach change sous ses
+        // Les clés étrangères (lot 6, PR 3) refusent qu'un identifiant d'équipe, de gymnase, de coach ou de passerelle (lot 11) change sous ses
         // lignes : chaque ligne née de la bascule y est d'abord réinsérée sous sa forme finale (colonnes `uuid`
         // remplacées), les lignes qui la désignent sont repointées par le remplacement commun, puis l'ancienne ligne
         // est supprimée. Le contenu final est celui qu'aurait donné une mise à jour en place.
-        $parents = ['team', 'venue', 'coach'];
+        $parents = ['team', 'venue', 'coach', 'team_link'];
         foreach ($parents as $parent) {
             $selected = [];
             $names = [];
@@ -377,7 +377,7 @@ trait EngineRequestSocleNetDecorTrait
             }
         }
         // Plus rien ne désigne les anciennes lignes : elles partent.
-        foreach ($parents as $parent) {
+        foreach (array_reverse($parents) as $parent) {
             $connection->executeStatement(\sprintf('DELETE FROM public.%s t USING (VALUES %s) AS m(o, n) WHERE t.id = m.o::uuid', $parent, $values), $params);
         }
         // L'invariant que la bascule pose sur une passerelle (équipe A < équipe B) suit les identifiants

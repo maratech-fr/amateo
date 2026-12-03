@@ -72,7 +72,7 @@ const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null 
 
 const renderModal = (schedulePlanId: string | null = null) =>
   renderWithProviders(
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} onClose={vi.fn()} />,
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="structure" onClose={vi.fn()} />,
   );
 
 /** Même modale, mais sur un parc d'équipes DONNÉ — pour piloter l'entente de l'équipe d'ouverture (t1). */
@@ -83,6 +83,7 @@ const renderModalWith = (teams: Team[]) =>
       teams={teams}
       tiers={TIERS}
       schedulePlanId={null}
+      linksMode="structure"
       onClose={vi.fn()}
     />,
   );
@@ -95,7 +96,7 @@ const renderModalWith = (teams: Team[]) =>
 function CloseHarness({ teams }: { teams: Team[] }) {
   const [open, setOpen] = useState(true);
   return open ? (
-    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={teams} tiers={TIERS} schedulePlanId={null} onClose={() => setOpen(false)} />
+    <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={teams} tiers={TIERS} schedulePlanId={null} linksMode="structure" onClose={() => setOpen(false)} />
   ) : (
     <div>modale fermée</div>
   );
@@ -138,7 +139,7 @@ const Providers = ({ children }: { children: ReactNode }) => {
   );
 };
 
-const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} onClose={vi.fn()} />;
+const modal = (schedulePlanId: string | null = null) => <TeamLinksModal team={{ id: "t1", name: "SM1" }} teams={TEAMS} tiers={TIERS} schedulePlanId={schedulePlanId} linksMode="structure" onClose={vi.fn()} />;
 
 /** La modale s'ouvre là où l'équipe a quelque chose à voir, et ne change plus d'onglet ensuite. */
 describe("TeamLinksModal — l'onglet d'ouverture", () => {

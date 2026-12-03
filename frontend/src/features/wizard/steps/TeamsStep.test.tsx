@@ -7,6 +7,8 @@ import { renderWithProviders } from "@/test/utils";
 import { WizardFooterContext } from "../lib/footerSlot";
 
 import type { TeamLink } from "@/features/matches/api";
+import { MATCHES_TEAM_LINKS_TEXTS } from "@/features/matches/texts/teamLinks";
+import { TeamsEditor } from "@/features/structure/TeamsEditor";
 
 import type { SharedTrainingBlock } from "../api";
 import type { Team } from "@/shared/structure/teams";
@@ -412,15 +414,40 @@ describe("TeamsStep", () => {
     expect([...arg.teamIds].sort()).toEqual(["t1", "t2"]);
   });
 
-  // P2-45 — en saison, les passerelles sont ÉDITABLES : le formulaire d'ajout est offert dans la modale.
-  it("shows the bridge editing controls in the modal in season mode", async () => {
+  /**
+   * Lot 11, tranche 1d — une passerelle est un objet de la structure du club : dans le Wizard du planning de saison, la
+   * fenêtre « Liens » LISTE les passerelles du club, sans ajout ni suppression, et dit où elles se créent. Jumeau côté
+   * « Structure du club » (édition) : le cas suivant.
+   */
+  it("Wizard de saison : la fenêtre Liens liste les passerelles du club, sans ajout ni suppression", async () => {
     const user = userEvent.setup();
+    // Une troisième équipe, non liée : l'absence d'ajout ne doit rien à « toutes les équipes sont déjà liées ».
+    teamsState.data = [baseTeam, { ...baseTeam, id: "t2", name: "SM4" }, { ...baseTeam, id: "t3", name: "SM5" }];
+    teamLinksState.data = [{ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }];
     renderWithProviders(<TeamsStep />);
 
     await user.click(screen.getByRole("button", { name: "Liens de SM3" }));
-    expect(screen.getByRole("button", { name: "Ajouter la passerelle" })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.add })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.deleteAria("SM3", "SM4") })).toBeNull();
+    expect(within(dialog).getByText(/SM3 ↔ SM4/)).toBeInTheDocument();
+    expect(within(dialog).getByText(MATCHES_TEAM_LINKS_TEXTS.createdInStructure)).toBeInTheDocument();
     // Jamais un dialog dans le dialog : « Gérer les passerelles » est masqué.
     expect(screen.queryByRole("button", { name: "Gérer les passerelles" })).toBeNull();
+  });
+
+  /** Lot 11, tranche 1d — hors Wizard (« Structure du club » monte l'éditeur sans planning), la passerelle s'édite. */
+  it("Structure du club : la fenêtre Liens garde la création et la suppression des passerelles", async () => {
+    const user = userEvent.setup();
+    // Une troisième équipe, non liée : sans elle, SM3 serait liée à toutes et l'ajout céderait la place à la phrase d'état.
+    teamsState.data = [baseTeam, { ...baseTeam, id: "t2", name: "SM4" }, { ...baseTeam, id: "t3", name: "SM5" }];
+    teamLinksState.data = [{ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }];
+    renderWithProviders(<TeamsEditor structure="edit" canDelete />);
+
+    await user.click(screen.getByRole("button", { name: "Liens de SM3" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.add })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.deleteAria("SM3", "SM4") })).toBeInTheDocument();
   });
 
   it("keeps the gender select (categories are ungendered now)", () => {

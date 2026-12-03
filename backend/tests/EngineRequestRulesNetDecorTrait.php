@@ -63,7 +63,7 @@ trait EngineRequestRulesNetDecorTrait
             'UPDATE implicit_rule_setting SET intensity = \'HARD\', params = :params WHERE rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type <> \'SEASON\')',
             ['params' => json_encode(ImplicitRuleSetting::travelParams(10, 15), \JSON_THROW_ON_ERROR), 's' => self::ER_SEASON],
         );
-        $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)->setSchedulePlanId($this->erSeasonPlanId())
+        $em->persist((new TeamLink)->setId(self::ER_LINK_MANDATORY)->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
             ->setTeamAId(self::ER_TEAM_U15)->setTeamBId(self::ER_TEAM_SM1)->setLinkType(TeamLinkType::BACK_TO_BACK)
             ->setTrainingIntensity(RuleIntensity::HARD));
         $this->erConstraint(23, ConstraintScope::TEAM, self::ER_TEAM_SM1, ConstraintFamily::TIME, RuleIntensity::HARD, ['minStartTime' => '20:30']);
@@ -93,10 +93,9 @@ trait EngineRequestRulesNetDecorTrait
         $rule = $em->find(Constraint::class, self::ER_RULE_OFF);
         Assert::assertInstanceOf(Constraint::class, $rule);
         $birth->copyRuleInto($planId, $rule, $rule->getIsActive());
-        $link = $em->getRepository(TeamLink::class)->findOneBy(['id' => self::ER_LINK_MANDATORY, 'schedulePlanId' => $this->erSeasonPlanId()]);
-        Assert::assertInstanceOf(TeamLink::class, $link);
-        $birth->copyLinkInto($planId, $link);
         $em->flush();
+        // Lot 11 : la passerelle n'a plus de copie ; sa case dans le plan naît par la porte des lignes.
+        static::getContainer()->get(PlanComposition::class)->ensureLines(self::ER_SEASON);
     }
 
     /** Témoins des références 23 et 24, lus en base avant la composition. `$holidayPlanId` : la coche de la 24. */
@@ -107,7 +106,7 @@ trait EngineRequestRulesNetDecorTrait
         foreach ([
             'SELECT COUNT(*) FROM implicit_rule_setting WHERE season_id = :s AND rule_key = \'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\') AND intensity = \'HARD\' AND (params->>\'toleranceMinutes\')::int = 10 AND (params->>\'defaultMinutes\')::int = 15' => 1,
             'SELECT COUNT(*) FROM venue_travel_time WHERE season_id = :s' => 1,
-            'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
+            'SELECT COUNT(*) FROM team_link WHERE season_id = :s AND training_intensity = \'HARD\'' => 1,
             'SELECT COUNT(*) FROM "constraint" WHERE season_id = :s AND calendar_entry_id IS NULL AND NOT is_active AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE season_id = :s AND type = \'SEASON\')' => 1,
         ] as $sql => $expected) {
             Assert::assertSame($expected, (int) $connection->fetchOne($sql, ['s' => self::ER_SEASON]), 'témoin 23-24 : ' . $sql);

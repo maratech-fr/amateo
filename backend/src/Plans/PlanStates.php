@@ -7,10 +7,10 @@ namespace App\Plans;
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Schedule;
 use App\Entity\Team;
-use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Enum\SchedulePlanType;
 use App\Service\ScheduleConstraintBuilder;
@@ -53,11 +53,18 @@ final class PlanStates
     private const array UPDATED_ONLY = [Team::class, Venue::class];
 
     /**
-     * Les copies de règle et de passerelle d'un plan de période (bulle, PR 3b) : « Charger » une version de période remet
-     * leurs champs froids (la coche), sans jamais en réinsérer ni en supprimer une ; une copie disparue depuis (emportée
-     * avec son équipe, son gymnase ou son coach) est écartée sans bruit.
+     * Les copies de règle d'un plan de période (bulle, PR 3b) : « Charger » une version de période remet leurs champs
+     * froids (la coche), sans jamais en réinsérer ni en supprimer une ; une copie disparue depuis (emportée avec son
+     * équipe, son gymnase ou son coach) est écartée sans bruit.
      */
-    private const array UPDATED_ONLY_IN_A_PERIOD = [Constraint::class, TeamLink::class];
+    private const array UPDATED_ONLY_IN_A_PERIOD = [Constraint::class];
+
+    /**
+     * Les cases de passerelle, dans tout plan : « Charger » remet la coche et l'intensité des cases existantes, sans en
+     * insérer ni en retirer une (une case née depuis la version reste telle quelle ; celle d'une passerelle supprimée est
+     * ôtée de la copie avant). La passerelle elle-même est de la structure : jamais remise.
+     */
+    private const array UPDATED_ONLY_IN_ANY_PLAN = [PlanTeamLink::class];
 
     /**
      * Une ligne par équipe ou gymnase dans chaque plan : absente de la copie, elle appartient à ce qui est né depuis la
@@ -143,13 +150,18 @@ final class PlanStates
      *
      * Les références disparues depuis sont ôtées d'abord ({@see self::withoutDeadReferences}). Une ligne retirée
      * emporte ce qui meurt avec elle ; une séance d'une version, elle, ne meurt jamais d'un chargement : la séance d'un
-     * groupe retiré reste à sa place, sans son lien de groupe. Bulle, PR 3b : une copie du socle ne touche aucune règle ni
-     * passerelle d'une période ; une copie de période remet la coche de ses copies, sans en réinsérer ni en supprimer
-     * aucune ({@see self::UPDATED_ONLY_IN_A_PERIOD}). Tout écrit en SQL, borné au club du plan, dans une transaction ; le
+     * groupe retiré reste à sa place, sans son lien de groupe. Bulle, PR 3b : une copie du socle ne touche aucune règle
+     * d'une période ; une copie de période remet la coche de ses copies, sans en réinsérer ni en supprimer aucune
+     * ({@see self::UPDATED_ONLY_IN_A_PERIOD}) ; les cases de passerelle, de même dans tout plan
+     * ({@see self::UPDATED_ONLY_IN_ANY_PLAN}). Tout écrit en SQL, borné au club du plan, dans une transaction ; le
      * payload solveur du club est purgé.
      */
     public function restore(string $planId, PlanState $state): void
     {
+        // Une copie qui range encore les passerelles au plan n'est pas convertie : la charger perdrait ses coches en silence.
+        if (\array_key_exists('TeamLink', $state->toArray())) {
+            throw new LogicException(\sprintf('La copie à charger dans le plan %s porte encore les passerelles de l\'ancienne forme : jouez la commande app:plans:convert-structure-links.', $planId));
+        }
         $plan = $this->planOf($planId);
         $type = SchedulePlanType::from($plan['type']);
         $families = $this->withoutDeadReferences($planId, $state)->toArray();
@@ -166,7 +178,7 @@ final class PlanStates
                 if (!\array_key_exists($key, $families)) {
                     continue;
                 }
-                $this->restoreFamily($class, $family, $plan, $planId, $families[$key], $live[$key] ?? [], SchedulePlanType::SEASON !== $type && \in_array($class, self::UPDATED_ONLY_IN_A_PERIOD, true));
+                $this->restoreFamily($class, $family, $plan, $planId, $families[$key], $live[$key] ?? [], \in_array($class, self::UPDATED_ONLY_IN_ANY_PLAN, true) || (SchedulePlanType::SEASON !== $type && \in_array($class, self::UPDATED_ONLY_IN_A_PERIOD, true)));
             }
         });
 

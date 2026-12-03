@@ -6,12 +6,16 @@ namespace App\Tests\Integration\Plans;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
+use App\Entity\PlanTeamLink;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
+use App\Entity\TeamLink;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ScheduleStatus;
+use App\Enum\TeamLinkType;
 use App\Plans\InForce;
+use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
 use App\Tests\EngineRequestDecorTrait;
 use App\Tests\EngineRequestSocleNetDecorTrait;
@@ -144,6 +148,31 @@ final class InForceTest extends KernelTestCase
         $this->expectException(LogicException::class);
         $this->expectExceptionMessageMatches('/n\'a pas de copie de son état/');
         self::getContainer()->get(InForce::class)->rows(self::ER_SEASON, Team::class);
+    }
+
+    /**
+     * Promesse (lot 11, T5) : la case de passerelle en vigueur est celle de la copie de la version validée ; la case
+     * d'une passerelle supprimée depuis n'est jamais rendue, et la case d'une passerelle créée depuis ne vaut pas (une
+     * période qui naît se replie alors sur la case de travail du planning de saison : scénario « vacances de Pâques »
+     * de `les-passerelles-vivent-dans-la-structure.feature:23`).
+     */
+    public function testTheCaseOfALinkDeletedSinceIsNeverServedAndACaseBornSinceDoesNotCount(): void
+    {
+        $this->validateSocleNow();
+        $door = self::getContainer()->get(InForce::class);
+        $caseOf = static fn (PlanTeamLink $case): string => $case->getTeamLinkId() . '|' . ($case->isParticipating() ? 'cochée' : 'décochée');
+        self::assertSame([self::erId('11c0', 1) . '|cochée'], array_map($caseOf, $door->rows(self::ER_SEASON, PlanTeamLink::class)), 'témoin : la case U13-U15, cochée à la validation, est en vigueur');
+
+        $em = $this->erEm();
+        $em->getConnection()->executeStatement('DELETE FROM team_link WHERE id = ?', [self::erId('11c0', 1)]);
+        $em->persist((new TeamLink)->setId(self::erId('11c0', 2))->setClubId(self::ER_CLUB)->setSeasonId(self::ER_SEASON)
+            ->setTeamAId(self::ER_TEAM_U15)->setTeamBId(self::ER_TEAM_SM1)->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
+        $em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines(self::ER_SEASON);
+        $em->clear();
+        self::assertSame(1, (int) $em->getConnection()->fetchOne('SELECT COUNT(*) FROM plan_team_link WHERE team_link_id = ?', [self::erId('11c0', 2)]), 'témoin : la passerelle U15-SM1, créée depuis, a sa case de travail');
+
+        self::assertSame([], array_map($caseOf, $door->rows(self::ER_SEASON, PlanTeamLink::class)), 'ni la case de la passerelle supprimée, ni celle de la passerelle créée depuis la validation');
     }
 
     protected function setUp(): void

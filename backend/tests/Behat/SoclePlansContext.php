@@ -163,9 +163,6 @@ final class SoclePlansContext extends BaseContext
 
     private string $createdObject = '';
 
-    /** Lot 6, PR 8b2 (ligne 51 du plan) : la passerelle SM1 ↔ SF1 du planning de saison. */
-    private string $seasonLinkId = '';
-
     /** La règle « U17M1 pas le mercredi », ajoutée au planning de saison après la naissance de février. */
     private string $u17RuleId = '';
 
@@ -743,16 +740,6 @@ final class SoclePlansContext extends BaseContext
         $this->laGenerationPorteLaRegleSm1('sa génération', 'respecte « SM1 pas avant 21:00 »', '21:00');
     }
 
-    /** Lot 6, PR 8b2 (ligne 51 du plan) : une passerelle du planning de saison, validée avec la règle de l'étape suivante. */
-    #[Given('/^la passerelle « SM1 ↔ SF1 » ajoutée au planning de saison$/u')]
-    public function laPasserelleAjouteeAuPlanningDeSaison(): void
-    {
-        $link = $this->apiPost('team_links', [
-            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'teamAId' => $this->smallClubTeamIds['SM1'], 'teamBId' => $this->smallClubTeamIds['SF1'], 'linkType' => 'NOT_SIMULTANEOUS',
-        ], $this->token);
-        $this->seasonLinkId = $this->idOf($link, 'passerelle « SM1 ↔ SF1 »');
-    }
-
     /**
      * La fermeture du Gymnase Nord le premier jour des vacances de février : une règle datée, attachée à leur entrée (le
      * geste du calendrier). Témoin : la liste de février la sert, datée.
@@ -769,16 +756,6 @@ final class SoclePlansContext extends BaseContext
         ], $this->token);
         $this->nordClosureRuleId = $this->idOf($rule, 'fermeture du « Gymnase Nord »');
         $this->theNordClosureIsServedToFebruary();
-    }
-
-    #[Given('/^j\'y supprime la passerelle « SM1 ↔ SF1 »$/u')]
-    public function jYSupprimeLaPasserelle(): void
-    {
-        $copy = $this->linkCopyIn($this->februaryPlanId);
-        $deleted = $this->apiDelete(\sprintf('team_links/%s', $copy['id']), $this->token);
-        if (204 !== $deleted['status'] || [] !== $this->linkCopyIn($this->februaryPlanId, false)) {
-            throw new RuntimeException(\sprintf('supprimer la passerelle dans février a répondu %d (204 attendu), ou elle y est encore servie', $deleted['status']));
-        }
     }
 
     /** Une règle d'équipe saisie au planning de saison après la naissance de février, puis « Valider ces modifications ». */
@@ -809,18 +786,18 @@ final class SoclePlansContext extends BaseContext
             throw new RuntimeException(\sprintf('reprendre les règles du planning de saison a répondu %d (200 {rules, links} attendu) — corps : %s', $retaken['status'], json_encode($retaken['json'], \JSON_UNESCAPED_UNICODE)));
         }
         $copies = \count(array_filter($this->uniqueById($this->rulesOfPlan($this->februaryPlanId)), fn (array $rule): bool => $this->februaryPlanId === ($rule['schedulePlanId'] ?? null) && true !== ($rule['dated'] ?? null)));
-        $links = \count($this->linksOfPlan($this->februaryPlanId));
-        if ([$copies, $links] !== [$retaken['json']['rules'], $retaken['json']['links']]) {
-            throw new RuntimeException(\sprintf('la reprise compte %d règle(s) et %d passerelle(s) ; février en sert %d et %d', $retaken['json']['rules'], $retaken['json']['links'], $copies, $links));
+        if ($copies !== $retaken['json']['rules']) {
+            throw new RuntimeException(\sprintf('la reprise compte %d règle(s) ; février en sert %d', $retaken['json']['rules'], $copies));
         }
     }
 
     /**
      * Ce que février sert après la reprise : la copie de « SM1 pas avant 20:30 » telle qu'au planning de saison, allumée
      * comme lui (décision 11 du plan : ce que février avait éteint revient) ; la copie de « U17M1 pas le mercredi »,
-     * allumée ; la passerelle supprimée revient.
+     * allumée. Lot 11 : la passerelle vit dans la structure, aucune ne se supprime dans une période ; la reprise de sa case
+     * et de son intensité est la ligne C5 du lot (PR 2).
      */
-    #[Then('/^février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées, et la passerelle « SM1 ↔ SF1 »$/u')]
+    #[Then('/^février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées$/u')]
     public function fevrierPorteLesReglesDuPlanningDeSaison(): void
     {
         $sm1 = $this->sm1CopyIn($this->februaryPlanId);
@@ -830,14 +807,6 @@ final class SoclePlansContext extends BaseContext
         $u17 = $this->copyOf($this->februaryPlanId, $this->u17RuleId);
         if ([3] !== ($u17['config']['forbiddenDays'] ?? null) || true !== ($u17['isActive'] ?? null)) {
             throw new RuntimeException(\sprintf('février devrait porter « U17M1 pas le mercredi », allumée ; servi : %s', json_encode($u17, \JSON_UNESCAPED_UNICODE)));
-        }
-        $link = $this->linkCopyIn($this->februaryPlanId);
-        $pair = [$link['teamAId'] ?? null, $link['teamBId'] ?? null];
-        sort($pair);
-        $expected = [$this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['SF1']];
-        sort($expected);
-        if ($expected !== $pair) {
-            throw new RuntimeException(\sprintf('la passerelle « SM1 ↔ SF1 » devrait revenir dans février ; servie : %s', json_encode($link, \JSON_UNESCAPED_UNICODE)));
         }
     }
 
@@ -1422,9 +1391,12 @@ final class SoclePlansContext extends BaseContext
             'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '19:30'], 'isActive' => true,
         ], $this->token);
         $this->u17fRuleId = $this->idOf($rule, 'règle « U17F1 pas avant 19:30 »');
-        $this->idOf($this->apiPost('team_links', [
-            'schedulePlanId' => $this->soclePlanId(), 'teamAId' => $u17f, 'teamBId' => $this->smallClubTeamIds['U15F1'], 'linkType' => 'NOT_SIMULTANEOUS',
+        $linkId = $this->idOf($this->apiPost('team_links', [
+            'teamAId' => $u17f, 'teamBId' => $this->smallClubTeamIds['U15F1'], 'linkType' => 'NOT_SIMULTANEOUS',
         ], $this->token), 'passerelle « U17F1 ↔ U15F1 »');
+        // Lot 11 : créée dans la structure, la passerelle arrive décochée dans le planning de saison validé ; on coche sa
+        // case avant la validation (en SQL : la route de la case arrive en PR 2), février la prend à sa naissance.
+        $this->dbalExec(\sprintf('UPDATE plan_team_link SET participates = true WHERE schedule_plan_id=\'%s\' AND team_link_id=\'%s\'', $this->soclePlanId(), $linkId), admin: true);
         $this->reserveU17f($this->soclePlanId());
         $this->jeValideLePlanningDeSaison('je valide ces modifications');
 
@@ -1441,7 +1413,7 @@ final class SoclePlansContext extends BaseContext
             throw new RuntimeException(\sprintf('allumer la règle dans les vacances de février a répondu %d (200 attendu) — corps : %s', $lit['status'], json_encode($lit['json'], \JSON_UNESCAPED_UNICODE)));
         }
         if ('0' === $this->u17fLinkCount($this->februaryPlanId)) {
-            throw new RuntimeException('témoin : les vacances de février devraient porter la copie de la passerelle « U17F1 ↔ U15F1 »');
+            throw new RuntimeException('témoin : les vacances de février devraient porter la passerelle « U17F1 ↔ U15F1 » cochée');
         }
         $this->reserveU17f($this->februaryPlanId);
     }
@@ -1819,7 +1791,7 @@ final class SoclePlansContext extends BaseContext
         $u17f = $this->smallClubTeamIds['U17F1'];
 
         return $this->dbalScalar(
-            \sprintf('SELECT COUNT(*) AS behatval FROM team_link WHERE schedule_plan_id=\'%s\' AND (team_a_id=\'%s\' OR team_b_id=\'%s\')', $planId, $u17f, $u17f),
+            \sprintf('SELECT COUNT(*) AS behatval FROM plan_team_link WHERE schedule_plan_id=\'%s\' AND participates AND (team_a_id=\'%s\' OR team_b_id=\'%s\')', $planId, $u17f, $u17f),
             admin: true,
         );
     }
@@ -1971,28 +1943,15 @@ final class SoclePlansContext extends BaseContext
     }
 
     /**
-     * Les passerelles d'un plan, telles que les sert la liste que lit la fenêtre « Liens », toutes pages.
-     *
-     * @return list<array<mixed>>
+     * Lot 11 : les cases de passerelle d'un plan (`passerelle:cochée:intensité`, triées). La passerelle vit dans la
+     * structure ; ce qu'un planning en retient est sa case (lue ici en SQL : la route de la case arrive en PR 2).
      */
-    private function linksOfPlan(string $planId): array
+    private function linkCasesOf(string $planId): string
     {
-        $links = [];
-        for ($page = 1; $page <= 20; ++$page) {
-            $response = $this->apiGet(\sprintf('team_links?schedulePlanId=%s&page=%d', $planId, $page), $this->token);
-            if (200 !== $response['status']) {
-                throw new RuntimeException(\sprintf('lire les passerelles du plan %s a répondu %d (200 attendu)', $planId, $response['status']));
-            }
-            $members = $response['json']['member'] ?? $response['json'];
-            $members = array_values(array_filter(\is_array($members) ? $members : [], 'is_array'));
-            $before = \count($links);
-            $links = $this->uniqueById([...$links, ...$members]);
-            if (\count($links) === $before || !isset($response['json']['member'])) {
-                break; // page vide, page qui ne sert rien de neuf (liste non paginée), ou collection simple
-            }
-        }
-
-        return $links;
+        return $this->dbalScalar(
+            \sprintf('SELECT COALESCE(string_agg(team_link_id || \':\' || participates || \':\' || training_intensity, \',\' ORDER BY team_link_id), \'\') AS behatval FROM plan_team_link WHERE schedule_plan_id=\'%s\'', $planId),
+            admin: true,
+        );
     }
 
     /**
@@ -2014,27 +1973,7 @@ final class SoclePlansContext extends BaseContext
     }
 
     /**
-     * La copie de la passerelle « SM1 ↔ SF1 » que sert un plan de période. Absente : lève, ou `[]` quand `$required` est faux.
-     *
-     * @return array<mixed>
-     */
-    private function linkCopyIn(string $planId, bool $required = true): array
-    {
-        $teams = [$this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['SF1']];
-        foreach ($this->linksOfPlan($planId) as $link) {
-            if (\in_array($link['teamAId'] ?? null, $teams, true) && \in_array($link['teamBId'] ?? null, $teams, true)) {
-                return $link;
-            }
-        }
-        if ($required) {
-            throw new RuntimeException(\sprintf('le plan %s ne sert pas sa passerelle « SM1 ↔ SF1 » (passerelle d\'origine %s)', $planId, $this->seasonLinkId));
-        }
-
-        return [];
-    }
-
-    /**
-     * Ce que servent les listes de règles et de passerelles des plans nommés, triées par identifiant.
+     * Ce que servent les listes de règles des plans nommés, triées par identifiant, et leurs cases de passerelle.
      *
      * @param list<string> $planIds
      *
@@ -2044,7 +1983,7 @@ final class SoclePlansContext extends BaseContext
     {
         $state = [];
         foreach ($planIds as $planId) {
-            $state[$planId] = ['rules' => $this->uniqueById($this->rulesOfPlan($planId)), 'links' => $this->linksOfPlan($planId)];
+            $state[$planId] = ['rules' => $this->uniqueById($this->rulesOfPlan($planId)), 'links' => $this->linkCasesOf($planId)];
         }
 
         return $state;
