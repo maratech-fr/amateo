@@ -20,8 +20,9 @@ test("double-clic pendant une mutation ralentie → UN seul appel réseau (le vo
   const ara = uniqueAra("VEIL");
   await registerAndVerify(page, { email: `veil-${ara}@e2e.fr`, ara, firstName: "Voile", lastName: "Bloquant", clubName: "Club Voile" });
 
-  await page.goto("/wizard");
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  // Lot 11 — les équipes se créent dans « Structure du club » (le club neuf y atterrit), plus dans le Wizard.
+  await expect(page).toHaveURL(/\/structure/, { timeout: 15_000 });
+  await page.getByRole("tab", { name: "Équipes" }).click();
 
   // Ralentir la création d'équipe et compter les POST.
   let teamPosts = 0;
@@ -38,7 +39,7 @@ test("double-clic pendant une mutation ralentie → UN seul appel réseau (le vo
 
   const addBtn = page.getByRole("button", { name: "Ajouter l'équipe" });
   // ⚠ Point de départ HONNÊTE : le bouton est `disabled={create.isPending || categoriesLoading}`
-  // (TeamsStep). Sur une CI lente les catégories n'ont pas fini de charger ici — un `mouse.click`
+  // (`structure/TeamsEditor.tsx`). Sur une CI lente les catégories n'ont pas fini de charger ici — un `mouse.click`
   // BRUT tomberait dans le vide (bouton désactivé → aucun POST → aucun voile → témoin rouge, le vrai
   // défaut débusqué en CI). On attend donc qu'il soit ACTIVABLE avant de mesurer et de cliquer.
   // (Et le bouton étant `ml-auto`, sa position se stabilise seulement une fois le select Catégorie

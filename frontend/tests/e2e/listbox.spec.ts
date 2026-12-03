@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-import { expectNoContrastViolations, forceTheme, registerAndVerify, settleVeil, uniqueAra } from "./support";
+import { expectNoContrastViolations, forceTheme, registerAndVerify, seedStructure, settleVeil, uniqueAra } from "./support";
 
 /**
  * The shared `Listbox` primitive (P4-164) exercised on a REAL screen — the wizard's
@@ -24,33 +24,22 @@ import { expectNoContrastViolations, forceTheme, registerAndVerify, settleVeil, 
 async function reachReservationPicker(page: import("@playwright/test").Page): Promise<void> {
   const ara = uniqueAra("LBX");
   await registerAndVerify(page, { email: `listbox-${ara}@e2e.fr`, ara, firstName: "List", lastName: "Box", clubName: "Listbox Club" });
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  // Lot 11 — la structure d'abord : l'équipe (seule offrable → liste non vide), le gymnase et le coach (sans
+  // lui, le Wizard renvoie à « Structure du club ») se posent par l'API ; le Wizard de saison les lit.
+  await seedStructure(page, { teams: ["SM1"], venues: ["Gymnase LBX"] });
+  await page.goto("/wizard");
 
-  // Step 1 · a team (the only offerable team → a non-empty picker).
-  await page.getByLabel("Nom de l'équipe").fill("SM1");
-  await page.getByLabel("Catégorie").selectOption({ label: "Senior" });
-  await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
-  await expect(page.locator('input[value="SM1"]')).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Suivant" }).click();
-
-  // Step 2 · a venue + one weekly slot (a slot to open in the Réserver grid).
-  await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible();
-  await page.getByLabel("Nom du gymnase").fill("Gymnase LBX");
-  await page.getByRole("button", { name: "Ajouter un gymnase" }).click();
+  // Step 2 · one weekly slot on the venue (a slot to open in the Réserver grid).
+  // L'atterrissage guidé du Wizard (`WizardLayout.tsx`) mène au premier trou : un gymnase sans créneau → Gymnases.
+  await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible({ timeout: 20_000 });
+  await settleVeil(page);
   // Le picker de gymnase (VenueSelect → Listbox, P4-164 PR-2) affiche le gymnase choisi dans son trigger.
   await expect(page.locator("#venue-picker")).toContainText("Gymnase LBX", { timeout: 20_000 });
   await page.getByRole("button", { name: "Lun 18:00", exact: true }).click();
   await page.getByRole("button", { name: "Suivant" }).click();
 
-  // Step 3 · a coach — REQUIRED so the guided wizard does not treat the step as a hole and
-  // jump back to it while we sit on step 4 (journey.spec adds one for the same reason).
+  // Step 3 · the coach is read here (created above, so the guided wizard sees no hole).
   await expect(page.getByRole("heading", { name: /Étape 3\/6/ })).toBeVisible();
-  await page.getByLabel("Prénom").fill("Coa");
-  await page.getByLabel("Nom", { exact: true }).fill("Ch");
-  await page.getByRole("button", { name: "Ajouter le coach" }).click();
-  // Le coach créé s'ouvre directement en édition : le témoin de création est le bouton
-  // « Terminer l'édition » (le nom n'est plus rendu en texte, il vit dans les champs).
-  await expect(page.getByRole("button", { name: "Terminer l'édition" })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Suivant" }).click();
 
   // Step 4 · constraints → the « Réserver » family tab holds the per-venue slot grid. The slot
@@ -143,25 +132,14 @@ for (const mode of ["dark", "light"] as const) {
 async function reachVenueSelect(page: import("@playwright/test").Page): Promise<void> {
   const ara = uniqueAra("LBXV");
   await registerAndVerify(page, { email: `listboxv-${ara}@e2e.fr`, ara, firstName: "Ven", lastName: "Sel", clubName: "Venue Listbox Club" });
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  // Lot 11 — la structure d'abord : DEUX gymnases (→ le picker porte deux options colorées), une équipe et un
+  // coach posés par l'API ; le Wizard de saison les lit.
+  await seedStructure(page, { teams: ["SM1"], venues: ["Gymnase Un", "Gymnase Deux"] });
+  await page.goto("/wizard");
 
-  // Étape 1 · une équipe (sinon « Suivant » retombe sur le trou de l'étape 1).
-  await page.getByLabel("Nom de l'équipe").fill("SM1");
-  await page.getByLabel("Catégorie").selectOption({ label: "Senior" });
-  await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
-  await expect(page.locator('input[value="SM1"]')).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Suivant" }).click();
-
-  // Étape 2 · DEUX gymnases → le picker porte deux options colorées.
-  await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible();
-  await page.getByLabel("Nom du gymnase").fill("Gymnase Un");
-  await page.getByRole("button", { name: "Ajouter un gymnase" }).click();
-  await expect(page.locator("#venue-picker")).toContainText("Gymnase Un", { timeout: 20_000 });
-  // L'accordéon d'ajout se referme après un ajout réussi : on le rouvre pour le gymnase suivant.
-  await page.getByRole("button", { name: "Ajouter des gymnases" }).click();
-  await page.getByLabel("Nom du gymnase").fill("Gymnase Deux");
-  await page.getByRole("button", { name: "Ajouter un gymnase" }).click();
-  await expect(page.locator("#venue-picker")).toContainText("Gymnase Deux", { timeout: 20_000 });
+  // L'atterrissage guidé du Wizard (`WizardLayout.tsx`) mène au premier trou : des gymnases sans créneau → Gymnases.
+  await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("#venue-picker")).toContainText(/Gymnase (Un|Deux)/, { timeout: 20_000 });
 }
 
 for (const mode of ["dark", "light"] as const) {

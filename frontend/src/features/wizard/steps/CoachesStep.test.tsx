@@ -49,6 +49,10 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
   useCanManage: () => session.canManage,
 }));
 
+// Lot 11, détail 9 : l'étape Coachs du Wizard de saison se lit ; ajouter, éditer, chercher un coach se font dans
+// « Structure du club », dont l'éditeur (`PeopleEditor`) porte désormais ces promesses (avant : l'étape, qui le montait).
+import { PeopleEditor } from "@/features/structure/PeopleEditor";
+
 import { CoachesStep } from "./CoachesStep";
 
 const coach = (over: Partial<Coach> & Pick<Coach, "id" | "firstName">): Coach => ({
@@ -89,7 +93,7 @@ function renderEditor() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = () => (
     <QueryClientProvider client={client}>
-      <CoachesStep />
+      <PeopleEditor canDelete />
     </QueryClientProvider>
   );
   const utils = render(tree());
@@ -109,7 +113,7 @@ beforeEach(() => {
   useWizardStore.setState({ mode: "season" });
 });
 
-describe("CoachesStep — conflit « personne à deux endroits » du planning en vigueur (P4-269)", () => {
+describe("Coachs de « Structure du club » (PeopleEditor) — conflit « personne à deux endroits » du planning en vigueur (P4-269)", () => {
   const aConflict = {
     personId: "c1",
     personName: "Anna Dupont",
@@ -120,7 +124,7 @@ describe("CoachesStep — conflit « personne à deux endroits » du planning en
 
   it("affiche l'encart quand le backend signale un conflit", () => {
     placedConflictsState.data = { conflicts: [aConflict] };
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
     expect(
       screen.getByText("Anna Dupont est à deux endroits le mardi à 18:00 (U13F · Gymnase B / U11M1 · Gymnase A)"),
     ).toBeInTheDocument();
@@ -128,15 +132,15 @@ describe("CoachesStep — conflit « personne à deux endroits » du planning en
 
   it("n'affiche aucun encart quand le backend n'en signale aucun", () => {
     placedConflictsState.data = { conflicts: [] };
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
     expect(screen.queryByText(/est à deux endroits/)).not.toBeInTheDocument();
   });
 });
 
-describe("CoachesStep — statut véhiculé", () => {
+describe("Coachs de « Structure du club » (PeopleEditor) — statut véhiculé", () => {
   it("un coach non véhiculé : la case « Véhiculé » est décochée par défaut", () => {
     coachesState.data = [coach({ id: "c1", firstName: "Léa", isVehicled: false })];
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
     fireEvent.click(screen.getByRole("button", { name: "Éditer le coach" }));
 
     const vehicled = screen.getByRole("checkbox", { name: "Véhiculé·e" });
@@ -145,7 +149,7 @@ describe("CoachesStep — statut véhiculé", () => {
 
   it("cocher « Véhiculé » PATCHe le coach avec isVehicled=true (mute la prod, pas le mock)", () => {
     coachesState.data = [coach({ id: "c1", firstName: "Léa", isVehicled: false })];
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
     fireEvent.click(screen.getByRole("button", { name: "Éditer le coach" }));
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Véhiculé·e" }));
@@ -156,7 +160,7 @@ describe("CoachesStep — statut véhiculé", () => {
 
   it("un coach déjà véhiculé : la case est cochée, la décocher envoie isVehicled=false", () => {
     coachesState.data = [coach({ id: "c1", firstName: "Léa", isVehicled: true })];
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
     fireEvent.click(screen.getByRole("button", { name: "Éditer le coach" }));
 
     const vehicled = screen.getByRole("checkbox", { name: "Véhiculé·e" });
@@ -167,10 +171,10 @@ describe("CoachesStep — statut véhiculé", () => {
   });
 });
 
-describe("CoachesStep — pastilles read-only (P4-178 : StatusPill accent, repli AA)", () => {
+describe("Coachs de « Structure du club » (PeopleEditor) — pastilles read-only (P4-178 : StatusPill accent, repli AA)", () => {
   it("Salarié plein, plafond neutre, coach/adjoint/joueur distincts — jamais `text-accent` sur le texte", () => {
     coachesState.data = [coach({ id: "c1", firstName: "Léa", isEmployee: true, maxDaysOverride: 3 })];
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
 
     // « Salarié » apparaît aussi comme label de case dans le formulaire d'ajout : on cible le span-pastille.
     const salarie = screen.getByText("Salarié·e", { selector: "span" });
@@ -185,7 +189,7 @@ describe("CoachesStep — pastilles read-only (P4-178 : StatusPill accent, repli
   });
 });
 
-describe("CoachesStep — la carte ne change pas de section pendant l'édition", () => {
+describe("Coachs de « Structure du club » (PeopleEditor) — la carte ne change pas de section pendant l'édition", () => {
   it("lier comme joueur pendant l'édition garde la carte dans sa section ; « Terminé » reclasse", () => {
     coachesState.data = [coach({ id: "c1", firstName: "Mara", lastName: "Bénévole" })];
     coachPlayersState.data = [];
@@ -231,7 +235,26 @@ describe("CoachesStep — Membre (consultation)", () => {
   });
 });
 
-describe("CoachesStep — un coach créé s'ouvre en édition", () => {
+/**
+ * Lot 11, T16 / détail 9 (décision du fondateur) : dans le Wizard de saison, l'étape Coachs se LIT, même pour un
+ * gestionnaire — ni « Ajouter le coach », ni « Éditer le coach » — et mène à « Structure du club ». Jumeaux : la période
+ * (`ReadonlyCoaches`, même lecture) et le Membre ci-dessus (lecture par le rôle, pas par l'étape).
+ */
+describe("CoachesStep — Wizard de saison : les coachs se lisent, l'étape mène à la structure (lot 11)", () => {
+  it("un gestionnaire lit les coachs sans ajout ni édition, et l'étape mène à « Structure du club »", () => {
+    teamsState.data = [team({ id: "t1", name: "U13M1" })];
+    coachesState.data = [coach({ id: "c1", firstName: "Ana" })];
+    renderWithProviders(<CoachesStep />);
+
+    expect(screen.getAllByText(/Ana/).length, "témoin : le coach est listé").toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Ajouter le coach" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Éditer le coach" })).not.toBeInTheDocument();
+    const link = screen.queryAllByRole("link").find((l) => "/structure" === l.getAttribute("href"));
+    expect(link, "ajouter, éditer un coach : l'étape mène à « Structure du club »").toBeDefined();
+  });
+});
+
+describe("Coachs de « Structure du club » (PeopleEditor) — un coach créé s'ouvre en édition", () => {
   it("créer un coach l'ouvre directement en édition et met le focus sur le contrôle de liaison", () => {
     teamsState.data = [team({ id: "t1", name: "U13M1" })];
     createMut.mockImplementation((body: { firstName: string }, opts?: { onSuccess?: (c: Coach) => void }) => {
@@ -239,7 +262,7 @@ describe("CoachesStep — un coach créé s'ouvre en édition", () => {
       coachesState.data = [...coachesState.data, created];
       opts?.onSuccess?.(created);
     });
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
 
     fireEvent.change(screen.getByRole("textbox", { name: "Prénom" }), { target: { value: "Zoé" } });
     fireEvent.click(screen.getByRole("button", { name: "Ajouter le coach" }));
@@ -253,7 +276,7 @@ describe("CoachesStep — un coach créé s'ouvre en édition", () => {
   });
 });
 
-describe("CoachesStep — recherche par nom", () => {
+describe("Coachs de « Structure du club » (PeopleEditor) — recherche par nom", () => {
   const searchBox = () => screen.getByRole("searchbox", { name: "Rechercher un coach" });
 
   beforeEach(() => {
@@ -264,7 +287,7 @@ describe("CoachesStep — recherche par nom", () => {
   });
 
   it("filtre par nom, insensible à la casse et aux accents", () => {
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
 
     fireEvent.change(searchBox(), { target: { value: "LÉA" } });
     expect(screen.getByText("Léa Martin")).toBeInTheDocument();
@@ -277,7 +300,7 @@ describe("CoachesStep — recherche par nom", () => {
   });
 
   it("une carte en édition reste visible même si elle ne correspond plus au filtre", () => {
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
 
     fireEvent.click(within(cardOf("c1")).getByRole("button", { name: "Éditer le coach" }));
     // « noe » ne matche pas Léa, mais sa carte est en édition : elle reste rendue.
@@ -287,7 +310,7 @@ describe("CoachesStep — recherche par nom", () => {
   });
 
   it("affiche un état vide « Aucun coach ne correspond » quand rien ne matche", () => {
-    renderWithProviders(<CoachesStep />);
+    renderWithProviders(<PeopleEditor canDelete />);
 
     fireEvent.change(searchBox(), { target: { value: "zzz" } });
     expect(screen.getByText("Aucun coach ne correspond.")).toBeInTheDocument();

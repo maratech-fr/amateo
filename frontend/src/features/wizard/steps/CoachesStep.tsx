@@ -1,16 +1,21 @@
-import { PeopleEditor } from "@/features/structure/PeopleEditor";
-
 import { useWizardStore } from "../store";
+import { WIZARD_TEXTS } from "../texts";
+import { StructureLink } from "./StructureLink";
 import { ReadonlyCoaches } from "./StructureSummary";
 
 /**
- * Étape Coachs : le planning de saison monte l'éditeur de « Structure du club » ; une période
- * lit les coachs sans les modifier.
+ * Étape Coachs : les coachs se lisent dans tous les plannings. Planning de saison (lot 11) : ajouter, modifier,
+ * supprimer un coach se fait dans « Structure du club », où l'étape mène.
  */
 export function CoachesStep() {
   const periodMode = useWizardStore((s) => s.mode === "period");
   if (periodMode) {
     return <ReadonlyCoaches />;
   }
-  return <PeopleEditor canDelete />;
+  return (
+    <>
+      <StructureLink lead={WIZARD_TEXTS.coachStructureLinkLead} />
+      <ReadonlyCoaches season />
+    </>
+  );
 }

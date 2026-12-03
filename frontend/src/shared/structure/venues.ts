@@ -58,8 +58,8 @@ const venueGeoCheckKey = ["wizard", "venue_geo_check"] as const;
 const venueTravelTimesKey = ["wizard", "venue_travel_times"] as const;
 const venueSlotsKey = ["wizard", "venue_slots"] as const;
 
-export function useVenues() {
-  return useQuery({ queryKey: venuesKey, queryFn: structureApi.listVenues, staleTime: 30_000 });
+export function useVenues({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: venuesKey, queryFn: structureApi.listVenues, staleTime: 30_000, enabled });
 }
 
 export function useCreateVenue() {

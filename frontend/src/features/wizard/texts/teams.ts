@@ -144,9 +144,9 @@ export const TEAMS_TEXTS = {
   uncheckRampFoot: "Règles, passerelles et groupes reviennent tels quels si vous les recochez. Vos autres plannings ne changent pas.",
   uncheckRampImpactLoadError: "Impossible de vérifier ce qui concerne ces équipes dans ce planning. Réessayez plus tard.",
   planSessionsLabel: "séances",
+  planSessionsColumn: "Séances par semaine",
   planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
   planLinesLoadError: "Impossible de charger les équipes de ce planning.",
-  structureLinkLeadDelete: "Pour supprimer une équipe, rendez-vous dans",
   structureLinkLeadPeriod: "Pour créer, renommer ou supprimer une équipe, rendez-vous dans",
   periodIntroClosure: "Tout le club reste actif sur cette période ; décochez les équipes qui ne s'entraînent pas (ex. loisir).",
   periodIntroHoliday:

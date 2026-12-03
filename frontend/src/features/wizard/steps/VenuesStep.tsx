@@ -1,4 +1,4 @@
-import { Route, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
@@ -28,7 +28,6 @@ import { DAYS, hhmm } from "../lib/days";
 import { occupancyPlacementError, slotPlacementError } from "../lib/slotOverlap";
 import { useCreateSlot, useCreateVenueOccupancy, useDeleteSlot, useDeletionImpact, usePlanVenues, useUpdateSlot, useVenueOccupancies, useVenueSlots } from "../queries";
 import { useWizardStore } from "../store";
-import { useWizardFooter } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
 import { OccupancyEditor } from "./OccupancyEditor";
 import { OccupancyOverlapNotice } from "./OccupancyOverlapNotice";
@@ -37,7 +36,6 @@ import { PeriodVenuesEditor } from "./PeriodVenueGrid";
 import { PlacementKindBar, type PlacementKind } from "./PlacementKindBar";
 import { StructureLink } from "./StructureLink";
 import { VenueParticipatesBox } from "./VenueParticipatesBox";
-import { TravelMatrixModal } from "./TravelMatrixModal";
 import { VenueAvailabilityGrid } from "./VenueAvailabilityGrid";
 import { CapacitySelect, DurationSelect, GroupLabelField, SharedSlotHint, SlotEndField } from "./slotFields";
 import { WEEK } from "../lib/weekGrid";
@@ -189,8 +187,8 @@ export function VenuesStep() {
     }
     return null === planId ? <PeriodPlanOpener calendarEntryId={calendarEntryId} /> : <PeriodVenuesEditor calendarEntryId={calendarEntryId} schedulePlanId={planId} />;
   }
-  // Le parcours guidé : le club n'a encore rien généré ; ensuite, la corbeille vit dans « Structure du club ».
-  return <VenuesEditor seasonPlanId={me?.seasonPlan?.id ?? null} guided={undefined !== me && true !== me.seasonPlan?.hasFinishedVersion} />;
+  // Lot 11 : créer, renommer, supprimer un gymnase se fait dans « Structure du club », parcours guidé compris.
+  return <VenuesEditor seasonPlanId={me?.seasonPlan?.id ?? null} />;
 }
 
 /** Le bloc du gymnase choisi, comme en période : une carte, la case « participe » en tête. */
@@ -225,7 +223,7 @@ function SeasonVenueBlock({ planId, venue, children }: { planId: string; venue: 
  * club » (`VenueIdentityEditor`) ; l'étape y ajoute, sous la fiche du gymnase choisi, sa case du planning,
  * sa grille de créneaux et d'occupations, ses accès match, et la matrice des trajets du pied de page.
  */
-function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; guided: boolean }) {
+function VenuesEditor({ seasonPlanId }: { seasonPlanId: string | null }) {
   // « Modifier les données du club » : quand le socle (plan de saison) est VALIDÉ, la grille des créneaux
   // se modifie comme avant la validation (lot 5) — le planning validé reste en vigueur, la modification
   // attend la validation.
@@ -239,7 +237,7 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
   // Un Membre, ou une saison archivée, lit la grille : rien ne s'y pose.
   const canWrite = useCanWrite();
 
-  // Le gymnase choisi est tenu ici : le lien profond vers un créneau et la matrice des trajets le changent.
+  // Le gymnase choisi est tenu ici : le lien profond vers un créneau le change.
   const [selectedId, setSelectedId] = useState("");
   const [duration, setDuration] = useState(90);
   const [editingSlot, setEditingSlot] = useState<VenueTrainingSlot | null>(null);
@@ -258,44 +256,25 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
     setEditingOccupancy(null);
   };
 
-  // P2-53 RMM-8 — « Trajets entre gymnases » : un bouton du pied de page (à côté de « Suivant »),
-  // patron du « Trier » des Équipes. Il n'a de sens qu'avec au moins deux gymnases (il faut une
-  // paire). Ouvre la matrice de trajet.
-  const { setFooterExtra } = useWizardFooter();
-  const [matrixOpen, setMatrixOpen] = useState(false);
-  useEffect(() => {
-    setFooterExtra(
-      venues.length >= 2 ? (
-        <Button size="sm" variant="outline" onClick={() => setMatrixOpen(true)}>
-          <Route className="size-4" />
-          {WIZARD_TEXTS.venueTravelButton}
-        </Button>
-      ) : null,
-    );
-    return () => setFooterExtra(null);
-  }, [venues.length, setFooterExtra]);
-
   // P4-279 — tant que l'écran « Gymnases » est ouvert, il écoute le flux des trajets (décision
   // fondateur : toast LOCAL, aucune écoute globale dans AppLayout). Le recalcul tourne dans le
   // worker après une écriture géo : à la TRANSITION vers un terminal `VENUE_MATRIX`, on confirme
   // « Trajets recalculés. ». On COMPARE au dernier événement vu (ref initialisée au montage) pour
-  // ne PAS toaster sur un terminal DÉJÀ passé (rouvrir l'écran ne rejoue pas un vieux recalcul), et
-  // on se tait si `TravelMatrixModal` est ouverte — elle montre déjà sa propre jauge/verdict.
-  // Double abonnement Mercure sans souci : `useTravelStream` est un singleton ref-compté
-  // (`shared/lib/travelStream.ts`) — modale + écran partagent une seule connexion.
+  // ne PAS toaster sur un terminal DÉJÀ passé (rouvrir l'écran ne rejoue pas un vieux recalcul).
+  // La matrice des trajets vit sur « Structure du club », onglet Gymnases (lot 11).
   const travelStream = useTravelStream(true);
   const lastTravelRef = useRef(travelStream.latest);
   useEffect(() => {
     const previous = lastTravelRef.current;
     const current = travelStream.latest;
     lastTravelRef.current = current;
-    if (current === previous || matrixOpen) {
+    if (current === previous) {
       return;
     }
     if (null !== current && "VENUE_MATRIX" === current.scope && current.terminal) {
       toast.success(WIZARD_TEXTS.travelRecomputed);
     }
-  }, [travelStream.latest, matrixOpen]);
+  }, [travelStream.latest]);
 
   // P2-25 — deep-link `?step=venues&slot=X` : on POSITIONNE sur CE créneau (on sélectionne son
   // gymnase ET on ouvre son éditeur), pas seulement sur l'écran — arriver sur l'étape sans être
@@ -460,7 +439,7 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
   return (
     <div>
       <p className="mb-4 text-sm text-muted-foreground">{WIZARD_TEXTS.venuesIntro}</p>
-      {guided ? null : <StructureLink lead={WIZARD_TEXTS.venueStructureLinkLeadDelete} />}
+      <StructureLink lead={WIZARD_TEXTS.venueStructureLinkLeadPeriod} />
 
       {emptyVenues.length > 0 ? (
         <p role="alert" className="mb-3 text-sm text-destructive">
@@ -469,19 +448,7 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
         </p>
       ) : null}
 
-      <VenueIdentityEditor structure="edit" canDelete={guided} selectedId={selectedId} onSelectedIdChange={selectVenue} planColumns={renderGrid} />
-
-      {matrixOpen ? (
-        <TravelMatrixModal
-          onClose={() => setMatrixOpen(false)}
-          onLocateVenue={(venueId) => {
-            // « Renseigner l'adresse » d'un gymnase sans géo → on le sélectionne et on ferme la
-            // matrice : la fiche du gymnase (avec le champ adresse) est juste en dessous.
-            setSelectedId(venueId);
-            setMatrixOpen(false);
-          }}
-        />
-      ) : null}
+      <VenueIdentityEditor structure="read" canDelete={false}selectedId={selectedId} onSelectedIdChange={selectVenue} planColumns={renderGrid} />
     </div>
   );
 }

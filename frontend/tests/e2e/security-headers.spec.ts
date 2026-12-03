@@ -54,7 +54,7 @@ test("SPA ships the A17 security headers", async ({ page, baseURL }) => {
   }
 });
 
-test("CSP does not break the app across login → register → wizard → club", async ({ page, baseURL }) => {
+test("CSP does not break the app across login → register → structure → club", async ({ page, baseURL }) => {
   skipUnlessNginxBuild(baseURL, "CSP is served by the nginx build, not the dev server");
   test.setTimeout(120_000);
   const console_: ConsoleMessage[] = [];
@@ -66,15 +66,15 @@ test("CSP does not break the app across login → register → wizard → club",
   const ara = uniqueAra("CSP");
   await registerAndVerify(page, { email: `csp-${ara}@e2e.fr`, ara, firstName: "Csp", lastName: "Test", clubName: "CSP Club" });
 
-  // Reaching the wizard proves scripts ran, styles applied and /api XHR passed
-  // the connect-src policy — the paths a too-strict CSP would break.
-  await expect(page.getByRole("heading", { name: /Étape 1\/6/ })).toBeVisible({ timeout: 15_000 });
+  // Reaching « Structure du club » (lot 11 : le club neuf y atterrit) and writing a team there proves scripts ran,
+  // styles applied and /api XHR passed the connect-src policy — the paths a too-strict CSP would break.
+  await expect(page).toHaveURL(/\/structure/, { timeout: 15_000 });
+  await page.getByRole("tab", { name: "Équipes" }).click();
   await page.getByLabel("Nom de l'équipe").fill("SM1");
   // La catégorie n'a plus de défaut (revue #347) — cf. journey.spec.
   await page.getByLabel("Catégorie").selectOption({ label: "Senior" });
   await page.getByRole("button", { name: "Ajouter l'équipe" }).click();
-  await page.getByRole("button", { name: "Suivant" }).click();
-  await expect(page.getByRole("heading", { name: /Étape 2\/6/ })).toBeVisible();
+  await expect(page.locator('input[value="SM1"]')).toBeVisible({ timeout: 20_000 });
 
   // /club is reachable during onboarding — its accent pickers + logo preview
   // exercise more inline styles/images under the CSP.

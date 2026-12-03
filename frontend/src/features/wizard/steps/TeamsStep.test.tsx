@@ -33,7 +33,7 @@ const CATEGORIES = [
 // ⚠ Référence STABLE, comme le fait react-query en prod (le `data` d'une requête ne change
 // d'identité que sur refetch). Un tableau littéral recréé à CHAQUE rendu du mock ferait churner
 // `tiers` → `toggleSort` (deps) → l'effet qui pousse « Trier » dans le pied → une boucle de rendu
-// infinie DÈS que le pied est un vrai setter (harnais `TeamsStepWithFooter`). C'était la cause du
+// infinie DÈS que le pied est un vrai setter (harnais `StructureEditorWithFooter`). C'était la cause du
 // hang de #7. Hors harnais le pied est un no-op (contexte par défaut), la boucle ne se voit pas.
 const PRIORITY_TIERS = [
   { id: 1, label: "S", name: "Elite", color: null },
@@ -173,12 +173,6 @@ import { TeamsStep } from "./TeamsStep";
 import { useWizardStore } from "../store";
 
 /**
- * Le bouton « Trier » vit dans le PIED du wizard (`setFooterExtra`, slot `WizardFooterContext`),
- * rendu par `WizardLayout` — absent d'un rendu nu de `TeamsStep`. Ce harnais capture ce que l'étape
- * injecte dans le pied et le rend, pour qu'un test puisse entrer en mode « Trier » (puis en sortir
- * via « Terminer le tri ») sans monter tout le wizard.
- */
-/**
  * Ouvre le Wizard sur un planning (contrat PR 8a : `planId` dans le store, null = le planning de saison). Une période
  * garde aussi son entrée de calendrier tant que le store la porte ; le `as never` tient le temps que le type gagne
  * `planId`.
@@ -192,11 +186,22 @@ function structureLink(): HTMLElement | undefined {
   return screen.queryAllByRole("link").find((link) => "/structure" === link.getAttribute("href"));
 }
 
-function TeamsStepWithFooter() {
+/**
+ * Lot 11, T16 — créer, renommer, importer, supprimer et ranger une équipe ne se fait plus que dans « Structure du
+ * club » (`TeamsEditor structure="edit"`) ; ces promesses se prouvent donc sur l'éditeur tel que l'ouvre la structure.
+ */
+const renderStructureEditor = () => renderWithProviders(<TeamsEditor structure="edit" canDelete />);
+
+/**
+ * Le bouton « Trier » vit dans le PIED du wizard (`setFooterExtra`, slot `WizardFooterContext`), rendu par
+ * `WizardLayout` — absent d'un rendu nu de l'éditeur. Ce harnais capture ce que l'éditeur injecte dans le pied et le
+ * rend, pour qu'un test puisse entrer en mode « Trier » (puis en sortir) sans monter tout le wizard.
+ */
+function StructureEditorWithFooter() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
     <WizardFooterContext.Provider value={{ setFooterExtra: setExtra, setSuppressScrollJump: () => {} }}>
-      <TeamsStep />
+      <TeamsEditor structure="edit" canDelete />
       <div>{extra}</div>
     </WizardFooterContext.Provider>
   );
@@ -232,19 +237,19 @@ describe("TeamsStep", () => {
   // ── P3-7 : l'affordance d'import FBI, SAISON SEULE ──
 
   it("offre « Importer depuis FBI » sur l'étape saison, liste pleine", () => {
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     expect(screen.getByRole("button", { name: "Importer depuis FBI" })).toBeInTheDocument();
   });
 
   it("offre « Importer depuis FBI » même quand aucune équipe n'existe encore", () => {
     teamsState.data = [];
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     expect(screen.getByRole("button", { name: "Importer depuis FBI" })).toBeInTheDocument();
   });
 
   it("deleting a team confirms the impact first, then deletes on confirm", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     // The row's Trash button (aria-label "Supprimer") opens the confirmation.
     await user.click(screen.getByRole("button", { name: "Supprimer l'équipe SM3" }));
@@ -275,13 +280,12 @@ describe("TeamsStep", () => {
       strong: true,
       confirmToken: "jeton-sm3",
     };
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     const row = teamRow();
 
     expect(within(row).getByRole("combobox", { name: "Niveau de jeu" })).toBeDisabled();
     // Ce qui reste libre le reste : le nom et les créneaux ne dépendent pas de la fédé.
     expect(within(row).getByRole("textbox", { name: "Nom" })).toBeEnabled();
-    expect(within(row).getByRole("spinbutton", { name: "Séances/sem" })).toBeEnabled();
     // Le cadenas sur LA ligne (P4-375) dit le niveau verrouillé : la raison est son nom accessible.
     expect(within(row.parentElement as HTMLElement).getByRole("img", { name: TEAMS_TEXTS.engagedRowMarker })).toBeInTheDocument();
 
@@ -297,13 +301,13 @@ describe("TeamsStep", () => {
   });
 
   it("no lock on a team that is not engaged (P4-375)", () => {
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     expect(within(teamRow().parentElement as HTMLElement).queryByRole("img", { name: TEAMS_TEXTS.engagedRowMarker })).not.toBeInTheDocument();
   });
 
   it("leaves both open on a team that does not play yet", () => {
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     const row = teamRow();
 
     expect(within(row).getByRole("button", { name: "Supprimer l'équipe SM3" })).toBeEnabled();
@@ -312,38 +316,73 @@ describe("TeamsStep", () => {
     expect(screen.queryByText(/Engagée en compétition/)).not.toBeInTheDocument();
   });
 
-  // ── Lot 5, PR 5 : « Modifier les données du club » (socle en vigueur) ──
+  // ── Lot 5, PR 5 : « Modifier les données du club » (socle en vigueur) ; lot 11, Q3 = A ──
   // Le planning validé reste en vigueur pendant qu'on modifie : le nombre de séances par semaine
-  // d'une équipe EXISTANTE se modifie (il attend la validation), comme le rang et le niveau (qui
-  // garde sa garde « équipe engagée »). Jumeau serveur, cité : `TeamSessionsUnderValidatedSocleTest`.
+  // d'une équipe EXISTANTE se modifie (il attend la validation). Lot 11 : il se règle dans la colonne
+  // « séances par semaine » du Wizard de saison (ligne du planning, `PUT /api/plan_teams`) et quitte
+  // la ligne de « Structure du club ». Jumeau serveur, cité : `TeamSessionsUnderValidatedSocleTest`.
 
-  it("laisse modifier le nombre de séances d'une équipe existante quand le socle est en vigueur", () => {
+  /** Lot 11 (plan, l.316) : la ligne d'une équipe de « Structure du club » ne porte plus le nombre de séances. */
+  it("Structure du club : la ligne d'une équipe ne porte plus le nombre de séances ; niveau et rang restent modifiables", () => {
     socleState.validated = true;
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     const row = teamRow();
 
-    const sessions = within(row).getByRole("spinbutton", { name: "Séances/sem" });
-    expect(sessions).not.toHaveAttribute("readonly");
-    expect(sessions).toBeEnabled();
-    expect(within(row).getByRole("combobox", { name: "Niveau de jeu" })).toBeEnabled();
+    expect(within(row).getByRole("combobox", { name: "Niveau de jeu" }), "témoin : la ligne est rendue et éditable").toBeEnabled();
     expect(within(row).getByRole("button", { name: /Descendre SM3/ })).toBeInTheDocument();
+    expect(within(row).queryByRole("spinbutton", { name: "Séances/sem" }), "les séances se règlent dans le Wizard de saison").toBeNull();
   });
 
-  it("laisse le nombre de séances éditable quand le socle n'est PAS validé (onboarding / après Rouvrir)", () => {
-    // socleState.validated reste false (défaut du beforeEach).
+  /**
+   * Lot 11, T16 / Q3 = A : le Wizard de saison règle le nombre de séances par semaine de chaque équipe dans SA colonne,
+   * écrite sur la ligne de l'équipe dans le planning de saison (`PUT /api/plan_teams`, le champ que la période écrit
+   * déjà) — parcours guidé ou non, socle en vigueur ou non. Jumeau période : `TeamsStep.plan.test.tsx` (« période : les
+   * séances sont celles de la ligne du plan … »).
+   */
+  it.each([
+    { cas: "parcours guidé, socle non validé", hasFinishedVersion: false, validated: false },
+    { cas: "planning généré, socle en vigueur", hasFinishedVersion: true, validated: true },
+  ])("Wizard de saison ($cas) : la colonne « séances par semaine » écrit la ligne du planning", async ({ hasFinishedVersion, validated }) => {
+    const user = userEvent.setup();
+    meState.value = seasonMe(hasFinishedVersion);
+    socleState.validated = validated;
+    team = { ...baseTeam, sessionsPerWeek: 2 };
     renderWithProviders(<TeamsStep />);
-    const row = teamRow();
 
-    const sessions = within(row).getByRole("spinbutton", { name: "Séances/sem" });
-    expect(sessions).not.toHaveAttribute("readonly");
+    const sessions = screen.getByRole("spinbutton", { name: TEAMS_TEXTS.planSessionsAria("SM3") });
+    expect(sessions).toHaveValue(2);
     expect(sessions).toBeEnabled();
-    expect(screen.queryByText(/séances par semaine fait partie du planning de saison en vigueur/i)).not.toBeInTheDocument();
+    await user.clear(sessions);
+    await user.type(sessions, "3");
+    await user.tab();
+
+    const writes = updatePlanTeam.mock.calls.map((call) => (call as unknown[])[0]);
+    expect(writes, "la ligne de SM3 dans le planning de saison, jamais l'équipe").toEqual([{ id: "pt-t1", body: { sessionsPerWeek: 3 } }]);
+    expect(updateMut).not.toHaveBeenCalled();
   });
+
+  /**
+   * Lot 11, PR 3 (plan v4, T16 : « colonne séances par semaine ») : dans le Wizard de saison, les séances ont un
+   * EN-TÊTE de colonne qui dit « par semaine » — hors de toute ligne, pas le seul petit libellé de la cellule — et le
+   * champ de chaque ligne garde son nom accessible. Contrôle visuel du 2026-12-03 : la colonne n'avait qu'un libellé
+   * « séances » devant le champ. La période partage les mêmes en-têtes (`PlanHeaders`, `TeamsStep.plan.test.tsx`).
+   */
+  it("Wizard de saison : la colonne des séances a un en-tête « par semaine » ; le champ de la ligne garde son nom", () => {
+    renderWithProviders(<TeamsStep />);
+
+    expect(typeof TEAMS_TEXTS.planSessionsColumn, "la clé de l'en-tête de colonne existe").toBe("string");
+    expect(TEAMS_TEXTS.planSessionsColumn).toMatch(/par semaine/i);
+    const field = screen.getByRole("spinbutton", { name: TEAMS_TEXTS.planSessionsAria("SM3") });
+    const headers = screen.getAllByText(TEAMS_TEXTS.planSessionsColumn).filter((el) => !el.closest("label"));
+    expect(headers, "un en-tête de colonne, hors de la cellule de la ligne").toHaveLength(1);
+    expect(headers[0].contains(field)).toBe(false);
+  });
+
 
   it("laisse CRÉER une équipe avec son nombre de séances même socle en vigueur (le verrou porte sur l'édition)", async () => {
     socleState.validated = true;
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     // Le champ « Séances/sem » du FORMULAIRE d'ajout ([0], avant la ligne) reste éditable.
     const addSessions = screen.getAllByRole("spinbutton", { name: "Séances/sem" })[0];
@@ -484,7 +523,7 @@ describe("TeamsStep", () => {
 
   it("shows a required-name error (and does not create) when adding with an empty name", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     await user.click(screen.getByRole("button", { name: "Ajouter l'équipe" }));
     expect(screen.getByText(/nom de l'équipe est obligatoire/i)).toBeInTheDocument();
     expect(createMut).not.toHaveBeenCalled();
@@ -506,7 +545,7 @@ describe("TeamsStep", () => {
    */
   it("links the error message to the field it describes", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     await user.click(screen.getByRole("button", { name: "Ajouter l'équipe" }));
 
     const field = screen.getByLabelText("Nom de l'équipe");
@@ -519,7 +558,7 @@ describe("TeamsStep", () => {
 
   it("sends the play level when changed on a row", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     const rowLevel = screen.getAllByLabelText("Niveau de jeu")[1]; // [0] = add form, [1] = row
     await user.selectOptions(rowLevel, "REGIONAL");
     expect(updateMut).toHaveBeenCalled();
@@ -534,7 +573,7 @@ describe("TeamsStep", () => {
   // l'aveugle, avec des placeholders pour seuls repères.
   it("nomme les colonnes du formulaire même quand aucune équipe n'existe", () => {
     teamsState.data = [];
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     expect(screen.getByText("Aucune équipe pour le moment.")).toBeInTheDocument();
     expect(screen.getByText("Niveau de jeu")).toBeInTheDocument();
@@ -543,7 +582,7 @@ describe("TeamsStep", () => {
 
   // (b) Le rang n'était qu'un titre de section : invisible dès qu'on trie autrement.
   it("affiche le rang sur chaque ligne, et les flèches hors du mode Trier", () => {
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     // « D » est le label du rang de l'équipe fixture (priorityTierId 5).
     expect(screen.getByTitle("D · Bonus")).toHaveTextContent("D");
@@ -559,7 +598,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "b", name: "Bravo", tierOrder: 1 },
     ];
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     await user.click(screen.getByRole("button", { name: /Descendre Alpha/ }));
     expect(reorderMut).toHaveBeenCalledWith([
@@ -573,7 +612,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "a", name: "Alpha", tierOrder: 0 },
       { ...baseTeam, id: "b", name: "Bravo", tierOrder: 1 },
     ];
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     expect(screen.getByRole("button", { name: /Monter Alpha/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Descendre Bravo/ })).toBeDisabled();
@@ -588,7 +627,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "b", name: "Bravo", priorityTierId: 5, sportCategoryId: "catVet" },
     ];
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     // Par défaut : sections de rang, une par rang présent.
     expect(screen.getByRole("heading", { name: "S · Fanion" })).toBeInTheDocument();
@@ -607,7 +646,7 @@ describe("TeamsStep", () => {
   // sens. Absentes plutôt qu'inertes — un bouton désactivé sans raison lisible est pire.
   it("retire les flèches quand la liste n'est plus triée par rang", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     await user.click(screen.getByRole("button", { name: /Trier par catégorie/ }));
     expect(screen.queryByRole("button", { name: /Monter SM3/ })).toBeNull();
@@ -621,7 +660,7 @@ describe("TeamsStep", () => {
   // pour TOUS les clubs : vingt équipes de jeunes saisies d'affilée y tombaient toutes.
   it("exige une catégorie explicite au lieu d'en présumer une", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     // [0] = le formulaire d'ajout, [1] = la ligne de l'équipe fixture (même nom accessible).
     expect((screen.getAllByLabelText("Catégorie")[0] as HTMLSelectElement).value).toBe("");
@@ -641,7 +680,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "c", name: "Vide", level: null },
     ];
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     await user.click(screen.getByRole("button", { name: /Trier par niveau de jeu/ }));
     const names = screen.getAllByLabelText("Nom").map((input) => (input as HTMLInputElement).value);
@@ -656,7 +695,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "b", name: "Bonus", priorityTierId: 5 },
     ];
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     const headings = () => screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(headings()).toEqual(["S · Fanion", "D · Bonus"]);
@@ -682,7 +721,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "a", name: "Alpha", tierOrder: 0 },
       { ...baseTeam, id: "b", name: "Bravo", tierOrder: 1 },
     ];
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
 
     expect(screen.getByRole("button", { name: /Descendre Alpha/ })).toBeDisabled();
   });
@@ -703,7 +742,7 @@ describe("TeamsStep", () => {
       { ...baseTeam, id: "d", name: "Delta", priorityTierId: 5, tierOrder: 1 },
     ];
     const user = userEvent.setup();
-    renderWithProviders(<TeamsStepWithFooter />);
+    renderWithProviders(<StructureEditorWithFooter />);
 
     // Entrer en mode « Trier » (le bouton vit dans le pied, rendu par le harnais).
     await user.click(screen.getByRole("button", { name: "Trier" }));
@@ -730,7 +769,7 @@ describe("TeamsStep", () => {
 
   it("affiche le repère CtcMark DEVANT le nom sur la ligne d'une équipe en entente", () => {
     team = { ...baseTeam, isCtc: true, ctcPartner: "AS Voisine" };
-    renderWithProviders(<TeamsStep />);
+    renderStructureEditor();
     // Le repère partagé (role="img") porte le partenaire dans son nom accessible (contrat CtcMark).
     expect(within(teamRow()).getByRole("img", { name: /Entente \(CTC\) avec AS Voisine/ })).toBeInTheDocument();
   });
@@ -757,22 +796,28 @@ describe("TeamsStep", () => {
   // ── Lot 6, PR 8a — un seul Wizard (lignes 29 et 30 du plan `lot-conception-6-les-gestes-et-les-ecrans.md`) ──
 
   /**
-   * Ligne 29 : la corbeille ne reste dans le Wizard que pendant le parcours guidé d'un club qui n'a rien généré ;
-   * ensuite on supprime dans « Structure du club », où l'étape mène. Le nom, lui, se corrige toujours dans la ligne du
-   * planning de saison (écart E3). Jumeau navigateur : `tests/e2e/journey.spec.ts` (le club neuf supprime son
-   * doublon dans le Wizard, puis ne le peut plus une fois son planning généré).
+   * Lot 11, T16 (remplace la « corbeille du parcours guidé » du lot 6, ligne 29) : le Wizard de saison lit la
+   * structure comme une période, parcours guidé compris — ni ajout, ni import, ni renommage, ni corbeille ; l'étape
+   * mène à « Structure du club ». Jumeau navigateur : `tests/e2e/journey.spec.ts` (le club neuf crée ses équipes dans
+   * `/structure` avant de passer au planning de saison).
    */
-  it("la corbeille n'est offerte que pendant le parcours guidé ; une fois un planning généré, l'étape mène à la structure", () => {
-    const guided = renderWithProviders(<TeamsStep />);
-    expect(screen.getByRole("button", { name: TEAMS_TEXTS.deleteTeam("SM3") }), "parcours guidé : la corbeille est là").toBeInTheDocument();
-    guided.unmount();
-
-    meState.value = seasonMe(true);
+  it.each([
+    { parcours: "parcours guidé (rien généré)", hasFinishedVersion: false },
+    { parcours: "planning déjà généré", hasFinishedVersion: true },
+  ])("Wizard de saison, $parcours : les équipes se lisent, l'étape mène à la structure", ({ hasFinishedVersion }) => {
+    meState.value = seasonMe(hasFinishedVersion);
+    teamsState.data = [baseTeam, { ...baseTeam, id: "t2", name: "U13" }];
     renderWithProviders(<TeamsStep />);
-    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.deleteTeam("SM3") }), "planning déjà généré : plus de corbeille dans le Wizard").toBeNull();
-    expect(structureLink(), "l'étape mène à « Structure du club » pour supprimer").toBeDefined();
-    // Témoin : l'étape est rendue et le nom se corrige encore dans la ligne du planning de saison.
-    expect(screen.getByRole("textbox", { name: TEAMS_TEXTS.colNameAria })).toBeEnabled();
+
+    const names = screen.getAllByRole("textbox", { name: TEAMS_TEXTS.colNameAria });
+    expect(names, "témoin : les deux équipes du club sont listées").toHaveLength(2);
+    for (const name of names) {
+      expect(name, "le renommage se fait dans « Structure du club »").toBeDisabled();
+    }
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.addTeam })).toBeNull();
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.importFromFbi })).toBeNull();
+    expect(screen.queryByRole("button", { name: TEAMS_TEXTS.deleteTeam("SM3") })).toBeNull();
+    expect(structureLink(), "créer, renommer, importer, supprimer : l'étape mène à « Structure du club »").toBeDefined();
   });
 
   /**
