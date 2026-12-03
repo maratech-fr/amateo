@@ -27,6 +27,7 @@ use App\Matches\FederalFollowUp;
 use App\Matches\HandPlaced;
 use App\Plans\InForce;
 use App\Repository\MatchConstraintRepository;
+use App\Repository\TeamLinkRepository;
 use App\Service\Conflicts\DayHoldings;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -103,6 +104,7 @@ final class MatchPlacementPayloadBuilder
         private readonly FederalFollowUp $followUp,
         private readonly InForce $inForce,
         private readonly MatchConstraintRepository $matchConstraints,
+        private readonly TeamLinkRepository $teamLinks,
     ) {}
 
     /**
@@ -137,7 +139,8 @@ final class MatchPlacementPayloadBuilder
         $matchWindows = $this->entityManager->getRepository(VenueMatchWindow::class)->findBy([], ['id' => 'ASC']);
         /** @var list<TeamMatchHabit> $habits */
         $habits = $this->entityManager->getRepository(TeamMatchHabit::class)->findBy([], ['id' => 'ASC']);
-        $teamLinks = null === $seasonId ? [] : $this->inForce->rows($seasonId, TeamLink::class);
+        // Lot 11 : les passerelles sont de la structure de la saison, sans plan.
+        $teamLinks = null === $seasonId ? [] : $this->teamLinks->ofSeason($seasonId);
         // L'ordre de lien départage qui tient une séance ou un match, ici et côté moteur.
         $teamCoaches = null === $seasonId ? [] : $this->inForce->rows($seasonId, TeamCoach::class);
         $playerMemberships = null === $seasonId ? [] : $this->inForce->rows($seasonId, CoachPlayerMembership::class);

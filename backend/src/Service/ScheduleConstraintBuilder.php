@@ -31,6 +31,7 @@ use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForce;
 use App\Plans\PlanComposition;
+use App\Plans\PlanLinks;
 use App\Plans\SeasonSlotPhoto;
 use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
@@ -160,6 +161,8 @@ final class ScheduleConstraintBuilder
         // Lot 5 : la porte de l'en vigueur, par laquelle la demande d'une période lit les familles froides du socle.
         // Nullable pour le mode léger sans DB ; le chemin période l'exige.
         private readonly ?InForce $inForce = null,
+        // Lot 11 : les passerelles qu'un plan coche, à l'intensité de sa case. Nullable pour le mode léger sans DB.
+        private readonly ?PlanLinks $planLinks = null,
     ) {}
 
     /**
@@ -933,9 +936,9 @@ final class ScheduleConstraintBuilder
             // Base-plan mutualisation blocks (the season plan, P2-51). Un membre en pause
             // est filtré au roster dans serializeSharedBlocks.
             sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
-            // Passerelles (lot PASSERELLES) : celles du planning de saison (bulle, PR 3a) — la même
-            // déclaration nourrit socle et périodes. Filtrée au roster dans serializeTeamLinks.
-            teamLinks: $em->getRepository(TeamLink::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
+            // Passerelles (lot 11) : celles que le planning de saison coche, à l'intensité de sa case. Filtrées au
+            // roster dans serializeTeamLinks.
+            teamLinks: $this->linksOf($soclePlanId),
             // P2-53 RMM-8 — matrice de trajet : temps au club entre deux lieux (lot 3, PR 5), servis
             // pour la saison (les deux lieux y ont un gymnase), nommés par ses gymnases ; la même
             // nourrit socle et périodes. Triée à la sérialisation ; sa présence (≥1 ligne) active la
@@ -1128,11 +1131,10 @@ final class ScheduleConstraintBuilder
             // Period mutualisation blocks: this plan's own (schedulePlanId = planId, P2-51). Un
             // membre désactivé pour la période est filtré au roster dans serializeSharedBlocks.
             sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
-            // Passerelles (bulle, PR 3b) : les copies de CE plan, prises à sa naissance, émises sous l'identifiant
-            // d'origine et triées dessus ; une passerelle supprimée ensuite en saison y reste (ADR-0008 décision 6). Le
-            // roster de période filtre : une équipe désactivée pour la période sort du payload, son lien est abandonné
-            // (serializeTeamLinks).
-            teamLinks: $this->linksSortedByEngineId($em->getRepository(TeamLink::class)->ofPlan($schedulePlanId)),
+            // Passerelles (lot 11) : celles que CE plan coche, à l'intensité de sa case, sous l'identifiant de la
+            // passerelle. Le roster de période filtre : une équipe désactivée pour la période sort du payload, son lien
+            // est abandonné (serializeTeamLinks).
+            teamLinks: $this->linksOf($schedulePlanId),
             // P2-53 RMM-8 — matrice de trajet : STRUCTURE de club+saison, mêmes lignes que le
             // socle (jamais une copie ancrée au plan) — le trajet entre deux gymnases ne change
             // pas parce qu'on est en période. Sa présence active `travelTime` (opt-in).
@@ -1419,7 +1421,7 @@ final class ScheduleConstraintBuilder
                 continue; // une équipe hors roster : le lien n'a pas de sens dans ce payload
             }
             $result[] = [
-                'id' => $link->engineId(),
+                'id' => $link->getId(),
                 'teamAId' => $link->getTeamAId(),
                 'teamBId' => $link->getTeamBId(),
                 'intensity' => $link->getTrainingIntensity()->engineValue(),
@@ -1506,17 +1508,17 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * Passerelles triées sur l'identifiant émis ({@see TeamLink::engineId}).
-     *
-     * @param list<TeamLink> $links
+     * Les passerelles cochées dans un plan, à l'intensité de leur case, par identifiant de passerelle (lot 11).
      *
      * @return list<TeamLink>
      */
-    private function linksSortedByEngineId(array $links): array
+    private function linksOf(string $planId): array
     {
-        usort($links, static fn (TeamLink $a, TeamLink $b): int => strcmp($a->engineId(), $b->engineId()));
+        if (!$this->planLinks instanceof PlanLinks) {
+            throw new LogicException('ScheduleConstraintBuilder requires the plan links for club/season and period builds.');
+        }
 
-        return $links;
+        return $this->planLinks->ofPlan($planId);
     }
 
     /**

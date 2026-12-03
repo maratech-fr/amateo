@@ -28,7 +28,8 @@ use Throwable;
  *    gymnase ; règle de club, règle de trajet, réglage de bien-être (et toute famille sans cible) : toutes ;
  *  - créneau de grille : celles placées dans ce gymnase ce jour-là qui le chevauchent, avant ou après ;
  *  - réservation : celles de l'équipe réservée, et celles placées dans ce gymnase ce jour-là qui la chevauchent ;
- *  - participation, nombre de séances : celles de l'équipe ; passerelle, mutualisation : celles des équipes liées ;
+ *  - participation, nombre de séances : celles de l'équipe ; case de passerelle, mutualisation : celles des équipes
+ *    liées (lues sur la case ; une passerelle supprimée n'a plus rien à contrôler) ;
  *  - catégorie, rang, gymnase imposé d'une équipe ; « divisible » d'un gymnase : celles de l'équipe, celles placées
  *    dans le gymnase.
  */
@@ -146,7 +147,11 @@ final readonly class InForceCoherence
                         case 'SharedTrainingBlockTeam':
                             $teams[] = (string) ($row['teamId'] ?? '');
                             break;
-                        case 'TeamLink':
+                        case 'PlanTeamLink':
+                            // Une case absente de l'état de travail : sa passerelle est supprimée, rien à contrôler.
+                            if (!isset($after['PlanTeamLink'][(string) $rowId])) {
+                                break;
+                            }
                             $teams[] = (string) ($row['teamAId'] ?? '');
                             $teams[] = (string) ($row['teamBId'] ?? '');
                             break;

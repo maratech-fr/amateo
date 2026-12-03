@@ -105,7 +105,7 @@ final class StructureReferenceWriteRouteTest extends WebTestCase
             '/api/venue_training_slots' => ['venueId' => $ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $plan],
             '/api/venue_occupancies' => ['venueId' => $ids['venue'], 'dayOfWeek' => 4, 'startTime' => '08:00', 'durationMinutes' => 90, 'label' => 'École', 'schedulePlanId' => $plan],
             '/api/venue_match_windows' => ['venueId' => $ids['venue'], 'dayOfWeek' => 6, 'startTime' => '14:00', 'endTime' => '22:00'],
-            '/api/team_links' => ['teamAId' => $ids['team'], 'teamBId' => $ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $plan],
+            '/api/team_links' => ['teamAId' => $ids['team'], 'teamBId' => $ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS'],
             '/api/shared_training_blocks' => ['schedulePlanId' => $plan, 'teamIds' => [$ids['team'], $ids['team2']], 'commonSessions' => 1],
             '/api/team_match_habits' => ['teamId' => $ids['team'], 'dayOfWeek' => 6, 'kickoffTime' => '15:30'],
             default => throw new LogicException($route),

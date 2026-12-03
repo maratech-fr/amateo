@@ -9,6 +9,7 @@ use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\SharedTrainingBlock;
@@ -186,10 +187,12 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         'sharedBlocks[].commonSessions' => [self::COLD, SharedTrainingBlock::class, 'commonSessions', 'mutualisation'],
         'sharedBlocks[].teamIds[]' => [self::COLD, SharedTrainingBlockTeam::class, 'teamId', 'membres du groupe'],
         'teamLinks[].id' => [self::COLD, null, null, 'identité de la passerelle'],
-        'teamLinks[].intensity' => [self::COLD, TeamLink::class, 'trainingIntensity', 'passerelle, froid du socle (E1)'],
-        'teamLinks[].teamAId' => [self::COLD, TeamLink::class, 'teamAId', 'passerelle, froid du socle (E1)'],
-        'teamLinks[].teamBId' => [self::COLD, TeamLink::class, 'teamBId', 'passerelle, froid du socle (E1)'],
-        'teamLinks[].type' => [self::COLD, TeamLink::class, 'linkType', 'passerelle, froid du socle (E1)'],
+        'teamLinks[].intensity' => [self::COLD, PlanTeamLink::class, 'trainingIntensity', 'passerelle, froid du socle (E1)'],
+        'teamLinks[].teamAId' => [self::COLD, PlanTeamLink::class, 'teamAId', 'passerelle, froid du socle (E1)'],
+        'teamLinks[].teamBId' => [self::COLD, PlanTeamLink::class, 'teamBId', 'passerelle, froid du socle (E1)'],
+        // Lot 11 (T1, T4) : le type n'est émis qu'au placement des matchs, qui lit la passerelle de structure du jour ;
+        // la passerelle n'entre dans aucune copie de version, son type n'est donc jamais déclaré froid.
+        'teamLinks[].type' => [self::HOT, TeamLink::class, 'linkType', 'type de passerelle, structure de la saison lue en direct par les matchs'],
         'venueTravelTimes[]' => [self::FREE, null, null, 'temps de trajet (vide dans ces décors ; voir testATravelTimeIsFree)'],
         // Le placement : faits du calendrier et module matchs, lus en direct.
         'matches[].currentKickoff' => [self::HOT, null, null, 'fait du calendrier'],
@@ -460,7 +463,7 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
             // La règle de jours des U15, appliquée par les deux périodes de référence.
             'réglage d\'une règle du planning de saison' => ['UPDATE "constraint" SET config = \'{"preferredDays": [5]}\' WHERE id = ? AND schedule_plan_id = ?', [self::erId('c057', 2), $socle]],
             'activité d\'une règle du planning de saison' => ['UPDATE "constraint" SET is_active = false WHERE id = ? AND schedule_plan_id = ?', [self::erId('c057', 4), $socle]],
-            'passerelle du planning de saison' => ['DELETE FROM team_link WHERE id = ? AND schedule_plan_id = ?', [self::erId('11c0', 1), $socle]],
+            'case de passerelle du planning de saison' => ['DELETE FROM plan_team_link WHERE team_link_id = ? AND schedule_plan_id = ?', [self::erId('11c0', 1), $socle]],
         ] as $what => [$sql, $parameters]) {
             self::assertSame(1, $connection->executeStatement($sql, $parameters), \sprintf('témoin : %s modifié', $what));
         }
@@ -529,7 +532,7 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
             '« divisible » d\'un gymnase' => ['UPDATE venue SET can_split = false WHERE id = ?', [self::ER_VENUE_NORD]],
             'coach principal' => ['UPDATE team_coach SET coach_id = ? WHERE id = ?', [self::ER_COACH_A, self::erId('7c0a', 3)]],
             'coach-joueur' => ['UPDATE coach_player_membership SET is_active = false WHERE id = ?', [self::erId('3e3b', 1)]],
-            'passerelle' => ['DELETE FROM team_link WHERE id = ?', [self::erId('11c0', 1)]],
+            'case de passerelle du socle' => ['UPDATE plan_team_link SET participates = false WHERE team_link_id = ? AND schedule_plan_id = ?', [self::erId('11c0', 1), $socle]],
             'réglage d\'une règle permanente' => ['UPDATE "constraint" SET config = \'{"minStartTime": "19:30"}\' WHERE id = ?', [self::erId('c057', 1)]],
             'activité d\'une règle permanente' => ['UPDATE "constraint" SET is_active = false WHERE id = ?', [self::erId('c057', 4)]],
             'séances d\'une équipe au socle' => ['UPDATE plan_team SET sessions_per_week = 3 WHERE schedule_plan_id = ? AND team_id = ?', [$socle, self::ER_TEAM_U13]],

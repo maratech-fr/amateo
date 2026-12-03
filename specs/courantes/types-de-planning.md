@@ -218,7 +218,7 @@ début·milieu·fin) et `accueil-cockpit-temporel.md` §5bis.
   depuis n'est jamais purgée, elle est ignorée à l'affichage (décision fermée,
   [`etat-des-lieux.md`](etat-des-lieux.md) §2). Détail :
   [`backend-inventory.md`](../../backend/docs/backend-inventory.md) §2 (entités, token, page publique).
-- **État** : rodé — règles et passerelles COPIÉES à la naissance de la période (elle ne suit plus le planning de saison ensuite, ADR-0008), coche par défaut limitée au scope CLUB pour les vacances, équipes activables/
+- **État** : rodé — règles COPIÉES à la naissance de la période (elle ne suit plus le planning de saison ensuite, ADR-0008) ; passerelles de la structure, chaque période portant sa case et son intensité, coche par défaut limitée au scope CLUB pour les vacances, équipes activables/
   désactivables et séances ajustables, grille de gymnases possédée par la période (copie du
   modèle de saison, éditable gymnase par gymnase à l'écran), choix des semaines, été inclus,
   défaut équipes = Fanion + importantes, nom auto `{label vacances} — {repère}` (E6), collecte

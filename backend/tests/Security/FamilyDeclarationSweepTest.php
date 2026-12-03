@@ -13,12 +13,12 @@ use App\Entity\ConstraintConflict;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PeriodReminderLog;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
-use App\Entity\TeamLink;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
 use App\Service\SeasonTransitionService;
@@ -269,10 +269,9 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
             ImplicitRuleSetting::class,
             SharedTrainingBlock::class,
             SharedTrainingBlockTeam::class,
-            TeamLink::class,
             VenueOccupancy::class,
             VenueTrainingSlot::class,
-        ], $copied, 'FamilyCatalog::copiedAtPlanBirth() rend les sept familles que la naissance d\'un plan copie (bulle, PR 3b : les règles et les passerelles).');
+        ], $copied, 'FamilyCatalog::copiedAtPlanBirth() rend les six familles que la naissance d\'un plan copie (bulle, PR 3b : les règles ; lot 11 : plus les passerelles).');
     }
 
     /**
@@ -315,13 +314,13 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
             Constraint::class,
             ImplicitRuleSetting::class,
             PlanTeam::class,
+            PlanTeamLink::class,
             PlanVenue::class,
             Reservation::class,
             SharedTrainingBlock::class,
             SharedTrainingBlockTeam::class,
-            TeamLink::class,
             VenueTrainingSlot::class,
-        ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1, plus les règles et les passerelles rangées dans leur plan ; les occupations et les lignes de règle de l\'ancienne forme (bulle, PR 3b) sont libres, les versions ne se copient pas elles-mêmes');
+        ], $coldPlanFamilies, 'les familles froides du plan sont celles du §3.1, plus les règles rangées dans leur plan et la case de passerelle de chaque plan (lot 11) ; les occupations et les lignes de règle de l\'ancienne forme (bulle, PR 3b) sont libres, les versions ne se copient pas elles-mêmes');
 
         $ofSocleOutsideTheSeason = [];
         foreach ($this->declaredFamilies() as $class => $family) {

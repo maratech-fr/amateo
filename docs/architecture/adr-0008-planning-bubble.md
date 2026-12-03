@@ -63,25 +63,36 @@ gymnase, un coach principal ou un coach-joueur coché dans la période. Elle s'�
 terminée comprise, et sert `strong` et `confirmToken` : une suppression qui emporte quelque chose ne passe qu'avec le jeton de
 l'annonce, aucune n'est refusée d'office (une équipe engagée et un gymnase aux matchs se suppriment, ces matchs redevenant « à placer »).
 
-Rangement des règles et des passerelles, livré (PR 3a, aucun comportement ne change) : chaque règle (`constraint`) et chaque
-passerelle (`team_link`) porte `schedule_plan_id`, obligatoire, avec une clé composée `(schedule_plan_id, club_id)` vers
-`schedule_plan (id, club_id)` en `ON DELETE CASCADE` ; l'unicité d'une passerelle gagne le plan. La migration
-`Version20261210120000` remplit la colonne du planning de saison de la saison (règles datées comprises) et s'annule si une
-saison porte une règle ou une passerelle sans planning de saison. Les lecteurs passent par la porte
-`ConstraintRepository::permanentOfPlan` / `TeamLinkRepository::ofPlan` ou par une instruction qui nomme le plan, gardés par
+Rangement des règles, livré (PR 3a, aucun comportement ne change) : chaque règle (`constraint`) porte `schedule_plan_id`,
+obligatoire, avec une clé composée `(schedule_plan_id, club_id)` vers `schedule_plan (id, club_id)` en `ON DELETE CASCADE`.
+La migration `Version20261210120000` remplit la colonne du planning de saison de la saison (règles datées comprises) et
+s'annule si une saison porte une règle sans planning de saison. Les lecteurs passent par la porte
+`ConstraintRepository::permanentOfPlan` ou par une instruction qui nomme le plan, gardés par
 `Architecture/PlanRulesDoorTest` ; `findByClubSeason` et `findPermanentByClubSeason` ne lisent que le planning de saison.
 Le filtre des lignes froides (`coldRows`) vaut aussi pour une famille de niveau plan (`PlanStates::capture`).
-`PlanBirth::copyAll` copie les règles permanentes et les passerelles d'un plan de période vers un plan sœur.
+`PlanBirth::copyAll` copie les règles permanentes d'un plan de période vers un plan sœur, avec les cases de passerelle.
 
-Chaque période porte ses règles, ses passerelles et sa photo, livré (PR 3b) : `constraint` et `team_link` gagnent
+**La passerelle est une règle de STRUCTURE de la saison, pas de planning** (lot 11, migration `Version20261217120000`) :
+`TeamLink` est une famille de niveau saison, hors de toute copie de version (`#[Family(Level::SEASON, cold: [], …)]`),
+sans `schedule_plan_id` ni `copied_from_id` ; l'unicité est le couple (club, saison, A, B), le plafond 50 par saison, et
+le couple ne change plus après la création (422). Les matchs la lisent en direct (`TeamLinkRepository::ofSeason`), sans
+passer par la copie en vigueur ni par le bandeau. Ce que chaque planning décide d'elle pour ses ENTRAÎNEMENTS est sa case,
+`PlanTeamLink` (table `plan_team_link`) : une ligne par (planning, passerelle), cochée ou non, avec sa propre intensité
+(`trainingIntensity` de la passerelle en est la valeur de départ) et le couple recopié ; famille froide de niveau plan,
+non copiée à la naissance mais créée par `PlanComposition::ensureLines`. Une passerelle créée arrive décochée dans un
+planning déjà validé, cochée dans les autres ; un planning qui naît prend, passerelle par passerelle, la case en vigueur du
+planning de saison, sinon sa case de travail. La demande d'entraînement n'émet que les cases cochées, à l'intensité de la
+case. « Charger » remet la case et l'intensité, jamais la passerelle (`PlanStates::UPDATED_ONLY_IN_ANY_PLAN`).
+
+Chaque période porte ses règles et sa photo, livré (PR 3b) : `constraint` gagne
 `copied_from_id` (migration `Version20261211120000`, réversible, unique par plan). `PlanBirth::copy` copie les règles
-permanentes et les passerelles en vigueur à la naissance d'un plan de période (`venueId` nul seulement), chaque copie
+permanentes en vigueur à la naissance d'un plan de période (`venueId` nul seulement), chaque copie
 portant la coche de sa source ; `PeriodConstraintSelector` et la demande de la période lisent ces copies, sous
 l'identifiant de leur source (`engineId()`). `PlanComposition::settleLines` n'existe plus, `ensureLines` reste ; une règle
 ajoutée, modifiée, supprimée ou datée dans le planning de saison ne touche aucune période née. Les copies
 se lisent par `GET /api/constraints?schedulePlanId=` et se règlent par `PUT`/`DELETE` sur la copie, qui ne touche que cette
-même copie ; il n'y a plus de route dédiée à leur coche. Le geste « Reprendre » (`PlanBirth::retakeSeasonRules`) purge les copies d'un plan de période et recopie les règles et passerelles en vigueur du planning de saison, à la coche de la règle de saison ; les règles datées restent.
-`PlanStates::restore` ne touche aucune copie d'une période. La table `plan_constraint` reste, vide après conversion
+même copie ; il n'y a plus de route dédiée à leur coche. Le geste « Reprendre » (`PlanBirth::retakeSeasonRules`) purge les copies de règles d'un plan de période et recopie celles du planning de saison en vigueur, à la coche de la règle de saison ; les règles datées restent.
+`PlanStates::restore` ne touche aucune copie de règle d'une période. La table `plan_constraint` reste, vide après conversion
 (`App\Entity\PlanConstraint`, inerte) : sa suppression est une livraison ultérieure.
 
 Décision 5, livrée : la photo vit dans le réglage de la règle (`config` : `takenOn`, `seasonSlots`), écrite par le serveur
@@ -91,7 +102,9 @@ l'entrée dont le gymnase n'existe plus.
 
 Une base d'avant la PR 3b se convertit par `app:plans:convert-period-rules` (après les migrations et
 `app:plans:capture-version-states`) ; tant qu'elle n'a pas tourné, lire les règles d'un plan qui porte encore une ligne
-`plan_constraint`, ou émettre une règle « garder ses créneaux » sans photo, lève en nommant la commande.
+`plan_constraint`, ou émettre une règle « garder ses créneaux » sans photo, lève en nommant la commande. Une base d'avant le
+lot 11 range ses passerelles par la migration `Version20261217120000` puis `app:plans:convert-structure-links` (procédure :
+`docs/ops/deploy.md`), site fermé jusqu'à ses trois `--check` à 0 : aucun garde-fou applicatif ne nomme la commande si elle manque.
 
 Décision 1, livrée pour le planning de saison (lot 6, PR 4) : le planning de saison porte lui aussi une ligne par équipe
 (`plan_team`) et par gymnase (`plan_venue`, à l'identifiant calculé `PlanVenue::socleLineId`, le même dans la ligne
@@ -101,7 +114,7 @@ servent la case de tout plan (`?schedulePlanId=` obligatoire) et n'écrivent auc
 `/api/venues` ne servent plus `isActive` (le champ reçu est ignoré). La demande du planning de saison
 (`ScheduleConstraintBuilder::buildForSocle`) applique les mêmes filtres que celle d'une période. Décocher une équipe
 retire dans ce plan ses réservations et ses séances verrouillées (annonce `GET /api/plan_teams/{id}/uncheck-impact`, jeton
-exigé dès qu'une ligne est retirée, `Plans/TeamUncheck`) ; ses règles, passerelles et groupes dorment ; réserver pour elle
+exigé dès qu'une ligne est retirée, `Plans/TeamUncheck`) ; ses règles, la case de ses passerelles et ses groupes dorment ; réserver pour elle
 est refusé 422 ; ni ses réservations ni ses séances ne partent au moteur ; `PlanBirth` ne copie pas ses réservations. Naissance d'une période : la coche, les séances et le plafond
 de chaque équipe, et la coche de chaque gymnase, sont lus sur le planning de saison en vigueur
 (`PlanComposition::ensureLines`) ; « Préparer la saison suivante » reprend les coches. Un plan où aucune équipe, ou

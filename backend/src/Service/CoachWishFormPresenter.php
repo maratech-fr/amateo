@@ -9,8 +9,9 @@ use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishMutualization;
+use App\Entity\SchedulePlan;
 use App\Entity\Team;
-use App\Entity\TeamLink;
+use App\Plans\PlanLinks;
 use App\Plans\SoclePlan;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -34,6 +35,7 @@ final class CoachWishFormPresenter
         private readonly EntityManagerInterface $entityManager,
         private readonly CoachWishPerimeter $perimeter,
         private readonly SoclePlan $soclePlan,
+        private readonly PlanLinks $planLinks,
     ) {}
 
     /**
@@ -85,12 +87,14 @@ final class CoachWishFormPresenter
             }
         }
 
-        // Passerelles (TeamLink) RESTREINTES aux équipes de la campagne : le couple dont les
-        // DEUX extrémités sont dans la collecte. Le front s'en sert pour hisser une passerelle
-        // en tête des partenaires proposés.
+        // Passerelles COCHÉES dans le planning visé par la collecte (celui de sa période, sinon le planning de saison),
+        // RESTREINTES aux équipes de la campagne : le couple dont les DEUX extrémités sont dans la collecte, rien de plus.
+        // Le front s'en sert pour hisser une passerelle en tête des partenaires proposés.
         $campaignTeamSet = array_flip($campaignTeamIds);
+        $periodPlan = $this->entityManager->getRepository(SchedulePlan::class)->findOneBy(['calendarEntryId' => $campaign->getCalendarEntryId()]);
+        $targetPlanId = $periodPlan instanceof SchedulePlan ? $periodPlan->getId() : $this->soclePlan->idOf($campaign->getSeasonId());
         $teamLinks = [];
-        foreach ($this->entityManager->getRepository(TeamLink::class)->ofPlan($this->soclePlan->idOf($campaign->getSeasonId())) as $link) {
+        foreach ($this->planLinks->ofPlan($targetPlanId) as $link) {
             if (isset($campaignTeamSet[$link->getTeamAId()], $campaignTeamSet[$link->getTeamBId()])) {
                 $teamLinks[] = ['teamAId' => $link->getTeamAId(), 'teamBId' => $link->getTeamBId()];
             }

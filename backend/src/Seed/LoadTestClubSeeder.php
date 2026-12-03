@@ -171,6 +171,8 @@ final class LoadTestClubSeeder
         $coaches = $this->seedCoaches($manager, $clubId, $seasonId, $size, $teams);
         $trainingSlots = $this->seedTrainingGridAndHabits($manager, $clubId, $seasonId, $teams, $venues);
         $manager->flush();
+        // Lot 11 : la case de chaque passerelle dans chaque planning de la saison.
+        $this->planComposition->ensureLines($seasonId);
 
         $this->seedValidatedSeasonPlan($manager, $club, $season, $trainingSlots);
         $this->seedMatchConstraints($manager, $clubId, $seasonId, $teams, $venues, $coaches);
@@ -524,9 +526,8 @@ final class LoadTestClubSeeder
         }
         $counter = $teamsTotal;
 
-        // Quelques passerelles « pas en même temps » entre équipes consécutives, rangées au planning de saison.
-        $soclePlanId = $this->schedulePlanProvisioner->ensureSeasonPlanId($seasonId)
-            ?? throw new LogicException('La saison du club de charge n\'a pas de plan de saison.');
+        // Quelques passerelles « pas en même temps » entre équipes consécutives, dans la structure de la saison ; leurs
+        // cases naissent par la porte des lignes.
         for ($i = 0; $i + 1 < $counter; $i += 2) {
             $a = $teams[$i]['entity']->getId();
             $b = $teams[$i + 1]['entity']->getId();
@@ -534,7 +535,6 @@ final class LoadTestClubSeeder
             $link = new TeamLink;
             $link->setClubId($clubId);
             $link->setSeasonId($seasonId);
-            $link->setSchedulePlanId($soclePlanId);
             $link->setTeamAId($teamAId);
             $link->setTeamBId($teamBId);
             $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);

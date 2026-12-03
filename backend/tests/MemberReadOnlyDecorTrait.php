@@ -160,7 +160,7 @@ trait MemberReadOnlyDecorTrait
         $this->ids['venue3'] = $this->create($token, '/api/venues', ['name' => 'Gym SW 3', 'source' => 'manual']);
         $this->ids['team3'] = $this->create($token, '/api/teams', ['name' => 'SW3', 'sportCategoryId' => $this->ids['category'], 'priorityTierId' => 1]);
         $this->ids['sport'] = (string) $this->api($token, 'GET', '/api/sport_categories/' . $this->ids['category'])['sportId'];
-        $this->ids['team_link'] = $this->create($token, '/api/team_links', ['teamAId' => $this->ids['team'], 'teamBId' => $this->ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $this->ids['season_plan']]);
+        $this->ids['team_link'] = $this->create($token, '/api/team_links', ['teamAId' => $this->ids['team'], 'teamBId' => $this->ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS']);
         $this->ids['team_match_habit'] = $this->create($token, '/api/team_match_habits', ['teamId' => $this->ids['team'], 'dayOfWeek' => 7, 'kickoffTime' => '17:30']);
         $this->ids['team_coach'] = $this->create($token, '/api/team_coaches', ['teamId' => $this->ids['team'], 'coachId' => $this->ids['coach'], 'role' => 'MAIN']);
         $this->ids['coach_player_membership'] = $this->create($token, '/api/coach_player_memberships', ['coachId' => $this->ids['coach'], 'teamId' => $this->ids['team2'], 'isActive' => true]);

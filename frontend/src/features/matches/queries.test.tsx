@@ -46,6 +46,8 @@ import {
   useUpdateSportCategoryDuration,
   useVenueMatchWindows,
   useVenueLabelInventory,
+  useCreateTeamLink,
+  useTeamLinks,
 } from "./queries";
 import { useVenues } from "@/shared/structure/venues";
 
@@ -104,6 +106,8 @@ vi.mock("./api", () => ({
   putConflictResolution: vi.fn().mockResolvedValue({ fingerprint: "fp-1", resolution: { status: "DEROGATION_REQUESTED", note: null, updatedAt: "2026-10-03T20:45:00+02:00" } }),
   deleteConflictResolution: vi.fn().mockResolvedValue(undefined),
   exportFixturesPdf: vi.fn(),
+  getTeamLinks: vi.fn().mockResolvedValue([]),
+  createTeamLink: vi.fn().mockResolvedValue({ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }),
 }));
 vi.mock("@/shared/structure/api", () => ({
   listVenues: vi.fn().mockResolvedValue([]),
@@ -865,5 +869,27 @@ describe("matches queries — une lecture qui a basculé « Déjà dans FBI » r
     await settle();
     expect(matchesApi.getFixtures).toHaveBeenCalledTimes(1);
     expect(matchesApi.getLeagueValidationOutlook).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Lot 11, tranche 1d — une passerelle appartient à la structure du club, jamais à un planning : la création n'envoie
+ * aucun planning, même quand la session connaît le planning de saison (le serveur refuse un plan envoyé, 422), et la
+ * liste des passerelles du club se relit après la création.
+ */
+describe("matches queries — une passerelle se crée pour le club, sans planning (lot 11)", () => {
+  it("useCreateTeamLink n'envoie aucun schedulePlanId, et le lecteur des passerelles du club refetche", async () => {
+    const client = makeClient();
+    client.setQueryData(["me"], { seasonPlan: { id: "plan-saison", hasFinishedVersion: true } });
+    const { result } = renderHook(() => ({ links: useTeamLinks(), create: useCreateTeamLink() }), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(result.current.links.isSuccess).toBe(true));
+    expect(matchesApi.getTeamLinks).toHaveBeenCalledTimes(1);
+
+    result.current.create.mutate({ teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS" });
+
+    await waitFor(() => expect(result.current.create.isSuccess).toBe(true));
+    expect(vi.mocked(matchesApi.createTeamLink).mock.calls[0][0]).not.toHaveProperty("schedulePlanId");
+    await waitFor(() => expect(matchesApi.getTeamLinks).toHaveBeenCalledTimes(2));
   });
 });

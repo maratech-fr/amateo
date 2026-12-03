@@ -975,9 +975,9 @@ export function useDeleteTeamMatchHabit() {
   });
 }
 
-/** Les passerelles d'un planning (`planId`) ; sans lui, celles du planning de saison. */
-export function useTeamLinks(planId: string | null = null) {
-  return useQuery({ queryKey: ["team_links", planId], queryFn: () => matchesApi.getTeamLinks(planId), staleTime: 300_000 });
+/** Les passerelles du club : un objet de la structure, jamais d'un planning. */
+export function useTeamLinks() {
+  return useQuery({ queryKey: ["team_links"], queryFn: matchesApi.getTeamLinks, staleTime: 300_000 });
 }
 
 function invalidateTeamLinks(queryClient: ReturnType<typeof useQueryClient>): void {
@@ -985,12 +985,11 @@ function invalidateTeamLinks(queryClient: ReturnType<typeof useQueryClient>): vo
   void queryClient.invalidateQueries({ queryKey: ["fixtures", "conflicts"] });
 }
 
-/** Une passerelle ; sans plan nommé, celle du planning de saison de la saison de travail (l'API exige le plan visé). */
+/** Une passerelle du club : le serveur refuse un planning envoyé (422). */
 export function useCreateTeamLink() {
   const queryClient = useQueryClient();
-  const seasonPlanId = useMe().data?.seasonPlan?.id;
   return useMutation({
-    mutationFn: (input: Parameters<typeof matchesApi.createTeamLink>[0]) => matchesApi.createTeamLink({ ...input, schedulePlanId: input.schedulePlanId ?? seasonPlanId }),
+    mutationFn: matchesApi.createTeamLink,
     onSuccess: () => invalidateTeamLinks(queryClient),
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
   });

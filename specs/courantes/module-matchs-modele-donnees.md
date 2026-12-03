@@ -138,7 +138,8 @@ vigueur, il n'a rien à comparer.
   `forVenue`), un coach supprimé emporte ses indisponibilités (`CascadePlan::forCoach`), annoncées
   dans la modale d'impact (§ `deletion-impact`, `backend-controllers.md`) ; une règle CLUB ne porte
   aucun des trois, jamais concernée par ces étapes.
-- **`TeamLink`** (couple symétrique `teamAId < teamBId`, cap `MAX_TEAM_LINKS = 50`) : côté MATCHS
+- **`TeamLink`** (couple symétrique `teamAId < teamBId`, cap `MAX_TEAM_LINKS = 50` par saison ; objet de structure lu du
+  jour par le placement, `TeamLinkRepository::ofSeason`, sans copie figée ni bandeau) : côté MATCHS
   `TeamLinkType` `NOT_SIMULTANEOUS`/`BACK_TO_BACK` — rail SOFT **placement seul** ; le radar de
   conflits ne charge jamais `TeamLink` (décision fermée, `etat-des-lieux.md` §2 : « ça fait plus de
   bruit qu'autre chose » côté radar) — § « Détecteur de conflits » ci-dessous ; côté ENTRAÎNEMENT

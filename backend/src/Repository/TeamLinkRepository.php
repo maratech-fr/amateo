@@ -6,6 +6,7 @@ namespace App\Repository;
 
 use App\Entity\TeamLink;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\ORM\Query\ResultSetMappingBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -19,17 +20,20 @@ final class TeamLinkRepository extends ServiceEntityRepository
     }
 
     /**
-     * Les passerelles du plan nommé, par identifiant.
+     * Les passerelles de la structure d'une saison, telles qu'elles sont aujourd'hui, par identifiant. Lecture native :
+     * la saison nommée, jamais celle de la requête (filtre de saison des lectures ORM) ; la RLS borne le club.
      *
      * @return list<TeamLink>
      */
-    public function ofPlan(string $planId): array
+    public function ofSeason(string $seasonId): array
     {
-        return $this->createQueryBuilder('l')
-            ->andWhere('l.schedulePlanId = :planId')
-            ->setParameter('planId', $planId)
-            ->orderBy('l.id', 'ASC')
-            ->getQuery()
+        $rsm = new ResultSetMappingBuilder($this->getEntityManager());
+        $rsm->addRootEntityFromClassMetadata(TeamLink::class, 'l');
+
+        /* @var list<TeamLink> */
+        return $this->getEntityManager()
+            ->createNativeQuery('SELECT ' . $rsm->generateSelectClause() . ' FROM team_link l WHERE l.season_id = :seasonId ORDER BY l.id', $rsm)
+            ->setParameter('seasonId', $seasonId)
             ->getResult();
     }
 }

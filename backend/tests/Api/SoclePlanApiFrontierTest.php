@@ -33,7 +33,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Promesse (lot 6, PR 8c, ligne 36 du plan) : le planning de saison se lit et s'écrit avec l'identifiant de son plan,
  * comme tout planning ; « plan nul » n'existe plus à l'API. Sur chaque route qui traduisait `schedulePlanId: null` en
  * planning de saison — grille, occupations, réservations une à une et d'un groupe, groupes mutualisés et leurs membres,
- * passerelles, règles de bien-être, règle de trajet, budget des séances seules :
+ * règles de bien-être, règle de trajet, budget des séances seules :
  *  - écrire puis relire avec l'identifiant du plan de saison range la ligne sur ce plan et la rend avec cet identifiant ;
  *  - un `schedulePlanId` nul ou absent est refusé 422 « Le planning visé est obligatoire. », et rien n'est écrit ;
  *  - le plan d'un autre club est refusé comme un plan inconnu (même statut, même corps), et rien n'est écrit dans
@@ -41,7 +41,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * La version d'un planning de saison rend le vrai identifiant de son plan.
  *
  * NR d'axe *tenant isolation* et *planning lifecycle*, bloquant. Jumeaux cités, même refus sur d'autres routes : les
- * règles et passerelles d'un planning, {@see PlanRulesApiTest} ; les lignes d'un planning, {@see PlanLinesApiTest}.
+ * règles d'un planning, {@see PlanRulesApiTest} (lot 11 : la passerelle vit dans la structure, un plan nommé y
+ * est refusé 422) ; les lignes d'un planning, {@see PlanLinesApiTest}.
  * Le décor passe par l'API (le geste du gestionnaire) ; la lecture en base n'est qu'un pointage.
  */
 #[Group('integration')]
@@ -53,7 +54,7 @@ final class SoclePlanApiFrontierTest extends WebTestCase
     private const string PLAN_REQUIRED = 'Le planning visé est obligatoire.';
 
     /** Les tables des familles écrites par ces routes. */
-    private const array TABLES = ['venue_training_slot', 'venue_occupancy', 'reservation', 'shared_training_block', 'shared_training_block_team', 'implicit_rule_setting', 'team_link'];
+    private const array TABLES = ['venue_training_slot', 'venue_occupancy', 'reservation', 'shared_training_block', 'shared_training_block_team', 'implicit_rule_setting'];
 
     /** Le plan inconnu : un identifiant de forme valide qu'aucun club ne porte. */
     private const string UNKNOWN_PLAN = '00000000-0000-4000-8000-0000000000c8';
@@ -97,7 +98,6 @@ final class SoclePlanApiFrontierTest extends WebTestCase
         yield 'réservation' => ['POST', '/api/reservations', ['teamId' => '{teamA}', 'venueId' => '{venue}', 'dayOfWeek' => 4, 'startTime' => '18:00', 'durationMinutes' => 90]];
         yield 'réservation d\'un groupe' => ['POST', '/api/reservations/group', ['sharedTrainingBlockId' => '{block}', 'venueId' => '{venue}', 'dayOfWeek' => 5, 'startTime' => '18:00', 'durationMinutes' => 90]];
         yield 'groupe mutualisé' => ['POST', '/api/shared_training_blocks', ['teamIds' => ['{teamA}', '{teamB}'], 'commonSessions' => 1]];
-        yield 'passerelle' => ['POST', '/api/team_links', ['teamAId' => '{teamA}', 'teamBId' => '{teamB}', 'linkType' => 'NOT_SIMULTANEOUS']];
         yield 'règle de bien-être' => ['PUT', '/api/implicit_rule_settings/coachRestDay', ['intensity' => 'PREFERRED', 'minRestDays' => 3]];
         yield 'règle de trajet' => ['PUT', '/api/venue_travel_rule_settings/travelTime', ['intensity' => 'HARD']];
         yield 'règle de bien-être remise au défaut' => ['DELETE', '/api/implicit_rule_settings/coachRestDay', null];
@@ -292,7 +292,7 @@ final class SoclePlanApiFrontierTest extends WebTestCase
 
     /**
      * Le planning de saison saisi comme le gestionnaire le saisit, avec l'identifiant de son plan : un créneau, une
-     * occupation, une réservation, un groupe mutualisé de deux équipes et sa réservation, une passerelle, une règle de
+     * occupation, une réservation, un groupe mutualisé de deux équipes et sa réservation, une règle de
      * bien-être, la règle de trajet.
      *
      * @return array{slot: string, occupancy: string, reservation: string, block: string}
@@ -306,8 +306,6 @@ final class SoclePlanApiFrontierTest extends WebTestCase
             'block' => $this->post('/api/shared_training_blocks', ['teamIds' => [$this->teamA->getId(), $this->teamB->getId()], 'commonSessions' => 1, 'schedulePlanId' => $plan]),
         ];
         $this->send('POST', '/api/reservations/group', ['sharedTrainingBlockId' => $ids['block'], 'venueId' => $this->venue->getId(), 'dayOfWeek' => 5, 'startTime' => '18:00', 'durationMinutes' => 90], $plan);
-        self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
-        $this->send('POST', '/api/team_links', ['teamAId' => $this->teamA->getId(), 'teamBId' => $this->teamB->getId(), 'linkType' => 'NOT_SIMULTANEOUS'], $plan);
         self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
         $this->send('PUT', '/api/implicit_rule_settings/coachRestDay', ['intensity' => 'PREFERRED', 'minRestDays' => 3], $plan);
         self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());

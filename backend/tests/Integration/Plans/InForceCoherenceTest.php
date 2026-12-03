@@ -7,6 +7,7 @@ namespace App\Tests\Integration\Plans;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\Reservation;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
@@ -84,7 +85,10 @@ final class InForceCoherenceTest extends KernelTestCase
         yield 'créneau de grille retiré (Nord, jeudi 18:00)' => ['créneau retiré', [3]];
         yield 'réservation retirée (SM1, Sud, mardi 18:00)' => ['réservation retirée', [3, 4]];
         yield 'nombre de séances d\'une équipe (U13)' => ['nombre de séances', [1]];
-        yield 'passerelle retirée (U13-U15)' => ['passerelle retirée', [1, 2, 5]];
+        // Lot 11 : la case de passerelle du planning ne contrôle que les séances de ses deux équipes, lues sur la case ;
+        // une passerelle retirée de la structure (comptée au bandeau) n'a plus rien à contrôler.
+        yield 'intensité de la case de passerelle (U13-U15)' => ['intensité de la case', [1, 2, 5]];
+        yield 'passerelle retirée de la structure (U13-U15)' => ['passerelle retirée', []];
         yield 'rang d\'une équipe (U13)' => ['rang', [1]];
         yield '« divisible » d\'un gymnase (Nord)' => ['divisible', [1, 2, 3]];
     }
@@ -308,6 +312,9 @@ final class InForceCoherenceTest extends KernelTestCase
                 $line = $em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $this->erSeasonPlanId(), 'teamId' => self::ER_TEAM_U13]);
                 self::assertInstanceOf(PlanTeam::class, $line, 'témoin : les U13 ont leur ligne dans le plan de saison');
                 $line->setSessionsPerWeek(3);
+                break;
+            case 'intensité de la case':
+                $this->found(PlanTeamLink::class, PlanTeamLink::lineId($this->erSeasonPlanId(), self::erId('11c0', 1)))->setTrainingIntensity(RuleIntensity::HARD);
                 break;
             case 'passerelle retirée':
                 $em->remove($this->found(TeamLink::class, self::erId('11c0', 1)));

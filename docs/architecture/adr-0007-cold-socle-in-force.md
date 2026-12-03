@@ -57,8 +57,8 @@ renommage comme un changement de séances.
    chargée, avec le coach qu'elles portaient. Il ne charge pas la version en vigueur d'un plan de SAISON (409
    `load_blocked`, la capacité `loadBlockedReason` le dit avant le clic, `LoadFeasibility::IN_FORCE_SEASON_MESSAGE`) : ce
    qui a changé depuis sa validation est acquis ; un plan de période garde « Charger » sur sa version en vigueur. Il ne
-   refuse plus au motif du niveau d'une équipe engagée : rien de tel n'est remis. La passerelle (`TeamLink`) est un
-   réglage du plan : elle revient encore par « Charger » jusqu'à ce que la structure soit lue en direct partout (lot 11).
+   refuse plus au motif du niveau d'une équipe engagée : rien de tel n'est remis. La passerelle (`TeamLink`) est de la
+   structure, dans aucune copie : « Charger » ne remet que la case de chaque passerelle dans le plan (`PlanTeamLink`, ADR-0008), jamais la passerelle.
    Verrous pris dans l'ordre fenêtres du club → saison → entrée ; « génération en cours » et le motif sont relus dessous.
 8. **Exception E6 à « seule la version chargée se modifie » (ADR-0002), sans bouton d'annulation.** Un changement fait hors
    du planning s'accepte tel quel : le bandeau du planning en vigueur ne propose que « Ne pas retravailler le planning »
@@ -76,8 +76,9 @@ renommage comme un changement de séances.
    « non concluant ») ; il avertit, il ne bloque pas.
 9. **La saison suivante reprend le socle en vigueur**, par la déclaration : une routine par famille déclarée reprise
    (`SeasonTransitionService::ROUTINES`, gardée par `FamilyDeclarationSweepTest`), source = la copie de la version en
-   vigueur, ou l'état de travail si rien n'a été validé. Réservations (libres avec leur libellé), passerelles, règles de
-   bien-être, cran de la règle de trajet, grille et composition suivent ; les groupes mutualisés et l'entente ne suivent pas.
+   vigueur, ou l'état de travail si rien n'a été validé. Réservations (libres avec leur libellé), règles de
+   bien-être, cran de la règle de trajet, grille et composition suivent ; les passerelles de structure se recopient du jour
+   (`TeamLinkRepository::ofSeason`), leur case et leur intensité depuis la version en vigueur, sinon de travail ; les groupes mutualisés et l'entente ne suivent pas.
 10. **Les lignes de règle des périodes suivent le socle en vigueur**, propagées à la validation
     (`PlanComposition::propagateSocleChanges`), jamais à la saisie.
 
@@ -89,7 +90,7 @@ renommage comme un changement de séances.
 - Une copie de version ne se répare pas après coup : une version née sans copie ne se charge pas, et la porte lève si elle est en vigueur. Les versions
   d'avant la migration, validées ou chargées, ont été capturées par `app:plans:capture-version-states` (`--check` bloque).
 - Limites assumées : après « Charger », un créneau peut garder une capacité que le gymnase n'a plus (le moteur lit la capacité du gymnase) ; le coach principal reste rangé à la saison (`team_coach`, déclaré froid du socle) alors que les règles
-  permanentes et les passerelles vivent dans leur plan (ADR-0008) ; aucune clé étrangère vers équipe ni gymnase tant que le lot des gestes
+  permanentes vivent dans leur plan et les passerelles dans la structure (ADR-0008) ; aucune clé étrangère vers équipe ni gymnase tant que le lot des gestes
   et écrans n'en pose pas ; le contrôle d'incohérences ne voit ni les préférences souples ni la qualité du planning ; l'entrée
   figée d'une version en vigueur, après « Valider ces modifications », décrit l'état adopté et non plus la demande de sa génération.
 

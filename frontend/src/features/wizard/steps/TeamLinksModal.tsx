@@ -29,8 +29,8 @@ import { TeamDailyCapPanel } from "./TeamDailyCapPanel";
  * panneaux restent montés (l'inactif est `hidden`), chacun garde son propre état.
  *
  * Trois onglets :
- *  - les PASSERELLES sont celles du PLAN ouvert (`schedulePlanId`, lot 6 PR 8b) : une période lit et
- *    écrit les siennes ; filtrées à l'équipe d'ouverture ;
+ *  - les PASSERELLES sont celles du CLUB, filtrées à l'équipe d'ouverture : éditables depuis « Structure du
+ *    club » (`linksMode="structure"`), listées en lecture dans le Wizard d'un planning (`linksMode="plan"`) ;
  *  - la MUTUALISATION (rendue par `SharedTrainingBlockPanel` — « bloc » est l'image interne côté
  *    backend) est ancrée au PLAN (`schedulePlanId` : `null` = socle, un UUID = période), donc
  *    éditable partout. L'équipe d'ouverture y est pré-cochée (`initialTeamId`) ;
@@ -45,25 +45,27 @@ export function TeamLinksModal({
   teams,
   tiers,
   schedulePlanId,
+  linksMode,
   pausedTeamIds,
   onClose,
 }: {
   team: Pick<Team, "id" | "name">;
   teams: Team[];
   tiers: PriorityTier[];
-  /** `null` = socle (saison) ; un UUID = plan de période. Gouverne les passerelles et la mutualisation lues et écrites. */
+  /** `null` = socle (saison) ; un UUID = plan de période. Gouverne la mutualisation et les séances par jour. */
   schedulePlanId: string | null;
+  linksMode: "structure" | "plan";
   pausedTeamIds?: ReadonlySet<string>;
   onClose: () => void;
 }) {
-  const linksRead = useTeamLinks(schedulePlanId);
+  const linksRead = useTeamLinks();
   const blocksRead = useSharedTrainingBlocks(schedulePlanId);
   const pending = linksRead.isPending || blocksRead.isPending;
   const openingTab = linksRead.isError || blocksRead.isError ? "passerelles" : initialLinksTab(team.id, linksRead.data ?? [], blocksRead.data ?? []);
 
   return (
     <Modal label={TEAMS_TEXTS.linksModalTitle(team.name)} title={TEAMS_TEXTS.linksModalTitle(team.name)} onClose={onClose} size="lg">
-      {pending ? <Spinner /> : <TeamLinksTabs openingTab={openingTab} team={team} teams={teams} tiers={tiers} schedulePlanId={schedulePlanId} pausedTeamIds={pausedTeamIds} />}
+      {pending ? <Spinner /> : <TeamLinksTabs openingTab={openingTab} team={team} teams={teams} tiers={tiers} schedulePlanId={schedulePlanId} linksMode={linksMode} pausedTeamIds={pausedTeamIds} />}
     </Modal>
   );
 }
@@ -75,6 +77,7 @@ function TeamLinksTabs({
   teams,
   tiers,
   schedulePlanId,
+  linksMode,
   pausedTeamIds,
 }: {
   openingTab: "passerelles" | "mutualisation";
@@ -82,6 +85,7 @@ function TeamLinksTabs({
   teams: Team[];
   tiers: PriorityTier[];
   schedulePlanId: string | null;
+  linksMode: "structure" | "plan";
   pausedTeamIds?: ReadonlySet<string>;
 }) {
   const [activeTab, setActiveTab] = useState<"passerelles" | "mutualisation" | "entente" | "seances">(openingTab);
@@ -103,7 +107,7 @@ function TeamLinksTabs({
         idPrefix="team-links"
       />
       <TabPanel tabId="passerelles" idPrefix="team-links" active={"passerelles" === activeTab}>
-        <TeamLinksSection teams={teams} tiers={tiers} filterTeamId={team.id} schedulePlanId={schedulePlanId} />
+        <TeamLinksSection mode={linksMode} teams={teams} tiers={tiers} filterTeamId={team.id} />
       </TabPanel>
       <TabPanel tabId="mutualisation" idPrefix="team-links" active={"mutualisation" === activeTab}>
         <SharedTrainingBlockPanel teams={teams} tiers={tiers} pausedTeamIds={pausedTeamIds} schedulePlanId={schedulePlanId} initialTeamId={team.id} />

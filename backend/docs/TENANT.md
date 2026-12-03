@@ -134,14 +134,18 @@ services:
   club-scoped by the same filter and RLS: another club's line or plan answers like an unknown one (404) and nothing is
   written; so do `reset-grid` and `clear-grid` (the line is read bound to the club, before the season-plan 422). Guarded by
   `PlanCompositionTenantIsolationTest`; detail: `docs/security/rls.md` § `plan_venue`.
-- **The rules and the team links live in their plan.** `constraint` and `team_link` carry a NOT NULL `schedule_plan_id`
-  with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`, `ON DELETE CASCADE`; the only
-  field that lets a client name a plan is `POST /api/team_links {schedulePlanId}`, resolved under the club and season filters. Every read names its plan (`ConstraintRepository::permanentOfPlan`,
-  `TeamLinkRepository::ofPlan`), guarded by `PlanRulesDoorTest`. A period plan carries COPIES of them (`copied_from_id`, no
-  key); `GET /api/constraints?schedulePlanId=` and `GET /api/team_links?schedulePlanId=` serve them, and answer 404, identical, for a plan that is unknown, another club's or another season's (`PlanRulesApiTest`); `POST /api/schedule_plans/{id}/retake-season-rules` resolves its plan the same way.
+- **The rules live in their plan; the team links live in the season structure.** `constraint` carries a NOT NULL
+  `schedule_plan_id` with a COMPOSITE foreign key `(schedule_plan_id, club_id)` → `schedule_plan (id, club_id)`,
+  `ON DELETE CASCADE`. Every read names its plan (`ConstraintRepository::permanentOfPlan`), guarded by `PlanRulesDoorTest`.
+  A period plan carries COPIES of the rules (`copied_from_id`, no key); `GET /api/constraints?schedulePlanId=` serves them,
+  and answers 404, identical, for a plan that is unknown, another club's or another season's (`PlanRulesApiTest`);
+  `POST /api/schedule_plans/{id}/retake-season-rules` resolves its plan the same way. A `team_link` has no plan: it is read by
+  season (`TeamLinkRepository::ofSeason`, club and season filters) and a `schedulePlanId` sent to `/api/team_links` is a 422.
+  What a plan keeps of a link is its box, `plan_team_link` (same composite key to the plan, under RLS, read by plan through
+  `PlanLinks` or `InForce`, never directly: `PlanRulesDoorTest`, `InForceDoorTest`).
   The `plan_constraint` table is no longer written (empty once `app:plans:convert-period-rules` has run). Guarded by
   `PlanCompositionTenantIsolationTest`; detail:
-  `docs/security/rls.md` § `constraint` et `team_link`.
+  `docs/security/rls.md` § `constraint`, `team_link` et `plan_team_link`.
 - **The « structure changed » mark lives on `schedule_plan.structure_changed_at`.** Written and cleared only by
   `App\Plans\StructureMark`, in raw SQL outside the unit of work; every write is bounded to the club of the context
   (`p.club_id::text = current_setting('app.club_id', true)`, the GUC RLS reads), so a plan id of another club is never

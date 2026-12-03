@@ -274,7 +274,7 @@ final class ConstraintHonoredContext extends BaseContext
             'family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '20:30'], 'isActive' => true,
         ], $this->smallClubToken)['json'], 'id');
         $this->smallClubStringField($this->apiPost('team_links', [
-            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'teamAId' => $this->smallClubTeamIds[$team], 'teamBId' => $this->smallClubTeamIds[$partner],
+            'teamAId' => $this->smallClubTeamIds[$team], 'teamBId' => $this->smallClubTeamIds[$partner],
             'linkType' => 'NOT_SIMULTANEOUS', 'trainingIntensity' => 'PREFERRED',
         ], $this->smallClubToken)['json'], 'id');
     }

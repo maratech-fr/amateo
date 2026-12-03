@@ -53,7 +53,6 @@ use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Integration\Api\ConflictCoachMailApiTest;
-use App\Tests\SeasonPlanOf;
 use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -914,7 +913,6 @@ final class MatchTenantIsolationTest extends WebTestCase
     public function testTeamLinkIsSymmetricUniqueAndTenantScoped(): void
     {
         [$clubA, $userA, $seasonA] = $this->createClubUser('a');
-        $planA = SeasonPlanOf::id(self::getContainer(), $seasonA->getId());
         $sm1 = $this->createTeam($clubA, $seasonA, 'SM1');
         $sm2 = $this->createTeam($clubA, $seasonA, 'SM2');
         [$clubB, , $seasonB] = $this->createClubUser('b');
@@ -922,26 +920,26 @@ final class MatchTenantIsolationTest extends WebTestCase
         $headers = $this->authHeaders($userA) + ['CONTENT_TYPE' => 'application/json'];
 
         $this->client->request('POST', '/api/team_links', [], [], $headers, json_encode([
-            'teamAId' => $sm1->getId(), 'teamBId' => $sm2->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $planA,
+            'teamAId' => $sm1->getId(), 'teamBId' => $sm2->getId(), 'linkType' => 'NOT_SIMULTANEOUS',
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
 
         // SM2–SM1 is the SAME couple (normalized) → readable 422 duplicate.
         $this->client->request('POST', '/api/team_links', [], [], $headers, json_encode([
-            'teamAId' => $sm2->getId(), 'teamBId' => $sm1->getId(), 'linkType' => 'BACK_TO_BACK', 'schedulePlanId' => $planA,
+            'teamAId' => $sm2->getId(), 'teamBId' => $sm1->getId(), 'linkType' => 'BACK_TO_BACK',
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
 
         // A foreign team is invisible → 422, no cross-club write.
         $this->client->request('POST', '/api/team_links', [], [], $headers, json_encode([
-            'teamAId' => $sm1->getId(), 'teamBId' => $foreign->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $planA,
+            'teamAId' => $sm1->getId(), 'teamBId' => $foreign->getId(), 'linkType' => 'NOT_SIMULTANEOUS',
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
         self::assertCount(1, $this->em->getRepository(TeamLink::class)->findBy(['clubId' => $clubA->getId()]));
 
         // A team linked to itself is refused.
         $this->client->request('POST', '/api/team_links', [], [], $headers, json_encode([
-            'teamAId' => $sm1->getId(), 'teamBId' => $sm1->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $planA,
+            'teamAId' => $sm1->getId(), 'teamBId' => $sm1->getId(), 'linkType' => 'NOT_SIMULTANEOUS',
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
     }
@@ -955,7 +953,6 @@ final class MatchTenantIsolationTest extends WebTestCase
     public function testTheFiftyFirstTeamLinkIsRefusedAtWriteTime(): void
     {
         [$clubA, $userA, $seasonA] = $this->createClubUser('cap');
-        $planA = SeasonPlanOf::id(self::getContainer(), $seasonA->getId());
         $headers = $this->authHeaders($userA) + ['CONTENT_TYPE' => 'application/json'];
 
         // 11 équipes offrent 55 couples : on en persiste 50 directement (le rail API
@@ -972,7 +969,6 @@ final class MatchTenantIsolationTest extends WebTestCase
                 $link = new TeamLink;
                 $link->setClubId($clubA->getId());
                 $link->setSeasonId($seasonA->getId());
-                $link->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonA->getId()));
                 $link->setTeamAId($low->getId());
                 $link->setTeamBId($high->getId());
                 $link->setLinkType(TeamLinkType::NOT_SIMULTANEOUS);
@@ -984,7 +980,7 @@ final class MatchTenantIsolationTest extends WebTestCase
 
         // La 51ᵉ (le couple encore libre) est refusée avec un message NOMMÉ.
         $this->client->request('POST', '/api/team_links', [], [], $headers, json_encode([
-            'teamAId' => $teams[9]->getId(), 'teamBId' => $teams[10]->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $planA,
+            'teamAId' => $teams[9]->getId(), 'teamBId' => $teams[10]->getId(), 'linkType' => 'NOT_SIMULTANEOUS',
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
         self::assertStringContainsString('nombre maximal de passerelles', (string) $this->client->getResponse()->getContent());
@@ -995,7 +991,7 @@ final class MatchTenantIsolationTest extends WebTestCase
         $this->em->remove($one);
         $this->em->flush();
         $this->client->request('POST', '/api/team_links', [], [], $headers, json_encode([
-            'teamAId' => $teams[9]->getId(), 'teamBId' => $teams[10]->getId(), 'linkType' => 'NOT_SIMULTANEOUS', 'schedulePlanId' => $planA,
+            'teamAId' => $teams[9]->getId(), 'teamBId' => $teams[10]->getId(), 'linkType' => 'NOT_SIMULTANEOUS',
         ], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(201);
     }

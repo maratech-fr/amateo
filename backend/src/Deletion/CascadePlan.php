@@ -10,6 +10,7 @@ use App\Entity\CoachWishMutualization;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\ScheduleDiagnostic;
@@ -59,6 +60,9 @@ final class CascadePlan
             // scopeTargetId = teamId ; les règles CLUB portent un scopeTargetId nul, jamais
             // touchées ici). Sans elle, l'interdiction pendrait sur une équipe morte.
             new DeleteByFieldStep(MatchConstraint::class, 'scopeTargetId', new ImpactLabel('team_forbidden_venue', 'interdiction de gymnase', 'interdictions de gymnase')),
+            // Lot 11 : la case de chaque planning part avec sa passerelle, annoncée seule (jamais comptée).
+            new DeleteByFieldStep(PlanTeamLink::class, 'teamAId', new ImpactLabel('team_link_case_a', 'case de passerelle', 'cases de passerelle'), countedWhen: '1 = 0'),
+            new DeleteByFieldStep(PlanTeamLink::class, 'teamBId', new ImpactLabel('team_link_case_b', 'case de passerelle', 'cases de passerelle'), countedWhen: '1 = 0'),
             new DeleteByFieldStep(TeamLink::class, 'teamAId', new ImpactLabel('team_link_a', 'lien entre équipes', 'liens entre équipes')),
             new DeleteByFieldStep(TeamLink::class, 'teamBId', new ImpactLabel('team_link_b', 'lien entre équipes', 'liens entre équipes')),
             new DeleteByFieldStep(ScheduleSlotTemplate::class, 'teamId', new ImpactLabel('team_slot', 'séance placée dans vos plannings', 'séances placées dans vos plannings')),

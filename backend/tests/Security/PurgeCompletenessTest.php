@@ -12,6 +12,7 @@ use App\Entity\HolidayReminderLog;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -99,7 +100,7 @@ final class PurgeCompletenessTest extends KernelTestCase
      */
     private const array PLAN_FAMILIES = [
         VenueTrainingSlot::class, VenueOccupancy::class, Reservation::class, SharedTrainingBlockTeam::class, SharedTrainingBlock::class,
-        ImplicitRuleSetting::class, PlanTeam::class, PlanVenue::class, PlanConstraint::class, Constraint::class, TeamLink::class,
+        ImplicitRuleSetting::class, PlanTeam::class, PlanVenue::class, PlanConstraint::class, Constraint::class, PlanTeamLink::class,
     ];
 
     /** Les listes que les purgeurs tenaient à la main avant la déclaration des familles. */
@@ -362,9 +363,9 @@ final class PurgeCompletenessTest extends KernelTestCase
         [$entry, $planId, $clubId] = $this->closureWithARowInEveryPlanFamily();
         $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
         $this->scopeGucToClub($clubId);
-        $seasonRows = 'SELECT (SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id <> :p AND (calendar_entry_id IS NOT NULL OR name = \'Pas le vendredi\')) || \' \' || (SELECT COUNT(*) FROM team_link WHERE schedule_plan_id <> :p)';
-        self::assertSame('2 1', $connection->fetchOne($seasonRows, ['p' => $planId]), 'témoin : la règle de saison, la règle datée de la période et la passerelle de saison');
-        self::assertSame(2, (int) $connection->fetchOne('SELECT (SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = :p AND copied_from_id IS NOT NULL) + (SELECT COUNT(*) FROM team_link WHERE schedule_plan_id = :p AND copied_from_id IS NOT NULL)', ['p' => $planId]), 'témoin : la fermeture porte la copie de la règle et celle de la passerelle');
+        $seasonRows = 'SELECT (SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id <> :p AND (calendar_entry_id IS NOT NULL OR name = \'Pas le vendredi\')) || \' \' || (SELECT COUNT(*) FROM team_link WHERE club_id = :c)';
+        self::assertSame('2 1', $connection->fetchOne($seasonRows, ['p' => $planId, 'c' => $clubId]), 'témoin : la règle de saison, la règle datée de la période et la passerelle de saison');
+        self::assertSame(2, (int) $connection->fetchOne('SELECT (SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = :p AND copied_from_id IS NOT NULL) + (SELECT COUNT(*) FROM plan_team_link WHERE schedule_plan_id = :p)', ['p' => $planId]), 'témoin : la fermeture porte la copie de la règle et la case de la passerelle');
 
         $executed = $this->deletedTablesDuring(fn () => self::getContainer()->get(OverlayManager::class)->deletePeriodPlanForEntry($entry, force: true));
 
@@ -386,7 +387,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         }
         self::assertSame([], $left, "Ces lignes nomment encore le plan supprimé :\n  - " . implode("\n  - ", $left));
         $this->scopeGucToClub($clubId);
-        self::assertSame('2 1', $connection->fetchOne($seasonRows, ['p' => $planId]), 'la règle et la passerelle du planning de saison, et la règle datée de la période, restent');
+        self::assertSame('2 1', $connection->fetchOne($seasonRows, ['p' => $planId, 'c' => $clubId]), 'la règle et la passerelle du planning de saison, et la règle datée de la période, restent');
     }
 
     /**
@@ -461,7 +462,7 @@ final class PurgeCompletenessTest extends KernelTestCase
         $em->flush();
         // Bulle, PR 3b : une passerelle de saison, que la fermeture copie à sa naissance ; une règle datée de la fermeture,
         // rangée dans le planning de saison, qu'elle ne copie pas.
-        $em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
+        $em->persist((new TeamLink)->setClubId($clubId)->setSeasonId($seasonId)
             ->setTeamAId(min($teamA->getId(), $teamB->getId()))->setTeamBId(max($teamA->getId(), $teamB->getId()))->setLinkType(TeamLinkType::NOT_SIMULTANEOUS));
         $em->persist((new Constraint)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setName('Pas le lundi pendant les travaux')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forbiddenDays' => [1]])->setCalendarEntryId($entry->getId()));

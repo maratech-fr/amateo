@@ -110,10 +110,9 @@ final readonly class TouchedPlans
             $add($connection->fetchAllAssociative($perPlan('reservation', 'venue_id = :id'), $scope));
             $add($connection->fetchAllAssociative($perPlan('venue_training_slot', 'venue_id = :id'), $scope));
         }
-        // Une passerelle et une règle vivent dans chaque plan qui les porte (bulle, PR 3b) : le planning de saison, et la
-        // copie de chaque période ; une règle datée est rangée au planning de saison.
+        // Une passerelle touche chaque plan qui la coche (lot 11 : sa case au plan).
         if ('team' === $kind) {
-            $add($connection->fetchAllAssociative($perPlan('team_link', '(team_a_id = :id OR team_b_id = :id)'), $scope));
+            $add($connection->fetchAllAssociative($perPlan('plan_team_link', '(team_a_id = :id OR team_b_id = :id) AND participates'), $scope));
         }
         /** @var array<string, int> $rules */
         $rules = [];

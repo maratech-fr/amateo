@@ -69,17 +69,15 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Alors la fermeture porte « SM1 pas avant 21:00 », et sa seconde semaine la lit ainsi
     Et la génération de sa seconde semaine respecte « SM1 pas avant 21:00 »
 
-  Plan du scénario: Reprendre les règles du planning de saison dans une période remplace ses règles et ses passerelles ; ses règles datées restent et aucun autre planning ne change
+  Plan du scénario: Reprendre les règles du planning de saison dans une période remplace ses règles ; ses règles datées restent et aucun autre planning ne change
     Ce que février avait modifié, éteint ou supprimé revient tel que le planning de saison en vigueur le porte ; ce qu'il a validé depuis arrive.
     Étant donné un petit club dont le planning de saison est en vigueur
-    Et la passerelle « SM1 ↔ SF1 » ajoutée au planning de saison
     Et « SM1 pas avant 20:30 » dans le planning de saison en vigueur, et les vacances de février et de Pâques créées, où je l'allume
     Et la fermeture du « Gymnase Nord » datée sur les vacances de février
     Et <geste> dans les vacances de février
-    Et j'y supprime la passerelle « SM1 ↔ SF1 »
     Et « U17M1 pas le mercredi » ajoutée depuis au planning de saison et validée
     Quand je reprends les règles du planning de saison dans les vacances de février
-    Alors février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées, et la passerelle « SM1 ↔ SF1 »
+    Alors février porte « SM1 pas avant 20:30 » et « U17M1 pas le mercredi », allumées
     Et sa fermeture du « Gymnase Nord » est toujours là
     Et les vacances de Pâques et le planning de saison n'ont pas changé
     Et la génération de février respecte les deux règles

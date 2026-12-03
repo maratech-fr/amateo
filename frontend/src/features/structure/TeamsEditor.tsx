@@ -424,6 +424,8 @@ interface TeamsEditorProps {
    * équipes décochées non offertes.
    */
   periodPlan?: { id: string; sessionsOf: (team: Team) => number };
+  /** Le planning ouvert au Wizard (saison ou période) : la modale Liens y liste les passerelles du club en lecture. Absent (« Structure du club ») : elles s'y éditent. */
+  linksPlanId?: string;
 }
 
 /**
@@ -432,7 +434,7 @@ interface TeamsEditorProps {
  * au gestionnaire dans une saison non archivée (`useCanWrite`, `SeasonWriteOnly`). Le bouton « Trier » se pose dans le pied de page
  * du Wizard (`useWizardFooter`) : hors Wizard, il n'est pas offert.
  */
-export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure, canDelete, periodPlan }: TeamsEditorProps) {
+export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure, canDelete, periodPlan, linksPlanId }: TeamsEditorProps) {
   const structureReadOnly = "read" === structure;
   const inPeriod = undefined !== periodPlan;
   const planAnchor = periodPlan?.id ?? null;
@@ -447,9 +449,9 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
   // notion depuis PR-7). Sans param le provider renvoie socle ET périodes → on filtre. Dans un plan de
   // période, les blocs de CE plan.
   const { data: sharedBlocks = [] } = useSharedTrainingBlocks(planAnchor);
-  // P2-45 — les passerelles du plan ouvert (planning de saison, ou période : lot 6, PR 8b), SERVIES par le module
-  // matchs (régime 1, aucune redérivation) : elles nourrissent la sous-ligne « Passerelle avec … » et la modale Liens.
-  const { data: teamLinks = [] } = useTeamLinks(planAnchor);
+  // P2-45 — les passerelles du club, SERVIES par le module matchs (régime 1, aucune redérivation) : elles nourrissent
+  // la sous-ligne « Passerelle avec … » et la modale Liens.
+  const { data: teamLinks = [] } = useTeamLinks();
   const [linksTeam, setLinksTeam] = useState<Team | null>(null);
   // P3-7 — l'import FBI des équipes (onboarding). Jamais quand la structure se lit (`read`, plan de période).
   const [importOpen, setImportOpen] = useState(false);
@@ -1087,14 +1089,15 @@ export function TeamsEditor({ planColumns, planHeaders, pausedTeamIds, structure
         }}
         onCancel={() => setToDelete(null)}
       />
-      {/* P2-45 — la modale Liens de l'équipe : passerelles et mutualisation du plan ouvert (socle en saison,
-          schedulePlanId null ; le plan dans une période, équipes décochées non offertes), éditables (lot 6, PR 8b). */}
+      {/* P2-45 — la modale Liens de l'équipe : mutualisation du plan ouvert (socle en saison, schedulePlanId null ; le
+          plan dans une période, équipes décochées non offertes) ; passerelles du club, en lecture dans un Wizard. */}
       {null !== linksTeam ? (
         <TeamLinksModal
           team={linksTeam}
           teams={teams}
           tiers={tiers}
           schedulePlanId={planAnchor}
+          linksMode={undefined === linksPlanId ? "structure" : "plan"}
           pausedTeamIds={inPeriod ? pausedTeamIds : undefined}
           onClose={() => setLinksTeam(null)}
         />

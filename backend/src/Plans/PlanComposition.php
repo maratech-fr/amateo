@@ -6,15 +6,19 @@ namespace App\Plans;
 
 use App\Entity\PlanConstraint;
 use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\PriorityTier;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Enum\PlanTeamDefault;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Service\PlanTeamSelectionSeeder;
+use App\Service\SchedulePlanProvisioner;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * Les équipes d'un plan (lot 4, PR 3a) : toute équipe a sa ligne dans chaque plan de sa saison, socle compris
@@ -70,6 +74,11 @@ final class PlanComposition
         private readonly InForce $inForce,
         // Absent d'un lecteur construit à la main (`TeamCaseOccupancyGuard`), qui ne pose aucune ligne.
         private readonly ?StructureMark $structureMark = null,
+        // Lot 11 : les plans de période validés, où une passerelle créée ensuite arrive décochée. LAZY :
+        // SchedulePlanProvisioner injecte CE service, le rendre eager boucle le conteneur. Absent du lecteur construit
+        // à la main, comme ci-dessus.
+        #[Autowire(lazy: true)]
+        private readonly ?SchedulePlanProvisioner $provisioner = null,
     ) {}
 
     /**
@@ -91,17 +100,20 @@ final class PlanComposition
      * (ADR-0008). Un plan de période non terminé où une équipe ou un gymnase naît ainsi décoché est marqué « à revoir »
      * ({@see StructureMark}).
      *
+     * Case de passerelle (lot 11, {@see ensureLinkLines}) : dans chaque plan, la passerelle qui n'a pas la sienne.
+     *
      * @param array<string, array{sessionsPerWeek?: int, maxSessionsPerDay?: int, participates?: bool}> $socleValues      par équipe : ce que le créateur a saisi
      * @param array<string, bool>                                                                       $socleVenueValues par gymnase : sa coche au socle (la reprise à la saison suivante)
+     * @param array<string, array{participates: bool, intensity: RuleIntensity}>                        $socleLinkValues  par passerelle : sa case au socle (la reprise à la saison suivante)
      */
-    public function ensureLines(string $seasonId, array $socleValues = [], ?string $bornPlanId = null, array $socleVenueValues = []): void
+    public function ensureLines(string $seasonId, array $socleValues = [], ?string $bornPlanId = null, array $socleVenueValues = [], array $socleLinkValues = []): void
     {
         $this->entityManager->flush();
         $connection = $this->entityManager->getConnection();
 
-        /** @var list<array{id: string, type: string, club_id: string}> $plans */
+        /** @var list<array{id: string, type: string, club_id: string, calendar_entry_id: ?string}> $plans */
         $plans = $connection->fetchAllAssociative(
-            'SELECT id, type, club_id FROM schedule_plan WHERE season_id = :s ORDER BY (type = :season) DESC, id',
+            'SELECT id, type, club_id, calendar_entry_id FROM schedule_plan WHERE season_id = :s ORDER BY (type = :season) DESC, id',
             ['s' => $seasonId, 'season' => SchedulePlanType::SEASON->value],
         );
         if ([] === $plans) {
@@ -110,6 +122,7 @@ final class PlanComposition
         /** @var array<string, true> $unchecked plans de période où une équipe ou un gymnase créé depuis arrive décoché */
         $unchecked = [];
         $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId, $socleVenueValues, $unchecked);
+        $wrote = $this->ensureLinkLines($seasonId, $plans, $bornPlanId, $socleLinkValues, $unchecked) || $wrote;
         // Les équipes de la saison, lues par la porte de l'en vigueur (triées par id).
         $teams = array_map(
             static fn (Team $team): array => ['id' => $team->getId(), 'club_id' => $team->getClubId(), 'priority_tier_id' => $team->getPriorityTierId()],
@@ -448,6 +461,82 @@ final class PlanComposition
                     $unchecked[$planId] = true;
                 }
                 $this->entityManager->persist($line);
+                $wrote = true;
+            }
+        }
+
+        return $wrote;
+    }
+
+    /**
+     * Pose, dans chaque plan de la saison, la case de chaque passerelle de la structure qui n'en a pas (lot 11), à
+     * l'identifiant calculé ({@see PlanTeamLink::lineId}) :
+     *  - plan qui naît : la case du planning de saison en vigueur, sinon sa case de travail ;
+     *  - au planning de saison, la case donnée (reprise à la saison suivante) ;
+     *  - sinon : décochée dans un planning validé, cochée ailleurs, à l'intensité de la structure. Un plan de période qui
+     *    reçoit ainsi une case est « à revoir ».
+     * Ne flush pas.
+     *
+     * @param list<array{id: string, type: string, club_id: string, calendar_entry_id: ?string}> $plans
+     * @param array<string, array{participates: bool, intensity: RuleIntensity}>                 $socleLinkValues par passerelle : sa case au socle
+     * @param array<string, true>                                                                $unchecked       reçoit les plans de période qui reçoivent une case
+     *
+     * @return bool vrai si une case a été posée
+     */
+    private function ensureLinkLines(string $seasonId, array $plans, ?string $bornPlanId, array $socleLinkValues, array &$unchecked): bool
+    {
+        $connection = $this->entityManager->getConnection();
+        /** @var list<array{id: string, team_a_id: string, team_b_id: string, training_intensity: string}> $links */
+        $links = $connection->fetchAllAssociative('SELECT id, team_a_id, team_b_id, training_intensity FROM team_link WHERE season_id = :s ORDER BY id', ['s' => $seasonId]);
+        if ([] === $links) {
+            return false;
+        }
+        /** @var array<string, array<string, array{participates: bool, intensity: RuleIntensity}>> $cases plan => passerelle => case */
+        $cases = [];
+        foreach ($connection->fetchAllAssociative('SELECT schedule_plan_id, team_link_id, participates, training_intensity FROM plan_team_link WHERE season_id = :s', ['s' => $seasonId]) as $row) {
+            $cases[(string) $row['schedule_plan_id']][(string) $row['team_link_id']] = ['participates' => (bool) $row['participates'], 'intensity' => RuleIntensity::from((string) $row['training_intensity'])];
+        }
+        $inForce = [];
+        if (null !== $bornPlanId) {
+            foreach ($this->inForce->rows($seasonId, PlanTeamLink::class) as $case) {
+                $inForce[$case->getTeamLinkId()] = ['participates' => $case->isParticipating(), 'intensity' => $case->getTrainingIntensity()];
+            }
+        }
+
+        // Les plannings validés : le planning de saison par la porte de l'en vigueur, les périodes par leur pointeur.
+        $socleValidated = null !== $this->inForce->socleVersionId($seasonId);
+        $validatedPeriods = $this->provisioner?->chosenByPeriodPlans(array_values(array_filter(array_column($plans, 'calendar_entry_id')))) ?? [];
+
+        $wrote = false;
+        $socle = null;
+        foreach ($plans as $plan) {
+            $planId = (string) $plan['id'];
+            $season = SchedulePlanType::SEASON->value === $plan['type'];
+            if ($season) {
+                $socle = $planId;
+            }
+            $validated = $season ? $socleValidated : isset($validatedPeriods[(string) $plan['calendar_entry_id']]);
+            foreach ($links as $link) {
+                $linkId = $link['id'];
+                if (isset($cases[$planId][$linkId])) {
+                    continue;
+                }
+                $value = ['participates' => !$validated, 'intensity' => RuleIntensity::from($link['training_intensity'])];
+                if ($season) {
+                    $value = $socleLinkValues[$linkId] ?? $value;
+                } elseif ($planId === $bornPlanId) {
+                    $value = $inForce[$linkId] ?? (null !== $socle ? $cases[$socle][$linkId] ?? $value : $value);
+                } else {
+                    $unchecked[$planId] = true;
+                }
+                $this->entityManager->persist(PlanTeamLink::of($linkId, $link['team_a_id'], $link['team_b_id'])
+                    ->setId(PlanTeamLink::lineId($planId, $linkId))
+                    ->setClubId((string) $plan['club_id'])
+                    ->setSeasonId($seasonId)
+                    ->setSchedulePlanId($planId)
+                    ->setParticipating($value['participates'])
+                    ->setTrainingIntensity($value['intensity']));
+                $cases[$planId][$linkId] = $value;
                 $wrote = true;
             }
         }
