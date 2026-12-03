@@ -86,7 +86,7 @@ class PdfGenerator
         }
         foreach (glob(self::OUTPUT_DIR . '/schedule-' . $scheduleId . '-*') ?: [] as $path) {
             if (is_file($path)) {
-                @unlink($path);
+                @unlink($path); // nosemgrep: php.lang.security.unlink-use.unlink-use -- glob confiné à OUTPUT_DIR sur un identifiant validé uuid ci-dessus
             }
         }
     }
@@ -173,7 +173,7 @@ class PdfGenerator
     {
         $path = $this->pathOf($pending);
         if (is_file($path)) {
-            @unlink($path);
+            @unlink($path); // nosemgrep: php.lang.security.unlink-use.unlink-use -- nom temporaire construit par renderPending (id + aléa), confiné à OUTPUT_DIR par basename()
         }
     }
 
