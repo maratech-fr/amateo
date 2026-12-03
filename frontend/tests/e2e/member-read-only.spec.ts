@@ -4,6 +4,7 @@ import { expect, test, type Page } from "./fixtures";
 import { COCKPIT_TEXTS } from "../../src/features/cockpit/texts";
 import { PLANNING_TEXTS } from "../../src/features/planning/texts";
 import { SESSION_TEXTS } from "../../src/shared/session/texts";
+import { STRUCTURE_TEXTS } from "../../src/features/structure/texts";
 import { loginSeededClub, registerAndVerify, settleVeil, uniqueAra, watchFailedApiCalls } from "./support";
 
 /**
@@ -17,7 +18,7 @@ import { loginSeededClub, registerAndVerify, settleVeil, uniqueAra, watchFailedA
  *  - ne voit AUCUN lien personnel de doléance (`/doleances/` absent du DOM) ;
  *  - ne voit aucun bouton d'écriture, et lit la bannière « Consultation : réservé aux
  *    gestionnaires » là où l'écran est une saisie.
- * Variantes : club SANS planning (`/wizard` en lecture, navigation libre, pas de toast « première
+ * Variantes : club SANS planning ni structure (`/structure` en lecture, récapitulatif compris, pas de toast « première
  * génération ») ; club qui FERME (dernier gestionnaire parti → bandeau daté, dont le SEUL bouton est
  * « Demander à devenir gestionnaire », PR 3).
  *
@@ -419,14 +420,15 @@ test.describe("Membre — lecture seule de bout en bout", () => {
       await becomeMember(page, manager, ara, memberEmail);
       const watch = watchMember(page);
 
-      // Sans planning : l'accueil renvoie à l'assistant, en LECTURE, sans le toast « première génération ».
+      // Sans planning ni structure (lot 11, plan v4 §9 « Variante Membre ») : l'accueil renvoie à « Structure du club »,
+      // en LECTURE, récapitulatif compris, sans le toast « première génération » ; les trois onglets se lisent.
       await page.goto("/");
-      await expect(page).toHaveURL(/\/wizard/);
+      await expect(page).toHaveURL(/\/structure/);
       await settleVeil(page);
       await expect(page.getByText(READ_ONLY_NOTICE).first()).toBeVisible();
       await expect(page.getByText("Lancez votre première génération d'abord.")).toHaveCount(0);
-      // Navigation libre : les étapes suivantes ne sont pas verrouillées pour un Membre.
-      await expect(page.getByRole("button", { name: /Coachs/ }).first()).toBeEnabled();
+      await expect(page.getByRole("button", { name: STRUCTURE_TEXTS.recapGoToSeasonPlan }), "le récapitulatif se lit, son bouton reste fermé sans structure").toBeDisabled();
+      await expect(page.getByRole("tab", { name: "Personnes" })).toBeEnabled();
       expect(watch.violations, `le Membre a déclenché ${watch.violations.join(" · ")}`).toEqual([]);
 
       // Le dernier gestionnaire s'efface : le club ferme.

@@ -104,6 +104,41 @@ export async function registerAndVerify(page: Page, opts: RegisterOpts): Promise
   }
 }
 
+/** Les identifiants d'une structure posée par `seedStructure`, par nom. */
+export interface SeededStructure {
+  teamIds: Record<string, string>;
+  venueIds: Record<string, string>;
+  coachId: string;
+}
+
+/**
+ * Lot 11 — la structure d'abord : un club neuf n'entre dans le Wizard de saison qu'avec au moins une équipe, un gymnase et
+ * un coach (sinon `/wizard` renvoie à « Structure du club »). Pour une spec dont le SUJET est ailleurs (un écran du Wizard,
+ * un en-tête, un contraste), ce décor minimal se pose par l'API, avec les cookies de `page` ; le geste de saisie de la
+ * structure est prouvé par `journey.spec.ts` et `structure-du-club.spec.ts`. Équipes en catégorie « Senior », une séance
+ * par semaine ; aucun créneau (chaque spec pose les siens).
+ */
+export async function seedStructure(page: Page, opts: { teams: string[]; venues: string[] }): Promise<SeededStructure> {
+  const categories = (await (await page.request.get("/api/sport_categories?itemsPerPage=100")).json()) as { name: string; id: string }[] | { member?: { name: string; id: string }[] };
+  const senior = (Array.isArray(categories) ? categories : (categories.member ?? [])).find((c) => "Senior" === c.name);
+  expect(senior, "le catalogue sert la catégorie « Senior »").toBeTruthy();
+  const post = async (path: string, data: Record<string, unknown>): Promise<string> => {
+    const res = await page.request.post(path, { headers: { "Content-Type": "application/json" }, data });
+    expect(res.ok(), `décor : POST ${path} (HTTP ${res.status()})`).toBeTruthy();
+    return ((await res.json()) as { id: string }).id;
+  };
+  const teamIds: Record<string, string> = {};
+  for (const name of opts.teams) {
+    teamIds[name] = await post("/api/teams", { name, sportCategoryId: senior?.id, priorityTierId: 5, sessionsPerWeek: 1 });
+  }
+  const venueIds: Record<string, string> = {};
+  for (const name of opts.venues) {
+    venueIds[name] = await post("/api/venues", { name, color: "#3498DB", canSplit: false, source: "manual" });
+  }
+  const coachId = await post("/api/coaches", { firstName: "Coa", lastName: "Ch", isEmployee: false, isActive: true });
+  return { teamIds, venueIds, coachId };
+}
+
 /**
  * WCAG 2.2 AA colour-contrast gate (1.4.3) — real browser only. jsdom (vitest) has
  * no layout engine and cannot compute contrast; this runs axe-core inside Playwright
