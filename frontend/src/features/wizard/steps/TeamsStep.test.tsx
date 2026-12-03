@@ -140,11 +140,18 @@ vi.mock("@/shared/structure/venues", async (importOriginal) => ({
 const createLinkMut = vi.fn();
 const updateLinkMut = vi.fn();
 const deleteLinkMut = vi.fn();
+// Lot 11, PR 2 — les cases du planning ouvert ; le double note le planning demandé.
+const planLinksState: { data: unknown[]; reads: unknown[][] } = { data: [], reads: [] };
 vi.mock("@/features/matches/queries", () => ({
   useTeamLinks: () => ({ data: teamLinksState.data, isError: false }),
   useCreateTeamLink: () => ({ mutate: createLinkMut, isPending: false }),
   useUpdateTeamLink: () => ({ mutate: updateLinkMut, isPending: false }),
   useDeleteTeamLink: () => ({ mutate: deleteLinkMut, isPending: false }),
+  usePlanTeamLinks: (...args: unknown[]) => {
+    planLinksState.reads.push(args);
+    return { data: planLinksState.data, isError: false, isPending: false };
+  },
+  useUpdatePlanTeamLink: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 // Décision fondateur 2026-09-28 — « Modifier les données du club » : socle validé ⇒ le nombre de
 // séances d'une équipe EXISTANTE est verrouillé. Le prédicat est SERVI (chosenScheduleId du socle) ;
@@ -212,6 +219,8 @@ describe("TeamsStep", () => {
     socleState.validated = false;
     sharedBlocksState.data = [];
     teamLinksState.data = [];
+    planLinksState.data = [];
+    planLinksState.reads = [];
     stbCreate.mockClear();
     reorderMut.mockClear();
     reorderPending.value = false;
@@ -415,15 +424,17 @@ describe("TeamsStep", () => {
   });
 
   /**
-   * Lot 11, tranche 1d — une passerelle est un objet de la structure du club : dans le Wizard du planning de saison, la
-   * fenêtre « Liens » LISTE les passerelles du club, sans ajout ni suppression, et dit où elles se créent. Jumeau côté
-   * « Structure du club » (édition) : le cas suivant.
+   * Lot 11 — une passerelle est un objet de la structure du club : dans le Wizard du planning de saison, la fenêtre
+   * « Liens » liste les passerelles du club, sans ajout ni suppression, dit où elles se créent, et (PR 2) porte la case
+   * du planning de SAISON (`TeamsStep` → `TeamsEditor.linksPlanId` → modale → section). Jumeau côté « Structure du
+   * club » (édition) : le cas suivant.
    */
-  it("Wizard de saison : la fenêtre Liens liste les passerelles du club, sans ajout ni suppression", async () => {
+  it("Wizard de saison : la fenêtre Liens liste les passerelles du club avec la case du planning de saison, sans ajout ni suppression", async () => {
     const user = userEvent.setup();
     // Une troisième équipe, non liée : l'absence d'ajout ne doit rien à « toutes les équipes sont déjà liées ».
     teamsState.data = [baseTeam, { ...baseTeam, id: "t2", name: "SM4" }, { ...baseTeam, id: "t3", name: "SM5" }];
     teamLinksState.data = [{ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }];
+    planLinksState.data = [{ id: "pl1", schedulePlanId: "plan-saison", teamLinkId: "l1", participates: false, trainingIntensity: "PREFERRED" }];
     renderWithProviders(<TeamsStep />);
 
     await user.click(screen.getByRole("button", { name: "Liens de SM3" }));
@@ -432,6 +443,9 @@ describe("TeamsStep", () => {
     expect(within(dialog).queryByRole("button", { name: MATCHES_TEAM_LINKS_TEXTS.deleteAria("SM3", "SM4") })).toBeNull();
     expect(within(dialog).getByText(/SM3 ↔ SM4/)).toBeInTheDocument();
     expect(within(dialog).getByText(MATCHES_TEAM_LINKS_TEXTS.createdInStructure)).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: MATCHES_TEAM_LINKS_TEXTS.planCheckAria("SM3", "SM4") })).not.toBeChecked();
+    expect(planLinksState.reads.length).toBeGreaterThan(0);
+    expect(planLinksState.reads.every((args) => "plan-saison" === args[0])).toBe(true);
     // Jamais un dialog dans le dialog : « Gérer les passerelles » est masqué.
     expect(screen.queryByRole("button", { name: "Gérer les passerelles" })).toBeNull();
   });
