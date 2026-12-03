@@ -1,5 +1,4 @@
 import { act, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +15,6 @@ import type { Venue } from "@/shared/structure/venues";
  * `VENUE_MATRIX` (le worker a fini de recalculer la matrice), pose un toast « Trajets recalculés. ».
  *   - PAS de toast au MONTAGE sur un terminal déjà passé (sinon rouvrir l'écran rejouerait un vieux
  *     recalcul).
- *   - PAS de toast si `TravelMatrixModal` est ouverte (elle montre déjà sa propre jauge/verdict).
  *   - RIEN d'app-wide : la seule écoute vit DANS VenuesStep, pas dans `AppLayout`.
  *
  * Le flux est mocké par un petit store contrôlable : `pushStream` fixe le dernier événement et
@@ -125,7 +123,7 @@ function pushStream(next: StreamState): void {
 }
 
 // L'écran vit dans le pied de page de l'assistant : un hôte minimal rend ce que VenuesStep y
-// injecte (le bouton « Trajets entre gymnases »), ce qui permet d'ouvrir la matrice.
+// injecte, ce qui permet de prouver que le pied ne porte plus « Trajets entre gymnases » (T18).
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
@@ -170,18 +168,22 @@ describe("VenuesStep — toast de recalcul des trajets (P4-279)", () => {
     expect(successSpy).not.toHaveBeenCalledWith(WIZARD_TEXTS.travelRecomputed);
   });
 
-  it("aucun toast terminal quand la matrice de trajet (TravelMatrixModal) est ouverte", async () => {
-    const user = userEvent.setup();
-    const successSpy = vi.spyOn(toast, "success").mockImplementation(() => 0);
+});
+
+/**
+ * Promesse (lot 11, PR 3, T18) : les trajets entre gymnases se règlent dans « Structure du club », plus dans le Wizard —
+ * même avec deux gymnases, l'étape Gymnases ne pose plus « Trajets entre gymnases » dans le pied de l'assistant, ni
+ * ailleurs dans l'étape. Jumeau, l'autre bout du déplacement : `features/structure/StructurePage.test.tsx` (onglet
+ * Gymnases). Remplace « aucun toast terminal quand la matrice est ouverte » : la matrice ne s'ouvre plus d'ici.
+ */
+describe("VenuesStep — les trajets ont quitté le Wizard (T18)", () => {
+  it("deux gymnases : aucun bouton « Trajets entre gymnases » dans l'étape ni dans le pied de l'assistant", async () => {
     h.venues.data = [venue("v1", "Alpha"), venue("v2", "Beta")];
     renderWithProviders(<Harness />);
-
-    await user.click(await screen.findByRole("button", { name: /Trajets entre gymnases/i }));
-    pushStream(TERMINAL_VM);
-
-    // Laisser les effets se poser puis vérifier qu'aucun toast n'est parti (la modale montre sa jauge).
-    await Promise.resolve();
-    expect(successSpy).not.toHaveBeenCalledWith(WIZARD_TEXTS.travelRecomputed);
+    // Témoin de rendu : l'étape a bien lu ses deux gymnases avant qu'on conclue à l'absence du bouton.
+    expect(await screen.findByText(WIZARD_TEXTS.emptyVenuesPlural, { exact: false })).toHaveTextContent("Alpha, Beta");
+    expect(screen.getByTestId("footer-slot")).toBeEmptyDOMElement();
+    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.venueTravelButton })).not.toBeInTheDocument();
   });
 });
 
