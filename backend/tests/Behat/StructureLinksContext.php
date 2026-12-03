@@ -67,6 +67,9 @@ final class StructureLinksContext extends BaseContext
                 throw new RuntimeException(\sprintf('témoin : « %s », créée avant toute validation, devrait être cochée au planning de saison', $link));
             }
         }
+        // La version validée doit RESPECTER les deux passerelles : sa copie naît à la génération (la validation ne la
+        // recopie pas). Validée telle quelle, la version d'avant les passerelles laisserait deux cases « ajoutées » au bandeau.
+        $this->seasonVersionId = $this->generateSmallClubSeason();
         $this->jeValideLePlanningDeSaison();
     }
 
@@ -144,7 +147,8 @@ final class StructureLinksContext extends BaseContext
         }
     }
 
-    #[Then('créer une passerelle en nommant les vacances de février m\'est refusé (422), et rien n\'est créé')]
+    // Motif en regex : en motif simple (turnip), « (422) » serait un texte optionnel et l'étape ne se lierait jamais.
+    #[Then('/^créer une passerelle en nommant les vacances de février m\'est refusé \(422\), et rien n\'est créé$/u')]
     public function creerEnNommantFevrierEstRefuse(): void
     {
         $before = $this->linkCount();
