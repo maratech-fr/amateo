@@ -638,6 +638,15 @@ marque « à revoir ». `app:plans:convert-structure-links` range la passerelle 
 [couple disparu : seulement dans la version en vigueur du planning de saison, équipes vivantes], convertit les deux
 clubs, se rejoue sans rien écrire ; `--check` rend 1 sur chacun de ses motifs ; `--preview` n'écrit rien et ne montre
 aucun identifiant. Chute attendue si un cas change de case, si un club est oublié ou si la commande réécrit) ·
+`Integration/Migration/Lot12StructureCopiesConversionTest` (axes *planning lifecycle* et *tenant isolation*, lot
+conception 12 PR 2 — NR de migration de données, obligatoire jusqu'à l'application en production :
+`app:plans:convert-structure-copies` retire `Team`, `Venue`, `TeamCoach` et `CoachPlayerMembership` des copies de
+version ; un écart sur un champ déclaré marque d'abord le planning de saison et les périodes où l'objet est coché et
+généré, jamais une période écartée ni un plan sans version, jamais un écart d'adjoint seul, jamais un autre club ; le
+contexte `app.club_id` d'avant est rendu ; rejouée, elle n'écrit rien ; `--check` rend 1 puis 0 ; `--preview`
+n'écrit rien ; une saison archivée au jour simulé du club reste intacte octet pour octet, la même saison au jour d'avant
+le 15 juillet est convertie. Chute attendue si un écart s'efface sans marque, si une marque déborde ou si une saison
+archivée est réécrite) ·
 `Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
 chaque lecture d'une règle ou, depuis le lot 11, d'une case de passerelle dans `backend/src` dit quel plan elle lit :
 par une méthode déclarée de `ConstraintRepository` ou de la porte des cases `App\Plans\PlanLinks`, chacune nommant le

@@ -1642,6 +1642,12 @@ jobs:
           # reste. Sans ce gate, une conversion fausse ferait respecter (ou oublier) une passerelle qu'un planning
           # n'avait pas, au déploiement, en passant le Lot Gate.
           FILES="$FILES tests/Integration/Migration/Lot11StructureLinksConversionTest.php"
+          # NR d'axe PLANNING LIFECYCLE + TENANT ISOLATION (lot conception 12, PR 2) — la commande qui retire la
+          # structure des copies de version marque « à revoir », avant de la retirer, les plans où l'objet d'un écart
+          # est coché et généré (jamais pour un adjoint seul, jamais un autre club), se rejoue sans rien écrire, et
+          # laisse intacte une saison archivée au jour du club. Sans ce gate, une conversion fausse effacerait en
+          # silence l'écart d'une structure changée, ou réécrirait une saison archivée, au déploiement.
+          FILES="$FILES tests/Integration/Migration/Lot12StructureCopiesConversionTest.php"
           # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, Restes PR 1) — une règle de planning
           # (`/api/constraints`) ne vise jamais l'équipe, le coach ou le gymnase d'un autre club, à la création comme à
           # la correction (422 nommé par portée, rien d'écrit, cible enregistrée inchangée) ; une règle de club ne garde

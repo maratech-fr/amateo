@@ -643,12 +643,26 @@ final class DeletionImpactParityTest extends KernelTestCase
         }
         self::assertSame([$seasonPlan => [0, 1, false], $february => [0, 1, false]], $announced, 'le planning de saison et février sont listés, sans séance, avec l\'indisponibilité ou sa copie');
 
+        // Lot 12, PR 2 (§7 bis) : seule une période déjà générée se marque. Février reçoit une version réussie ; Pâques,
+        // née aussi avec la copie de l'indisponibilité, n'est jamais générée.
+        $version = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())->setName('V février')
+            ->setSchedulePlanId($february)->setStatus(ScheduleStatus::COMPLETED);
+        $this->em->persist($version);
+        self::getContainer()->get(SchedulePlanProvisioner::class)->linkSchedule($version);
+        $easterEntry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())->setKind(CalendarEntryKind::PERIOD)
+            ->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Vacances de Pâques')->setStartDate(new DateTimeImmutable('2026-04-11'))->setEndDate(new DateTimeImmutable('2026-04-26'));
+        $this->em->persist($easterEntry);
+        $this->em->flush();
+        $easter = (string) self::getContainer()->get(SchedulePlanProvisioner::class)->provisionPeriodPlan($easterEntry->getId());
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$easter, $unavailability->getId()]), 'témoin : Pâques porte aussi la copie');
+
         self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfCoach($coach);
         $this->em->flush();
         $this->em->clear();
 
-        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = ?', [$coach->getId()]), 'l\'indisponibilité et sa copie partent');
-        self::assertTrue((bool) $connection->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$february]), 'février, en cours, est marqué « à revoir »');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE scope_target_id = ?', [$coach->getId()]), 'l\'indisponibilité et ses copies partent');
+        self::assertTrue((bool) $connection->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$february]), 'février, en cours et généré, est marqué « à revoir »');
+        self::assertFalse((bool) $connection->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$easter]), 'Pâques, jamais générée, n\'est pas marquée');
     }
 
     public function testDeletingATeamKillsEveryBlockItBelongsToEntirely(): void

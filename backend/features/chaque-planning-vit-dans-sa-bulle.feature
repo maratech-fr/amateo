@@ -96,12 +96,14 @@ Fonctionnalité: Chaque planning vit dans sa bulle
 
   Plan du scénario: Une équipe ou un gymnase créé après la naissance d'une période y arrive décoché
     Même dans la grille des vacances, un gymnase décoché ne sert pas leur génération. Une période née ensuite le reçoit coché.
-    Les vacances où il arrive décoché sont à revoir.
+    Les vacances générées où il arrive décoché sont à revoir, le planning de saison aussi ; des vacances jamais générées ne le sont pas.
     Étant donné un petit club dont le planning de saison est en vigueur
-    Et des vacances de février préparées
+    Et des vacances de février préparées avec une version, et des vacances de Pâques jamais générées
     Quand je crée <objet>
     Alors sa ligne est décochée dans les vacances de février
     Et les vacances de février affichent « La structure du club a changé : ce planning est à revoir. »
+    Et le planning de saison affiche « à revoir »
+    Et les vacances de Pâques, jamais générées, n'affichent pas « à revoir »
     Et leur génération ne lui donne aucune séance
     Quand je crée une fermeture pour la semaine suivante
     Alors sa ligne y est cochée
@@ -192,6 +194,16 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Et le coach principal d'une équipe est changé, sans valider
     Quand je retravaille le planning de saison
     Alors le changement de coach est toujours en attente
+
+  Scénario: Une écriture de structure marque les plannings générés où l'objet est coché
+    Un coach adjoint ne compte pas pour la structure ; changer le coach principal la change. Une période jamais générée n'est jamais à revoir.
+    Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
+    Et un planning de période à venir, jamais généré, et rien n'est à revoir
+    Quand un coach adjoint est ajouté à une équipe
+    Alors le planning de saison n'est pas à revoir
+    Quand le coach principal d'une équipe est changé, sans valider
+    Alors le planning de saison est à revoir
+    Et le planning de période à venir, jamais généré, n'est pas à revoir
 
   Scénario: L'écran sait quand des modifications attendent la validation ; recharger le planning en vigueur ne les abandonne pas
     La structure décide, le planning suit : le planning de saison en vigueur ne se recharge pas pour annuler un changement de coach.

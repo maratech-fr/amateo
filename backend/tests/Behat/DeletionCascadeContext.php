@@ -839,12 +839,21 @@ final class DeletionCascadeContext extends BaseContext
         $this->assertStructureChanged('Noël', false);
     }
 
-    #[When('je dis « J\'ai vu » sur le planning de saison')]
-    public function jeDisJaiVuSurLaSaison(): void
+    /**
+     * Lot 12, PR 2 (§7 bis) : « J'ai vu » ne sert plus la structure ; le geste qui éteint la marque est « Ne pas
+     * retravailler » — l'annonce (`pending-impact`), puis `apply-pending-changes` sur son jeton.
+     */
+    #[When('je dis « Ne pas retravailler » sur le planning de saison')]
+    public function jeDisNePasRetravaillerSurLaSaison(): void
     {
-        $seen = $this->apiPost(\sprintf('schedule_plans/%s/alert-seen', $this->structurePlans['saison']), ['kind' => 'structure_changed'], $this->smallClubToken);
-        if (200 !== $seen['status']) {
-            throw new RuntimeException(\sprintf('« J\'ai vu » sur le planning de saison a répondu %d (200 attendu) : %s', $seen['status'], json_encode($seen['json'], \JSON_UNESCAPED_UNICODE)));
+        $planId = $this->structurePlans['saison'];
+        $impact = $this->apiGet(\sprintf('schedule_plans/%s/pending-impact', $planId), $this->smallClubToken);
+        if (200 !== $impact['status']) {
+            throw new RuntimeException(\sprintf('l\'annonce de « Ne pas retravailler » a répondu %d (200 attendu) : %s', $impact['status'], json_encode($impact['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        $applied = $this->apiPost(\sprintf('schedule_plans/%s/apply-pending-changes', $planId), ['confirmChanges' => $impact['json']['changesToken'] ?? null], $this->smallClubToken);
+        if (200 !== $applied['status']) {
+            throw new RuntimeException(\sprintf('« Ne pas retravailler » sur le planning de saison a répondu %d (200 attendu) : %s', $applied['status'], json_encode($applied['json'], \JSON_UNESCAPED_UNICODE)));
         }
     }
 

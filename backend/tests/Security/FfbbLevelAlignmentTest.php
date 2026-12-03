@@ -133,6 +133,30 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         self::assertContains('DEPARTEMENTAL', $this->tagNamesOf($team->getId()), 'le tag NIVEAU déduit est présent');
     }
 
+    /**
+     * Lot 12, ligne 30 du plan : l'import FFBB qui aligne le niveau d'une équipe est une écriture de structure — il marque
+     * « à revoir » le planning de saison généré où l'équipe est cochée ; le même confirm sans alignement ne marque rien.
+     * Jumeau (toutes les écritures ORM qui marquent) : `Integration/Plans/StructureChangeMarkTest`.
+     */
+    public function testAnImportThatAlignsTheLevelMarksTheGeneratedSeasonPlan(): void
+    {
+        [$token, , $clubId] = $this->register('FLAM');
+        $this->useStubClubCode($clubId);
+        $team = $this->createTeam($clubId); // niveau null ; le planning de saison a une version réussie
+        $seasonPlan = SeasonPlanOf::id(self::getContainer(), $team->getSeasonId());
+        $pairing = ['ffbbCompetitionId' => FfbbHttpClientStub::YOUNG_D13_COMPETITION_ID, 'teamId' => $team->getId()];
+
+        $this->clearMarks($clubId);
+        $this->confirm($token, [$pairing]);
+        self::assertResponseStatusCodeSame(200);
+        self::assertFalse($this->isMarked($clubId, $seasonPlan), 'sans alignement, le niveau ne bouge pas : rien n\'est « à revoir »');
+
+        $this->clearMarks($clubId);
+        $this->confirm($token, [[...$pairing, 'alignLevel' => true]]);
+        self::assertResponseStatusCodeSame(200);
+        self::assertTrue($this->isMarked($clubId, $seasonPlan), 'le niveau aligné par l\'import marque le planning de saison généré');
+    }
+
     public function testAlignLevelIsANoOpOnIneligibleEngagements(): void
     {
         [$token, , $clubId] = $this->register('FLAD');
@@ -236,6 +260,19 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         $this->scopeGucToClub($team->getClubId());
 
         return self::getContainer()->get(TeamTagService::class)->tagNamesOf($team);
+    }
+
+    private function clearMarks(string $clubId): void
+    {
+        $this->scopeGucToClub($clubId);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = NULL WHERE club_id = ?', [$clubId]);
+    }
+
+    private function isMarked(string $clubId, string $planId): bool
+    {
+        $this->scopeGucToClub($clubId);
+
+        return (bool) $this->em->getConnection()->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$planId]);
     }
 
     private function setTeamLevel(Team $team, TeamLevel $level): void

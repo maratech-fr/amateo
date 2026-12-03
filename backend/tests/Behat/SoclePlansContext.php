@@ -198,6 +198,12 @@ final class SoclePlansContext extends BaseContext
 
     private string $touchedSessionBefore = '';
 
+    /** Lot 12, PR 2 : la marque du planning de saison du club de démonstration à l'entrée (`null` ou l'instant), remise en fin. */
+    private string $seasonMarkAtEntry = '';
+
+    /** Lot 12, PR 2 (ligne 7 du plan) : le lien de coach adjoint posé par le scénario, retiré en fin. */
+    private string $assistantLinkId = '';
+
     /** Lot 6, PR 8d (ligne 53 du plan) : la règle « U17F1 pas avant 19:30 » du planning de saison (l'origine de sa copie de février). */
     private string $u17fRuleId = '';
 
@@ -246,6 +252,69 @@ final class SoclePlansContext extends BaseContext
                 throw new RuntimeException('aucun planning de saison COMPLETED — la base est-elle seedée ?');
             }
             $this->pointSocleTo($this->chosenAtEntry);
+        }
+        // Lot 12, PR 2 : une écriture de structure marque le planning de saison généré ; la marque d'entrée revient en fin.
+        $this->seasonMarkAtEntry = $this->dbalScalar(
+            \sprintf('SELECT COALESCE(structure_changed_at::text, \'null\') AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' AND season_id=\'%s\'', $this->clubId, $this->seasonId),
+            admin: true,
+        );
+    }
+
+    /**
+     * Lot 12, PR 2 (ligne 7 du plan) : un planning de période à venir, ouvert par « Adapter », jamais généré ; témoin :
+     * il n'a aucune version, et ni lui ni le planning de saison ne sont « à revoir » avant le geste.
+     */
+    #[Given('un planning de période à venir, jamais généré, et rien n\'est à revoir')]
+    public function unPlanningAVenirJamaisGenere(): void
+    {
+        $start = date('Y-m-d', (int) strtotime('next monday +105 days'));
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period', 'periodType' => 'closure', 'title' => 'Fermeture à venir, jamais générée (marque)',
+            'startDate' => $start, 'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->token);
+        $this->futureEntryId = $this->idOf($entry, 'période à venir');
+        $this->futurePlanId = $this->idOf($this->apiPost('schedule_plans', ['calendarEntryId' => $this->futureEntryId], $this->token), 'planning de période à venir');
+        if ('0' !== $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE schedule_plan_id=\'%s\'', $this->futurePlanId), admin: true)) {
+            throw new RuntimeException('témoin : le planning de période à venir ne devrait avoir aucune version');
+        }
+        $this->dbalExec(\sprintf('UPDATE schedule_plan SET structure_changed_at = NULL WHERE id IN (\'%s\', \'%s\')', $this->soclePlanId(), $this->futurePlanId), admin: true);
+    }
+
+    /** Lot 12, PR 2 (ligne 7 du plan) : un adjoint ajouté à une équipe — un coach du club qui ne l'entraîne pas encore. */
+    #[When('un coach adjoint est ajouté à une équipe')]
+    public function unCoachAdjointEstAjoute(): void
+    {
+        $pair = $this->dbalScalar(
+            \sprintf(
+                'SELECT t.id || \'|\' || c.id AS behatval FROM team t JOIN coach c ON c.club_id = t.club_id AND c.season_id = t.season_id'
+                . ' WHERE t.club_id = \'%s\' AND t.season_id = \'%s\' AND NOT EXISTS (SELECT 1 FROM team_coach x WHERE x.team_id = t.id AND x.coach_id = c.id) ORDER BY t.id, c.id LIMIT 1',
+                $this->clubId,
+                $this->seasonId,
+            ),
+            admin: true,
+        );
+        $parts = explode('|', $pair);
+        if (2 !== \count($parts)) {
+            throw new RuntimeException('aucune équipe et aucun coach libres pour un adjoint — la base est-elle seedée ?');
+        }
+        $this->assistantLinkId = $this->idOf($this->apiPost('team_coaches', ['teamId' => $parts[0], 'coachId' => $parts[1], 'role' => 'ASSISTANT'], $this->token), 'coach adjoint');
+    }
+
+    #[Then('/^le planning de saison (?P<verdict>est|n\'est pas) à revoir$/u')]
+    public function lePlanningDeSaisonDuClubEstARevoir(string $verdict): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->soclePlanId()), $this->token);
+        if (('est' === $verdict) !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('le planning de saison, généré, %s à revoir (HTTP %d, structureChanged = %s)', 'est' === $verdict ? 'devrait être' : 'ne devrait pas être', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
+    #[Then('le planning de période à venir, jamais généré, n\'est pas à revoir')]
+    public function lePlanningAVenirJamaisGenereNEstPasARevoir(): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->futurePlanId), $this->token);
+        if (200 !== $plan['status'] || false !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('une période jamais générée n\'est jamais marquée (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
         }
     }
 
@@ -952,6 +1021,44 @@ final class SoclePlansContext extends BaseContext
         }
     }
 
+    /**
+     * Lot 12, PR 2 (lignes 7 et 8 du plan, §7 bis) : seule une période déjà générée se marque. Février reçoit une version
+     * (la transcription, sans solve) ; Pâques naît sans version. Témoin : aucune marque avant le geste.
+     */
+    #[Given('des vacances de février préparées avec une version, et des vacances de Pâques jamais générées')]
+    public function desVacancesDeFevrierAvecVersionEtPaquesJamaisGenerees(): void
+    {
+        $this->desVacancesDeFevrierPreparees();
+        $this->periodPlanId = $this->februaryPlanId;
+        $this->periodVersionId = $this->transcribeSmallClubSocleToPlan($this->februaryPlanId);
+        $this->easterPlanId = $this->holidayPlanBornNow('Vacances de Pâques (bulle)', $this->smallClubFutureMonday(70, 5));
+        $this->dbalExec(\sprintf('UPDATE schedule_plan SET structure_changed_at = NULL WHERE id IN (\'%s\', \'%s\', \'%s\')', $this->soclePlanId(), $this->februaryPlanId, $this->easterPlanId), admin: true);
+        $versions = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE schedule_plan_id = \'%s\'', $this->easterPlanId), admin: true);
+        if ('0' !== $versions) {
+            throw new RuntimeException(\sprintf('témoin : les vacances de Pâques ne devraient avoir aucune version ; lu : %s', $versions));
+        }
+    }
+
+    /** Lot 12, PR 2 (ligne 8 du plan) : créer un objet marque aussi le planning de saison généré, où il arrive coché. */
+    #[Then('le planning de saison affiche « à revoir »')]
+    public function lePlanningDeSaisonEstARevoir(): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->soclePlanId()), $this->token);
+        if (true !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('le planning de saison, généré, où l\'objet créé arrive coché, devrait être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
+    /** Lot 12, PR 2 (ligne 7 du plan) : une période jamais générée n'est jamais marquée, quel que soit l'objet écrit. */
+    #[Then('les vacances de Pâques, jamais générées, n\'affichent pas « à revoir »')]
+    public function lesVacancesDePaquesNeSontPasARevoir(): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->easterPlanId), $this->token);
+        if (200 !== $plan['status'] || false !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('les vacances de Pâques, sans version, ne devraient pas être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
     /** Le geste de la case au planning de saison, puis « Valider ces modifications » (l'annonce, puis la validation sur son jeton). */
     #[When('/^je (?P<geste>décoche|recoche) « (?P<name>[^»]+) » du planning de saison et valide$/u')]
     public function jeTouchLaCaseDuPlanningDeSaisonEtValide(string $geste, string $name): void
@@ -1196,15 +1303,14 @@ final class SoclePlansContext extends BaseContext
     #[Given('le coach principal d\'une équipe est changé, sans valider')]
     public function leCoachPrincipalDUneEquipeEstChange(): void
     {
-        // Une équipe tenue par UN coach principal, dont le lien est dans la copie de la version en vigueur, et un autre
-        // coach du club qui ne l'entraîne pas. Le geste du Wizard : retirer le lien, poser le nouveau.
+        // Une équipe tenue par UN coach principal, et un autre coach du club qui ne l'entraîne pas. Le geste du Wizard :
+        // retirer le lien, poser le nouveau. Lot 12, PR 2 : la copie de la version ne porte plus la structure, le lien se
+        // lit dans la structure seule.
         $row = $this->dbalScalar(
             \sprintf(
                 'SELECT tc.id || \'|\' || tc.team_id || \'|\' || tc.coach_id || \'|\' || tc.season_id || \'|\' || tc.created_at::text AS behatval FROM team_coach tc'
-                . ' JOIN schedule_state ss ON ss.schedule_id = \'%s\''
-                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\' AND jsonb_exists(ss.data::jsonb -> \'TeamCoach\', tc.id::text)'
+                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
                 . ' AND (SELECT COUNT(*) FROM team_coach o WHERE o.team_id = tc.team_id AND o.role = \'MAIN\') = 1 ORDER BY tc.id LIMIT 1',
-                $this->chosenAtEntry,
                 $this->clubId,
                 $this->seasonId,
             ),
@@ -1788,6 +1894,22 @@ final class SoclePlansContext extends BaseContext
         }
         if ('' !== $this->startedEntryId) {
             $this->dbalExec(\sprintf('DELETE FROM calendar_entry WHERE id=\'%s\'', $this->startedEntryId), admin: true);
+        }
+
+        if ('' !== $this->assistantLinkId) {
+            $this->dbalExec(\sprintf('DELETE FROM team_coach WHERE id=\'%s\'', $this->assistantLinkId), admin: true);
+        }
+        // Lot 12, PR 2 : la marque que les gestes du scénario ont posée sur le planning de saison du club de démonstration part.
+        if ('' !== $this->seasonMarkAtEntry && '' !== $this->clubId) {
+            $this->dbalExec(
+                \sprintf(
+                    'UPDATE schedule_plan SET structure_changed_at = %s WHERE club_id=\'%s\' AND type=\'SEASON\' AND season_id=\'%s\'',
+                    'null' === $this->seasonMarkAtEntry ? 'NULL' : \sprintf('\'%s\'', $this->seasonMarkAtEntry),
+                    $this->clubId,
+                    $this->seasonId,
+                ),
+                admin: true,
+            );
         }
 
         $this->teardownSmallClub();

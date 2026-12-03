@@ -17,7 +17,9 @@ use App\Enum\ScheduleStatus;
 use App\Enum\TeamCoachRole;
 use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
+use App\Plans\StructureMark;
 use App\Service\EngineClient;
+use App\Service\EntityCascadeDeleter;
 use App\Service\PeriodPlanTranscriber;
 use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
@@ -29,29 +31,35 @@ use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
 /**
- * Promesse (chantier « bulle », PR 2, ligne 11 du plan, ADR-0008 décision 3) : un changement de structure validé
- * (« Valider ces modifications ») marque « La structure du club a changé : ce planning est à revoir » les plans de
- * période NON TERMINÉS où l'équipe ou le gymnase concerné est coché — jamais une période où il est écarté, jamais une
- * période terminée, jamais le planning de saison qu'on valide ; et seule une version RÉUSSIE du plan, NÉE APRÈS la
- * marque, l'éteint (une génération lancée avant et finie après, ou en échec, n'éteint rien ; une transcription réussie
- * l'éteint).
+ * Promesse (lot 12, PR 2, lignes 7, 9, 12, 30 et 31 du plan) : une écriture de structure — par l'écran, une commande ou
+ * un import FFBB, hors requête HTTP comprise — marque « La structure du club a changé : ce planning est à revoir » tout
+ * plan de la saison, planning de saison compris, NON TERMINÉ, qui a déjà une version réussie et où l'objet est coché ;
+ * jamais une période où il est écarté, terminée ou jamais générée ; jamais un renommage, un adjoint, le destinataire des
+ * vœux, l'ordre seul ni un rang réécrit à la même valeur ; jamais un seed (`StructureMark::withoutMarking`). La
+ * validation ne marque plus rien : elle éteint la marque du plan validé. Seule une version RÉUSSIE du plan, NÉE APRÈS la
+ * marque, l'éteint aussi (une génération lancée avant et finie après, ou en échec, n'éteint rien ; une transcription
+ * réussie l'éteint).
  *
  * Décor : `LoadsVersionDecorTrait` — un club de démonstration dont le jour est le 20/02/2027 (`ClubDay`), une saison
- * 2026-2027, l'équipe SM1 tenue par Alix, le gymnase Nord, le planning de saison en vigueur avec sa copie ; puis trois
+ * 2026-2027, l'équipe SM1 tenue par Alix, le gymnase Nord, le planning de saison en vigueur avec sa copie ; puis quatre
  * périodes nées du geste (`provisionPeriodPlan`) : Noël (19/12 → 03/01, terminée), février (13/02 → 28/02, en cours,
- * SM1 et Nord cochés), Pâques (10/04 → 25/04, à venir, SM1 et Nord écartés). La marque se lit dans sa colonne
- * (`schedule_plan.structure_changed_at`, contrat du plan §5).
+ * SM1 et Nord cochés), Pâques (10/04 → 25/04, à venir, SM1 et Nord écartés) — chacune avec une version réussie — et le
+ * pont de l'Ascension (06/05 → 09/05, à venir, tout coché, jamais généré). La marque se lit dans sa colonne
+ * (`schedule_plan.structure_changed_at`).
  *
  * Les autres écrivains de la marque : la suppression (`Integration/Service/DeletionImpactParityTest`, et le scénario de
- * `supprimer-emporte-ce-qui-en-depend.feature`), la ligne posée décochée d'un objet créé ensuite
- * (`chaque-planning-vit-dans-sa-bulle.feature`). « J'ai vu » : `Integration/Api/SchedulePlanAlertSeenTest`. Le geste
- * de bout en bout (coach principal remplacé puis validé) : `valider-des-modifications-sans-regenerer.feature`.
+ * `supprimer-emporte-ce-qui-en-depend.feature`), la passerelle (`les-passerelles-vivent-dans-la-structure.feature`).
+ * Jumeau Behat de la règle (un cas qui marque, un qui ne marque pas) : `chaque-planning-vit-dans-sa-bulle.feature`,
+ * scénario « Une écriture de structure marque les plannings générés où l'objet est coché » ; ici, tous les cas
+ * (logique à nombreux cas). Le geste de bout en bout (« Ne pas retravailler ») : `valider-des-modifications-sans-regenerer.feature`.
+ * Isolation entre clubs : `Security/PlanCompositionTenantIsolationTest`.
  */
 #[Group('integration')]
 final class StructureChangeMarkTest extends WebTestCase
@@ -77,7 +85,7 @@ final class StructureChangeMarkTest extends WebTestCase
 
     private string $venueId = '';
 
-    /** @var array{christmas: string, february: string, easter: string} */
+    /** @var array{christmas: string, february: string, easter: string, never: string} */
     private array $plans;
 
     /** @return iterable<string, array{Closure(self): void}> */
@@ -85,6 +93,9 @@ final class StructureChangeMarkTest extends WebTestCase
     {
         yield 'équipe : son rang change' => [static function (self $test): void {
             $test->changeTheTeamRank();
+        }];
+        yield 'équipe : sa catégorie change' => [static function (self $test): void {
+            $test->changeTheTeamCategory();
         }];
         yield 'gymnase : il devient divisible' => [static function (self $test): void {
             $test->makeTheVenueSplittable();
@@ -97,68 +108,162 @@ final class StructureChangeMarkTest extends WebTestCase
         }];
     }
 
+    /** @return iterable<string, array{Closure(self): void}> */
+    public static function writesThatChangeNoStructure(): iterable
+    {
+        yield 'équipe : renommée' => [static function (self $test): void {
+            $test->scopeGucToClub($test->clubId);
+            $test->loadTeamEntity()->setName('SM1 renommée');
+            $test->em->flush();
+        }];
+        yield 'équipe : son ordre seul change' => [static function (self $test): void {
+            $test->scopeGucToClub($test->clubId);
+            $test->loadTeamEntity()->setTierOrder(5);
+            $test->em->flush();
+        }];
+        yield 'équipe : son rang réécrit à la même valeur' => [static function (self $test): void {
+            $test->scopeGucToClub($test->clubId);
+            $test->loadTeamEntity()->setPriorityTierId(1);
+            $test->em->flush();
+        }];
+        yield 'coach adjoint : ajouté' => [static function (self $test): void {
+            $test->addACoach(TeamCoachRole::ASSISTANT);
+        }];
+        yield 'coach principal : il devient destinataire des vœux' => [static function (self $test): void {
+            $test->scopeGucToClub($test->clubId);
+            $test->mainLink()->setWishRecipient(true);
+            $test->em->flush();
+        }];
+    }
+
     /**
-     * Les quatre familles de structure (`Team`, `Venue`, `TeamCoach`, `CoachPlayerMembership`) : validée, la
-     * modification marque février (en cours, objet coché), pas Pâques (objet écarté), pas Noël (terminée), pas le
-     * planning de saison.
+     * Les quatre familles de structure (`Team`, `Venue`, `TeamCoach`, `CoachPlayerMembership`) : l'écriture elle-même,
+     * ORM et hors requête HTTP, sans aucune validation, marque le planning de saison et février (non terminés, générés,
+     * objet coché) ; ni Pâques (objet écarté), ni Noël (terminée), ni l'Ascension (jamais générée).
      *
      * @param Closure(self): void $change
      */
     #[DataProvider('structureChanges')]
-    public function testAValidatedStructureChangeMarksOnlyTheUnfinishedPeriodsWhereItsObjectIsChecked(Closure $change): void
+    public function testAStructureWriteMarksTheGeneratedUnfinishedPlansWhereItsObjectIsChecked(Closure $change): void
     {
         $change($this);
 
-        $this->validatePendingChanges();
-
         self::assertSame(
-            ['season' => false, 'christmas' => false, 'february' => true, 'easter' => false],
+            ['season' => true, 'christmas' => false, 'february' => true, 'easter' => false, 'never' => false],
             $this->marks(),
-            'seule février (en cours, objet coché) est « à revoir » : ni Pâques (écarté), ni Noël (terminée), ni le planning de saison',
+            'saison et février sont « à revoir » ; ni Pâques (écarté), ni Noël (terminée), ni l\'Ascension (jamais générée)',
         );
     }
 
     /**
-     * L'autre guichet de la validation, « régénérer puis valider » (`POST /api/schedules/{id}/validate`) : le coach
-     * principal remplacé marque février aussi, et seulement février.
+     * Ce qui n'est pas une structure que le solveur lit — un nom, un adjoint, le destinataire des vœux, l'ordre seul, un
+     * rang réécrit à la même valeur — ne marque aucun planning.
+     *
+     * @param Closure(self): void $write
      */
-    public function testValidatingARegeneratedVersionMarksTheSamePeriods(): void
+    #[DataProvider('writesThatChangeNoStructure')]
+    public function testAWriteThatChangesNoStructureMarksNothing(Closure $write): void
     {
-        $this->replaceTheMainCoach();
-        $regenerated = $this->loadVersionOf($this->soclePlanId);
-        $this->makeLoaded($regenerated);
-        $this->em->flush();
+        $write($this);
 
-        $this->call('POST', '/api/schedules/' . $regenerated->getId() . '/validate');
-        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
-
-        self::assertSame(['season' => false, 'christmas' => false, 'february' => true, 'easter' => false], $this->marks(), 'valider la version régénérée marque février seule');
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => false, 'easter' => false, 'never' => false], $this->marks(), 'aucun planning n\'est « à revoir »');
     }
 
     /**
-     * Le deuxième écrivain (ligne 10 du plan) : une équipe créée après la naissance des périodes y arrive décochée et marque
-     * les périodes non terminées (février, Pâques), pas Noël (terminée), pas le planning de saison où elle naît cochée.
+     * « Régénérer puis valider » (`POST /api/schedules/{id}/validate`) : la validation ne marque plus rien, elle éteint la
+     * marque du planning de saison validé ; février, marqué par l'écriture, le reste (son propre geste). La version
+     * régénérée est née avant le changement : son succès n'éteint rien, seule la validation éteint.
+     */
+    public function testValidatingClearsTheSeasonMarkAndLeavesThePeriodMarked(): void
+    {
+        $regenerated = $this->regeneratedSeasonVersionBornAnHourAgo();
+        $this->replaceTheMainCoach();
+        self::assertSame(['season' => true, 'christmas' => false, 'february' => true, 'easter' => false, 'never' => false], $this->marks(), 'témoin : l\'écriture a marqué saison et février');
+
+        $this->call('POST', '/api/schedules/' . $regenerated . '/validate');
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => true, 'easter' => false, 'never' => false], $this->marks(), 'valider éteint la saison, février reste « à revoir »');
+    }
+
+    /** Valider ne marque aucun plan : marques effacées après le changement de coach, la validation n'en pose aucune. */
+    public function testValidatingMarksNoPlan(): void
+    {
+        $regenerated = $this->regeneratedSeasonVersionBornAnHourAgo();
+        $this->replaceTheMainCoach();
+        $this->scopeGucToClub($this->clubId);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = NULL WHERE club_id = ?', [$this->clubId]);
+
+        $this->call('POST', '/api/schedules/' . $regenerated . '/validate');
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => false, 'easter' => false, 'never' => false], $this->marks(), 'valider ne marque aucune période');
+    }
+
+    /**
+     * Une équipe créée après la naissance des périodes marque les plans générés non terminés : le planning de saison (où
+     * elle naît cochée), février et Pâques (où elle arrive décochée) ; ni Noël (terminée), ni l'Ascension (jamais générée).
      * Angle second, sur un axe §7.1 (cycle des plans), qui seul couvre la période terminée ; jumeau Behat :
      * `chaque-planning-vit-dans-sa-bulle.feature`, scénario « Une équipe ou un gymnase créé après la naissance d'une
      * période y arrive décoché ».
      */
-    public function testATeamCreatedAfterTheBirthMarksTheUnfinishedPeriodsItArrivesUncheckedIn(): void
+    public function testATeamCreatedAfterTheBirthMarksTheGeneratedUnfinishedPlans(): void
     {
         $this->loadTeam('U15 créée en cours de saison');
 
-        self::assertSame(['season' => false, 'christmas' => false, 'february' => true, 'easter' => true], $this->marks(), 'les périodes non terminées où elle arrive décochée sont « à revoir »');
+        self::assertSame(['season' => true, 'christmas' => false, 'february' => true, 'easter' => true, 'never' => false], $this->marks(), 'les plans générés non terminés sont « à revoir », jamais une période jamais générée');
+    }
+
+    /**
+     * Un seed rejoué sur un club qui a des versions (ligne 31) : sous `withoutMarking`, changer un coach, créer une équipe
+     * et en supprimer une ne marque aucun planning ; la marque est rétablie après — une écriture suivante marque.
+     */
+    public function testWritesUnderWithoutMarkingMarkNothingAndMarkingResumesAfter(): void
+    {
+        $mark = self::getContainer()->get(StructureMark::class);
+        $result = $mark->withoutMarking(function (): string {
+            $this->replaceTheMainCoach();
+            $created = $this->loadTeam('U17 du seed');
+            $this->scopeGucToClub($this->clubId);
+            self::getContainer()->get(EntityCascadeDeleter::class)->purgeChildrenOfTeam($created);
+            $this->em->remove($created);
+            $this->em->flush();
+
+            return 'seedé';
+        });
+
+        self::assertSame('seedé', $result, 'withoutMarking rend la valeur du seed');
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => false, 'easter' => false, 'never' => false], $this->marks(), 'un seed ne marque aucun planning');
+
+        $this->changeTheTeamRank();
+        self::assertTrue($this->marks()['season'], 'après le seed, une écriture marque de nouveau');
+    }
+
+    /** Un seed qui échoue en cours de route ne laisse pas la marque éteinte : une écriture suivante marque. */
+    public function testMarkingResumesAfterASeedThatThrows(): void
+    {
+        $mark = self::getContainer()->get(StructureMark::class);
+        try {
+            $mark->withoutMarking(static function (): never {
+                throw new RuntimeException('seed interrompu');
+            });
+            self::fail('l\'exception du seed remonte');
+        } catch (RuntimeException $interrupted) {
+            self::assertSame('seed interrompu', $interrupted->getMessage());
+        }
+
+        $this->changeTheTeamRank();
+        self::assertTrue($this->marks()['season'], 'après un seed interrompu, une écriture marque de nouveau');
     }
 
     /**
      * Une version de février née AVANT la marque, générée et finie après, n'éteint rien ; une version née après, réussie,
-     * l'éteint (témoin positif : sans lui, « n'éteint rien » serait vrai d'une extinction jamais écrite). La version d'avant
-     * est un brouillon pendant la validation : « Valider ces modifications » est refusé tant qu'une génération court.
+     * l'éteint (témoin positif : sans lui, « n'éteint rien » serait vrai d'une extinction jamais écrite).
      */
     public function testOnlyASuccessfulVersionBornAfterTheMarkClearsIt(): void
     {
         $before = $this->draftVersionOf($this->plans['february'], new DateTimeImmutable('-1 hour'));
         $this->replaceTheMainCoach();
-        $this->validatePendingChanges();
         $this->markDatesFromAMinuteAgo($this->plans['february']);
 
         $this->generate($before, self::ENGINE_COMPLETED);
@@ -172,7 +277,6 @@ final class StructureChangeMarkTest extends WebTestCase
     public function testAFailedGenerationDoesNotClearTheMark(): void
     {
         $this->replaceTheMainCoach();
-        $this->validatePendingChanges();
         $this->markDatesFromAMinuteAgo($this->plans['february']);
 
         $this->generate($this->draftVersionOf($this->plans['february']), self::ENGINE_FAILED);
@@ -184,7 +288,6 @@ final class StructureChangeMarkTest extends WebTestCase
     public function testATranscriptionClearsTheMark(): void
     {
         $this->replaceTheMainCoach();
-        $this->validatePendingChanges();
         $this->markDatesFromAMinuteAgo($this->plans['february']);
 
         $this->scopeGucToClub($this->clubId);
@@ -231,16 +334,56 @@ final class StructureChangeMarkTest extends WebTestCase
             'christmas' => $this->periodPlan('Vacances de Noël', '2026-12-19', '2027-01-03'),
             'february' => $this->periodPlan('Vacances de février', '2027-02-13', '2027-02-28'),
             'easter' => $this->periodPlan('Vacances de Pâques', '2027-04-10', '2027-04-25'),
+            'never' => $this->periodPlan('Pont de l\'Ascension', '2027-05-06', '2027-05-09'),
         ];
         $this->scopeGucToClub($this->clubId);
         $this->teamLine($this->plans['easter'], $this->teamId)->setParticipating(false);
         $this->venueLine($this->plans['easter'], $this->venueId)->setParticipating(false);
         $this->em->flush();
-        foreach (['christmas', 'february'] as $period) {
+        foreach (['christmas', 'february', 'easter'] as $generated) {
+            $this->loadVersionOf($this->plans[$generated]);
+        }
+        foreach (['christmas', 'february', 'never'] as $period) {
             self::assertTrue($this->teamLine($this->plans[$period], $this->teamId)->isParticipating(), 'témoin : SM1 est cochée dans ' . $period);
             self::assertTrue($this->venueLine($this->plans[$period], $this->venueId)->isParticipating(), 'témoin : Nord est coché dans ' . $period);
         }
-        self::assertSame(['season' => false, 'christmas' => false, 'february' => false, 'easter' => false], $this->marks(), 'témoin : aucun plan n\'est marqué avant le changement');
+        self::assertSame(['season' => false, 'christmas' => false, 'february' => false, 'easter' => false, 'never' => false], $this->marks(), 'témoin : aucun plan n\'est marqué avant le changement');
+    }
+
+    /** Une version réussie du planning de saison, chargée, née une heure avant le changement qui suit. */
+    private function regeneratedSeasonVersionBornAnHourAgo(): string
+    {
+        $regenerated = $this->loadVersionOf($this->soclePlanId);
+        $this->makeLoaded($regenerated);
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule SET created_at = now() - interval \'1 hour\' WHERE id = ?', [$regenerated->getId()]);
+
+        return $regenerated->getId();
+    }
+
+    private function changeTheTeamCategory(): void
+    {
+        $this->scopeGucToClub($this->clubId);
+        $this->loadTeamEntity()->setSportCategoryId($this->categoryIds['U15']);
+        $this->em->flush();
+    }
+
+    private function addACoach(TeamCoachRole $role): void
+    {
+        $this->scopeGucToClub($this->clubId);
+        $coach = $this->newCoach($this->clubId, $this->seasonId, 'Dany', 'Adjoint');
+        $this->em->persist($coach);
+        $this->em->flush();
+        $this->em->persist((new TeamCoach)->setClubId($this->clubId)->setSeasonId($this->seasonId)->setTeamId($this->teamId)->setCoachId($coach->getId())->setRole($role));
+        $this->em->flush();
+    }
+
+    private function mainLink(): TeamCoach
+    {
+        $link = $this->em->getRepository(TeamCoach::class)->findOneBy(['teamId' => $this->teamId, 'role' => TeamCoachRole::MAIN]);
+        self::assertInstanceOf(TeamCoach::class, $link);
+
+        return $link;
     }
 
     private function changeTheTeamRank(): void
@@ -288,18 +431,6 @@ final class StructureChangeMarkTest extends WebTestCase
         self::assertInstanceOf(Team::class, $team);
 
         return $team;
-    }
-
-    /** « Valider ces modifications » : l'annonce, puis le geste sur le jeton de la liste vue (200). */
-    private function validatePendingChanges(): void
-    {
-        $this->call('GET', '/api/schedule_plans/' . $this->soclePlanId . '/pending-impact');
-        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
-        $token = $this->decoded()['changesToken'] ?? null;
-        self::assertIsString($token, 'témoin : une modification de structure attend la validation');
-
-        $this->call('POST', '/api/schedule_plans/' . $this->soclePlanId . '/apply-pending-changes', ['confirmChanges' => $token]);
-        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
     }
 
     /** Un plan de période né du geste, pour une entrée de vacances datée. */
@@ -364,10 +495,10 @@ final class StructureChangeMarkTest extends WebTestCase
             'UPDATE schedule_plan SET structure_changed_at = structure_changed_at - interval \'1 minute\' WHERE id = ?',
             [$planId],
         );
-        self::assertTrue($this->marks()['february'], 'témoin : février est marqué après la validation');
+        self::assertTrue($this->marks()['february'], 'témoin : février est marqué après l\'écriture de structure');
     }
 
-    /** @return array{season: bool, christmas: bool, february: bool, easter: bool} */
+    /** @return array{season: bool, christmas: bool, february: bool, easter: bool, never: bool} */
     private function marks(): array
     {
         $marks = [];
@@ -386,13 +517,5 @@ final class StructureChangeMarkTest extends WebTestCase
             'CONTENT_TYPE' => 'application/json',
             'HTTP_ACCEPT' => 'application/json',
         ], 'GET' === $method ? null : json_encode((object) $body, \JSON_THROW_ON_ERROR));
-    }
-
-    /** @return array<string, mixed> */
-    private function decoded(): array
-    {
-        $decoded = json_decode($this->client->getResponse()->getContent() ?: '{}', true);
-
-        return \is_array($decoded) ? $decoded : [];
     }
 }
