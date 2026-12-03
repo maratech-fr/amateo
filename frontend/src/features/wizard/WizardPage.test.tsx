@@ -277,7 +277,7 @@ describe("Wizard (integration)", () => {
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
 
       // Sur l'ÉCRAN : l'étape Gymnases est rendue…
-      expect(await screen.findByText(/Ajoutez vos gymnases/)).toBeInTheDocument();
+      expect(await screen.findByText(WIZARD_TEXTS.venuesIntro)).toBeInTheDocument();
       // …et sur l'OBJET : l'éditeur du créneau s1 est ouvert. C'EST le cœur du lot — sans
       // positionnement, l'écran serait là mais pas l'objet (falsification).
       expect(await screen.findByText("Modifier le créneau")).toBeInTheDocument();
@@ -288,7 +288,7 @@ describe("Wizard (integration)", () => {
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=ghost" });
 
-      expect(await screen.findByText(/Ajoutez vos gymnases/)).toBeInTheDocument();
+      expect(await screen.findByText(WIZARD_TEXTS.venuesIntro)).toBeInTheDocument();
       expect(screen.queryByText("Modifier le créneau")).not.toBeInTheDocument();
     });
 
@@ -331,7 +331,7 @@ describe("Wizard (integration)", () => {
         vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
-        await screen.findByText(/Ajoutez vos gymnases/);
+        await screen.findByText(WIZARD_TEXTS.venuesIntro);
         expect(screen.queryByRole("button", { name: /Retour à/ })).not.toBeInTheDocument();
       });
 

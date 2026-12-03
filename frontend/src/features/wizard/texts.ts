@@ -174,7 +174,7 @@ export const WIZARD_TEXTS = {
   salleAlreadyLinked: "Cette salle FFBB est déjà liée à un de vos gymnases.",
   venueNameTaken: "Un gymnase porte déjà ce nom — utilisez l'existant, ou choisissez un autre nom.",
   venueAdded: (name: string) => `Gymnase « ${name} » ajouté.`,
-  venuesIntro: "Ajoutez vos gymnases, puis cliquez dans la grille pour poser les créneaux de disponibilité (jour + heure). Un gymnase sans créneau ne peut pas être utilisé.",
+  venuesIntro: "Choisissez un gymnase, puis cliquez dans sa grille pour poser ses créneaux d'entraînement (jour + heure) ou ses occupations ; ses accès aux matchs se règlent en dessous. Un gymnase sans créneau ni accès aux matchs ne peut pas être utilisé.",
   // Chantier G — libellé du bouton d'ouverture de l'import du parc par IA (Équipes ET Gymnases).
   importParcWithAi: "Importer mon parc avec l'IA",
   addVenuesSectionTitle: "Ajouter des gymnases",
