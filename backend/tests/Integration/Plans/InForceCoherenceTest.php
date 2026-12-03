@@ -105,7 +105,7 @@ final class InForceCoherenceTest extends KernelTestCase
 
     /**
      * Lot 12 : une règle de coach touche les séances des équipes que ce coach tient ou où il joue AUJOURD'HUI — la
-     * structure atteint le contrôle sans validation. [écriture de structure, coach de la règle, séances (n) soumises]
+     * structure atteint le contrôle sans validation. [écriture de structure, coach de la règle, séances (n) soumises].
      *
      * @return iterable<string, array{string, string, list<int>}>
      */

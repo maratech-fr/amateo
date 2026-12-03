@@ -287,7 +287,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
             if (\is_array($line)) {
                 ksort($line); // l'ordre des clés n'est pas une promesse : la conversion du lot 12 réécrit la copie
             }
-            self::assertSame(['closureLifted' => false, 'dayOverrides' => null, 'participates' => true, 'venueId' => $venueId], $line,\sprintf('la copie de %s porte la ligne du gymnase %s, au même identifiant que la ligne vivante', $version, $venueId));
+            self::assertSame(['closureLifted' => false, 'dayOverrides' => null, 'participates' => true, 'venueId' => $venueId], $line, \sprintf('la copie de %s porte la ligne du gymnase %s, au même identifiant que la ligne vivante', $version, $venueId));
         }
         foreach ($copy['Venue'] ?? [] as $venueId => $row) {
             self::assertIsArray($row);
