@@ -32,6 +32,12 @@ final readonly class PlanChanges
     public const array STRUCTURE_FAMILIES = ['Team', 'Venue', 'TeamCoach', 'CoachPlayerMembership'];
 
     /**
+     * Les lignes de composition d'un planning (équipe, gymnase, case de passerelle) : une ligne née depuis la copie et
+     * décochée appartient à un objet créé depuis, que « Charger » laisse décoché — elle n'est pas un réglage perdu.
+     */
+    private const array COMPOSITION_FAMILIES = ['PlanTeam', 'PlanVenue', 'PlanTeamLink'];
+
+    /**
      * @param list<array{family: string, count: int, cold: bool}>                                             $lines
      * @param array<string, array<string, array{0: array<string, mixed>|null, 1: array<string, mixed>|null}>> $rows  famille => id => [avant, après]
      */
@@ -48,6 +54,28 @@ final readonly class PlanChanges
         foreach ($this->lines as $line) {
             if ($line['cold']) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Vrai si un RÉGLAGE du planning change (lot 12) : une ligne hors des familles de structure
+     * ({@see self::STRUCTURE_FAMILIES}), sauf une ligne de composition née depuis et décochée
+     * ({@see self::COMPOSITION_FAMILIES}). C'est ce que « Charger » perdrait.
+     */
+    public function changesSettings(): bool
+    {
+        foreach ($this->rows as $family => $rows) {
+            if (\in_array($family, self::STRUCTURE_FAMILIES, true)) {
+                continue;
+            }
+            foreach ($rows as [$before, $after]) {
+                $bornUnchecked = null === $before && \is_array($after) && false === ($after['participates'] ?? null);
+                if (!$bornUnchecked || !\in_array($family, self::COMPOSITION_FAMILIES, true)) {
+                    return true;
+                }
             }
         }
 

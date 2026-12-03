@@ -7,6 +7,9 @@ namespace App\Controller;
 use App\Access\Audience;
 use App\Access\ClubFunction;
 use App\Access\Module;
+use App\Plans\PendingChanges;
+use App\Plans\PlanChanges;
+use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -22,6 +25,8 @@ use Throwable;
  * générée (socle) ou transcrite (période) pose : empreinte identique ⇒ la structure n'a pas bougé
  * depuis la version pointée (bouton « Régénérer » honnêtement grisé) ; différente ⇒ elle a bougé.
  * La dérivation vit en MAISON UNIQUE dans {@see SchedulePlanProvisioner::structureHashOfPlan}.
+ * Elle sert aussi `unsavedSettings` : la fenêtre de « Charger » annonce des réglages perdus sur ce seul signal, jamais
+ * sur l'écart d'empreintes (qui couvre la structure, lue du jour).
  *
  * ── LECTURE, ouverte au Membre ─────────────────────────────────────────────────────────────────
  * PAS de garde management (patron {@see SocleDeviationController}), PAS d'écriture (ni persist ni
@@ -40,6 +45,8 @@ final class SchedulePlanStructureHashController extends AbstractController
     public function __construct(
         private readonly RequestStack $requestStack,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
+        private readonly PendingChanges $pendingChanges,
+        private readonly PlanStates $planStates,
     ) {}
 
     #[Route('/api/schedule_plans/{id}/structure-hash', name: 'api_schedule_plan_structure_hash', methods: ['GET'])]
@@ -56,6 +63,23 @@ final class SchedulePlanStructureHashController extends AbstractController
             return $this->json(['error' => 'Plan introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        return $this->json(['currentStructureHash' => $this->schedulePlanProvisioner->structureHashOfPlan($id)]);
+        return $this->json([
+            'currentStructureHash' => $this->schedulePlanProvisioner->structureHashOfPlan($id),
+            'unsavedSettings' => $this->unsavedSettings($id),
+        ]);
+    }
+
+    /**
+     * Ce que « Charger » perdrait : un réglage du planning qui diffère de la copie de sa version chargée
+     * ({@see PlanChanges::changesSettings}). Faux sans version chargée ou sans copie.
+     */
+    private function unsavedSettings(string $planId): bool
+    {
+        $loaded = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
+        if (null === $loaded || !$this->planStates->has($loaded)) {
+            return false;
+        }
+
+        return $this->pendingChanges->changesOf($planId, $loaded)->changesSettings();
     }
 }
