@@ -581,8 +581,8 @@ final class InForceDoorTest extends TestCase
     /**
      * Les violations d'un fichier dans la portée des racines : [ligne, forme, méthode].
      *
-     * @param list<class-string> $families
-     * @param list<string>|null                                          $roots      null = toutes les méthodes, constructeur excepté
+     * @param list<class-string>                                          $families
+     * @param list<string>|null                                           $roots      null = toutes les méthodes, constructeur excepté
      * @param array<string, array{0: class-string, 1: string, 2: string}> $exceptions méthode => [famille, appel de dépôt, raison]
      *
      * @return list<array{0: int, 1: string, 2: string}>
@@ -662,7 +662,7 @@ final class InForceDoorTest extends TestCase
     /**
      * `F::class` en position `$i` est-il exactement la lecture exceptée : `getRepository(F::class)->appel(` ?
      *
-     * @param list<array{0: int, 1: string, 2: int}>          $tokens
+     * @param list<array{0: int, 1: string, 2: int}>            $tokens
      * @param array{0: class-string, 1: string, 2: string}|null $exception
      */
     private function isNamedException(array $tokens, int $i, string $class, ?array $exception): bool
