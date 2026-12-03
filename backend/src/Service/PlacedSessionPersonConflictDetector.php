@@ -55,8 +55,9 @@ use Doctrine\ORM\EntityManagerInterface;
  * amont, dans la construction des « personnes présentes », jamais dans la règle partagée.
  *
  * Même feed, autre question (`absences`) : sur la version AFFICHÉE, une séance dont aucun coach attendu
- * n'est disponible à son début. Elle lit les règles de CETTE version : permanentes pour le socle, celles
- * de la période pour un plan de période.
+ * n'est disponible à son début. Ses règles : pour la version en vigueur du socle, les permanentes figées à
+ * la validation (porte de l'en vigueur) ; pour une autre version du socle, les permanentes de travail du plan ;
+ * pour un plan de période, celles de la période.
  *
  * Tenant : la structure (équipes, gymnases, liens équipe-coach, coachs-joueurs) se lit du jour
  * ({@see LiveStructure}, club et saison explicites) ; le pointeur, les règles et les groupes du socle par
@@ -204,10 +205,12 @@ final class PlacedSessionPersonConflictDetector
         }
 
         if ($this->schedulePlanProvisioner->isSeasonSchedule($schedule)) {
-            $constraints = array_values(array_filter(
-                $this->inForce->rows($seasonId, Constraint::class),
-                static fn (Constraint $constraint): bool => null === $constraint->getCalendarEntryId(),
-            ));
+            $constraints = $this->inForce->socleVersionId($seasonId) === $schedule->getId()
+                ? array_values(array_filter(
+                    $this->inForce->rows($seasonId, Constraint::class),
+                    static fn (Constraint $constraint): bool => null === $constraint->getCalendarEntryId(),
+                ))
+                : $this->entityManager->getRepository(Constraint::class)->permanentOfPlan((string) $schedule->getSchedulePlanId());
             $planId = $schedule->getSchedulePlanId();
         } else {
             $planId = (string) $schedule->getSchedulePlanId();
