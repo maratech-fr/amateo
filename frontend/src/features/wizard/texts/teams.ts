@@ -146,7 +146,6 @@ export const TEAMS_TEXTS = {
   planSessionsLabel: "séances",
   planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
   planLinesLoadError: "Impossible de charger les équipes de ce planning.",
-  structureLinkLeadDelete: "Pour supprimer une équipe, rendez-vous dans",
   structureLinkLeadPeriod: "Pour créer, renommer ou supprimer une équipe, rendez-vous dans",
   periodIntroClosure: "Tout le club reste actif sur cette période ; décochez les équipes qui ne s'entraînent pas (ex. loisir).",
   periodIntroHoliday:

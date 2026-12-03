@@ -187,8 +187,8 @@ export function VenuesStep() {
     }
     return null === planId ? <PeriodPlanOpener calendarEntryId={calendarEntryId} /> : <PeriodVenuesEditor calendarEntryId={calendarEntryId} schedulePlanId={planId} />;
   }
-  // Le parcours guidé : le club n'a encore rien généré ; ensuite, la corbeille vit dans « Structure du club ».
-  return <VenuesEditor seasonPlanId={me?.seasonPlan?.id ?? null} guided={undefined !== me && true !== me.seasonPlan?.hasFinishedVersion} />;
+  // Lot 11 : créer, renommer, supprimer un gymnase se fait dans « Structure du club », parcours guidé compris.
+  return <VenuesEditor seasonPlanId={me?.seasonPlan?.id ?? null} />;
 }
 
 /** Le bloc du gymnase choisi, comme en période : une carte, la case « participe » en tête. */
@@ -223,7 +223,7 @@ function SeasonVenueBlock({ planId, venue, children }: { planId: string; venue: 
  * club » (`VenueIdentityEditor`) ; l'étape y ajoute, sous la fiche du gymnase choisi, sa case du planning,
  * sa grille de créneaux et d'occupations, ses accès match, et la matrice des trajets du pied de page.
  */
-function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; guided: boolean }) {
+function VenuesEditor({ seasonPlanId }: { seasonPlanId: string | null }) {
   // « Modifier les données du club » : quand le socle (plan de saison) est VALIDÉ, la grille des créneaux
   // se modifie comme avant la validation (lot 5) — le planning validé reste en vigueur, la modification
   // attend la validation.
@@ -439,7 +439,7 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
   return (
     <div>
       <p className="mb-4 text-sm text-muted-foreground">{WIZARD_TEXTS.venuesIntro}</p>
-      {guided ? null : <StructureLink lead={WIZARD_TEXTS.venueStructureLinkLeadDelete} />}
+      <StructureLink lead={WIZARD_TEXTS.venueStructureLinkLeadPeriod} />
 
       {emptyVenues.length > 0 ? (
         <p role="alert" className="mb-3 text-sm text-destructive">
@@ -448,7 +448,7 @@ function VenuesEditor({ seasonPlanId, guided }: { seasonPlanId: string | null; g
         </p>
       ) : null}
 
-      <VenueIdentityEditor structure="edit" canDelete={guided} selectedId={selectedId} onSelectedIdChange={selectVenue} planColumns={renderGrid} />
+      <VenueIdentityEditor structure="read" canDelete={false}selectedId={selectedId} onSelectedIdChange={selectVenue} planColumns={renderGrid} />
     </div>
   );
 }

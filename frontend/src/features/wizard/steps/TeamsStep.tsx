@@ -32,9 +32,9 @@ import { type UncheckedTeamImpact, UncheckTeamDialog } from "./UncheckTeamDialog
 
 /**
  * Étape Équipes, une pour tous les plannings (lot 6) : l'éditeur de « Structure du club » reçoit les colonnes du
- * planning ouvert, lues et écrites sur la ligne de chaque équipe dans ce planning (`/api/plan_teams`). Planning de
- * saison : la case « participe » ; la corbeille ne reste que pendant le parcours guidé. Période : la structure se lit
- * (créer, renommer, supprimer se font dans « Structure du club »), la ligne porte aussi les séances et le plafond.
+ * planning ouvert, lues et écrites sur la ligne de chaque équipe dans ce planning (`/api/plan_teams`). La structure se
+ * lit partout (lot 11 : créer, renommer, importer, supprimer se font dans « Structure du club ») ; la ligne porte la
+ * case « participe » et les séances par semaine ; en période, aussi le plafond.
  */
 export function TeamsStep() {
   const mode = useWizardStore((s) => s.mode);
@@ -48,13 +48,11 @@ export function TeamsStep() {
     }
     return null === planId ? <PeriodPlanOpener calendarEntryId={calendarEntryId} /> : <PeriodPlanTeams planId={planId} calendarEntryId={calendarEntryId} />;
   }
-  // Le parcours guidé : le club n'a encore rien généré.
-  const guided = undefined !== me && true !== me.seasonPlan?.hasFinishedVersion;
   const seasonPlanId = me?.seasonPlan?.id;
   if (undefined === seasonPlanId) {
-    return <TeamsEditor structure="edit" canDelete={guided} />;
+    return <TeamsEditor structure="read" canDelete={false} />;
   }
-  return <SeasonPlanTeams planId={seasonPlanId} guided={guided} />;
+  return <SeasonPlanTeams planId={seasonPlanId} />;
 }
 
 /**
@@ -133,27 +131,38 @@ function usePlanTeamLines(planId: string) {
   return { query, update, lineOf, write, toggle, isReading, uncheckDialog, pausedTeamIds, loaded: undefined !== query.data };
 }
 
-function SeasonPlanTeams({ planId, guided }: { planId: string; guided: boolean }) {
-  const { query, lineOf, toggle, isReading, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
+function SeasonPlanTeams({ planId }: { planId: string }) {
+  const { query, lineOf, write, toggle, isReading, uncheckDialog, loaded, pausedTeamIds } = usePlanTeamLines(planId);
   const canWrite = useCanWrite();
 
   return (
     <>
       {uncheckDialog}
-      {guided ? null : <StructureLink lead={TEAMS_TEXTS.structureLinkLeadDelete} />}
+      <StructureLink lead={TEAMS_TEXTS.structureLinkLeadPeriod} />
       {/* Un échec de lecture des lignes n'est jamais du vide : sans elles, chaque case retomberait sur « participe ». */}
       {readFailed(query) ? <LoadErrorHint onRetry={() => void query.refetch()}>{TEAMS_TEXTS.planLinesLoadError}</LoadErrorHint> : null}
       <TeamsEditor
-        structure="edit"
-        canDelete={guided}
+        structure="read"
+        canDelete={false}
         linksPlanId={planId}
         pausedTeamIds={pausedTeamIds}
-        planHeaders={loaded ? <PlanHeaders withSessions={false} /> : undefined}
+        planHeaders={loaded ? <PlanHeaders withSessions /> : undefined}
         planColumns={
           loaded
             ? (team) => {
                 const line = lineOf.get(team.id);
-                return undefined === line ? null : <ParticipatesBox team={team} line={line} disabled={!canWrite} reading={isReading(line)} onToggle={(participates) => toggle(team, line, participates)} />;
+                return undefined === line ? null : (
+                  <>
+                    <ParticipatesBox team={team} line={line} disabled={!canWrite} reading={isReading(line)} onToggle={(participates) => toggle(team, line, participates)} />
+                    <PlanSessionsField
+                      key={`${line.id}:${line.sessionsPerWeek}`}
+                      team={team}
+                      line={line}
+                      disabled={!canWrite || !line.participates}
+                      onCommit={(sessionsPerWeek) => write(line, { sessionsPerWeek })}
+                    />
+                  </>
+                );
               }
             : undefined
         }

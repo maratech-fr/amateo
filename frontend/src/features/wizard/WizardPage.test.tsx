@@ -46,6 +46,7 @@ vi.mock("@/features/planning/api", async (orig) => ({
 import * as structureApi from "@/shared/structure/api";
 import * as api from "./api";
 import { useWizardStore } from "./store";
+import { WIZARD_TEXTS } from "./texts";
 import { WizardPage } from "./WizardLayout";
 
 vi.mock("./api", async (orig) => ({
@@ -131,7 +132,7 @@ describe("Wizard (integration)", () => {
     vi.mocked(structureApi.listTeams).mockResolvedValue([]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Ajoutez au moins une équipe");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WIZARD_TEXTS.seasonNoTeamGoToStructure);
     expect(screen.getByRole("button", { name: "Suivant" })).toBeDisabled();
   });
 
@@ -356,7 +357,7 @@ describe("Wizard (integration)", () => {
     it("club vierge : Contraintes n'est PAS « terminée » tant qu'Équipes est en erreur", async () => {
       vi.mocked(structureApi.listTeams).mockResolvedValue([]); // aucune équipe → Équipes en erreur
       renderWithProviders(<WizardPage />, { route: "/wizard" });
-      await screen.findByRole("alert"); // l'écran a chargé (« Ajoutez au moins une équipe »)
+      await screen.findByRole("alert"); // l'écran a chargé (renvoi vers Structure du club)
 
       // Le rail ne coche pas Contraintes : son nom accessible n'a pas le suffixe « terminée ».
       const constraints = screen.getByRole("button", { name: /Contraintes/ });
