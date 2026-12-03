@@ -1304,7 +1304,8 @@ final class SoclePlansContext extends BaseContext
     #[Given('le coach principal d\'une équipe est changé, sans valider')]
     public function leCoachPrincipalDUneEquipeEstChange(): void
     {
-        // Une équipe tenue par UN coach principal, et un autre coach du club qui ne l'entraîne pas. Le geste du Wizard :
+        // Une équipe tenue par UN coach principal, qui tient ses séances au planning en vigueur (seules celles-là changent de
+        // coach à la validation, `SessionCoaches::align`), et un autre coach du club qui ne l'entraîne pas. Le geste du Wizard :
         // retirer le lien, poser le nouveau. Lot 12, PR 2 : la copie de la version ne porte plus la structure, le lien se
         // lit dans la structure seule.
         $row = $this->dbalScalar(
@@ -1312,7 +1313,7 @@ final class SoclePlansContext extends BaseContext
                 'SELECT tc.id || \'|\' || tc.team_id || \'|\' || tc.coach_id || \'|\' || tc.season_id || \'|\' || tc.created_at::text AS behatval FROM team_coach tc'
                 . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
                 . ' AND (SELECT COUNT(*) FROM team_coach o WHERE o.team_id = tc.team_id AND o.role = \'MAIN\') = 1'
-                . ' AND EXISTS (SELECT 1 FROM schedule_slot_template s WHERE s.schedule_id = \'%s\' AND s.team_id = tc.team_id) ORDER BY tc.id LIMIT 1',
+                . ' AND EXISTS (SELECT 1 FROM schedule_slot_template s WHERE s.schedule_id = \'%s\' AND s.team_id = tc.team_id AND s.coach_id = tc.coach_id) ORDER BY tc.id LIMIT 1',
                 $this->clubId,
                 $this->seasonId,
                 $this->chosenAtEntry,
@@ -1321,7 +1322,7 @@ final class SoclePlansContext extends BaseContext
         );
         $parts = explode('|', $row);
         if (5 !== \count($parts)) {
-            throw new RuntimeException('aucune équipe à séances dans le planning en vigueur, tenue par un seul coach principal — la base est-elle seedée ?');
+            throw new RuntimeException('aucune équipe tenue par un seul coach principal, qui tient ses séances au planning en vigueur — la base est-elle seedée ?');
         }
         [$linkId, $teamId, $coachId] = $parts;
         $this->replacingCoachId = $this->dbalScalar(
