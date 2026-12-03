@@ -1,4 +1,4 @@
-# Roadmap (193) — ce qui reste à faire
+# Roadmap (194) — ce qui reste à faire
 
 > **Ce fichier ne tient QUE l'ouvert.** Bugs, évolutions, dettes techniques : tout ce qu'on trace pour ne pas
 > l'oublier un jour. Rien de livré n'y figure — un item livré **quitte** ce fichier et laisse sa trace dans
@@ -288,6 +288,7 @@
 | P4-617 | **Export PDF : environ 2 s d'attente fixe à chaque rendu** | ⚪ | S | Le chargement de la page attend `networkidle0` (`frontend/worker.js:66`), soit environ 2 s constantes par PDF, quel que soit le contenu. Exemple : un export dont le contenu est prêt en 0,5 s en attend quand même 2. À faire : remplacer cette attente par un signal de fin de rendu, sans perdre polices ni images. |
 | P4-618 | **`make build` sur une stack déjà montée : nginx répond 502 sur tout `/api/*`** | ⚪ | XS | `make build` reconstruit puis relance (`up -d`) : php-fpm renaît avec une autre adresse et nginx garde l'ancienne. Exemple : après `make build`, chaque appel `/api/*` répond 502 jusqu'au redémarrage de nginx ; son contrôle de santé ne le voit pas, `/api/health` étant un `return 200` qui ne passe pas par php. À faire : relancer nginx dans la recette `build` du `Makefile`. |
 | P4-619 | **Les cinq autres images de production gardent leur cache de build** | ⚪ | S | Dans `deploy.yml`, seule l'image PDF se construit sans cache ; php, nginx, frontend, postgres et engine gardent `cache-from`/`cache-to` GHA, donc la même mécanique peut publier d'anciens paquets d'OS (une couche `apt` non rejouée). Exemple : si Debian corrige un paquet de l'image php entre deux tags, un build servi par le cache republie l'ancienne version et le scan du lundi la signale (aucun chiffre vérifié sur l'image php). Le commentaire de `ci.yml` (« comme celles que livre deploy.yml », devant le `--no-cache` de la construction des images scannées) n'est donc vrai que pour l'image PDF. À faire : mesurer ce que le cache fige, puis soit retirer le cache de ces builds, soit rafraîchir la couche `apt` sans tout reconstruire ; recaler ce commentaire. |
+| P4-630 | **Test du logo : le cas « octets aléatoires non reconnus » rougit sur certains tirages** | ⚪ | XS | `backend/tests/Unit/Service/Basketball/LogoPaletteExtractorTest.php:37` : le cas du data provider `hostileBytes` tire `random_bytes(512)` ; un tirage que GD reconnaît comme image fait rendre un tableau au lieu de `null` à `LogoPaletteExtractor::extract()`. Constaté en CI sur la PR #1547 (run 47001288999), au premier tir, vert au rejeu ; octets du cas en échec commençant par `0x00c9…`, cause exacte du format reconnu non vérifiée. À faire : des octets fixes (graine ou constante) qu'aucun format de GD ne reconnaît, pour que le test soit déterministe. |
 
 ---
 
