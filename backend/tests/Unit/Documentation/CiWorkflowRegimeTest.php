@@ -609,7 +609,7 @@ final class CiWorkflowRegimeTest extends TestCase
      * ancre `steps: &behat_half_steps` (dans `functional-tests-a`) et un seul alias
      * `steps: *behat_half_steps` (dans `functional-tests-b`), jamais deux copies qui divergent ; ce qui
      * les distingue vit dans l'`env` du job (`BEHAT_MOITIE`, `BEHAT_PLAFOND`) ; le step Behat joue
-     * `behat-moitie.php` avec la moitié du job ; délai de 30 minutes chacune. Le partage de la suite
+     * `behat-moitie.php` avec la moitié du job ; délai de 40 minutes chacune. Le partage de la suite
      * entre les deux moitiés : `BehatHalvesCoverEverySuiteTest` ; la mesure par moitié :
      * `testEverySuiteChecksItsTimeCeilingAtTheEndOfItsRun`.
      */
@@ -625,7 +625,7 @@ final class CiWorkflowRegimeTest extends TestCase
             $env = \is_array($job['env'] ?? null) ? $job['env'] : [];
             self::assertSame($half, $env['BEHAT_MOITIE'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_MOITIE: %s`.', $id, $half));
             self::assertSame($ceiling, $env['BEHAT_PLAFOND'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_PLAFOND: %s` (sa clé de `test-time-ceiling.json`).', $id, $ceiling));
-            self::assertSame(30, $job['timeout-minutes'] ?? null, \sprintf('`%s` : délai de 30 minutes.', $id));
+            self::assertSame(40, $job['timeout-minutes'] ?? null, \sprintf('`%s` : délai de 40 minutes.', $id));
 
             $behat = $this->stepStartingWith($job, $id, self::TIMED_SUITES[$id][0]);
             self::assertStringContainsString(

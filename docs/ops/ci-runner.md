@@ -250,7 +250,7 @@ seule la PR finale du lot joue le gate complet sur la VM, à allumer pour elle.
   et `functional-tests-b` (« … 2/2 ») jouent chacun une moitié des suites de `backend/behat.dist.php`
   (`backend/behat-moitie.php`, liste de la moitié b ; une suite nouvelle tombe en a), mêmes steps
   (ancre YAML, alias), moitié et clé de plafond lues de l'`env` du job (`BEHAT_MOITIE`,
-  `BEHAT_PLAFOND`), délai de 30 min chacun. `functional-tests`, nom « Functional Tests (Behat) »
+  `BEHAT_PLAFOND`), délai de 40 min chacun. `functional-tests`, nom « Functional Tests (Behat) »
   inchangé, est le **chapeau** : runner léger, aucun test, un seul step « Behat halves verdict »,
   rouge si une moitié n'est pas `success`. Il porte le check requis de `main`.
   - **La clé `behat` change de sens sans changer de nom** : suite entière avant la coupe, moitié 1/2

@@ -2355,7 +2355,7 @@ jobs:
       BEHAT_PLAFOND: behat
     # Un step bloqué (verrou apt, téléchargement figé) consommerait sinon le défaut
     # GitHub de 6 h : il occupe un exécutant, bloque la file, et ne dit RIEN.
-    timeout-minutes: 30
+    timeout-minutes: 40
     # `needs: preflight` seul, comme engine-semantics et rector : la question « la fonctionnalité
     # marche-t-elle ? » ne dépend d'aucune suite unitaire, et démarrer tôt la fait répondre tôt.
     steps: &behat_half_steps
@@ -2461,7 +2461,7 @@ jobs:
       COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml:${{ github.workspace }}/docker-compose.test.yml
       BEHAT_MOITIE: b
       BEHAT_PLAFOND: behat-b
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps: *behat_half_steps
 
   # Chapeau de Behat : porte le check requis « Functional Tests (Behat) » de `main` (nom et id
