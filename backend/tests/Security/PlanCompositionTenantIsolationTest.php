@@ -243,12 +243,15 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
     /**
      * Abus (bulle, ligne 13) : l'écrivain de la marque reçoit, sous le contexte du club A, les plans du club B avec le sien ;
-     * il ne marque que celui du club A (contrat : « borné au club »).
+     * il ne marque que celui du club A (contrat : « borné au club »). Les plannings de saison des deux clubs ont une version
+     * réussie : sans elle, aucun ne serait marquable et l'assertion sur le club B serait vraie à vide.
      */
     public function testTheMarkWriterNeverReachesThePlanOfAnotherClub(): void
     {
         $bPlans = [$this->seasonPlanOf($this->b), $this->b['holiday']];
         $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $this->completedVersionIn($this->a, $aSeasonPlan);
+        $this->completedVersionIn($this->b, $bPlans[0]);
 
         $this->scopeGucToClub($this->a['club']->getId());
         self::getContainer()->get(SchedulePlanProvisioner::class)->markStructureChanged([...$bPlans, $aSeasonPlan], new DateTimeImmutable);

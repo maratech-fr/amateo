@@ -284,11 +284,23 @@ final class StructureChangeMarkTest extends WebTestCase
         self::assertTrue($this->marks()['february'], 'une génération en échec n\'éteint pas « à revoir »');
     }
 
-    /** « Partir du planning de saison » (la transcription) fait naître une version réussie après la marque : elle l'éteint. */
+    /**
+     * « Partir du planning de saison » (la transcription) fait naître une version réussie après la marque : elle l'éteint.
+     * La transcription n'accepte qu'un plan sans version, et seul un plan qui en a une réussie se marque : le chemin réel
+     * est février marqué (sa version réussie née avant la marque), puis sa seule version supprimée par le gestionnaire —
+     * la suppression n'éteint pas la marque (témoin) —, puis transcrit.
+     */
     public function testATranscriptionClearsTheMark(): void
     {
         $this->replaceTheMainCoach();
         $this->markDatesFromAMinuteAgo($this->plans['february']);
+
+        $versionBornBeforeTheMark = $this->loadScalar('SELECT id FROM schedule WHERE schedule_plan_id = ?', [$this->plans['february']]);
+        self::assertIsString($versionBornBeforeTheMark, 'témoin : février a sa version réussie née avant la marque');
+        $this->call('DELETE', '/api/schedules/' . $versionBornBeforeTheMark);
+        self::assertSame(204, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame(0, (int) $this->loadScalar('SELECT COUNT(*) FROM schedule WHERE schedule_plan_id = ?', [$this->plans['february']]), 'témoin : février n\'a plus de version');
+        self::assertTrue($this->marks()['february'], 'témoin : supprimer la version n\'éteint pas « à revoir »');
 
         $this->scopeGucToClub($this->clubId);
         $result = self::getContainer()->get(PeriodPlanTranscriber::class)->transcribe($this->plans['february']);
