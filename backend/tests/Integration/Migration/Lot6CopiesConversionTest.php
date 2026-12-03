@@ -208,6 +208,10 @@ final class Lot6CopiesConversionTest extends KernelTestCase
             $state['TeamLink'][(string) $link['id']] = ['linkType' => $link['link_type'], 'teamAId' => $link['team_a_id'], 'teamBId' => $link['team_b_id'], 'trainingIntensity' => $link['training_intensity']];
         }
         self::assertNotSame([], $state['TeamLink'] ?? [], 'témoin : la copie porte la passerelle du décor, dans la forme d\'avant');
+        // Lot 12 : la capture d'aujourd'hui ne porte plus la structure ; le test range les gymnases comme le code d'avant.
+        foreach ($admin->fetchAllAssociative('SELECT id, can_split FROM venue WHERE season_id = ? ORDER BY id', [self::SEASON]) as $venue) {
+            $state['Venue'][(string) $venue['id']] = ['canSplit' => (bool) $venue['can_split']];
+        }
         ksort($state);
         self::assertNotSame([], $state['Venue'] ?? [], 'témoin : la copie porte les gymnases');
         self::assertSame([], $state['PlanVenue'] ?? [], 'témoin : la copie ne porte aucune ligne de gymnase');

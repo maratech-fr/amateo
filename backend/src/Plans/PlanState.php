@@ -14,12 +14,6 @@ use App\Structure\Family;
  */
 final readonly class PlanState
 {
-    /**
-     * Les familles dont le compte se dit par une cible, pas par ligne : changer le coach principal d'une équipe retire
-     * un lien et en ajoute un, c'est une équipe qui change.
-     */
-    private const array COUNTED_BY = ['TeamCoach' => 'teamId'];
-
     /** La famille qui range la règle de trajet ; sa ligne `travelTime` s'annonce sous {@see PlanChanges::TRAVEL_RULE}. */
     private const string TRAVEL_FAMILY = 'ImplicitRuleSetting';
 
@@ -56,7 +50,7 @@ final readonly class PlanState
 
     /**
      * Ce qui diffère d'ici à l'autre copie, famille par famille : une ligne présente d'un seul côté, ou dont un champ
-     * froid diffère, compte une fois (le coach principal, une fois par équipe). Tout écart porte sur du froid : chaque
+     * froid diffère, compte une fois. Tout écart porte sur du froid : chaque
      * ligne supprimerait.
      */
     public function changesTo(self $other): PlanChanges
@@ -74,13 +68,11 @@ final readonly class PlanState
             foreach (array_unique([...array_keys($mine), ...array_keys($their)]) as $rowId) {
                 if (!isset($mine[$rowId], $their[$rowId]) || self::sortedKeys($mine[$rowId]) !== self::sortedKeys($their[$rowId])) {
                     $rows[$family][(string) $rowId] = [$mine[$rowId] ?? null, $their[$rowId] ?? null];
-                    $by = self::COUNTED_BY[$family] ?? null;
-                    $target = null === $by ? null : ($mine[$rowId][$by] ?? $their[$rowId][$by] ?? null);
                     // La règle de trajet, rangée parmi les réglages de règles (lot 9), s'annonce à part.
                     $line = self::TRAVEL_FAMILY === $family && ImplicitRuleSetting::TRAVEL_KEY === ($mine[$rowId]['ruleKey'] ?? $their[$rowId]['ruleKey'] ?? null)
                         ? PlanChanges::TRAVEL_RULE
                         : $family;
-                    $counted[$line][\is_string($target) ? $target : (string) $rowId] = true;
+                    $counted[$line][(string) $rowId] = true;
                 }
             }
             foreach ([$family, PlanChanges::TRAVEL_RULE] as $line) {

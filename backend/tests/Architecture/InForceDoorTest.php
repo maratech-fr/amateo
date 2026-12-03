@@ -42,7 +42,7 @@ use SplFileInfo;
  *  - les sept lectures du pointeur : aucune lecture directe du pointeur du socle.
  *
  * Les ensembles se lisent sur les déclarations `#[Family]`, jamais sur une liste tenue ici :
- *  - `froid du socle` : niveau saison, `ofSocle`, `cold` non vide (équipe, gymnase, coach principal, coach-joueur,
+ *  - `froid du socle` : niveau saison, `structure`, `cold` non vide (équipe, gymnase, coach principal, coach-joueur,
  *    contrainte permanente), plus les règles rangées au plan de saison ({@see self::RULES_OF_THE_SEASON_PLAN}) ;
  *  - `froid copié à la naissance` : niveau plan, `copiedAtPlanBirth`, `cold` non vide (grille, groupes et leurs
  *    membres, bien-être, et depuis la bulle PR 3b les règles ; les occupations, libres, n'y sont pas) ;
@@ -99,7 +99,7 @@ final class InForceDoorTest extends TestCase
     private const string COLD = 'famille froide lue hors de la porte';
 
     /**
-     * Chantier « bulle », PR 3a : les règles quittent le niveau saison pour leur plan, sans `ofSocle` (la déclaration ne
+     * Chantier « bulle », PR 3a : les règles quittent le niveau saison pour leur plan, sans `structure` (la déclaration ne
      * les range plus dans le froid du socle) ; un lecteur du planning de saison les lit par la porte. Nommées ici pour
      * que l'ensemble ne les perde pas en silence. PR 3b : une période lit ses copies, rangées dans son plan, sans la
      * porte (ensemble {@see self::PERIOD}) ; la naissance les lit par la porte (ensemble {@see self::BORN}).
@@ -177,7 +177,7 @@ final class InForceDoorTest extends TestCase
     /** @var list<string> */
     private const array POINTER_STRING_PATTERNS = ['/\bchosen_schedule_id\b/i', '/\.chosenScheduleId\b/'];
 
-    /** @var array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, ofSocle: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>|null */
+    /** @var array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, structure: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>|null */
     private static ?array $families = null;
 
     /** @return iterable<string, array{0: string, 1: string, 2: string}> extrait, ensemble, forme attendue */
@@ -421,7 +421,7 @@ final class InForceDoorTest extends TestCase
     /**
      * Les déclarations des entités de `src/Entity` : famille, table, dépôt.
      *
-     * @return array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, ofSocle: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>
+     * @return array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, structure: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>
      */
     private function families(): array
     {
@@ -455,7 +455,7 @@ final class InForceDoorTest extends TestCase
                 'level' => $family->level,
                 'cold' => $family->cold,
                 'coldRows' => $family->coldRows,
-                'ofSocle' => $family->ofSocle,
+                'structure' => null !== $family->structure,
                 'copiedAtPlanBirth' => $family->copiedAtPlanBirth,
                 'table' => \is_string($tableName) ? trim($tableName, '`"') : null,
                 'repository' => \is_string($repository) ? $repository : null,
@@ -920,10 +920,10 @@ final class InForceDoorTest extends TestCase
         foreach ($this->families() as $class => $family) {
             $hasCold = null !== $family['cold'] && [] !== $family['cold'];
             $inSet = match ($set) {
-                self::SOCLE => ($hasCold && Level::SEASON === $family['level'] && $family['ofSocle']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true),
-                self::SOCLE_AND_ITS_GROUPS => ($hasCold && Level::SEASON === $family['level'] && $family['ofSocle']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true) || SharedTrainingBlockTeam::class === $class,
+                self::SOCLE => (Level::SEASON === $family['level'] && $family['structure']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true),
+                self::SOCLE_AND_ITS_GROUPS => (Level::SEASON === $family['level'] && $family['structure']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true) || SharedTrainingBlockTeam::class === $class,
                 self::BORN => $hasCold && Level::PLAN === $family['level'] && true === $family['copiedAtPlanBirth'],
-                self::PERIOD => $hasCold && Level::SEASON === $family['level'] && $family['ofSocle'],
+                self::PERIOD => Level::SEASON === $family['level'] && $family['structure'],
                 default => false,
             };
             if ($inSet) {

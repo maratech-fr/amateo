@@ -22395,10 +22395,6 @@
                                                     "cold": {
                                                         "type": "boolean",
                                                         "description": "A cold change (always false for moved sessions); no period plan is ever deleted"
-                                                    },
-                                                    "structure": {
-                                                        "type": "boolean",
-                                                        "description": "A change of the club structure (team, venue, main coach, coach-player): once validated, the period plans where its team or venue is checked read \"the club structure changed: this plan needs a review\""
                                                     }
                                                 }
                                             }
@@ -22832,10 +22828,6 @@
                                                     "cold": {
                                                         "type": "boolean",
                                                         "description": "A cold change (always false for moved sessions); no period plan is ever deleted"
-                                                    },
-                                                    "structure": {
-                                                        "type": "boolean",
-                                                        "description": "A change of the club structure (team, venue, main coach, coach-player): once validated, the period plans where its team or venue is checked read \"the club structure changed: this plan needs a review\""
                                                     }
                                                 }
                                             }

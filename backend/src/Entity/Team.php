@@ -14,7 +14,7 @@ use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
-#[Family(Level::SEASON, cold: ['sportCategoryId', 'priorityTierId', 'level', 'gender'], ofSocle: true, copiedToNextSeason: true)]
+#[Family(Level::SEASON, cold: [], structure: ['sportCategoryId', 'priorityTierId', 'level', 'gender'], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: TeamRepository::class)]
 #[ORM\Table(name: 'team')]
 #[ORM\Index(name: 'idx_team_club_season', columns: ['club_id', 'season_id'])]

@@ -16,7 +16,7 @@ use Doctrine\ORM\Mapping as ORM;
  * position. Tout vit sur sa ligne de saison : « Préparer la saison suivante » le recopie, puis chaque saison
  * corrige le sien sans toucher l'autre.
  */
-#[Family(Level::SEASON, cold: ['canSplit'], ofSocle: true, copiedToNextSeason: true)]
+#[Family(Level::SEASON, cold: [], structure: ['canSplit'], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: VenueRepository::class)]
 #[ORM\Table(name: 'venue')]
 #[ORM\Index(name: 'idx_venue_club_season', columns: ['club_id', 'season_id'])]

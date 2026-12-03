@@ -288,7 +288,7 @@ final class FamilyDeclarationSweepTest extends KernelTestCase
      * cité : `Integration/Plans/PlanStatesTest` (ce que la copie d'une version porte réellement).
      *
      * Chantier « bulle », PR 3a (ligne 20 du plan) : les règles et les passerelles sont rangées dans leur plan — familles
-     * froides de niveau plan, sans `ofSocle` (le drapeau ne dit rien hors du niveau saison), et la naissance d'un plan ne
+     * froides de niveau plan, sans `structure` (le drapeau ne dit rien hors du niveau saison), et la naissance d'un plan ne
      * les copie pas encore (la liste de `testEveryPlanFamilyDeclaresWhetherItIsCopiedAtPlanBirth` ne bouge pas).
      */
     public function testEverySeasonAndPlanFamilyDeclaresWhetherItIsColdOrFree(): void

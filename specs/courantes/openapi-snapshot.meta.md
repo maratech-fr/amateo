@@ -1,5 +1,5 @@
 **269 paths** (`grep -c '"/api/' specs/courantes/openapi-snapshot.json`) · SHA-256
-`5f0f8e0b452e3eae0d3f235d78ab88e44e57b2b5e86512f70e017a208b2bbfd3` (`sha256sum` sur le fichier).
+`463c57e7ad97be1f8ba33d5f6020727b57ac60582c2e6e10c288a460b45e8a70` (`sha256sum` sur le fichier).
 
 Règle (skill `documentation-update`) : régénérer ce snapshot à chaque changement d'API (resource,
 controller custom, DTO exposé) et bumper ce stamp. **Le compte et l'empreinte annoncés en tête ne

@@ -12,6 +12,7 @@ use App\Service\FixtureVenueLossMarker;
 use App\Service\OrphanedFixtureFinder;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
+use App\Structure\FamilyCatalog;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Symfony\Component\Clock\ClockInterface;
@@ -47,6 +48,7 @@ final readonly class PendingChanges
         private SchedulePlanProvisioner $schedulePlanProvisioner,
         private SessionCoaches $sessionCoaches,
         private StructureMark $structureMark,
+        private FamilyCatalog $catalog,
     ) {}
 
     /**
@@ -123,8 +125,15 @@ final readonly class PendingChanges
      */
     public function changesBetween(string $planId, PlanState $inForce, PlanState $after): PlanChanges
     {
-        $before = $this->planStates->withoutDeadReferences($planId, $inForce)->toArray();
-        $now = $this->planStates->withoutDeadReferences($planId, $after)->toArray();
+        // Seules les familles qu'une copie de ce plan porte se comparent : une clé de structure restée dans une copie
+        // d'avant le lot 12 n'est pas une modification (la structure se lit en direct).
+        $type = SchedulePlanType::from((string) $this->entityManager->getConnection()->fetchOne('SELECT type FROM schedule_plan WHERE id = ?', [$planId]));
+        $carried = [];
+        foreach ($this->catalog->coldOf($type) as $class) {
+            $carried[substr($class, (int) strrpos($class, '\\') + 1)] = true;
+        }
+        $before = array_intersect_key($this->planStates->withoutDeadReferences($planId, $inForce)->toArray(), $carried);
+        $now = array_intersect_key($this->planStates->withoutDeadReferences($planId, $after)->toArray(), $carried);
         $before[self::LINK_CASES] = $this->checkedCases($before[self::LINK_CASES] ?? [])
             + $this->removedLinkCases($planId, $inForce->toArray()[self::LINK_CASES] ?? [], $before[self::LINK_CASES] ?? []);
         $now[self::LINK_CASES] = $this->checkedCases($now[self::LINK_CASES] ?? []);

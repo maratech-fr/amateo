@@ -192,8 +192,8 @@ final class FamilyCatalog
 
     /**
      * Ce que la copie d'une version d'un plan de cette nature emporte (lot 5) : les familles froides de niveau
-     * plan, et pour le plan de saison en plus les familles froides du socle (`ofSocle`). Une famille libre
-     * (`cold: []`) n'y est jamais.
+     * plan. Une famille libre (`cold: []`) n'y est jamais ; la structure du club non plus (lot 12 : lue en direct,
+     * {@see self::structureOf}). La nature du plan ne change plus la liste ; elle reste le contrat des appelants.
      *
      * @return list<class-string>
      */
@@ -201,11 +201,7 @@ final class FamilyCatalog
     {
         $cold = [];
         foreach ($this->families() as $class => $family) {
-            if (null === $family->cold || [] === $family->cold) {
-                continue;
-            }
-            if (Level::PLAN === $family->level
-                || (Level::SEASON === $family->level && $family->ofSocle && SchedulePlanType::SEASON === $type)) {
+            if (Level::PLAN === $family->level && null !== $family->cold && [] !== $family->cold) {
                 $cold[] = $class;
             }
         }
@@ -216,7 +212,7 @@ final class FamilyCatalog
     /**
      * La structure que le solveur lit d'une famille (lot 12) : ses champs déclarés ({@see Family::ALL} = tous) et le filtre
      * de ses lignes qui comptent (`['role' => 'MAIN']` : seules les lignes de coach principal) ; null si la famille n'est
-     * pas une famille de structure. Lu sur les familles froides du socle (`ofSocle`).
+     * pas une famille de structure (`#[Family(structure: …)]`).
      *
      * @param class-string|string $familyClass
      *
@@ -225,11 +221,11 @@ final class FamilyCatalog
     public function structureOf(string $familyClass): ?array
     {
         $family = $this->families()[$familyClass] ?? null;
-        if (!$family instanceof Family || !$family->ofSocle || null === $family->cold || [] === $family->cold) {
+        if (!$family instanceof Family || null === $family->structure || [] === $family->structure) {
             return null;
         }
 
-        return ['fields' => $family->cold, 'rows' => $family->coldRows];
+        return ['fields' => $family->structure, 'rows' => $family->structureRows];
     }
 
     /**
