@@ -932,7 +932,7 @@ describe("PlanningPage (integration)", () => {
   // la cause et propose de régénérer pour SAVOIR. Sur un plan MODIFIABLE (non validé).
   it("shows the stale banner when the structure hash diverges from the version snapshot, on an editable plan", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
     renderWithProviders(<PlanningPage />);
 
     const banner = await screen.findByText(/vos données ont changé/i);
@@ -948,7 +948,7 @@ describe("PlanningPage (integration)", () => {
   // avant de régénérer, le signal ne crie pas sur lui).
   it("is MUTE on a validated (in-force) plan even when the structure hash diverges", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
     renderWithProviders(<PlanningPage />);
 
     expect(await screen.findByText("U11")).toBeInTheDocument();
@@ -963,7 +963,7 @@ describe("PlanningPage (integration)", () => {
     const user = userEvent.setup();
     markStructureSeenSpy.mockClear();
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "OLD" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "OLD", unsavedSettings: false });
     plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: SID, structureChanged: true }];
     renderWithProviders(<PlanningPage />);
 
@@ -979,7 +979,7 @@ describe("PlanningPage (integration)", () => {
   // de structure ; le bandeau « périmé » ne dit plus « vos données ont changé » (`stalenessMessage({structureMarked})`).
   it("un plan marqué et périmé n'a qu'un bandeau qui dit le changement : celui de la structure", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
     plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: null, structureChanged: true }];
     renderWithProviders(<PlanningPage />);
 
@@ -994,7 +994,7 @@ describe("PlanningPage (integration)", () => {
   // structure n'a pas bougé propose un « Régénérer » honnêtement grisé.
   it("greys « Régénérer » on a PERIOD plan whose structure hash equals the snapshot (no SEASON guard)", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: "ov-1", name: "Ajustement", status: "COMPLETED", score: 10, createdAt: "2026-09-10T00:00:00Z", updatedAt: "2026-09-10T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", snapshotHash: "SAME" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME", unsavedSettings: false });
     plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
     renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
 
@@ -1019,7 +1019,7 @@ describe("PlanningPage (integration)", () => {
 
     const renderVersion = async (over: { snapshotHash: string; manuallyEditedSinceGeneration: boolean }) => {
       vi.mocked(listSchedules).mockResolvedValue([version(over)] as never);
-      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME" });
+      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME", unsavedSettings: false });
       plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
       renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
       await screen.findByRole("button", { name: /Régénérer/i });
@@ -3679,13 +3679,13 @@ describe("PlanningPage — version chargée", () => {
     const regenerateButton = () => screen.getByRole("button", { name: /^Régénérer/ });
 
     it("données identiques à la chargée : grisé, même si la version regardée diverge", async () => {
-      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same" });
+      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same", unsavedSettings: false });
       await open([older({ snapshotHash: "other" }), loaded({ snapshotHash: "same" })], "v1");
       await waitFor(() => expect(regenerateButton()).toBeDisabled());
     });
 
     it("données différentes de la chargée : actif, même si la version regardée coïncide", async () => {
-      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same" });
+      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same", unsavedSettings: false });
       await open([older({ snapshotHash: "same" }), loaded({ snapshotHash: "other" })], "v1");
       await waitFor(() => expect(vi.mocked(getStructureHash)).toHaveBeenCalled());
       expect(regenerateButton()).toBeEnabled();

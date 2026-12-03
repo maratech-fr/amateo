@@ -113,7 +113,7 @@ export const PLANNING_TEXTS = {
   // « Ne pas retravailler le planning » : la version en vigueur adopte les modifications, sans régénérer.
   applyPendingChanges: "Ne pas retravailler le planning",
   applyPendingChangesTitle: "Ne pas retravailler le planning ?",
-  applyPendingChangesDescription: "Aucune séance ne change de place : rien n'est régénéré. Les modifications valent ensuite pour les matchs ; les plannings de période gardent leurs règles, leur grille et leurs séances.",
+  applyPendingChangesDescription: "Aucune séance ne change de place : rien n'est régénéré. Les plannings de période gardent leurs règles, leur grille et leurs séances.",
   noIncoherence: "Aucune incohérence avec le planning en vigueur.",
   incoherencesHeader: (n: number): string => (1 === n ? "1 incohérence avec le planning en vigueur :" : `${n} incohérences avec le planning en vigueur :`),
   incoherenceLine: (team: string, day: string, time: string, rule: string): string => `${team}, ${day} ${time} : ${rule}`,
