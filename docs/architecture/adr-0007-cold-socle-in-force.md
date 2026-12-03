@@ -22,7 +22,7 @@ renommage comme un changement de séances.
 ## Décision
 
 1. **Le froid se déclare.** Chaque famille de niveau saison ou plan dit, dans `#[Family]`, ses champs froids
-   (`cold`, `[]` pour « libre »), ses lignes froides (`coldRows`), si elle est du froid du socle (`ofSocle`) et si la
+   (`cold`, `[]` pour « libre »), ses lignes froides (`coldRows`), si elle est une structure du club lue en direct (`structure`, ses champs déclarés ; `structureRows`, le filtre de ses lignes qui comptent) et si la
    saison suivante la reprend (`copiedToNextSeason`) ; `FamilyCatalog::coldOf()` et `::copiedToNextSeason()` les lisent
    (extension de l'[ADR-0005](adr-0005-family-declaration.md)). Un nom, un contact, un adjoint, un libellé, le véhiculé
    ou les jours maximum d'un coach, un temps de trajet sont libres ; la place d'une séance et son verrou appartiennent à la
@@ -42,8 +42,14 @@ renommage comme un changement de séances.
    des matchs, radar, conflits de personnes, demande d'une période, naissance d'un plan (équipes, gymnases) et saison
    suivante la lisent ainsi ; ce qui reste par la porte est le planning (pointeur, règles, groupes, lignes de plan,
    réservations, passerelles-cases). `InForceDoorTest` refuse toute lecture de structure par la porte. La copie de
-   version garde encore ses lignes de structure (et la porte, ses champs froids) : aucun lecteur n'en dépend plus pour
-   les familles ci-dessus. Une version en vigueur sans copie fait lever la porte.
+   version ne porte plus la structure (`#[Family(structure:, structureRows:)]`, `cold: []`) : le catalogue ne la compte
+   plus dans la copie, et `PendingChanges::changesBetween` ne compare que les familles du plan. Une version en vigueur
+   sans copie fait lever la porte. Pour ce qui reste froid, une équipe ou un gymnase « né depuis la validation » est une
+   ligne vivante du plan de saison (`PlanTeam`, `PlanVenue`) qu'aucune ligne de la copie ne désigne : seule une règle ou
+   une indisponibilité qui la désigne vaut aussitôt ; une règle ou une indisponibilité neuve sur une équipe ou un coach
+   EXISTANT à la validation attend la validation. Exception nommée de l'architecture (`InForceDoorTest::COLD_EXCEPTIONS`) :
+   `PlacedSessionPersonConflictDetector::absencesOn` lit les absences par la porte pour la version en vigueur, et par
+   les règles de travail de son plan pour toute autre version du planning de saison.
 5. **Retravailler ne détruit rien.** « Retravailler » (`POST /api/schedules/{id}/rework`) copie la version en vigueur en
    version de travail, avec sa copie d'état, son entrée figée et son empreinte, et y pose l'étoile ; le pointeur ne bouge
    pas, la copie n'a aucun effet tant qu'elle n'est pas validée. « Rouvrir » n'existe plus (`/reopen` répond 404) : « Retravailler » accepte tout plan validé, période comprise (409 si la version n'est pas
@@ -68,8 +74,8 @@ renommage comme un changement de séances.
    du planning s'accepte tel quel : le bandeau du planning en vigueur ne propose que « Ne pas retravailler le planning »
    (`POST /api/schedule_plans/{id}/apply-pending-changes`, `PendingChanges::apply`) et « Retravailler » ; « Revenir au
    planning en vigueur » et « Régénérer » n'y sont plus. `apply` est le SEUL écrivain de la version en vigueur hors
-   validation, et n'écrit que sa copie du froid, le coach de ses séances (pour les équipes dont le coach principal a
-   changé), son entrée figée et son empreinte. Aucune séance ne change de place, de jour, d'heure, de gymnase ni de
+   validation, et n'écrit que sa copie du froid, le coach de ses séances (`SessionCoaches::align`, contre sa RÉFÉRENCE : les liens `TEAM_COACH` de principal de son entrée figée ; une séance dont le titulaire en était un et ne l'est plus passe au principal du jour de son équipe ; jamais une séance sans coach, un groupe tenu par le coach d'un autre membre, un verrou, un adjoint),
+   son entrée figée et son empreinte (le geste vaut pour tout plan validé, période comprise ; « Retravailler » et la validation alignent de même, la copie née alignée). Déplacer une séance n'inscrit plus un coach non validé : une séance sans coach reste sans coach ; l'affichage (grille, export, conflits) garde ses replis pour une séance sans coach. Aucune séance ne change de place, de jour, d'heure, de gymnase ni de
    verrou ; aucune version ne naît ; les guichets de retouche restent refusés sur la version en vigueur. Il est refusé
    tant qu'une version de travail est ouverte (409 `work_version_open`, jugé sous le verrou, la version chargée lue par
    `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan`). **Valider une version de travail adopte aussi ce qui attend**
