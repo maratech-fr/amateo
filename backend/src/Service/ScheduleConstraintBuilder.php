@@ -29,7 +29,6 @@ use App\Enum\LockOrigin;
 use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\TeamCoachRole;
-use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Plans\PlanLinks;
 use App\Plans\SeasonSlotPhoto;
@@ -37,6 +36,7 @@ use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
 use App\Repository\VenueTrainingSlotRepository;
 use App\Repository\VenueTravelTimeRepository;
+use App\Structure\LiveStructure;
 use App\Support\SchemaEpoch;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -158,9 +158,9 @@ final class ScheduleConstraintBuilder
         // Lot 4, PR 3a : les équipes d'un plan (séances, plafond par jour), lues sur ses lignes. Nullable pour le mode
         // léger sans DB, qui reçoit les lignes de l'appelant.
         private readonly ?PlanComposition $planComposition = null,
-        // Lot 5 : la porte de l'en vigueur, par laquelle la demande d'une période lit les familles froides du socle.
-        // Nullable pour le mode léger sans DB ; le chemin période l'exige.
-        private readonly ?InForce $inForce = null,
+        // Lot 12 : la structure du jour (équipes, gymnases, liens équipe-coach, coachs-joueurs), que lit la demande
+        // d'une période. Nullable pour le mode léger sans DB ; le chemin période l'exige.
+        private readonly ?LiveStructure $liveStructure = null,
         // Lot 11 : les passerelles qu'un plan coche, à l'intensité de sa case. Nullable pour le mode léger sans DB.
         private readonly ?PlanLinks $planLinks = null,
     ) {}
@@ -1001,10 +1001,10 @@ final class ScheduleConstraintBuilder
         if (!$this->periodConstraintSelector instanceof PeriodConstraintSelector) {
             throw new LogicException('ScheduleConstraintBuilder requires the period constraint selector for overlay builds.');
         }
-        if (!$this->inForce instanceof InForce) {
-            throw new LogicException('ScheduleConstraintBuilder requires the in-force door for overlay builds.');
+        if (!$this->liveStructure instanceof LiveStructure) {
+            throw new LogicException('ScheduleConstraintBuilder requires the live structure for overlay builds.');
         }
-        $inForce = $this->inForce;
+        $liveStructure = $this->liveStructure;
 
         // P2-14 — LA sélection (quelles entités partent au solveur, pourquoi les autres
         // non) est calculée par la source UNIQUE partagée avec le gate pré-solve. Ce qui
@@ -1013,8 +1013,8 @@ final class ScheduleConstraintBuilder
         // expansions par équipe, invisibles au niveau entité).
         // Les équipes servent DEUX fois (la sélection dérive ses actives, le payload les
         // sérialise) : une seule requête, passée à la sélection (revue #340 round 1).
-        // Les familles froides du socle se lisent par la porte de l'en vigueur, triées par id.
-        $clubSeasonTeams = $inForce->rows($seasonId, Team::class);
+        // La structure se lit du jour, triée par id.
+        $clubSeasonTeams = $liveStructure->rows($clubId, $seasonId, Team::class);
         // Sélection RÉUTILISÉE quand l'appelant la tient déjà (le gate pré-solve la calcule
         // pour ses warnings) : la recalculer coûtait ~7 requêtes par ouverture de récap pour
         // une valeur en main (revue #341).
@@ -1028,7 +1028,7 @@ final class ScheduleConstraintBuilder
         $deactivatedTeamIds = $selection->deactivatedTeamIds;
         $disabledVenueIds = $selection->disabledVenueIds;
         $constraints = $this->sortedById($selection->kept);
-        $seasonVenues = $inForce->rows($seasonId, Venue::class);
+        $seasonVenues = $liveStructure->rows($clubId, $seasonId, Venue::class);
 
         // PR 6 (lot 8), bulle PR 3b — les photos des contraintes « Garder ses créneaux de saison » ACTIVES de ce plan,
         // extraites de la sélection déjà calculée. Le handler les lit après `buildForPlan` pour greffer les keep. La
@@ -1099,9 +1099,9 @@ final class ScheduleConstraintBuilder
             )),
             teams: $teams,
             coaches: $this->findByClubSeason(Coach::class, $clubId, $seasonId, $em),
-            // La porte rend les liens équipe-coach par date de création : la demande les veut par id.
-            teamCoaches: $this->sortedLinksById($inForce->rows($seasonId, TeamCoach::class)),
-            coachPlayerMemberships: $inForce->rows($seasonId, CoachPlayerMembership::class),
+            // La structure du jour rend les liens équipe-coach par date de création : la demande les veut par id.
+            teamCoaches: $this->sortedLinksById($liveStructure->rows($clubId, $seasonId, TeamCoach::class)),
+            coachPlayerMemberships: $liveStructure->rows($clubId, $seasonId, CoachPlayerMembership::class),
             // Overlay's OWN slot templates (its work-loop locks), not the base plan's.
             // Filtre défensif : un verrou sur un gymnase désactivé pointerait un gymnase
             // absent du payload. Un verrou ORPHELIN (plus aucun créneau à cet horaire) est,
