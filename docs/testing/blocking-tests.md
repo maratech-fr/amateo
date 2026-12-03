@@ -679,9 +679,17 @@ Chute attendue si une séance touchée n'est pas soumise, si une séance non tou
 50 séances) ·
 `Api/ApplyPendingChangesGuardsTest` (axe *tenant isolation* et test d'abus, lot conception 5 PR 6 — « Ne pas retravailler le
 planning » (apply-pending-changes), seul guichet qui écrit la version en vigueur : le plan d'un autre club répond le même 404, octet
-pour octet, qu'un plan inconnu, au geste comme à l'annonce ; sans le jeton de la liste vue, sur un plan de période,
-sans rien en attente, sans version en vigueur ou pendant une génération : 409, rien écrit. Chute attendue si la
-route cherche le plan hors du club, ou si un refus écrit la copie ou les séances en vigueur ; lot 6 Restes PR 2 : avec une version de travail ouverte, 409 `work_version_open`, rien écrit) ·
+pour octet, qu'un plan inconnu, au geste, à l'annonce et à la lecture de ce qui attend ; sans le jeton de la liste
+vue, sans rien en attente ni marque, ou pendant une génération : 409, rien écrit. Chute attendue si la
+route cherche le plan hors du club, ou si un refus écrit la copie ou les séances en vigueur ; lot 6 Restes PR 2 : avec une version de travail ouverte, 409 `work_version_open`, rien écrit ;
+lot 12 PR 2 : le geste vaut pour tout planning — une période marquée passe pour un gestionnaire, un Membre y est refusé 403,
+une saison archivée refuse 409, rien écrit) ·
+`Integration/Plans/SessionCoachesTest` (axe *planning lifecycle*, lot 12 PR 2 — le coach d'une séance suit le
+changement de coach principal validé, jamais un changement en attente : seules les séances dont le titulaire était un
+principal de la référence [les lignes de coach principal de l'entrée figée de la version] et ne l'est plus passent au
+nouveau principal ; les autres gardent leur coach ; l'écart compté par équipe sert l'annonce. Chute attendue si une
+séance sans lien avec un principal de la référence change de coach, ou si l'écart annoncé diffère des séances
+réécrites) ·
 `Integration/Api/ParcImportExecuteTest` (axe *tenant isolation*, GO fondateur 2026-10-30 — incident
 d'un club pilote, PR A import du parc : la redéfinition de la composition d'une séance commune par le canal
 `corrections.equipes` [liste ≥ 2 d'UUID d'équipe DU CLUB, ou `import:<index>` vers une ligne Équipes

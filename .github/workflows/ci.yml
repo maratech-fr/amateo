@@ -1594,12 +1594,19 @@ jobs:
           # violée par le froid modifié serait tue, ou une demande hors bornes du moteur casserait le geste, en passant
           # le Lot Gate.
           FILES="$FILES tests/Integration/Plans/InForceCoherenceTest.php"
-          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 5, PR 6) — « Valider ces modifications », seul
-          # guichet qui écrit la version en vigueur : le plan d'un autre club répond le même 404 qu'un plan inconnu, au
-          # geste comme à l'annonce ; sans le jeton de la liste vue, sur un plan de période, sans rien en attente, sans
-          # version en vigueur ou pendant une génération : 409, rien écrit. Sans ce gate, un identifiant forgé
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 5, PR 6 ; lot 12 : tout planning) — « Ne pas
+          # retravailler le planning », seul guichet qui écrit la version en vigueur hors génération : le plan d'un
+          # autre club répond le même 404 qu'un plan inconnu, au geste, à l'annonce et à la lecture de ce qui attend ;
+          # un Membre 403 ; sans le jeton de la liste vue, sans rien en attente ni marque, copie de travail ouverte,
+          # saison archivée ou pendant une génération : refusé, rien écrit. Sans ce gate, un identifiant forgé
           # écrirait la version en vigueur d'un autre club en passant le Lot Gate.
           FILES="$FILES tests/Api/ApplyPendingChangesGuardsTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot 12, PR 2) — le coach d'une séance suit le changement de coach principal
+          # validé, jamais un changement en attente : seules les séances dont le titulaire était un principal de la
+          # référence (l'entrée figée de la version) et ne l'est plus passent au nouveau principal ; les autres
+          # gardent leur coach. Sans ce gate, « Ne pas retravailler », « Retravailler » ou la validation
+          # réécriraient les coaches des séances d'un planning en vigueur en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Plans/SessionCoachesTest.php"
           # NR d'axe TENANT ISOLATION (lot conception 6, PR 3) — chaque colonne déclarée (#[RefersTo]) vers une équipe,
           # un gymnase, un coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé composée
           # (colonne, club_id) → cible (id, club_id), NO ACTION, et toute clé vers ces quatre cibles répond à une telle
