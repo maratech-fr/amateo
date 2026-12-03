@@ -322,11 +322,12 @@ Une to-do n'est pas un inventaire. Trois règles :
 - **« La structure du club a changé : ce planning est à revoir. »** (ADR-0008, décision 3) : le BACKEND sert
   `structureChanged` sur chaque plan (`SchedulePlanResource`, lu en SQL ; faux pour une période terminée) ; le
   radar affiche une carte par plan marqué, **planning de saison compris** (`StructureChangedCard`), et `/planning`
-  un bandeau (`StructureChangedBanner`), planning validé compris. Quand ce bandeau s'affiche, le bandeau « périmé »
+  un bandeau unique (`ReviewBanner`, pour tout planning, saison comme période), planning validé compris. Quand ce bandeau s'affiche, le bandeau « périmé »
   ne dit plus « vos données ont changé » (un seul bandeau porte le fait ; la retouche à la main reste dite,
-  `stalenessMessage({structureMarked})`). « J'ai vu » (`POST /api/schedule_plans/{id}/alert-seen
-  {kind: structure_changed}`) vaut pour tout le club, n'éteint que cette marque, et reste réservé au gestionnaire
-  (`<ManagerOnly>`) ; un Membre lit la carte et le bandeau. Écrite et éteinte : `planning-lifecycle-validated.md` §3.1.
+  `stalenessMessage({structureMarked})`). La carte porte « Voir le planning » (la version retenue du plan, tous rôles) et
+  aucun « J'ai vu » : la marque ne s'éteint que par « Ne pas retravailler le planning », la validation ou une version
+  réussie (`planning-lifecycle-validated.md` §3.1). Limite : un plan marqué sans version retenue (période en préparation)
+  n'a pas le bouton. La pastille « À revoir » du bandeau de saison suit `review`, servi par `pending-changes`.
 - **La carte de couverture est repliée par défaut** ; les autres gardent leur action visible —
   tout replier mettait chaque geste du radar à deux clics sans raccourcir ce qui est réellement
   long (les N puces de semaine). L'en-tête (titre, dates, compteur « x/y couvertes ») reste

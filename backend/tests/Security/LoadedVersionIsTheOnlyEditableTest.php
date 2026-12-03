@@ -21,6 +21,7 @@ use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\StructureMark;
 use App\Service\EngineClient;
 use App\Service\RequestIdContext;
 use App\Service\SchedulePlanProvisioner;
@@ -276,17 +277,25 @@ final class LoadedVersionIsTheOnlyEditableTest extends WebTestCase
         $this->em->persist($former);
         $this->em->persist($successor);
         $this->em->flush();
-        $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($this->teamA)->setCoachId($former->getId())->setRole(TeamCoachRole::MAIN));
+        $formerLink = (new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($this->teamA)->setCoachId($former->getId())->setRole(TeamCoachRole::MAIN);
+        $this->em->persist($formerLink);
         $this->em->flush();
-        $inForce = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V')->setStatus(ScheduleStatus::COMPLETED);
+        // L'entrée figée de la génération connaît l'ancien coach principal de A (la référence du lot 12).
+        $inForce = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('V')->setStatus(ScheduleStatus::COMPLETED)
+            ->setSnapshotData(['constraints' => [[
+                'id' => 'team-coach:' . $formerLink->getId(), 'teamId' => $this->teamA, 'type' => 'TEAM_COACH', 'value' => $former->getId(),
+                'metadata' => ['coachId' => $former->getId(), 'role' => TeamCoachRole::MAIN->value],
+            ]]]);
         $this->choosePlanVersion($inForce);
         $this->seedSlots($inForce);
         $this->em->getConnection()->executeStatement('UPDATE schedule_slot_template SET coach_id = ? WHERE schedule_id = ? AND team_id = ?', [$former->getId(), $inForce->getId(), $this->teamA]);
         $states = self::getContainer()->get(PlanStates::class);
         $states->store($inForce, $states->capture($inForce->getSchedulePlanId()));
         self::getContainer()->get(SchedulePlanProvisioner::class)->pointLockSource($inForce->getSchedulePlanId(), $inForce->getId());
-        // Du froid attend : le coach principal de l'équipe A confié à un autre, sans valider.
+        // Le coach principal de l'équipe A confié à un autre : la structure, lue du jour, marque le planning « à revoir »
+        // (lot 12 — ce que fait l'écriture par l'API ; ici en SQL, la marque est posée comme elle).
         $this->em->getConnection()->executeStatement('UPDATE team_coach SET coach_id = ? WHERE team_id = ? AND role = \'MAIN\'', [$successor->getId(), $this->teamA]);
+        self::getContainer()->get(StructureMark::class)->markNow([(string) $inForce->getSchedulePlanId()]);
         $this->em->clear();
 
         $versionColumns = 'SELECT * FROM schedule WHERE id = ?';

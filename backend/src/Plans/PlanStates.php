@@ -10,8 +10,6 @@ use App\Entity\PlanTeam;
 use App\Entity\PlanTeamLink;
 use App\Entity\PlanVenue;
 use App\Entity\Schedule;
-use App\Entity\Team;
-use App\Entity\Venue;
 use App\Enum\SchedulePlanType;
 use App\Service\ScheduleConstraintBuilder;
 use App\Structure\Family;
@@ -48,9 +46,6 @@ final class PlanStates
      * toute froide.
      */
     private const array NEVER_COLD = ['id', 'version', 'createdAt', 'updatedAt', 'clubId', 'seasonId', 'schedulePlanId', 'copiedFromId'];
-
-    /** Les identités du club : « Charger » remet leurs champs froids, sans jamais en créer ni en supprimer une. */
-    private const array UPDATED_ONLY = [Team::class, Venue::class];
 
     /**
      * Les copies de règle d'un plan de période (bulle, PR 3b) : « Charger » une version de période remet leurs champs
@@ -115,6 +110,30 @@ final class PlanStates
         ksort($families);
 
         return new PlanState($families);
+    }
+
+    /**
+     * La structure du jour d'une saison (lot 12) sous la forme que lui donnait la copie d'une version d'avant le lot 12 :
+     * famille (nom court) => id => champs déclarés ({@see FamilyCatalog::structureOf}), seules les lignes qui comptent.
+     * Lue par la conversion de ces copies, qui compare.
+     *
+     * @return array<string, array<string, array<string, mixed>>>
+     */
+    public function structureOfSeason(string $clubId, string $seasonId): array
+    {
+        $families = [];
+        foreach ($this->catalog->all() as $class) {
+            $structure = $this->catalog->structureOf($class);
+            if (null === $structure) {
+                continue;
+            }
+            // Les champs déclarés se lisent comme des champs froids : même lecture, mêmes valeurs normalisées.
+            $declared = new Family(Level::SEASON, cold: $structure['fields']);
+            $families[$this->familyKey($class)] = $this->rows($class, $declared, ['clubId' => $clubId, 'seasonId' => $seasonId] + $structure['rows']);
+        }
+        ksort($families);
+
+        return $families;
     }
 
     /** Écrit la copie de la version (la remplace si elle existe) ; lève si l'écriture échoue. */
@@ -190,9 +209,8 @@ final class PlanStates
     /**
      * La copie sans ce qui a disparu depuis : une ligne dont l'équipe, le gymnase ou le coach (ou toute cible dont elle
      * meurt) n'existe plus dans le club est ôtée ; un champ qui désigne un gymnase ou une catégorie disparus prend la
-     * valeur de l'état de travail (il n'est pas remis, et ne compte pas dans la différence de deux copies). Une
-     * équipe ou un gymnase de la copie supprimé depuis est ôté. Une cible que la copie porte elle-même (un groupe, une
-     * règle) est vivante si la copie la garde.
+     * valeur de l'état de travail (il n'est pas remis, et ne compte pas dans la différence de deux copies). Une cible
+     * que la copie porte elle-même (un groupe, une règle) est vivante si la copie la garde.
      */
     public function withoutDeadReferences(string $planId, PlanState $state): PlanState
     {
@@ -215,12 +233,6 @@ final class PlanStates
                 }
                 foreach ($rows as $rowId => $row) {
                     $rowId = (string) $rowId;
-                    if (\in_array($class, self::UPDATED_ONLY, true) && !isset($this->liveIdsOf($class, $plan, $liveIds)[$rowId])) {
-                        unset($families[$key][$rowId]);
-                        $changed = true;
-
-                        continue;
-                    }
                     foreach ($references as $field => $targets) {
                         $value = $row[$field] ?? null;
                         if (!\is_string($value) || $this->isAlive($value, $targets, $families, $plan, $liveIds)) {
@@ -463,9 +475,12 @@ final class PlanStates
      */
     private function isAlive(string $value, array $targets, array $families, array $plan, array &$liveIds): bool
     {
+        $carried = $this->classesByKey();
         foreach ($targets as $target) {
             $key = $this->familyKey($target['family']);
-            if (isset($families[$key]) && !\in_array($target['family'], self::UPDATED_ONLY, true)) {
+            // Une cible que les copies portent est vivante si la copie la garde ; la structure (une clé restée dans une
+            // copie d'avant le lot 12 comprise) se lit en direct.
+            if (isset($families[$key], $carried[$key])) {
                 if (isset($families[$key][$value])) {
                     return true;
                 }
@@ -492,7 +507,6 @@ final class PlanStates
     private function restoreFamily(string $class, Family $family, array $plan, string $planId, array $copy, array $current, bool $updatedOnly = false): bool
     {
         $changed = false;
-        $updatedOnly = $updatedOnly || \in_array($class, self::UPDATED_ONLY, true);
         if (!$updatedOnly && !\in_array($class, self::NEVER_REMOVED, true)) {
             $gone = array_map(strval(...), array_keys(array_diff_key($current, $copy)));
             if ([] !== $gone) {

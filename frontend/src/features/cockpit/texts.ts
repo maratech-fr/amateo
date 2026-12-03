@@ -37,6 +37,8 @@ export const COCKPIT_TEXTS = {
   editClubData: "Modifier les données du club",
   // Lot 5 — ce qui attend la validation du planning de saison (servi par le serveur).
   pendingChangesPill: "Modifications en attente de validation",
+  // Lot 12 — le planning de saison est à revoir (structure ou réglages, servi par le serveur).
+  toReviewPill: "À revoir",
   allPlannings: (n: number) => `Tous les plannings (${n})`,
   // CockpitPage (Accueil).
   homeTitle: "Accueil",

@@ -141,23 +141,24 @@ Le gestionnaire ne voit jamais le concept de `club_id` ou `season_id`. Le fronte
   détail métier : `specs/courantes/module-matchs-perimetre-engage.md` §11 « Le périmètre engagé ».
   **Ce qui change (lot 5)** : la même annonce dit, famille par famille, ce que la validation change par
   rapport au planning en vigueur (rien quand rien ne change : la ligne « Rien ne change » n'existe plus), le coach qui tiendra les séances d'une équipe
-  dont le coach principal change, et, au dialogue de validation d'un planning de saison seulement, la phrase « Vos plannings de période gardent leurs
+  dont le coach principal change, compté en séances (« 3 séances de U13 sont désormais tenues par … », une ligne par coach servi, sans dépendre d'une ligne de coach), et, au dialogue de validation d'un planning de saison seulement, la phrase « Vos plannings de période gardent leurs
   règles, leur grille et leurs séances » (`validateKeepsPeriodPlans`) ; aucun planning de période n'est supprimé, le
   bouton reste « Valider » ; le serveur décide, l'écran affiche. `validateSchedule` n'envoie plus de jeton ; seul
   « Ne pas retravailler le planning » le garde : son 409 `changes_to_confirm` (`ChangesToConfirmError`) est un état
   d'UI, un toast demande de relire la liste. **« Ne pas retravailler le
-  planning »** (`ApplyPendingChangesDialog`, bandeau du planning de saison, seulement quand du froid
-  attend et qu'aucune version de travail n'est ouverte ; le bandeau n'offre que ce geste et « Retravailler », jamais « Revenir au planning en vigueur » ni « Régénérer » : la structure décide, le planning suit, ADR-0007) ; un refus autre que `changes_to_confirm` (dont `work_version_open`) relit `pending-changes` et `schedules` et ferme la fenêtre ; il lit `GET /api/schedule_plans/{id}/pending-impact` et y ajoute les incohérences avec le planning
+  planning »** (`ApplyPendingChangesDialog`, `ReviewBanner` de tout planning, saison comme période, seulement quand quelque chose est à revoir (`canApply` servi)
+  et qu'aucune version de travail n'est ouverte ; le bandeau n'offre que ce geste et « Retravailler », jamais « Revenir au planning en vigueur » ni « Régénérer » : la structure décide, le planning suit, ADR-0007) ; un refus autre que `changes_to_confirm` (dont `work_version_open`) relit `pending-changes` et `schedules` et ferme la fenêtre ; il lit `GET /api/schedule_plans/{id}/pending-impact` et y ajoute les incohérences avec le planning
   en vigueur, qui avertissent sans bloquer.
-  **Structure (bulle, PR 2)** : le serveur dit par ligne si elle porte de la structure (`changes[].structure`,
-  lu par `ValidateDialog`, jamais redérivé) ; au dialogue de validation d'un planning de saison la phrase
-  `validateStructureNote` s'ajoute à celle des plannings de période, dans « Ne pas retravailler le planning » une phrase
-  autonome (`applyStructureNote`) ; la ligne gymnase se lit « 1 gymnase ajouté, retiré ou modifié ».
-  **« La structure du club a changé : ce planning est à revoir. »** : `SchedulePlan.structureChanged` (servi) ouvre
-  `StructureChangedBanner` sur `/planning` (planning validé compris ; quand il s'affiche, le bandeau « périmé » ne dit
-  plus « vos données ont changé », `stalenessMessage({structureMarked})`) et `StructureChangedCard` à l'accueil
-  (planning de saison compris) ; « J'ai vu » (`useMarkStructureSeen`, `alert-seen {kind: structure_changed}`) est réservé
-  au gestionnaire, un Membre lit.
+  **« La structure du club a changé : ce planning est à revoir. »** : un seul bandeau, `ReviewBanner` (`PlanningBanners`),
+  sur `/planning`, de saison comme de période, planning validé compris : son message suit `review` servi par
+  `GET /api/schedule_plans/{id}/pending-changes` (`structure` : la marque ; `settings` : des réglages attendent) et ses
+  gestes suivent `canApply` / `canRework` servis (« Ne pas retravailler le planning », « Retravailler »), jamais un bouton
+  qui annule ; un Membre, une saison en lecture seule ou une copie de travail ouverte ne voit que le message. Quand le
+  bandeau s'affiche, le bandeau « périmé » ne dit plus « vos données ont changé » (`stalenessMessage({structureMarked})`).
+  À l'accueil, `StructureChangedCard` (une par plan marqué, `SchedulePlan.structureChanged` servi, planning de saison
+  compris) porte « Voir le planning » (la version retenue du plan, tous rôles) et plus aucun « J'ai vu » ; la pastille
+  « À revoir » du bandeau de saison (`SeasonPlanBanner`) suit `review`. Limite : un plan marqué sans version retenue
+  (période en préparation) n'a pas le bouton « Voir le planning ».
 - « Retravailler » (`POST /api/schedules/{id}/rework`, tout planning validé, saison comme période, bouton `/planning`
   autonome uniquement, `!embedded`, `lib/usePlanningData.ts` `rework()`) copie la version en vigueur en une
   version de travail et y pose l'étoile ; le pointeur ne bouge pas, rien n'est détruit ; « Rouvrir » n'existe plus. Toute

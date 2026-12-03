@@ -638,6 +638,15 @@ marque « à revoir ». `app:plans:convert-structure-links` range la passerelle 
 [couple disparu : seulement dans la version en vigueur du planning de saison, équipes vivantes], convertit les deux
 clubs, se rejoue sans rien écrire ; `--check` rend 1 sur chacun de ses motifs ; `--preview` n'écrit rien et ne montre
 aucun identifiant. Chute attendue si un cas change de case, si un club est oublié ou si la commande réécrit) ·
+`Integration/Migration/Lot12StructureCopiesConversionTest` (axes *planning lifecycle* et *tenant isolation*, lot
+conception 12 PR 2 — NR de migration de données, obligatoire jusqu'à l'application en production :
+`app:plans:convert-structure-copies` retire `Team`, `Venue`, `TeamCoach` et `CoachPlayerMembership` des copies de
+version ; un écart sur un champ déclaré marque d'abord le planning de saison et les périodes où l'objet est coché et
+généré, jamais une période écartée ni un plan sans version, jamais un écart d'adjoint seul, jamais un autre club ; le
+contexte `app.club_id` d'avant est rendu ; rejouée, elle n'écrit rien ; `--check` rend 1 puis 0 ; `--preview`
+n'écrit rien ; une saison archivée au jour simulé du club reste intacte octet pour octet, la même saison au jour d'avant
+le 15 juillet est convertie. Chute attendue si un écart s'efface sans marque, si une marque déborde ou si une saison
+archivée est réécrite) ·
 `Architecture/PlanRulesDoorTest` (axes *generation pipeline* et *tenant isolation*, chantier « bulle » PR 3a —
 chaque lecture d'une règle ou, depuis le lot 11, d'une case de passerelle dans `backend/src` dit quel plan elle lit :
 par une méthode déclarée de `ConstraintRepository` ou de la porte des cases `App\Plans\PlanLinks`, chacune nommant le
@@ -679,9 +688,22 @@ Chute attendue si une séance touchée n'est pas soumise, si une séance non tou
 50 séances) ·
 `Api/ApplyPendingChangesGuardsTest` (axe *tenant isolation* et test d'abus, lot conception 5 PR 6 — « Ne pas retravailler le
 planning » (apply-pending-changes), seul guichet qui écrit la version en vigueur : le plan d'un autre club répond le même 404, octet
-pour octet, qu'un plan inconnu, au geste comme à l'annonce ; sans le jeton de la liste vue, sur un plan de période,
-sans rien en attente, sans version en vigueur ou pendant une génération : 409, rien écrit. Chute attendue si la
-route cherche le plan hors du club, ou si un refus écrit la copie ou les séances en vigueur ; lot 6 Restes PR 2 : avec une version de travail ouverte, 409 `work_version_open`, rien écrit) ·
+pour octet, qu'un plan inconnu, au geste, à l'annonce et à la lecture de ce qui attend ; sans le jeton de la liste
+vue, sans rien en attente ni marque, ou pendant une génération : 409, rien écrit. Chute attendue si la
+route cherche le plan hors du club, ou si un refus écrit la copie ou les séances en vigueur ; lot 6 Restes PR 2 : avec une version de travail ouverte, 409 `work_version_open`, rien écrit ;
+lot 12 PR 2 : le geste vaut pour tout planning — une période marquée passe pour un gestionnaire, un Membre y est refusé 403,
+une saison archivée refuse 409, rien écrit) ·
+`Integration/Plans/SessionCoachesTest` (axe *planning lifecycle*, lot 12 PR 2 — le coach d'une séance suit le
+changement de coach principal validé, jamais un changement en attente : seules les séances dont le titulaire était un
+principal de la référence [les lignes de coach principal de l'entrée figée de la version] et ne l'est plus passent au
+nouveau principal ; les autres gardent leur coach ; l'écart compté par équipe sert l'annonce. Chute attendue si une
+séance sans lien avec un principal de la référence change de coach, ou si l'écart annoncé diffère des séances
+réécrites) ·
+`Integration/Service/PeriodPlanTranscriberTest` et `Integration/Service/PeriodPlanSiblingCopierTest` (axe *planning
+lifecycle*, lot 12 PR 2 — une période née d'une transcription du socle ou d'une copie sœur après un changement de
+coach principal annonce les séances copiées au nom de l'ancien : la référence de la version née nomme les coachs
+principaux de la version copiée, pas ceux du jour ; le premier garde aussi la réduction de séances de la
+transcription. Chute attendue si la référence de la version née est prise au jour de sa naissance) ·
 `Integration/Api/ParcImportExecuteTest` (axe *tenant isolation*, GO fondateur 2026-10-30 — incident
 d'un club pilote, PR A import du parc : la redéfinition de la composition d'une séance commune par le canal
 `corrections.equipes` [liste ≥ 2 d'UUID d'équipe DU CLUB, ou `import:<index>` vers une ligne Équipes

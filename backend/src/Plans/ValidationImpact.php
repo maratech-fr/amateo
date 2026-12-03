@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace App\Plans;
 
-use App\Entity\Coach;
 use App\Entity\Schedule;
 use App\Enum\SchedulePlanType;
-use App\Enum\TeamCoachRole;
 use App\Service\OrphanedFixtureFinder;
 use App\Service\SchedulePlanProvisioner;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Ce que change une validation du planning de saison (lot 5), maison unique de l'annonce : la liste famille par
- * famille ({@see PlanChanges}), le coach qui tiendra les séances d'une équipe dont le coach principal change, et le
- * jeton de la liste vue (exigé par « Valider ces modifications »).
+ * famille ({@see PlanChanges}), les séances qui changeront de coach ({@see SessionCoaches::gapOf}), et le jeton de ce
+ * qui est vu, familles et séances (exigé par « Valider ces modifications »). « Ne pas retravailler le planning » s'annonce
+ * pour tout plan ({@see self::pendingBody}).
  *
  * Une ligne de champ froid porte `cold: true` ; une séance déplacée s'annonce pour information, un verrou ne s'annonce
  * pas. Valider ne supprime aucun planning de période (ADR-0008). Valider la version déjà en vigueur, une version de
- * période, ou une version sans copie à comparer, n'annonce rien.
+ * période, ou une version sans copie à comparer, n'annonce aucune famille ; les séances qui changeront de coach
+ * s'annoncent toujours.
  */
 final readonly class ValidationImpact
 {
@@ -30,19 +30,20 @@ final readonly class ValidationImpact
         private PendingChanges $pendingChanges,
         private InForceCoherence $inForceCoherence,
         private OrphanedFixtureFinder $orphanedFixtureFinder,
+        private SessionCoaches $sessionCoaches,
     ) {}
 
     /**
      * La forme servie par l'annonce (et par le refus `changes_to_confirm`).
      *
-     * @param array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>} $impact
+     * @param array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string, sessions: int}>} $impact
      *
-     * @return array{changes: list<array{family: string, count: int, cold: bool, structure: bool}>, changesToken: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: list<array{family: string, count: int, cold: bool}>, changesToken: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string, sessions: int}>}
      */
     public static function served(array $impact): array
     {
         return [
-            'changes' => $impact['changes']->servedLines(),
+            'changes' => $impact['changes']->lines(),
             'changesToken' => $impact['token'],
             'coachChanges' => $impact['coachChanges'],
         ];
@@ -52,20 +53,20 @@ final readonly class ValidationImpact
      * Valider cette version : ce qui change entre la copie de la version en vigueur et l'état de travail du jour, plus
      * les séances déplacées d'une version à l'autre.
      *
-     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string, sessions: int}>}
      */
     public function ofVersion(Schedule $version): array
     {
         if (null !== $this->schedulePlanProvisioner->periodEntryIdOf($version)) {
-            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
+            return $this->impact(new PlanChanges([]), $version);
         }
         $inForceId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($version->getSeasonId());
         if ($inForceId === $version->getId()) {
-            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
+            return $this->impact(new PlanChanges([]), $version);
         }
         if (null === $inForceId || !$this->planStates->has($inForceId) || !$this->planStates->has($version->getId())) {
             // Aucune copie à comparer : rien ne s'annonce.
-            return $this->impact($version->getClubId(), $version->getSeasonId(), new PlanChanges([]));
+            return $this->impact(new PlanChanges([]), $version);
         }
 
         // Valider adopte l'état de travail du jour ({@see PendingChanges::apply}) : la comparaison porte sur lui, pas sur
@@ -74,20 +75,26 @@ final readonly class ValidationImpact
         $changes = $this->pendingChanges->changesOf($planId, $inForceId)
             ->withMovedSessions($this->movedSessions($inForceId, $version->getId()));
 
-        return $this->impact($version->getClubId(), $version->getSeasonId(), $changes, $this->planStates->capture($planId));
+        return $this->impact($changes, $version);
     }
 
     /**
-     * Valider les modifications en attente du plan de saison, sans régénérer (rien sans version en vigueur).
+     * « Ne pas retravailler le planning », pour tout plan (lot 12) : la version visée est la version en vigueur, à
+     * défaut la version chargée (plan en préparation) ; ses séances qui changeront de coach s'annoncent. Les familles
+     * en attente ne concernent que le plan de saison validé.
      *
-     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string, sessions: int}>}
      */
-    public function ofPendingChanges(string $planId, string $clubId, string $seasonId): array
+    public function ofPendingChanges(string $planId): array
     {
-        $inForceId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($seasonId);
-        $changes = null === $inForceId ? new PlanChanges([]) : $this->pendingChanges->changesOf($planId, $inForceId);
+        $plan = $this->entityManager->getConnection()->fetchAssociative('SELECT type, chosen_schedule_id FROM schedule_plan WHERE id = ?', [$planId]);
+        $inForceId = false !== $plan && \is_string($plan['chosen_schedule_id']) ? $plan['chosen_schedule_id'] : null;
+        $targetId = $inForceId ?? $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
+        $changes = false !== $plan && null !== $inForceId && SchedulePlanType::SEASON->value === $plan['type']
+            ? $this->pendingChanges->changesOf($planId, $inForceId)
+            : new PlanChanges([]);
 
-        return $this->impact($clubId, $seasonId, $changes, null === $inForceId ? null : $this->planStates->capture($planId));
+        return $this->impact($changes, null === $targetId ? null : $this->entityManager->find(Schedule::class, $targetId));
     }
 
     /**
@@ -95,20 +102,21 @@ final readonly class ValidationImpact
      * `validate-impact`, plus le contrôle d'incohérences avec le planning en vigueur ({@see InForceCoherence}).
      *
      * `$withCheck` : le contrôle appelle le moteur (jusqu'à six demandes) ; il n'est fait que pour un gestionnaire, seul
-     * à pouvoir valider. Sans lui, `checkPerformed` est faux et les listes du contrôle sont vides.
+     * à pouvoir valider, et quand quelque chose est à revoir ({@see PendingChanges::of}). Sans lui, `checkPerformed` est
+     * faux et les listes du contrôle sont vides.
      *
      * @return array<string, mixed>
      */
     public function pendingBody(string $planId, string $clubId, string $seasonId, bool $withCheck = true): array
     {
-        // Seul le plan de saison a des modifications qui attendent (la porte ne couvre que le socle).
-        $isSeason = SchedulePlanType::SEASON->value === $this->entityManager->getConnection()->fetchOne('SELECT type FROM schedule_plan WHERE id = ?', [$planId]);
-        $performed = $isSeason && $withCheck;
-        $check = $performed ? $this->inForceCoherence->check($planId) : ['incoherences' => [], 'missingSessions' => [], 'inconclusive' => false];
+        $review = $this->pendingChanges->of($planId)['review'];
+        $performed = $withCheck && null !== $review;
+        // Un changement de structure ne laisse aucune ligne dans la copie : toute la version est contrôlée.
+        $check = $performed ? $this->inForceCoherence->check($planId, 'structure' === $review) : ['incoherences' => [], 'missingSessions' => [], 'inconclusive' => false];
 
         return [
             ...$this->orphanedFixtureFinder->impact($clubId, $seasonId),
-            ...self::served($isSeason ? $this->ofPendingChanges($planId, $clubId, $seasonId) : $this->impact($clubId, $seasonId, new PlanChanges([]))),
+            ...self::served($this->ofPendingChanges($planId)),
             'incoherences' => $check['incoherences'],
             'missingSessions' => $check['missingSessions'],
             'checkInconclusive' => $check['inconclusive'],
@@ -117,85 +125,21 @@ final readonly class ValidationImpact
     }
 
     /**
-     * `$after` : l'état que la validation fait entrer en vigueur (l'état de travail du jour), d'où se
-     * lit le nouveau coach principal des équipes dont il change.
+     * `$target` : la version dont la validation aligne les séances ; ses séances qui changeront de coach s'annoncent
+     * ({@see SessionCoaches::gapOf}).
      *
-     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>}
+     * @return array{changes: PlanChanges, token: string, coachChanges: list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string, sessions: int}>}
      */
-    private function impact(string $clubId, string $seasonId, PlanChanges $changes, ?PlanState $after = null): array
+    private function impact(PlanChanges $changes, ?Schedule $target = null): array
     {
+        $coachChanges = $target instanceof Schedule ? $this->sessionCoaches->gapOf($target) : [];
+
         return [
             'changes' => $changes,
-            // Le jeton de la liste vue : ce qui change.
-            'token' => $changes->token(),
-            'coachChanges' => $after instanceof PlanState ? $this->coachChanges($clubId, $seasonId, $changes, $after) : [],
+            // Le jeton de la liste vue : ce qui change, familles et séances qui changeront de coach.
+            'token' => hash('sha256', $changes->token() . '|' . json_encode($coachChanges, \JSON_THROW_ON_ERROR)),
+            'coachChanges' => $coachChanges,
         ];
-    }
-
-    /**
-     * Pour chaque équipe dont le coach principal change, l'équipe et le coach qui tiendra ses séances : le premier coach
-     * principal de l'état adopté, dans l'ordre des liens (le premier lien tient la séance) ; null si l'équipe n'a plus
-     * de coach principal. Triées par nom d'équipe.
-     *
-     * @return list<array{teamId: string, teamName: string, coachId: ?string, coachName: ?string}>
-     */
-    private function coachChanges(string $clubId, string $seasonId, PlanChanges $changes, PlanState $after): array
-    {
-        $teamIds = [];
-        foreach ($changes->rows()['TeamCoach'] ?? [] as [$old, $new]) {
-            foreach ([$old, $new] as $row) {
-                if (\is_array($row) && \is_string($row['teamId'] ?? null)) {
-                    $teamIds[$row['teamId']] = true;
-                }
-            }
-        }
-        if ([] === $teamIds) {
-            return [];
-        }
-        $connection = $this->entityManager->getConnection();
-        $linkIds = [];
-        foreach ($after->toArray()['TeamCoach'] ?? [] as $linkId => $row) {
-            if (TeamCoachRole::MAIN->value === ($row['role'] ?? null) && isset($teamIds[(string) ($row['teamId'] ?? '')])) {
-                $linkIds[(string) $linkId] = $row;
-            }
-        }
-        // L'ordre des liens vivants (création, puis id) ; un lien de la copie absent de la base vient après, par id.
-        $ordered = [] === $linkIds ? [] : array_map(strval(...), $connection->fetchFirstColumn(
-            'SELECT id FROM team_coach WHERE club_id = ? AND season_id = ? AND id IN (' . implode(', ', array_fill(0, \count($linkIds), '?')) . ') ORDER BY created_at, id',
-            [$clubId, $seasonId, ...array_keys($linkIds)],
-        ));
-        $rest = array_values(array_diff(array_map(strval(...), array_keys($linkIds)), $ordered));
-        sort($rest, \SORT_STRING);
-        $holderOf = [];
-        foreach ([...$ordered, ...$rest] as $linkId) {
-            $holderOf[(string) $linkIds[$linkId]['teamId']] ??= (string) $linkIds[$linkId]['coachId'];
-        }
-
-        $teamNames = [];
-        foreach ($connection->fetchAllAssociative(
-            'SELECT id, name FROM team WHERE club_id = ? AND season_id = ? AND id IN (' . implode(', ', array_fill(0, \count($teamIds), '?')) . ')',
-            [$clubId, $seasonId, ...array_keys($teamIds)],
-        ) as $team) {
-            $teamNames[(string) $team['id']] = (string) $team['name'];
-        }
-        $coaches = [] === $holderOf ? [] : $this->entityManager->getRepository(Coach::class)->findBy(['id' => array_values(array_unique($holderOf))]);
-        $names = [];
-        foreach ($coaches as $coach) {
-            $names[$coach->getId()] = $coach->identity()->fullName();
-        }
-
-        $coachChanges = [];
-        foreach (array_keys($teamIds) as $teamId) {
-            $teamId = (string) $teamId;
-            if (!isset($teamNames[$teamId])) {
-                continue; // une équipe supprimée depuis ne s'annonce pas
-            }
-            $coachId = $holderOf[$teamId] ?? null;
-            $coachChanges[] = ['teamId' => $teamId, 'teamName' => $teamNames[$teamId], 'coachId' => $coachId, 'coachName' => null === $coachId ? null : ($names[$coachId] ?? null)];
-        }
-        usort($coachChanges, static fn (array $a, array $b): int => strcmp($a['teamName'], $b['teamName']) ?: strcmp($a['teamId'], $b['teamId']));
-
-        return $coachChanges;
     }
 
     /**

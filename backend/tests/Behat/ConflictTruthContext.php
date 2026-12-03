@@ -135,8 +135,8 @@ final class ConflictTruthContext extends BaseContext
     private string $matchAdjointLinkId = '';
 
     /**
-     * Lot 5, PR 5 — un coach principal et des équipes de la copie EN VIGUEUR (pas des jetables, qui naissent après la
-     * validation et se lisent en direct) ; ce que le scénario y change sans valider est défait au nettoyage.
+     * Un coach principal et des équipes de la saison au planning EN VIGUEUR (pas des jetables, nées après la
+     * validation) ; ce que le scénario y change sans valider est défait au nettoyage.
      */
     private string $inForceSeasonId = '';
 
@@ -150,7 +150,7 @@ final class ConflictTruthContext extends BaseContext
 
     private string $inForceMatchBId = '';
 
-    /** Le lien retiré : id|équipe|coach|saison|créé le — remis sous son identifiant, la copie en vigueur le cite. */
+    /** Le lien retiré : id|équipe|coach|saison|créé le — remis sous son identifiant au nettoyage. */
     private string $inForceOriginalLink = '';
 
     private string $inForceReplacingLinkId = '';
@@ -757,8 +757,8 @@ final class ConflictTruthContext extends BaseContext
         throw new RuntimeException('aucun VENUE_TRAINING_OVERLAP ne porte ce match');
     }
 
-    // ── Le radar lit le coach principal et le coach-joueur DU JOUR (lot 12) : le décor part d'un lien
-    // présent dans la copie en vigueur, pour prouver que le geste vaut sans attendre la validation ──
+    // ── Le radar lit le coach principal et le coach-joueur DU JOUR (lot 12) : le décor part d'un lien de la
+    // structure d'une saison au planning en vigueur, pour prouver que le geste vaut sans attendre la validation ──
 
     #[Given('un coach principal du planning en vigueur entraîne deux équipes dont les matchs à l\'extérieur se chevauchent')]
     public function unCoachEnVigueurSurDeuxEquipes(): void
@@ -768,9 +768,8 @@ final class ConflictTruthContext extends BaseContext
                 'SELECT tc1.coach_id || \'|\' || tc1.team_id || \'|\' || tc2.team_id || \'|\' || tc1.id || \'|\' || tc1.season_id || \'|\' || tc1.created_at::text AS behatval'
                 . ' FROM team_coach tc1 JOIN team_coach tc2 ON tc2.coach_id = tc1.coach_id AND tc2.team_id <> tc1.team_id AND tc2.role = \'MAIN\''
                 . ' %s WHERE tc1.club_id = \'%s\' AND tc1.season_id = \'%s\' AND tc1.role = \'MAIN\''
-                . ' AND jsonb_exists(ss.data::jsonb -> \'TeamCoach\', tc1.id::text) AND jsonb_exists(ss.data::jsonb -> \'TeamCoach\', tc2.id::text)'
                 . ' ORDER BY tc1.id, tc2.team_id LIMIT 1',
-                $this->inForceCopyJoin('tc1'),
+                $this->inForcePlanJoin('tc1'),
                 $this->clubId,
                 $this->disposableSeasonId(),
             ),
@@ -778,7 +777,7 @@ final class ConflictTruthContext extends BaseContext
         );
         $parts = explode('|', $row);
         if (6 !== \count($parts)) {
-            throw new RuntimeException('aucun coach principal de la copie en vigueur sur deux équipes — la base est-elle seedée ?');
+            throw new RuntimeException('aucun coach principal sur deux équipes d\'une saison au planning en vigueur — la base est-elle seedée ?');
         }
         [$this->inForceCoachId, $this->inForceTeamAId, $this->inForceTeamBId] = $parts;
         $this->inForceOriginalLink = implode('|', [$parts[3], $parts[1], $parts[0], $parts[4], $parts[5]]);
@@ -797,11 +796,11 @@ final class ConflictTruthContext extends BaseContext
         $row = $this->dbalScalar(
             \sprintf(
                 'SELECT tc.coach_id || \'|\' || tc.team_id || \'|\' || b.id AS behatval FROM team_coach tc %s'
-                . ' JOIN team b ON b.club_id = tc.club_id AND b.season_id = tc.season_id AND b.id <> tc.team_id AND jsonb_exists(ss.data::jsonb -> \'Team\', b.id::text)'
-                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\' AND jsonb_exists(ss.data::jsonb -> \'TeamCoach\', tc.id::text)'
+                . ' JOIN team b ON b.club_id = tc.club_id AND b.season_id = tc.season_id AND b.id <> tc.team_id'
+                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
                 . ' AND NOT EXISTS (SELECT 1 FROM %s l1 JOIN %s l2 ON l2.coach_id = l1.coach_id WHERE l1.team_id = tc.team_id AND l2.team_id = b.id)'
                 . ' ORDER BY tc.id, b.id LIMIT 1',
-                $this->inForceCopyJoin('tc'),
+                $this->inForcePlanJoin('tc'),
                 $this->clubId,
                 $this->disposableSeasonId(),
                 $links,
@@ -811,7 +810,7 @@ final class ConflictTruthContext extends BaseContext
         );
         $parts = explode('|', $row);
         if (3 !== \count($parts)) {
-            throw new RuntimeException('aucun coach principal de la copie en vigueur et aucune équipe sans personne commune — la base est-elle seedée ?');
+            throw new RuntimeException('aucun coach principal d\'une saison au planning en vigueur et aucune équipe sans personne commune — la base est-elle seedée ?');
         }
         [$this->inForceCoachId, $this->inForceTeamAId, $this->inForceTeamBId] = $parts;
         $this->poserLesDeuxMatchsEnVigueur();
@@ -823,9 +822,9 @@ final class ConflictTruthContext extends BaseContext
         $row = $this->dbalScalar(
             \sprintf(
                 'SELECT tc.coach_id || \'|\' || tc.team_id AS behatval FROM team_coach tc %s'
-                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\' AND jsonb_exists(ss.data::jsonb -> \'TeamCoach\', tc.id::text)'
+                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
                 . ' AND (SELECT COUNT(*) FROM team_coach o WHERE o.team_id = tc.team_id) = 1 ORDER BY tc.id LIMIT 1',
-                $this->inForceCopyJoin('tc'),
+                $this->inForcePlanJoin('tc'),
                 $this->clubId,
                 $this->disposableSeasonId(),
             ),
@@ -833,7 +832,7 @@ final class ConflictTruthContext extends BaseContext
         );
         $parts = explode('|', $row);
         if (2 !== \count($parts)) {
-            throw new RuntimeException('aucune équipe de la copie en vigueur tenue par un seul coach principal, sans adjoint — la base est-elle seedée ?');
+            throw new RuntimeException('aucune équipe d\'une saison au planning en vigueur tenue par un seul coach principal, sans adjoint — la base est-elle seedée ?');
         }
         [$this->inForceCoachId, $this->inForceTeamAId] = $parts;
         // Samedi 2026-12-05 (après l'horloge épinglée) : domicile à 15:00 ; indisponibilité du module Matchs 14:00-16:00.
@@ -1215,12 +1214,13 @@ final class ConflictTruthContext extends BaseContext
     }
 
     /**
-     * La jointure qui donne la copie de la version en vigueur (`ss.data`) de la saison des lignes `$alias` (lot 5).
+     * La jointure qui exige un planning de saison EN VIGUEUR (une version pointée) pour la saison des lignes `$alias`.
+     * Lot 12, PR 2 : la copie de la version ne porte plus la structure ; les liens se lisent dans la structure du jour.
      */
-    private function inForceCopyJoin(string $alias): string
+    private function inForcePlanJoin(string $alias): string
     {
         return \sprintf(
-            'JOIN schedule_plan p ON p.club_id = %1$s.club_id AND p.season_id = %1$s.season_id AND p.type = \'SEASON\' JOIN schedule_state ss ON ss.schedule_id = p.chosen_schedule_id',
+            'JOIN schedule_plan p ON p.club_id = %1$s.club_id AND p.season_id = %1$s.season_id AND p.type = \'SEASON\' AND p.chosen_schedule_id IS NOT NULL',
             $alias,
         );
     }

@@ -14,6 +14,7 @@ use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Plans\InForce;
 use App\Plans\PlanStates;
+use App\Plans\SessionCoaches;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
@@ -236,7 +237,10 @@ final class PeriodPlanTranscriber
         // Lot 5 : la version née porte la copie du froid de son plan, dans la même transaction ; l'empreinte prend
         // la règle de trajet de cette copie.
         $state = $this->planStates->capture($schedulePlanId);
-        $schedule->setSnapshotData($payload);
+        // Lot 12 : les séances copiées nomment les coachs du socle — la référence est la sienne, sinon un changement de
+        // coach principal antérieur à la transcription ne s'annoncerait ni ne s'alignerait jamais.
+        $socle = $this->entityManager->find(Schedule::class, $chosenSocleId);
+        $schedule->setSnapshotData($socle instanceof Schedule ? SessionCoaches::withReferenceOf($payload, $socle) : $payload);
         $schedule->setSnapshotHash(ScheduleConstraintBuilder::fingerprint($payload, $this->planStates->travelRuleIn($state)));
         // Miroir de ScheduleResultImporter : une version fraîchement transcrite n'est pas périmée.
         $schedule->setManuallyEditedSinceGeneration(false);

@@ -94,8 +94,8 @@ Schedule (= Version)                    ← existant, recentré
    atterrit sur la chargée, sauf génération en cours ou échec dans la session. Gardé par
    `Integration/LoadedVersionLocksOnlyTest` et `Security/LoadedVersionIsTheOnlyEditableTest`.
 
-   **Exception nommée** : « Ne pas retravailler le planning » (`apply-pending-changes`) écrit la version EN VIGUEUR du socle, et seulement
-   trois choses — [ADR-0007](adr-0007-cold-socle-in-force.md) décision 8.
+   **Exception nommée** : « Ne pas retravailler le planning » (`apply-pending-changes`) écrit la version EN VIGUEUR de tout plan, et seulement
+   ce que l'[ADR-0007](adr-0007-cold-socle-in-force.md) décision 8 nomme.
 
    **Amendement (prolonger une fermeture à travers des vacances, fondateur 2026-10-27) :**
    exception NOMMÉE, bornée au rail NEUF `POST /api/schedule_plans/{id}/window-preview` +
@@ -214,7 +214,7 @@ Schedule (= Version)                    ← existant, recentré
    détail : `frontend/docs/frontend-wizard.md`.
 6. **La structure (équipes/gymnases/coachs/contraintes permanentes) reste PARTAGÉE**
    (état vivant du club par saison) — **pas de duplication par version**. L'indépendance
-   des versions passe par la **copie du froid** de chaque version terminée (table `schedule_state`,
+   des versions passe par la **copie du froid** de chaque version terminée (table `schedule_state`, sans la structure du club, lue en direct ;
    [ADR-0007](adr-0007-cold-socle-in-force.md), qui a remplacé la photo JSON d'origine) ; « charger » une
    version restaure ces conditions.
 7. **L'étoile ★ = la version dont la copie est chargée dans le wizard** (l'espace de

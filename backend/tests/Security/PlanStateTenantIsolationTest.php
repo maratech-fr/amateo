@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
+use App\Entity\Constraint;
+use App\Entity\PlanTeam;
 use App\Entity\Schedule;
-use App\Entity\Team;
-use App\Entity\TeamCoach;
-use App\Enum\TeamCoachRole;
 use App\Enum\TeamLevel;
 use App\Plans\InForce;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\LoadsVersionDecorTrait;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -78,52 +78,55 @@ final class PlanStateTenantIsolationTest extends WebTestCase
 
     /**
      * Promesse (lot 5, PR 5, ligne 37 du plan) : la porte de l'en vigueur ne rend jamais l'état d'un autre club. Le
-     * club A a validé son socle ; la copie de sa version en vigueur est réécrite en SQL pour citer l'équipe et le lien
-     * de coach du club B. Sous le contexte de A, la porte ne rend aucune équipe ni aucun lien de B, et la saison de B ne
-     * lui rend ni version en vigueur ni ligne. Témoin : la porte de A lit bien sa copie (le rang d'une équipe de A,
+     * club A a validé son socle ; la copie de sa version en vigueur est réécrite en SQL pour citer la règle et la ligne
+     * d'équipe du club B (lot 12 : la porte ne sert plus que le planning, la structure est lue du jour). Sous le
+     * contexte de A, la porte ne rend aucune règle ni aucune ligne qui désigne B, et la saison de B ne lui rend ni
+     * version en vigueur ni ligne. Témoin : la porte de A lit bien sa copie (le nombre de séances d'une équipe de A,
      * changé depuis sans valider, revient à celui de la copie), sans quoi « rien de B » serait vrai d'une porte qui
      * n'ouvre pas la copie.
      */
     public function testTheDoorNeverServesAnotherClubsState(): void
     {
-        // Le club B, sa saison validée, son équipe et son coach principal.
+        // Le club B, sa saison validée, son équipe, sa règle et sa ligne d'équipe.
         $this->seedLoadClub('porte-b');
-        $clubB = $this->clubId;
         $seasonB = $this->seasonId;
-        $theirTeam = $this->loadTeam('SM1 de B', tier: 2);
-        $theirCoach = $this->newCoach($clubB, $seasonB, 'Bea', 'Autreclub');
-        $this->em->flush();
-        $this->em->persist((new TeamCoach)->setClubId($clubB)->setSeasonId($seasonB)->setTeamId($theirTeam->getId())->setCoachId($theirCoach->getId())->setRole(TeamCoachRole::MAIN));
-        $this->em->flush();
-        $theirLink = (string) $this->loadScalar('SELECT id FROM team_coach WHERE team_id = ?', [$theirTeam->getId()]);
+        $theirTeam = $this->loadTeam('SM1 de B', tier: 2, sessions: 2);
+        $theirRule = $this->loadTeamRule($theirTeam, '19:00');
+        $theirLine = (string) $this->loadScalar('SELECT id FROM plan_team WHERE schedule_plan_id = ? AND team_id = ?', [$this->soclePlanId, $theirTeam->getId()]);
         $this->makeInForce($this->loadVersionOf($this->soclePlanId));
 
-        // Le club A, sa saison validée (copie prise à la validation), puis son équipe changée de rang sans valider.
+        // Le club A, sa saison validée (copie prise à la validation), puis le nombre de séances de son équipe changé sans valider.
         $this->seedLoadClub('porte-a');
-        $ours = $this->loadTeam('SM1 de A', tier: 1);
+        $ours = $this->loadTeam('SM1 de A', tier: 1, sessions: 2);
         $inForce = $this->loadVersionOf($this->soclePlanId);
         $this->makeInForce($inForce);
-        $this->em->getConnection()->executeStatement('UPDATE team SET priority_tier_id = 4 WHERE id = ?', [$ours->getId()]);
+        $this->em->getConnection()->executeStatement('UPDATE plan_team SET sessions_per_week = 4 WHERE schedule_plan_id = ? AND team_id = ?', [$this->soclePlanId, $ours->getId()]);
         $copy = json_decode((string) $this->loadScalar('SELECT data::text FROM schedule_state WHERE schedule_id = ?', [$inForce->getId()]), true, 512, \JSON_THROW_ON_ERROR);
         self::assertIsArray($copy);
-        $copy['Team'][$theirTeam->getId()] = ['gender' => null, 'level' => TeamLevel::DEPARTEMENTAL->value, 'priorityTierId' => 2, 'sportCategoryId' => $this->categoryIds['Seniors']];
-        $copy['TeamCoach'][$theirLink] = ['coachId' => $theirCoach->getId(), 'role' => TeamCoachRole::MAIN->value, 'teamId' => $theirTeam->getId()];
+        $copy['Constraint'][$theirRule->getId()] = ['config' => ['minStartTime' => '21:00'], 'family' => 'TIME', 'isActive' => true, 'ruleType' => 'HARD', 'scope' => 'TEAM', 'scopeTargetId' => $theirTeam->getId()];
+        $copy['PlanTeam'][$theirLine] = ['maxSessionsPerDay' => 1, 'participates' => true, 'sessionsPerWeek' => 5, 'teamId' => $theirTeam->getId()];
         $this->em->getConnection()->executeStatement('UPDATE schedule_state SET data = ? WHERE schedule_id = ?', [json_encode($copy, \JSON_THROW_ON_ERROR), $inForce->getId()]);
 
         $this->scopeGucToClub($this->clubId);
         $this->em->clear();
         $door = self::getContainer()->get(InForce::class);
-        $teams = [];
-        foreach ($door->rows($this->seasonId, Team::class) as $team) {
-            $teams[$team->getId()] = $team->getPriorityTierId();
+        $lines = [];
+        foreach ($door->rows($this->seasonId, PlanTeam::class) as $line) {
+            $lines[$line->getId()] = $line->getTeamId() . '|' . $line->getSessionsPerWeek();
         }
-        $links = array_map(static fn (TeamCoach $link): string => $link->getId() . '|' . $link->getTeamId(), $door->rows($this->seasonId, TeamCoach::class));
+        $rules = array_map(static fn (Constraint $rule): string => $rule->getId() . '|' . $rule->getScopeTargetId(), $door->rows($this->seasonId, Constraint::class));
+        $citesB = static fn (string $row): bool => str_contains($row, $theirTeam->getId()) || str_contains($row, $theirRule->getId()) || str_contains($row, $theirLine);
 
-        self::assertSame(1, $teams[$ours->getId()] ?? null, 'témoin : la porte de A lit sa copie (rang 1 validé, pas le 4 posé depuis)');
-        self::assertArrayNotHasKey($theirTeam->getId(), $teams, 'la porte de A ne rend jamais l\'équipe de B, même citée par sa copie');
-        self::assertSame([], array_values(array_filter($links, static fn (string $link): bool => str_contains($link, $theirTeam->getId()) || str_starts_with($link, $theirLink))), 'la porte de A ne rend jamais le lien de coach de B');
+        self::assertContains($ours->getId() . '|2', $lines, 'témoin : la porte de A lit sa copie (2 séances validées, pas les 4 posées depuis)');
+        self::assertSame([], array_values(array_filter([...array_keys($lines), ...array_values($lines)], $citesB)), 'la porte de A ne rend jamais la ligne d\'équipe de B, même citée par sa copie');
+        self::assertSame([], array_values(array_filter($rules, $citesB)), 'la porte de A ne rend jamais la règle de B, même citée par sa copie');
         self::assertNull($door->socleVersionId($seasonB), 'sous le contexte de A, la saison de B n\'a pas de version en vigueur');
-        self::assertSame([], $door->rows($seasonB, Team::class), 'sous le contexte de A, la saison de B ne rend aucune équipe');
+        try {
+            $theirRows = $door->rows($seasonB, PlanTeam::class);
+        } catch (LogicException) {
+            $theirRows = []; // son plan de saison est invisible à A : la porte refuse, elle ne sert rien
+        }
+        self::assertSame([], $theirRows, 'sous le contexte de A, la saison de B ne rend aucune ligne');
     }
 
     protected function setUp(): void

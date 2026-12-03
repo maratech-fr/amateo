@@ -14,6 +14,7 @@ use App\Plans\PendingChanges;
 use App\Plans\PlanChanges;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\SessionCoaches;
 use App\Plans\StructureMark;
 use App\Plans\ValidationImpact;
 use App\Service\FixtureVenueLossMarker;
@@ -23,9 +24,11 @@ use App\Service\ScheduleCapabilityResolver;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\VersionEditability;
 use App\Service\WriteTargetSeasonResolver;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -71,6 +74,9 @@ final class ValidateScheduleController extends AbstractController implements Sea
         private readonly ClockInterface $clock,
         private readonly StructureMark $structureMark,
         private readonly PendingChanges $pendingChanges,
+        private readonly SessionCoaches $sessionCoaches,
+        #[Autowire(service: 'app.clock.real')]
+        private readonly ClockInterface $realClock,
     ) {}
 
     // SEC-13 — la cible est le Schedule nommé dans l'URL (id de version).
@@ -236,9 +242,12 @@ final class ValidateScheduleController extends AbstractController implements Sea
             // manquantes : son entrée figée se recalcule sur le plan complet.
             if ($socleChanges && null !== $currentlyChosen) {
                 $this->pendingChanges->apply($planId);
+            } else {
+                // Les séances suivent les coachs principaux du jour (lot 12), sans rien déplacer.
+                $this->sessionCoaches->align($schedule);
             }
-            // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
-            $this->structureMark->markWhereChecked($schedule->getClubId(), $schedule->getSeasonId(), $changes);
+            // Le planning validé suit la structure du jour : il n'est plus « à revoir ».
+            $this->structureMark->clear($planId, DateTimeImmutable::createFromInterface($this->realClock->now()));
 
             // P2-52 (RMM-10) — LA VALIDATION EST LA GÂCHETTE. Un match pointant une salle
             // disparue (gymnase supprimé, ou pointeur laissé pendouillant par une exploration

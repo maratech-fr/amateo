@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Plans;
 
 use App\Entity\Constraint;
+use App\Entity\PlanTeam;
+use App\Entity\PlanVenue;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
@@ -33,11 +35,11 @@ use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
  *   celles dont l'équipe, le gymnase ou le coach a été supprimé depuis ({@see PlanStates::withoutDeadReferences}),
  *   leurs champs froids pris dans la copie, le libre lu sur la ligne vivante (une ligne supprimée depuis renaît de la
  *   copie, son libre à ses défauts). Une ligne née depuis la validation ne vaut pas, sauf si elle désigne une équipe
- *   ou un gymnase créés depuis (lus en direct, en entier, leurs liens compris). Une ligne hors du filtre froid de sa
+ *   ou un gymnase nés depuis : ceux qu'une ligne vivante du plan de saison ({@see PlanTeam}, {@see PlanVenue})
+ *   désigne et qu'aucune ligne de la copie ne désigne (lus en direct, en entier). Un coach, une équipe ou un gymnase
+ *   déjà là à la validation ne font pas valoir une ligne née depuis. Une ligne hors du filtre froid de sa
  *   famille (un adjoint, une contrainte datée) est libre : lue en direct ;
- * - équipe et gymnase (la structure) : les lignes vivantes, leurs champs froids pris dans la copie ; une équipe ou un
- *   gymnase créé depuis la validation est lu en direct ;
- * - une famille que la copie ne porte pas : en direct.
+ * - une famille que la copie ne porte pas (la structure : équipes, gymnases, leurs coachs et joueurs) : en direct.
  *
  * Les objets rendus sont détachés : des copies que l'EntityManager ne gère pas ; les modifier n'écrit rien.
  *
@@ -158,6 +160,7 @@ final readonly class InForce
 
         $rows = [];
         $seen = [];
+        $born = null;
         foreach ($live as $row) {
             $id = (string) $metadata->getFieldValue($row, 'id');
             if (isset($copied[$id])) {
@@ -167,9 +170,13 @@ final readonly class InForce
 
                 continue;
             }
-            if ($structure
-                || !$this->matchesColdRows($metadata, $row, $family->coldRows)
-                || $this->designatesStructureBornSince($familyClass, $metadata, $row, $copy)) {
+            if ($structure || !$this->matchesColdRows($metadata, $row, $family->coldRows)) {
+                $rows[] = $row;
+
+                continue;
+            }
+            $born ??= $this->structureBornSince($seasonId, $copy);
+            if ($this->designatesStructureBornSince($familyClass, $metadata, $row, $born)) {
                 $rows[] = $row;
             }
         }
@@ -244,22 +251,56 @@ final readonly class InForce
     }
 
     /**
-     * La ligne, née depuis la validation, désigne-t-elle une équipe ou un gymnase eux aussi nés depuis ? Elle se lit
-     * alors en direct, avec eux.
+     * Les équipes et gymnases nés depuis la validation : ceux qu'une ligne vivante du plan de saison désigne et
+     * qu'aucune ligne de la copie en vigueur ne désigne.
      *
-     * @param class-string                                       $familyClass
-     * @param ClassMetadata<object>                              $metadata
      * @param array<string, array<string, array<string, mixed>>> $copy
+     *
+     * @return array<class-string, array<string, true>> identifiants, par famille de structure
      */
-    private function designatesStructureBornSince(string $familyClass, ClassMetadata $metadata, object $row, array $copy): bool
+    private function structureBornSince(string $seasonId, array $copy): array
     {
+        $born = [Team::class => [], Venue::class => []];
+        foreach ([PlanTeam::class => ['teamId', Team::class], PlanVenue::class => ['venueId', Venue::class]] as $lineClass => [$field, $structureClass]) {
+            $designated = [];
+            foreach ($copy[$this->familyKey($lineClass)] ?? [] as $line) {
+                $designated[(string) ($line[$field] ?? '')] = true;
+            }
+            $lineMetadata = $this->entityManager->getClassMetadata($lineClass);
+            foreach ($this->liveRows($seasonId, $lineClass, $lineMetadata) as $line) {
+                $id = (string) $lineMetadata->getFieldValue($line, $field);
+                if (!isset($designated[$id])) {
+                    $born[$structureClass][$id] = true;
+                }
+            }
+        }
+
+        return $born;
+    }
+
+    /**
+     * La ligne, née depuis la validation, désigne-t-elle une équipe ou un gymnase eux aussi nés depuis ? Elle se lit
+     * alors en direct, avec eux. Une ligne d'équipe ou de gymnase du plan vaut pour sa propre cible ; une autre ligne
+     * ne vaut que par la valeur qu'elle porte vers cette structure (un coach, une équipe existante ne comptent pas).
+     *
+     * @param class-string                             $familyClass
+     * @param ClassMetadata<object>                    $metadata
+     * @param array<class-string, array<string, true>> $born
+     */
+    private function designatesStructureBornSince(string $familyClass, ClassMetadata $metadata, object $row, array $born): bool
+    {
+        if (PlanTeam::class === $familyClass) {
+            return isset($born[Team::class][(string) $metadata->getFieldValue($row, 'teamId')]);
+        }
+        if (PlanVenue::class === $familyClass) {
+            return isset($born[Venue::class][(string) $metadata->getFieldValue($row, 'venueId')]);
+        }
         foreach ($this->familyCatalog->referencesFrom($familyClass) as $reference) {
             if (!\in_array($reference['family'], self::STRUCTURE, true)) {
                 continue;
             }
-            $structure = $copy[$this->familyKey($reference['family'])] ?? null;
             $value = $metadata->getFieldValue($row, $reference['field']);
-            if (\is_array($structure) && \is_string($value) && !isset($structure[$value])) {
+            if (\is_string($value) && isset($born[$reference['family']][$value])) {
                 return true;
             }
         }

@@ -13,11 +13,9 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
-use App\Entity\TeamCoach;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
 use App\Enum\LockLevel;
-use App\Enum\TeamCoachRole;
 use App\Exception\DurationMismatchException;
 use App\Exception\EngineTimeoutException;
 use App\Exception\EvictTargetIsGroupException;
@@ -30,6 +28,7 @@ use App\Exception\SwapCrossScheduleException;
 use App\Exception\SwapWithSelfException;
 use App\Exception\TeamAlreadyAtCaseException;
 use App\Exception\TeamAlreadyTrainsThatDayException;
+use App\Plans\SessionCoaches;
 use App\Plans\SoclePlan;
 use App\Support\WeeklySlot;
 use DateTimeImmutable;
@@ -1018,21 +1017,20 @@ final class MoveSlotService
 
     /**
      * Après un déplacement, plus de nom périmé : le coach stocké redevient le premier de l'équipe, ou
-     * celui qu'imposent les autres séances à l'arrivée (« tant qu'un coach tient la séance »). Une
-     * équipe sans coach principal garde ce qu'elle a. Une séance sans coach stocké occupe le premier
-     * de son équipe, comme à l'affichage.
+     * celui qu'imposent les autres séances à l'arrivée (« tant qu'un coach tient la séance »). Les
+     * coachs de l'équipe sont ceux que le planning connaît ({@see SessionCoaches::referenceOf}), jamais
+     * un changement de coach principal pas encore validé. Une séance sans coach, une équipe sans coach
+     * principal connu ou une version sans référence gardent ce qu'elles ont.
      *
      * @param list<ScheduleSlotTemplate> $moved
      */
     private function recomputeStoredCoaches(Schedule $schedule, array $moved): void
     {
-        $scope = ['clubId' => $schedule->getClubId(), 'seasonId' => $schedule->getSeasonId()];
-        $coachesByTeam = [];
-        foreach ($this->entityManager->getRepository(TeamCoach::class)->findBy($scope) as $link) {
-            if (TeamCoachRole::MAIN === $link->getRole()) {
-                $coachesByTeam[$link->getTeamId()][] = $link->getCoachId();
-            }
+        $coachesByTeam = SessionCoaches::referenceOf($schedule);
+        if (null === $coachesByTeam) {
+            return;
         }
+        $scope = ['clubId' => $schedule->getClubId(), 'seasonId' => $schedule->getSeasonId()];
         $playersByTeam = [];
         foreach ($this->entityManager->getRepository(CoachPlayerMembership::class)->findBy($scope) as $membership) {
             if ($membership->getIsActive()) {
@@ -1062,7 +1060,7 @@ final class MoveSlotService
         }
         foreach ($moved as $slot) {
             $coachIds = $coachesByTeam[$slot->getTeamId()] ?? [];
-            if ([] === $coachIds) {
+            if (null === $slot->getCoachId() || [] === $coachIds) {
                 continue;
             }
             $others = [];

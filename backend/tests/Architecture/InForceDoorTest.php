@@ -42,7 +42,7 @@ use SplFileInfo;
  *  - les sept lectures du pointeur : aucune lecture directe du pointeur du socle.
  *
  * Les ensembles se lisent sur les déclarations `#[Family]`, jamais sur une liste tenue ici :
- *  - `froid du socle` : niveau saison, `ofSocle`, `cold` non vide (équipe, gymnase, coach principal, coach-joueur,
+ *  - `froid du socle` : niveau saison, `structure`, `cold` non vide (équipe, gymnase, coach principal, coach-joueur,
  *    contrainte permanente), plus les règles rangées au plan de saison ({@see self::RULES_OF_THE_SEASON_PLAN}) ;
  *  - `froid copié à la naissance` : niveau plan, `copiedAtPlanBirth`, `cold` non vide (grille, groupes et leurs
  *    membres, bien-être, et depuis la bulle PR 3b les règles ; les occupations, libres, n'y sont pas) ;
@@ -69,7 +69,9 @@ use SplFileInfo;
  *    (écart E4 du plan) ;
  *  - une famille dont les lignes froides se disent par une valeur nulle (`coldRows: ['calendarEntryId' => null]`,
  *    les contraintes permanentes) : une lecture dont l'instruction nomme cette clé sans `null` ni `IS NULL` lit
- *    les lignes datées, qui ne sont pas froides (`findBy(['calendarEntryId' => $ids])`).
+ *    les lignes datées, qui ne sont pas froides (`findBy(['calendarEntryId' => $ids])`) ;
+ *  - une lecture nommée dans {@see self::COLD_EXCEPTIONS} : UN lecteur, UNE méthode, UNE famille, UN appel de dépôt
+ *    (`getRepository(F::class)->m(`), avec sa raison ; toute autre lecture de la classe reste balayée.
  *
  * Limites écrites : le balayage ne suit pas un appel vers un autre service (`TeamTagResolver`,
  * `CoachDoubleBookingDetector`, `PlanVenueClosures`…), ni une classe passée par une variable
@@ -99,7 +101,7 @@ final class InForceDoorTest extends TestCase
     private const string COLD = 'famille froide lue hors de la porte';
 
     /**
-     * Chantier « bulle », PR 3a : les règles quittent le niveau saison pour leur plan, sans `ofSocle` (la déclaration ne
+     * Chantier « bulle », PR 3a : les règles quittent le niveau saison pour leur plan, sans `structure` (la déclaration ne
      * les range plus dans le froid du socle) ; un lecteur du planning de saison les lit par la porte. Nommées ici pour
      * que l'ensemble ne les perde pas en silence. PR 3b : une période lit ses copies, rangées dans son plan, sans la
      * porte (ensemble {@see self::PERIOD}) ; la naissance les lit par la porte (ensemble {@see self::BORN}).
@@ -157,6 +159,23 @@ final class InForceDoorTest extends TestCase
     ];
 
     /**
+     * Les exceptions nommées des lecteurs du froid : fichier => méthode => [famille, appel de dépôt, raison]. Seule la
+     * forme `getRepository(F::class)->appel(` dans cette méthode passe ; la même famille lue autrement, ailleurs dans la
+     * classe, ou une autre famille dans la méthode reste refusée ({@see self::exceptionReads()}).
+     *
+     * @var array<string, array<string, array{0: class-string, 1: string, 2: string}>>
+     */
+    private const array COLD_EXCEPTIONS = [
+        'Service/PlacedSessionPersonConflictDetector.php' => [
+            'absencesOn' => [
+                Constraint::class,
+                'permanentOfPlan',
+                'une version du socle qui n\'est pas en vigueur lit les règles de travail de SON plan, jamais la copie en vigueur (plan du lot 12, §3 cible 8)',
+            ],
+        ],
+    ];
+
+    /**
      * Les sept lectures du pointeur (plan du lot 5, §2) : la classe entière.
      *
      * @var list<string>
@@ -177,7 +196,7 @@ final class InForceDoorTest extends TestCase
     /** @var list<string> */
     private const array POINTER_STRING_PATTERNS = ['/\bchosen_schedule_id\b/i', '/\.chosenScheduleId\b/'];
 
-    /** @var array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, ofSocle: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>|null */
+    /** @var array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, structure: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>|null */
     private static ?array $families = null;
 
     /** @return iterable<string, array{0: string, 1: string, 2: string}> extrait, ensemble, forme attendue */
@@ -219,6 +238,22 @@ final class InForceDoorTest extends TestCase
         yield 'pointeur d\'une période' => ['return [$this->provisioner->chosenOfPeriodPlan($e), $this->provisioner->chosenByPeriodPlans([$e])];', self::SOCLE];
         yield 'clé de photo' => ['return [\'chosenScheduleId\' => $this->inForce->socleVersionId($s)];', self::SOCLE];
         yield 'commentaire' => ["// l'ancienne lecture : chosenOfSeasonPlan(\$s), getRepository(Team::class), FROM team\nreturn [];", self::SOCLE];
+    }
+
+    /**
+     * L'exception `read` => [Constraint, permanentOfPlan] posée sur la classe d'exemple, balayée en entier.
+     *
+     * @return iterable<string, array{0: string, 1: string, 2: bool}> corps de `read`, méthode en plus, refusée
+     */
+    public static function exceptionReads(): iterable
+    {
+        yield 'la lecture nommée' => ['return $this->em->getRepository(Constraint::class)->permanentOfPlan($p);', '', false];
+        yield 'la même lecture ailleurs dans la classe' => ['return [];', 'public function other(string $p): array { return $this->em->getRepository(Constraint::class)->permanentOfPlan($p); }', true];
+        yield 'la même famille par un autre appel' => ['return $this->em->getRepository(Constraint::class)->findBy($scope);', '', true];
+        yield 'la même famille par le dépôt injecté' => ['return $this->constraintRepository->permanentOfPlan($p);', '', true];
+        yield 'la même famille en SQL' => ['return $this->connection->fetchAllAssociative(\'SELECT id FROM "constraint" WHERE calendar_entry_id IS NULL\');', '', true];
+        yield 'une autre famille par le même appel' => ['return $this->em->getRepository(Team::class)->permanentOfPlan($p);', '', true];
+        yield 'la lecture nommée, plus une autre famille dans la méthode' => ['$this->em->getRepository(Constraint::class)->permanentOfPlan($p); return $this->em->getRepository(TeamCoach::class)->findBy([]);', '', true];
     }
 
     /** @return iterable<string, array{0: string, 1: bool}> extrait, lu par la porte */
@@ -346,7 +381,7 @@ final class InForceDoorTest extends TestCase
     {
         $found = [];
         foreach (self::COLD_READERS as $relative => [$roots, $set]) {
-            foreach ($this->violationsIn($this->sourceOf($relative), $this->familiesOf($set), $roots) as [$line, $form, $where]) {
+            foreach ($this->violationsIn($this->sourceOf($relative), $this->familiesOf($set), $roots, self::COLD_EXCEPTIONS[$relative] ?? []) as [$line, $form, $where]) {
                 $found[] = \sprintf('src/%s:%d (%s) — %s', $relative, $line, $where, $form);
             }
         }
@@ -413,6 +448,43 @@ final class InForceDoorTest extends TestCase
         self::assertNotSame([], $this->violationsIn($code, $this->familiesOf(self::SOCLE), null), 'la classe entière la balaie');
     }
 
+    /** Une exception nommée ne laisse passer que SA lecture : même méthode, même famille, même appel de dépôt. */
+    #[DataProvider('exceptionReads')]
+    public function testANamedExceptionLetsOnlyItsReadThrough(string $body, string $extra, bool $refused): void
+    {
+        $exceptions = ['read' => [Constraint::class, 'permanentOfPlan', 'raison']];
+        $roots = '' === $extra ? ['read'] : ['read', 'other'];
+        $violations = $this->violationsIn($this->example($body, $extra), $this->familiesOf(self::SOCLE), $roots, $exceptions);
+
+        self::assertSame($refused, [] !== $violations, $refused ? 'la lecture reste refusée' : 'la lecture nommée passe');
+    }
+
+    /**
+     * Chaque exception nommée sert, et ne couvre que sa lecture : sur le vrai lecteur, retirer l'exception fait
+     * apparaître une lecture de sa famille dans sa méthode, et rien d'autre.
+     */
+    public function testEachNamedExceptionIsUsedAndOnlyThere(): void
+    {
+        foreach (self::COLD_EXCEPTIONS as $relative => $exceptions) {
+            self::assertArrayHasKey($relative, self::COLD_READERS, 'l\'exception porte sur un lecteur du froid nommé : ' . $relative);
+            [$roots, $set] = self::COLD_READERS[$relative];
+            $code = $this->sourceOf($relative);
+            $with = $this->violationsIn($code, $this->familiesOf($set), $roots, $exceptions);
+            $without = $this->violationsIn($code, $this->familiesOf($set), $roots);
+            $lifted = array_values(array_filter($without, static fn (array $v): bool => !\in_array($v, $with, true)));
+
+            foreach ($exceptions as $method => [$family, , $reason]) {
+                self::assertNotSame('', trim($reason), \sprintf('l\'exception %s::%s dit sa raison', $relative, $method));
+                $mine = array_filter($lifted, fn (array $v): bool => $method === $v[2] && $this->coldForm($family) === $v[1]);
+                self::assertNotSame([], $mine, \sprintf('l\'exception %s::%s sert encore', $relative, $method));
+            }
+            foreach ($lifted as [$line, $form, $method]) {
+                self::assertArrayHasKey($method, $exceptions, \sprintf('ligne %d (%s) levée hors de la méthode exceptée', $line, $form));
+                self::assertSame($this->coldForm($exceptions[$method][0]), $form, \sprintf('ligne %d : seule la famille exceptée est levée', $line));
+            }
+        }
+    }
+
     public function testARenamedRootIsSeen(): void
     {
         self::assertContains('méthode racine absente : gone', array_column($this->violationsIn($this->example('return [];'), [], ['gone']), 1));
@@ -421,7 +493,7 @@ final class InForceDoorTest extends TestCase
     /**
      * Les déclarations des entités de `src/Entity` : famille, table, dépôt.
      *
-     * @return array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, ofSocle: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>
+     * @return array<string, array{level: Level, cold: list<string>|null, coldRows: array<string, mixed>, structure: bool, copiedAtPlanBirth: ?bool, table: ?string, repository: ?string}>
      */
     private function families(): array
     {
@@ -455,7 +527,7 @@ final class InForceDoorTest extends TestCase
                 'level' => $family->level,
                 'cold' => $family->cold,
                 'coldRows' => $family->coldRows,
-                'ofSocle' => $family->ofSocle,
+                'structure' => null !== $family->structure,
                 'copiedAtPlanBirth' => $family->copiedAtPlanBirth,
                 'table' => \is_string($tableName) ? trim($tableName, '`"') : null,
                 'repository' => \is_string($repository) ? $repository : null,
@@ -509,18 +581,24 @@ final class InForceDoorTest extends TestCase
     /**
      * Les violations d'un fichier dans la portée des racines : [ligne, forme, méthode].
      *
-     * @param list<class-string> $families
-     * @param list<string>|null  $roots    null = toutes les méthodes, constructeur excepté
+     * @param list<class-string>                                          $families
+     * @param list<string>|null                                           $roots      null = toutes les méthodes, constructeur excepté
+     * @param array<string, array{0: class-string, 1: string, 2: string}> $exceptions méthode => [famille, appel de dépôt, raison]
      *
      * @return list<array{0: int, 1: string, 2: string}>
      */
-    private function violationsIn(string $code, array $families, ?array $roots): array
+    private function violationsIn(string $code, array $families, ?array $roots, array $exceptions = []): array
     {
         $tokens = $this->significantTokens($code);
         $uses = $this->useMap($tokens);
         $methods = $this->methodsOf($tokens);
 
         $violations = [];
+        foreach (array_keys($exceptions) as $excepted) {
+            if (!isset($methods[$excepted])) {
+                $violations[] = [0, 'méthode d\'exception absente : ' . $excepted, $excepted];
+            }
+        }
         $scope = [];
         if (null === $roots) {
             $scope = array_values(array_diff(array_keys($methods), ['__construct']));
@@ -561,7 +639,8 @@ final class InForceDoorTest extends TestCase
                 if (null !== $class && \in_array($class, $families, true)
                     && \T_CASE !== ($tokens[$i - 1][0] ?? null)
                     && 'rows' !== $this->calleeAround($tokens, $i)
-                    && !$this->readsNonColdRows($class, $statements[$i])) {
+                    && !$this->readsNonColdRows($class, $statements[$i])
+                    && !$this->isNamedException($tokens, $i, $class, $exceptions[$method] ?? null)) {
                     $violations[] = [$line, $this->coldForm($class), $method];
                 }
 
@@ -578,6 +657,24 @@ final class InForceDoorTest extends TestCase
         usort($violations, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
 
         return $violations;
+    }
+
+    /**
+     * `F::class` en position `$i` est-il exactement la lecture exceptée : `getRepository(F::class)->appel(` ?
+     *
+     * @param list<array{0: int, 1: string, 2: int}>            $tokens
+     * @param array{0: class-string, 1: string, 2: string}|null $exception
+     */
+    private function isNamedException(array $tokens, int $i, string $class, ?array $exception): bool
+    {
+        return null !== $exception
+            && $exception[0] === $class
+            && 'getRepository' === ($tokens[$i - 2][1] ?? null)
+            && '(' === ($tokens[$i - 1][1] ?? null)
+            && ')' === ($tokens[$i + 3][1] ?? null)
+            && \T_OBJECT_OPERATOR === ($tokens[$i + 4][0] ?? null)
+            && $exception[1] === ($tokens[$i + 5][1] ?? null)
+            && '(' === ($tokens[$i + 6][1] ?? null);
     }
 
     /** @param class-string $family */
@@ -920,10 +1017,10 @@ final class InForceDoorTest extends TestCase
         foreach ($this->families() as $class => $family) {
             $hasCold = null !== $family['cold'] && [] !== $family['cold'];
             $inSet = match ($set) {
-                self::SOCLE => ($hasCold && Level::SEASON === $family['level'] && $family['ofSocle']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true),
-                self::SOCLE_AND_ITS_GROUPS => ($hasCold && Level::SEASON === $family['level'] && $family['ofSocle']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true) || SharedTrainingBlockTeam::class === $class,
+                self::SOCLE => (Level::SEASON === $family['level'] && $family['structure']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true),
+                self::SOCLE_AND_ITS_GROUPS => (Level::SEASON === $family['level'] && $family['structure']) || \in_array($class, self::RULES_OF_THE_SEASON_PLAN, true) || SharedTrainingBlockTeam::class === $class,
                 self::BORN => $hasCold && Level::PLAN === $family['level'] && true === $family['copiedAtPlanBirth'],
-                self::PERIOD => $hasCold && Level::SEASON === $family['level'] && $family['ofSocle'],
+                self::PERIOD => Level::SEASON === $family['level'] && $family['structure'],
                 default => false,
             };
             if ($inSet) {

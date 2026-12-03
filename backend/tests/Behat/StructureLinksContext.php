@@ -173,6 +173,27 @@ final class StructureLinksContext extends BaseContext
         }
     }
 
+    /** Lot 12, PR 2 (ligne 23 du plan) : le planning de saison validé, où la passerelle créée arrive, est marqué. */
+    #[Then('le planning de saison est à revoir')]
+    public function lePlanningDeSaisonEstARevoir(): void
+    {
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->seasonPlanId()), $this->smallClubToken);
+        if (true !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('le planning de saison validé devrait être « à revoir » après la création d\'une passerelle (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
+    /** Lot 12, PR 2 (ligne 23 du plan) : des vacances jamais générées ne sont jamais marquées, même quand une passerelle cochée y part. */
+    #[Then('les vacances de Pâques, jamais générées, ne sont pas à revoir')]
+    public function lesVacancesDePaquesJamaisGenereesNeSontPasARevoir(): void
+    {
+        $versions = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM schedule WHERE schedule_plan_id=\'%s\'', $this->periodPlanIds['Pâques']), admin: true);
+        if ('0' !== $versions) {
+            throw new RuntimeException(\sprintf('témoin : les vacances de Pâques ne devraient avoir aucune version ; lu : %s', $versions));
+        }
+        $this->lesVacancesSontARevoir('Pâques', 'ne sont pas');
+    }
+
     /** Lot 11, T7 : la suppression dans la structure, après un témoin de la case de la passerelle dans les vacances de Pâques. */
     #[When('/^je supprime la passerelle « (?P<link>[^»]+) », (?P<etat>cochée|décochée) dans les vacances de Pâques$/u')]
     public function jeSupprimeLaPasserelle(string $link, string $etat): void

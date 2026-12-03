@@ -80,7 +80,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $lines = $this->assertTheSeasonPlanHasACheckedLinePerVenue($seasonPlan);
         $this->assertTheCopyCarriesTheLines(self::VERSION, $lines);
         $pending = self::getContainer()->get(PendingChanges::class)->of($seasonPlan);
-        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => []], $pending, 'après la conversion, le planning de saison n\'annonce aucune modification en attente');
+        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => true], $pending, 'après la conversion, le planning de saison n\'annonce aucune modification en attente');
     }
 
     /**
@@ -94,13 +94,13 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $admin->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$work, self::SEASON]);
         $seasonPlan = $this->copiesTakenBeforeTheConversion([self::VERSION, $work]);
 
-        $this->migrateOrFail();
+        $this->migrateOrFail(thenStripTheStructure: true);
 
         $lines = $this->assertTheSeasonPlanHasACheckedLinePerVenue($seasonPlan);
         $this->assertTheCopyCarriesTheLines($work, $lines);
         $states = self::getContainer()->get(PlanStates::class);
         self::assertSame([], $states->of($work)->changesTo($states->capture($seasonPlan))->lines(), 'la version de travail d\'avant est égale à son plan après la conversion');
-        self::assertSame(['pending' => true, 'hasWorkVersion' => true, 'changes' => []], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'seule la copie de travail est annoncée, aucune famille ne change');
+        self::assertSame(['pending' => true, 'hasWorkVersion' => true, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => false], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'seule la copie de travail est annoncée, aucune famille ne change');
     }
 
     /**
@@ -120,7 +120,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         self::assertArrayHasKey(self::GONE_VENUE, $copy['Venue'] ?? [], 'témoin : la copie porte toujours le gymnase supprimé depuis');
         self::assertArrayNotHasKey('isActive', $copy['Venue'][self::GONE_VENUE], 'la clé isActive quitte aussi la ligne du gymnase supprimé depuis');
         $this->assertTheCopyCarriesTheLines(self::VERSION, $lines);
-        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => []], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'le gymnase supprimé depuis n\'est pas une modification en attente');
+        self::assertSame(['pending' => false, 'hasWorkVersion' => false, 'changes' => [], 'review' => null, 'canApply' => false, 'canRework' => true], self::getContainer()->get(PendingChanges::class)->of($seasonPlan), 'le gymnase supprimé depuis n\'est pas une modification en attente');
     }
 
     /**
@@ -145,7 +145,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
     public function testComparingAVersionFromBeforeWithOneFromAfterIsEmpty(): void
     {
         $seasonPlan = $this->copiesTakenBeforeTheConversion([self::VERSION]);
-        $this->migrateOrFail();
+        $this->migrateOrFail(thenStripTheStructure: true);
         $lines = $this->assertTheSeasonPlanHasACheckedLinePerVenue($seasonPlan);
 
         $admin = self::frozenCaseConnection();
@@ -208,6 +208,10 @@ final class Lot6CopiesConversionTest extends KernelTestCase
             $state['TeamLink'][(string) $link['id']] = ['linkType' => $link['link_type'], 'teamAId' => $link['team_a_id'], 'teamBId' => $link['team_b_id'], 'trainingIntensity' => $link['training_intensity']];
         }
         self::assertNotSame([], $state['TeamLink'] ?? [], 'témoin : la copie porte la passerelle du décor, dans la forme d\'avant');
+        // Lot 12 : la capture d'aujourd'hui ne porte plus la structure ; le test range les gymnases comme le code d'avant.
+        foreach ($admin->fetchAllAssociative('SELECT id, can_split FROM venue WHERE season_id = ? ORDER BY id', [self::SEASON]) as $venue) {
+            $state['Venue'][(string) $venue['id']] = ['canSplit' => (bool) $venue['can_split']];
+        }
         ksort($state);
         self::assertNotSame([], $state['Venue'] ?? [], 'témoin : la copie porte les gymnases');
         self::assertSame([], $state['PlanVenue'] ?? [], 'témoin : la copie ne porte aucune ligne de gymnase');
@@ -225,7 +229,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         return $seasonPlan;
     }
 
-    private function migrateOrFail(): void
+    private function migrateOrFail(bool $thenStripTheStructure = false): void
     {
         [$code, $output] = $this->runFrozenMigrations();
         self::assertSame(0, $code, 'la conversion se joue sur les copies d\'avant : ' . $output);
@@ -234,6 +238,12 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $console->setAutoExit(false);
         $converted = new BufferedOutput;
         self::assertSame(0, $console->run(new ArrayInput(['command' => 'app:plans:convert-structure-links', '--no-interaction' => true]), $converted), 'la conversion des passerelles des copies se joue : ' . $converted->fetch());
+        // Lot 12, PR 2 : puis elle ôte la structure des copies (la structure se lit en direct, la copie ne garde que le
+        // planning). Jouée là seulement où le test compare une copie d'avant à l'état d'aujourd'hui ; les autres cas
+        // regardent la copie telle que le lot 6 la laisse.
+        if ($thenStripTheStructure) {
+            self::assertSame(0, $console->run(new ArrayInput(['command' => 'app:plans:convert-structure-copies', '--no-interaction' => true]), $converted), 'la conversion de la structure des copies se joue : ' . $converted->fetch());
+        }
         self::getContainer()->get(EntityManagerInterface::class)->clear();
     }
 
@@ -273,7 +283,11 @@ final class Lot6CopiesConversionTest extends KernelTestCase
     {
         $copy = $this->copyOf($version);
         foreach ($lines as $venueId => $lineId) {
-            self::assertSame(['closureLifted' => false, 'dayOverrides' => null, 'participates' => true, 'venueId' => $venueId], $copy['PlanVenue'][$lineId] ?? null, \sprintf('la copie de %s porte la ligne du gymnase %s, au même identifiant que la ligne vivante', $version, $venueId));
+            $line = $copy['PlanVenue'][$lineId] ?? null;
+            if (\is_array($line)) {
+                ksort($line); // l'ordre des clés n'est pas une promesse : la conversion du lot 12 réécrit la copie
+            }
+            self::assertSame(['closureLifted' => false, 'dayOverrides' => null, 'participates' => true, 'venueId' => $venueId], $line, \sprintf('la copie de %s porte la ligne du gymnase %s, au même identifiant que la ligne vivante', $version, $venueId));
         }
         foreach ($copy['Venue'] ?? [] as $venueId => $row) {
             self::assertIsArray($row);

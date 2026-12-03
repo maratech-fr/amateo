@@ -168,7 +168,7 @@ La marque « La structure du club a changé : ce planning est à revoir » est u
 RLS, aucune politique neuve). `App\Plans\StructureMark` l'écrit et l'éteint en SQL brut, hors unité de travail, et borne
 chaque écriture au club du contexte par `p.club_id::text = current_setting('app.club_id', true)` (`OF_CURRENT_CLUB_SQL`) :
 un identifiant de plan d'un autre club ne s'écrit pas et rien ne lève. Cette clause est une ceinture : la RLS reste la
-garde et la clause n'est pas isolable par un test (sous la RLS, la ligne d'un autre club est déjà invisible). La lecture
+garde et la clause n'est pas isolable par un test (sous la RLS, la ligne d'un autre club est déjà invisible). Hors contexte de club (une commande sans GUC), rien n'est marqué. Le listener d'écriture de structure (`StructureWriteMarkListener`) passe par la même clause, club et saison de l'objet en plus. La lecture
 (`markedAmong`) est bornée par le `club_id` du plan. Gardé par `tests/Security/PlanCompositionTenantIsolationTest.php`
 (step bloquant) : une suppression dans un club ne marque aucun plan d'un autre, et l'écrivain, nourri des plans d'un autre
 club, ne marque que ceux du club courant.

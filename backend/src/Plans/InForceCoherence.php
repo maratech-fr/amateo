@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Plans;
 
+use App\Entity\CoachPlayerMembership;
 use App\Entity\Schedule;
+use App\Entity\TeamCoach;
+use App\Enum\TeamCoachRole;
 use App\Service\MoveSlotService;
+use App\Structure\LiveStructure;
 use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -44,12 +48,16 @@ final readonly class InForceCoherence
         private PendingChanges $pendingChanges,
         private PlanStates $planStates,
         private MoveSlotService $moveSlotService,
+        private LiveStructure $liveStructure,
     ) {}
 
     /**
+     * `$wholeVersion` : la cause est un changement de structure (plan marqué), que la copie ne porte pas — aucune ligne
+     * ne dit quelles séances il touche : toutes celles du planning en vigueur sont soumises.
+     *
      * @return array{incoherences: list<array{slotId: string, teamId: string, teamName: string, dayOfWeek: int, startTime: string, rule: string, label: string}>, missingSessions: list<array{teamId: string, teamName: string, count: int}>, inconclusive: bool}
      */
-    public function check(string $planId): array
+    public function check(string $planId, bool $wholeVersion = false): array
     {
         $inForceId = $this->inForceIdOf($planId);
         if (null === $inForceId) {
@@ -60,7 +68,7 @@ final readonly class InForceCoherence
         $teamNames = $this->teamNames($planId);
         $missing = $this->missingSessions($changes, $sessions, $teamNames);
 
-        $touched = $this->touchedSlotIds($planId, $changes);
+        $touched = $wholeVersion ? array_keys($sessions) : $this->touchedSlotIds($planId, $changes);
         if ([] === $touched) {
             return ['incoherences' => [], 'missingSessions' => $missing, 'inconclusive' => false];
         }
@@ -114,6 +122,7 @@ final readonly class InForceCoherence
         $sessions = $this->sessionsOf($inForceId);
         $before = $this->planStates->of($inForceId)->toArray();
         $after = $this->planStates->capture($planId)->toArray();
+        $teamsByPerson = $this->teamsByPerson($planId);
         $all = array_keys($sessions);
 
         $teams = [];
@@ -127,14 +136,14 @@ final readonly class InForceCoherence
                         case 'TeamCoach':
                         case 'CoachPlayerMembership':
                             $teams[] = (string) ($row['teamId'] ?? '');
-                            array_push($teams, ...$this->teamsOfPerson((string) ($row['coachId'] ?? ''), $before, $after));
+                            array_push($teams, ...($teamsByPerson[(string) ($row['coachId'] ?? '')] ?? []));
                             break;
                         case 'Constraint':
-                            $this->touchByRule($row, $before, $after, $teams, $venues, $everything);
+                            $this->touchByRule($row, $teamsByPerson, $teams, $venues, $everything);
                             break;
                         case 'PlanConstraint':
                             $constraintId = (string) ($row['constraintId'] ?? '');
-                            $this->touchByRule($before['Constraint'][$constraintId] ?? $after['Constraint'][$constraintId] ?? [], $before, $after, $teams, $venues, $everything);
+                            $this->touchByRule($before['Constraint'][$constraintId] ?? $after['Constraint'][$constraintId] ?? [], $teamsByPerson, $teams, $venues, $everything);
                             break;
                         case 'VenueTrainingSlot':
                             $windows[] = $row;
@@ -203,13 +212,12 @@ final readonly class InForceCoherence
      * Une règle (sa portée et sa cible) : une règle de club touche tout ; d'une équipe, ses séances ; d'un coach, celles
      * de ses équipes ; d'un gymnase, celles qui y sont placées. Une règle introuvable, ou sans cible, touche tout.
      *
-     * @param array<string, mixed>                               $rule
-     * @param array<string, array<string, array<string, mixed>>> $before
-     * @param array<string, array<string, array<string, mixed>>> $after
-     * @param list<string>                                       $teams
-     * @param list<string>                                       $venues
+     * @param array<string, mixed>        $rule
+     * @param array<string, list<string>> $teamsByPerson
+     * @param list<string>                $teams
+     * @param list<string>                $venues
      */
-    private function touchByRule(array $rule, array $before, array $after, array &$teams, array &$venues, bool &$everything): void
+    private function touchByRule(array $rule, array $teamsByPerson, array &$teams, array &$venues, bool &$everything): void
     {
         $target = (string) ($rule['scopeTargetId'] ?? '');
         $scope = $rule['scope'] ?? null;
@@ -218,35 +226,34 @@ final readonly class InForceCoherence
         } elseif ('TEAM' === $scope) {
             $teams[] = $target;
         } elseif ('COACH' === $scope) {
-            array_push($teams, ...$this->teamsOfPerson($target, $before, $after));
+            array_push($teams, ...($teamsByPerson[$target] ?? []));
         } else {
             $venues[] = $target;
         }
     }
 
     /**
-     * Les équipes auxquelles une personne est liée (coach principal ou joueur), dans la copie en vigueur ou dans
-     * l'état de travail.
+     * Les équipes auxquelles chaque personne est liée (coach principal ou joueur), lues sur la structure du jour : la
+     * copie d'une version ne porte pas la structure.
      *
-     * @param array<string, array<string, array<string, mixed>>> $before
-     * @param array<string, array<string, array<string, mixed>>> $after
-     *
-     * @return list<string>
+     * @return array<string, list<string>> les équipes, par personne
      */
-    private function teamsOfPerson(string $coachId, array $before, array $after): array
+    private function teamsByPerson(string $planId): array
     {
-        if ('' === $coachId) {
+        $plan = $this->entityManager->getConnection()->fetchAssociative('SELECT club_id, season_id FROM schedule_plan WHERE id = ?', [$planId]);
+        if (false === $plan) {
             return [];
         }
+        $clubId = (string) $plan['club_id'];
+        $seasonId = (string) $plan['season_id'];
         $teams = [];
-        foreach ([$before, $after] as $state) {
-            foreach (['TeamCoach', 'CoachPlayerMembership'] as $family) {
-                foreach ($state[$family] ?? [] as $row) {
-                    if (($row['coachId'] ?? null) === $coachId) {
-                        $teams[] = (string) ($row['teamId'] ?? '');
-                    }
-                }
+        foreach ($this->liveStructure->rows($clubId, $seasonId, TeamCoach::class) as $link) {
+            if (TeamCoachRole::MAIN === $link->getRole()) {
+                $teams[$link->getCoachId()][] = $link->getTeamId();
             }
+        }
+        foreach ($this->liveStructure->rows($clubId, $seasonId, CoachPlayerMembership::class) as $membership) {
+            $teams[$membership->getCoachId()][] = $membership->getTeamId();
         }
 
         return $teams;

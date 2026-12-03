@@ -25,6 +25,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\CreatesPeopleAndPlacesTrait;
@@ -108,7 +109,12 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         self::assertSame([], $this->responseData()['absences']);
     }
 
-    /** `scheduleId` donné : les absences sont celles de cette version, les conflits restent ceux du plan en vigueur. */
+    /**
+     * `scheduleId` donné : les absences sont celles de cette version, les conflits restent ceux du plan en vigueur. Une
+     * version de travail du planning de saison lit les règles permanentes de travail du plan (lot 12) : l'indisponibilité
+     * saisie après le choix de la version en vigueur y marque la séance. Le pendant sur la version en vigueur :
+     * `testOnTheVersionInForceAnAbsenceEnteredSinceTheValidationWaitsForIt`.
+     */
     public function testAbsencesAreComputedOnTheRequestedVersion(): void
     {
         [$club, $user, $ctx] = $this->createClubWithConflict('work', withConflict: false);
@@ -149,6 +155,58 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         // TÉMOIN : sans paramètre, la version pointée n'a aucune séance.
         $this->client->request('GET', '/api/training/placed-conflicts', [], [], $this->authHeaders($user));
         self::assertSame([], $this->responseData()['absences']);
+    }
+
+    /**
+     * Lot 12 : sur la version EN VIGUEUR, les absences sont celles des règles validées — une indisponibilité saisie
+     * depuis la validation ne marque aucune séance tant qu'elle n'est pas adoptée, puis la marque. Le pendant, sur une
+     * version de travail du planning de saison (ses règles permanentes de travail) :
+     * `testAbsencesAreComputedOnTheRequestedVersion`.
+     */
+    public function testOnTheVersionInForceAnAbsenceEnteredSinceTheValidationWaitsForIt(): void
+    {
+        [$club, $user, $ctx] = $this->createClubWithConflict('force', withConflict: false);
+        $seasonId = (string) $this->em->getRepository(Season::class)->findOneBy(['clubId' => $club->getId()])?->getId();
+        $planId = SeasonPlanOf::id(self::getContainer(), $seasonId);
+        $inForce = $this->em->getRepository(Schedule::class)->findOneBy(['clubId' => $club->getId()]);
+        self::assertInstanceOf(Schedule::class, $inForce);
+        $sessions = [2 => ['U13F', 'Gymnase A'], 3 => ['U11M1', 'Gymnase B']];
+        foreach ($sessions as $day => [$teamName, $venueName]) {
+            $team = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $club->getId(), 'name' => $teamName]);
+            $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $club->getId(), 'name' => $venueName]);
+            self::assertInstanceOf(Team::class, $team);
+            self::assertInstanceOf(Venue::class, $venue);
+            $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($seasonId)->setScheduleId($inForce->getId())
+                ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        }
+        $unavailable = function (int $day) use ($club, $seasonId, $planId, $ctx): void {
+            $constraint = (new Constraint)->setClubId($club->getId())->setSeasonId($seasonId)->setSchedulePlanId($planId)
+                ->setName('Indisponibilité ' . $day)->setScope(ConstraintScope::COACH)->setScopeTargetId($ctx['coach'])
+                ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)
+                ->setConfig(['unavailableDays' => [$day]])->setIsActive(true);
+            $this->em->persist($constraint);
+            $this->em->flush();
+        };
+        $validate = function () use ($inForce, $planId): void {
+            $states = self::getContainer()->get(PlanStates::class);
+            $states->store($inForce, $states->capture($planId));
+        };
+        $absentDays = function () use ($user): array {
+            $this->client->request('GET', '/api/training/placed-conflicts', [], [], $this->authHeaders($user));
+            self::assertResponseStatusCodeSame(200);
+
+            return array_map(static fn (array $absence): int => $absence['dayOfWeek'], $this->responseData()['absences']);
+        };
+
+        $unavailable(2);
+        $validate();
+        $unavailable(3);
+
+        self::assertSame([2], $absentDays(), 'l\'indisponibilité validée marque la séance du mardi ; celle du mercredi, saisie depuis, attend la validation');
+
+        $validate();
+
+        self::assertSame([2, 3], $absentDays(), 'adoptée, l\'indisponibilité du mercredi marque sa séance');
     }
 
     /** Tenant : la version d'un autre club et une version inexistante répondent pareil, 404. */

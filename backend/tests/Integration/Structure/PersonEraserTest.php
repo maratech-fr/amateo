@@ -23,6 +23,7 @@ use App\Enum\ConstraintScope;
 use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanState;
 use App\Plans\PlanStates;
 use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
@@ -504,7 +505,17 @@ final class PersonEraserTest extends KernelTestCase
         $states = self::getContainer()->get(PlanStates::class);
         $v1 = $this->em->find(Schedule::class, $this->decor['v1']);
         self::assertInstanceOf(Schedule::class, $v1);
-        $states->store($v1, $states->capture((string) $v1->getSchedulePlanId()));
+        // Lot 12 : la capture d'aujourd'hui ne porte plus la structure ; le test range les liens comme le code d'avant,
+        // forme que garde la copie d'une saison archivée.
+        $state = $states->capture((string) $v1->getSchedulePlanId())->toArray();
+        $connection = $this->em->getConnection();
+        foreach ($connection->fetchAllAssociative('SELECT id, team_id, coach_id, role FROM team_coach WHERE season_id = ? AND role = \'MAIN\'', [$this->decor['current']]) as $link) {
+            $state['TeamCoach'][(string) $link['id']] = ['teamId' => $link['team_id'], 'coachId' => $link['coach_id'], 'role' => $link['role']];
+        }
+        foreach ($connection->fetchAllAssociative('SELECT id, team_id, coach_id, position, is_active FROM coach_player_membership WHERE season_id = ?', [$this->decor['current']]) as $link) {
+            $state['CoachPlayerMembership'][(string) $link['id']] = ['teamId' => $link['team_id'], 'coachId' => $link['coach_id'], 'position' => $link['position'], 'isActive' => (bool) $link['is_active']];
+        }
+        $states->store($v1, new PlanState($state));
         $this->em->clear();
         $hers = $this->copyRowsOf($this->decor['coach']);
         $dominiques = $this->copyRowsOf($this->decor['dominique']);

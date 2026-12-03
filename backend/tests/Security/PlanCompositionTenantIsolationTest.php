@@ -8,13 +8,16 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Reservation;
+use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
+use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Plans\PlanComposition;
+use App\Plans\StructureMark;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ComposesPlanTeamsTrait;
@@ -69,6 +72,12 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Chantier « bulle », PR 3a (ligne 19 du plan) : les règles, rangées dans leur plan, ne désignent jamais le plan d'un
  * autre club (clé composée en base), et aucune API ne laisse choisir leur plan. Lot 11 : la passerelle vit dans la
  * structure de sa saison, jamais lue chez un autre club ; sa case par planning porte la même clé composée.
+ *
+ * Lot 12, PR 2 (ligne 14 du plan) : la marque naît désormais de l'écriture de structure elle-même (le listener, et
+ * l'écrivain des passerelles `markWhereLinkChecked`) ; ni l'une ni l'autre n'atteint un plan d'un autre club, même nommé
+ * par ses identifiants. Un plan n'est marqué que s'il a une version réussie : le décor de ces cas en pose une dans le
+ * planning de saison de chaque club, sans quoi « rien de B n'est marqué » serait vrai d'un plan jamais marquable. Jumeau
+ * dans le club (qui est marqué, qui ne l'est pas) : `Integration/Plans/StructureChangeMarkTest`.
  *
  * Bloquant : step `Blocking suite` de `ci.yml` et `docs/testing/blocking-tests.md`.
  */
@@ -216,6 +225,8 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
     public function testADeletionInOneClubNeverMarksAPlanOfAnother(): void
     {
         $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $this->completedVersionIn($this->a, $aSeasonPlan);
+        $this->completedVersionIn($this->b, $this->seasonPlanOf($this->b));
         $this->scopeGucToClub($this->a['club']->getId());
         $this->em->persist((new Reservation)->setClubId($this->a['club']->getId())->setSeasonId($this->a['season']->getId())
             ->setSchedulePlanId($aSeasonPlan)->setTeamId($this->a['team'])->setVenueId($this->a['venue'])
@@ -232,12 +243,15 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
     /**
      * Abus (bulle, ligne 13) : l'écrivain de la marque reçoit, sous le contexte du club A, les plans du club B avec le sien ;
-     * il ne marque que celui du club A (contrat : « borné au club »).
+     * il ne marque que celui du club A (contrat : « borné au club »). Les plannings de saison des deux clubs ont une version
+     * réussie : sans elle, aucun ne serait marquable et l'assertion sur le club B serait vraie à vide.
      */
     public function testTheMarkWriterNeverReachesThePlanOfAnotherClub(): void
     {
         $bPlans = [$this->seasonPlanOf($this->b), $this->b['holiday']];
         $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $this->completedVersionIn($this->a, $aSeasonPlan);
+        $this->completedVersionIn($this->b, $bPlans[0]);
 
         $this->scopeGucToClub($this->a['club']->getId());
         self::getContainer()->get(SchedulePlanProvisioner::class)->markStructureChanged([...$bPlans, $aSeasonPlan], new DateTimeImmutable);
@@ -245,6 +259,67 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
 
         self::assertSame(1, $this->markedPlansOf($this->a, [$aSeasonPlan]), 'témoin : le plan du club A est marqué');
         self::assertSame(0, $this->markedPlansOf($this->b), 'aucun plan du club B n\'est marqué');
+    }
+
+    /**
+     * Abus (lot 12, ligne 14) : une écriture de structure du club A (son équipe change de rang, hors requête HTTP) marque
+     * son planning de saison généré (témoin) et aucun plan du club B ; l'écrivain par équipes cochées, appelé sous le
+     * contexte du club A avec l'équipe, puis le club et la saison du club B, n'en marque aucun non plus. Témoin positif :
+     * sous le contexte du club B, le même appel marque son planning de saison.
+     */
+    public function testAStructureWriteInOneClubNeverMarksAPlanOfAnother(): void
+    {
+        $aSeasonPlan = $this->seasonPlanOf($this->a);
+        $bSeasonPlan = $this->seasonPlanOf($this->b);
+        $this->completedVersionIn($this->a, $aSeasonPlan);
+        $this->completedVersionIn($this->b, $bSeasonPlan);
+
+        $this->scopeGucToClub($this->a['club']->getId());
+        $team = $this->em->find(Team::class, $this->a['team']);
+        self::assertInstanceOf(Team::class, $team);
+        $team->setPriorityTierId(2);
+        $this->em->flush();
+        $this->clearGuc();
+        self::assertSame(1, $this->markedPlansOf($this->a, [$aSeasonPlan]), 'témoin : le planning de saison généré du club A est « à revoir »');
+        self::assertSame(0, $this->markedPlansOf($this->b), 'l\'écriture du club A ne marque aucun plan du club B');
+
+        $mark = self::getContainer()->get(StructureMark::class);
+        $this->scopeGucToClub($this->a['club']->getId());
+        $mark->markWhereTeamsChecked($this->a['club']->getId(), $this->a['season']->getId(), [$this->b['team']]);
+        $mark->markWhereTeamsChecked($this->b['club']->getId(), $this->b['season']->getId(), [$this->b['team']]);
+        $this->clearGuc();
+        self::assertSame(0, $this->markedPlansOf($this->b), 'sous le contexte du club A, l\'équipe du club B ne marque aucun de ses plans');
+
+        $this->scopeGucToClub($this->b['club']->getId());
+        $mark->markWhereTeamsChecked($this->b['club']->getId(), $this->b['season']->getId(), [$this->b['team']]);
+        $this->clearGuc();
+        self::assertSame(1, $this->markedPlansOf($this->b, [$bSeasonPlan]), 'témoin : sous son propre contexte, le club B marque son planning de saison');
+    }
+
+    /**
+     * Abus (lot 12, ligne 14) : l'écrivain des passerelles, appelé sous le contexte du club A avec la passerelle du club B
+     * (et le club et la saison de l'un puis de l'autre), ne marque aucun plan du club B, planning de saison compris. Témoin
+     * positif : sous le contexte du club B, la même passerelle marque son planning de saison où elle est cochée.
+     */
+    public function testTheLinkMarkWriterNeverReachesThePlanOfAnotherClub(): void
+    {
+        $bLink = $this->structureLinkOf($this->b);
+        $bSeasonPlan = $this->seasonPlanOf($this->b);
+        $this->completedVersionIn($this->a, $this->seasonPlanOf($this->a));
+        $this->completedVersionIn($this->b, $bSeasonPlan);
+        $this->clearMarksOf($this->b);
+
+        $mark = self::getContainer()->get(StructureMark::class);
+        $this->scopeGucToClub($this->a['club']->getId());
+        $mark->markWhereLinkChecked($this->a['club']->getId(), $this->a['season']->getId(), $bLink);
+        $mark->markWhereLinkChecked($this->b['club']->getId(), $this->b['season']->getId(), $bLink);
+        $this->clearGuc();
+        self::assertSame(0, $this->markedPlansOf($this->b), 'sous le contexte du club A, la passerelle du club B ne marque aucun de ses plans');
+
+        $this->scopeGucToClub($this->b['club']->getId());
+        $mark->markWhereLinkChecked($this->b['club']->getId(), $this->b['season']->getId(), $bLink);
+        $this->clearGuc();
+        self::assertSame(1, $this->markedPlansOf($this->b, [$bSeasonPlan]), 'témoin : sous son propre contexte, la passerelle du club B marque son planning de saison');
     }
 
     /**
@@ -597,6 +672,35 @@ final class PlanCompositionTenantIsolationTest extends WebTestCase
         $this->clearGuc();
 
         return $count;
+    }
+
+    /**
+     * Une version réussie dans ce plan du club, posée sous son propre contexte : seul un plan déjà généré se marque.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function completedVersionIn(array $of, string $planId): void
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        $version = (new Schedule)->setClubId($of['club']->getId())->setSeasonId($of['season']->getId())->setName('V')
+            ->setStatus(ScheduleStatus::COMPLETED)->setSchedulePlanId($planId);
+        $this->em->persist($version);
+        self::getContainer()->get(SchedulePlanProvisioner::class)->linkSchedule($version);
+        $this->em->flush();
+        $this->clearGuc();
+    }
+
+    /**
+     * Les marques du club effacées (décor : la saisie d'une passerelle a pu en poser), sous son propre contexte.
+     *
+     * @param array{club: Club, user: User, season: Season, holiday: string, team: string, venue: string} $of
+     */
+    private function clearMarksOf(array $of): void
+    {
+        $this->scopeGucToClub($of['club']->getId());
+        self::getContainer()->get(Connection::class)->executeStatement('UPDATE schedule_plan SET structure_changed_at = NULL WHERE club_id = ?', [$of['club']->getId()]);
+        $this->clearGuc();
+        self::assertSame(0, $this->markedPlansOf($of), 'témoin : aucun plan du club n\'est marqué');
     }
 
     /**

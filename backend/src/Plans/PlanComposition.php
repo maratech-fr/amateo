@@ -122,7 +122,10 @@ final class PlanComposition
         if ([] === $plans) {
             return;
         }
-        /** @var array<string, true> $unchecked plans de période où une équipe ou un gymnase créé depuis arrive décoché */
+        /**
+         * @var array<string, true> $unchecked plans où une équipe ou un gymnase créé depuis arrive : décoché dans une période,
+         *                          dans le planning de saison aussi ({@see StructureMark::mark} ne garde que les plans générés)
+         */
         $unchecked = [];
         $wrote = $this->ensureVenueLines($seasonId, $plans, $bornPlanId, $socleVenueValues, $unchecked);
         $wrote = $this->ensureLinkLines($seasonId, $plans, $bornPlanId, $socleLinkValues, $unchecked) || $wrote;
@@ -164,6 +167,7 @@ final class PlanComposition
                     ];
                     $this->persistLine((string) $team['club_id'], $seasonId, $planId, $teamId, $socleValues[$teamId]['participates'] ?? true, $values['sessions'], $values['max']);
                     $lines[$planId][$teamId] = $values;
+                    $unchecked[$planId] = true;
                     $wrote = true;
                 }
 
@@ -382,8 +386,8 @@ final class PlanComposition
     }
 
     /**
-     * Un plan de période où une équipe ou un gymnase créé depuis sa naissance arrive décoché est « à revoir » (ADR-0008) ;
-     * terminé, il ne l'est pas ({@see StructureMark}).
+     * Un plan où une équipe, un gymnase ou une passerelle créé depuis sa naissance arrive est « à revoir » (ADR-0008) ;
+     * terminé ou jamais généré, il ne l'est pas ({@see StructureMark}).
      *
      * @param array<string, true> $unchecked
      */
@@ -416,7 +420,7 @@ final class PlanComposition
      *
      * @param list<array{id: string, type: string, club_id: string}> $plans
      * @param array<string, bool>                                    $socleVenueValues par gymnase : sa coche au socle
-     * @param array<string, true>                                    $unchecked        reçoit les plans où une ligne naît décochée
+     * @param array<string, true>                                    $unchecked        reçoit les plans où une ligne arrive hors naissance
      *
      * @return bool vrai si une ligne a été posée
      */
@@ -457,6 +461,7 @@ final class PlanComposition
                     ->setVenueId((string) $venueId);
                 if ($season) {
                     $line->setId(PlanVenue::socleLineId($planId, (string) $venueId))->setParticipating($socleVenueValues[(string) $venueId] ?? true);
+                    $unchecked[$planId] = true;
                 } elseif ($planId === $bornPlanId) {
                     $line->setParticipating($inForce[(string) $venueId] ?? true);
                 } else {
@@ -476,13 +481,13 @@ final class PlanComposition
      * l'identifiant calculé ({@see PlanTeamLink::lineId}) :
      *  - plan qui naît : la case du planning de saison en vigueur, sinon sa case de travail ;
      *  - au planning de saison, la case donnée (reprise à la saison suivante) ;
-     *  - sinon : décochée dans un planning validé, cochée ailleurs, à l'intensité de la structure. Un plan de période qui
-     *    reçoit ainsi une case est « à revoir ».
+     *  - sinon : décochée dans un planning validé, cochée ailleurs, à l'intensité de la structure.
+     * Un plan qui reçoit une case hors naissance, planning de saison compris, est « à revoir ».
      * Ne flush pas.
      *
      * @param list<array{id: string, type: string, club_id: string, calendar_entry_id: ?string}> $plans
      * @param array<string, array{participates: bool, intensity: RuleIntensity}>                 $socleLinkValues par passerelle : sa case au socle
-     * @param array<string, true>                                                                $unchecked       reçoit les plans de période qui reçoivent une case
+     * @param array<string, true>                                                                $unchecked       reçoit les plans qui reçoivent une case hors naissance
      *
      * @return bool vrai si une case a été posée
      */
@@ -527,6 +532,7 @@ final class PlanComposition
                 $value = ['participates' => !$validated, 'intensity' => RuleIntensity::from($link['training_intensity'])];
                 if ($season) {
                     $value = $socleLinkValues[$linkId] ?? $value;
+                    $unchecked[$planId] = true;
                 } elseif ($planId === $bornPlanId) {
                     $value = $inForce[$linkId] ?? (null !== $socle ? $cases[$socle][$linkId] ?? $value : $value);
                 } else {

@@ -176,7 +176,17 @@ final class PeriodMoveReadsPeriodRulesTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2027-02-08'))->setEndDate(new DateTimeImmutable('2027-02-14'));
         $this->em->persist($entry);
         $this->em->flush();
-        $schedule = (new Schedule)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Fermeture')->setStatus(ScheduleStatus::COMPLETED)->setScore(80);
+        // L'entrée figée de la génération connaît les deux coachs principaux des U13, Alice puis Bruno (la référence
+        // que lit le déplacement, lot 12).
+        $reference = [];
+        foreach ([$ctx['alice'], $ctx['bruno']] as $coachId) {
+            $link = $this->em->getRepository(TeamCoach::class)->findOneBy(['teamId' => $ctx['teamId'], 'coachId' => $coachId]);
+            self::assertInstanceOf(TeamCoach::class, $link);
+            $reference[] = ['id' => 'team-coach:' . $link->getId(), 'teamId' => $ctx['teamId'], 'type' => 'TEAM_COACH', 'value' => $coachId,
+                'metadata' => ['coachId' => $coachId, 'role' => TeamCoachRole::MAIN->value]];
+        }
+        $schedule = (new Schedule)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Fermeture')->setStatus(ScheduleStatus::COMPLETED)->setScore(80)
+            ->setSnapshotData(['constraints' => $reference]);
         $this->linkSeededSchedule($schedule, $entry->getId());
         $this->em->flush();
         $slot = (new ScheduleSlotTemplate)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setScheduleId($schedule->getId())

@@ -3,25 +3,26 @@ Fonctionnalité: Les passerelles vivent dans la structure
   Une passerelle relie deux équipes de la saison : elles ne s'entraînent pas en même temps, ou
   s'enchaînent. Elle se crée, se modifie et se supprime dans la structure du club, jamais dans un
   planning. Chaque planning en porte une case : cochée, il la respecte ; décochée, il l'ignore. Un
-  planning validé ne change pas en silence : une passerelle créée ensuite y arrive décochée, et une
-  période qui la reçoit ainsi est à revoir ; un planning en préparation la reçoit cochée. Un planning
+  planning validé ne change pas en silence : une passerelle créée ensuite y arrive décochée, et un
+  planning généré qui la reçoit ainsi est à revoir ; un planning en préparation la reçoit cochée. Un planning
   créé ensuite prend la case du planning de saison. La case et son intensité se règlent planning par
-  planning, sans toucher les autres. Supprimer une passerelle met à revoir les périodes où elle était
-  cochée. Les matchs, eux, lisent toutes les passerelles de la structure, telles qu'elles sont à
-  l'instant.
+  planning, sans toucher les autres. Supprimer une passerelle met à revoir les plannings générés où elle
+  était cochée ; un planning jamais généré n'est jamais à revoir. Les matchs, eux, lisent toutes les
+  passerelles de la structure, telles qu'elles sont à l'instant.
 
-  Scénario: Une passerelle créée dans la structure arrive décochée dans les plannings validés, cochée dans ceux en préparation, et les périodes qui la reçoivent sont à revoir
+  Scénario: Une passerelle créée dans la structure arrive décochée dans les plannings validés, cochée dans ceux en préparation, et les plannings générés qui la reçoivent sont à revoir
     Étant donné un petit club dont le planning de saison est généré sans être validé
     Quand je crée la passerelle « SM1 ↔ SF1 » dans la structure
     Alors sa case est cochée dans le planning de saison
     Quand je valide le planning de saison
     Et je prépare les vacances de la Toussaint et les valide
-    Et je prépare les vacances de février
+    Et les vacances de février préparées avec une version
     Et je crée la passerelle « U17M1 ↔ U17F1 » dans la structure
     Alors sa case est décochée dans le planning de saison
     Et sa case est décochée dans les vacances de la Toussaint
     Et sa case est cochée dans les vacances de février
     Et les vacances de la Toussaint et les vacances de février sont à revoir
+    Et le planning de saison est à revoir
     Quand je prépare les vacances de Pâques
     Alors sa case est décochée dans les vacances de Pâques
     Et créer une passerelle en nommant les vacances de février m'est refusé (422), et rien n'est créé
@@ -29,7 +30,7 @@ Fonctionnalité: Les passerelles vivent dans la structure
     Quand je supprime la passerelle « U17M1 ↔ U17F1 », décochée dans les vacances de Pâques
     Alors les vacances de Pâques ne sont pas à revoir
     Quand je supprime la passerelle « SM1 ↔ SF1 », cochée dans les vacances de Pâques
-    Alors les vacances de Pâques sont à revoir
+    Alors les vacances de Pâques, jamais générées, ne sont pas à revoir
 
   Scénario: Décocher une passerelle ou changer son intensité dans un planning ne change que la demande de ce planning
     Les quatre équipes sont des rangs S et A, les seules qui reprennent par défaut aux vacances.

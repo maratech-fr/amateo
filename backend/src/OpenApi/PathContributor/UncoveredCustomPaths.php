@@ -40,10 +40,9 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     'family' => ['type' => 'string', 'description' => 'Short name of the changed family (e.g. TeamCoach ; ScheduleSlotTemplate = moved sessions)'],
                     'count' => ['type' => 'integer', 'description' => 'Rows added, removed or changed'],
                     'cold' => ['type' => 'boolean', 'description' => 'A cold change (always false for moved sessions); no period plan is ever deleted'],
-                    'structure' => ['type' => 'boolean', 'description' => 'A change of the club structure (team, venue, main coach, coach-player): once validated, the period plans where its team or venue is checked read "the club structure changed: this plan needs a review"'],
                 ],
             ]],
-            'changesToken' => ['type' => 'string', 'description' => 'Token of the announced list, to send back as confirmChanges to apply-pending-changes'],
+            'changesToken' => ['type' => 'string', 'description' => 'Token of what is announced (the changed families and the coach changes), to send back as confirmChanges to apply-pending-changes'],
             'coachChanges' => ['type' => 'array', 'items' => [
                 'type' => 'object',
                 'properties' => [
@@ -51,6 +50,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                     'teamName' => ['type' => 'string'],
                     'coachId' => ['type' => ['string', 'null'], 'description' => 'The main coach who will hold the team sessions; null when the team has no main coach any more'],
                     'coachName' => ['type' => ['string', 'null']],
+                    'sessions' => ['type' => 'integer', 'description' => 'Sessions of the team whose coach will change'],
                 ],
             ]],
         ];
@@ -130,11 +130,11 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiSchedulePlanPendingChanges',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('What waits for the validation of the season plan: the cold settings that differ from the copy of the version in force, family by family, and whether a work version is loaded. Always false and empty for a period plan or a season plan never validated. Read-only, open to members.', [
+                    '200' => $this->schemas->jsonResponse('The review banner of any plan, season or period: what is to review (the club structure changed, or a setting of the validated season plan differs from the copy of its version in force), which gestures are open, and whether a work version is loaded. The changed families concern the validated season plan only. Read-only, open to members.', [
                         'type' => 'object',
                         'properties' => [
-                            'pending' => ['type' => 'boolean', 'description' => 'Something waits for the validation'],
-                            'hasWorkVersion' => ['type' => 'boolean', 'description' => 'A version other than the one in force is loaded'],
+                            'pending' => ['type' => 'boolean', 'description' => 'Something waits for the validation of the season plan'],
+                            'hasWorkVersion' => ['type' => 'boolean', 'description' => 'A version is in force and another one is loaded'],
                             'changes' => ['type' => 'array', 'items' => [
                                 'type' => 'object',
                                 'properties' => [
@@ -143,18 +143,21 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                                     'cold' => ['type' => 'boolean', 'description' => 'A cold change'],
                                 ],
                             ]],
+                            'review' => ['type' => ['string', 'null'], 'enum' => ['structure', 'settings', null], 'description' => 'What is to review: structure when the club structure changed since the plan was generated; settings when a setting of the validated season plan waits, no work version open; null otherwise'],
+                            'canApply' => ['type' => 'boolean', 'description' => 'Something is to review and no work version is open: apply-pending-changes is open'],
+                            'canRework' => ['type' => 'boolean', 'description' => 'A version is in force and no work version is open: rework is open'],
                         ],
                     ]),
                     '401' => $unauthorized,
                     '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
                 ],
-                summary: 'What waits for the validation of the season plan',
+                summary: 'The review banner of a plan: what is to review and which gestures are open',
             )),
             '/api/schedule_plans/{id}/pending-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiSchedulePlanPendingImpact',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('What validating the pending changes without regenerating changes: the shape of validate-impact, plus the coherence check of the touched sessions of the version in force (broken rules named with their session, missing sessions, inconclusive check). Empty for a period plan or a season plan never validated. Read-only, open to members.', [
+                    '200' => $this->schemas->jsonResponse('What keeping the plan without regenerating changes, for any plan: the shape of validate-impact on the version in force (the loaded version when none is in force), plus the coherence check of its touched sessions (broken rules named with their session, missing sessions, inconclusive check). The changed families concern the validated season plan only. Read-only, open to members.', [
                         'type' => 'object',
                         'properties' => [
                             'orphanedFixtures' => ['type' => 'integer', 'description' => 'Home matches that will go back to « à placer »'],
@@ -181,30 +184,30 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                                 ],
                             ]],
                             'checkInconclusive' => ['type' => 'boolean', 'description' => 'The check could not conclude (too many touched sessions, engine refusal, error or timeout)'],
-                            'checkPerformed' => ['type' => 'boolean', 'description' => 'The coherence check ran (managers only: it calls the engine); false for a member or a period plan, the check lists are then empty'],
+                            'checkPerformed' => ['type' => 'boolean', 'description' => 'The coherence check ran (managers only, and only when something is to review: it calls the engine); otherwise false and the check lists are empty'],
                         ],
                     ]),
                     '401' => $unauthorized,
                     '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
                 ],
-                summary: 'What validating the pending changes without regenerating changes',
+                summary: 'What keeping the plan without regenerating changes',
             )),
             '/api/schedule_plans/{id}/apply-pending-changes' => new PathItem(post: new Operation(
                 operationId: 'postApiSchedulePlanApplyPendingChanges',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('The version in force adopted the pending changes without regenerating: its settings copy, the coach of the sessions of the teams whose main coach changed, its frozen input and fingerprint. No session moves, no version is born.', [
+                    '200' => $this->schemas->jsonResponse('Any plan kept without regenerating: its version in force (the loaded version when none is in force) adopts what waits. The coach of the sessions of the teams whose main coach changed follows; its frozen input and fingerprint are recomputed (only the coach lines of the frozen input when a setting of the plan is not saved, the fingerprint then stays); the validated season plan also adopts its settings copy. The plan is no longer to review. No session moves, no version is born.', [
                         'type' => 'object',
                         'properties' => [
-                            'id' => ['type' => 'string', 'description' => 'The version in force'],
+                            'id' => ['type' => 'string', 'description' => 'The version that adopted what waits'],
                         ],
                     ]),
                     '401' => $unauthorized,
                     '403' => new Response('Not a manager of the club'),
                     '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
-                    '409' => new Response('A period plan, no version in force, a work version is open (code=work_version_open), nothing pending, a generation is running (code=generation_in_progress), or the body lacks the token of the announced list (code=changes_to_confirm, with the announcement of the day)'),
+                    '409' => new Response('The season is read-only, the plan has no version, a work version is open (code=work_version_open), nothing is to review, a generation is running (code=generation_in_progress), or the body lacks the token of what is announced (code=changes_to_confirm, with the announcement of the day)'),
                 ],
-                summary: 'Validate the pending changes of the season plan without regenerating (body: confirmChanges)',
+                summary: 'Keep the plan without regenerating: its version adopts what waits (body: confirmChanges)',
             )),
             '/api/schedule_plans/{id}/retake-season-rules' => new PathItem(post: new Operation(
                 operationId: 'postApiSchedulePlanRetakeSeasonRules',

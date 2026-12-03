@@ -18,8 +18,8 @@ use Symfony\Component\Routing\Attribute\Route;
 use Throwable;
 
 /**
- * Ce qui attend la validation du planning de saison (lot 5) : `{pending, hasWorkVersion, changes}` lu par l'écran du
- * planning et le bandeau du cockpit ({@see PendingChanges}).
+ * Le bandeau de tout plan (lot 5, étendu au lot 12) : `{pending, hasWorkVersion, changes, review, canApply, canRework}`
+ * lu par l'écran du planning et le cockpit ({@see PendingChanges::of}).
  *
  * Lecture ouverte au Membre, sans écriture (patron {@see SchedulePlanStructureHashController}) : un plan inconnu, d'un
  * autre club ou un identifiant malformé répondent le même 404.

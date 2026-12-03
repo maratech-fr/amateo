@@ -167,11 +167,11 @@ final class SchedulePlanAlertSeenTest extends WebTestCase
     }
 
     /**
-     * Bulle, PR 2 (ligne 13 du plan) — « J'ai vu » sur « la structure du club a changé » (`kind: structure_changed`) éteint
-     * ce message seul : 200 `{id}`, `structureChanged` faux, et le « J'ai vu » déjà posé sur « commencée sans planning »
-     * reste, colonne par colonne (`alert_seen_kind`, `alert_seen_date`) — l'alerte de période ne revient pas.
+     * Lot 12 — « J'ai vu » ne sert plus « la structure du club a changé » : le `kind` `structure_changed` est refusé comme
+     * un genre inconnu (422), `structureChanged` reste vrai, et le « J'ai vu » déjà posé sur « commencée sans planning »
+     * reste, colonne par colonne (`alert_seen_kind`, `alert_seen_date`).
      */
-    public function testStructureSeenClearsOnlyTheStructureMessageAndKeepsThePeriodAlertSeen(): void
+    public function testStructureChangedKindIsRefusedAndTheMarkStays(): void
     {
         ['club' => $club, 'season' => $season, 'token' => $token] = $this->demoClub('STRUCT');
         $planId = $this->seedDecorPeriod($season, '2026-12-21', '2027-01-03')['planId'];
@@ -183,10 +183,10 @@ final class SchedulePlanAlertSeenTest extends WebTestCase
 
         $body = $this->postSeen($token, $planId, 'structure_changed');
 
-        self::assertResponseStatusCodeSame(200);
-        self::assertSame(['id' => $planId], $body, 'réponse : le plan seul');
+        self::assertResponseStatusCodeSame(422);
+        self::assertContains('Type d\'alerte inconnu.', $this->strings($body));
         $plan = $this->getPlan($token, $planId);
-        self::assertFalse($plan['structureChanged'] ?? null, 'le message de structure est éteint');
+        self::assertTrue($plan['structureChanged'] ?? null, 'le message de structure reste');
         self::assertNull($plan['alert'], 'l\'alerte « commencée sans planning », déjà vue, ne revient pas');
         self::assertSame($seenBefore, $this->periodSeenColumns($club->getId(), $planId), 'le « J\'ai vu » de l\'alerte de période est intact');
     }

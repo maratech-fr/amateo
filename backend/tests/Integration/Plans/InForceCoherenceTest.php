@@ -76,8 +76,6 @@ final class InForceCoherenceTest extends KernelTestCase
     /** @return iterable<string, array{string, list<int>}> une ligne de la table du §3.6 → les séances (n) soumises */
     public static function touchedByEachRowOfTheTable(): iterable
     {
-        yield 'coach principal changé (SM1 : B remplacé par C, sans équipe)' => ['coach principal', [3, 4]];
-        yield 'coach-joueur ajouté (B joue en U15)' => ['coach-joueur', [2, 3, 4, 5]];
         yield 'règle d\'une équipe (U15)' => ['règle d\'équipe', [2, 5]];
         yield 'règle d\'un coach (B, qui tient SM1)' => ['règle de coach', [3, 4]];
         yield 'règle d\'un gymnase (Sud)' => ['règle de gymnase', [4, 5]];
@@ -89,8 +87,33 @@ final class InForceCoherenceTest extends KernelTestCase
         // une passerelle retirée de la structure (comptée au bandeau) n'a plus rien à contrôler.
         yield 'intensité de la case de passerelle (U13-U15)' => ['intensité de la case', [1, 2, 5]];
         yield 'passerelle retirée de la structure (U13-U15)' => ['passerelle retirée', []];
-        yield 'rang d\'une équipe (U13)' => ['rang', [1]];
-        yield '« divisible » d\'un gymnase (Nord)' => ['divisible', [1, 2, 3]];
+    }
+
+    /**
+     * Lot 12 : la structure du club (coach principal, coach-joueur, rang, « divisible ») est lue du jour et la copie ne
+     * la porte plus — l'écrire ne laisse rien « en attente de validation ».
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function structureWrites(): iterable
+    {
+        yield 'coach principal changé (SM1 : B remplacé par C)' => ['coach principal'];
+        yield 'coach-joueur ajouté (B joue en U15)' => ['coach-joueur'];
+        yield 'rang d\'une équipe (U13)' => ['rang'];
+        yield '« divisible » d\'un gymnase (Nord)' => ['divisible'];
+    }
+
+    /**
+     * Lot 12 : une règle de coach touche les séances des équipes que ce coach tient ou où il joue AUJOURD'HUI — la
+     * structure atteint le contrôle sans validation. [écriture de structure, coach de la règle, séances (n) soumises].
+     *
+     * @return iterable<string, array{string, string, list<int>}>
+     */
+    public static function aCoachRuleFollowsTheLiveStructure(): iterable
+    {
+        yield 'C devient principal de SM1, règle de C' => ['coach principal', self::ER_COACH_C, [3, 4]];
+        yield 'B remplacé en SM1, règle de B : il ne tient plus rien' => ['coach principal', self::ER_COACH_B, []];
+        yield 'B joue en U15, règle de B' => ['coach-joueur', self::ER_COACH_B, [2, 3, 4, 5]];
     }
 
     /** @return iterable<string, array{string, int}> */
@@ -116,6 +139,38 @@ final class InForceCoherenceTest extends KernelTestCase
         sort($expectedIds);
         sort($touched);
         self::assertSame($expectedIds, $touched, \sprintf('%s : les séances soumises au contrôle', $modification));
+    }
+
+    /** Une écriture de structure n'attend aucune validation : la différence ne compare que les réglages du planning. */
+    #[DataProvider('structureWrites')]
+    public function testAStructureWriteAwaitsNoValidation(string $modification): void
+    {
+        $this->seedFiveSessionsInForce();
+        $this->modify($modification);
+
+        $changes = self::getContainer()->get(PendingChanges::class)->changesOf($this->erSeasonPlanId(), self::ER_SOCLE_V1);
+        self::assertTrue($changes->isEmpty(), \sprintf('%s : rien n\'attend la validation', $modification));
+    }
+
+    /** Une règle de coach soumet au contrôle les séances des équipes du coach selon la structure du jour, aucune autre. */
+    #[DataProvider('aCoachRuleFollowsTheLiveStructure')]
+    public function testACoachRuleTouchesTheSessionsOfTheTeamsTheCoachHoldsToday(string $structureWrite, string $coachId, array $expected): void
+    {
+        $this->seedFiveSessionsInForce();
+        $this->modify($structureWrite);
+        $this->erConstraint(15, ConstraintScope::COACH, $coachId, ConstraintFamily::COACH_AVAILABILITY, RuleIntensity::HARD, ['unavailableDays' => [6]]);
+        $this->erEm()->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines(self::ER_SEASON);
+        $this->erEm()->flush();
+
+        $changes = self::getContainer()->get(PendingChanges::class)->changesOf($this->erSeasonPlanId(), self::ER_SOCLE_V1);
+        self::assertFalse($changes->isEmpty(), 'témoin : la règle attend la validation');
+        $touched = self::getContainer()->get(InForceCoherence::class)->touchedSlotIds($this->erSeasonPlanId(), $changes);
+
+        $expectedIds = array_map(static fn (int $n): string => self::erId('5107', $n), $expected);
+        sort($expectedIds);
+        sort($touched);
+        self::assertSame($expectedIds, $touched, 'les séances des équipes que le coach tient ou où il joue aujourd\'hui');
     }
 
     /** Le contrôle soumet les séances touchées à leur place actuelle, en une demande ; le moteur les accepte : rien à dire. */

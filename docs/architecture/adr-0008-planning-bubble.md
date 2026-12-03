@@ -28,7 +28,7 @@ gestionnaire avait déjà validé.
    structure du club a changé : ce planning est à revoir », et le gestionnaire décide de régénérer. Valider le planning de
    saison ne supprime plus aucun plan de période. Une équipe ou un gymnase créé après la naissance d'une période y arrive
    décoché, avec « à revoir ». Le message s'affiche sur le planning de saison et sur les périodes non terminées, à leur écran
-   et à l'accueil ; il s'éteint à la régénération du plan ou par « J'ai vu ».
+   et à l'accueil ; il s'éteint à la régénération du plan, par « Ne pas retravailler le planning » ou à la validation d'une de ses versions (il n'y a plus de « J'ai vu »).
 4. **Supprimer un objet de la structure** : avant, l'alerte liste tous les impacts (exemple : « Gymnase Nord : planning de
    saison (6 séances), vacances de février (2 séances), 4 matchs »). Après, chaque planning touché affiche « à revoir ». Les
    séances, créneaux et réservations de l'objet supprimé partent des plannings : une séance ne peut pas désigner un gymnase qui
@@ -48,18 +48,24 @@ gestionnaire avait déjà validé.
 
 Livré (PR 1, 2, 3a et 3b du chantier [`specs/evolution/lot-conception-bulle-des-plannings.md`](../../specs/evolution/lot-conception-bulle-des-plannings.md),
 quatre PR) : valider un planning de saison ne supprime aucun plan de période, n'exige aucun jeton et ne répond
-plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte que `changes[].cold` et
-`changes[].structure`, sans liste de plannings supprimés ; « Ne pas retravailler le planning » garde le jeton de la liste vue ; une
+plus 409 `changes_to_confirm` ; l'annonce (`validate-impact`, `pending-impact`) ne porte que `changes[].cold`,
+sans liste de plannings supprimés ; « Ne pas retravailler le planning » garde le jeton de la liste vue ; une
 ligne posée hors naissance d'un plan (équipe, gymnase, règle créés ensuite) naît décochée ; changer la portée d'une règle ne
 touche aucune ligne de période ; raccourcir une fermeture s'annonce `shift`, jamais `vanish`.
 
 Décision 3, livrée : la marque `schedule_plan.structure_changed_at` (servie `structureChanged`, faux pour une période
-terminée au jour du club) s'écrit par `App\Plans\StructureMark` seulement, trois écrivains : la suppression d'une équipe, d'un
-gymnase ou d'un coach (`EntityCascadeDeleter`, donc aussi l'effacement d'une personne), la naissance décochée d'une équipe ou
-d'un gymnase dans une période (`PlanComposition::ensureLines`), les deux validations quand la liste porte une équipe, un
-gymnase, un coach principal ou un coach-joueur coché dans la période. Elle s'éteint par « J'ai vu »
-(`alert-seen {kind: structure_changed}`) ou par une version réussie née au plus tard dans la même seconde que la marque
-(génération, transcription). Décision 4, livrée : `deletion-impact` liste chaque planning touché (`plans[]`), période
+terminée au jour du club) s'écrit par `App\Plans\StructureMark` seulement, à chaque écriture de structure, quel qu'en soit l'écrivain : la suppression
+d'une équipe, d'un gymnase ou d'un coach (`EntityCascadeDeleter`, donc aussi l'effacement d'une personne), la suppression d'une passerelle (`TeamLinkStateProcessor`),
+la naissance décochée d'une équipe ou d'un gymnase dans un plan (`PlanComposition::ensureLines`), et l'écriture d'un champ
+déclaré de la structure (listener Doctrine `StructureWriteMarkListener`, `markWhereTeamsChecked`, `markWhereVenuesChecked`,
+`markWhereLinkChecked` pour la passerelle). Elle vaut pour tout plan non terminé du club et de la saison, planning de saison compris, qui a au
+moins une version réussie et où l'objet est coché ; un plan jamais généré ne se marque jamais. Ne marquent pas : un
+renommage, un adjoint, le destinataire des vœux seul, l'ordre seul, un rang réécrit à l'identique. La validation ne marque
+plus rien : elle éteint. Elle s'éteint par « Ne pas retravailler le planning », par la validation d'une version du plan,
+ou par une version réussie née au plus tard dans la même seconde que la marque (génération, transcription) — marque et
+naissance se comparent à la seconde. Supprimer une version de période n'éteint pas la marque : seul un enregistrement le
+fait. Hors contexte de club (commande sans `app.club_id`), rien n'est marqué ; `StructureMark::withoutMarking` rend muets
+les deux seeders (`BcclSeeder`, `LoadTestClubSeeder`). `alert-seen` ne connaît plus le genre `structure_changed` (422). Décision 4, livrée : `deletion-impact` liste chaque planning touché (`plans[]`), période
 terminée comprise, et sert `strong` et `confirmToken` : une suppression qui emporte quelque chose ne passe qu'avec le jeton de
 l'annonce, aucune n'est refusée d'office (une équipe engagée et un gymnase aux matchs se suppriment, ces matchs redevenant « à placer »).
 
@@ -104,7 +110,7 @@ Une base d'avant la PR 3b se convertit par `app:plans:convert-period-rules` (apr
 `app:plans:capture-version-states`) ; tant qu'elle n'a pas tourné, lire les règles d'un plan qui porte encore une ligne
 `plan_constraint`, ou émettre une règle « garder ses créneaux » sans photo, lève en nommant la commande. Une base d'avant le
 lot 11 range ses passerelles par la migration `Version20261217120000` puis `app:plans:convert-structure-links` (procédure :
-`docs/ops/deploy.md`), site fermé jusqu'à ses trois `--check` à 0 : aucun garde-fou applicatif ne nomme la commande si elle manque.
+`docs/ops/deploy.md`), puis (lot 12) `app:plans:convert-structure-copies`, qui ôte la structure des copies de version après avoir marqué « à revoir » les plannings dont une copie différait du jour ; site fermé jusqu'à ses quatre `--check` à 0 : aucun garde-fou applicatif ne nomme la commande si elle manque.
 
 Décision 1, livrée pour le planning de saison (lot 6, PR 4) : le planning de saison porte lui aussi une ligne par équipe
 (`plan_team`) et par gymnase (`plan_venue`, à l'identifiant calculé `PlanVenue::socleLineId`, le même dans la ligne

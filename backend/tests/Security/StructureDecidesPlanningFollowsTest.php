@@ -10,6 +10,7 @@ use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
 use App\Enum\LockLevel;
+use App\Enum\TeamCoachRole;
 use App\Enum\TeamLevel;
 use App\Plans\LoadFeasibility;
 use App\Tests\LoadsVersionDecorTrait;
@@ -28,7 +29,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * `load_blocked`, et la capacité le dit avant le clic, mot pour mot) ; « Retravailler » puis « Charger » la version née
  * de « Retravailler » pour ramener l'ancien coach (accepté, le coach reste le nouveau). Un plan de période, lui, garde
  * « Charger » sur sa version en vigueur. Et le changement acquis se prend aussi en validant une version de travail non
- * régénérée : la fenêtre l'annonce, la validation l'adopte sans déplacer de séance, rien n'attend plus.
+ * régénérée : la fenêtre l'annonce tant que la version n'est pas alignée, la validation l'adopte sans déplacer de séance,
+ * rien n'attend plus ; une copie née de « Retravailler » après le changement est déjà alignée (lot 12 : le coach inscrit
+ * appartient au planning, sa référence = lignes `TEAM_COACH` de l'entrée figée ; cas de la règle :
+ * `tests/Integration/Plans/SessionCoachesTest.php`).
  *
  * Décor : {@see LoadsVersionDecorTrait} (copies prises par le vrai `PlanStates::capture`, geste par la route
  * `POST /api/schedules/{id}/load`, « Retravailler » par `POST /api/schedules/{id}/rework`). Angle jumeau, cité :
@@ -46,6 +50,9 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
     private KernelBrowser $client;
 
     private EntityManagerInterface $em;
+
+    /** Eden, ancien coach principal des U13 dans le décor de (6) à (8). */
+    private string $edenId = '';
 
     /**
      * (1) Le planning de saison en vigueur ne se recharge pas : sa capacité le dit avant le clic, qu'une version de
@@ -189,13 +196,15 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
     }
 
     /**
-     * (6) Valider une version de travail non régénérée, après un changement de coach, prend le changement : rien n'attend
-     * plus, aucune séance n'a bougé, les séances des U13 sont tenues par Camille, la date du changement de froid est posée.
+     * (6) Valider une version de travail non régénérée, retravaillée AVANT un changement de coach, prend le changement :
+     * rien n'attend plus, aucune séance n'a bougé, les séances des U13 sont tenues par Camille, la date du changement de
+     * froid n'est plus posée (lot 12 : la structure ne date plus le froid).
      */
     public function testValidatingAWorkVersionNotRegeneratedTakesThePendingCoachChangeWithoutMovingASession(): void
     {
-        [$u13, $camille, $inForce, $work] = $this->reworkedAfterACoachChange();
+        [$u13, $camille, $inForce, $work] = $this->coachChangedAfterRework();
         $before = $this->placesOf($inForce->getId());
+        self::assertSame([$this->edenId], $this->holdersOf($work, $u13), 'témoin : avant la validation, la copie nomme encore Eden');
 
         $this->client->request('POST', '/api/schedules/' . $work . '/validate', [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
@@ -206,29 +215,41 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
         $pending = $this->loadResponse();
         self::assertSame([false, false, []], [$pending['pending'] ?? null, $pending['hasWorkVersion'] ?? null, $pending['changes'] ?? null], 'rien n\'attend plus la validation — lu : ' . json_encode($pending));
         self::assertSame($before, $this->placesOf($work), 'aucune séance n\'a bougé (équipe, gymnase, jour, heure, durée, verrou)');
-        self::assertSame(
-            [$camille->getId()],
-            array_values(array_unique(array_column($this->em->getConnection()->fetchAllAssociative('SELECT coach_id FROM schedule_slot_template WHERE schedule_id = ? AND team_id = ?', [$work, $u13->getId()]), 'coach_id'))),
-            'les séances des U13 sont tenues par Camille',
-        );
-        self::assertNotNull($this->loadScalar('SELECT cold_changed_at FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'la date du changement de froid est posée');
+        self::assertSame([$camille->getId()], $this->holdersOf($work, $u13), 'les séances des U13 sont tenues par Camille');
+        self::assertNull($this->loadScalar('SELECT cold_changed_at FROM schedule_plan WHERE id = ?', [$this->soclePlanId]), 'lot 12 : un changement de coach est de la structure, il ne date plus le froid (aucune doléance ne passe « reçue avant le changement »)');
     }
 
-    /** (7) La fenêtre de validation de cette version de travail annonce le nouveau coach des U13. */
-    public function testTheValidationImpactOfAWorkVersionNotRegeneratedAnnouncesTheNewCoach(): void
+    /**
+     * (7) La fenêtre de validation d'une version de travail pas encore alignée (retravaillée avant le changement de coach)
+     * annonce le nouveau coach des U13 — et n'écrit rien.
+     */
+    public function testTheValidationImpactOfAWorkVersionNotAlignedAnnouncesTheNewCoach(): void
     {
-        [$u13, $camille, , $work] = $this->reworkedAfterACoachChange();
+        [$u13, $camille, , $work] = $this->coachChangedAfterRework();
 
-        $this->client->request('GET', '/api/schedules/' . $work . '/validate-impact', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'HTTP_ACCEPT' => 'application/json']);
+        $coachChanges = $this->coachChangesAnnouncedFor($work);
 
-        self::assertResponseIsSuccessful();
-        $coachChanges = $this->loadResponse()['coachChanges'] ?? null;
-        self::assertIsArray($coachChanges);
         self::assertSame(
             [[$u13->getId(), $camille->getId()]],
             array_map(static fn (array $change): array => [$change['teamId'] ?? null, $change['coachId'] ?? null], $coachChanges),
             'la fenêtre annonce Camille, nouveau coach des U13 — lu : ' . json_encode($coachChanges),
         );
+        self::assertSame([$this->edenId], $this->holdersOf($work, $u13), 'annoncer n\'écrit rien : la copie nomme encore Eden');
+    }
+
+    /**
+     * (8) « Retravailler » après un changement de coach : la copie naît alignée — ses séances des U13 sont tenues par
+     * Camille, sans bouger, l'en vigueur nomme toujours Eden — et sa fenêtre de validation n'annonce plus aucun changement
+     * de coach.
+     */
+    public function testAReworkedCopyIsBornAlignedAndItsValidationAnnouncesNoCoachChange(): void
+    {
+        [$u13, $camille, $inForce, $work] = $this->reworkedAfterACoachChange();
+
+        self::assertSame([$camille->getId()], $this->holdersOf($work, $u13), 'la copie née de « Retravailler » nomme Camille');
+        self::assertSame($this->placesOf($inForce->getId()), $this->placesOf($work), 'aucune séance n\'a bougé');
+        self::assertSame([$this->edenId], $this->holdersOf($inForce->getId(), $u13), 'l\'en vigueur reste telle quelle : Eden');
+        self::assertSame([], $this->coachChangesAnnouncedFor($work), 'la copie est déjà alignée : rien à annoncer');
     }
 
     protected function setUp(): void
@@ -262,15 +283,46 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
     }
 
     /**
-     * Le décor de (6) et (7) : les U13, tenus par Eden, ont une séance le lundi 18:00 au Gymnase Nord dans l'en vigueur ;
-     * ils passent à Camille, sans valider ; « Retravailler » fait naître la version de travail (non régénérée).
+     * Le décor de (8) : en vigueur tenue par Eden ({@see self::inForceHeldByEden}) ; les U13 passent à Camille, sans
+     * valider ; « Retravailler » fait naître la version de travail (non régénérée).
      *
      * @return array{Team, Coach, Schedule, string} U13, Camille, l'en vigueur, la version de travail
      */
     private function reworkedAfterACoachChange(): array
     {
+        [$u13, $camille, $inForce] = $this->inForceHeldByEden();
+        $this->setMainCoach($u13, $camille);
+
+        return [$u13, $camille, $inForce, $this->rework($inForce)];
+    }
+
+    /**
+     * Le décor de (6) et (7) : en vigueur tenue par Eden ({@see self::inForceHeldByEden}) ; « Retravailler » fait naître
+     * la version de travail (non régénérée, sa référence nomme Eden) ; ENSUITE les U13 passent à Camille, sans valider —
+     * la copie n'est pas alignée.
+     *
+     * @return array{Team, Coach, Schedule, string} U13, Camille, l'en vigueur, la version de travail
+     */
+    private function coachChangedAfterRework(): array
+    {
+        [$u13, $camille, $inForce] = $this->inForceHeldByEden();
+        $work = $this->rework($inForce);
+        $this->setMainCoach($u13, $camille);
+
+        return [$u13, $camille, $inForce, $work];
+    }
+
+    /**
+     * Les U13, tenus par Eden, ont une séance le lundi 18:00 au Gymnase Nord dans la version en vigueur (chargée) ; son
+     * entrée figée porte, comme la génération, la ligne `TEAM_COACH` du lien Eden → U13 (sa référence, lot 12).
+     *
+     * @return array{Team, Coach, Schedule} U13, Camille, l'en vigueur
+     */
+    private function inForceHeldByEden(): array
+    {
         $u13 = $this->loadTeam('U13');
         [$eden, $camille] = $this->twoCoaches();
+        $this->edenId = $eden->getId();
         $this->setMainCoach($u13, $eden);
         $nord = $this->loadVenue('Gymnase Nord');
         $inForce = $this->loadVersionOf($this->soclePlanId);
@@ -280,14 +332,45 @@ final class StructureDecidesPlanningFollowsTest extends WebTestCase
         $this->em->flush();
         $this->choosePlanVersion($inForce);
         $this->makeLoaded($inForce);
-        $this->setMainCoach($u13, $camille);
+        $link = (string) $this->loadScalar('SELECT id FROM team_coach WHERE team_id = ? AND role = \'MAIN\'', [$u13->getId()]);
+        $this->em->getConnection()->executeStatement('UPDATE schedule SET snapshot_data = ? WHERE id = ?', [json_encode(['constraints' => [[
+            'id' => 'team-coach:' . $link, 'teamId' => $u13->getId(), 'type' => 'TEAM_COACH', 'value' => $eden->getId(),
+            'metadata' => ['coachId' => $eden->getId(), 'role' => TeamCoachRole::MAIN->value],
+        ]]], \JSON_THROW_ON_ERROR), $inForce->getId()]);
+        self::assertNotSame('[]', $this->loadScalar('SELECT snapshot_data FROM schedule WHERE id = ?', [$inForce->getId()]), 'décor : l\'en vigueur porte sa référence');
 
+        return [$u13, $camille, $inForce];
+    }
+
+    /** Le geste « Retravailler » sur la version en vigueur ; rend l'identifiant de la copie née. */
+    private function rework(Schedule $inForce): string
+    {
         $this->client->request('POST', '/api/schedules/' . $inForce->getId() . '/rework', [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
         ], '{}');
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'décor : « Retravailler » — corps : ' . $this->client->getResponse()->getContent());
 
-        return [$u13, $camille, $inForce, (string) ($this->loadResponse()['id'] ?? '')];
+        return (string) ($this->loadResponse()['id'] ?? '');
+    }
+
+    /** @return list<string|null> les coachs inscrits sur les séances de l'équipe dans la version, sans doublon */
+    private function holdersOf(string $versionId, Team $team): array
+    {
+        return array_values(array_unique(array_column(
+            $this->em->getConnection()->fetchAllAssociative('SELECT coach_id FROM schedule_slot_template WHERE schedule_id = ? AND team_id = ? ORDER BY id', [$versionId, $team->getId()]),
+            'coach_id',
+        )));
+    }
+
+    /** @return list<array<string, mixed>> les changements de coach qu'annonce la fenêtre de validation de la version */
+    private function coachChangesAnnouncedFor(string $versionId): array
+    {
+        $this->client->request('GET', '/api/schedules/' . $versionId . '/validate-impact', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->managerToken, 'HTTP_ACCEPT' => 'application/json']);
+        self::assertResponseIsSuccessful();
+        $coachChanges = $this->loadResponse()['coachChanges'] ?? null;
+        self::assertIsArray($coachChanges);
+
+        return array_values($coachChanges);
     }
 
     /** @return list<array<string, mixed>> la place de chaque séance de la version, sans son identifiant ni son coach */
