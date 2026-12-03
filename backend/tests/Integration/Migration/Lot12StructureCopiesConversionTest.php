@@ -221,6 +221,9 @@ final class Lot12StructureCopiesConversionTest extends WebTestCase
             'never' => $this->loadPeriodPlan('Pont de l\'Ascension', '2027-05-06', '2027-05-09'),
         ];
         $this->scopeGucToClub($this->clubId);
+        // Lot 12 : la ligne d'équipe d'un plan de période composé ici (`ensureLines`, hors du geste de naissance) n'est
+        // pas cochée d'office ; février coche l'équipe (elle y joue), Pâques l'écarte.
+        $this->teamLine($this->plans['february'], $this->teamId)->setParticipating(true);
         $this->teamLine($this->plans['easter'], $this->teamId)->setParticipating(false);
         $this->em->flush();
         foreach ([$this->soclePlanId, $this->plans['february'], $this->plans['easter']] as $planId) {
