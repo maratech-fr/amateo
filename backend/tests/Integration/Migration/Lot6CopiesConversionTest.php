@@ -94,7 +94,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $admin->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$work, self::SEASON]);
         $seasonPlan = $this->copiesTakenBeforeTheConversion([self::VERSION, $work]);
 
-        $this->migrateOrFail();
+        $this->migrateOrFail(thenStripTheStructure: true);
 
         $lines = $this->assertTheSeasonPlanHasACheckedLinePerVenue($seasonPlan);
         $this->assertTheCopyCarriesTheLines($work, $lines);
@@ -145,7 +145,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
     public function testComparingAVersionFromBeforeWithOneFromAfterIsEmpty(): void
     {
         $seasonPlan = $this->copiesTakenBeforeTheConversion([self::VERSION]);
-        $this->migrateOrFail();
+        $this->migrateOrFail(thenStripTheStructure: true);
         $lines = $this->assertTheSeasonPlanHasACheckedLinePerVenue($seasonPlan);
 
         $admin = self::frozenCaseConnection();
@@ -229,7 +229,7 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         return $seasonPlan;
     }
 
-    private function migrateOrFail(): void
+    private function migrateOrFail(bool $thenStripTheStructure = false): void
     {
         [$code, $output] = $this->runFrozenMigrations();
         self::assertSame(0, $code, 'la conversion se joue sur les copies d\'avant : ' . $output);
@@ -238,6 +238,12 @@ final class Lot6CopiesConversionTest extends KernelTestCase
         $console->setAutoExit(false);
         $converted = new BufferedOutput;
         self::assertSame(0, $console->run(new ArrayInput(['command' => 'app:plans:convert-structure-links', '--no-interaction' => true]), $converted), 'la conversion des passerelles des copies se joue : ' . $converted->fetch());
+        // Lot 12, PR 2 : puis elle ôte la structure des copies (la structure se lit en direct, la copie ne garde que le
+        // planning). Jouée là seulement où le test compare une copie d'avant à l'état d'aujourd'hui ; les autres cas
+        // regardent la copie telle que le lot 6 la laisse.
+        if ($thenStripTheStructure) {
+            self::assertSame(0, $console->run(new ArrayInput(['command' => 'app:plans:convert-structure-copies', '--no-interaction' => true]), $converted), 'la conversion de la structure des copies se joue : ' . $converted->fetch());
+        }
         self::getContainer()->get(EntityManagerInterface::class)->clear();
     }
 
@@ -277,7 +283,11 @@ final class Lot6CopiesConversionTest extends KernelTestCase
     {
         $copy = $this->copyOf($version);
         foreach ($lines as $venueId => $lineId) {
-            self::assertSame(['closureLifted' => false, 'dayOverrides' => null, 'participates' => true, 'venueId' => $venueId], $copy['PlanVenue'][$lineId] ?? null, \sprintf('la copie de %s porte la ligne du gymnase %s, au même identifiant que la ligne vivante', $version, $venueId));
+            $line = $copy['PlanVenue'][$lineId] ?? null;
+            if (\is_array($line)) {
+                ksort($line); // l'ordre des clés n'est pas une promesse : la conversion du lot 12 réécrit la copie
+            }
+            self::assertSame(['closureLifted' => false, 'dayOverrides' => null, 'participates' => true, 'venueId' => $venueId], $line,\sprintf('la copie de %s porte la ligne du gymnase %s, au même identifiant que la ligne vivante', $version, $venueId));
         }
         foreach ($copy['Venue'] ?? [] as $venueId => $row) {
             self::assertIsArray($row);
