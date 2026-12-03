@@ -1,19 +1,24 @@
-import { Info } from "lucide-react";
+import { Info, Route } from "lucide-react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 
+import { TravelMatrixModal } from "@/features/wizard/steps/TravelMatrixModal";
+import { WIZARD_TEXTS } from "@/features/wizard/texts";
+import { Button } from "@/shared/components/ui/button";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { FullPageSpinner } from "@/shared/components/ui/spinner";
 import { TabPanel, Tabs } from "@/shared/components/ui/tabs";
 import { readState } from "@/shared/lib/readState";
-import { useWorkingSeason } from "@/shared/session/queries";
+import { useMe, useWorkingSeason } from "@/shared/session/queries";
 import { ReadOnlyNotice } from "@/shared/session/ReadOnlyNotice";
 import { useCoaches } from "@/shared/structure/coaches";
 import { useTeams } from "@/shared/structure/teams";
 import { useVenues } from "@/shared/structure/venues";
 
 import { PeopleEditor } from "./PeopleEditor";
+import { StructureRecap } from "./StructureRecap";
 import { STRUCTURE_TEXTS } from "./texts";
 import { TeamsEditor } from "./TeamsEditor";
 import { VenueIdentityEditor } from "./VenueIdentityEditor";
@@ -44,6 +49,9 @@ export function StructurePage() {
   const active: StructureTab = isTab(requested) ? requested : "equipes";
   const season = useWorkingSeason();
   const contactsCleared = true === season?.isReadonly && season.contactsCleared;
+  const { data: me } = useMe();
+  // Le récapitulatif accompagne le club qui n'a jamais généré ; une saison archivée n'en a pas.
+  const showRecap = undefined !== me && true !== season?.isReadonly && true !== me.seasonPlan?.hasFinishedVersion;
 
   const selectTab = (id: string) => {
     if (isTab(id)) {
@@ -56,6 +64,7 @@ export function StructurePage() {
       <PageHeader title={STRUCTURE_TEXTS.pageTitle} screen="/structure" />
       <ReadOnlyNotice />
       {contactsCleared ? <NoticeBanner tone="muted" role="status" icon={<Info className="size-4" />} message={STRUCTURE_TEXTS.quittedSeasonNotice} /> : null}
+      {showRecap ? <StructureRecap /> : null}
       <Tabs tabs={TABS} activeTab={active} onTabChange={selectTab} ariaLabel={STRUCTURE_TEXTS.tabsLabel} idPrefix={ID_PREFIX} />
       <TabPanel tabId={active} idPrefix={ID_PREFIX} active>
         {"equipes" === active ? <TeamsTab /> : null}
@@ -78,16 +87,41 @@ function TeamsTab() {
   return <TeamsEditor structure="edit" canDelete />;
 }
 
+/** Les trajets entre gymnases se règlent ici, dès deux gymnases (matrice `TravelMatrixModal`, partagée avec le Wizard). */
 function VenuesTab() {
   const query = useVenues();
   const state = readState(query);
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  // « Situer » un gymnase depuis la matrice le sélectionne dans l'éditeur.
+  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   if ("loading" === state) {
     return <FullPageSpinner />;
   }
   if ("failed" === state) {
     return <LoadErrorHint onRetry={() => void query.refetch()}>{STRUCTURE_TEXTS.venuesLoadError}</LoadErrorHint>;
   }
-  return <VenueIdentityEditor structure="edit" canDelete />;
+  return (
+    <div className="space-y-4">
+      {(query.data?.length ?? 0) >= 2 ? (
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" onClick={() => setMatrixOpen(true)}>
+            <Route className="size-4" />
+            {WIZARD_TEXTS.venueTravelButton}
+          </Button>
+        </div>
+      ) : null}
+      <VenueIdentityEditor structure="edit" canDelete selectedId={selectedId} onSelectedIdChange={setSelectedId} />
+      {matrixOpen ? (
+        <TravelMatrixModal
+          onClose={() => setMatrixOpen(false)}
+          onLocateVenue={(id) => {
+            setSelectedId(id);
+            setMatrixOpen(false);
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function PeopleTab() {
