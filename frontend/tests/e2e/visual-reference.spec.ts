@@ -38,8 +38,9 @@ import { ensureValidated, forceTheme, landOnMatchesCalendar, loginSeededClub, se
  *  - **INDÉPENDANCE À L'ORDRE** (la suite e2e partage le club seedé, muté par les specs amont) :
  *    /planning affiche le plan de saison VALIDÉ (en vigueur), qui est MUET côté « à régénérer »
  *    (P4-266, décision fondateur) : aucun bandeau de péremption, quelles que soient les mutations amont
- *    (le signal dérivé de l'empreinte ne vit que sur une version NON validée). La capture est donc stable
- *    sans forçage. Les placements, eux, ne bougent pas (moteur déterministe,
+ *    (le signal dérivé de l'empreinte ne vit que sur une version NON validée). Le bandeau « à revoir » du
+ *    lot 12 parle, lui, sur le plan validé quand une écriture de structure amont l'a marqué : la spec
+ *    l'éteint par le geste réel avant de capturer (`settleSeasonPlanReview`). Les placements, eux, ne bougent pas (moteur déterministe,
  *    plan jamais régénéré par les autres specs). Les 8 autres écrans montrent des données de SEED ou des
  *    états VIDES : ils restent stables grâce à la discipline « chaque spec nettoie ses données » ; leur
  *    témoin ÉCHOUE bruyamment si cette donnée dérive (ce n'est jamais un faux vert). Si un jour l'un
@@ -79,6 +80,28 @@ async function freezeBrowser(page: Page): Promise<void> {
  */
 async function freezeServer(page: Page): Promise<void> {
   await page.request.post("/api/dev/clock", { data: { at: PINNED_NOW } });
+}
+
+/**
+ * Le planning de saison capturé ne porte AUCUN bandeau « à revoir » (lot 12, `ReviewBanner`) : ce bandeau, lui, parle
+ * AUSSI sur un plan validé, dès qu'une écriture de structure l'a marqué (`StructureMark`) — et la marque SURVIT au
+ * nettoyage d'une spec amont (supprimer l'équipe éphémère qu'on a créée marque encore). Son décalage de ~100 px
+ * déplaçait toute la grille : 3 % de pixels, alors que la référence (générée spec seule, `visual-baselines.yml`) n'en
+ * a pas. On éteint donc ce qui attend par le geste réel « Ne pas retravailler le planning » (`apply-pending-changes`,
+ * sur le jeton annoncé par `pending-impact`), puis on PROUVE qu'il ne reste rien à revoir — jamais un faux vert.
+ */
+async function settleSeasonPlanReview(page: Page): Promise<void> {
+  const me = (await (await page.request.get("/api/me")).json()) as { seasonPlan?: { id?: string } | null };
+  const planId = me.seasonPlan?.id ?? "";
+  expect(planId, "le club seedé a un planning de saison").not.toBe("");
+  const reviewOf = async (): Promise<string | null> =>
+    ((await (await page.request.get(`/api/schedule_plans/${planId}/pending-changes`)).json()) as { review?: string | null }).review ?? null;
+  if (null !== (await reviewOf())) {
+    const impact = (await (await page.request.get(`/api/schedule_plans/${planId}/pending-impact`)).json()) as { changesToken?: string };
+    const applied = await page.request.post(`/api/schedule_plans/${planId}/apply-pending-changes`, { data: { confirmChanges: impact.changesToken ?? "" } });
+    expect(applied.ok(), `« Ne pas retravailler le planning » doit réussir (HTTP ${applied.status()})`).toBe(true);
+  }
+  expect(await reviewOf(), "le planning de saison capturé n'a plus rien « à revoir » (aucun bandeau)").toBeNull();
 }
 
 /** Relâche le pin serveur (retour à l'heure réelle) — impératif, les specs suivantes la supposent. */
@@ -139,8 +162,9 @@ test("visual reference — écrans authentifiés (clair)", async ({ page }) => {
     // ── Planning (semaine) ───────────────────────────────────────────────────────────────────────
     // Témoin de donnée : une carte de séance RÉELLE (`WeekGrid` `data-slot-id`), posée par le plan.
     // P4-266 : AUCUN bandeau « à régénérer » ici — le plan de saison affiché est VALIDÉ (en vigueur),
-    // donc muet (décision fondateur). La capture est stable sans forçage : rien ne dépend de l'ordre
-    // de la suite (le signal dérivé de l'empreinte ne s'affiche que sur une version NON validée).
+    // donc muet (décision fondateur). Le bandeau « à revoir » du lot 12, lui, parle sur un plan validé
+    // marqué par une spec amont : on l'éteint avant la capture (`settleSeasonPlanReview`).
+    await settleSeasonPlanReview(page);
     await page.goto("/planning");
     await settleScreen(page);
     await expect(page.locator("[data-slot-id]").first()).toBeVisible({ timeout: 30_000 });
