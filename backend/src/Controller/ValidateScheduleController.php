@@ -246,8 +246,6 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 // Les séances suivent les coachs principaux du jour (lot 12), sans rien déplacer.
                 $this->sessionCoaches->align($schedule);
             }
-            // Un changement de structure rend « à revoir » les plans de période où son équipe ou son gymnase est coché.
-            $this->structureMark->markWhereChecked($schedule->getClubId(), $schedule->getSeasonId(), $changes);
             // Le planning validé suit la structure du jour : il n'est plus « à revoir ».
             $this->structureMark->clear($planId, DateTimeImmutable::createFromInterface($this->realClock->now()));
 

@@ -47,6 +47,7 @@ use App\Matches\FederalFollowUp;
 use App\Matches\FriendlyCompetitions;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\StructureMark;
 use App\Service\Basketball\CategoryCatalog;
 use App\Service\ClubLeagueWindowSeeder;
 use App\Service\ClubSubscriptionWriter;
@@ -124,12 +125,19 @@ final class LoadTestClubSeeder
         private readonly PlanStates $planStates,
         private readonly CompetitionRegistry $competitionRegistry,
         private readonly FederalFollowUp $followUp,
+        private readonly StructureMark $structureMark,
     ) {}
 
     /**
-     * Sème (ou ré-sème, idempotent) le club de charge d'ordinal $index à la taille $size.
+     * Sème (ou ré-sème, idempotent) le club de charge d'ordinal $index à la taille $size. Un seed n'est pas un geste de
+     * gestionnaire : aucun planning n'en sort « à revoir ».
      */
     public function run(EntityManagerInterface $manager, int $index, LoadTestClubSize $size): Club
+    {
+        return $this->structureMark->withoutMarking(fn (): Club => $this->seed($manager, $index, $size));
+    }
+
+    private function seed(EntityManagerInterface $manager, int $index, LoadTestClubSize $size): Club
     {
         if ($index < 1 || $index > 99) {
             throw new RuntimeException(\sprintf('Load-test club index must be 1..99, got %d.', $index));

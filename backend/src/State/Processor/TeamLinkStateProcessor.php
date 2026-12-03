@@ -103,13 +103,13 @@ class TeamLinkStateProcessor extends AbstractStateProcessor
     }
 
     /**
-     * Avant la suppression : les plans de période où sa case est cochée deviennent « à revoir ».
+     * Avant la suppression : les plans générés où sa case est cochée, planning de saison compris, deviennent « à revoir ».
      *
      * @param TeamLink $entity
      */
     protected function cascadeBeforeDelete(object $entity): void
     {
-        $this->structureMark->markWhereLinkChecked($entity->getId());
+        $this->structureMark->markWhereLinkChecked($entity->getClubId(), $entity->getSeasonId(), $entity->getId());
     }
 
     /**

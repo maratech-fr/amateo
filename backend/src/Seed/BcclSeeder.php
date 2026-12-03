@@ -56,6 +56,7 @@ use App\Enum\TeamLinkType;
 use App\Matches\FriendlyCompetitions;
 use App\Plans\PlanComposition;
 use App\Plans\PlanStates;
+use App\Plans\StructureMark;
 use App\Repository\ClubSubscriptionRepository;
 use App\Repository\SchoolHolidayPeriodRepository;
 use App\Service\Basketball\CategoryCatalog;
@@ -112,9 +113,16 @@ final class BcclSeeder
         private readonly ClubSubscriptionRepository $subscriptions,
         private readonly PlanComposition $planComposition,
         private readonly PlanStates $planStates,
+        private readonly StructureMark $structureMark,
     ) {}
 
+    /** Un seed n'est pas un geste de gestionnaire : aucun planning n'en sort « à revoir ». */
     public function run(EntityManagerInterface $manager, BcclSeedProfile $profile): Club
+    {
+        return $this->structureMark->withoutMarking(fn (): Club => $this->seed($manager, $profile));
+    }
+
+    private function seed(EntityManagerInterface $manager, BcclSeedProfile $profile): Club
     {
         // RLS guard: as amateo_app the purge phase silently DELETEs zero rows on
         // tenant tables (fail-closed policies) and the reload then collides

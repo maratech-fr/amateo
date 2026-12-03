@@ -214,6 +214,25 @@ final class FamilyCatalog
     }
 
     /**
+     * La structure que le solveur lit d'une famille (lot 12) : ses champs déclarés ({@see Family::ALL} = tous) et le filtre
+     * de ses lignes qui comptent (`['role' => 'MAIN']` : seules les lignes de coach principal) ; null si la famille n'est
+     * pas une famille de structure. Lu sur les familles froides du socle (`ofSocle`).
+     *
+     * @param class-string|string $familyClass
+     *
+     * @return array{fields: list<string>, rows: array<string, mixed>}|null
+     */
+    public function structureOf(string $familyClass): ?array
+    {
+        $family = $this->families()[$familyClass] ?? null;
+        if (!$family instanceof Family || !$family->ofSocle || null === $family->cold || [] === $family->cold) {
+            return null;
+        }
+
+        return ['fields' => $family->cold, 'rows' => $family->coldRows];
+    }
+
+    /**
      * Ce que « Préparer la saison suivante » reprend (lot 5) : les familles déclarées `copiedToNextSeason: true`.
      *
      * @return list<class-string>
