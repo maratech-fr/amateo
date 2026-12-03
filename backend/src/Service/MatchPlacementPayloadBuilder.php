@@ -25,10 +25,10 @@ use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
 use App\Matches\FederalFollowUp;
 use App\Matches\HandPlaced;
-use App\Plans\InForce;
 use App\Repository\MatchConstraintRepository;
 use App\Repository\TeamLinkRepository;
 use App\Service\Conflicts\DayHoldings;
+use App\Structure\LiveStructure;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -102,7 +102,7 @@ final class MatchPlacementPayloadBuilder
         private readonly PlanHoldingInputs $planHoldingInputs,
         private readonly HandPlaced $handPlaced,
         private readonly FederalFollowUp $followUp,
-        private readonly InForce $inForce,
+        private readonly LiveStructure $liveStructure,
         private readonly MatchConstraintRepository $matchConstraints,
         private readonly TeamLinkRepository $teamLinks,
     ) {}
@@ -129,12 +129,12 @@ final class MatchPlacementPayloadBuilder
         /** @var list<Fixture> $fixtures */
         $fixtures = $this->entityManager->getRepository(Fixture::class)->findBy([], ['id' => 'ASC']);
         $this->followUp->prime($fixtures);
-        // Les familles froides du socle se lisent par la porte de l'en vigueur, triées par id (les liens équipe-coach
+        // La structure se lit du jour, club et saison en clause, triée par id (les liens équipe-coach
         // par date de création puis id) ; sans saison, le club n'en a aucune.
-        $teams = null === $seasonId ? [] : $this->inForce->rows($seasonId, Team::class);
+        $teams = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, Team::class);
         /** @var list<SportCategory> $categories */
         $categories = $this->entityManager->getRepository(SportCategory::class)->findBy([], ['id' => 'ASC']);
-        $venues = null === $seasonId ? [] : $this->inForce->rows($seasonId, Venue::class);
+        $venues = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, Venue::class);
         /** @var list<VenueMatchWindow> $matchWindows */
         $matchWindows = $this->entityManager->getRepository(VenueMatchWindow::class)->findBy([], ['id' => 'ASC']);
         /** @var list<TeamMatchHabit> $habits */
@@ -142,8 +142,8 @@ final class MatchPlacementPayloadBuilder
         // Lot 11 : les passerelles sont de la structure de la saison, sans plan.
         $teamLinks = null === $seasonId ? [] : $this->teamLinks->ofSeason($seasonId);
         // L'ordre de lien départage qui tient une séance ou un match, ici et côté moteur.
-        $teamCoaches = null === $seasonId ? [] : $this->inForce->rows($seasonId, TeamCoach::class);
-        $playerMemberships = null === $seasonId ? [] : $this->inForce->rows($seasonId, CoachPlayerMembership::class);
+        $teamCoaches = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, TeamCoach::class);
+        $playerMemberships = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, CoachPlayerMembership::class);
         // P4-272 ① — la COPIE club de l'enveloppe ligue (scopée club+saison par les
         // filtres Doctrine). C'est la MAISON UNIQUE de lecture au placement : le
         // catalogue global ne sert plus qu'à semer cette copie. Copie VIDE = zéro

@@ -18,6 +18,7 @@ use App\Entity\Venue;
 use App\Entity\VenueTravelTime;
 use App\Enum\TeamCoachRole;
 use App\Plans\InForce;
+use App\Structure\LiveStructure;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -57,9 +58,10 @@ use Doctrine\ORM\EntityManagerInterface;
  * n'est disponible à son début. Elle lit les règles de CETTE version : permanentes pour le socle, celles
  * de la période pour un plan de période.
  *
- * Tenant : les familles froides du socle et le pointeur se lisent par la porte de l'en vigueur
- * ({@see InForce}, saison explicite, RLS), le reste via les repositories mappés (filtres Doctrine
- * club+saison, + RLS) ; un club ne voit jamais que ses propres conflits.
+ * Tenant : la structure (équipes, gymnases, liens équipe-coach, coachs-joueurs) se lit du jour
+ * ({@see LiveStructure}, club et saison explicites) ; le pointeur, les règles et les groupes du socle par
+ * la porte de l'en vigueur ({@see InForce}, saison explicite, RLS) ; le reste via les repositories mappés
+ * (filtres Doctrine club+saison, + RLS) ; un club ne voit jamais que ses propres conflits.
  */
 final class PlacedSessionPersonConflictDetector
 {
@@ -69,6 +71,7 @@ final class PlacedSessionPersonConflictDetector
         private readonly PeriodConstraintSelector $periodConstraintSelector,
         private readonly CoachDoubleBookingDetector $coachDoubleBookingDetector,
         private readonly InForce $inForce,
+        private readonly LiveStructure $liveStructure,
     ) {}
 
     /**
@@ -116,7 +119,7 @@ final class PlacedSessionPersonConflictDetector
         $scope = ['clubId' => $clubId, 'seasonId' => $seasonId];
         $sessionCoachesByTeam = [];
         $assistantsByTeam = [];
-        foreach ($this->inForce->rows($seasonId, TeamCoach::class) as $link) {
+        foreach ($this->liveStructure->rows($clubId, $seasonId, TeamCoach::class) as $link) {
             if (TeamCoachRole::MAIN === $link->getRole()) {
                 $sessionCoachesByTeam[$link->getTeamId()][] = $link->getCoachId();
             } elseif (TeamCoachRole::ASSISTANT === $link->getRole()) {
@@ -124,7 +127,7 @@ final class PlacedSessionPersonConflictDetector
             }
         }
         $playersByTeam = [];
-        foreach ($this->inForce->rows($seasonId, CoachPlayerMembership::class) as $membership) {
+        foreach ($this->liveStructure->rows($clubId, $seasonId, CoachPlayerMembership::class) as $membership) {
             if ($membership->getIsActive()) {
                 $playersByTeam[$membership->getTeamId()][] = $membership->getCoachId();
             }
@@ -150,7 +153,7 @@ final class PlacedSessionPersonConflictDetector
         }
         $unheld = $this->unheldSlots($slots, $sessionCoachesByTeam, $assistantsByTeam, $playersByTeam, $blockedByCoach, array_values($groups));
 
-        $names = $this->displayNames($pairs, $slots, $seasonId);
+        $names = $this->displayNames($pairs, $slots, $clubId, $seasonId);
         $conflicts = [];
         $relays = [];
         foreach ($pairs as $pair) {
@@ -218,7 +221,7 @@ final class PlacedSessionPersonConflictDetector
 
         $scope = ['clubId' => $clubId, 'seasonId' => $seasonId];
         $mainCoaches = [];
-        foreach ($this->inForce->rows($seasonId, TeamCoach::class) as $link) {
+        foreach ($this->liveStructure->rows($clubId, $seasonId, TeamCoach::class) as $link) {
             if (TeamCoachRole::MAIN === $link->getRole()) {
                 $mainCoaches[$link->getTeamId()][] = $link->getCoachId();
             }
@@ -236,11 +239,11 @@ final class PlacedSessionPersonConflictDetector
 
         [$coachNames] = $this->coachIndex($scope);
         $teamNames = [];
-        foreach ($this->inForce->rows($seasonId, Team::class) as $team) {
+        foreach ($this->liveStructure->rows($clubId, $seasonId, Team::class) as $team) {
             $teamNames[$team->getId()] = $team->getName();
         }
         $venueNames = [];
-        foreach ($this->inForce->rows($seasonId, Venue::class) as $venue) {
+        foreach ($this->liveStructure->rows($clubId, $seasonId, Venue::class) as $venue) {
             $venueNames[$venue->getId()] = $venue->getName();
         }
 
@@ -552,7 +555,7 @@ final class PlacedSessionPersonConflictDetector
      *
      * @return array{coach: array<string, string>, team: array<string, string>, venue: array<string, string>}
      */
-    private function displayNames(array $pairs, array $slots, string $seasonId): array
+    private function displayNames(array $pairs, array $slots, string $clubId, string $seasonId): array
     {
         $personIds = [];
         $teamIds = [];
@@ -573,15 +576,15 @@ final class PlacedSessionPersonConflictDetector
         foreach ([] === $personIds ? [] : $this->entityManager->getRepository(Coach::class)->findBy(['id' => $personIds]) as $entity) {
             $coach[$entity->getId()] = $entity->identity()->fullName();
         }
-        // Les séances viennent du socle de la saison : leurs équipes et gymnases sont ceux de la saison, lus par la porte.
+        // Les séances viennent du socle de la saison : leurs équipes et gymnases sont ceux de la saison, lus du jour.
         $team = [];
-        foreach ([] === $teamIds ? [] : $this->inForce->rows($seasonId, Team::class) as $entity) {
+        foreach ([] === $teamIds ? [] : $this->liveStructure->rows($clubId, $seasonId, Team::class) as $entity) {
             if (\in_array($entity->getId(), $teamIds, true)) {
                 $team[$entity->getId()] = $entity->getName();
             }
         }
         $venue = [];
-        foreach ([] === $venueIds ? [] : $this->inForce->rows($seasonId, Venue::class) as $entity) {
+        foreach ([] === $venueIds ? [] : $this->liveStructure->rows($clubId, $seasonId, Venue::class) as $entity) {
             if (\in_array($entity->getId(), $venueIds, true)) {
                 $venue[$entity->getId()] = $entity->getName();
             }
