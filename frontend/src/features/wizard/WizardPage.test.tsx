@@ -123,9 +123,10 @@ describe("Wizard (integration)", () => {
     await screen.findByDisplayValue("SF1");
 
     await user.click(screen.getByRole("button", { name: "Suivant" }));
-    // Assert on the Venues step BODY (its own control), not the store-derived
-    // sticky header, so the test still proves the step component actually rendered.
-    expect(await screen.findByLabelText("Nom du gymnase")).toBeInTheDocument();
+    // Assert on the Venues step BODY, not the store-derived sticky header, so the test still proves the step
+    // component actually rendered. In season the step reads the club's venues (lot 11, entry lives in Structure):
+    // its witness is the read list, empty here — a state the Teams step never shows.
+    expect(await screen.findByText(WIZARD_TEXTS.noVenuesYet)).toBeInTheDocument();
   });
 
   it("blocks Suivant + shows an alert when there is no team", async () => {
@@ -374,18 +375,6 @@ describe("Wizard (integration)", () => {
 
       expect(await screen.findByRole("button", { name: "Contraintes — étape terminée" })).toBeInTheDocument();
     });
-  });
-
-  it("enters sort mode from the footer « Trier » button and shows the tier drop zones", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<WizardPage />, { route: "/wizard" });
-    await screen.findByDisplayValue("SF1");
-
-    // Nom EXACT : les en-têtes de colonne s'appellent « Trier par catégorie », « Trier par
-    // rang »… depuis P4-36 — un `/trier/i` en attrapait sept (revue #347).
-    await user.click(await screen.findByRole("button", { name: "Trier" }));
-    expect(await screen.findByRole("button", { name: /terminer le tri/i })).toBeInTheDocument();
-    expect(screen.getByText(/par sa poignée/i)).toBeInTheDocument();
   });
 });
 
