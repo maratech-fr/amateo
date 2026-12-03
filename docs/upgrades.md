@@ -47,7 +47,7 @@ contre l'API réelle. Aucun des deux n'est dans l'image de production.
 **Adapté chez nous** : deux ajustements mécaniques dans les tests. `assertContainsOnly('string', …)`
 devient `assertContainsOnlyString(…)` (`TsFieldsMatchOpenApiSchemaTest`), et la méthode d'aide `setStatus`
 de `FbiFixtureImporterTest` est renommée `setFixtureStatus` (le nom est devenu `final` dans la classe de
-base de PHPUnit). Behat : rien. Les mentions « PHPUnit 11 » des docs sont corrigées.
+base de PHPUnit). Behat : rien.
 
 ### @testing-library/jest-dom 7 → 8 (majeure, tests seulement)
 

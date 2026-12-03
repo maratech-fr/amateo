@@ -19,9 +19,9 @@ exposes the API, **engine** solves, **frontend** renders (wizard → generate �
 
 | Zone | Lang / Runtime | Entry point | Role |
 |------|----------------|-------------|------|
-| `backend/` | PHP 8.4 · Symfony 7.4 · API Platform 4.4 · Doctrine ORM 3.7 | `public/index.php` | API, persistence, async orchestration |
-| `engine/` | Python 3.14 · FastAPI · OR-Tools CP-SAT | `app/main.py` | Schedule solver (`POST /generate` · `/place-matches` · `/validate-assignments`) |
-| `frontend/` | TS · React 19 · Vite · Tailwind 4 | `src/main.tsx` | UI — auth · planning work-loop · data-entry wizard |
+| `backend/` | PHP · Symfony · API Platform · Doctrine ORM | `public/index.php` | API, persistence, async orchestration |
+| `engine/` | Python · FastAPI · OR-Tools CP-SAT | `app/main.py` | Schedule solver (`POST /generate` · `/place-matches` · `/validate-assignments`) |
+| `frontend/` | TS · React · Vite · Tailwind | `src/main.tsx` | UI — auth · planning work-loop · data-entry wizard |
 | `landing/` | HTML/CSS statique (zéro build) | `index.html` | Vitrine publique, huit pages — **hors app**, aucun lien avec `frontend/` ; marque écrite dans le HTML, `config.js` = ce que `assets/site.js` consomme |
 | `system-pages/` | HTML/CSS statique (zéro build) | `503.html` | Pages servies **quand l'app est morte** (503 subie + maintenance) — par **Caddy**, hors Docker ; frère de `landing/`, marque jamais en littéral (`.claude/rules/system-pages.md`) |
 | `specs/` | Markdown | `specs/README.md` | Living specs (initiales/courantes/evolution) |
@@ -42,7 +42,7 @@ Backend, engine and frontend tooling run **inside Docker** (Makefiles wrap Docke
 ```bash
 make start | stop | install | test | lint     # root orchestration
 make bootstrap              # JWT keypair + create/migrate dev DB — re-run after a pull adds migrations
-cd backend && make test     # PHPStan(lvl8) + CS-Fixer + PHPUnit testsuite Unit SEULEMENT (§10.1)
+cd backend && make test     # PHPStan + CS-Fixer + PHPUnit testsuite Unit SEULEMENT (§10.1)
 cd backend && make tests-complete             # miroir exact de la CI — vert requis AVANT de demander le GO de merge (§10.1)
 cd backend && make behat    # tests fonctionnels Gherkin FR (API réelle) — base `amateo_behat` recréée à chaque run (`backend/docs/commands.md`)
 cd engine  && make test     # ruff (+format --check) + mypy + bandit + deptry + pytest  | make format
@@ -85,8 +85,8 @@ quoi, par axe, et les angles morts : `docs/testing/test-coverage-map.md`.
 
 ## 5. Conventions (core — détail par zone dans `.claude/rules/`)
 
-- **Backend** : PHPStan lvl 8 · CS-Fixer risky · **Rector PHP 8.4 FAIT convention** (`src/` ET
-  `tests/`) · **Symfony LTS 7.4** (dérive → `composer update`, JAMAIS un pin) · PHPUnit 13.
+- **Backend** : PHPStan (niveau : `backend/phpstan.neon`) · CS-Fixer risky · **Rector FAIT convention** (`src/` ET
+  `tests/`) · **Symfony LTS** (dérive → `composer update`, JAMAIS un pin) · PHPUnit.
 - **Engine** : ruff — **`ruff format` fait convention, gardé en CI** · mypy `strict` · pytest +
   goldens + invariants + hypothesis.
 
