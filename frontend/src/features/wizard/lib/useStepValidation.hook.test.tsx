@@ -53,6 +53,7 @@ vi.mock("../store", () => ({
   useWizardStore: (selector: (s: unknown) => unknown) => selector(store),
 }));
 
+import { WIZARD_TEXTS } from "../texts";
 import { useStepValidation } from "./useStepValidation";
 
 describe("useStepValidation — no false blocking error during load", () => {
@@ -79,7 +80,8 @@ describe("useStepValidation — no false blocking error during load", () => {
   it("reports the empty-teams error only once the query has settled", () => {
     teams = q([]); // loaded, genuinely empty
     const { result } = renderHook(() => useStepValidation("teams"));
-    expect(result.current.errors).toEqual(["Ajoutez au moins une équipe."]);
+    // Lot 11 (T16) : en saison, le manque renvoie vers Structure (voir le describe dédié plus bas).
+    expect(result.current.errors).toEqual([WIZARD_TEXTS.seasonNoTeamGoToStructure]);
   });
 
   it("passes when teams exist", () => {
@@ -260,5 +262,66 @@ describe("useStepValidation — recap : les notices de créneau partagé (D2)", 
     ]);
     const { result } = renderHook(() => useStepValidation("recap"));
     expect(result.current.notices).toEqual([]);
+  });
+});
+
+/**
+ * Lot 11 (T16) — le Wizard de SAISON ne crée plus ni équipe, ni gymnase, ni coach : ils se
+ * saisissent dans Structure. Un manque y bloque toujours l'étape, mais son message RENVOIE vers
+ * Structure au lieu d'inviter à « ajouter » sur un écran qui n'en offre plus le geste. Le Wizard
+ * de PÉRIODE garde ses messages (sélection d'équipes, gymnases désactivés).
+ */
+describe("useStepValidation — saison : un manque renvoie vers Structure, l'étape reste bloquée", () => {
+  beforeEach(() => {
+    teams = q([]);
+    venues = q([]);
+    slots = q([]);
+    coaches = q([]);
+    constraintValidation = q(undefined);
+    teamOverrides = q([]);
+    venueOverrides = q([]);
+    reservations = q([]);
+    periodSlots = q([]);
+    store.mode = "season";
+    store.calendarEntryId = null;
+    store.stepId = "recap";
+  });
+
+  it("chaque message de renvoi nomme la page Structure du club", () => {
+    expect(WIZARD_TEXTS.seasonNoTeamGoToStructure).toContain(WIZARD_TEXTS.structureLink);
+    expect(WIZARD_TEXTS.seasonNoVenueGoToStructure).toContain(WIZARD_TEXTS.structureLink);
+    expect(WIZARD_TEXTS.seasonNoCoachGoToStructure).toContain(WIZARD_TEXTS.structureLink);
+  });
+
+  it("Équipes : aucune équipe → bloqué, renvoi vers Structure", () => {
+    const { result } = renderHook(() => useStepValidation("teams"));
+    expect(result.current.errors).toEqual([WIZARD_TEXTS.seasonNoTeamGoToStructure]);
+  });
+
+  it("Gymnases : aucun gymnase → bloqué, renvoi vers Structure", () => {
+    const { result } = renderHook(() => useStepValidation("venues"));
+    expect(result.current.errors).toEqual([WIZARD_TEXTS.seasonNoVenueGoToStructure]);
+  });
+
+  it("Coachs : aucun coach → bloqué, renvoi vers Structure", () => {
+    const { result } = renderHook(() => useStepValidation("coaches"));
+    expect(result.current.errors).toEqual([WIZARD_TEXTS.seasonNoCoachGoToStructure]);
+  });
+
+  it("Récap : les trois manques bloquent, chacun renvoie vers Structure", () => {
+    const { result } = renderHook(() => useStepValidation("recap"));
+    expect(result.current.errors).toEqual(
+      expect.arrayContaining([WIZARD_TEXTS.seasonNoTeamGoToStructure, WIZARD_TEXTS.seasonNoVenueGoToStructure, WIZARD_TEXTS.seasonNoCoachGoToStructure]),
+    );
+  });
+
+  it("période : les messages de renvoi de saison n'apparaissent pas (comportement de période inchangé)", () => {
+    store.mode = "period";
+    store.calendarEntryId = "entry-1";
+    const { result } = renderHook(() => useStepValidation("recap"));
+    expect(result.current.errors.length).toBeGreaterThan(0);
+    expect(result.current.errors).not.toContain(WIZARD_TEXTS.seasonNoTeamGoToStructure);
+    expect(result.current.errors).not.toContain(WIZARD_TEXTS.seasonNoVenueGoToStructure);
+    expect(result.current.errors).not.toContain(WIZARD_TEXTS.seasonNoCoachGoToStructure);
   });
 });

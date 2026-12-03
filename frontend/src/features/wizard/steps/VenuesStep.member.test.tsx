@@ -88,7 +88,9 @@ vi.mock("../store", () => ({
   },
 }));
 
-import { VenuesStep } from "./VenuesStep";
+// Lot 11, T16 : ajouter, renommer, associer un gymnase ne se fait plus que dans « Structure du club » ; la promesse
+// se prouve sur l'éditeur tel que l'ouvre la structure (avant : le Wizard de saison, qui montait le même éditeur).
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
 const GYM: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, externalRef: "S123", address: null, latitude: "45.7", longitude: "4.8", externalLabels: [] };
 
@@ -96,7 +98,7 @@ function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
     <WizardFooterContext.Provider value={{ setFooterExtra: setExtra, setSuppressScrollJump: () => {} }}>
-      <VenuesStep />
+      <VenueIdentityEditor structure="edit" canDelete />
       <div>{extra}</div>
     </WizardFooterContext.Provider>
   );
@@ -132,7 +134,7 @@ beforeEach(() => {
 describe("VenuesStep — un Membre ne déclenche aucun appel sortant", () => {
   it("témoin gestionnaire : le montage interroge le contrôle de position et la FFBB", async () => {
     renderStep();
-    expect(await screen.findByText(/Accès match de « Gymnase Un »/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Gymnase Un/)).length).toBeGreaterThan(0); // la fiche du gymnase est rendue (l’accès match reste au Wizard)
     await waitFor(() => expect(h.geoCheckVenues).toHaveBeenCalled());
     expect(h.listFfbbSallesProches.mock.calls.length + h.listFfbbSalles.mock.calls.length).toBeGreaterThan(0);
   });
@@ -140,7 +142,7 @@ describe("VenuesStep — un Membre ne déclenche aucun appel sortant", () => {
   it("Membre : la liste des gymnases se lit, aucun appel FFBB ni geo-check, aucun ajout", async () => {
     h.canManage = false;
     renderStep();
-    expect(await screen.findByText(/Accès match de « Gymnase Un »/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Gymnase Un/)).length).toBeGreaterThan(0); // la fiche du gymnase est rendue (l’accès match reste au Wizard)
     await flushScheduledCallbacks();
     expect(h.geoCheckVenues).not.toHaveBeenCalled();
     expect(h.listFfbbSalles).not.toHaveBeenCalled();

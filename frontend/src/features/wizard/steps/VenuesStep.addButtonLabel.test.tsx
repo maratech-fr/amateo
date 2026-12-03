@@ -74,14 +74,16 @@ vi.mock("../store", () => ({
   },
 }));
 
-import { VenuesStep } from "./VenuesStep";
+// Lot 11, T16 : ajouter, renommer, associer un gymnase ne se fait plus que dans « Structure du club » ; la promesse
+// se prouve sur l'éditeur tel que l'ouvre la structure (avant : le Wizard de saison, qui montait le même éditeur).
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 beforeEach(() => {
-  renderWithProviders(<VenuesStep />);
+  renderWithProviders(<VenueIdentityEditor structure="edit" canDelete />);
 });
 
 describe("VenuesStep — bouton « Ajouter » : libellé court visible, nom accessible complet (D10)", () => {
