@@ -173,6 +173,9 @@ describe("useStructureReadiness — relecture des équipes en accueil (import FB
     vi.mocked(structureApi.listTeams).mockResolvedValue([team("t1", "U13F1")]);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
+      // La relecture part à t = 5 000 ms ; sa réponse ne rejoint le hook qu'au tick suivant (notification react-query
+      // différée d'un minuteur) : 1 ms de plus, sans quoi on lirait l'état d'avant la réponse.
+      await vi.advanceTimersByTimeAsync(1);
     });
     expect(result.current.counts.teams).toBe(1);
     expect(result.current.missing).toEqual([]);
