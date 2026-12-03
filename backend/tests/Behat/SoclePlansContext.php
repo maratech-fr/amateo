@@ -1312,6 +1312,28 @@ final class SoclePlansContext extends BaseContext
         $this->confirmValidationOf($this->workCopyId);
     }
 
+    /**
+     * Lot 12 (ligne 12 du plan) : valider la copie de travail née de « Retravailler » pendant qu'un changement de coach
+     * attend fait tenir les séances de l'équipe par son nouveau coach principal (`SessionCoaches::align`), plus aucune par
+     * l'ancien, et éteint « à revoir » sur le planning de saison.
+     */
+    #[Then('les séances de l\'équipe y sont tenues par son nouveau coach principal, et le planning de saison n\'est plus à revoir')]
+    public function lesSeancesDeLEquipeSontTenuesParLeNouveauCoach(): void
+    {
+        [, $teamId, $formerCoachId] = explode('|', $this->originalMainLink);
+        $count = fn (string $coachId): int => (int) $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) AS behatval FROM schedule_slot_template WHERE schedule_id = \'%s\' AND team_id = \'%s\' AND coach_id = \'%s\'', $this->workCopyId, $teamId, $coachId),
+            admin: true,
+        );
+        if ($count($this->replacingCoachId) < 1 || 0 !== $count($formerCoachId)) {
+            throw new RuntimeException(\sprintf('la version validée devrait tenir les séances de l\'équipe par le nouveau coach principal (%d séance(s)), plus aucune par l\'ancien (%d)', $count($this->replacingCoachId), $count($formerCoachId)));
+        }
+        $plan = $this->apiGet(\sprintf('schedule_plans/%s', $this->soclePlanId()), $this->token);
+        if (false !== ($plan['json']['structureChanged'] ?? null)) {
+            throw new RuntimeException(\sprintf('le planning de saison ne devrait plus être « à revoir » (HTTP %d, structureChanged = %s)', $plan['status'], json_encode($plan['json']['structureChanged'] ?? null)));
+        }
+    }
+
     #[Given('un créneau ajouté à la grille du planning de saison, sans valider')]
     public function unCreneauAjouteSansValider(): void
     {

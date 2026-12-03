@@ -206,6 +206,7 @@ Fonctionnalité: Chaque planning vit dans sa bulle
     Alors des modifications attendent la validation, sur une copie de travail
     Quand je valide la copie de travail
     Alors rien n'attend la validation
+    Et les séances de l'équipe y sont tenues par son nouveau coach principal, et le planning de saison n'est plus à revoir
 
   Scénario: Le planning de saison et les vacances ont chacun leur grille
     Les vacances naissent avec une copie de la grille du planning de saison en vigueur, même quand des modifications attendent ; ensuite chacun garde la sienne.
