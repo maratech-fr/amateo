@@ -31,6 +31,9 @@ use RuntimeException;
  * vacances, et fait de ses verrous ceux d'où repartira la régénération. Jumeau PHPUnit cité :
  * `Integration/Plans/LoadVersionTest` (charger une période laisse le socle, une version ne touche que son plan).
  *
+ * Structure lue en direct (lot 12, lignes 2 et 32 du plan) : le coach principal des U17M1 changé sans valider le
+ * planning de saison part au moteur pour les vacances, et la version des vacances générée avant se signale périmée.
+ *
  * Jumeaux PHPUnit cités : la publication d'un réglage (`Api/PeriodSettingUpsertTest`), la pré-sélection à la naissance
  * (`Integration/Plans/PlanBirthTeamDefaultTest`), la transcription (`Integration/Service/PeriodPlanTranscriberTest`) ;
  * le gymnase hors de la demande au moteur (`Integration/ScheduleConstraintBuilderOverlayTest::testDisabledVenueLeavesThePayloadEntirely`), la grille gardée hors service
@@ -69,6 +72,9 @@ final class PlanTeamsSmallClubContext extends BaseContext
 
     /** @var array<string, string> famille des réglages des vacances → son état à la génération de la version 1 */
     private array $holidayStateOfVersionOne = [];
+
+    /** La version des vacances générée avant le changement de coach principal (lot 12, structure lue en direct). */
+    private string $holidayVersionBeforeCoachChangeId = '';
 
     #[Given('un petit club réaliste dont le planning de saison est en vigueur, et des vacances à venir')]
     public function unPetitClubAvecDesVacancesAVenir(): void
@@ -474,6 +480,83 @@ final class PlanTeamsSmallClubContext extends BaseContext
         }
     }
 
+    /**
+     * Lot 12 (ligne 32 du plan, part PR 1) : une version des vacances générée, en préparation ; témoin : son empreinte
+     * égale celle du plan (rien n'a changé depuis).
+     */
+    #[Given('une version des vacances déjà générée, à jour')]
+    public function uneVersionDesVacancesDejaGeneree(): void
+    {
+        $version = $this->generateSmallClubPeriodVersion($this->holidayPlanId);
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la première génération des vacances n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        $this->holidayVersionBeforeCoachChangeId = $version['id'];
+        [$snapshotHash, $currentHash] = $this->holidayHashes();
+        if ($snapshotHash !== $currentHash) {
+            throw new RuntimeException(\sprintf('témoin : juste générée, la version des vacances devrait être à jour (empreinte %s, plan %s)', $snapshotHash, $currentHash));
+        }
+    }
+
+    /** Le geste du Wizard sur le planning de saison en vigueur : retirer le lien du coach principal, poser le nouveau. */
+    #[When('/^le coach principal des (?P<team>\S+) est confié à (?P<coach>\S+), sans valider$/u')]
+    public function leCoachPrincipalEstConfie(string $team, string $coach): void
+    {
+        $coachId = $this->smallClubCoachIds[$coach] ?? throw new RuntimeException(\sprintf('aucun coach « %s » dans le petit club', $coach));
+        $links = $this->dbalScalar(\sprintf('SELECT COALESCE(string_agg(id::text || \'=\' || coach_id::text, \',\'), \'\') AS behatval FROM team_coach WHERE team_id=\'%s\' AND role=\'MAIN\'', $this->teamId($team)), admin: true);
+        $parts = explode('=', $links);
+        if (str_contains($links, ',') || 2 !== \count($parts) || $coachId === $parts[1]) {
+            throw new RuntimeException(\sprintf('témoin : les %s doivent avoir un seul coach principal, autre que %s ; lu : « %s »', $team, $coach, $links));
+        }
+        $removed = $this->apiDelete(\sprintf('team_coaches/%s', $parts[0]), $this->smallClubToken);
+        if (204 !== $removed['status']) {
+            throw new RuntimeException(\sprintf('retirer le coach principal des %s a répondu %d (204 attendu)', $team, $removed['status']));
+        }
+        $added = $this->apiPost('team_coaches', ['teamId' => $this->teamId($team), 'coachId' => $coachId, 'role' => 'MAIN'], $this->smallClubToken);
+        if (!\in_array($added['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('confier les %s à %s a été refusé (HTTP %d) — %s', $team, $coach, $added['status'], json_encode($added['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Le signal de l'écran Planning : l'empreinte courante du plan des vacances diffère de celle de la version. */
+    #[Then('cette version des vacances est signalée périmée')]
+    public function cetteVersionDesVacancesEstPerimee(): void
+    {
+        [$snapshotHash, $currentHash] = $this->holidayHashes();
+        if ($snapshotHash === $currentHash) {
+            throw new RuntimeException('le coach principal a changé dans la structure : la version des vacances générée avant devrait être signalée périmée (empreinte du plan ≠ empreinte de la version)');
+        }
+    }
+
+    /**
+     * Non-régression « constraint semantics » (lot 12, ligne 2 du plan) : la demande au moteur des vacances porte le
+     * coach principal du jour, pas celui de la copie figée du planning de saison en vigueur — chaque séance importée
+     * nomme le coach que le moteur a reçu.
+     */
+    #[Then('/^la génération des vacances confie toutes les séances des (?P<team>\S+) à (?P<coach>\S+)$/u')]
+    public function laGenerationConfieLesSeances(string $team, string $coach): void
+    {
+        $coachId = $this->smallClubCoachIds[$coach] ?? throw new RuntimeException(\sprintf('aucun coach « %s » dans le petit club', $coach));
+        $version = $this->generateSmallClubPeriodVersion($this->holidayPlanId);
+        fwrite(\STDERR, \sprintf("\n[LiveStructure] génération des vacances %s en %.1fs\n", $version['status'], $this->smallClubLastSolveSeconds));
+        if ('COMPLETED' !== $version['status']) {
+            throw new RuntimeException(\sprintf('la génération des vacances n\'a pas abouti (statut « %s »)', $version['status']));
+        }
+        $coaches = $this->dbalScalar(\sprintf(
+            'SELECT COUNT(*) || \'|\' || COALESCE(string_agg(DISTINCT COALESCE(coach_id::text, \'aucun\'), \',\'), \'\') AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\' AND team_id=\'%s\'',
+            $version['id'],
+            $this->teamId($team),
+        ), admin: true);
+        [$count, $named] = explode('|', $coaches) + [1 => ''];
+        if ('0' === $count) {
+            throw new RuntimeException(\sprintf('témoin : les %s doivent avoir des séances dans les vacances', $team));
+        }
+        if ($coachId !== $named) {
+            $names = array_flip($this->smallClubCoachIds);
+            throw new RuntimeException(\sprintf('les séances des %s dans les vacances nomment « %s », %s attendu : la génération lit encore la structure figée du planning de saison', $team, implode(',', array_map(static fn (string $id): string => $names[$id] ?? $id, explode(',', $named))), $coach));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
@@ -523,6 +606,24 @@ final class PlanTeamsSmallClubContext extends BaseContext
             'grille' => $this->dbalScalar(\sprintf('SELECT string_agg(venue_id || \' \' || day_of_week || \' \' || to_char(start_time, \'HH24:MI\') || \' \' || duration_minutes || \' \' || capacity, \' ; \' ORDER BY venue_id, day_of_week, start_time) AS behatval FROM venue_training_slot WHERE schedule_plan_id = \'%s\'', $plan), admin: true),
             'gymnases' => $this->dbalScalar(\sprintf('SELECT string_agg(venue_id || \' \' || participates, \' ; \' ORDER BY venue_id) AS behatval FROM plan_venue WHERE schedule_plan_id = \'%s\'', $plan), admin: true),
         ];
+    }
+
+    /**
+     * L'empreinte de la version des vacances générée avant le changement, et l'empreinte courante du plan.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function holidayHashes(): array
+    {
+        $version = $this->apiGet(\sprintf('schedules/%s', $this->holidayVersionBeforeCoachChangeId), $this->smallClubToken);
+        $current = $this->apiGet(\sprintf('schedule_plans/%s/structure-hash', $this->holidayPlanId), $this->smallClubToken);
+        $snapshotHash = $version['json']['snapshotHash'] ?? null;
+        $currentHash = $current['json']['currentStructureHash'] ?? null;
+        if (!\is_string($snapshotHash) || !\is_string($currentHash)) {
+            throw new RuntimeException(\sprintf('empreintes illisibles : version des vacances (HTTP %d), plan (HTTP %d)', $version['status'], $current['status']));
+        }
+
+        return [$snapshotHash, $currentHash];
     }
 
     private function holidayLockSource(): string

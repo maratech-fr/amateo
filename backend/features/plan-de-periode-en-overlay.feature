@@ -111,6 +111,15 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
     Alors les SM1 ont toujours 2 séances dans le planning des vacances
     Et les SM1 y figurent parmi les équipes au réglage propre, avec 2 séances
 
+  Scénario: Générer les vacances suit la structure du jour, sans rien valider
+    Un coach principal changé dans la structure part au moteur pour les vacances sans que le planning de saison soit
+    validé ; la version des vacances générée avant le changement ne dit plus la structure du jour, elle est périmée.
+    Étant donné un petit club réaliste dont le planning de saison est en vigueur, et des vacances à venir
+    Et une version des vacances déjà générée, à jour
+    Quand le coach principal des U17M1 est confié à Dominique, sans valider
+    Alors cette version des vacances est signalée périmée
+    Et la génération des vacances confie toutes les séances des U17M1 à Dominique
+
   Scénario: Je mets un gymnase hors service pour les vacances, puis je le remets en service avec sa grille
     Hors service, le gymnase ne sert pas la génération des vacances et garde sa grille ; remis en service, il la
     retrouve telle quelle et ne figure plus parmi les réglages des vacances.

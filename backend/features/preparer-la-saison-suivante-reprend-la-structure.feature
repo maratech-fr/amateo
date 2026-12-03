@@ -12,9 +12,10 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
   Corriger une adresse ou un temps de trajet dans une saison ne le corrige pas dans l'autre, et
   dissocier un gymnase de sa salle fédérale ne vide que le gymnase de sa saison.
   La saison suivante reprend aussi les réservations, les passerelles, les règles de bien-être, les
-  séances de chaque équipe et les cases « participe » du planning de saison ; ni les groupes mutualisés ni l'entente ne la suivent. Elle part du
-  planning de saison en vigueur : une modification qui attend la validation ne la suit pas. Un club
-  qui n'a jamais validé son planning de saison part de son état de travail.
+  séances de chaque équipe et les cases « participe » du planning de saison ; ni les groupes mutualisés ni l'entente ne la suivent. Elle part de la
+  structure du jour (équipes, gymnases, coachs principaux, coachs-joueurs) et des réglages du planning de
+  saison en vigueur : un réglage qui attend la validation ne la suit pas. Un club qui n'a jamais validé son
+  planning de saison part de son état de travail.
 
   Scénario: La saison suivante reprend la structure, une seule fois, sans toucher la saison en cours
     Étant donné un petit club dont l'offre complète règle aussi la saison suivante
@@ -86,16 +87,20 @@ Fonctionnalité: Préparer la saison suivante reprend la structure du club
     Alors le « Gymnase Nord » de la saison suivante n'a plus ni adresse, ni position, ni temps de trajet
     Et le « Gymnase Nord » de la saison en cours garde son adresse et ses temps de trajet
 
-  Plan du scénario: La saison suivante part du planning en vigueur, jamais d'une modification qui attend la validation
+  Plan du scénario: La saison suivante part de la structure du jour et des réglages du planning en vigueur
+    Un coach principal changé sans valider suit la saison suivante : la structure est celle du jour. Un réglage
+    du planning qui attend la validation ne la suit pas.
     Étant donné un petit club dont l'offre complète règle aussi la saison suivante
     Et nous sommes le 15 mai de la saison en cours
     Et une réservation des « U13M1 » le lundi à 18:00 au « Gymnase Centre »
     Et le planning de saison <planning>
     Et les « U13F1 » passés à 2 séances par semaine
     Et une réservation des « U13F1 » le mercredi à 18:00 au « Gymnase Sud »
+    Et le coach principal des « U13M1 » confié à « Dominique », sans valider
     Quand je prépare la saison suivante
     Alors la saison suivante porte <réservations>
     Et les « U13F1 » ont <séances> par semaine dans la saison suivante
+    Et les « U13M1 » ont « Dominique » pour seul coach principal dans la saison suivante
 
     Exemples:
       | planning                | réservations   | séances   |
