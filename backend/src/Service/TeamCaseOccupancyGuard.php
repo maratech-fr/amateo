@@ -14,6 +14,7 @@ use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
 use App\Structure\FamilyCatalog;
+use App\Structure\LiveStructure;
 use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -52,7 +53,7 @@ final class TeamCaseOccupancyGuard
         private readonly EntityManagerInterface $entityManager,
         ?PlanComposition $planComposition = null,
     ) {
-        $this->planComposition = $planComposition ?? new PlanComposition($entityManager, new InForce($entityManager, new SoclePlan($entityManager), new FamilyCatalog($entityManager)));
+        $this->planComposition = $planComposition ?? new PlanComposition($entityManager, new InForce($entityManager, new SoclePlan($entityManager), new FamilyCatalog($entityManager)), new LiveStructure($entityManager));
     }
 
     /**

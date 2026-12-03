@@ -57,11 +57,17 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * Angle jumeau, cité : `la-boucle-de-travail-du-gestionnaire.feature` (les mêmes gestes, par l'écran « périmé ») ; la
  * copie elle-même : `Integration/Plans/PlanStatesTest`.
  *
- * Cas « non validé » (lot 5, PR 5, ligne 26 du plan) : ce qui lit l'en vigueur ne voit pas le froid modifié sans
- * validation. Sur les décors réels des références 12, 13 (demande d'une période), 5, 6 et 21 (placement des matchs), le
- * socle est validé (copie prise sur l'état du décor), puis un champ froid de chaque famille du socle est modifié en
- * base sans valider ; la demande reste identique à l'octet à sa référence. Jumeau, cité : {@see EngineRequestReferenceTest}
- * (les mêmes décors, sans modification).
+ * Cas « non validé », sur les décors réels des références 12, 13 (demande d'une période), 5, 6 et 21 (placement des
+ * matchs) : le socle est validé (copie prise sur l'état du décor), puis le décor change en base sans valider.
+ *  - Un RÉGLAGE du planning (lot 5, PR 5, ligne 26 du plan) : ce qui lit l'en vigueur ne le voit pas, la demande reste
+ *    identique à l'octet à sa référence.
+ *  - Un champ de STRUCTURE (équipe, gymnase, coach principal, coach-joueur ; lot 12, PR 1, `App\Structure\LiveStructure`) :
+ *    la demande le porte aussitôt, sans validation — et ne porte que lui. Ce cas retourne l'ancienne promesse « un champ
+ *    froid de structure changé sans valider laisse la demande inchangée » : les lecteurs de structure lisent le jour.
+ * Les deux gestes sont séparés : « divisible » d'un gymnase ramène toute capacité à 1, il masquerait la capacité de la
+ * grille, réglage dont la demande doit rester aveugle. Jumeau, cité : {@see EngineRequestReferenceTest} (les mêmes décors,
+ * sans modification) ; la génération d'une période qui suit la structure du jour, par l'API :
+ * `plan-de-periode-en-overlay.feature`.
  *
  * Bulle, PR 3b (ligne 30 du plan, ADR-0008) : les règles, les passerelles et les créneaux gardés d'une période viennent
  * de la période (ses copies, la photo de sa règle « garder ses créneaux »), plus du planning de saison : le changer puis
@@ -371,61 +377,30 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
     }
 
     /**
-     * Non validé : un champ froid de chaque famille du socle, modifié en base après la validation, laisse la demande
-     * d'une période ou du placement identique à sa référence (elle lit l'en vigueur, la copie de la validation). Les
-     * familles : équipe (rang, niveau, gymnase imposé), gymnase (« divisible »), coach principal, coach-joueur,
-     * passerelle, règle permanente (réglage, activité), ligne d'équipe, grille, réservation, règle de bien-être et
-     * groupe mutualisé du plan de saison.
+     * Non validé : un réglage de chaque famille du planning de saison, modifié en base après la validation, laisse la
+     * demande d'une période ou du placement identique à sa référence (elle lit l'en vigueur, la copie de la validation).
+     * Les familles : case de passerelle, règle permanente (réglage, activité), ligne d'équipe, grille, réservation,
+     * règle de bien-être et groupe mutualisé du plan de saison.
      */
     #[DataProvider('inForceReaders')]
-    public function testAColdFieldChangedWithoutValidationLeavesTheRequestOfAnInForceReader(string $reference): void
+    public function testAColdSettingChangedWithoutValidationLeavesTheRequestOfAnInForceReader(string $reference): void
     {
-        self::bootKernel();
-        $this->pinEngineRequestClock();
-        $this->seedEngineRequestBase();
-        $this->seedSocleVersion(self::ER_SOCLE_V1, ScheduleStatus::COMPLETED, [
-            [1, self::ER_TEAM_U13, self::ER_VENUE_NORD, 1, '18:00', LockLevel::HARD],
-            [2, self::ER_TEAM_U15, self::ER_VENUE_NORD, 3, '18:00', LockLevel::NONE],
-            [3, self::ER_TEAM_SM1, self::ER_VENUE_NORD, 4, '18:00', LockLevel::NONE],
-        ]);
-        $this->chooseAndLoadSocle(self::ER_SOCLE_V1);
+        $this->assertReference($reference, $this->requestAfterValidation($reference, fn () => $this->changeEverySettingOfTheSocle()));
+    }
 
-        $run = match ($reference) {
-            'periode-12-vacances-reglages' => function (): array {
-                $this->seedEngineRequestHolidaySettings();
-                $this->erVersion(self::ER_HOLIDAY_V1, self::ER_HOLIDAY_WEEK, ScheduleStatus::DRAFT, []);
-                $this->validateSocleAsItStands();
-                $this->changeEveryColdFamilyOfTheSocle();
+    /**
+     * Non validé : un champ de structure de chaque famille (rang et niveau d'une équipe, « divisible » d'un gymnase,
+     * coach principal, coach-joueur), modifié en base après la validation, change la demande d'une période ou du
+     * placement : elle est sa référence, ces champs-là lus du jour, rien d'autre (lot 12 : la structure se lit en direct).
+     */
+    #[DataProvider('inForceReaders')]
+    public function testAStructureFieldChangedWithoutValidationReachesTheRequestOfEveryReader(string $reference): void
+    {
+        $expected = $this->withTodaysStructure($this->reference($reference));
+        self::assertNotSame($this->reference($reference), $expected, 'témoin : la structure du jour diffère de la référence ' . $reference);
 
-                return $this->runGeneration(self::ER_HOLIDAY_V1)['body'];
-            },
-            'periode-13-fermeture-reglages' => function (): array {
-                $this->seedEngineRequestClosureSettings();
-                $this->erVersion(self::ER_CLOSURE_V1, self::ER_CLOSURE_SETTINGS, ScheduleStatus::DRAFT, []);
-                $this->validateSocleAsItStands();
-                $this->changeEveryColdFamilyOfTheSocle();
-
-                return $this->runGeneration(self::ER_CLOSURE_V1)['body'];
-            },
-            'placement-5-club-entier', 'placement-6-fenetre' => function () use ($reference): array {
-                $this->seedEngineRequestMatches();
-                $this->validateSocleAsItStands();
-                $this->changeEveryColdFamilyOfTheSocle();
-
-                return $this->runPlacement('placement-6-fenetre' === $reference ? ['from' => '2026-01-12', 'to' => '2026-01-18'] : null);
-            },
-            'placement-21-equipe-creee-apres-validation' => function (): array {
-                $this->seedEngineRequestMatches();
-                $this->validateSocleAsItStands();
-                $this->seedEngineRequestTeamCreatedAfterValidation();
-                $this->changeEveryColdFamilyOfTheSocle();
-
-                return $this->runPlacement(null);
-            },
-            default => self::fail('référence inconnue ' . $reference),
-        };
-
-        $this->assertReference($reference, $run());
+        $this->assertEveryUuidIsFixed($body = $this->requestAfterValidation($reference, fn () => $this->changeEveryStructureFieldOfTheSocle()), $reference);
+        self::assertSame($expected, $body, \sprintf('la demande %s ne porte pas la structure du jour, ou porte autre chose', $reference));
     }
 
     /**
@@ -519,19 +494,138 @@ final class EngineRequestKeySourcesTest extends KernelTestCase
         $states->store($version, $states->capture($this->erSeasonPlanId()));
     }
 
-    /** Après la validation, sans valider : un champ froid de chaque famille du socle change en base (identifiants du décor). */
-    private function changeEveryColdFamilyOfTheSocle(): void
+    /**
+     * La demande d'un décor de référence, le socle validé sur l'état du décor puis `$change` joué sans valider.
+     *
+     * @param callable(): void $change
+     *
+     * @return array<string, mixed>
+     */
+    private function requestAfterValidation(string $reference, callable $change): array
+    {
+        self::bootKernel();
+        $this->pinEngineRequestClock();
+        $this->seedEngineRequestBase();
+        $this->seedSocleVersion(self::ER_SOCLE_V1, ScheduleStatus::COMPLETED, [
+            [1, self::ER_TEAM_U13, self::ER_VENUE_NORD, 1, '18:00', LockLevel::HARD],
+            [2, self::ER_TEAM_U15, self::ER_VENUE_NORD, 3, '18:00', LockLevel::NONE],
+            [3, self::ER_TEAM_SM1, self::ER_VENUE_NORD, 4, '18:00', LockLevel::NONE],
+        ]);
+        $this->chooseAndLoadSocle(self::ER_SOCLE_V1);
+
+        $run = match ($reference) {
+            'periode-12-vacances-reglages' => function () use ($change): array {
+                $this->seedEngineRequestHolidaySettings();
+                $this->erVersion(self::ER_HOLIDAY_V1, self::ER_HOLIDAY_WEEK, ScheduleStatus::DRAFT, []);
+                $this->validateSocleAsItStands();
+                $change();
+
+                return $this->runGeneration(self::ER_HOLIDAY_V1)['body'];
+            },
+            'periode-13-fermeture-reglages' => function () use ($change): array {
+                $this->seedEngineRequestClosureSettings();
+                $this->erVersion(self::ER_CLOSURE_V1, self::ER_CLOSURE_SETTINGS, ScheduleStatus::DRAFT, []);
+                $this->validateSocleAsItStands();
+                $change();
+
+                return $this->runGeneration(self::ER_CLOSURE_V1)['body'];
+            },
+            'placement-5-club-entier', 'placement-6-fenetre' => function () use ($reference, $change): array {
+                $this->seedEngineRequestMatches();
+                $this->validateSocleAsItStands();
+                $change();
+
+                return $this->runPlacement('placement-6-fenetre' === $reference ? ['from' => '2026-01-12', 'to' => '2026-01-18'] : null);
+            },
+            'placement-21-equipe-creee-apres-validation' => function () use ($change): array {
+                $this->seedEngineRequestMatches();
+                $this->validateSocleAsItStands();
+                $this->seedEngineRequestTeamCreatedAfterValidation();
+                $change();
+
+                return $this->runPlacement(null);
+            },
+            default => self::fail('référence inconnue ' . $reference),
+        };
+
+        return $run();
+    }
+
+    /** Après la validation, sans valider : un champ de chaque famille de structure change en base (identifiants du décor). */
+    private function changeEveryStructureFieldOfTheSocle(): void
     {
         $em = $this->erEm();
         $em->flush();
         $connection = $em->getConnection();
-        $socle = $this->erSeasonPlanId();
         $witnesses = [
             'rang d\'une équipe' => ['UPDATE team SET priority_tier_id = 1 WHERE id = ?', [self::ER_TEAM_U15]],
             'niveau d\'une équipe' => ['UPDATE team SET level = \'REGIONAL\' WHERE id = ?', [self::ER_TEAM_U13]],
             '« divisible » d\'un gymnase' => ['UPDATE venue SET can_split = false WHERE id = ?', [self::ER_VENUE_NORD]],
             'coach principal' => ['UPDATE team_coach SET coach_id = ? WHERE id = ?', [self::ER_COACH_A, self::erId('7c0a', 3)]],
             'coach-joueur' => ['UPDATE coach_player_membership SET is_active = false WHERE id = ?', [self::erId('3e3b', 1)]],
+        ];
+        foreach ($witnesses as $what => [$sql, $parameters]) {
+            self::assertSame(1, $connection->executeStatement($sql, $parameters), \sprintf('témoin : %s modifié en base', $what));
+        }
+        $em->clear();
+    }
+
+    /**
+     * La référence, avec la structure qu'écrit {@see self::changeEveryStructureFieldOfTheSocle} : gymnase Nord non
+     * divisible (capacité 1), U15 au rang 1, coach A principal des SM1 à la place du coach B, coach A plus coach-joueur
+     * actif des SM1 (ligne de contrainte souple et inactive en génération, absent des joueurs au placement). Le niveau
+     * n'est pas une clé de la demande : il n'y paraît pas. Chaque clé n'est réécrite que là où la référence la porte.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    private function withTodaysStructure(array $payload): array
+    {
+        foreach ($payload['venues'] ?? [] as $i => $venue) {
+            if (self::ER_VENUE_NORD === $venue['id']) {
+                foreach (array_keys($venue['trainingSlots'] ?? []) as $j) {
+                    $payload['venues'][$i]['trainingSlots'][$j]['capacity'] = 1;
+                }
+            }
+        }
+        foreach ($payload['teams'] ?? [] as $i => $team) {
+            if (self::ER_TEAM_U15 === $team['id'] && \array_key_exists('priorityTierId', $team)) {
+                $payload['teams'][$i]['priorityTierId'] = 1;
+            }
+            if (self::ER_TEAM_SM1 !== $team['id']) {
+                continue;
+            }
+            foreach ($team['coaches'] ?? [] as $k => $coach) {
+                if (self::ER_COACH_B === $coach['coachId']) {
+                    $payload['teams'][$i]['coaches'][$k]['coachId'] = self::ER_COACH_A;
+                }
+            }
+            if (\array_key_exists('players', $team)) {
+                $payload['teams'][$i]['players'] = array_values(array_diff($team['players'], [self::ER_COACH_A]));
+            }
+        }
+        foreach ($payload['constraints'] ?? [] as $i => $line) {
+            if ('team-coach:' . self::erId('7c0a', 3) === $line['id']) {
+                $payload['constraints'][$i]['value'] = $payload['constraints'][$i]['metadata']['coachId'] = self::ER_COACH_A;
+            }
+            if ('coach-player-unavailability:' . self::erId('3e3b', 1) === $line['id']) {
+                $payload['constraints'][$i]['severity'] = 'SOFT';
+                $payload['constraints'][$i]['metadata']['isActive'] = false;
+            }
+        }
+
+        return $payload;
+    }
+
+    /** Après la validation, sans valider : un réglage de chaque famille du planning de saison change en base (identifiants du décor). */
+    private function changeEverySettingOfTheSocle(): void
+    {
+        $em = $this->erEm();
+        $em->flush();
+        $connection = $em->getConnection();
+        $socle = $this->erSeasonPlanId();
+        $witnesses = [
             'case de passerelle du socle' => ['UPDATE plan_team_link SET participates = false WHERE team_link_id = ? AND schedule_plan_id = ?', [self::erId('11c0', 1), $socle]],
             'réglage d\'une règle permanente' => ['UPDATE "constraint" SET config = \'{"minStartTime": "19:30"}\' WHERE id = ?', [self::erId('c057', 1)]],
             'activité d\'une règle permanente' => ['UPDATE "constraint" SET is_active = false WHERE id = ?', [self::erId('c057', 4)]],

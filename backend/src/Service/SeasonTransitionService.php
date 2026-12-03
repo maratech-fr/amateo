@@ -34,6 +34,7 @@ use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Repository\TeamLinkRepository;
 use App\Structure\FamilyCatalog;
+use App\Structure\LiveStructure;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
@@ -55,9 +56,10 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  * is calendar-derived, see SeasonResolver).
  *
  * Lot 5, PR 7 — ce qui est repris est la liste du catalogue (`#[Family(…, copiedToNextSeason: true)]`), une routine
- * par famille ({@see self::ROUTINES}). La source est le socle EN VIGUEUR, lu par la porte {@see InForce} : la copie
- * de la version validée (une modification qui attend la validation ne suit pas), ou l'état de travail si le planning
- * de saison n'a jamais été validé. Ni les groupes mutualisés ni l'entente ne suivent.
+ * par famille ({@see self::ROUTINES}). Les réglages du planning viennent du socle EN VIGUEUR, lu par la porte
+ * {@see InForce} : la copie de la version validée (une modification qui attend la validation ne suit pas), ou l'état
+ * de travail si le planning de saison n'a jamais été validé. La structure (équipes, gymnases, liens équipe-coach,
+ * coachs-joueurs) est celle du jour ({@see LiveStructure}, lot 12). Ni les groupes mutualisés ni l'entente ne suivent.
  *
  * @phpstan-type Run array{
  *     club: string,
@@ -117,6 +119,7 @@ final class SeasonTransitionService
         private readonly InForce $inForce,
         private readonly FamilyCatalog $familyCatalog,
         private readonly TeamLinkRepository $teamLinks,
+        private readonly LiveStructure $liveStructure,
     ) {}
 
     /**
@@ -337,7 +340,7 @@ final class SeasonTransitionService
     /** @param Run $run */
     private function copyVenues(array &$run): void
     {
-        foreach ($this->sourceRows($run, Venue::class) as $venue) {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], Venue::class) as $venue) {
             // Le lieu appartient à la saison : adresse et position se recopient, puis chaque saison vit seule.
             $copy = new Venue;
             $copy->setClubId($run['club']);
@@ -497,7 +500,7 @@ final class SeasonTransitionService
      */
     private function copyTeams(array &$run): void
     {
-        foreach ($this->sourceRows($run, Team::class) as $team) {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], Team::class) as $team) {
             $copy = new Team;
             $copy->setClubId($run['club']);
             $copy->setSeasonId($run['target']);
@@ -535,7 +538,7 @@ final class SeasonTransitionService
     /** @param Run $run */
     private function copyTeamCoaches(array &$run): void
     {
-        foreach ($this->sourceRows($run, TeamCoach::class) as $link) {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], TeamCoach::class) as $link) {
             $teamId = $run['teams'][$link->getTeamId()] ?? null;
             $coachId = $run['coaches'][$link->getCoachId()] ?? null;
             if (null === $teamId || null === $coachId) {
@@ -558,7 +561,7 @@ final class SeasonTransitionService
     /** @param Run $run */
     private function copyMemberships(array &$run): void
     {
-        foreach ($this->sourceRows($run, CoachPlayerMembership::class) as $membership) {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], CoachPlayerMembership::class) as $membership) {
             $teamId = $run['teams'][$membership->getTeamId()] ?? null;
             $coachId = $run['coaches'][$membership->getCoachId()] ?? null;
             if (null === $teamId || null === $coachId) {

@@ -9,10 +9,10 @@ use App\Entity\Constraint;
 use App\Entity\Team;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintScope;
-use App\Plans\InForce;
 use App\Plans\PlanComposition;
 use App\Plans\SoclePlan;
 use App\Repository\ConstraintRepository;
+use App\Structure\LiveStructure;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Psr\Log\LoggerInterface;
@@ -56,7 +56,7 @@ final class PeriodConstraintSelector
         private readonly PlanComposition $planComposition,
         private readonly SoclePlan $soclePlan,
         private readonly EntityManagerInterface $entityManager,
-        private readonly InForce $inForce,
+        private readonly LiveStructure $liveStructure,
     ) {}
 
     /**
@@ -126,7 +126,7 @@ final class PeriodConstraintSelector
 
         $activeTeamIds = [];
         $allSeasonTeamIds = [];
-        foreach ($clubSeasonTeams ?? $this->inForce->rows($seasonId, Team::class) as $team) {
+        foreach ($clubSeasonTeams ?? $this->liveStructure->rows($clubId, $seasonId, Team::class) as $team) {
             $allSeasonTeamIds[] = $team->getId();
             if (!isset($deactivatedTeamIds[$team->getId()])) {
                 $activeTeamIds[$team->getId()] = true;

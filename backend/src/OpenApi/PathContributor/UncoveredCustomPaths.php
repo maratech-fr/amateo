@@ -247,6 +247,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                         'type' => 'object',
                         'properties' => [
                             'currentStructureHash' => ['type' => ['string', 'null'], 'description' => 'SHA-256 of the current structure payload, or null if it cannot be built'],
+                            'unsavedSettings' => ['type' => 'boolean', 'description' => 'True when a plan setting has changed since the loaded version was generated: loading another version would lose it'],
                         ],
                     ]),
                     '401' => $unauthorized,

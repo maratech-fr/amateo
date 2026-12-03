@@ -265,7 +265,7 @@ puis le gestionnaire décide » : le fait existe avant tout plan, et parfois san
 | **Version (Vn)** | Une résolution du solveur (`Schedule`) : « V3 - 10 juil. ». Jamais nommée par l'humain. |
 | **Version choisie** | Celle que pointe le plan (= validée). |
 | **Espace de travail** | Plan au pointeur null : on génère/compare des versions. |
-| **★ / photo chargée** | La version dont la photo de structure est chargée dans le wizard. |
+| **★ / photo chargée** | La version dont les réglages du planning sont chargés dans le wizard (la structure se lit du jour, [ADR-0007](adr-0007-cold-socle-in-force.md)). |
 | **Réglages de période** | Coches équipes/contraintes + grille de gymnases (copie, #8) + modes de gymnase d'un plan CLOSURE/HOLIDAY + copie des 4 règles bien-être (inv. 5). |
 | **Termes bannis** | *baseline*, *planningName*, *overlayScheduleId*, *liveContext*, statuts *VALIDATED/ARCHIVED*. |
 
@@ -313,7 +313,7 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
     le mode guidé s'arrête quand le plan SEASON a ≥ 1 version terminée (aujourd'hui gaté
     sur la baseline auto, qui disparaît).
 17. **L'auto-★ reste, l'auto-pointeur meurt** : chaque génération COMPLETED du socle
-    continue de pointer la ★ (sa photo EST la structure chargée) ; c'est l'ancrage
+    continue de pointer la ★ (ses réglages sont les réglages chargés) ; c'est l'ancrage
     automatique du **pointeur de plan** qui disparaît (inv. 2).
 18. **Supprimés avec la reconstruction** (« on ne parle plus de baseline ») :
     `SetBaselineController` (désigner une référence sans valider n'a plus de sens —

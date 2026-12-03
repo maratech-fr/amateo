@@ -111,6 +111,34 @@ Fonctionnalité: Un plan de période se génère en overlay, sur sa propre grill
     Alors les SM1 ont toujours 2 séances dans le planning des vacances
     Et les SM1 y figurent parmi les équipes au réglage propre, avec 2 séances
 
+  Scénario: Générer les vacances suit la structure du jour, sans rien valider ; « Charger » n'annonce des réglages perdus que s'il y en a
+    Un coach principal changé dans la structure part au moteur pour les vacances sans que le planning de saison soit
+    validé ; la version des vacances générée avant le changement ne dit plus la structure du jour, elle est périmée.
+    La fenêtre de « Charger » ne dit « les réglages modifiés depuis la génération seront perdus » que si un réglage du
+    planning a changé depuis la version chargée. La structure du club (coach principal, équipe créée) ne se perd pas :
+    elle est lue du jour. Une équipe créée depuis naît décochée dans les vacances : rien à perdre tant qu'on ne la coche
+    pas. Chaque planning est dans sa bulle : une règle changée au planning de saison ne touche pas les vacances.
+    Étant donné un petit club réaliste dont la règle « SM1 pas avant 19h00 » est au planning de saison en vigueur, et des vacances à venir
+    Et une version des vacances déjà générée, à jour
+    Alors « Charger » n'annonce aucun réglage perdu au planning de saison
+    Et « Charger » n'annonce aucun réglage perdu aux vacances
+    Quand le coach principal des U17M1 est confié à Dominique, sans valider
+    Alors cette version des vacances est signalée périmée
+    Et « Charger » n'annonce aucun réglage perdu au planning de saison
+    Et « Charger » n'annonce aucun réglage perdu aux vacances
+    Et la génération des vacances confie toutes les séances des U17M1 à Dominique
+    Quand je passe la règle de « SM1 » à 19h30 au planning de saison
+    Alors « Charger » annonce des réglages perdus au planning de saison
+    Et « Charger » n'annonce aucun réglage perdu aux vacances
+    Quand je crée l'équipe « U9M1 », qui naît décochée aux vacances
+    Alors « Charger » n'annonce aucun réglage perdu aux vacances
+    Quand je coche « U9M1 » aux vacances
+    Alors « Charger » annonce des réglages perdus aux vacances
+    Quand je décoche « U9M1 » aux vacances
+    Alors « Charger » n'annonce aucun réglage perdu aux vacances
+    Quand je passe la règle de « SM1 » à 19h30 aux vacances
+    Alors « Charger » annonce des réglages perdus aux vacances
+
   Scénario: Je mets un gymnase hors service pour les vacances, puis je le remets en service avec sa grille
     Hors service, le gymnase ne sert pas la génération des vacances et garde sa grille ; remis en service, il la
     retrouve telle quelle et ne figure plus parmi les réglages des vacances.
