@@ -132,3 +132,18 @@ export const updateTeamLink = (link: TeamLink, input: { linkType?: TeamLinkType;
     .json<TeamLink>();
 
 export const deleteTeamLink = (id: string): Promise<void> => api.delete(`team_links/${id}`).then(() => undefined);
+
+/** La case d'une passerelle dans UN planning : respectée ou non par ce planning, et avec quelle intensité. */
+export interface PlanTeamLink {
+  id: string;
+  schedulePlanId: string;
+  teamLinkId: string;
+  participates: boolean;
+  trainingIntensity: ActiveRuleIntensity;
+}
+
+/** Les cases du planning nommé, une par passerelle du club. */
+export const getPlanTeamLinks = (planId: string): Promise<PlanTeamLink[]> => collectionAll<PlanTeamLink>("plan_team_links", { schedulePlanId: planId });
+
+export const updatePlanTeamLink = (id: string, input: { participates?: boolean; trainingIntensity?: ActiveRuleIntensity }): Promise<PlanTeamLink> =>
+  api.put(`plan_team_links/${id}`, { json: input }).json<PlanTeamLink>();
