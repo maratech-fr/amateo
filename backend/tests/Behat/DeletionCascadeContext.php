@@ -238,7 +238,7 @@ final class DeletionCascadeContext extends BaseContext
         ], $this->smallClubToken), 'règle du ' . $venue);
     }
 
-    #[Given('/^le coach « (?P<coach>[^»]+) », qui entraîne « (?P<a>[^»]+) » et « (?P<b>[^»]+) », a une indisponibilité$/u')]
+    #[Given('/^le coach « (?P<coach>[^»]+) », qui entraîne « (?:[^»]+) » et « (?:[^»]+) », a une indisponibilité$/u')]
     public function leCoachAUneIndisponibilite(string $coach): void
     {
         $this->ruleIds['coach'] = $this->createdId($this->apiPost('constraints', [
