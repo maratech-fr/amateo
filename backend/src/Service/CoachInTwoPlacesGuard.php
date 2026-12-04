@@ -34,7 +34,7 @@ final class CoachInTwoPlacesGuard
         $repository = $this->entityManager->getRepository(Reservation::class);
 
         if ($this->schedulePlanProvisioner->isSeasonSchedule($schedule)) {
-            $reservations = $repository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null], ['id' => 'ASC']);
+            $reservations = $repository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $schedule->getSchedulePlanId()], ['id' => 'ASC']);
             $constraints = $this->constraintRepository->findPermanentByClubSeason($clubId, $seasonId);
         } else {
             $planId = (string) $schedule->getSchedulePlanId();
@@ -43,7 +43,7 @@ final class CoachInTwoPlacesGuard
             if (!$entry instanceof CalendarEntry) {
                 return null;
             }
-            $selection = $this->periodConstraintSelector->selectForPeriodPlan($clubId, $seasonId, $planId, $entry);
+            $selection = $this->periodConstraintSelector->selectForPlan($planId);
             $constraints = $selection->kept;
             $reservations = array_values(array_filter(
                 $repository->findBy(['schedulePlanId' => $planId], ['id' => 'ASC']),

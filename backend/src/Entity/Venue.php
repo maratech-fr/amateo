@@ -6,9 +6,17 @@ namespace App\Entity;
 
 use App\Repository\VenueRepository;
 use App\Service\Basketball\VenueLabelNormalizer;
+use App\Structure\Family;
+use App\Structure\Level;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
+/**
+ * Le gymnase d'une saison : nom, couleur, terrain divisible, numéro fédéral, libellés FBI, adresse et
+ * position. Tout vit sur sa ligne de saison : « Préparer la saison suivante » le recopie, puis chaque saison
+ * corrige le sien sans toucher l'autre.
+ */
+#[Family(Level::SEASON, cold: [], structure: ['canSplit'], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: VenueRepository::class)]
 #[ORM\Table(name: 'venue')]
 #[ORM\Index(name: 'idx_venue_club_season', columns: ['club_id', 'season_id'])]
@@ -50,7 +58,7 @@ class Venue implements TenantOwnedInterface
     #[ORM\Column(type: 'decimal', precision: 10, scale: 7, nullable: true)]
     private ?string $longitude = null;
 
-    /** P2-53 RMM-8 — l'adresse saisie qu'on géocode (BAN) en lat/long ci-dessus. */
+    /** L'adresse saisie qu'on géocode (BAN) en latitude et longitude ci-dessus. */
     #[ORM\Column(type: 'string', length: 255, nullable: true)]
     private ?string $address = null;
 
@@ -70,6 +78,7 @@ class Venue implements TenantOwnedInterface
     #[ORM\Column(type: 'json', options: ['default' => '[]'])]
     private array $externalLabels = [];
 
+    // Ni lue ni écrite depuis le lot 6, PR 4 : la participation vit sur la ligne du plan ; la colonne part en PR 10.
     #[ORM\Column(type: 'boolean')]
     private bool $isActive = true;
 

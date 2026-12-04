@@ -4,7 +4,18 @@ export const MATCHES_TEAM_LINKS_TEXTS = {
   teamFallback: "Équipe ?",
   loadError: "Les passerelles n’ont pas pu être chargées.",
   seasonOnly: "Les passerelles se déclarent au niveau de la saison — elles s’appliquent à toutes les périodes.",
-  noneForTeam: "Aucune passerelle pour cette équipe.",
+  createdInStructure:
+    "Les passerelles se créent dans Structure du club. Cochez ici celles que ce planning respecte, et réglez leur intensité. Les matchs tiennent compte de toutes les passerelles, cochées ou non.",
+  planReadOnly:
+    "Les passerelles se créent dans Structure du club. Les cases montrent celles que ce planning respecte, avec leur intensité. Les matchs tiennent compte de toutes les passerelles, cochées ou non.",
+  noneInStructure: "Aucune passerelle dans la structure du club.",
+  planCheckAria: (a: string, b: string) => `Respecter la passerelle ${a} ↔ ${b} dans ce planning`,
+  planIntensityAria: (a: string, b: string) => `Intensité de la passerelle ${a} ↔ ${b} dans ce planning`,
+  structureAddHelp:
+    "Les matchs tiennent compte d'une passerelle dès sa création. Pour les entraînements, elle est cochée dans les plannings en préparation ; dans un planning déjà validé, elle arrive décochée : cochez-la dans ce planning pour qu'il la respecte.",
+  startIntensityLabel: "Intensité de départ",
+  startIntensityHelp: "Chaque planning part de cette valeur et peut la changer. La modifier ici ne change aucun planning existant.",
+  noneForTeam:"Aucune passerelle pour cette équipe.",
   none: "Aucune passerelle déclarée.",
   neverTogether: "jamais en même temps",
   oneAfterOther: "l'un après l'autre",
@@ -37,9 +48,11 @@ export const MATCHES_TEAM_LINKS_TEXTS = {
   linkTypeAria: "Type de lien côté matchs",
   optionNeverTogether: "Jamais en même temps",
   optionOneAfterOther: "L'un après l'autre",
-  newIntensityAria: "Intensité d'entraînement du lien",
   add: "Ajouter la passerelle",
   deleteTitle: "Supprimer cette passerelle ?",
-  deleteDescription: (a: string, b: string) => `La passerelle ${a} ↔ ${b} sera supprimée.`,
+  deleteDescription: (a: string, b: string) =>
+    `La passerelle ${a} ↔ ${b} sera retirée de la structure et de tous les plannings. Les matchs n'en tiendront plus compte.`,
+  deleteDescriptionSeasonValidated: (a: string, b: string) =>
+    `La passerelle ${a} ↔ ${b} sera retirée de la structure et de tous les plannings. Les matchs n'en tiendront plus compte. Les séances du planning de saison en vigueur ne bougent pas : s'il respectait cette passerelle, son bandeau vous proposera de le retravailler ou non.`,
   deleteConfirm: "Supprimer",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

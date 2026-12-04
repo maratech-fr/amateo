@@ -20,15 +20,14 @@ use Symfony\Contracts\Service\ResetInterface;
  *    (`Fixture.suggestedVenueId`). Une ambiguïté (≥ 2 gymnases candidats) rend
  *    `null` : on ne devine jamais entre deux salles.
  *
- * Les gymnases INACTIFS sont ignorés des deux côtés. La liste des gymnases du club
- * (filtrée tenant/saison par Doctrine) est mémoïsée par requête — le provider la
+ * La liste des gymnases du club (filtrée tenant/saison par Doctrine) est mémoïsée par requête — le provider la
  * traverse par rencontre, sans N+1. {@see ResetInterface} : le conteneur vide la
  * mémo entre deux requêtes d'un runtime long (worker, tests) — jamais les gymnases
  * d'un autre club en cache.
  */
 final class VenueAliasResolver implements ResetInterface
 {
-    /** @var list<Venue>|null the active club venues, memoized per request */
+    /** @var list<Venue>|null the club venues, memoized per request */
     private ?array $activeVenues = null;
 
     public function __construct(
@@ -151,10 +150,8 @@ final class VenueAliasResolver implements ResetInterface
     private function venues(): array
     {
         if (null === $this->activeVenues) {
-            $this->activeVenues = array_values(array_filter(
-                $this->entityManager->getRepository(Venue::class)->findAll(),
-                static fn (Venue $venue): bool => $venue->getIsActive(),
-            ));
+            // Tous les gymnases de la saison : la participation vit sur la ligne d'un plan (lot 6, PR 4), pas sur le gymnase.
+            $this->activeVenues = $this->entityManager->getRepository(Venue::class)->findAll();
         }
 
         return $this->activeVenues;

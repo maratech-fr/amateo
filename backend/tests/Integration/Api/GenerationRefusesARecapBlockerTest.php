@@ -17,25 +17,27 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\GenerationBlockersGuard;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CrossStack\SharedBlockPreSolveMirrorParityTest;
+use App\Tests\SeasonPlanOf;
 use App\Tests\Security\RecapReservedGroupIsNotAFailureTest;
 use App\Tests\TenantGucTrait;
 use Closure;
@@ -63,6 +65,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class GenerationRefusesARecapBlockerTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const string UNSERVABLE = 'aucun créneau où au moins un coach du groupe n\'est disponible pour une séance commune — la génération échouera.';
@@ -139,18 +142,19 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     public function testASeasonCounterRefusesTwoOverlappingReservationsUnderACapOfTwo(string $counter, ScheduleStatus $status): void
     {
         $ctx = $this->seedGroup(coachesAvailable: true);
-        $other = (new Venue)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Gymnase Deux')->setSource('manual');
+        $other = $this->newVenue($ctx['clubId'], $ctx['seasonId'], 'Gymnase Deux');
         $this->em->persist($other);
         $this->em->flush();
-        $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setVenueId($other->getId())
+        $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setVenueId($other->getId())
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:30'))->setDurationMinutes(90)->setCapacity(2));
-        $team = (new Team)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('U13')->setSessionsPerWeek(2)
+        $team = (new Team)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('U13')
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
-        $team->setMaxSessionsPerDay(2);
         $this->em->persist($team);
         $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2, 'maxSessionsPerDay' => 2]]);
+        $this->em->flush();
         foreach ([[$ctx['venueId'], '18:00'], [$other->getId(), '18:30']] as [$venueId, $start]) {
-            $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($team->getId())
+            $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setTeamId($team->getId())
                 ->setVenueId($venueId)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90));
         }
         $this->em->flush();
@@ -185,7 +189,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     public function testAnOrphanReservationRefusesRegeneration(): void
     {
         $ctx = $this->seedGroup(coachesAvailable: true);
-        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($ctx['teamA'])
+        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setTeamId($ctx['teamA'])
             ->setVenueId($ctx['venueId'])->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('21:00'))->setDurationMinutes(90));
         $this->em->flush();
 
@@ -207,7 +211,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     public function testAReservationOnAVenueClosedAllThePeriodNamesTheClosure(): void
     {
         $ctx = $this->seedPeriod($this->seedGroup(coachesAvailable: true), planGroup: false);
-        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])
+        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))
             ->setTeamId($ctx['teamA'])->setVenueId($ctx['venueId'])->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
         $this->em->flush();
         $schedule = $this->em->getRepository(Schedule::class)->find($ctx['scheduleId']);
@@ -217,9 +221,9 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
         self::assertNull($guard->firstBlockerMessage($schedule), 'témoin : sans fermeture, la réservation retombe sur la grille');
 
         $closure = new Constraint;
-        $closure->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId']);
+        $closure->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $closure->setName('Gymnase Un en travaux')->setScope(ConstraintScope::FACILITY)->setScopeTargetId($ctx['venueId']);
-        $closure->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD);
+        $closure->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD);
         $closure->setCalendarEntryId((string) $this->em->getConnection()->fetchOne('SELECT calendar_entry_id FROM schedule_plan WHERE id = :pid', ['pid' => $ctx['planId']]));
         $closure->setConfig(['type' => 'venue_closed', 'startDate' => '2026-10-19', 'endDate' => '2026-11-01']);
         $this->em->persist($closure);
@@ -234,9 +238,9 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     public function testAFreeSlotOnTheLastPlaceOfACaseIsNotAnOrphan(): void
     {
         $ctx = $this->seedGroup(coachesAvailable: true);
-        $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setVenueId($ctx['venueId'])
+        $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setVenueId($ctx['venueId'])
             ->setDayOfWeek(4)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(1));
-        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setLabel('Loto du club')
+        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setLabel('Loto du club')
             ->setVenueId($ctx['venueId'])->setDayOfWeek(4)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
         $this->em->flush();
         $version = $this->version($ctx, ScheduleStatus::COMPLETED)->getId();
@@ -244,7 +248,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
         $this->post($ctx, $version, 'regenerate');
         self::assertResponseStatusCodeSame(202);
 
-        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($ctx['clubId'], $ctx['seasonId']);
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($ctx['seasonId']));
         $days = array_column($payload['venues'][0]['trainingSlots'], 'dayOfWeek');
         self::assertNotContains(4, $days, 'la case reste occupée : le solveur ne peut rien y poser');
     }
@@ -256,16 +260,15 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     public function testOverbookingIsReadOnThePeriodVolume(): void
     {
         $ctx = $this->seedGroup(coachesAvailable: true);
-        $this->em->getRepository(Team::class)->find($ctx['teamA'])?->setSessionsPerWeek(2);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$ctx['teamA']])[$ctx['teamA']]->setSessionsPerWeek(2);
         $this->em->flush();
         $ctx = $this->seedPeriod($ctx, planGroup: false);
 
-        $override = (new TeamPeriodOverride)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])->setTeamId($ctx['teamA']);
-        $override->setIsActive(true);
+        $override = self::getContainer()->get(PlanComposition::class)->lineOf($ctx['planId'], $ctx['teamA']);
+        $override->setParticipating(true);
         $override->setSessionsPerWeek(1);
-        $this->em->persist($override);
         foreach ([2, 3] as $day) {
-            $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])->setTeamId($ctx['teamA'])
+            $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setTeamId($ctx['teamA'])
                 ->setVenueId($ctx['venueId'])->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
         }
         $this->em->flush();
@@ -329,7 +332,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     public function testOverbookingStaysVisibleOnEntitiesWithoutAPayload(): void
     {
         $ctx = $this->seedGroup(coachesAvailable: true);
-        $reservations = array_map(fn (int $day): Reservation => (new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($ctx['teamA'])
+        $reservations = array_map(fn (int $day): Reservation => (new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setTeamId($ctx['teamA'])
             ->setVenueId($ctx['venueId'])->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90), [2, 3]);
 
         $found = self::getContainer()->get(GenerationBlockersGuard::class)->overBookedOnEntities($reservations, $ctx['clubId'], $ctx['seasonId']);
@@ -442,9 +445,8 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     {
         $ctx = $this->seedPeriod($this->seedSolo(sessionsPerWeek: 1), planGroup: false);
         $this->declareGroup($ctx['clubId'], $ctx['seasonId'], $ctx['planId'], [$ctx['teamA'], $ctx['teamB']]);
-        $paused = (new TeamPeriodOverride)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])->setTeamId($ctx['teamB']);
-        $paused->setIsActive(false);
-        $this->em->persist($paused);
+        $paused = self::getContainer()->get(PlanComposition::class)->lineOf($ctx['planId'], $ctx['teamB']);
+        $paused->setParticipating(false);
         foreach ([2, 3] as $day) {
             $this->pin($ctx, $ctx['scheduleId'], $ctx['teamA'], $day, LockLevel::HARD, LockOrigin::MANUAL);
         }
@@ -510,10 +512,9 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     {
         $ctx = $this->seedPeriod($this->seedSolo(sessionsPerWeek: 2), planGroup: false);
         $seasonLoaded = (string) self::getContainer()->get(SchedulePlanProvisioner::class)->loadedVersionIdOfSeason($ctx['seasonId']);
-        $reduced = (new TeamPeriodOverride)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])->setTeamId($ctx['teamA']);
-        $reduced->setIsActive(true);
+        $reduced = self::getContainer()->get(PlanComposition::class)->lineOf($ctx['planId'], $ctx['teamA']);
+        $reduced->setParticipating(true);
         $reduced->setSessionsPerWeek(1);
-        $this->em->persist($reduced);
         foreach ([2, 3] as $day) {
             $this->pin($ctx, $seasonLoaded, $ctx['teamA'], $day, LockLevel::HARD, LockOrigin::MANUAL);
             $this->pin($ctx, $ctx['scheduleId'], $ctx['teamA'], $day, LockLevel::HARD, LockOrigin::MANUAL);
@@ -616,29 +617,31 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
         $this->em->flush();
         $seasonId = $season->getId();
 
-        $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName('Gymnase Un')->setSource('manual');
+        $venue = $this->newVenue($clubId, $seasonId, 'Gymnase Un');
         $this->em->persist($venue);
         $this->em->flush();
         foreach ([2, 3] as $day) {
-            $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setVenueId($venue->getId())
+            $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setVenueId($venue->getId())
                 ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(2));
         }
 
         $teamIds = [];
         $coachIds = [];
         foreach (['U11 A' => 'Ana', 'U11 B' => 'Bea'] as $teamName => $coachName) {
-            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($teamName)->setSessionsPerWeek(1)
+            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($teamName)
                 ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
-            $coach = (new Coach)->setClubId($clubId)->setSeasonId($seasonId)->setFirstName($coachName)->setLastName('Berger');
+            $coach = $this->newCoach($clubId, $seasonId, $coachName, 'Berger');
             $this->em->persist($team);
+            $this->em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
             $this->em->persist($coach);
             $this->em->flush();
             $this->em->persist((new TeamCoach)->setClubId($clubId)->setSeasonId($seasonId)->setTeamId($team->getId())->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
             if (!$coachesAvailable) {
                 $off = new Constraint;
-                $off->setClubId($clubId)->setSeasonId($seasonId);
+                $off->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId));
                 $off->setName('Indispo ' . $coachName)->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId());
-                $off->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD);
+                $off->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
                 $off->setConfig(['unavailableDays' => [1, 2, 3, 4, 5, 6, 7]]);
                 $off->setIsActive(true);
                 $this->em->persist($off);
@@ -655,11 +658,11 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
     /** @param list<string> $teamIds */
     private function declareGroup(string $clubId, string $seasonId, ?string $planId, array $teamIds): void
     {
-        $block = (new SharedTrainingBlock)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setCommonSessions(1);
+        $block = (new SharedTrainingBlock)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $seasonId))->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
         foreach ($teamIds as $teamId) {
-            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($teamId));
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $seasonId))->setBlockId($block->getId())->setTeamId($teamId));
         }
         $this->em->flush();
     }
@@ -742,10 +745,10 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
             $this->em->remove($block);
         }
         foreach ([1, 4] as $day) {
-            $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setVenueId($ctx['venueId'])
+            $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setVenueId($ctx['venueId'])
                 ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(2));
         }
-        $this->em->getRepository(Team::class)->find($ctx['teamA'])?->setSessionsPerWeek($sessionsPerWeek);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$ctx['teamA']])[$ctx['teamA']]->setSessionsPerWeek($sessionsPerWeek);
         $this->em->flush();
 
         return $ctx;
@@ -758,7 +761,7 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
      */
     private function reserve(array $ctx, string $teamId, int $day): void
     {
-        $reservation = (new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setVenueId($ctx['venueId'])
+        $reservation = (new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setVenueId($ctx['venueId'])
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setTeamId($teamId);
         $this->em->persist($reservation);
         $this->em->flush();
@@ -812,9 +815,9 @@ final class GenerationRefusesARecapBlockerTest extends WebTestCase
         if (isset($ctx['planId'])) {
             $entry = $this->em->getRepository(CalendarEntry::class)->find($this->entryIdOf($ctx['planId']));
             self::assertInstanceOf(CalendarEntry::class, $entry);
-            $payload = $builder->buildForPeriodPlan($ctx['clubId'], $ctx['seasonId'], $ctx['planId'], $entry);
+            $payload = $builder->buildForPlan($ctx['planId']);
         } else {
-            $payload = $builder->buildForClubSeason($ctx['clubId'], $ctx['seasonId']);
+            $payload = $builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($ctx['seasonId']));
         }
         $pins = array_filter(
             $payload['slotTemplates'] ?? [],

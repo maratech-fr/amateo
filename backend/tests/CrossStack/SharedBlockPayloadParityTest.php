@@ -7,6 +7,7 @@ namespace App\Tests\CrossStack;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\PlanTeam;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
@@ -15,8 +16,11 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -64,7 +68,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $this->block($club, $season, $planId, [$t1, $t3], 2);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         // Sens 1 — le bloc socle stocké est REFLÉTÉ exactement (un builder émettant [] échoue).
         self::assertSame(
@@ -100,7 +104,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $periodBlock = $this->block($club, $season, $planId, [$t1, $t2], 2);
         $this->em->flush();
 
-        $payload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+        $payload = $this->builder->buildForPlan($planId);
 
         self::assertSame(
             [[
@@ -114,11 +118,13 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Un membre ABSENT du roster émis (équipe en pause pour la période) est filtré ; un bloc réduit
-     * à <2 membres actifs est ABANDONNÉ. Ici la « pause » est simulée par un membre dont le teamId
-     * n'est pas dans le roster club+saison — c'est EXACTEMENT le prédicat que serializeSharedBlocks
-     * teste (`isset($rosterIds[teamId])`), déclenché en production par une équipe désactivée pour
-     * la période (PeriodConstraintSelection::deactivatedTeamIds retirant l'équipe du roster).
+     * Un membre ABSENT du roster émis (équipe décochée pour la période) est filtré ; un bloc réduit
+     * à <2 membres actifs est ABANDONNÉ. La « pause » est le geste réel : l'équipe existe, sa ligne
+     * du plan de période est décochée (`plan_team.participates` faux), et la demande de la période ne
+     * l'émet pas — c'est le prédicat que serializeSharedBlocks teste (`isset($rosterIds[teamId])`).
+     *
+     * Lot 6, PR 3 : l'ancien décor simulait la pause par un membre désignant une équipe qui n'existe
+     * pas, état que la base refuse désormais (clé `(team_id, club_id)` de `shared_training_block_team`).
      */
     public function testMemberOutOfRosterIsFilteredAndSubTwoBlockIsDropped(): void
     {
@@ -126,18 +132,23 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $t1 = $this->team($club, $season, 2);
         $t2 = $this->team($club, $season, 2);
         $t3 = $this->team($club, $season, 2);
+        $paused = $this->team($club, $season, 2);
         $this->em->flush();
 
-        // Un teamId hors roster (aucune équipe émise ne le porte) → filtré à l'émission.
-        $absentTeamId = $this->uuid();
+        $entry = $this->holidayPeriod($club, $season);
+        $planId = $this->planIdOf($entry);
+        $pausedLine = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => $paused->getId()]);
+        self::assertInstanceOf(PlanTeam::class, $pausedLine, 'témoin : l\'équipe en pause a sa ligne dans la période');
+        $pausedLine->setParticipating(false);
+        $this->em->flush();
 
         // Bloc à 3 membres dont un hors roster → 2 restent, il survit filtré.
-        $survivor = $this->blockOfIds($club, $season, null, [$t1->getId(), $t2->getId(), $absentTeamId], 1);
+        $survivor = $this->blockOfIds($club, $season, $planId, [$t1->getId(), $t2->getId(), $paused->getId()], 1);
         // Bloc à 2 membres dont un hors roster → 1 reste, il est abandonné (le moteur exige ≥ 2).
-        $this->blockOfIds($club, $season, null, [$t3->getId(), $absentTeamId], 1);
+        $this->blockOfIds($club, $season, $planId, [$t3->getId(), $paused->getId()], 1);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan($planId);
 
         self::assertSame(
             [[
@@ -173,7 +184,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $socleBlock = $this->block($club, $season, null, [$t1, $t2], 1);
         $this->em->flush();
 
-        $basePayload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $basePayload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
         self::assertSame(
             [[
                 'id' => $socleBlock->getId(),
@@ -185,7 +196,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         );
 
         // La même période sœur n'émet PAS le bloc socle (il n'est pas de SA portée).
-        $periodPayload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $periodPlanId, $entry);
+        $periodPayload = $this->builder->buildForPlan($periodPlanId);
         self::assertSame([], $periodPayload['sharedBlocks'], 'un bloc de socle ne fuit pas dans le build d\'une période sœur');
     }
 
@@ -198,7 +209,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $this->team($club, $season, 2);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertSame([], $payload['sharedBlocks']);
     }
@@ -230,9 +241,10 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $team->setSportCategoryId($this->uuid());
         $team->setPriorityTierId(3);
         $team->setName('T' . substr($this->uuid(), 0, 6));
-        $team->setSessionsPerWeek($sessionsPerWeek);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
 
         return $team;
     }
@@ -259,7 +271,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $block = new SharedTrainingBlock;
         $block->setClubId($club->getId());
         $block->setSeasonId($season->getId());
-        $block->setSchedulePlanId($planId);
+        $block->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $block->setCommonSessions($commonSessions);
         $this->em->persist($block);
 
@@ -267,7 +279,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
             $member = new SharedTrainingBlockTeam;
             $member->setClubId($club->getId());
             $member->setSeasonId($season->getId());
-            $member->setSchedulePlanId($planId);
+            $member->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($teamId);
             $this->em->persist($member);
@@ -342,6 +354,7 @@ final class SharedBlockPayloadParityTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season];
     }

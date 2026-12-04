@@ -9,6 +9,8 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\VenueMatchWindow;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
+use App\Matches\ConflictType;
+use App\Matches\FederalFollowUp;
 use App\Service\ConflictRadarLoader;
 use App\Service\EffectiveScheduleResolver;
 use App\Service\MatchConflictDetector;
@@ -32,6 +34,7 @@ final class VenueConflicts
 {
     public function __construct(
         private readonly EffectiveScheduleResolver $effectiveScheduleResolver,
+        private readonly ?FederalFollowUp $followUp = null,
     ) {}
 
     /**
@@ -60,7 +63,7 @@ final class VenueConflicts
                     continue;
                 }
                 $conflicts[] = [
-                    'type' => 'VENUE_OVERLAP',
+                    'type' => ConflictType::VENUE_OVERLAP->value,
                     'severity' => 1,
                     'venueId' => $left['fixture']->getVenueId(),
                     'start' => ConflictMoments::maxMoment($left['venueWindow']['start'], $right['venueWindow']['start'])->format(ConflictMoments::WALL_CLOCK_FORMAT),
@@ -85,10 +88,11 @@ final class VenueConflicts
      *
      * @param list<Fixture>               $fixtures
      * @param array<string, list<string>> $forbiddenVenuesByTeam teamId → forbidden venue ids
+     * @param array<string, true>         $friendlyIds           les compétitions amicales
      *
      * @return list<array<string, mixed>>
      */
-    public function teamVenueForbiddenConflicts(array $fixtures, array $forbiddenVenuesByTeam): array
+    public function teamVenueForbiddenConflicts(array $fixtures, array $forbiddenVenuesByTeam, array $friendlyIds = []): array
     {
         if ([] === $forbiddenVenuesByTeam) {
             return [];
@@ -100,9 +104,9 @@ final class VenueConflicts
             if (FixtureHomeAway::HOME !== $fixture->getHomeAway() || null === $venueId) {
                 continue;
             }
-            // Amical (competitionId null) : exempté (comme LEAGUE_WINDOW_VIOLATION et
+            // Amical (compétition amicale) : exempté (comme LEAGUE_WINDOW_VIOLATION et
             // CLUB_RULE_VIOLATION) — il se joue où le club veut.
-            if (null === $fixture->getCompetitionId()) {
+            if (isset($friendlyIds[(string) $fixture->getCompetitionId()])) {
                 continue;
             }
             $forbidden = $forbiddenVenuesByTeam[$fixture->getTeamId()] ?? [];
@@ -110,10 +114,10 @@ final class VenueConflicts
                 continue;
             }
             $conflicts[] = [
-                'type' => 'TEAM_VENUE_FORBIDDEN',
+                'type' => ConflictType::TEAM_VENUE_FORBIDDEN->value,
                 'severity' => 3,
                 'venueId' => $venueId,
-                'fixture' => ConflictMoments::bareFixtureView($fixture),
+                'fixture' => ConflictMoments::bareFixtureView($fixture, $this->followUp),
             ];
         }
 
@@ -160,10 +164,10 @@ final class VenueConflicts
             $applicable = MatchConflictDetector::applicableWindows($venueId, $date, $isHoliday, $windowArrays);
             usort($applicable, static fn (array $a, array $b): int => $a['startTime'] <=> $b['startTime']);
             $conflicts[] = [
-                'type' => 'ACCESS_WINDOW_LOST',
+                'type' => ConflictType::ACCESS_WINDOW_LOST->value,
                 'severity' => 4,
                 'venueId' => $venueId,
-                'fixture' => ConflictMoments::bareFixtureView($fixture),
+                'fixture' => ConflictMoments::bareFixtureView($fixture, $this->followUp),
                 'windows' => array_map(static fn (array $w): array => [
                     'dayOfWeek' => $w['dayOfWeek'],
                     'startTime' => $w['startTime'],
@@ -200,7 +204,7 @@ final class VenueConflicts
             $venueId = $fixture->getVenueId();
             if (FixtureHomeAway::HOME !== $fixture->getHomeAway()
                 || null === $venueId
-                || !\in_array($fixture->getStatus(), [FixtureStatus::PLACED, FixtureStatus::SUBMITTED, FixtureStatus::VALIDATED], true)
+                || !\in_array(ConflictMoments::stageOf($fixture, $this->followUp), [FixtureStatus::PLACED, FixtureStatus::SUBMITTED, FixtureStatus::VALIDATED], true)
             ) {
                 continue;
             }
@@ -235,10 +239,10 @@ final class VenueConflicts
             }
             usort($trainings, static fn (array $a, array $b): int => [$a['start'], $a['teamId']] <=> [$b['start'], $b['teamId']]);
             $conflicts[] = [
-                'type' => 'VENUE_TRAINING_OVERLAP',
+                'type' => ConflictType::VENUE_TRAINING_OVERLAP->value,
                 'severity' => 5,
                 'venueId' => $venueId,
-                'fixture' => ConflictMoments::bareFixtureView($fixture),
+                'fixture' => ConflictMoments::bareFixtureView($fixture, $this->followUp),
                 'matchEnd' => $view['venueWindow']['end']->format('H:i'),
                 'trainings' => $trainings,
             ];
@@ -286,7 +290,7 @@ final class VenueConflicts
                     continue;
                 }
                 $conflicts[] = [
-                    'type' => 'VENUE_UNAVAILABLE',
+                    'type' => ConflictType::VENUE_UNAVAILABLE->value,
                     'severity' => 4,
                     'venueId' => $venueId,
                     'unavailabilityId' => $unavailability['sourceId'],
@@ -299,7 +303,7 @@ final class VenueConflicts
                         'homeAway' => $fixture->getHomeAway()->value,
                         'matchDate' => $date,
                         'kickoffTime' => $fixture->getKickoffTime()?->format('H:i'),
-                        'status' => $fixture->getStatus()->value,
+                        'status' => ConflictMoments::stageOf($fixture, $this->followUp)->value,
                     ],
                 ];
             }

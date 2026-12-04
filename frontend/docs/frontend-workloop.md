@@ -252,7 +252,7 @@ par un CRUD brut sur la ressource :
   `aria-label`/`title` « Verrouiller/Déverrouiller \<équipe\> » ; **absent en lecture seule**
   (planning validé ou `FAILED`), où le cadenas redevient un simple indicateur passif, non
   actionnable). Les deux appellent le même point d'entrée `requestToggleLock`
-  (`PlanningPage.tsx`) → `POST /api/schedule-slots/{id}/manual-edit/lock` (`useLockSlot`). Un
+  (`lib/useLockControls.ts`) → `POST /api/schedule-slots/{id}/manual-edit/lock` (`useLockSlot`). Un
   échec (moteur/réseau) pose un toast d'erreur avec le motif serveur — avant, le cadenas restait
   muet en cas d'échec. **Déverrouiller un verrou `RESERVATION`** ouvre d'abord `ConfirmDialog`
   (« Déverrouiller ce créneau réservé ? ») : c'est un engagement pris hors de l'app (réservation
@@ -373,7 +373,7 @@ n'est touchée par ce lot — le front consomme la route `POST
   navigation c'est le `DriftBanner` déjà existant qui prend le relais (il redit, par nature, les
   équipes sous leur quota) plutôt qu'une redérivation ad hoc ici. Le panneau et le bouton
   « Comparer avec la saison » ne s'affichent que sur l'écran de génération d'une période
-  (`embedded && scoped` dans `PlanningPage.tsx`), jamais en page autonome (`/planning`).
+  (`embedded && scoped`, `transcriptionSurface` dans `lib/usePlanningView.ts`), jamais en page autonome (`/planning`).
 - **Vides mis en évidence** (`WeekGrid` prop `emphasizeEmpty`) : quand la liste « à replacer »
   n'est pas vide, les créneaux VIDES de la grille passent en style « repérable » (bordure pleine
   accent, fond teinté, `aria-label` nommé « Créneau vide à combler… ») pour que le gestionnaire
@@ -391,7 +391,7 @@ n'est touchée par ce lot — le front consomme la route `POST
 l'écran embarqué (`PlanningPage`), dès que la dérive `driftEntries` (le prédicat SERVI, jamais
 recomposé — même donnée que le bandeau existant) est non vide, un bouton `outline` (icône
 `Sparkles`) apparaît à côté des « séances à replacer » : « Combler automatiquement ». Le clic
-appelle `useFillSchedule` (`queries.ts`), miroir strict de `useRegenerate` — POST
+appelle `useFillSchedule` (`queries.ts`). Le comblement est payant : le libellé porte le solde (« Combler automatiquement (N) », club Découverte bridé seulement) et le bouton se désactive à zéro crédit (`PLANNING_TEXTS.fillNoCreditLeft`) ; le solde (`["me"]`) se relit à l'événement terminal de la génération (`scheduleStream`) et à la livraison d'un PDF. Le hook est le miroir strict de `useRegenerate` — POST
 `schedules/{id}/fill`, invalide `["schedules"]`, sélectionne la V+1 créée en `onSuccess`. Un refus
 serveur (409 non-période/version choisie/génération en cours, 422 complexité/épinglage orphelin,
 429 quota club) est **affiché** via `errorMessage`/toast, jamais muet — sauf le 422 `blocker: true` (blocage du Récap) : pas de toast, `PlanningPage` pose le motif (`fillBlocker`, propre à la version affichée, effacé au clic suivant) dans un bandeau « Le comblement n'a pas été lancé : {motif} » avec le bouton « Voir le Récapitulatif » (`startPeriodMode(calendarEntryId)` puis `/wizard?step=recap`). Désactivé pendant une
@@ -399,7 +399,7 @@ génération en cours ou sans version valide sélectionnée. **Outil d'appoint**
 complet) reste dans la barre d'outils à côté — le comblement ne le remplace pas, il évite un solve
 complet pour le cas courant (un gymnase a fermé, une équipe a repris son volume).
 
-**Blocages du Récap et alerte d'absence (2026-11-02).** Le serveur refuse `generate`/`regenerate`/`fill` en 422 `blocker: true` pour ce que le Récap dit voué à l'échec (sauf `fill` pour une équipe au-dessus de ses séances par ses séances verrouillées : il ne compte que les réservations) ; le wizard (`GenerateStep`, `WizardLayout`) désactive déjà le bouton avec `WIZARD_TEXTS.generationBlocked` quand le Récap a des blocages. Une version créée par le geste (`generateCreatedVersion`, `planning/lib/`) puis refusée en 4xx est supprimée (`DELETE /api/schedules/{id}`) avant que l'erreur remonte ; une version préexistante (`existingScheduleId`) n'est jamais supprimée. `PlacedAbsencesNotice` (« Une séance sans coach ») s'affiche dès qu'une version est affichée : `usePlacedConflicts(validScheduleId)` interroge `placed-conflicts?scheduleId=`, et un déplacement invalide le préfixe `["training","placed-conflicts"]`.
+**Blocages du Récap et alerte d'absence (2026-11-02).** Le serveur refuse `generate`/`regenerate`/`fill` en 422 `blocker: true` pour ce que le Récap dit voué à l'échec (sauf `fill` pour une équipe au-dessus de ses séances par ses séances verrouillées : il ne compte que les réservations) ; le wizard (`GenerateStep`, `WizardLayout`) désactive déjà le bouton avec `WIZARD_TEXTS.generationBlocked` quand le Récap a des blocages. Une version créée par le geste (`generateCreatedVersion`, `planning/lib/`) puis refusée en 4xx est supprimée (`DELETE /api/schedules/{id}`) avant que l'erreur remonte ; une version préexistante (`existingScheduleId`) n'est jamais supprimée. `PlacedAbsencesNotice` (« Une séance sans coach ») s'affiche dès qu'une version est affichée : `usePlacedConflicts(validScheduleId)` interroge `placed-conflicts?scheduleId=` (même appel que celui des conflits et relais de la version affichée), et un déplacement invalide le préfixe `["training","placed-conflicts"]`.
 
 **Le bilan par rang et les écarts NOMMÉS — `SocleDeviationPanel` (P2-44 PR-5, ADR-0004)** :
 sur une version `COMPLETED` d'un plan de **FERMETURE**, le panneau « **Bilan par rang** — semaine du
@@ -481,7 +481,7 @@ PÉRIODE** (le socle se comporte comme la saison, décision fondateur 2026-10-13
 décisions : [`mutualisation.md`](../../specs/courantes/mutualisation.md)), le bouton
 **« Mutualiser… »** de `SlotDetail` (`onMutualize`, fourni dès que `PlanningPage` affiche un
 planning) ouvre `MutualizeDialog` (`features/planning/MutualizeDialog.tsx`) — **désactivé avec
-motif découvrable** (`disabledReason`) si le planning est **validé** (« Planning validé — rouvrez-le
+motif découvrable** (`disabledReason`) si le planning est **validé** (« Planning validé — retravaillez-le
 pour mutualiser ce créneau. ») ou si la séance est **déjà membre d'un groupe** (« Cette séance fait
 déjà partie d'un groupe de mutualisation. »).
 
@@ -505,8 +505,8 @@ déjà partie d'un groupe de mutualisation. »).
   depuis ce lot — auparavant interne) nomme le bloc sur la grille (`GridCell.blockLabel`,
   `WeekGrid` — « Groupe « {nom} » » en petite ligne sur la carte, seulement si le bloc a un nom) et
   sur `SlotDetail` (`StatusPill` « Groupe « {nom} » » ou « Mutualisé » si sans nom). La pastille
-  « via mutualisation » se lit sur `TeamPeriodOverride.source === "mutualisation"` (désormais
-  exposé par `TeamPeriodOverrideResource`, même lot) pour l'équipe de la séance sélectionnée. Ce
+  « via mutualisation » se lit sur `PlanTeam.source === "mutualisation"` (désormais
+  exposé par `PlanTeamResource`, même lot) pour l'équipe de la séance sélectionnée. Ce
   champ ne sert QU'à nommer/afficher — le geste « Déplacer le groupe » (§6.7) continue de dériver
   par co-localisation, inchangé.
 - **Confirmation de suppression d'un groupe NOMME les séances qu'elle emporte**
@@ -522,23 +522,20 @@ déjà partie d'un groupe de mutualisation. »).
   version n'est pas encore **choisie** (`isChosen=false` ⇒ `isReadOnly=false`, §0) l'offrent de la
   même façon.
 
-### 6.7 quater « Régénérer » un overlay repart des données en cours ; « Charger » pour une période (lot verrous V1/V1bis)
+### 6.7 quater « Régénérer » un overlay repart des données en cours ; « Charger » (lot verrous V1/V1bis, lot conception 5)
 
-`PlanningToolbar` expose un second bouton **« Charger cette version »** (icône `History`, même ton
-que celui du socle, §3.1 de [`planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md)) quand
-`selected.capabilities.canLoadLocks` est vrai — un plan de **PÉRIODE** non validé, une version
-**terminée**, rien en cours, qui n'est **pas déjà** la source des verrous de son plan (sinon le
-geste ne changerait rien, il n'est pas offert). Les deux boutons « Charger cette version » sont
-mutuellement exclusifs (`canRegenerateFrom` est socle-only, `canLoadLocks` est période-only — ils
-ne peuvent jamais s'afficher ensemble sur la même version). Le clic ouvre une `ConfirmDialog` **NON
-destructive** (`destructive={false}` explicite — aucune version n'est détruite) : « Les verrous de
-la version {n} deviendront les données en cours : la prochaine régénération repartira d'eux. »
-Confirmé, `POST /api/schedules/{id}/load-locks` (`useLoadLocks`) pose le pointeur serveur, sans
-générer, et invalide la liste des versions.
+`PlanningToolbar` expose **« Charger cette version »** (icône `History`, §3.1 de [`planning-lifecycle-validated.md`](../../specs/courantes/planning-lifecycle-validated.md)) quand
+`selected.capabilities.canLoad` est vrai — une version **terminée**, rien en cours dans la saison,
+version chargeable (jamais la version en vigueur d'un plan de saison : le serveur sert `canLoad: false` et le motif en `loadBlockedReason`), et qui n'est **pas déjà** la version chargée de son plan (le geste ne changerait rien : il n'est pas
+offert) ; la même capacité pour le socle et pour une période. Version non chargeable : `loadBlockedReason` en dit le
+motif. Le clic ouvre une `ConfirmDialog` **NON destructive** (`destructive={false}`) dont le texte (`texts.ts`,
+`loadVersionDescription`) annonce que les séances et les réglages du planning reviennent à ceux de la version, et que la structure du club (équipes, gymnases, coachs, coach principal compris) ne change pas, et — s'il y a des modifications non générées — `loadVersionUnsavedLost` (« Les réglages modifiés depuis la génération seront perdus. ») ; il ne nomme plus la
+version. Confirmé, `POST /api/schedules/{id}/load` (`useLoadVersion`) rend l'état de travail, pose le pointeur serveur,
+sans générer, et invalide la liste des versions ainsi que les équipes, gymnases, coachs et catégories.
 
 « Régénérer » un overlay (bouton principal) repart TOUJOURS de la version **source** des verrous de
 son plan (`isLockSource`). Si le gestionnaire regarde (`selectedSchedule`) une AUTRE version que la
-source, `PlanningPage.tsx` ouvre une seconde `ConfirmDialog` NON destructive nommant les deux
+source, `PlanningDialogs.tsx` ouvre une seconde `ConfirmDialog` NON destructive nommant les deux
 versions et le nombre de verrous HARD de la source (`hardLockCount`) : « Vous regardez la version
 {viewed}, mais les données en cours sont celles de la version {source} ({n} verrou(s)). La
 régénération repartira de la version {source}. Pour repartir de la version {viewed}, chargez

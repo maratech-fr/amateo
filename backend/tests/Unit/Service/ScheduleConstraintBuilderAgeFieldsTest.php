@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Tests\Unit\Service;
 
+use App\Entity\PlanTeam;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamMatchHabit;
-use App\Entity\TeamTag;
-use App\Entity\TeamTagAssignment;
 use App\Service\ScheduleConstraintBuilder;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
@@ -65,7 +64,8 @@ final class ScheduleConstraintBuilderAgeFieldsTest extends TestCase
                 ->setName('Loisir 1'),
         ];
 
-        $payload = $this->builder->build([], $teams, []);
+        // Les séances de chaque équipe : sa ligne dans le plan construit (lot 4, PR 3a).
+        $payload = $this->builder->build([], $teams, [], teamLines: ['team-u13' => (new PlanTeam)->setTeamId('team-u13')->setSessionsPerWeek(2), 'team-loisir' => (new PlanTeam)->setTeamId('team-loisir')->setSessionsPerWeek(2)]);
 
         self::assertCount(2, $payload['teams']);
 
@@ -86,13 +86,6 @@ final class ScheduleConstraintBuilderAgeFieldsTest extends TestCase
         $this->sportCategoryRepository = $this->createMock(EntityRepository::class);
         $this->logger = $this->createMock(LoggerInterface::class);
 
-        // P2-9ter — la lecture des tags est désormais gardée par la seule présence de
-        // l'EntityManager (avant, elle exigeait aussi un TeamTagService, que ce test ne
-        // passait pas : la branche était donc sautée). Le mock doit servir les deux repos
-        // de tags, sinon `getRepository` rend null et le build lève un TypeError.
-        $tagRepository = $this->createMock(EntityRepository::class);
-        $tagRepository->method('findBy')->willReturn([]);
-
         // P4-271 — `serializeTeam` dérive le `matchDay` des seules habitudes (deriveMatchDay).
         // Le mock doit servir ce repo (findBy vide) sinon `getRepository` rend null et le build
         // lève un TypeError. findBy vide → repli sur le champ déclaré (ici null).
@@ -101,8 +94,6 @@ final class ScheduleConstraintBuilderAgeFieldsTest extends TestCase
 
         $this->entityManager->method('getRepository')->willReturnMap([
             [SportCategory::class, $this->sportCategoryRepository],
-            [TeamTagAssignment::class, $tagRepository],
-            [TeamTag::class, $tagRepository],
             [TeamMatchHabit::class, $emptyRepository],
         ]);
 

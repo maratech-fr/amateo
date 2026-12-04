@@ -7,6 +7,8 @@ namespace App\Service;
 use App\Entity\Fixture;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
+use App\Matches\FederalFollowUp;
+use App\Matches\HandPlaced;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Clock\ClockInterface;
@@ -23,6 +25,8 @@ final class MatchPlacementResultApplier
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly ClockInterface $clock,
+        private readonly HandPlaced $handPlaced,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     /**
@@ -43,8 +47,8 @@ final class MatchPlacementResultApplier
             }
             $fixture->setVenueId($placement['venueId']);
             $fixture->setKickoffTime(new DateTimeImmutable($placement['kickoff']));
-            // Placer = traiter (D6) : setStatus pose REVIEWED + horodaté (sauf écart pendant).
-            $fixture->setStatus(FixtureStatus::PLACED, $now);
+            // Placer = traiter (D6) : pose REVIEWED + horodaté (sauf écart pendant).
+            $this->followUp->place($fixture, $now);
             $fixture->setPlacementSource(FixturePlacementSource::SOLVER);
             ++$applied;
         }
@@ -57,11 +61,16 @@ final class MatchPlacementResultApplier
 
     private function solverMayWrite(Fixture $fixture): bool
     {
-        if (FixtureStatus::UNPLACED === $fixture->getStatus()) {
+        // Un amical ou une coupe se place à la main (lot 7, Q6 et Q7) : le retour du moteur n'écrit jamais dessus.
+        if ($this->handPlaced->is($fixture)) {
+            return false;
+        }
+        $stage = $this->followUp->stageOf($fixture);
+        if (FixtureStatus::UNPLACED === $stage) {
             return true;
         }
 
-        return FixtureStatus::PLACED === $fixture->getStatus()
+        return FixtureStatus::PLACED === $stage
             && FixturePlacementSource::SOLVER === $fixture->getPlacementSource();
     }
 }

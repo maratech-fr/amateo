@@ -13,6 +13,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\CoachInput;
 use App\Entity\Coach;
 use App\State\Processor\CoachStateProcessor;
@@ -29,6 +32,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 ], input: CoachInput::class, paginationEnabled: true, paginationItemsPerPage: 30, provider: CoachStateProvider::class, processor: CoachStateProcessor::class)]
 #[ApiFilter(BooleanFilter::class, properties: ['isActive'])]
 #[ApiFilter(SearchFilter::class, properties: ['seasonId' => 'exact'])]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class CoachResource
 {
     #[Groups(['read'])]
@@ -72,22 +76,24 @@ class CoachResource
     #[Groups(['read'])]
     public string $gender = 'UNSPECIFIED';
 
+    /** L'identité est celle de la ligne du coach, dans sa saison. */
     public static function fromEntity(Coach $entity): self
     {
         $dto = new self;
+        $person = $entity->identity();
         $dto->id = $entity->getId();
         $dto->version = $entity->getVersion();
         $dto->createdAt = $entity->getCreatedAt();
         $dto->updatedAt = $entity->getUpdatedAt();
-        $dto->firstName = $entity->getFirstName();
-        $dto->lastName = $entity->getLastName();
-        $dto->email = $entity->getEmail();
-        $dto->phone = $entity->getPhone();
+        $dto->firstName = $person->firstName;
+        $dto->lastName = $person->lastName;
+        $dto->email = $person->email;
+        $dto->phone = $person->phone;
         $dto->maxDaysOverride = $entity->getMaxDaysOverride();
         $dto->isActive = $entity->getIsActive();
         $dto->isEmployee = $entity->isEmployee();
         $dto->isVehicled = $entity->isVehicled();
-        $dto->gender = $entity->getGender()->value;
+        $dto->gender = $person->gender->value;
 
         return $dto;
     }

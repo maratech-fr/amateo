@@ -1,4 +1,5 @@
-import type { SharedTrainingBlock, Team, TeamPeriodOverride } from "../api";
+import type { SharedTrainingBlock, TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { maxCommonSessions } from "./sharedTraining";
 
 /**
@@ -19,11 +20,6 @@ import { maxCommonSessions } from "./sharedTraining";
  * `maxCommonSessions`/`effectiveSessionsPerWeek` de `sharedTraining.ts` : la borne « min des séances
  * effectives » est la MÊME donnée que pour le groupe K, lue par sa forme.
  */
-
-/** Les groupes de la portée ouverte : en portée socle, le provider renvoie socle ET périodes, on ne garde que le socle. */
-export function blocksInScope(blocks: SharedTrainingBlock[], schedulePlanId: string | null): SharedTrainingBlock[] {
-  return null === schedulePlanId ? blocks.filter((b) => null === b.schedulePlanId) : blocks;
-}
 
 /**
  * Les valeurs de la LISTE DÉROULANTE des séances communes du bloc : `1..cap`, où

@@ -47,9 +47,10 @@ final class ScheduleExportDataProvider
 
         $clubId = $schedule->getClubId();
         $seasonId = $schedule->getSeasonId();
-        // La COUCHE de la version exportée (NULL = socle, l'id du plan = période) : lue UNE fois,
-        // elle borne les créneaux lus et pilote l'exclusion des gymnases fermés (lot B).
-        $layer = $this->slotLayerOf($schedule);
+        // La COUCHE de la version exportée (son plan : de saison pour le socle, de période sinon) : lue
+        // UNE fois, elle borne les créneaux lus et pilote l'exclusion des gymnases fermés (lot B).
+        $layer = $schedule->getSchedulePlanId();
+        $isPeriodLayer = !$this->schedulePlanProvisioner->isSeasonSchedule($schedule);
 
         $categoryNames = [];
         foreach ($this->entityManager->getRepository(SportCategory::class)->findBy(['clubId' => $clubId]) as $category) {
@@ -92,10 +93,12 @@ final class ScheduleExportDataProvider
         // (CoachShortName rend null) → sa ligne est omise à l'export (« pas de coach → rien »).
         $coachShortNames = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $coach) {
-            $coachNames[$coach->getId()] = trim(\sprintf('%s %s', $coach->getFirstName(), $coach->getLastName()));
-            $shortName = CoachShortName::from($coach->getFirstName(), $coach->getLastName());
+            $coachId = $coach->getId();
+            $person = $coach->identity();
+            $coachNames[$coachId] = $person->fullName();
+            $shortName = CoachShortName::from($person->firstName, $person->lastName);
             if (null !== $shortName) {
-                $coachShortNames[$coach->getId()] = $shortName;
+                $coachShortNames[$coachId] = $shortName;
             }
         }
 
@@ -185,10 +188,10 @@ final class ScheduleExportDataProvider
         // à la main (masque OPEN) ne rend pas le gymnase fermé-total, ses vides subsistent donc.
         // ⚠ L'écran, lui, n'écarte à ce jour que les gymnases DÉSACTIVÉS
         // (`CalendarEntryConflictsController`) — l'export est donc un peu plus juste (il tient compte
-        // du fermé-total effectif). Le socle (layer NULL) n'a pas de fermeture datée et le mono-gymnase
+        // du fermé-total effectif). Le socle (plan de saison) n'a pas de fermeture datée et le mono-gymnase
         // (`$venueId`) garde sa grille entière : dans ces deux cas l'ensemble reste vide.
         $hiddenVenueIds = [];
-        if (null === $venueId && null !== $layer) {
+        if (null === $venueId && $isPeriodLayer) {
             $state = $this->planVenueClosures->effectiveStateForPlan($layer);
             $hiddenVenueIds = $state['disabledVenueIds'] + $state['fullyClosedVenueIds'];
         }
@@ -248,7 +251,7 @@ final class ScheduleExportDataProvider
         }
 
         $occupancies = $showOccupancies
-            ? $this->occupanciesOf($clubId, $seasonId, $layer, $venueId, $venues, $usedVenues, $hiddenVenueIds, $occupancyBlockers)
+            ? $this->occupanciesOf($clubId, $seasonId, $layer, $venueId, $usedVenues, $hiddenVenueIds, $occupancyBlockers)
             : [];
 
         return new ScheduleExportData($slots, $teamNames, $teamCategories, $venues, $coachNames, $emptySlots, $teamRanks, $groupLabels, $freeSlots, $coachShortNames, $teamMainCoachIds, $teamCoachIds, $occupancies);
@@ -259,17 +262,15 @@ final class ScheduleExportDataProvider
      * occupation suit le sort d'une fenêtre vide (D22) : à l'export d'ensemble, son gymnase doit être
      * « utilisé » (séance placée ou créneau libre réservé — une occupation ne le rend jamais utilisé)
      * et ni désactivé ni entièrement fermé pour la période ; l'export d'un seul gymnase les montre
-     * toutes. Jamais une dormante (gymnase absent), jamais une qui partage du temps avec une séance
-     * ou une fenêtre de la couche (D12).
+     * toutes. Jamais une qui partage du temps avec une séance ou une fenêtre de la couche (D12).
      *
-     * @param array<string, mixed>                                                                  $venues
      * @param array<string, true>                                                                   $usedVenues
      * @param array<string, mixed>                                                                  $hiddenVenueIds
      * @param list<array{venueId: string, dayOfWeek: int, startTime: string, durationMinutes: int}> $blockers
      *
      * @return list<ExportReservedWindow>
      */
-    private function occupanciesOf(string $clubId, string $seasonId, ?string $layer, ?string $venueId, array $venues, array $usedVenues, array $hiddenVenueIds, array $blockers): array
+    private function occupanciesOf(string $clubId, string $seasonId, string $layer, ?string $venueId, array $usedVenues, array $hiddenVenueIds, array $blockers): array
     {
         $criteria = ['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $layer];
         if (null !== $venueId) {
@@ -279,9 +280,6 @@ final class ScheduleExportDataProvider
         $occupancies = [];
         foreach ($this->entityManager->getRepository(VenueOccupancy::class)->findBy($criteria, ['dayOfWeek' => 'ASC', 'startTime' => 'ASC']) as $occupancy) {
             $occupancyVenueId = $occupancy->getVenueId();
-            if (!isset($venues[$occupancyVenueId])) {
-                continue;
-            }
             if (null === $venueId && !isset($usedVenues[$occupancyVenueId])) {
                 continue;
             }
@@ -341,14 +339,5 @@ final class ScheduleExportDataProvider
         }
 
         return $byCase;
-    }
-
-    /**
-     * La couche de créneaux d'une version : NULL pour le socle (les créneaux de saison),
-     * l'id du plan pour une période (sa grille à elle).
-     */
-    private function slotLayerOf(Schedule $schedule): ?string
-    {
-        return $this->schedulePlanProvisioner->isSeasonSchedule($schedule) ? null : $schedule->getSchedulePlanId();
     }
 }

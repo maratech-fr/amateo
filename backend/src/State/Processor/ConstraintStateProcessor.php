@@ -6,14 +6,15 @@ namespace App\State\Processor;
 
 use App\ApiResource\ConstraintResource;
 use App\Dto\ConstraintInput;
+use App\Entity\Coach;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
 use App\Entity\Team;
-use App\Entity\TeamTag;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
+use App\Plans\PlanComposition;
+use App\Plans\SeasonSlotPhoto;
 use App\Service\ClosurePinRemover;
 use App\Service\ConstraintConfigValidator;
 use App\Service\ManagementAccessGuard;
@@ -21,7 +22,9 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use App\Service\TeamTagResolver;
+use App\Service\TeamTagService;
 use Doctrine\ORM\EntityManagerInterface;
+use Error;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
@@ -30,6 +33,9 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  */
 class ConstraintStateProcessor extends AbstractStateProcessor
 {
+    /** Vrai quand l'écriture en cours crée la règle (POST) ; lu par {@see afterPersist}. */
+    private bool $createdByThisWrite = false;
+
     public function __construct(
         EntityManagerInterface $entityManager,
         RequestStack $requestStack,
@@ -40,6 +46,9 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         private readonly TeamTagResolver $tagResolver,
         private readonly ClosurePinRemover $closurePinRemover,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
+        private readonly TeamTagService $tagService,
+        private readonly PlanComposition $planComposition,
+        private readonly SeasonSlotPhoto $seasonSlotPhoto,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -54,6 +63,26 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     // vivait ici était INOPÉRANT (0 ligne touchée). Et il n'a plus d'objet : le nom du plan de
     // période naît désormais du TITRE de son entrée de calendrier (décision fondateur 2026-08-23),
     // il n'y a plus de nom générique à recaler quand le gymnase devient connu.
+
+    /**
+     * Lot 4, PR 4 — un créateur de règle permanente passe par la porte des lignes (rejouable, ne touche aucune ligne
+     * existante). Bulle, PR 3b : une règle ajoutée au planning de saison n'entre dans aucune période déjà née ; une
+     * période née ensuite en prend la copie (ADR-0008).
+     *
+     * @param Constraint $entity
+     */
+    protected function afterPersist(object $entity): void
+    {
+        if ($this->createdByThisWrite && null === $entity->getCalendarEntryId()) {
+            $this->planComposition->ensureLines($entity->getSeasonId());
+        }
+        // Bulle, PR 3b — « Garder ses créneaux de saison » retient la photo du jour de sa création (ADR-0008 décision 7).
+        if ($this->createdByThisWrite && ConstraintFamily::SEASON_SLOTS === $entity->getFamily()) {
+            $this->seasonSlotPhoto->take($entity);
+            $this->entityManager->flush();
+        }
+        $this->createdByThisWrite = false;
+    }
 
     /**
      * « Enregistrer une fermeture vaut geste » (chantier « Fermetures de gymnase », C3bis) — le POST
@@ -91,17 +120,32 @@ class ConstraintStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): Constraint
     {
+        $this->createdByThisWrite = true;
         $entity = new Constraint;
+        // Rangée au planning de saison de la saison de la requête, datée comprise (bulle, PR 3a) : aucun champ ne laisse
+        // choisir le plan.
+        $entity->setSchedulePlanId($this->seasonPlanOfRequest());
         $entity->setName($input->name ?? '');
         $entity->setDescription($input->description);
         $entity->setScope($this->parseScope($input->scope));
-        $entity->setScopeTargetId($input->scopeTargetId);
+        // Une règle de tout le club ne vise rien : une cible envoyée est effacée, comme à la mise à jour.
+        $entity->setScopeTargetId(ConstraintScope::CLUB === $entity->getScope() ? null : $input->scopeTargetId);
         $entity->setFamily($this->parseFamily($input->family));
         $entity->setRuleType($this->parseRuleType($input->ruleType));
-        // SEC-13 : le `config` était le seul champ sans contrôle — une clé mal
-        // orthographiée entrait en base et le solveur l'ignorait en silence.
-        $this->assertConfigIsValid($entity->getFamily(), $input->config ?? []);
-        $entity->setConfig($input->config ?? []);
+        if (ConstraintFamily::SEASON_SLOTS === $entity->getFamily()) {
+            // Bulle, PR 3b — la photo ne vaut que pour la période qui la demande : une règle « garder ses créneaux » est
+            // toujours datée. Son réglage est la photo du serveur, prise après l'écriture ({@see afterPersist}) : un
+            // réglage envoyé est ignoré.
+            if (null === $input->calendarEntryId) {
+                $this->refuse('« Garder ses créneaux de saison » se demande pour une période : datez la règle.');
+            }
+            $entity->setConfig([]);
+        } else {
+            // SEC-13 : le `config` était le seul champ sans contrôle — une clé mal
+            // orthographiée entrait en base et le solveur l'ignorait en silence.
+            $this->assertConfigIsValid($entity->getFamily(), $input->config ?? []);
+            $entity->setConfig($input->config ?? []);
+        }
         $entity->setCreatedBy($input->createdBy);
         $entity->setSource($input->source);
         $entity->setSourceOccurrenceId($input->sourceOccurrenceId);
@@ -110,6 +154,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         $entity->setSortOrder($input->sortOrder ?? 0);
         $this->assertPreferredVenueIsNotMandatory($entity);
         $this->assertClosedVenueBelongsToTheClub($entity);
+        $this->assertScopeTargetBelongsToTheClub($entity);
 
         return $entity;
     }
@@ -125,6 +170,13 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         // modifie depuis le calendrier, où le retrait s'annonce puis s'applique.
         $attachedClosure = $this->isVenueClosed($entity) && null !== $entity->getCalendarEntryId();
         $closureBefore = $attachedClosure ? $this->closureIdentity($entity) : null;
+        // Bulle, PR 3b — une photo ne naît qu'à la création d'une règle datée : aucune écriture ne fait passer une règle
+        // vers « garder ses créneaux de saison », ni l'en fait sortir.
+        $keepsSeasonSlots = $this->keepsSeasonSlots($entity);
+        if (null !== $input->family && $keepsSeasonSlots !== (ConstraintFamily::SEASON_SLOTS === $this->parseFamily($input->family))) {
+            $this->refuse('« Garder ses créneaux de saison » ne se change pas en une autre règle, ni l\'inverse : supprimez-la et créez la nouvelle.');
+        }
+        $previousTargetId = $entity->getScopeTargetId();
         if (null !== $input->name) {
             $entity->setName($input->name);
         }
@@ -150,9 +202,10 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         if (null !== $input->ruleType) {
             $entity->setRuleType($this->parseRuleType($input->ruleType));
         }
-        if (null !== $input->config) {
+        if (null !== $input->config && !$keepsSeasonSlots) {
             // La famille FINALE, pas celle du payload : un PUT peut changer l'une
             // sans l'autre, et un `config` valide pour TIME ne l'est pas pour DAY.
+            // Le réglage d'une règle « garder ses créneaux » est la photo du serveur : un réglage envoyé est ignoré.
             $this->assertConfigIsValid($entity->getFamily(), $input->config);
             $entity->setConfig($input->config);
         }
@@ -166,15 +219,20 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             $entity->setSourceOccurrenceId($input->sourceOccurrenceId);
         }
         if (null !== $input->calendarEntryId) {
-            // P2-59 — garde SYMÉTRIQUE de ConstraintPeriodOverrideStateProcessor (revue #814).
-            // L'ordre inverse la contournait : créer un décochage (ConstraintPeriodOverride) sur
-            // une contrainte PERMANENTE, PUIS la dater, laissait un override orphelin sur une
-            // datée. Une datée n'est jamais décochée (modèle FAIT/GENÈSE) : on refuse de la dater
-            // tant qu'elle porte un décochage.
-            if ($this->entityManager->getRepository(ConstraintPeriodOverride::class)->count(['constraintId' => $entity->getId()]) > 0) {
-                $this->refuse('Cette contrainte a des décochages par plan : retirez-les avant de la dater.');
+            // Lot 6, PR 8b — une copie de période (seules les copies prises à la naissance d'un plan portent
+            // `copiedFromId`) ne change jamais d'entrée : datée d'une autre, elle quitterait sa période et entrerait
+            // dans la sélection d'une autre sous l'identifiant moteur de sa copie à elle.
+            if (null !== $entity->getCopiedFromId() && $input->calendarEntryId !== $entity->getCalendarEntryId()) {
+                $this->refuse('Une règle copiée dans une période reste à cette période : elle ne se date pas d\'une autre entrée du calendrier.');
             }
+            // Bulle, PR 3b — dater une règle du planning de saison ne touche aucune période : chacune garde la copie
+            // prise à sa naissance (ADR-0008).
             $entity->setCalendarEntryId($input->calendarEntryId);
+        }
+        // Bulle, PR 3b — changer l'équipe visée est une demande modifiée : la photo est reprise, sur la version en
+        // vigueur du jour. Renommer, éteindre ou rallumer la garde.
+        if ($keepsSeasonSlots && $entity->getScopeTargetId() !== $previousTargetId) {
+            $this->seasonSlotPhoto->take($entity);
         }
         if (null !== $input->isActive) {
             $entity->setIsActive($input->isActive);
@@ -187,6 +245,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             $this->refuse('Modifiez la fermeture depuis le calendrier.');
         }
         $this->assertClosedVenueBelongsToTheClub($entity);
+        $this->assertScopeTargetBelongsToTheClub($entity);
     }
 
     /**
@@ -198,14 +257,15 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     }
 
     /**
-     * @param Constraint $entity
+     * La règle est-elle « garder ses créneaux de saison » ? Une entité partielle de test unitaire n'a pas toujours sa
+     * famille : elle ne l'est pas.
      */
-    protected function cascadeBeforeDelete(object $entity): void
+    private function keepsSeasonSlots(Constraint $entity): bool
     {
-        // A period may have disabled this permanent constraint for its window; those
-        // toggles are keyed on constraintId and would orphan on a bare delete.
-        foreach ($this->entityManager->getRepository(ConstraintPeriodOverride::class)->findBy(['constraintId' => $entity->getId()]) as $override) {
-            $this->entityManager->remove($override);
+        try {
+            return ConstraintFamily::SEASON_SLOTS === $entity->getFamily();
+        } catch (Error) {
+            return false;
         }
     }
 
@@ -238,6 +298,29 @@ class ConstraintStateProcessor extends AbstractStateProcessor
     }
 
     /**
+     * La cible d'une règle (`scopeTargetId`, selon la portée : une équipe, un entraîneur, un gymnase) appartient au club
+     * ET à la saison de la requête, jugée sur l'état FINAL, à la création comme à la mise à jour. Aucune clé étrangère ne
+     * tient cette colonne : la lecture sous les filtres tenant et saison (`findOneBy`, jamais `find()` qui sert l'identity
+     * map et saute les filtres) rend null pour l'objet d'un autre club ou d'une autre saison, qui se signale inconnu
+     * (422). Une fermeture garde son propre message ({@see assertClosedVenueBelongsToTheClub}).
+     */
+    private function assertScopeTargetBelongsToTheClub(Constraint $entity): void
+    {
+        $targetId = $entity->getScopeTargetId();
+        if (null === $targetId || ConstraintScope::CLUB === $entity->getScope() || $this->isVenueClosed($entity)) {
+            return;
+        }
+        [$class, $message] = match ($entity->getScope()) {
+            ConstraintScope::TEAM => [Team::class, 'Équipe inconnue pour ce club.'],
+            ConstraintScope::COACH => [Coach::class, 'Entraîneur inconnu pour ce club.'],
+            default => [Venue::class, 'Gymnase inconnu pour ce club.'],
+        };
+        if (null === $this->entityManager->getRepository($class)->findOneBy(['id' => $targetId])) {
+            $this->refuse($message);
+        }
+    }
+
+    /**
      * D1 — « préférer ce gymnase » (preferredVenueId) est TOUJOURS une préférence
      * (PREFERRED) : jamais un must. L'obligatoire, c'est le mode « impose »
      * (forcedVenueId). On refuse à la SOURCE une préférence de gymnase épinglée
@@ -253,7 +336,7 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             return;
         }
         if (ConstraintFamily::FACILITY === $entity->getFamily()
-            && ConstraintRuleType::HARD === $entity->getRuleType()
+            && RuleIntensity::HARD === $entity->getRuleType()
         ) {
             $this->refuse('Une préférence de gymnase ne peut pas être obligatoire — choisissez « impose ».');
         }
@@ -292,9 +375,9 @@ class ConstraintStateProcessor extends AbstractStateProcessor
      * rétro-compat stricte — un tag inconnu y reste un NO-OP + warning au build. La nouvelle
      * forme seule (présence de `targetTags`/`excludeTags`) déclenche ce contrôle.
      *
-     * Comme `assertVenuesExist`, on s'appuie sur le `TenantFilter` (listener priorité 7,
-     * après le firewall) : la lecture est déjà bornée au club courant, un tag d'un autre
-     * club se signale INCONNU, jamais « interdit ».
+     * Un groupe est un nom du catalogue fermé, le même pour tous les clubs : il est connu même
+     * quand aucune étiquette n'est enregistrée (elles se calculent à la lecture). Le refus
+     * « ne désigne aucune équipe » couvre alors le club sans équipe dans ce groupe.
      *
      * @param array<string, mixed> $config
      */
@@ -316,9 +399,9 @@ class ConstraintStateProcessor extends AbstractStateProcessor
             return;
         }
 
-        // Groupe inconnu du club → 422 (le TenantFilter borne au club courant).
+        // Nom hors du catalogue → 422.
         foreach ([...TeamTagResolver::targetTagNames($config), ...TeamTagResolver::excludeTagNames($config)] as $tagName) {
-            if (!$this->entityManager->getRepository(TeamTag::class)->findOneBy(['name' => $tagName]) instanceof TeamTag) {
+            if (!$this->tagService->isCatalogName($tagName)) {
                 throw new UnprocessableEntityHttpException(\sprintf('Le groupe « %s » n\'existe pas dans ce club.', $tagName));
             }
         }
@@ -405,8 +488,10 @@ class ConstraintStateProcessor extends AbstractStateProcessor
         return ConstraintFamily::tryFrom($value ?? '') ?? throw $this->unknownEnumValue('family', $value, ConstraintFamily::values());
     }
 
-    private function parseRuleType(?string $value): ConstraintRuleType
+    private function parseRuleType(?string $value): RuleIntensity
     {
-        return ConstraintRuleType::tryFrom($value ?? '') ?? throw $this->unknownEnumValue('ruleType', $value, ConstraintRuleType::values());
+        $accepted = RuleIntensity::withoutOff();
+
+        return null !== $value && \in_array($value, $accepted, true) ? RuleIntensity::from($value) : throw $this->unknownEnumValue('ruleType', $value, $accepted);
     }
 }

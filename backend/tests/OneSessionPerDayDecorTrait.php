@@ -23,7 +23,9 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Le décor des tests « une séance par jour » : deux gymnases nommés (Armand, JDR), des cases le
@@ -102,7 +104,7 @@ trait OneSessionPerDayDecorTrait
      */
     private function reservation(array $ctx, ?string $teamId, string $venueId, int $day, string $start): string
     {
-        $reservation = (new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])
+        $reservation = (new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(static::getContainer(), $ctx['seasonId']))
             ->setTeamId($teamId)->setVenueId($venueId)->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90);
         $this->em->persist($reservation);
@@ -119,10 +121,13 @@ trait OneSessionPerDayDecorTrait
     private function dailyCap(array $ctx, string $teamId, int $cap): void
     {
         $this->scopeGucToClub($ctx['clubId']);
-        $team = $this->em->getRepository(Team::class)->find($teamId);
-        self::assertInstanceOf(Team::class, $team);
-        $team->setMaxSessionsPerDay($cap);
-        $this->em->flush();
+        $composition = static::getContainer()->get(PlanComposition::class);
+        $composition->socleLinesOf([$teamId])[$teamId]->setMaxSessionsPerDay($cap);
+        // Lot 4, PR 3a : un plan de période garde le plafond de sa naissance ; le décor d'une période y porte le réglage.
+        if (null !== $ctx['planId']) {
+            $composition->lineOf($ctx['planId'], $teamId)->setMaxSessionsPerDay($cap);
+        }
+        static::getContainer()->get(EntityManagerInterface::class)->flush();
     }
 
     /**
@@ -133,7 +138,7 @@ trait OneSessionPerDayDecorTrait
     private function extraWindow(array $ctx, string $venueId, int $day, string $start, int $durationMinutes = 90): void
     {
         $this->scopeGucToClub($ctx['clubId']);
-        $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setVenueId($venueId)->setSchedulePlanId($ctx['planId'])
+        $this->em->persist((new VenueTrainingSlot)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setVenueId($venueId)->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(static::getContainer(), $ctx['seasonId']))
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes($durationMinutes)->setCapacity(3));
         $this->em->flush();
     }
@@ -146,11 +151,11 @@ trait OneSessionPerDayDecorTrait
      */
     private function group(array $ctx, array $teamIds, int $commonSessions = 1): string
     {
-        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])->setCommonSessions($commonSessions);
+        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(static::getContainer(), $ctx['seasonId']))->setCommonSessions($commonSessions);
         $this->em->persist($block);
         $this->em->flush();
         foreach ($teamIds as $teamId) {
-            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'])->setBlockId($block->getId())->setTeamId($teamId));
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(static::getContainer(), $ctx['seasonId']))->setBlockId($block->getId())->setTeamId($teamId));
         }
         $this->em->flush();
 
@@ -180,7 +185,7 @@ trait OneSessionPerDayDecorTrait
 
         $venueIds = [];
         foreach (['Armand', 'JDR'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
             $this->em->persist($venue);
             $this->em->flush();
             $venueIds[$name] = $venue->getId();
@@ -191,15 +196,17 @@ trait OneSessionPerDayDecorTrait
             ['Armand', 3, '18:00'],
         ];
         foreach ($windows as [$name, $day, $start]) {
-            $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setVenueId($venueIds[$name])
+            $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(static::getContainer(), $seasonId))->setVenueId($venueIds[$name])
                 ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(3));
         }
 
         $teamIds = [];
         foreach (['U15', 'U18', 'U20'] as $name) {
-            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSessionsPerWeek(3)
+            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)
                 ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
             $this->em->persist($team);
+            $this->em->flush();
+            static::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 3]]);
             $this->em->flush();
             $teamIds[$name] = $team->getId();
         }

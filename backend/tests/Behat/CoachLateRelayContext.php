@@ -94,17 +94,19 @@ final class CoachLateRelayContext extends BaseContext
     #[Given('le trajet entre le Mont Blanc et le Louison Bobet est de 15 minutes')]
     public function leTrajetEstDeQuinzeMinutes(): void
     {
-        [$a, $b] = $this->montBlancId < $this->louisonBobetId ? [$this->montBlancId, $this->louisonBobetId] : [$this->louisonBobetId, $this->montBlancId];
+        // Le temps de trajet vit dans la saison des deux gymnases (plus petit gymnase d'abord).
+        $venues = [$this->montBlancId, $this->louisonBobetId];
+        sort($venues, \SORT_STRING);
         $id = $this->uuid();
         $this->dbalExec(
             \sprintf(
                 'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, walking_minutes)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'%s\', \'%s\', 15)',
+                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', (SELECT season_id FROM venue WHERE id=\'%s\'), \'%s\', \'%s\', 15)',
                 $id,
                 $this->clubId,
-                $this->seasonId,
-                $a,
-                $b,
+                $venues[0],
+                $venues[0],
+                $venues[1],
             ),
             admin: true,
         );
@@ -175,7 +177,9 @@ final class CoachLateRelayContext extends BaseContext
             }
         }
         foreach ($this->apiCreated as $path) {
-            $this->apiDelete($path, $this->token);
+            [$route, $id] = explode('/', $path, 2);
+            \assert(\in_array($route, ['teams', 'venues', 'coaches'], true));
+            $this->apiDeleteConfirmed($route, $id, $this->token);
         }
     }
 
@@ -205,8 +209,8 @@ final class CoachLateRelayContext extends BaseContext
         $slotId = $this->uuid();
         $this->dbalExec(
             \sprintf(
-                'INSERT INTO venue_training_slot (id, version, created_at, updated_at, club_id, season_id, venue_id, day_of_week, start_time, duration_minutes, capacity)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'%s\', 2, \'%s:00\', %d, 1)',
+                'INSERT INTO venue_training_slot (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, venue_id, day_of_week, start_time, duration_minutes, capacity)'
+                . ' VALUES (\'%1$s\', 1, now(), now(), \'%2$s\', \'%3$s\', (SELECT id FROM schedule_plan WHERE season_id = \'%3$s\' AND type = \'SEASON\'), \'%4$s\', 2, \'%5$s:00\', %6$d, 1)',
                 $slotId,
                 $this->clubId,
                 $this->seasonId,
@@ -222,7 +226,7 @@ final class CoachLateRelayContext extends BaseContext
         $this->dbalExec(
             \sprintf(
                 'INSERT INTO reservation (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, team_id, label, venue_id, day_of_week, start_time, duration_minutes, coach_late_tolerance_minutes)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', NULL, \'%s\', NULL, \'%s\', 2, \'%s:00\', %d, 0)',
+                . ' VALUES (\'%1$s\', 1, now(), now(), \'%2$s\', \'%3$s\', (SELECT id FROM schedule_plan WHERE season_id = \'%3$s\' AND type = \'SEASON\'), \'%4$s\', NULL, \'%5$s\', 2, \'%6$s:00\', %7$d, 0)',
                 $resaId,
                 $this->clubId,
                 $this->seasonId,

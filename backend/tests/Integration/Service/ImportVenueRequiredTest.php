@@ -21,10 +21,14 @@ use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
 use App\Enum\SeasonStatus;
 use App\Exception\ImportRejectedException;
+use App\Plans\PlanComposition;
 use App\Service\FbiFixtureImporter;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -77,6 +81,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ImportVenueRequiredTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     /** Un samedi FUTUR : un championnat non commencé (aucune échéance, aucun match joué). */
@@ -147,7 +154,7 @@ final class ImportVenueRequiredTest extends WebTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'MAP-1']);
         self::assertInstanceOf(Fixture::class, $fixture);
         self::assertSame($venue->getId(), $fixture->getVenueId(), 'le domicile naît avec le gymnase apparié');
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus(), 'apparier ne place jamais la rencontre');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em), 'apparier ne place jamais la rencontre');
 
         $fresh = $this->em->find(Venue::class, $venue->getId());
         self::assertInstanceOf(Venue::class, $fresh);
@@ -176,7 +183,7 @@ final class ImportVenueRequiredTest extends WebTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'VAL-1']);
         self::assertInstanceOf(Fixture::class, $fixture);
-        self::assertSame(FixtureStatus::VALIDATED, $fixture->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture, $this->em));
     }
 
     /** L'import n'invente JAMAIS un gymnase : l'appariement rattache un gymnase EXISTANT, le compte ne bouge pas. */
@@ -285,7 +292,7 @@ final class ImportVenueRequiredTest extends WebTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'NEU-1']);
         self::assertInstanceOf(Fixture::class, $fixture);
         self::assertSame(FixtureHomeAway::HOME, $fixture->getHomeAway(), 'un terrain neutre reste un domicile');
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em));
         self::assertNull($fixture->getVenueId(), 'un terrain neutre n\'a pas de gymnase du club');
         self::assertSame(FixtureUnplacedReason::NEUTRAL_GROUND, $fixture->getUnplacedReason());
         self::assertSame(FixtureReviewState::REVIEWED, $fixture->getReviewState(), 'un terrain neutre naît traité (rien à placer)');
@@ -315,7 +322,7 @@ final class ImportVenueRequiredTest extends WebTestCase
         $this->em->clear();
         $stillPlaced = $this->em->find(Fixture::class, $placedId);
         self::assertInstanceOf(Fixture::class, $stillPlaced);
-        self::assertSame(FixtureStatus::PLACED, $stillPlaced->getStatus(), 'un domicile déjà placé ne devient jamais neutre');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($stillPlaced, $this->em), 'un domicile déjà placé ne devient jamais neutre');
         self::assertSame($venue->getId(), $stillPlaced->getVenueId(), 'le placé garde son gymnase');
         self::assertNull($stillPlaced->getUnplacedReason());
 
@@ -565,6 +572,7 @@ final class ImportVenueRequiredTest extends WebTestCase
         $fixture->setClubId($clubId);
         $fixture->setSeasonId($seasonId);
         $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $clubId, $seasonId));
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adv Placé');
@@ -572,7 +580,7 @@ final class ImportVenueRequiredTest extends WebTestCase
         $fixture->setFbiVenueLabel($fbiLabel);
         $fixture->setVenueId($venueId);
         $fixture->setKickoffTime(new DateTimeImmutable($kickoff));
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable('2026-09-16 10:00:00'));
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable('2026-09-16 10:00:00'), $this->em);
         $this->em->persist($fixture);
         $this->em->flush();
 
@@ -581,11 +589,7 @@ final class ImportVenueRequiredTest extends WebTestCase
 
     private function createVenue(string $clubId, string $seasonId, string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($clubId);
-        $venue->setSeasonId($seasonId);
-        $venue->setName($name);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($clubId, $seasonId, $name);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -624,9 +628,10 @@ final class ImportVenueRequiredTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SF3');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

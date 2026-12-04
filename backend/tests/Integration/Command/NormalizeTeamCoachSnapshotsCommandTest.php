@@ -8,19 +8,25 @@ use App\Command\NormalizeTeamCoachSnapshotsCommand;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Coach;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\TenantGucTrait;
 use Closure;
@@ -53,6 +59,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -105,6 +112,28 @@ final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
         $version = $this->reload($f);
         self::assertSame(ScheduleConstraintBuilder::structureHash($version->getSnapshotData()), $version->getSnapshotHash(), 'empreinte recalculée depuis le snapshot');
         self::assertSame($this->currentHash($f), $version->getSnapshotHash(), 'structure inchangée : plus de bannière « vos données ont changé »');
+    }
+
+    /**
+     * Lot 5, PR 2 — le réalignement passe par le point d'entrée unique de l'empreinte, avec la règle de trajet que la
+     * version a vue (sa copie du froid) : un club à règle NON par défaut, structure inchangée, n'est pas périmé après la
+     * commande. Avec la seule empreinte de la demande, rejouer la commande ferait paraître périmés ses plannings.
+     */
+    public function testAVersionWithANonDefaultTravelRuleIsNotStaleAfterTheCommand(): void
+    {
+        $f = $this->seedLegacyVersion();
+        $this->scopeGucToClub($f['clubId']);
+        $this->em->persist((new ImplicitRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])->setSchedulePlanId($f['planId'])
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(35, 20)));
+        $this->em->flush();
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($this->reload($f), $states->capture($f['planId']));
+        $this->em->flush();
+        self::assertNotNull($states->travelRuleOfVersion($f['scheduleId']), 'témoin : la copie porte la règle de trajet');
+
+        $this->runCommand()->assertCommandIsSuccessful();
+
+        self::assertSame($this->currentHash($f), $this->reload($f)->getSnapshotHash(), 'règle de trajet non par défaut, structure inchangée : la version normalisée n\'est pas périmée');
     }
 
     /** Variante période : un plan de période suit la même règle que le socle. */
@@ -466,7 +495,7 @@ final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
     {
         $f = $this->seedClubWithLink();
         $this->cachePool()->invalidateTags([ScheduleConstraintBuilder::cacheTag($f['clubId'])]);
-        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($f['clubId'], $f['seasonId']);
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($f['seasonId']));
         $this->primedCaches[] = [$f['clubId'], $f['seasonId']];
         $snapshot = $this->legacySnapshot($payload);
 
@@ -482,7 +511,7 @@ final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2025-12-20'))->setEndDate(new DateTimeImmutable('2026-01-04'));
         $this->em->persist($entry);
         $planId = $this->planIdOf($entry);
-        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPeriodPlan($f['clubId'], $f['seasonId'], $planId, $entry);
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan($planId);
         $snapshot = $this->legacySnapshot($payload);
         $schedule = (new Schedule)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])
             ->setName('Période')->setStatus(ScheduleStatus::COMPLETED)
@@ -549,7 +578,7 @@ final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
         $this->em->flush();
 
         $team = $this->persistTeam($club->getId(), $season->getId(), 'Seniors A');
-        $coach = (new Coach)->setClubId($club->getId())->setSeasonId($season->getId())->setFirstName('Karim')->setLastName('Benali');
+        $coach = $this->newCoach($club->getId(), $season->getId(), 'Karim', 'Benali');
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($club->getId())->setSeasonId($season->getId())
@@ -564,6 +593,8 @@ final class NormalizeTeamCoachSnapshotsCommandTest extends KernelTestCase
         $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
 
         return $team;
     }

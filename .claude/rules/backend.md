@@ -50,7 +50,9 @@ Ce fichier ne remplace pas `backend/AGENTS.md` : référence du domaine, à lire
     avant `api:openapi:export`) ; le cache de métadonnées API Platform peut survivre à `cache:clear` :
     `rm -rf var/cache/*` dans php-fpm, puis ré-export.
   - **`BaseContext::dbalScalar` (Behat)** rend `''` sur un `SELECT` sans ligne : `''` veut dire « absent »,
-    jamais une valeur ; pour vérifier une absence, préférer `COUNT(*)` (toujours une ligne).
+    jamais une valeur ; pour vérifier une absence, préférer `COUNT(*)` (toujours une ligne). Il saute aussi
+    toute valeur faite uniquement de tirets (le séparateur du tableau de `dbal:run-sql`) : une colonne qui peut
+    valoir `-` se lit par un autre repère (`'aucun'`, jamais `'-'`).
   - **`messenger-worker` garde le code chargé à son démarrage** (sortie par `--time-limit=3600` ou
     `cache:clear`, `restart: unless-stopped` le relance) : après un changement de handler/service de la
     génération async, `docker compose restart messenger-worker`. `restart php-fpm` change son IP et

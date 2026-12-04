@@ -16,6 +16,7 @@ use App\Service\Geo\IgnRoutingClient;
 use App\Service\Geo\VenueTravelTimeAutofillService;
 use App\Service\SeasonResolver;
 use App\Service\TravelComputeLock;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\Double\IgnRoutingHttpClientStub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -39,6 +40,7 @@ use Symfony\Component\Clock\MockClock;
 #[Group('integration')]
 final class VenueTravelTimeAutofillTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -54,9 +56,7 @@ final class VenueTravelTimeAutofillTest extends WebTestCase
 
         // Une valeur MANUAL POSÉE d'avance sur la voiture du couple A–B, walking laissé nul.
         [$lo, $hi] = $this->normalize($a->getId(), $b->getId());
-        $manual = (new VenueTravelTime)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setVenueAId($lo)->setVenueBId($hi)
+        $manual = VenueTravelTime::between($club->getId(), $a->getSeasonId(), $a->getId(), $b->getId())
             ->setDrivingMinutes(15)->setDrivingSource(VenueTravelTimeSource::MANUAL);
         $this->em->persist($manual);
         $this->em->flush();
@@ -85,6 +85,55 @@ final class VenueTravelTimeAutofillTest extends WebTestCase
         self::assertSame(VenueTravelTimeSource::AUTO, $ac->getDrivingSource());
         self::assertSame(IgnRoutingHttpClientStub::WALKING_MINUTES, $ac->getWalkingMinutes());
         self::assertSame(VenueTravelTimeSource::AUTO, $ac->getWalkingSource());
+    }
+
+    /**
+     * Lot 6, PR 7b : le temps de trajet vit dans sa saison, entre deux gymnases. Le calcul lancé depuis la saison
+     * suivante remplit les lignes de la saison suivante seule : la saisie à la main de la saison en cours (15 minutes en
+     * voiture, vélo vide) n'est ni écrasée ni complétée.
+     */
+    public function testTheComputationOfOneSeasonNeverTouchesAnother(): void
+    {
+        [$club, $user, $current] = $this->createClubUser('seasons');
+        $year = SeasonResolver::seasonYear(new DateTimeImmutable('today')) + 1;
+        $next = (new Season)->setClubId($club->getId())->setName((string) $year)
+            ->setStartDate(new DateTimeImmutable($year . '-08-01'))->setEndDate(new DateTimeImmutable(($year + 1) . '-07-15'))
+            ->setStatus(SeasonStatus::DRAFT)->setTransitionData([]);
+        $this->em->persist($next);
+        $this->em->flush();
+        $a = $this->geoVenue($club, $current, 'A', '45.750000', '4.850000');
+        $b = $this->geoVenue($club, $current, 'B', '45.760000', '4.860000');
+        $nextA = $this->geoVenue($club, $next, 'A', '45.750000', '4.850000');
+        $nextB = $this->geoVenue($club, $next, 'B', '45.760000', '4.860000');
+
+        $this->client->request('POST', '/api/venue_travel_times', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json', 'HTTP_X-Season-Id' => $current->getId()], json_encode([
+            'venueAId' => $a->getId(), 'venueBId' => $b->getId(), 'drivingMinutes' => 15,
+        ], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201);
+        $manualId = $this->responseData()['id'] ?? null;
+
+        $this->scopeGucToClub($club->getId());
+        self::getContainer()->get(VenueTravelTimeAutofillService::class)->autofill($club->getId(), $next->getId());
+        $this->em->clear();
+
+        $fields = ['id' => 'id', 'venueAId' => 'venueAId', 'venueBId' => 'venueBId', 'drivingMinutes' => 'drivingMinutes', 'drivingSource' => 'drivingSource', 'walkingMinutes' => 'walkingMinutes', 'walkingSource' => 'walkingSource'];
+        $nextRows = $this->servedIn($user, $next);
+        self::assertCount(1, $nextRows, 'la saison suivante a sa ligne, calculée');
+        [$lo, $hi] = $this->normalize($nextA->getId(), $nextB->getId());
+        self::assertNotSame($manualId, $nextRows[0]['id'] ?? null, 'une ligne à elle');
+        self::assertSame(
+            [$lo, $hi, IgnRoutingHttpClientStub::DRIVING_MINUTES, 'AUTO', IgnRoutingHttpClientStub::WALKING_MINUTES, 'AUTO'],
+            [$nextRows[0]['venueAId'] ?? null, $nextRows[0]['venueBId'] ?? null, $nextRows[0]['drivingMinutes'] ?? null, $nextRows[0]['drivingSource'] ?? null, $nextRows[0]['walkingMinutes'] ?? null, $nextRows[0]['walkingSource'] ?? null],
+            'entre les gymnases de la saison suivante, les deux modes calculés',
+        );
+        $currentRows = $this->servedIn($user, $current);
+        self::assertCount(1, $currentRows);
+        [$currentLo, $currentHi] = $this->normalize($a->getId(), $b->getId());
+        self::assertSame(
+            ['id' => $manualId, 'venueAId' => $currentLo, 'venueBId' => $currentHi, 'drivingMinutes' => 15, 'drivingSource' => 'MANUAL', 'walkingMinutes' => null, 'walkingSource' => null],
+            array_map(static fn (string $field): mixed => $currentRows[0][$field] ?? null, $fields),
+            'la saisie à la main de la saison en cours n\'est ni écrasée ni complétée par le calcul de la suivante',
+        );
     }
 
     public function testTheEndpointQueuesTheComputationInsteadOfRunningItInline(): void
@@ -193,28 +242,44 @@ final class VenueTravelTimeAutofillTest extends WebTestCase
         return $row;
     }
 
+    /** Le temps de la saison entre les deux gymnases. */
     private function travelRowOrNull(Club $club, string $lo, string $hi): ?VenueTravelTime
     {
         $this->scopeGucToClub($club->getId());
         $this->em->clear();
+        $venueA = $this->em->find(Venue::class, $lo);
+        $venueB = $this->em->find(Venue::class, $hi);
+        self::assertInstanceOf(Venue::class, $venueA);
+        self::assertInstanceOf(Venue::class, $venueB);
+        $couple = VenueTravelTime::between($club->getId(), $venueA->getSeasonId(), $venueA->getId(), $venueB->getId());
 
-        return $this->em->getRepository(VenueTravelTime::class)->findOneBy(['venueAId' => $lo, 'venueBId' => $hi]);
+        return $this->em->getRepository(VenueTravelTime::class)->findOneBy(['venueAId' => $couple->getVenueAId(), 'venueBId' => $couple->getVenueBId()]);
     }
 
     private function geoVenue(Club $club, Season $season, string $name, ?string $latitude, ?string $longitude): Venue
     {
         $this->scopeGucToClub($club->getId());
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
-        $venue->setLatitude($latitude);
-        $venue->setLongitude($longitude);
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
+        $this->managedVenue($venue)->setLatitude($latitude)->setLongitude($longitude);
         $this->em->persist($venue);
         $this->em->flush();
 
         return $venue;
+    }
+
+    /**
+     * Les temps de trajet que la fenêtre des trajets lit dans une saison (`X-Season-Id`).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function servedIn(User $user, Season $season): array
+    {
+        $this->client->request('GET', '/api/venue_travel_times', [], [], $this->authHeaders($user) + ['HTTP_X-Season-Id' => $season->getId()]);
+        self::assertResponseIsSuccessful();
+        $rows = $this->responseData()['member'] ?? [];
+        self::assertIsArray($rows);
+
+        return array_values(array_filter($rows, 'is_array'));
     }
 
     /**

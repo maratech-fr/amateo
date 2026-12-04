@@ -16,7 +16,6 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
@@ -24,7 +23,10 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,7 +42,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
  * La spec l'exige ainsi — « le calcul en isolation ne suffit pas : un test qui
  * alimente lui-même la valeur qu'il prétend vérifier ne garde rien ».
  *
- * Les nombres viennent du PAYLOAD (`buildForClubSeason` / `buildForPeriodPlan`),
+ * Les nombres viennent du PAYLOAD (`buildForPlan`),
  * jamais d'un recalcul à la main — trois tentatives sont mortes là-dessus. Le cas
  * période le PROUVE : la demande y est modifiée par une surcharge de séances
  * (`TeamPeriodOverride`) et l'offre par la grille POSSÉDÉE par le plan — deux
@@ -50,6 +52,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 #[Group('security')]
 final class RecapCapacityWarningTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -214,14 +217,9 @@ final class RecapCapacityWarningTest extends WebTestCase
 
         // La période : l'équipe passe à 2 séances ; sa grille possédée est la COPIE de la
         // saison (2 créneaux à capacité 1), prise par provisionPeriodPlan à la naissance.
-        $override = new TeamPeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setTeamId($team->getId());
-        $override->setIsActive(true);
+        $override = self::getContainer()->get(PlanComposition::class)->lineOf($planId, $team->getId());
+        $override->setParticipating(true);
         $override->setSessionsPerWeek(2);
-        $this->em->persist($override);
         $this->em->flush();
 
         $body = $this->validate($user, $club, $entry->getId());
@@ -312,6 +310,7 @@ final class RecapCapacityWarningTest extends WebTestCase
         $sport->setIsActive(true);
         $this->em->persist($sport);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $category = new SportCategory;
         $category->setClubId($club->getId());
@@ -346,9 +345,10 @@ final class RecapCapacityWarningTest extends WebTestCase
         $team->setSportCategoryId($this->category->getId());
         $team->setPriorityTierId(1);
         $team->setName('Équipe ' . uniqid());
-        $team->setSessionsPerWeek($sessionsPerWeek);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
         $this->em->flush();
 
         return $team;
@@ -356,11 +356,7 @@ final class RecapCapacityWarningTest extends WebTestCase
 
     private function venue(Club $club, Season $season, string $name = 'Gymnase capacité'): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         // canSplit : les capacités > 1 des créneaux comptent (sinon bridées à 1 — c'est
         // exactement le réglage que la tentative n° 2 avait raté en recalculant à la main).
         $venue->setCanSplit(true);
@@ -383,7 +379,7 @@ final class RecapCapacityWarningTest extends WebTestCase
         // Toujours SAISONNIER : la grille d'une période est la COPIE que `planIdOf` prend à
         // la naissance du plan — en fabriquer une ici produirait un créneau que ce geste n'a
         // pas créé, donc un état impossible en production (revue #341).
-        $slot->setSchedulePlanId(null);
+        $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $this->em->persist($slot);
         $this->em->flush();
     }
@@ -393,6 +389,7 @@ final class RecapCapacityWarningTest extends WebTestCase
         $reservation = new Reservation;
         $reservation->setClubId($club->getId());
         $reservation->setSeasonId($season->getId());
+        $reservation->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $reservation->setVenueId($venue->getId());
         $reservation->setTeamId($team->getId());
         $reservation->setDayOfWeek(1);
@@ -419,7 +416,7 @@ final class RecapCapacityWarningTest extends WebTestCase
 
     /**
      * Un bloc de mutualisation {équipes} avec ses séances communes, ancré au SOCLE
-     * (`schedulePlanId = null`) — ce que `buildForClubSeason` lit pour le payload de saison.
+     * (`schedulePlanId = null`) — ce que `buildForPlan` lit pour le payload de saison.
      *
      * @param list<Team> $teams
      */
@@ -428,7 +425,7 @@ final class RecapCapacityWarningTest extends WebTestCase
         $block = new SharedTrainingBlock;
         $block->setClubId($club->getId());
         $block->setSeasonId($season->getId());
-        $block->setSchedulePlanId(null);
+        $block->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $block->setCommonSessions($commonSessions);
         $this->em->persist($block);
 
@@ -436,7 +433,7 @@ final class RecapCapacityWarningTest extends WebTestCase
             $member = new SharedTrainingBlockTeam;
             $member->setClubId($club->getId());
             $member->setSeasonId($season->getId());
-            $member->setSchedulePlanId(null);
+            $member->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($team->getId());
             $this->em->persist($member);

@@ -9,7 +9,8 @@ import { frDateWeekdayNoYear } from "@/shared/lib/date";
 import { SESSION_TEXTS } from "@/shared/session/texts";
 import { useToastStore } from "@/shared/stores/toastStore";
 
-import type { AttachVenueLabelResult, FbiIngestionLatest, Fixture, FixtureReviewState, LeagueValidationOutlook, PendingDeviation, ReviewFixturesResult, Venue, VenueLabelInventoryRow } from "./api";
+import type { AttachVenueLabelResult, FbiIngestionLatest, Fixture, FixtureReviewState, LeagueValidationOutlook, PendingDeviation, ReviewFixturesResult, VenueLabelInventoryRow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { ImportPage } from "./ImportPage";
 import { fieldConsequence } from "./lib/deviationConsequence";
 import { weekendKeyOf } from "./lib/weekendGrid";
@@ -17,10 +18,10 @@ import { useMatchesStore } from "./store";
 import { MATCHES_TEXTS } from "./texts";
 
 const {
-  getTeams,
+  listTeams,
   getPriorityTiers,
   getFixtures,
-  getVenues,
+  listVenues,
   getLatestFbiIngestion,
   getFfbbRencontres,
   applyFfbbRencontres,
@@ -31,10 +32,10 @@ const {
   getLeagueValidationOutlook,
   confirmLeagueValidatedFixtures,
 } = vi.hoisted(() => ({
-  getTeams: vi.fn(),
+  listTeams: vi.fn(),
   getPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Fanion", color: null }, { id: 2, label: "A", name: "Réserve", color: null }])),
   getFixtures: vi.fn(),
-  getVenues: vi.fn((): Promise<Venue[]> => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] }])),
+  listVenues: vi.fn((): Promise<Venue[]> => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false }])),
   getLatestFbiIngestion: vi.fn((): Promise<{ latest: FbiIngestionLatest | null }> => Promise.resolve({ latest: null })),
   getFfbbRencontres: vi.fn(),
   applyFfbbRencontres: vi.fn(() => Promise.resolve({ created: 0, updated: 0, unresolvedDeviations: [], depositedAt: "2026-08-24T14:06:00+00:00" })),
@@ -46,7 +47,11 @@ const {
   confirmLeagueValidatedFixtures: vi.fn(() => Promise.resolve({ confirmed: 0 })),
 }));
 
-vi.mock("./api", () => ({ getTeams, getPriorityTiers, getFixtures, getVenues, getLatestFbiIngestion, getFfbbRencontres, applyFfbbRencontres, reviewFixtures, resolveFixtureDeviation, attachVenueLabel, getVenueLabelInventory, getLeagueValidationOutlook, confirmLeagueValidatedFixtures, getCompetitions: () => Promise.resolve([]) }));
+vi.mock("./api", () => ({ getPriorityTiers, getFixtures, getLatestFbiIngestion, getFfbbRencontres, applyFfbbRencontres, reviewFixtures, resolveFixtureDeviation, attachVenueLabel, getVenueLabelInventory, getLeagueValidationOutlook, confirmLeagueValidatedFixtures, getCompetitions: () => Promise.resolve([]) }));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams,
+  listVenues,
+}));
 // Chantier Membre (PR 2) : `useCanManage` piloté par cas (gestionnaire par défaut) ; le reste de la session reste réel.
 const session = vi.hoisted(() => ({ canManage: true }));
 vi.mock("@/shared/session/queries", async (importOriginal) => ({
@@ -62,8 +67,8 @@ function httpError(status: number, body: unknown): HTTPError {
 }
 
 const teams = [
-  { id: "team-1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-  { id: "team-2", name: "SF2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 2, tierOrder: 0 },
+  { id: "team-1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+  { id: "team-2", name: "SF2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
 ];
 
 let seq = 0;
@@ -98,9 +103,9 @@ const dateDev: PendingDeviation = { field: "date", appValue: "2026-12-05", sourc
 const autoDev: PendingDeviation = { field: "kickoff", appValue: "15:00", sourceValue: "16:00", channel: "FFBB_API", seenAt: "2026-10-01T00:00:00+00:00", autoApplied: true };
 
 function renderPage(fixtures: Fixture[], route = "/matchs/importer") {
-  getTeams.mockResolvedValue(teams);
+  listTeams.mockResolvedValue(teams);
   getFixtures.mockResolvedValue(fixtures);
-  getVenues.mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] }]);
+  listVenues.mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false }]);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
     [
@@ -126,7 +131,7 @@ beforeEach(() => {
   getLatestFbiIngestion.mockResolvedValue({ latest: null });
   applyFfbbRencontres.mockResolvedValue({ created: 0, updated: 0, unresolvedDeviations: [], depositedAt: "2026-08-24T14:06:00+00:00" });
   reviewFixtures.mockResolvedValue({ reviewed: 1, skipped: [] });
-  getVenues.mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] }]);
+  listVenues.mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false }]);
   attachVenueLabel.mockResolvedValue({ venueId: "venue-1", label: "GYMNASE MATEO", attached: 2 });
   getLeagueValidationOutlook.mockResolvedValue({ matured: [], toTreat: [], missingDeadline: [], totalValidatable: 0, swept: 0 });
   confirmLeagueValidatedFixtures.mockResolvedValue({ confirmed: 0 });

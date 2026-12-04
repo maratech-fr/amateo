@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Reservation, Team, TeamSoloBudget } from "../api";
+import type { Reservation, TeamSoloBudget } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { completedGroupCaseCount, type GroupLike, offerableGroups, postedGroupOnSlot } from "./groupReservation";
 
 const team = (id: string, name: string, sessionsPerWeek = 2): Team => ({ id, name, priorityTierId: 1, tierOrder: 0, sessionsPerWeek, sportCategoryId: "c" }) as Team;

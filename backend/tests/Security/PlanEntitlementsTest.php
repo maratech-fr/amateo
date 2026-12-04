@@ -4,37 +4,67 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
+use App\Access\DemoRegime;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\Fixture;
+use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Entity\User;
+use App\Enum\ClubRole;
+use App\Enum\CompetitionType;
+use App\Enum\FixtureHomeAway;
+use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
-use App\EventListener\CreditBudgetSubscriber;
 use App\Exception\ImportRejectedException;
+use App\Plans\PlanComposition;
+use App\Repository\ClubSubscriptionRepository;
+use App\Repository\SubscriptionPlanRepository;
+use App\Repository\SubscriptionPlanTierRepository;
 use App\Service\Basketball\FfbbExcelImporter;
-use App\Service\OutputCreditLedger;
+use App\Service\BrandAssets;
+use App\Service\ManagementAccessGuard;
+use App\Service\PdfGenerator;
 use App\Service\PlanEntitlements;
+use App\Service\ProductIdentity;
+use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
+use App\Service\SocleGuard;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionClass;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Component\RateLimiter\RateLimiterFactory;
+use Symfony\Component\Routing\RouterInterface;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
 
 /**
  * NR P1-3 PR B — LE modèle d'offres, gardé. Deux axes structurants (§7.1) :
@@ -43,24 +73,35 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
  *    solve à l'épuisement, décompte au SUCCÈS, pool PAR CLUB (partagé entre gestionnaires,
  *    isolé entre clubs — même exigence que P4-45), un refus AMONT ne brûle rien, et
  *    payant/bêta/démo ne sont JAMAIS bridés ;
- *  · auth & memberships / périmètre — les CAPS PAYANTS aux portes de création d'équipes :
- *    Découverte crée librement (aucun cap), Essentiel refuse au-delà de 20 et Club au-delà de 34
- *    en nommant le palier supérieur, Grand club n'a aucun cap (grille 20 / 34 / 35+), l'import
- *    Excel au-delà du cap est refusé avec décompte.
+ *  · auth & memberships / périmètre — le PLAFOND D'ÉQUIPES du palier de l'offre complète, aux
+ *    portes de création (lot 8, PR 2) : Découverte et Bêta n'ont pas de palier (aucun plafond),
+ *    le palier 1 refuse au-delà de 20 et le palier 2 au-delà de 34 en annonçant le palier suivant,
+ *    le palier 3 n'a aucun plafond ; les équipes désactivées comptent ; l'import Excel au-delà du
+ *    palier est refusé avec décompte ;
+ *  · au-dessus du palier, plus de sorties (lot 8, PR 3) : les sept fonctions à sortie refusées 403
+ *    avec le message du dépassement, rien en file ; le rôle et le module fermé répondent avant le
+ *    palier ; consulter, charger une version et télécharger un PDF produit restent ouverts ; la
+ *    saison qui juge est celle de la requête (abus de saison). L'enchaînement de bout en bout :
+ *    `features/au-dessus-du-palier-plus-de-sorties.feature`.
  *
  * Plus l'invisibilité de la bêta (superadmin-only) jusqu'en GET item (finding revue sécu).
  *
- * L'ENFORCEMENT du décompte vit dans {@see CreditBudgetSubscriber} : le refus (kernel.request)
- * s'observe par HTTP réel (il précède le contrôleur, donc AUCUN moteur n'est touché) ; le
- * décompte (kernel.response, 2xx) s'observe en pilotant le subscriber sur une réponse
- * synthétique — car les 4 routes de sortie appellent toutes le moteur/worker en cas de 2xx
- * (transport `sync://` en test), inatteignable ici.
+ * Le refus « crédits épuisés » vit dans le contrôle central (`ClubAccessListener`, kernel.request
+ * priorité 4, APRÈS le rôle) : il s'observe par HTTP réel (il précède le contrôleur, AUCUN moteur
+ * n'est touché). Le décompte à la RÉPONSE ne vaut que pour les sorties synchrones (tableur, PDF des
+ * matchs) : il s'observe en envoyant une réponse synthétique à TOUS les écouteurs de
+ * `kernel.response` (le 2xx réel toucherait le worker de rendu). Une sortie asynchrone (solve,
+ * placement, PDF du planning) se décompte à l'obtention, dans le worker :
+ * `MessageHandler/GenerationCreditIsPartOfTheResultTest`, `PlacementCreditIsPartOfTheResultTest`,
+ * `PdfCreditIsTakenOnDeliveryTest`.
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class PlanEntitlementsTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use SubscribesClub;
     use TenantGucTrait;
 
     /** Un id de planning bidon suffit : le refus se joue AVANT le contrôleur (comme ClubQuotaTest). */
@@ -75,12 +116,17 @@ final class PlanEntitlementsTest extends WebTestCase
 
     private ?string $categoryId = null;
 
+    /** @var list<string> le HTML reçu par le double du worker de rendu, dans l'ordre */
+    private array $renderedHtml = [];
+
     // ─────────────────────────── Pool de crédits — refus (HTTP) ───────────────────────────
 
     /** Découverte à 10/10 : les TROIS sortes de sortie sont refusées AVANT le solve, avec message. */
     public function testDecouverteExhaustedRefusesEveryOutputRoute(): void
     {
-        $ctx = $this->seedClub(credits: 10); // Découverte, pool = maxGenerations = 10
+        // Découverte, pool = maxGenerations = 10. Socle en vigueur : sans lui, le module Matchs fermé
+        // répondrait le premier au placement (409, ordre du contrôle central — ClubAccessListenerTest).
+        $ctx = $this->seedClub(credits: 10, settleSocle: true);
 
         $generate = $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate');
         self::assertSame(403, $generate, 'générer sans crédit doit être refusé (403) avant le solve');
@@ -93,6 +139,58 @@ final class PlanEntitlementsTest extends WebTestCase
         self::assertSame(403, $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/export-xlsx'), 'exporter un XLSX sans crédit doit être refusé');
         // Même livrable de sortie : sans cette route dans le pool, l'export des matchs contournerait le mur.
         self::assertSame(403, $this->post($ctx['user'], '/api/fixtures/export-pdf'), 'exporter les matchs sans crédit doit être refusé');
+        // Le comblement d'une période lance un solve : c'est une sortie payante, refusée avant la file.
+        self::assertSame(403, $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/fill'), 'combler sans crédit doit être refusé avant la mise en file');
+        self::assertStringContainsString('gratuites', (string) $this->client->getResponse()->getContent(), 'le refus du comblement porte le message des crédits');
+        self::assertSame(403, $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/regenerate'), 'régénérer sans crédit doit être refusé');
+    }
+
+    /**
+     * « Charger une version » ne lance aucun calcul : ce n'est pas une sortie, un club à sec la garde
+     * (décision fondateur Q13). Le refus éventuel vient du contrôleur (404 sur un id inconnu), jamais
+     * du mur des crédits.
+     */
+    public function testLoadingAVersionIsNotAnOutput(): void
+    {
+        $ctx = $this->seedClub(credits: 10);
+
+        self::assertNotSame(403, $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/load'), 'charger une version n\'est jamais refusé par le mur des crédits');
+    }
+
+    /**
+     * E10 — un Membre d'un club Découverte À SEC qui appelle une sortie réservée au gestionnaire
+     * reçoit le refus du RÔLE, pas celui des crédits : le rôle se juge d'abord (avant le lot 2, le
+     * mur des crédits répondait le premier).
+     */
+    public function testAMemberOfAnExhaustedClubIsRefusedForTheRoleNotTheCredits(): void
+    {
+        $ctx = $this->seedClub(credits: 10);
+        $member = $this->addActiveMember($ctx['club']->getId());
+
+        foreach (['/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate', '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/fill', '/api/fixtures/place'] as $uri) {
+            self::assertSame(403, $this->post($member, $uri), $uri . ' : un Membre est refusé');
+            $body = $this->readableBody();
+            self::assertStringContainsString(ManagementAccessGuard::REFUSAL, $body, $uri . ' : le refus nomme le rôle');
+            self::assertStringNotContainsString('gratuites', $body, $uri . ' : le refus ne parle pas des crédits');
+        }
+    }
+
+    /**
+     * Un Membre qui lance le comblement est refusé (403) sans rien entamer : ni crédit du club, ni
+     * une unité du plafond horaire de génération du club.
+     */
+    public function testAMemberLaunchingTheFillTakesNeitherACreditNorTheHourlyCap(): void
+    {
+        $ctx = $this->seedClub(credits: 0);
+        $member = $this->addActiveMember($ctx['club']->getId());
+        $bucket = 'club-' . $ctx['club']->getId();
+
+        self::assertSame(403, $this->post($member, '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/fill'), 'combler est réservé au gestionnaire');
+        self::assertStringContainsString(ManagementAccessGuard::REFUSAL, $this->readableBody());
+        self::assertSame(0, $this->creditsOf($ctx['club']->getId()), 'le refus d\'un Membre ne prend aucun crédit');
+        $limiter = self::getContainer()->get('limiter.schedule_generation');
+        \assert($limiter instanceof RateLimiterFactory);
+        self::assertSame(5, $limiter->create($bucket)->consume(0)->getRemainingTokens(), 'le refus d\'un Membre n\'entame pas le plafond du club');
     }
 
     /** L'export des matchs consomme le pool commun au succès seulement : un refus 422 ne brûle rien. */
@@ -151,6 +249,53 @@ final class PlanEntitlementsTest extends WebTestCase
         self::assertSame(10, $this->creditsOf($exhausted['club']->getId()), 'le compteur d\'un club ne bouge pas quand un AUTRE club consomme');
     }
 
+    /**
+     * Isolation (lot 8, PR 1) : la ligne d'abonnement d'un club ne donne rien à un autre, même pour la
+     * même année de saison. Témoin : la même ligne lève bien la bride du club qu'elle vise — sinon le
+     * refus du voisin ne prouverait rien.
+     */
+    public function testOneClubsSubscriptionLineGivesNothingToAnotherClub(): void
+    {
+        $entitlements = self::getContainer()->get(PlanEntitlements::class);
+        \assert($entitlements instanceof PlanEntitlements);
+        $subscribed = $this->seedClub(credits: 10);
+        $other = $this->seedClub(credits: 10);
+        $this->subscribeClub($subscribed['club']->getId(), SeasonResolver::seasonYear($subscribed['season']->getStartDate()), 'beta');
+
+        // La ligne se lit sous le locataire du club lu (RLS), comme dans toute requête.
+        $this->scopeGucToClub($subscribed['club']->getId());
+        self::assertFalse($entitlements->outputBudget($subscribed['club'], $subscribed['season'])['restricted'], 'témoin : la ligne Bêta du club lève sa bride');
+        self::assertNotSame(403, $this->post($subscribed['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate'), 'témoin : le club réglé n\'est pas refusé business');
+
+        $this->scopeGucToClub($other['club']->getId());
+        self::assertTrue($entitlements->outputBudget($other['club'], $other['season'])['restricted'], 'la ligne d\'un AUTRE club, même saison, ne lève pas la bride');
+        self::assertSame(403, $this->post($other['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate'), 'un club sans ligne reste en Découverte, crédits épuisés : refusé');
+    }
+
+    /**
+     * Isolation, second angle (lot 8, PR 1) : la lecture de la ligne NOMME le club lu, en plus de la
+     * RLS — sous le locataire du club réglé, la ligne d'un autre club ne se lit pas. Le jumeau
+     * {@see self::testOneClubsSubscriptionLineGivesNothingToAnotherClub} lit chaque club sous son
+     * propre locataire : il reste vert tant que la RLS tient seule (falsifié : clause `club_id` de
+     * `ClubSubscriptionRepository::forSeasonYear` coupée, il passe) ; celui-ci rougit. La couche RLS
+     * a sa garde structurelle : `RlsIsolationTest::testEveryClubIdTableIsUnderForcedRls`.
+     */
+    public function testTheSubscriptionReadNamesTheClubEvenUnderAnotherClubsTenant(): void
+    {
+        $entitlements = self::getContainer()->get(PlanEntitlements::class);
+        \assert($entitlements instanceof PlanEntitlements);
+        $subscribed = $this->seedClub(credits: 0);
+        $other = $this->seedClub(credits: 0);
+        $year = SeasonResolver::seasonYear($subscribed['season']->getStartDate());
+        $this->subscribeClub($subscribed['club']->getId(), $year, 'beta');
+
+        // Le locataire posé est celui du club réglé : sa ligne est visible de la RLS.
+        $this->scopeGucToClub($subscribed['club']->getId());
+        self::assertTrue($entitlements->isSeasonPaid($subscribed['club']->getId(), $year), 'témoin : la ligne Bêta du club réglé se lit sous son locataire');
+        self::assertFalse($entitlements->isSeasonPaid($other['club']->getId(), $year), 'la ligne visible sous ce locataire est celle d\'un AUTRE club : elle ne règle rien pour le club lu');
+        self::assertTrue($entitlements->outputBudget($other['club'], $other['season'])['restricted'], 'l\'autre club reste bridé (Découverte), même lu sous le locataire du club réglé');
+    }
+
     // ─────────── Placement week-end par week-end en mode restreint (P4-240 ④) ───────────
 
     /**
@@ -194,7 +339,7 @@ final class PlanEntitlementsTest extends WebTestCase
     /** Hors mode restreint (offre payante), un placement SANS fenêtre reste libre (aucun 403). */
     public function testUnrestrictedAllowsPlacementWithoutWindow(): void
     {
-        $ctx = $this->seedClub('essentiel', credits: 0, settleSocle: true);
+        $ctx = $this->seedClub('complete', credits: 0, settleSocle: true, tierCode: 'palier-1');
 
         self::assertSame(200, $this->post($ctx['user'], '/api/fixtures/place'), 'une offre payante place sans fenêtre, sans porte crédit');
         self::assertSame(0, $this->creditsOf($ctx['club']->getId()), 'une offre non bridée ne décompte jamais');
@@ -202,24 +347,29 @@ final class PlanEntitlementsTest extends WebTestCase
 
     // ──────────────────────── Pool de crédits — décompte (subscriber) ────────────────────────
 
-    /** Un 2xx (202 accepté) décompte ; un refus amont (409 socle) ne brûle rien. */
+    /**
+     * Le crédit se prend quand la sortie est OBTENUE : une demande acceptée (202 mise en file) ne
+     * décompte rien — génération, régénération, comblement, placement, PDF du planning se décomptent
+     * dans le worker, à l'obtention. Seules les sorties synchrones (tableur, PDF des matchs) se
+     * décomptent à la réponse, au 2xx seulement ; un refus amont (409, 422) ne brûle rien.
+     */
     public function testAcceptedDispatchDecrementsButUpstreamRefusalDoesNot(): void
     {
         $ctx = $this->seedClub(credits: 0);
 
-        $this->fireResponse($ctx, 'generate_schedule', 409); // 409 SocleGuard en amont
-        self::assertSame(0, $this->creditsOf($ctx['club']->getId()), 'un 409 amont ne doit rien décompter');
+        foreach (['generate_schedule', 'api_schedule_regenerate', 'api_schedule_fill', 'api_fixtures_place', 'export_pdf'] as $queued) {
+            $this->fireResponse($ctx, $queued, 202);
+            self::assertSame(0, $this->creditsOf($ctx['club']->getId()), $queued . ' : une demande mise en file (202) ne décompte rien, le crédit se prend à l\'obtention');
+        }
 
-        $this->fireResponse($ctx, 'generate_schedule', 202); // dispatch accepté = LA sortie
-        self::assertSame(1, $this->creditsOf($ctx['club']->getId()), 'un 202 accepté décompte une sortie');
+        $this->fireResponse($ctx, 'export_xlsx', 409);
+        $this->fireResponse($ctx, 'export_xlsx', 422);
+        self::assertSame(0, $this->creditsOf($ctx['club']->getId()), 'un refus amont d\'une sortie synchrone ne décompte rien');
 
-        // L'export PDF (202) décompte aussi à la réponse. Le PLACEMENT, lui, N'EST PLUS décompté
-        // à la réponse (son 202 = sortie enfilée, pas produite) : le worker le décompte au
-        // COMPLETED (couvert par PlaceMatchesHandlerTest) — firer sa réponse ne doit rien brûler.
-        $this->fireResponse($ctx, 'api_fixtures_place', 202);
-        self::assertSame(1, $this->creditsOf($ctx['club']->getId()), 'le 202 du placement ne décompte pas à la réponse');
-        $this->fireResponse($ctx, 'export_pdf', 202);
-        self::assertSame(2, $this->creditsOf($ctx['club']->getId()), 'chaque sortie synchrone réussie consomme un crédit');
+        $this->fireResponse($ctx, 'export_xlsx', 200);
+        self::assertSame(1, $this->creditsOf($ctx['club']->getId()), 'le tableur servi décompte à la réponse');
+        $this->fireResponse($ctx, 'api_fixtures_export_pdf', 200);
+        self::assertSame(2, $this->creditsOf($ctx['club']->getId()), 'le PDF des matchs servi décompte à la réponse');
     }
 
     /** Payant, bêta et démo : jamais bridés (outputBudget), jamais décomptés, jamais refusés business. */
@@ -231,11 +381,12 @@ final class PlanEntitlementsTest extends WebTestCase
         $decouverte = $this->seedClub(credits: 3);
         self::assertTrue($entitlements->outputBudget($decouverte['club'], $decouverte['season'])['restricted'], 'Découverte est le SEUL régime bridé');
 
-        foreach (['essentiel', 'club', 'grand-club', 'beta'] as $code) {
-            $paid = $this->seedClub($code, credits: 50);
+        foreach ([['complete', 'palier-1'], ['complete', 'palier-2'], ['complete', 'palier-3'], ['beta', null]] as [$code, $tier]) {
+            $paid = $this->seedClub($code, credits: 50, tierCode: $tier);
+            $code .= null === $tier ? '' : ' ' . $tier;
             self::assertFalse($entitlements->outputBudget($paid['club'], $paid['season'])['restricted'], \sprintf('l\'offre %s n\'est jamais bridée', $code));
-            // Une sortie réussie ne décompte pas une offre non bridée.
-            $this->fireResponse($paid, 'generate_schedule', 202);
+            // Une sortie servie ne décompte pas une offre non bridée.
+            $this->fireResponse($paid, 'export_xlsx', 200);
             self::assertSame(50, $this->creditsOf($paid['club']->getId()), \sprintf('%s ne décompte jamais', $code));
             // Et la porte HTTP n'oppose pas de refus business (403) à un plein compteur.
             self::assertNotSame(403, $this->post($paid['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate'), \sprintf('%s ne doit jamais être refusé business', $code));
@@ -271,58 +422,142 @@ final class PlanEntitlementsTest extends WebTestCase
         self::assertSame(201, $status, 'Découverte n\'a AUCUN cap d\'équipes : la 25ᵉ passe');
     }
 
-    /** Essentiel (cap 20) : la 21ᵉ équipe est refusée en 422, message nommant le palier supérieur. */
-    public function testEssentielRefusesTeamBeyondCapWithNamedTier(): void
+    /**
+     * Lot 8, PR 2 — le plafond de création suit le PALIER de la ligne de la saison : au palier 1
+     * (20 équipes), la 21ᵉ est refusée en 422 et le message annonce le palier suivant (34). Les
+     * équipes désactivées comptent (décision Q2) : une des 20 équipes semées l'est.
+     */
+    public function testPalier1RefusesThe21stTeamAnnouncingTheNextTier(): void
     {
-        $ctx = $this->seedClub('essentiel', credits: 0, teamCount: 20);
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 20, tierCode: 'palier-1', inactiveTeams: 1);
 
         $status = $this->postJson($ctx['user'], '/api/teams', ['name' => 'T21', 'sportCategoryId' => $this->categoryId, 'priorityTierId' => 1]);
-        self::assertSame(422, $status, 'au-delà du cap Essentiel, la création est refusée');
-
-        $body = (string) $this->client->getResponse()->getContent();
-        self::assertStringContainsString('Essentiel', $body);
-        self::assertStringContainsString('Club', $body, 'le message doit nommer le palier supérieur');
+        self::assertSame(422, $status, 'au-delà du palier 1 (20 équipes, une désactivée comprise), la création est refusée');
         // Phrase lue sur le corps ré-encodé : le corps brut de test porte une trace dont les numéros
         // de ligne pourraient contenir « 34 » par hasard.
-        self::assertStringContainsString('l\'offre Club monte à 34.', $this->readableBody(), 'le message doit annoncer le cap du palier supérieur (Club = 34)');
+        self::assertStringContainsString('Votre palier permet 20 équipes — le palier suivant monte à 34.', $this->readableBody(), 'le refus dit le plafond du palier et celui du palier suivant');
     }
 
     /**
-     * Grille 20 / 34 / 35+ : l'offre Club tient 34 équipes (la 34ᵉ passe) et refuse la 35ᵉ en
-     * nommant Grand club, qui retire la limite.
+     * Palier 2 : il tient 34 équipes (la 34ᵉ passe) et refuse la 35ᵉ en annonçant que le palier
+     * suivant retire la limite.
      */
-    public function testClubRefusesThe35thTeamNamingGrandClub(): void
+    public function testPalier2RefusesThe35thTeamAnnouncingNoLimitAbove(): void
     {
-        $ctx = $this->seedClub('club', credits: 0, teamCount: 33);
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 33, tierCode: 'palier-2');
 
         $status = $this->postJson($ctx['user'], '/api/teams', ['name' => 'T34', 'sportCategoryId' => $this->categoryId, 'priorityTierId' => 1]);
-        self::assertSame(201, $status, 'l\'offre Club tient 34 équipes : la 34ᵉ passe');
+        self::assertSame(201, $status, 'le palier 2 tient 34 équipes : la 34ᵉ passe');
 
         $status = $this->postJson($ctx['user'], '/api/teams', ['name' => 'T35', 'sportCategoryId' => $this->categoryId, 'priorityTierId' => 1]);
-        self::assertSame(422, $status, 'au-delà de 34, l\'offre Club refuse la création');
-
-        $message = $this->readableBody();
-        self::assertStringContainsString('Votre offre Club permet 34 équipes', $message, 'le refus nomme l\'offre courante et son cap');
-        self::assertStringContainsString('Grand club retire la limite', $message, 'le refus nomme le palier supérieur, sans limite');
+        self::assertSame(422, $status, 'au-delà de 34, le palier 2 refuse la création');
+        self::assertStringContainsString('Votre palier permet 34 équipes — le palier suivant retire la limite.', $this->readableBody(), 'le refus dit le plafond du palier et que le suivant n\'a pas de limite');
     }
 
-    /** Grand club (à partir de 35) n'a AUCUN cap : la 51ᵉ équipe passe, là où l'ancien cap était 50. */
-    public function testGrandClubIsNeverCapped(): void
+    /**
+     * Le palier 3 n'a AUCUN plafond, et la Bêta n'a pas de palier : ni l'un ni l'autre ne
+     * plafonne (la 51ᵉ équipe passe). Témoin du même décor : le palier 1 plafonne à 20 — sans
+     * lui, un `teamCap` toujours nul passerait ce test.
+     */
+    public function testPalier3AndBetaAreNeverCapped(): void
     {
         $entitlements = self::getContainer()->get(PlanEntitlements::class);
         \assert($entitlements instanceof PlanEntitlements);
 
-        $ctx = $this->seedClub('grand-club', credits: 0, teamCount: 50);
-        self::assertNull($entitlements->teamCap($ctx['club'], $ctx['season']), 'Grand club est illimité : aucun cap');
+        $witness = $this->seedClub('complete', credits: 0, tierCode: 'palier-1');
+        self::assertSame(20, $entitlements->teamCap($witness['club'], $witness['season']), 'témoin : le palier 1 plafonne à 20');
 
-        $status = $this->postJson($ctx['user'], '/api/teams', ['name' => 'T51', 'sportCategoryId' => $this->categoryId, 'priorityTierId' => 1]);
-        self::assertSame(201, $status, 'Grand club crée sa 51ᵉ équipe sans refus');
+        foreach ([['complete', 'palier-3'], ['beta', null]] as [$code, $tier]) {
+            $ctx = $this->seedClub($code, credits: 0, teamCount: 50, tierCode: $tier);
+            self::assertNull($entitlements->teamCap($ctx['club'], $ctx['season']), \sprintf('%s %s : aucun plafond', $code, $tier ?? '(sans palier)'));
+
+            $status = $this->postJson($ctx['user'], '/api/teams', ['name' => 'T51', 'sportCategoryId' => $this->categoryId, 'priorityTierId' => 1]);
+            self::assertSame(201, $status, \sprintf('%s %s crée sa 51ᵉ équipe sans refus', $code, $tier ?? '(sans palier)'));
+        }
     }
 
-    /** Import Excel au-delà du cap : refus tout-ou-rien avec DÉCOMPTE, rien écrit. */
+    /**
+     * Lot 8, PR 2 (revue de sécurité) — défaut FERMÉ : une ligne réglée sur l'offre complète dont le
+     * palier manque (palier vide, ou palier introuvable) se lit Découverte — crédits bridés, bascule
+     * fermée, saison non réglée —, jamais « offre complète sans plafond ». Le palier 3 réel (0 = illimité)
+     * reste, lui, illimité et non bridé.
+     *
+     * La base refuse une telle ligne (`Integration/Service/ClubSubscriptionWriterTest::testTheDatabaseRefusesALineWhoseTierDoesNotBelongToItsOffer`) :
+     * ce test prouve la seconde ceinture, le code. La ligne est donc forgée sur la connexion
+     * propriétaire, ses contraintes neutralisées dans la transaction du test (CHECK retirés,
+     * déclencheurs et clés étrangères suspendus par `session_replication_role`), tout annulé à la fin ;
+     * `PlanEntitlements` y lit par un gestionnaire d'entités ouvert sur cette même connexion (la
+     * connexion applicative ne verrait pas la ligne non validée). Témoins, par le même montage : les
+     * paliers 1 et 3 se lisent (sans eux, « aucune ligne lue » passerait pour Découverte).
+     */
+    public function testATieredOfferLineWithoutItsTierReadsAsDecouverteNeverUnlimited(): void
+    {
+        $admin = self::getContainer()->get(ManagerRegistry::class)->getConnection('admin');
+        \assert($admin instanceof Connection);
+        $admin->beginTransaction();
+        try {
+            $admin->executeStatement('SET LOCAL lock_timeout = \'5s\'');
+            foreach ($admin->fetchFirstColumn('SELECT conname FROM pg_constraint WHERE conrelid = \'club_subscription\'::regclass AND contype = \'c\'') as $check) {
+                $admin->executeStatement(\sprintf('ALTER TABLE club_subscription DROP CONSTRAINT %s', $admin->quoteSingleIdentifier((string) $check)));
+            }
+            $admin->executeStatement('SET LOCAL session_replication_role = replica');
+
+            $adminEm = new EntityManager($admin, $this->em->getConfiguration());
+            $registry = $this->createStub(ManagerRegistry::class);
+            $registry->method('getManagerForClass')->willReturn($adminEm);
+            $plans = new SubscriptionPlanRepository($registry);
+            $entitlements = new PlanEntitlements($plans, $adminEm, new DemoRegime, new ClubSubscriptionRepository($registry), new SubscriptionPlanTierRepository($registry));
+
+            $decouverte = $plans->findOneBy(['code' => 'decouverte']);
+            self::assertInstanceOf(SubscriptionPlan::class, $decouverte);
+            self::assertGreaterThan(0, $decouverte->getMaxGenerations(), 'témoin : Découverte a un pool de crédits, donc une bride');
+
+            $forge = static function (string $tierSql) use ($admin, $adminEm): array {
+                $clubId = (string) $admin->fetchOne('SELECT gen_random_uuid()::text');
+                $suffix = bin2hex(random_bytes(4));
+                $admin->executeStatement(
+                    'INSERT INTO club (id, version, created_at, updated_at, name, slug, timezone, locale, onboarding_completed, generation_count_season, is_demo) VALUES (?, 1, now(), now(), ?, ?, \'Europe/Paris\', \'fr\', true, 0, false)',
+                    [$clubId, 'Sans palier ' . $suffix, 'sans-palier-' . $suffix],
+                );
+                $season = new Season()->setStartDate(new DateTimeImmutable('2030-09-01'));
+                $admin->executeStatement(
+                    'INSERT INTO club_subscription (id, club_id, season_year, plan_id, tier_id, paid_at, origin, created_at, updated_at)'
+                    . ' VALUES (gen_random_uuid(), ?, ?, (SELECT id FROM subscription_plan WHERE code = \'complete\'), ' . $tierSql . ', now(), \'support\', now(), now())',
+                    [$clubId, SeasonResolver::seasonYear($season->getStartDate())],
+                );
+                $club = $adminEm->find(Club::class, $clubId);
+                self::assertInstanceOf(Club::class, $club);
+
+                return [$club, $season];
+            };
+
+            // Témoins : les paliers réels se lisent — palier 1 plafonné à 20, palier 3 illimité et non bridé.
+            [$club, $season] = $forge('(SELECT id FROM subscription_plan_tier WHERE code = \'palier-1\')');
+            self::assertSame(20, $entitlements->teamCap($club, $season), 'témoin : la ligne forgée est lue, le palier 1 plafonne à 20');
+            [$club, $season] = $forge('(SELECT id FROM subscription_plan_tier WHERE code = \'palier-3\')');
+            $read = $entitlements->forClub($club, $season);
+            self::assertSame(['complete', 'palier-3', null], [$read['planCode'], $read['tierCode'], $read['maxTeams']], 'le palier 3 réel reste l\'offre complète, sans plafond');
+            self::assertFalse($entitlements->outputBudget($club, $season)['restricted'], 'le palier 3 réel n\'est pas bridé');
+
+            foreach (['palier vide' => 'NULL', 'palier introuvable' => 'gen_random_uuid()'] as $case => $tierSql) {
+                [$club, $season] = $forge($tierSql);
+                $read = $entitlements->forClub($club, $season);
+                self::assertSame('decouverte', $read['planCode'], $case . ' : la ligne se lit Découverte, jamais l\'offre complète');
+                self::assertNull($read['tierCode'], $case . ' : aucun palier lu');
+                self::assertSame($decouverte->getMaxGenerations(), $read['creditsMax'], $case . ' : les crédits sont ceux de Découverte, bornés');
+                self::assertFalse($read['seasonTransition'], $case . ' : la bascule reste fermée');
+                self::assertTrue($entitlements->outputBudget($club, $season)['restricted'], $case . ' : les sorties sont bridées comme en Découverte');
+                self::assertFalse($entitlements->isSeasonPaid($club->getId(), SeasonResolver::seasonYear($season->getStartDate())), $case . ' : la saison ne compte pas comme réglée');
+            }
+        } finally {
+            $admin->rollBack();
+        }
+    }
+
+    /** Import Excel au-delà du palier : refus tout-ou-rien avec DÉCOMPTE, rien écrit. */
     public function testExcelImportBeyondCapIsRefusedWithCount(): void
     {
-        $ctx = $this->seedClub('essentiel', credits: 0, teamCount: 19, withFfbb: true); // reste 1 place
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 19, withFfbb: true, tierCode: 'palier-1'); // reste 1 place
         $this->ensureActiveSport();
         $code = (string) $ctx['club']->getFfbbClubCode();
 
@@ -347,10 +582,10 @@ final class PlanEntitlementsTest extends WebTestCase
         self::assertSame(19, $this->teamCountOf($ctx['club']->getId(), $ctx['season']->getId()), 'rien n\'est écrit : l\'import est tout-ou-rien');
     }
 
-    /** Offre Club à 33/34 : un fichier de 3 équipes est refusé en annonçant la SEULE place restante. */
-    public function testClubExcelImportCountsAgainstTheCapOf34(): void
+    /** Palier 2 à 33/34 : un fichier de 3 équipes est refusé en annonçant la SEULE place restante sur le palier. */
+    public function testPalier2ExcelImportCountsAgainstTheCapOf34(): void
     {
-        $ctx = $this->seedClub('club', credits: 0, teamCount: 33, withFfbb: true); // reste 1 place sur 34
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 33, withFfbb: true, tierCode: 'palier-2'); // reste 1 place sur 34
         $this->ensureActiveSport();
         $code = (string) $ctx['club']->getFfbbClubCode();
 
@@ -365,14 +600,201 @@ final class PlanEntitlementsTest extends WebTestCase
 
         try {
             $importer->import($file, $ctx['club']->getId(), $ctx['season']->getId());
-            self::fail('un import qui franchit le cap Club (34) doit être refusé');
+            self::fail('un import qui franchit le palier 2 (34) doit être refusé');
         } catch (ImportRejectedException $e) {
             self::assertSame(422, $e->getStatusCode());
-            self::assertStringContainsString('3 équipe(s) à créer', $e->getMessage(), 'le décompte dit combien d\'équipes le fichier crée');
-            self::assertStringContainsString('1 place(s) restante(s)', $e->getMessage(), '33 équipes sur un cap de 34 : une place reste');
+            self::assertSame('3 équipe(s) à créer dans le fichier, 1 place(s) restante(s) sur votre palier. Retirez des lignes ou passez au palier supérieur.', $e->getMessage(), '33 équipes sur un palier de 34 : le décompte dit les équipes du fichier et la place restante sur le palier');
         }
 
         self::assertSame(33, $this->teamCountOf($ctx['club']->getId(), $ctx['season']->getId()), 'rien n\'est écrit : l\'import est tout-ou-rien');
+    }
+
+    // ──────────────── Au-dessus du palier, plus de sorties (lot 8, PR 3) ────────────────
+
+    /**
+     * Au palier 1 avec 21 équipes (dont 3 désactivées, elles comptent — décision Q2), les SEPT
+     * fonctions à sortie sont refusées 403 avec le message du dépassement, et rien ne part : le
+     * brouillon visé par « Générer » reste DRAFT, aucune version, aucun run de placement, aucun
+     * message de placement en file. Le tableur passe en premier : tant que le refus manque, c'est lui
+     * qui rougit, sans rien envoyer au moteur.
+     */
+    public function testAboveItsTierEveryOutputIsRefusedAndNothingIsQueued(): void
+    {
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 21, settleSocle: true, tierCode: 'palier-1', inactiveTeams: 3);
+        $draft = $this->seedSchedule($ctx['season'], ScheduleStatus::DRAFT);
+        $schedulesBefore = $this->countForClub('schedule', $ctx['club']->getId());
+
+        foreach ($this->outputRequests($draft->getId(), $ctx['season']) as $output => [$uri, $body]) {
+            self::assertSame(403, $this->postJson($ctx['user'], $uri, $body), $output . ' : au-dessus du palier, la sortie est refusée');
+            self::assertSame($this->overrunMessage(21, 20), $this->refusalDetail(), $output . ' : le refus porte le message du dépassement');
+            if ('placer les matchs' === $output) {
+                $transport = self::getContainer()->get('messenger.transport.placement_in_memory');
+                \assert($transport instanceof InMemoryTransport);
+                self::assertCount(0, $transport->getSent(), 'un placement refusé ne part pas en file');
+            }
+        }
+
+        self::assertSame('DRAFT', $this->em->getConnection()->fetchOne('SELECT status FROM schedule WHERE id = :id', ['id' => $draft->getId()]), 'la génération refusée ne passe pas le brouillon en file (PENDING)');
+        self::assertSame($schedulesBefore, $this->countForClub('schedule', $ctx['club']->getId()), 'aucune version ne naît d\'un refus (régénérer, combler)');
+        self::assertSame(0, $this->countForClub('match_placement_run', $ctx['club']->getId()), 'aucun run de placement ne naît d\'un refus');
+    }
+
+    /**
+     * Le message du dépassement, que `/api/me` sert à chaque écran : il dit le compte et le plafond
+     * (21 sur 20, 35 sur 34) ; à la limite exacte du palier (20 au palier 1, 34 au palier 2) il n'y a
+     * pas de dépassement ; Découverte, la Bêta, le palier 3 et la démonstration ne sont jamais
+     * concernés, même à 21 équipes.
+     */
+    public function testTheOverrunMessageNamesCountAndCapAndNeverConcernsAnUncappedClub(): void
+    {
+        $over = $this->seedClub('complete', credits: 0, teamCount: 21, tierCode: 'palier-1');
+        self::assertSame($this->overrunMessage(21, 20), $this->teamCapMessageOutsideRequest($over['club'], $over['season']), 'palier 1, 21 équipes : dépassement');
+        self::assertSame($this->overrunMessage(21, 20), $this->meEntitlements($over['user'])['teamCapMessage'] ?? null, '/api/me sert le message du dépassement');
+        $over2 = $this->seedClub('complete', credits: 0, teamCount: 35, tierCode: 'palier-2');
+        self::assertSame($this->overrunMessage(35, 34), $this->teamCapMessageOutsideRequest($over2['club'], $over2['season']), 'palier 2, 35 équipes : dépassement');
+
+        $atCap = $this->seedClub('complete', credits: 0, teamCount: 20, tierCode: 'palier-1', inactiveTeams: 2);
+        self::assertNull($this->teamCapMessageOutsideRequest($atCap['club'], $atCap['season']), 'palier 1, 20 équipes : pas de dépassement');
+        $me = $this->meEntitlements($atCap['user']);
+        self::assertTrue(\array_key_exists('teamCapMessage', $me) && null === $me['teamCapMessage'], '/api/me sert teamCapMessage: null sans dépassement');
+        self::assertNotSame(403, $this->post($atCap['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate'), 'à la limite du palier, les sorties restent ouvertes');
+        $atCap2 = $this->seedClub('complete', credits: 0, teamCount: 34, tierCode: 'palier-2');
+        self::assertNull($this->teamCapMessageOutsideRequest($atCap2['club'], $atCap2['season']), 'palier 2, 34 équipes : pas de dépassement');
+
+        foreach (['palier 3' => ['complete', 'palier-3', false], 'Bêta' => ['beta', null, false], 'Découverte' => [null, null, false], 'démonstration au palier 1' => ['complete', 'palier-1', true]] as $case => [$plan, $tier, $demo]) {
+            $ctx = $this->seedClub($plan, credits: 0, teamCount: 21, isDemo: $demo, tierCode: $tier);
+            self::assertNull($this->teamCapMessageOutsideRequest($ctx['club'], $ctx['season']), $case . ', 21 équipes : jamais concerné');
+            self::assertNotSame(403, $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/generate'), $case . ' : jamais refusé pour le palier');
+        }
+    }
+
+    /**
+     * Ordre du contrôle central : un Membre reçoit le refus du RÔLE sur les sorties de gestionnaire
+     * (générer, régénérer, combler, placer) ; les exports lui sont ouverts, donc le palier les lui
+     * refuse comme à tous ; et `/api/me` lui sert le message, pour le bandeau de chaque membre.
+     */
+    public function testAMemberAboveTheTierGetsTheRoleRefusalOnManagingAndTheTierRefusalOnExports(): void
+    {
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 21, settleSocle: true, tierCode: 'palier-1');
+        $member = $this->addActiveMember($ctx['club']->getId());
+
+        self::assertSame($this->overrunMessage(21, 20), $this->meEntitlements($member)['teamCapMessage'] ?? null, 'un Membre est prévenu comme le gestionnaire');
+        foreach ($this->outputRequests(self::DUMMY_SCHEDULE_ID, $ctx['season']) as $output => [$uri, $body]) {
+            self::assertSame(403, $this->postJson($member, $uri, $body), $output . ' : refusé à un Membre au-dessus du palier');
+            $expected = \in_array($output, ['générer le planning', 'régénérer le planning', 'combler le planning', 'placer les matchs'], true)
+                ? ManagementAccessGuard::REFUSAL
+                : $this->overrunMessage(21, 20);
+            self::assertSame($expected, $this->refusalDetail(), $output . ' : le rôle se juge avant le palier');
+        }
+    }
+
+    /**
+     * Le module fermé répond avant le palier : sans planning de saison en vigueur, placer les matchs
+     * au-dessus du palier rend le 409 du socle, pas le refus du palier.
+     */
+    public function testAClosedModuleAnswersBeforeTheTier(): void
+    {
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 21, tierCode: 'palier-1');
+
+        self::assertSame(409, $this->post($ctx['user'], '/api/fixtures/place'), 'module fermé : 409 avant le palier');
+        self::assertStringContainsString(SocleGuard::SEASON_PLAN_REQUIRED_MESSAGE, $this->readableBody(), 'le refus est celui du socle');
+    }
+
+    /**
+     * Au-dessus du palier, ce qui n'est pas une sortie reste ouvert : consulter, charger une version
+     * (aucun calcul : le refus éventuel vient du contrôleur, jamais du palier), télécharger un PDF
+     * déjà produit.
+     */
+    public function testConsultingLoadingAndDownloadingAProducedPdfStayOpenAboveTheTier(): void
+    {
+        $ctx = $this->seedClub('complete', credits: 0, teamCount: 21, tierCode: 'palier-1');
+        $schedule = $this->seedSchedule($ctx['season'], ScheduleStatus::COMPLETED);
+        $filename = \sprintf('schedule-%s-all.pdf', $schedule->getId());
+        $this->writeRender($filename);
+        $headers = $this->authHeaders($ctx['user']);
+
+        $this->client->request('GET', '/api/schedules', [], [], $headers);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'consulter reste ouvert');
+        self::assertNotSame(403, $this->post($ctx['user'], '/api/schedules/' . self::DUMMY_SCHEDULE_ID . '/load'), 'charger une version n\'est jamais refusé par le palier');
+        $this->client->request('GET', \sprintf('/api/schedules/%s/export-pdf/%s', $schedule->getId(), $filename), [], [], $headers);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'un PDF déjà produit se télécharge au-dessus du palier');
+
+        // Témoin : le même club, au même instant, est bien refusé sur une sortie.
+        self::assertSame(403, $this->post($ctx['user'], '/api/schedules/' . $schedule->getId() . '/export-xlsx'), 'témoin : le club est au-dessus de son palier');
+    }
+
+    /**
+     * Abus de saison : la saison qui juge est celle de la requête, et la sortie produite est celle de
+     * la même saison. Club en Bêta sur sa saison en cours (A), au palier 1 avec 21 équipes sur la
+     * saison suivante préparée (B). L'en-tête de A ne sert jamais une sortie de B : un planning de B
+     * nommé rend 404 (filtre de saison), le placement ne prend aucun match de B, le PDF des matchs ne
+     * contient que ceux de A ; A garde ses sorties. Lève le « non vérifié » du plan (placement et PDF
+     * des matchs bornés à la saison de la requête). Témoin : sous l'en-tête de B, les sept sorties sont
+     * refusées pour le palier.
+     */
+    public function testAnEarlierSeasonHeaderNeverServesAnOutputOfTheSeasonAboveItsTier(): void
+    {
+        // Le double du worker de rendu doit survivre d'une requête à l'autre.
+        $this->client->disableReboot();
+        $this->renderMatchesPdfInMemory();
+
+        $ctx = $this->seedClub('beta', credits: 0, settleSocle: true);
+        $clubId = $ctx['club']->getId();
+        $seasonA = $ctx['season'];
+        $year = SeasonResolver::seasonYear($seasonA->getStartDate());
+        $seasonB = new Season()
+            ->setClubId($clubId)
+            ->setName((string) ($year + 1))
+            ->setStartDate(new DateTimeImmutable(($year + 1) . '-08-01'))
+            ->setEndDate(new DateTimeImmutable(($year + 2) . '-07-15'))
+            ->setStatus(SeasonStatus::ACTIVE)
+            ->setTransitionData([]);
+        $this->em->persist($seasonB);
+        $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $seasonB->getId());
+        $this->subscribeClub($clubId, $year + 1, 'complete', 'palier-1');
+        $this->seedTeams($clubId, $seasonB->getId(), 21);
+        $this->settleSeasonPlan($seasonB);
+        $scheduleA = $this->seedSchedule($seasonA, ScheduleStatus::COMPLETED);
+        $scheduleB = $this->seedSchedule($seasonB, ScheduleStatus::DRAFT);
+        $this->seedMatch($clubId, $seasonA, 'Adversaire de la saison en cours', FixtureHomeAway::AWAY);
+        $this->seedMatch($clubId, $seasonB, 'Adversaire de la saison suivante', FixtureHomeAway::HOME);
+        $schedulesBefore = $this->countForClub('schedule', $clubId);
+        $headerA = ['HTTP_X_SEASON_ID' => $seasonA->getId()];
+
+        foreach ($this->outputRequests($scheduleB->getId(), $seasonA) as $output => [$uri, $body]) {
+            // Sans reboot, le gestionnaire d'entités est partagé : vidé, il relit comme en production
+            // (une entité semée restée en mémoire passerait à côté du filtre de saison).
+            $this->em->clear();
+            $status = $this->postJson($ctx['user'], $uri, $body, $headerA);
+            if ('placer les matchs' === $output) {
+                self::assertSame(200, $status, 'placer sous l\'en-tête de A ne prend aucun match de B');
+                self::assertSame('Aucun match à placer.', $this->json()['message'] ?? null, 'le seul match à placer est celui de B : il n\'entre pas dans la sortie de A');
+            } elseif ('exporter les matchs en PDF' === $output) {
+                self::assertSame(200, $status, 'A (Bêta) garde ses sorties : le PDF de ses matchs est servi');
+                self::assertStringContainsString('Adversaire de la saison en cours', $this->lastRenderedHtml(), 'le PDF contient les matchs de A');
+                self::assertStringNotContainsString('Adversaire de la saison suivante', $this->lastRenderedHtml(), 'le PDF ne contient aucun match de B');
+            } else {
+                self::assertSame(404, $status, $output . ' : un planning de B nommé sous l\'en-tête de A est introuvable');
+            }
+        }
+        self::assertSame(0, $this->countForClub('match_placement_run', $clubId), 'aucun run de placement sous l\'en-tête de A');
+        self::assertSame($schedulesBefore, $this->countForClub('schedule', $clubId), 'aucune version née sous l\'en-tête de A');
+        self::assertSame('DRAFT', $this->em->getConnection()->fetchOne('SELECT status FROM schedule WHERE id = :id', ['id' => $scheduleB->getId()]), 'le planning de B n\'est pas parti au calcul');
+        $this->em->clear();
+        self::assertSame(200, $this->postJson($ctx['user'], '/api/schedules/' . $scheduleA->getId() . '/export-xlsx', [], $headerA), 'A garde ses sorties : son tableur est servi');
+
+        // Témoin : sous l'en-tête de B, la saison qui dépasse son palier, chaque sortie est refusée.
+        // Le plafond horaire des solves (5/h par club en test) passe avant le contrôle central : les
+        // trois solves demandés sous l'en-tête de A l'ont entamé ; on remet le seau DU club à zéro.
+        $limiter = self::getContainer()->get('limiter.schedule_generation');
+        \assert($limiter instanceof RateLimiterFactory);
+        $limiter->create('club-' . $clubId)->reset();
+        foreach ($this->outputRequests($scheduleB->getId(), $seasonB) as $output => [$uri, $body]) {
+            $this->em->clear();
+            self::assertSame(403, $this->postJson($ctx['user'], $uri, $body, ['HTTP_X_SEASON_ID' => $seasonB->getId()]), $output . ' : sous l\'en-tête de B, refusé pour le palier');
+            self::assertSame($this->overrunMessage(21, 20), $this->refusalDetail(), $output . ' : le refus porte le message du dépassement de B');
+        }
     }
 
     // ─────────────────────────────── Bêta invisible en GET item ───────────────────────────────
@@ -387,7 +809,7 @@ final class PlanEntitlementsTest extends WebTestCase
         self::assertSame(404, $this->client->getResponse()->getStatusCode(), 'la bêta ne doit pas être servie par id');
 
         // Témoin : une offre publique reste bien lisible par id (le 404 est SPÉCIFIQUE à la bêta).
-        $this->client->request('GET', '/api/subscription_plans/' . $this->planByCode('essentiel')->getId(), [], [], $headers);
+        $this->client->request('GET', '/api/subscription_plans/' . $this->planByCode('complete')->getId(), [], [], $headers);
         self::assertSame(200, $this->client->getResponse()->getStatusCode(), 'une offre publique reste lisible par id');
     }
 
@@ -407,6 +829,12 @@ final class PlanEntitlementsTest extends WebTestCase
         parent::tearDown();
     }
 
+    /** Le message du dépassement de palier, tel que le contrat du lot 8 (PR 3) l'écrit. */
+    private function overrunMessage(int $teams, int $cap): string
+    {
+        return \sprintf('Votre club compte %d équipes pour une offre limitée à %d. Les générations, le placement des matchs et les exports sont suspendus : supprimez des équipes qui n\'ont pas de match, ou changez d\'offre.', $teams, $cap);
+    }
+
     /**
      * @return array{user: User, club: Club, season: Season}
      */
@@ -417,6 +845,8 @@ final class PlanEntitlementsTest extends WebTestCase
         bool $isDemo = false,
         bool $withFfbb = false,
         bool $settleSocle = false,
+        ?string $tierCode = null,
+        int $inactiveTeams = 0,
     ): array {
         $uid = uniqid('', true);
         $hasher = self::getContainer()->get('security.user_password_hasher');
@@ -461,16 +891,18 @@ final class PlanEntitlementsTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        // Une saison naît avec son plan de saison (lot 4) : ses équipes y ont leur ligne. L'entité est passée telle
+        // quelle — après une requête, le filtre de club du conteneur vise le club de cette requête.
+        self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlan($season);
+        self::getContainer()->get(EntityManagerInterface::class)->flush();
 
         if (null !== $planCode) {
-            // Offre attribuée ET saison courante réglée → l'offre effective est bien la payante.
-            $club->setPlanId($this->planByCode($planCode)->getId());
-            $club->setPaidSeasonYear($year);
-            $this->em->flush();
+            // Offre (et palier) attribués ET saison courante réglée → l'offre effective est bien la payante.
+            $this->subscribeClub($club->getId(), $year, $planCode, $tierCode);
         }
 
         if ($teamCount > 0) {
-            $this->categoryId = $this->seedTeams($club->getId(), $season->getId(), $teamCount);
+            $this->categoryId = $this->seedTeams($club->getId(), $season->getId(), $teamCount, $inactiveTeams);
         }
 
         if ($settleSocle) {
@@ -483,7 +915,8 @@ final class PlanEntitlementsTest extends WebTestCase
         return ['user' => $user, 'club' => $club, 'season' => $season];
     }
 
-    private function seedTeams(string $clubId, string $seasonId, int $count): string
+    /** $inactive : combien des $count équipes sont désactivées (elles comptent au plafond, Q2). */
+    private function seedTeams(string $clubId, string $seasonId, int $count, int $inactive = 0): string
     {
         $sport = $this->ensureActiveSport();
         $category = (new SportCategory)
@@ -502,9 +935,10 @@ final class PlanEntitlementsTest extends WebTestCase
                 ->setSportCategoryId($category->getId())
                 ->setPriorityTierId(1)
                 ->setName('Seed ' . $i)
-                ->setSessionsPerWeek(2)
-                ->setIsActive(true);
+                ->setIsActive($i >= $inactive);
             $this->em->persist($team);
+            $this->em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         }
         $this->em->flush();
 
@@ -549,10 +983,35 @@ final class PlanEntitlementsTest extends WebTestCase
         return $user;
     }
 
-    /** Pilote le subscriber sur une réponse synthétique (le 2xx réel toucherait le moteur). */
+    /** Une sortie synchrone servie (le tableur) : elle décompte à la réponse. */
     private function consumeOneCredit(string $clubId, string $seasonId): void
     {
-        $this->fireResponseFor($clubId, $seasonId, 'generate_schedule', 202);
+        $this->fireResponseFor($clubId, $seasonId, 'export_xlsx', 200);
+    }
+
+    /** Un Membre ACTIF (rôle hors gestion) du club, avec son compte. */
+    private function addActiveMember(string $clubId): User
+    {
+        $hasher = self::getContainer()->get('security.user_password_hasher');
+        $uid = uniqid('', true);
+
+        $user = new User;
+        $user->setEmail('pe-member-' . $uid . '@test.com');
+        $user->setFirstName('Membre');
+        $user->setLastName('Club');
+        $user->setPasswordHash($hasher->hashPassword($user, 'pass'));
+        $this->em->persist($user);
+        $this->em->flush();
+
+        $membership = new ClubUser;
+        $membership->setClubId($clubId);
+        $membership->setUserId($user->getId());
+        $membership->setRole(ClubRole::MEMBER->value);
+        $membership->setIsActive(true);
+        $this->em->persist($membership);
+        $this->em->flush();
+
+        return $user;
     }
 
     /** @param array{user: User, club: Club, season: Season} $ctx */
@@ -561,22 +1020,28 @@ final class PlanEntitlementsTest extends WebTestCase
         $this->fireResponseFor($ctx['club']->getId(), $ctx['season']->getId(), $route, $status);
     }
 
+    /**
+     * Une réponse synthétique de la route nommée, envoyée à TOUS les écouteurs de `kernel.response`
+     * (quel que soit celui qui décompte) : la requête porte ce que le routeur et le locataire y
+     * posent (`_route`, `_controller`, la ressource, `_club_id`, `_season_id`).
+     */
     private function fireResponseFor(string $clubId, string $seasonId, string $route, int $status): void
     {
-        $this->scopeGucToClub($clubId); // le subscriber lit la Season (RLS)
-        $subscriber = new CreditBudgetSubscriber(
-            self::getContainer()->get(PlanEntitlements::class),
-            $this->em,
-            new OutputCreditLedger($this->em->getConnection()),
-        );
+        $this->scopeGucToClub($clubId); // l'écouteur lit la Season (RLS)
+        $router = self::getContainer()->get(RouterInterface::class);
+        \assert($router instanceof RouterInterface);
+        $compiled = $router->getRouteCollection()->get($route);
+        self::assertNotNull($compiled, \sprintf('la route %s existe', $route));
+        $path = $router->generate($route, str_contains($compiled->getPath(), '{id}') ? ['id' => self::DUMMY_SCHEDULE_ID] : []);
 
-        $request = new Request;
-        $request->attributes->set('_route', $route);
+        $request = Request::create($path, 'POST');
+        $request->attributes->add($router->matchRequest($request));
         $request->attributes->set('_club_id', $clubId);
         $request->attributes->set('_season_id', $seasonId);
 
-        $event = new ResponseEvent(self::$kernel, $request, HttpKernelInterface::MAIN_REQUEST, new Response('', $status));
-        $subscriber->onKernelResponse($event);
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        \assert($dispatcher instanceof EventDispatcherInterface);
+        $dispatcher->dispatch(new ResponseEvent(self::$kernel, $request, HttpKernelInterface::MAIN_REQUEST, new Response('', $status)), KernelEvents::RESPONSE);
 
         // L'incrément est un UPDATE SQL brut : il court-circuite l'EM. En PROD chaque requête
         // a un EM neuf ; ici le kernel de test est partagé entre seed et requête HTTP, donc on
@@ -612,12 +1077,170 @@ final class PlanEntitlementsTest extends WebTestCase
         return $this->client->getResponse()->getStatusCode();
     }
 
-    /** @param array<string, mixed> $payload */
-    private function postJson(User $user, string $uri, array $payload): int
+    /**
+     * @param array<string, mixed>  $payload
+     * @param array<string, string> $headers en-têtes serveur de plus (ex. `HTTP_X_SEASON_ID`)
+     */
+    private function postJson(User $user, string $uri, array $payload, array $headers = []): int
     {
-        $this->client->request('POST', $uri, [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode($payload, \JSON_THROW_ON_ERROR));
+        $this->client->request('POST', $uri, [], [], $this->authHeaders($user) + $headers + ['CONTENT_TYPE' => 'application/json'], [] === $payload ? '{}' : json_encode($payload, \JSON_THROW_ON_ERROR));
 
         return $this->client->getResponse()->getStatusCode();
+    }
+
+    /**
+     * Les sept fonctions à sortie, sur le planning nommé. Le tableur en premier : tant que le refus
+     * du palier manque, c'est lui qui rougit, sans qu'une génération parte. Le PDF des matchs couvre
+     * novembre de la saison donnée.
+     *
+     * @return array<string, array{0: string, 1: array<string, mixed>}>
+     */
+    private function outputRequests(string $scheduleId, Season $season): array
+    {
+        $year = SeasonResolver::seasonYear($season->getStartDate());
+
+        return [
+            'exporter le planning en tableur' => ['/api/schedules/' . $scheduleId . '/export-xlsx', []],
+            'exporter le planning en PDF' => ['/api/schedules/' . $scheduleId . '/export-pdf', []],
+            'exporter les matchs en PDF' => ['/api/fixtures/export-pdf', ['from' => $year . '-11-01', 'to' => $year . '-11-30', 'teamId' => null]],
+            'placer les matchs' => ['/api/fixtures/place', []],
+            'combler le planning' => ['/api/schedules/' . $scheduleId . '/fill', []],
+            'régénérer le planning' => ['/api/schedules/' . $scheduleId . '/regenerate', []],
+            'générer le planning' => ['/api/schedules/' . $scheduleId . '/generate', []],
+        ];
+    }
+
+    /**
+     * `teamCapMessage` lu hors requête, comme le lit un appel neuf en production. Le noyau de test est
+     * partagé : une requête précédente laisse le filtre de locataire et le filtre de saison actifs sur
+     * son gestionnaire d'entités, et le compte d'équipes d'un autre club y vaudrait 0 (un « null »
+     * qui ne prouverait rien). On les coupe, puis on lit sous le locataire du club (RLS).
+     */
+    private function teamCapMessageOutsideRequest(Club $club, Season $season): ?string
+    {
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+        \assert($em instanceof EntityManagerInterface);
+        foreach (['tenant_filter', 'season_filter'] as $filter) {
+            if ($em->getFilters()->isEnabled($filter)) {
+                $em->getFilters()->disable($filter);
+            }
+        }
+        $this->scopeGucToClub($club->getId());
+        $entitlements = self::getContainer()->get(PlanEntitlements::class);
+        \assert($entitlements instanceof PlanEntitlements);
+
+        return $entitlements->teamCapMessage($club, $season);
+    }
+
+    /** Le `detail` du dernier refus (problème JSON), ou '' s'il n'y en a pas. */
+    private function refusalDetail(): string
+    {
+        $detail = $this->json()['detail'] ?? '';
+
+        return \is_string($detail) ? $detail : '';
+    }
+
+    /** @return array<mixed> */
+    private function json(): array
+    {
+        $decoded = json_decode((string) $this->client->getResponse()->getContent(), true);
+
+        return \is_array($decoded) ? $decoded : [];
+    }
+
+    /** @return array<mixed> les droits de l'offre que `/api/me` sert à cet utilisateur */
+    private function meEntitlements(User $user): array
+    {
+        $this->client->request('GET', '/api/me', [], [], $this->authHeaders($user));
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), '/api/me répond');
+        $club = $this->json()['club'] ?? null;
+        $entitlements = \is_array($club) ? ($club['entitlements'] ?? null) : null;
+        self::assertIsArray($entitlements, '/api/me sert les droits de l\'offre');
+
+        return $entitlements;
+    }
+
+    private function countForClub(string $table, string $clubId): int
+    {
+        return (int) $this->em->getConnection()->fetchOne(\sprintf('SELECT COUNT(*) FROM %s WHERE club_id = :club', $table), ['club' => $clubId]);
+    }
+
+    /** Une version de la saison, liée à son plan comme la production au POST. */
+    private function seedSchedule(Season $season, ScheduleStatus $status): Schedule
+    {
+        $this->scopeGucToClub($season->getClubId());
+        $schedule = (new Schedule)
+            ->setClubId($season->getClubId())
+            ->setSeasonId($season->getId())
+            ->setName('Version ' . $status->value)
+            ->setStatus($status);
+        $this->linkSeededSchedule($schedule);
+        $this->em->flush();
+
+        return $schedule;
+    }
+
+    /** Un match de championnat d'une équipe de la saison (créée si la saison n'en a pas), en novembre de l'année de la saison en cours. */
+    private function seedMatch(string $clubId, Season $season, string $opponent, FixtureHomeAway $homeAway): void
+    {
+        $this->scopeGucToClub($clubId);
+        $teamId = $this->em->getConnection()->fetchOne('SELECT id FROM team WHERE club_id = :club AND season_id = :season ORDER BY name LIMIT 1', ['club' => $clubId, 'season' => $season->getId()]);
+        if (!\is_string($teamId)) {
+            $this->seedTeams($clubId, $season->getId(), 1);
+            $teamId = (string) $this->em->getConnection()->fetchOne('SELECT id FROM team WHERE club_id = :club AND season_id = :season', ['club' => $clubId, 'season' => $season->getId()]);
+        }
+        $competition = $this->competitionFor($teamId, 'Championnat', CompetitionType::CHAMPIONSHIP);
+
+        $fixture = new Fixture;
+        $fixture->setClubId($clubId);
+        $fixture->setSeasonId($season->getId());
+        $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($competition->getId());
+        $fixture->setMatchDate(new DateTimeImmutable(SeasonResolver::seasonYear(new DateTimeImmutable('today')) . '-11-14'));
+        $fixture->setHomeAway($homeAway);
+        $fixture->setOpponentLabel($opponent);
+        $this->em->persist($fixture);
+        $this->em->flush();
+    }
+
+    /** Écrit un rendu minimal mais valide (entête %PDF) dans le répertoire réel des exports. */
+    private function writeRender(string $filename): void
+    {
+        if (!is_dir(PdfGenerator::outputDir())) {
+            @mkdir(PdfGenerator::outputDir(), 0o775, true);
+        }
+        $path = PdfGenerator::outputDir() . '/' . $filename;
+        file_put_contents($path, "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+        $this->tempFiles[] = $path;
+    }
+
+    /**
+     * Le worker de rendu remplacé par un double qui écrit un PDF factice et garde le HTML reçu
+     * (patron `Integration/Controller/ExportMatchesTest`) : le PDF des matchs se lit sans navigateur.
+     */
+    private function renderMatchesPdfInMemory(): void
+    {
+        $reflection = new ReflectionClass(PdfGenerator::class);
+        $pdf = $reflection->newInstanceWithoutConstructor();
+        $reflection->getProperty('httpClient')->setValue($pdf, new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
+            $payload = json_decode((string) $options['body'], true);
+            \assert(\is_array($payload));
+            $this->renderedHtml[] = (string) ($payload['html'] ?? '');
+            if (!is_dir(PdfGenerator::outputDir())) {
+                @mkdir(PdfGenerator::outputDir(), 0o775, true);
+            }
+            file_put_contents(PdfGenerator::outputDir() . '/' . $payload['filename'], '%PDF-1.4 test');
+
+            return new MockResponse((string) json_encode(['success' => true]));
+        }));
+        $reflection->getProperty('brandAssets')->setValue($pdf, new BrandAssets);
+        $reflection->getProperty('productIdentity')->setValue($pdf, new ProductIdentity(productName: 'Zephyr'));
+        self::getContainer()->set(PdfGenerator::class, $pdf);
+    }
+
+    private function lastRenderedHtml(): string
+    {
+        return [] === $this->renderedHtml ? '' : $this->renderedHtml[array_key_last($this->renderedHtml)];
     }
 
     /** Le corps de la dernière réponse, ré-encodé lisible (accents et apostrophes non échappés). */

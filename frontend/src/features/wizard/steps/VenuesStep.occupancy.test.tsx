@@ -8,7 +8,8 @@ import { toast } from "@/shared/stores/toastStore";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue, VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } from "../api";
+import type { VenueOccupancy, VenueTrainingSlot } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * PR6 « occupations de gymnase » (plan v5 §5, §6 V1) — ce que SEUL l'écran Gymnases porte : le
@@ -18,7 +19,7 @@ import type { Venue, VenueOccupancy, VenuePeriodOverride, VenueTrainingSlot } fr
  * la RELECTURE des occupations après « Vider » et « Reprendre » (le cache de l'écran ne garde pas
  * ce que le serveur vient de détruire).
  *
- * On mute la PROD : les VRAIS `VenuesStep`, `PeriodVenues`, `VenueAvailabilityGrid` et les VRAIS
+ * On mute la PROD : les VRAIS `VenuesStep`, `PeriodVenueGrid`, `VenueAvailabilityGrid` et les VRAIS
  * hooks de `../queries` (dont `invalidatePeriodGrid`) tournent ; le mock s'arrête à `../api`. Le
  * double du serveur CHANGE sa réponse après Vider/Reprendre : c'est la relecture par l'écran qui
  * est prouvée, pas le double. Les écritures refusées par le serveur (403 Membre, chevauchement)
@@ -42,16 +43,18 @@ const h = vi.hoisted(() => ({
   deleteVenueOccupancy: vi.fn(),
   createSlot: vi.fn(),
   updateSlot: vi.fn(),
-  resetVenuePeriodGrid: vi.fn(),
-  clearVenuePeriodGrid: vi.fn(),
+  resetPlanVenueGrid: vi.fn(),
+  clearPlanVenueGrid: vi.fn(),
   deleteVenuePeriodOverride: vi.fn(),
+  // Lot 6 — les gymnases décochés du plan de la période (case « participe » de leur ligne).
+  sidelined: [] as string[],
+  updatePlanVenue: vi.fn(),
 }));
 
 // La couche réseau seule est doublée. `listVenueOccupancies` et les trois écritures sont les
 // fonctions du contrat du plan (§3 Frontend, `wizard/api.ts`).
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
-  listVenues: async () => h.venues,
   listVenueSlots: async () => h.seasonSlots,
   listPeriodSlots: async () => h.periodSlots,
   listVenuePeriodOverrides: async () => h.overrides,
@@ -63,27 +66,45 @@ vi.mock("../api", async (importOriginal) => ({
   deleteVenueOccupancy: h.deleteVenueOccupancy,
   createSlot: h.createSlot,
   updateSlot: h.updateSlot,
-  resetVenuePeriodGrid: h.resetVenuePeriodGrid,
-  clearVenuePeriodGrid: h.clearVenuePeriodGrid,
+  resetPlanVenueGrid: h.resetPlanVenueGrid,
+  clearPlanVenueGrid: h.clearPlanVenueGrid,
+  // Lot 6, PR 2 (A3b) : l'annonce d'une grille de période (aucune séance verrouillée ici), que le bouton attend.
+  fetchGridImpact: async () => ({ lockedSessions: [] }),
   deleteVenuePeriodOverride: h.deleteVenuePeriodOverride,
+  listPlanVenues: async (schedulePlanId: string) =>
+    (h.venues as Venue[]).map((v) => ({ id: `pv-${v.id}`, schedulePlanId, venueId: v.id, participates: !h.sidelined.includes(v.id), closureLifted: false, dayOverrides: null })),
+  updatePlanVenue: h.updatePlanVenue,
+}));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listVenues: async () => h.venues,
 }));
 
 // Les lectures VOISINES de l'écran (équipes, FFBB, géo, réservations, impact de suppression) sont
 // réduites à des stubs : elles ne disent rien des occupations. Tout le reste de `../queries` est réel.
 vi.mock("../queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../queries")>()),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
   useFfbbSalles: () => ({ data: { salles: [] } }),
   useFfbbSallesProches: () => ({ data: { salles: [] } }),
   useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
+  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
   useCreateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteVenue: () => ({ mutate: vi.fn() }),
-  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
 }));
 
 vi.mock("@/features/cockpit/queries", async (importOriginal) => ({
@@ -98,7 +119,7 @@ vi.mock("@/features/cockpit/queries", async (importOriginal) => ({
 }));
 
 vi.mock("@/shared/session/queries", () => ({
-  useMe: () => ({ data: { role: h.canManage ? "admin" : "member", membershipStatus: "active", club: { id: "club-1", postalCode: "69100" } } }),
+  useMe: () => ({ data: { role: h.canManage ? "admin" : "member", membershipStatus: "active", club: { id: "club-1", postalCode: "69100" }, seasonPlan: { id: "plan-saison", name: "Saison", chosenScheduleId: null, hasFinishedVersion: false } } }),
   useWorkingSeason: () => undefined,
   useCanManage: () => h.canManage,
 }));
@@ -110,24 +131,21 @@ vi.mock("../parcImport/ParcImportModal", () => ({ ParcImportModal: () => null })
 vi.mock("./VenueGeocodeField", () => ({ VenueGeocodeField: () => null }));
 vi.mock("./TravelMatrixModal", () => ({ TravelMatrixModal: () => null }));
 vi.mock("../store", () => ({
-  useWizardStore: (selector?: (s: { mode: string; calendarEntryId: string | null; clearDeepLinkOrigin: () => void }) => unknown) => {
-    const state = { mode: h.mode, calendarEntryId: "period" === h.mode ? "e1" : null, clearDeepLinkOrigin: () => {} };
+  useWizardStore: (selector?: (s: { mode: string; calendarEntryId: string | null; planId: string | null; clearDeepLinkOrigin: () => void }) => unknown) => {
+    const state = { mode: h.mode, calendarEntryId: "period" === h.mode ? "e1" : null, planId: "period" === h.mode ? "plan-1" : null, clearDeepLinkOrigin: () => {} };
     return selector ? selector(state) : state;
   },
 }));
 
 import { VenuesStep } from "./VenuesStep";
 
-const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, isActive: true, externalRef: null, address: null, latitude: null, longitude: null });
+const venue = (id: string, name: string): Venue => ({ id, name, color: "#3498DB", canSplit: false, externalRef: null, address: null, latitude: null, longitude: null, externalLabels: [] });
 
 const trainingSlot = (over: Partial<VenueTrainingSlot>): VenueTrainingSlot =>
   ({ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90, capacity: 1, groupLabel: null, schedulePlanId: null, ...over }) as VenueTrainingSlot;
 
 const occupancy = (over: Partial<VenueOccupancy>): VenueOccupancy =>
   ({ id: "o1", version: 0, venueId: "v1", dayOfWeek: 2, startTime: "14:00", durationMinutes: 135, label: "École", schedulePlanId: null, ...over }) as VenueOccupancy;
-
-const overrideDisabled = (venueId: string): VenuePeriodOverride =>
-  ({ id: "ov1", schedulePlanId: "plan-1", venueId, mode: "DISABLED", dayOverrides: null }) as VenuePeriodOverride;
 
 /** Le bandeau « une occupation chevauche un créneau » pour « École » le mardi 18:00–19:00. */
 const OVERLAP_ECOLE = (): string => WIZARD_TEXTS.occupancyOverlapOne("École", "mardi 18:00–19:00", "mardi 18:00–19:30");
@@ -174,15 +192,17 @@ beforeEach(() => {
   h.seasonOccupancies = [];
   h.periodOccupancies = [];
   h.overrides = [];
-  h.listVenueOccupancies.mockReset().mockImplementation(async (schedulePlanId?: string) => (undefined === schedulePlanId || null === schedulePlanId ? h.seasonOccupancies : h.periodOccupancies));
+  h.listVenueOccupancies.mockReset().mockImplementation(async (schedulePlanId?: string) => ("plan-saison" === schedulePlanId ? h.seasonOccupancies : h.periodOccupancies));
   h.createVenueOccupancy.mockReset().mockImplementation(async (body: Record<string, unknown>) => ({ id: "o-created", version: 0, ...body }));
   h.updateVenueOccupancy.mockReset().mockImplementation(async (id: string, body: Record<string, unknown>) => ({ id, version: 1, ...body }));
   h.deleteVenueOccupancy.mockReset().mockResolvedValue(undefined);
   h.createSlot.mockReset().mockImplementation(async (body: Record<string, unknown>) => ({ id: "s-created", version: 0, ...body }));
   h.updateSlot.mockReset().mockImplementation(async (id: string, body: Record<string, unknown>) => ({ id, version: 1, ...body }));
-  h.resetVenuePeriodGrid.mockReset().mockResolvedValue({});
-  h.clearVenuePeriodGrid.mockReset().mockResolvedValue({});
+  h.resetPlanVenueGrid.mockReset().mockResolvedValue({});
+  h.clearPlanVenueGrid.mockReset().mockResolvedValue({});
   h.deleteVenuePeriodOverride.mockReset().mockResolvedValue(undefined);
+  h.sidelined = [];
+  h.updatePlanVenue.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -251,24 +271,25 @@ describe("Gymnases de saison — le clic pose un créneau, ou une occupation si 
   });
 });
 
-describe("Gymnases de saison — planning validé (Q1 = oui) : les créneaux sont verrouillés, les occupations non", () => {
-  it("gestionnaire : la case pose une occupation, sans sélecteur, et le créneau reste inerte", async () => {
+describe("Gymnases de saison — planning validé (lot 5, PR 5) : la grille se modifie, la modification attend la validation", () => {
+  /**
+   * Le planning validé reste en vigueur pendant qu'on retravaille : le gestionnaire pose et ouvre un créneau comme
+   * avant la validation. Jumeau Behat, cité : `chaque-planning-vit-dans-sa-bulle.feature`, « Le planning de saison et les
+   * vacances ont chacun leur grille » (un créneau ajouté sans valider, des vacances nées sur la grille en vigueur).
+   */
+  it("gestionnaire : « Créneau » est offert, la case pose un créneau, et le créneau existant s'ouvre", async () => {
     h.socleValidated = true;
     h.seasonSlots = [trainingSlot({ id: "s1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90 })];
     const user = userEvent.setup();
     renderWithProviders(<Harness />);
     await screen.findAllByText("08:00");
 
-    // Barre sans sélecteur : le mot « Occupation » remplace le choix ; le motif reste à saisir.
-    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.placementKindSlot })).not.toBeInTheDocument();
-    await user.type(screen.getByRole("textbox", { name: WIZARD_TEXTS.occupancyLabelField }), "École");
+    expect(screen.getByRole("button", { name: WIZARD_TEXTS.placementKindSlot })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Mar 14:00" }));
 
-    await waitFor(() => expect(h.createVenueOccupancy).toHaveBeenCalledWith(expect.objectContaining({ venueId: "v1", dayOfWeek: 2, startTime: "14:00", label: "École" })));
-    expect(h.createSlot).not.toHaveBeenCalled();
-    // Le créneau du mardi 18:00 se voit mais ne s'ouvre pas.
-    expect(screen.queryByRole("button", { name: /18:00 – 19:30/ })).not.toBeInTheDocument();
-    expect(screen.getByText("18:00 – 19:30")).toBeInTheDocument();
+    await waitFor(() => expect(h.createSlot).toHaveBeenCalledWith(expect.objectContaining({ venueId: "v1", dayOfWeek: 2, startTime: "14:00" })));
+    expect(h.createVenueOccupancy).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /18:00 – 19:30/ })).toBeInTheDocument();
   });
 
   it("Membre : ni barre de pose, ni champ « Motif », ni case cliquable", async () => {
@@ -366,7 +387,7 @@ describe("Gymnases d'une période — gestionnaire", () => {
   it("« Vider » confirmé : l'écran relit les occupations — bloc gris, bandeau et bouton « Vider » s'en vont", async () => {
     h.periodSlots = [trainingSlot({ id: "ps1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90 })];
     h.periodOccupancies = [occupancy({ id: "o-p1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 60 })];
-    h.clearVenuePeriodGrid.mockImplementation(async () => {
+    h.clearPlanVenueGrid.mockImplementation(async () => {
       // Le serveur vide créneaux ET occupations du gymnase pour la période.
       h.periodSlots = [];
       h.periodOccupancies = [];
@@ -377,7 +398,9 @@ describe("Gymnases d'une période — gestionnaire", () => {
     const readsBefore = h.listVenueOccupancies.mock.calls.length;
 
     await user.click(screen.getByRole("button", { name: "Vider la grille" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Vider" }));
+    const clear = within(screen.getByRole("dialog")).getByRole("button", { name: "Vider" });
+    await waitFor(() => expect(clear).toBeEnabled()); // A3b : le bouton attend l'annonce de la grille
+    await user.click(clear);
 
     await waitFor(() => expect(h.listVenueOccupancies.mock.calls.length).toBeGreaterThan(readsBefore));
     await waitFor(() => expect(screen.queryByText("École")).not.toBeInTheDocument());
@@ -387,7 +410,7 @@ describe("Gymnases d'une période — gestionnaire", () => {
 
   it("« Reprendre » confirmé : l'écran relit les occupations et le clic sur le bloc ouvre l'occupation au NOUVEL identifiant", async () => {
     h.periodOccupancies = [occupancy({ id: "o-old", schedulePlanId: "plan-1", dayOfWeek: 5, startTime: "13:45", durationMinutes: 120 })];
-    h.resetVenuePeriodGrid.mockImplementation(async () => {
+    h.resetPlanVenueGrid.mockImplementation(async () => {
       // Le serveur recopie celles de la saison : nouvelles lignes, nouveaux identifiants.
       h.periodOccupancies = [occupancy({ id: "o-new", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "14:00", durationMinutes: 135 })];
       return {};
@@ -396,7 +419,9 @@ describe("Gymnases d'une période — gestionnaire", () => {
     await screen.findByText("École");
 
     await user.click(screen.getByRole("button", { name: "Reprendre la grille du planning de saison" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reprendre" }));
+    const reset = within(screen.getByRole("dialog")).getByRole("button", { name: "Reprendre" });
+    await waitFor(() => expect(reset).toBeEnabled()); // A3b : le bouton attend l'annonce de la grille
+    await user.click(reset);
     await waitFor(() => expect(screen.getByRole("button", { name: /Occupation École · .*14:00 – 16:15/ })).toBeInTheDocument());
 
     await user.click(screen.getByRole("button", { name: /Occupation École · .*14:00 – 16:15/ }));
@@ -408,18 +433,19 @@ describe("Gymnases d'une période — gestionnaire", () => {
   });
 
   it("gymnase désactivé pour la période : pas de bandeau de chevauchement ; réactivé, le bandeau paraît", async () => {
-    h.overrides = [overrideDisabled("v1")];
+    // Lot 6 : « désactivé » = décoché dans le plan (sa ligne), « réactiver » = recocher sa case.
+    h.sidelined = ["v1"];
     h.periodSlots = [trainingSlot({ id: "ps1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 90 })];
     h.periodOccupancies = [occupancy({ id: "o-p1", schedulePlanId: "plan-1", dayOfWeek: 2, startTime: "18:00", durationMinutes: 60 })];
-    h.deleteVenuePeriodOverride.mockImplementation(async () => {
-      h.overrides = [];
+    h.updatePlanVenue.mockImplementation(async () => {
+      h.sidelined = [];
     });
     const user = await renderStep();
     // Témoin positif : l'occupation est bien rendue sur la grille gelée.
     await screen.findByText("École");
     expect(screen.queryByText(OVERLAP_ECOLE())).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Réactiver" }));
+    await user.click(screen.getByRole("checkbox", { name: WIZARD_TEXTS.venueParticipatesAria("Gymnase Alpha") }));
 
     expect(await screen.findByText(OVERLAP_ECOLE())).toBeInTheDocument();
   });

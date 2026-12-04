@@ -6,7 +6,6 @@ namespace App\Tests\MessageHandler;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\MatchPlacementRun;
 use App\Entity\Season;
@@ -14,7 +13,6 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
@@ -24,13 +22,18 @@ use App\Enum\MatchPlacementRunStatus;
 use App\Enum\SeasonStatus;
 use App\Message\PlaceMatchesMessage;
 use App\MessageHandler\PlaceMatchesHandler;
+use App\Plans\PlanComposition;
 use App\Service\EngineClient;
 use App\Service\MatchPlacementProgressPublisher;
 use App\Service\PlacementRunFailureNotifier;
 use App\Service\RequestIdContext;
 use App\Service\SeasonResolver;
 use App\Tests\BuildsServiceWithDoublesTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\PlacementLockProbeTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -75,7 +78,10 @@ use Symfony\Component\Mime\RawMessage;
 final class RedeliveredPlacementTest extends KernelTestCase
 {
     use BuildsServiceWithDoublesTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
     use PlacementLockProbeTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private const string T1 = 'Le placement automatique a été interrompu. Il pourra être relancé une fois le calcul interrompu terminé.';
@@ -123,7 +129,7 @@ final class RedeliveredPlacementTest extends KernelTestCase
         $this->scopeGucToClub($clubId);
         $left = $this->freshEm()->find(Fixture::class, $fixtureId);
         self::assertInstanceOf(Fixture::class, $left);
-        self::assertSame(FixtureStatus::UNPLACED, $left->getStatus(), 'le match laissé « à placer » n\'est pas reposé par une relecture');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($left), 'le match laissé « à placer » n\'est pas reposé par une relecture');
         $manual = $this->freshEm()->find(Fixture::class, $manualId);
         self::assertInstanceOf(Fixture::class, $manual);
         self::assertSame('17:30', $manual->getKickoffTime()?->format('H:i'), 'le match posé à la main reste à son heure');
@@ -183,6 +189,27 @@ final class RedeliveredPlacementTest extends KernelTestCase
         self::assertSame(1, $this->engineCalls, 'un run PENDING se résout normalement');
         self::assertSame(MatchPlacementRunStatus::COMPLETED, $this->reloadRun($run, $clubId)->getStatus());
         self::assertNull($this->placementLockValue($clubId), 'verrou rendu à la fin');
+    }
+
+    /**
+     * Le run PENDING résolu prend son crédit ; la relecture du MÊME message une fois le run terminé
+     * n'en prend pas un second. Jumeau sur le rail de la génération :
+     * `RedeliveredGenerationTest::testARedeliveredCompletedScheduleTakesNoSecondCredit`.
+     */
+    public function testASolvedRunRedeliveredTakesNoSecondCredit(): void
+    {
+        [$clubId, $seasonId, $userId, $fixtureId, $venueId] = $this->seed();
+        $run = $this->seedRun($clubId, $seasonId, $userId, MatchPlacementRunStatus::PENDING);
+        $token = $this->holdPlacementLock($clubId, 600);
+        $message = $this->message($run, $clubId, $seasonId, $token);
+
+        $this->runHandler($message, $this->placing($fixtureId, $venueId));
+        self::assertSame(MatchPlacementRunStatus::COMPLETED, $this->reloadRun($run, $clubId)->getStatus(), 'témoin : le premier passage termine le run');
+        self::assertSame(1, $this->creditsUsed($clubId), 'le run terminé a pris un crédit');
+
+        $this->runHandler($message, $this->placing($fixtureId, $venueId));
+        self::assertSame(1, $this->engineCalls, 'la relecture ne re-solve pas');
+        self::assertSame(1, $this->creditsUsed($clubId), 'la relecture d\'un run terminé ne prend jamais un second crédit');
     }
 
     public function testPendingRunRearmsItsLockToTheFullBudget(): void
@@ -266,7 +293,7 @@ final class RedeliveredPlacementTest extends KernelTestCase
         $this->scopeGucToClub($clubId);
         $fixture = $this->freshEm()->find(Fixture::class, $fixtureId);
         self::assertInstanceOf(Fixture::class, $fixture);
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus(), 'le perdant n\'applique aucun placement');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture), 'le perdant n\'applique aucun placement');
         self::assertSame(0, $this->creditsUsed($clubId), 'le perdant ne consomme aucun crédit');
         self::assertSame([], array_filter(array_map(fn (int $i): ?string => $this->publishedStatus($i), array_keys($this->published)), static fn (?string $s): bool => 'COMPLETED' === $s), 'le perdant n\'annonce jamais COMPLETED');
         self::assertCount(0, $this->sentEmails, 'le perdant ne prévient personne');
@@ -414,7 +441,7 @@ final class RedeliveredPlacementTest extends KernelTestCase
         $fixture->setMatchDate(new DateTimeImmutable('2026-10-10'));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adv manuel');
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setPlacementSource(FixturePlacementSource::MANUAL);
         $fixture->setVenueId($venueId);
         $fixture->setKickoffTime(new DateTimeImmutable('17:30'));
@@ -474,6 +501,7 @@ final class RedeliveredPlacementTest extends KernelTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $sport = $this->em->getRepository(Sport::class)->findOneBy(['isActive' => true]);
         if (null === $sport) {
@@ -495,15 +523,12 @@ final class RedeliveredPlacementTest extends KernelTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SF3');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Mateo');
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Mateo');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -516,14 +541,7 @@ final class RedeliveredPlacementTest extends KernelTestCase
         $window->setEndTime(new DateTimeImmutable('20:00'));
         $this->em->persist($window);
 
-        $competition = new Competition;
-        $competition->setClubId($club->getId());
-        $competition->setSeasonId($season->getId());
-        $competition->setTeamId($team->getId());
-        $competition->setName('D2-' . $uid);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $competition = $this->competitionFor($team->getId(), 'D2-' . $uid, CompetitionType::CHAMPIONSHIP);
 
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());

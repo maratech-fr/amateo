@@ -15,6 +15,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,12 +29,13 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * creates a NEW linear version (a new Schedule row) instead of overwriting the
  * source in place, and leaves the source version untouched. HARD locks survive
  * via the generation payload (findBaseSlotTemplates re-pins every base version's
- * HARD slots) — the controller copies nothing. Guards mirror RegenerateFromVersion.
+ * HARD slots) — the controller copies nothing.
  */
 #[Group('phase1')]
 final class RegenerateTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -122,7 +124,8 @@ final class RegenerateTest extends WebTestCase
     {
         $loaded = $this->seedSchedule(ScheduleStatus::COMPLETED);
         $viewed = $this->seedSchedule(ScheduleStatus::COMPLETED);
-        $this->season->setLiveContextScheduleId($loaded->getId());
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$loaded->getId(), $this->season->getId()]);
         $this->em->flush();
 
         $this->post($viewed->getId());
@@ -152,7 +155,8 @@ final class RegenerateTest extends WebTestCase
         $this->seedSchedule(ScheduleStatus::COMPLETED);
         $loaded = $this->seedSchedule(ScheduleStatus::COMPLETED);
         $this->seedSchedule(ScheduleStatus::PENDING);
-        $this->season->setLiveContextScheduleId($loaded->getId());
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$loaded->getId(), $this->season->getId()]);
         $this->em->flush();
 
         $this->client->request('GET', '/api/schedules/' . $loaded->getId(), [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->token, 'HTTP_ACCEPT' => 'application/json']);
@@ -169,7 +173,8 @@ final class RegenerateTest extends WebTestCase
     {
         $latest = $this->seedSchedule(ScheduleStatus::COMPLETED);
         $loaded = $this->seedSchedule(ScheduleStatus::COMPLETED);
-        $this->season->setLiveContextScheduleId($loaded->getId());
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$loaded->getId(), $this->season->getId()]);
         $this->em->flush();
 
         $this->client->request('DELETE', '/api/schedules/' . $loaded->getId(), [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $this->token]);
@@ -248,6 +253,7 @@ final class RegenerateTest extends WebTestCase
             ->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)
             ->setLockLevel($lock);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 

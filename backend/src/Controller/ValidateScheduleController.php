@@ -4,22 +4,31 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use App\Entity\CalendarEntry;
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Fixture;
 use App\Entity\Schedule;
-use App\Entity\Season;
 use App\Enum\ScheduleStatus;
+use App\Plans\PendingChanges;
+use App\Plans\PlanChanges;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SessionCoaches;
+use App\Plans\StructureMark;
+use App\Plans\ValidationImpact;
 use App\Service\FixtureVenueLossMarker;
-use App\Service\FutureHolidayCollectePurger;
-use App\Service\ManagementAccessGuard;
 use App\Service\OrphanedFixtureFinder;
 use App\Service\OverlayManager;
 use App\Service\ScheduleCapabilityResolver;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\VersionEditability;
 use App\Service\WriteTargetSeasonResolver;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -30,16 +39,21 @@ use Throwable;
 
 /**
  * Choose a COMPLETED version: the manager settles on it and the plan POINTS at
- * it (ADR-0002 inv. 1). To edit again, reopen it (ReopenScheduleController).
+ * it (ADR-0002 inv. 1). A validated plan, season or period, is reworked (lots 5 and 6).
  *
  * "Validated" is not a status — it is derived from the pointer, which is the
  * single truth. Choosing a version also DELETES its siblings of the same scope
  * (season versions share calendarEntryId=null, a period's versions share that
  * period's id): the plan holds the one version that counts, not a graveyard.
- * Overlays are never touched by a season-plan choice. A sibling still
+ * Validating never deletes a period plan and needs no token, whatever cold
+ * change it brings (ADR-0008); the request body is ignored. Validating a
+ * season version while another one is in force also adopts what waits since
+ * (the working state of the day, by {@see PendingChanges::apply}): no session
+ * moves, nothing waits afterwards. A sibling still
  * generating blocks the choice (409) — a running solve cannot be deleted out
  * from under the worker.
  */
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
 final class ValidateScheduleController extends AbstractController implements SeasonScopedWriteInterface
 {
     use ResolvesCurrentClubTrait;
@@ -47,15 +61,22 @@ final class ValidateScheduleController extends AbstractController implements Sea
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly OverlayManager $overlayManager,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly ScheduleCapabilityResolver $capabilityResolver,
         private readonly WriteTargetSeasonResolver $writeTargetSeasonResolver,
         private readonly OrphanedFixtureFinder $orphanedFixtureFinder,
         private readonly FixtureVenueLossMarker $fixtureVenueLossMarker,
-        private readonly FutureHolidayCollectePurger $collectePurger,
         private readonly VersionEditability $versionEditability,
+        private readonly PlanStates $planStates,
+        private readonly PlanComposition $planComposition,
+        private readonly ValidationImpact $validationImpact,
+        private readonly ClockInterface $clock,
+        private readonly StructureMark $structureMark,
+        private readonly PendingChanges $pendingChanges,
+        private readonly SessionCoaches $sessionCoaches,
+        #[Autowire(service: 'app.clock.real')]
+        private readonly ClockInterface $realClock,
     ) {}
 
     // SEC-13 — la cible est le Schedule nommé dans l'URL (id de version).
@@ -69,8 +90,6 @@ final class ValidateScheduleController extends AbstractController implements Sea
     #[Route('/api/schedules/{id}/validate', name: 'api_schedule_validate', methods: ['POST'])]
     public function __invoke(string $id): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         try {
             $schedule = $this->entityManager->getRepository(Schedule::class)->find($id);
         } catch (Throwable) {
@@ -166,59 +185,21 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 $siblings[] = $sibling;
             }
 
-            $season = $this->entityManager->getRepository(Season::class)->find($schedule->getSeasonId());
-
-            // Garde destructive (même idiome que ReopenScheduleController) : choisir une
-            // AUTRE version déplace le calendrier de base, ce qui invalide les plans
-            // secondaires bâtis sur l'ancien socle. Clé sur le POINTEUR — la seule
-            // vérité (inv. 1/14) — et jamais composer silencieusement un ajustement
-            // par-dessus un autre plan de base.
-            // Un pointeur NULL n'exempte pas : le plan est alors un espace de travail, mais
-            // des plans secondaires peuvent survivre (socle rouvert, donnée migrée). Choisir
-            // cette version leur donnerait un autre socle que celui sur lequel ils ont été
-            // bâtis — silencieusement. La seule question est « le plan pointe-t-il DÉJÀ cette
-            // version ? » ; sinon le calendrier bouge, et il faut le confirmer.
-            // (Cas normal : à la 1re validation aucun plan secondaire n'existe — inv. 13 les
-            // interdit sans socle pointé — donc la garde ne coûte rien.)
+            // ADR-0008 : valider ne supprime aucun planning de période et n'exige aucun jeton, quoi que change le froid ;
+            // l'annonce ({@see ValidationImpact}) dit ce qui change, pour information.
             $currentlyChosen = $this->schedulePlanProvisioner->chosenOfSeasonPlan($schedule->getSeasonId());
-            $overlaysToDelete = [];
-            $futureHolidayMotherIds = [];
-            if (null === $entryId && $schedule->getId() !== $currentlyChosen) {
-                $overlaysToDelete = $this->overlayManager->periodPlansInvalidatedBySeasonChange($schedule->getClubId(), $schedule->getSeasonId());
-                if ([] !== $overlaysToDelete) {
-                    // Q8bis — déplacer le socle emporte AUSSI la collecte et les doléances des
-                    // vacances à venir : on les annonce (chiffre) et on les purge au même geste
-                    // confirmé que les plannings de période (wishes ⟹ plan ⟹ overlay, Q8).
-                    $futureHolidayMotherIds = $this->collectePurger->futureHolidayMotherIds($schedule->getClubId(), $schedule->getSeasonId());
-                }
-                if ([] !== $overlaysToDelete && !$this->confirmedDeleteOverlays()) {
-                    return $this->json([
-                        'code' => 'overlays_exist',
-                        'error' => 'Choisir cette version remplace le planning de la saison : les plannings de période à venir sont supprimés et devront être refaits.',
-                        'count' => \count($overlaysToDelete),
-                        'coachWishCount' => $this->collectePurger->countReceivedWishes($futureHolidayMotherIds),
-                        'overlays' => array_map(static fn (CalendarEntry $e): array => [
-                            'entryId' => $e->getId(),
-                            'title' => $e->getTitle(),
-                        ], $overlaysToDelete),
-                    ], Response::HTTP_CONFLICT);
-                }
-            }
+            $socleChanges = null === $entryId && $schedule->getId() !== $currentlyChosen && $this->planStates->has($schedule->getId());
 
-            // Suppression des plans secondaires + pointeur + suppression des versions
-            // sœurs commitent ensemble (un échec en cours de route ne doit pas laisser
-            // un plan à moitié basculé).
-            foreach ($overlaysToDelete as $entry) {
-                // Le PLAN entier, pas seulement ses versions : le socle est la base dont
-                // la grille d'une période est copiée, la déplacer périme cette copie
-                // (décision fondateur 2026-07-24). force : destruction confirmée.
-                $this->overlayManager->deletePeriodPlanForEntry($entry, force: true);
-            }
-
-            // Q8bis — même geste destructif : la collecte + les doléances des vacances à venir
-            // partent (campagne → jetons en cascade). Jamais une vacance déjà commencée.
-            if ([] !== $overlaysToDelete) {
-                $this->collectePurger->purge($futureHolidayMotherIds);
+            // Pointeur + suppression des versions sœurs commitent ensemble (un échec en cours de route ne doit pas
+            // laisser un plan à moitié basculé).
+            // Ce que la validation change, lu avant de pointer (après, la version en vigueur est celle-ci et rien ne change).
+            $changes = null === $currentlyChosen ? new PlanChanges([]) : $this->validationImpact->ofVersion($schedule)['changes'];
+            // La date de la dernière validation qui a changé du froid : une doléance reçue avant porte la mention.
+            if ($changes->changesCold()) {
+                $this->entityManager->getConnection()->executeStatement(
+                    'UPDATE schedule_plan SET cold_changed_at = ? WHERE id = ?',
+                    [$this->clock->now()->format(\DATE_ATOM), $planId],
+                );
             }
 
             // ADR-0002 inv. 1 — VALIDER = POINTER. Seule vérité : « validé » se dérive
@@ -230,10 +211,12 @@ final class ValidateScheduleController extends AbstractController implements Sea
             // La ★ (photo chargée) peut être posée sur une sœur qu'on s'apprête à
             // supprimer : la repointer sur la version choisie, dont la photo devient
             // la vérité (inv. 17 — la ★ reste, c'est l'auto-POINTEUR qui est mort).
-            if ($season instanceof Season && null !== $season->getLiveContextScheduleId()) {
+            // Lot 4 : la ★ du socle vit sur son plan.
+            if (null === $entryId) {
+                $loadedId = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
                 foreach ($siblings as $sibling) {
-                    if ($sibling->getId() === $season->getLiveContextScheduleId()) {
-                        $season->setLiveContextScheduleId($schedule->getId());
+                    if ($sibling->getId() === $loadedId) {
+                        $this->schedulePlanProvisioner->pointLockSource($planId, $schedule->getId());
                         break;
                     }
                 }
@@ -249,6 +232,23 @@ final class ValidateScheduleController extends AbstractController implements Sea
                 $this->overlayManager->deleteVersion($sibling);
             }
 
+            // Une ligne manquante d'un plan de période naît décochée ({@see PlanComposition::ensureLines}) ; ses règles,
+            // copiées à sa naissance, ne suivent pas le socle qui entre en vigueur (ADR-0008).
+            if ($socleChanges) {
+                $this->planComposition->ensureLines($schedule->getSeasonId());
+            }
+            // La structure décide, le planning suit : la version qui entre en vigueur adopte ce qui attend depuis sa
+            // naissance (sa copie, le coach de ses séances, son entrée figée), sans déplacer de séance. Après les lignes
+            // manquantes : son entrée figée se recalcule sur le plan complet.
+            if ($socleChanges && null !== $currentlyChosen) {
+                $this->pendingChanges->apply($planId);
+            } else {
+                // Les séances suivent les coachs principaux du jour (lot 12), sans rien déplacer.
+                $this->sessionCoaches->align($schedule);
+            }
+            // Le planning validé suit la structure du jour : il n'est plus « à revoir ».
+            $this->structureMark->clear($planId, DateTimeImmutable::createFromInterface($this->realClock->now()));
+
             // P2-52 (RMM-10) — LA VALIDATION EST LA GÂCHETTE. Un match pointant une salle
             // disparue (gymnase supprimé, ou pointeur laissé pendouillant par une exploration
             // « Charger cette version ») est dépointé ICI, à parité stricte avec la route
@@ -263,17 +263,5 @@ final class ValidateScheduleController extends AbstractController implements Sea
 
             return $this->json(['id' => $schedule->getId(), 'chosen' => true], Response::HTTP_OK);
         });
-    }
-
-    private function confirmedDeleteOverlays(): bool
-    {
-        $request = $this->requestStack->getCurrentRequest();
-        $content = $request?->getContent();
-        if (!\is_string($content) || '' === $content) {
-            return false;
-        }
-        $data = json_decode($content, true);
-
-        return \is_array($data) && true === ($data['confirmDeleteOverlays'] ?? false);
     }
 }

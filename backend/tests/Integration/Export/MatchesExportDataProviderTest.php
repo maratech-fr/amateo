@@ -12,6 +12,7 @@ use App\Entity\OpponentVenueLink;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
+use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
@@ -24,10 +25,14 @@ use App\Export\MatchesExportDataProvider;
 use App\Export\MatchesExportRow;
 use App\Export\MatchesExportTeamSection;
 use App\Export\MatchesExportWeekSection;
+use App\Plans\PlanComposition;
 use App\Repository\FixtureRepository;
 use App\Service\Basketball\VenueLabelNormalizer;
 use App\Service\Geo\IgnRoutingClient;
 use App\Service\Geo\TravelTimeCache;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -49,6 +54,9 @@ use Symfony\Component\HttpFoundation\RequestStack;
 #[Group('integration')]
 final class MatchesExportDataProviderTest extends KernelTestCase
 {
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private const float SIEGE_LAT = 45.70;
@@ -92,7 +100,7 @@ final class MatchesExportDataProviderTest extends KernelTestCase
     public function testAnOpenFederalDeviationOverridesValidated(): void
     {
         $fixture = $this->homeMatch('A', '2026-11-14', '15:30', FixtureStatus::VALIDATED, $this->championship->getId());
-        $fixture->putPendingDeviation(['field' => 'kickoff', 'appValue' => '15:30', 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-08T10:00:00+01:00', 'autoApplied' => false]);
+        $this->putPendingDeviationOn($fixture, ['field' => 'kickoff', 'appValue' => '15:30', 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-08T10:00:00+01:00', 'autoApplied' => false]);
         $this->em->flush();
 
         self::assertTrue($this->row('A')->toConfirm);
@@ -105,13 +113,14 @@ final class MatchesExportDataProviderTest extends KernelTestCase
     public function testAValueAlreadyAppliedFromFbiLeavesAValidatedHomeFirm(): void
     {
         $fixture = $this->homeMatch('A', '2026-11-14', '17:00', FixtureStatus::VALIDATED, $this->championship->getId());
-        $fixture->putPendingDeviation(['field' => 'kickoff', 'appValue' => '15:30', 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-08T10:00:00+01:00', 'autoApplied' => true]);
+        $this->putPendingDeviationOn($fixture, ['field' => 'kickoff', 'appValue' => '15:30', 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-08T10:00:00+01:00', 'autoApplied' => true]);
         $this->em->flush();
 
         self::assertFalse($this->row('A')->toConfirm);
     }
 
-    public function testAFutureFriendlyHomeWithoutCompetitionIsFirm(): void
+    /** Un amical à venir rangé dans « Amicaux » est ferme et dit « amical ». */
+    public function testAFutureHomeInTheDefaultFriendliesIsFirm(): void
     {
         $this->homeMatch('A', '2026-11-14', '10:00', FixtureStatus::PLACED, null);
 
@@ -120,14 +129,22 @@ final class MatchesExportDataProviderTest extends KernelTestCase
         self::assertTrue($row->friendly);
     }
 
-    public function testACompetitionLabelledFriendlyIsAFriendlyToo(): void
+    /**
+     * La NATURE de la compétition dit l'amical, plus son libellé (lot 7, PR 4a) : un match d'une compétition amicale
+     * de la fédération (« Amical PNF ») est un amical ; un match d'une compétition de championnat que son libellé dit
+     * « Amical … » n'en est pas un (avant la PR 4a, le libellé décidait).
+     */
+    public function testTheCompetitionNatureNotItsLabelMakesAFriendly(): void
     {
-        $friendly = $this->competition('Amical PNF');
+        $friendly = $this->competitionFor($this->team->getId(), 'Amical PNF', CompetitionType::FRIENDLY, static fn ($c) => $c->setSource(CompetitionSource::FBI));
         $this->homeMatch('A', '2026-11-14', '10:00', FixtureStatus::PLACED, $friendly->getId());
+        $labelledFriendly = $this->competition('Amical RM3');
+        $this->homeMatch('B', '2026-11-14', '12:00', FixtureStatus::PLACED, $labelledFriendly->getId());
 
         $row = $this->row('A');
         self::assertFalse($row->toConfirm);
         self::assertTrue($row->friendly);
+        self::assertFalse($this->row('B')->friendly, 'un championnat reste un championnat, quel que soit son libellé');
     }
 
     public function testAPlayedMatchIsFirm(): void
@@ -141,7 +158,7 @@ final class MatchesExportDataProviderTest extends KernelTestCase
     public function testAPlayedMatchWithOpenDeviationIsFirm(): void
     {
         $fixture = $this->homeMatch('A', '2026-11-07', '15:30', FixtureStatus::VALIDATED, $this->championship->getId());
-        $fixture->putPendingDeviation(['field' => 'kickoff', 'appValue' => '15:30', 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-06T10:00:00+01:00', 'autoApplied' => false]);
+        $this->putPendingDeviationOn($fixture, ['field' => 'kickoff', 'appValue' => '15:30', 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-06T10:00:00+01:00', 'autoApplied' => false]);
         $this->em->flush();
 
         self::assertFalse($this->row('A')->toConfirm);
@@ -150,7 +167,7 @@ final class MatchesExportDataProviderTest extends KernelTestCase
     public function testAPlayedMatchWithOpenDeviationAndNoKickoffKeepsTheMention(): void
     {
         $fixture = $this->homeMatch('A', '2026-11-07', null, FixtureStatus::UNPLACED, $this->championship->getId());
-        $fixture->putPendingDeviation(['field' => 'kickoff', 'appValue' => null, 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-06T10:00:00+01:00', 'autoApplied' => false]);
+        $this->putPendingDeviationOn($fixture, ['field' => 'kickoff', 'appValue' => null, 'sourceValue' => '17:00', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-11-06T10:00:00+01:00', 'autoApplied' => false]);
         $this->em->flush();
 
         self::assertTrue($this->row('A')->toConfirm);
@@ -613,8 +630,10 @@ final class MatchesExportDataProviderTest extends KernelTestCase
     private function homeMatch(string $opponent, string $date, ?string $kickoff, FixtureStatus $status, ?string $competitionId): Fixture
     {
         $fixture = $this->baseFixture($this->team, $opponent, $date, FixtureHomeAway::HOME, $kickoff);
-        $fixture->setCompetitionId($competitionId);
-        $fixture->setStatus($status, new DateTimeImmutable('2026-11-01'));
+        if (null !== $competitionId) {
+            $fixture->setCompetitionId($competitionId); // sinon « Amicaux », posée par baseFixture
+        }
+        $this->stageFixture($fixture, $status, new DateTimeImmutable('2026-11-01'));
         $this->em->flush();
 
         return $fixture;
@@ -650,6 +669,7 @@ final class MatchesExportDataProviderTest extends KernelTestCase
         $fixture->setClubId($this->club->getId());
         $fixture->setSeasonId($this->season->getId());
         $fixture->setTeamId($team->getId());
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($team->getId(), $this->club->getId(), $this->season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway($homeAway);
         $fixture->setOpponentLabel($opponent);
@@ -668,9 +688,10 @@ final class MatchesExportDataProviderTest extends KernelTestCase
             ->setPriorityTierId($tierId)
             ->setTierOrder($tierOrder)
             ->setName($name)
-            ->setSessionsPerWeek(2)
             ->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -678,26 +699,13 @@ final class MatchesExportDataProviderTest extends KernelTestCase
 
     private function competition(string $name): Competition
     {
-        $competition = (new Competition)
-            ->setClubId($this->club->getId())
-            ->setSeasonId($this->season->getId())
-            ->setTeamId($this->team->getId())
-            ->setName($name)
-            ->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
-        $this->em->flush();
-
-        return $competition;
+        return $this->competitionFor($this->team->getId(), $name, CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setSource(CompetitionSource::FBI));
     }
 
     private function venue(string $name, ?string $address): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($this->club->getId());
-        $venue->setSeasonId($this->season->getId());
-        $venue->setName($name);
-        $venue->setAddress($address);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name);
+        $this->managedVenue($venue)->setAddress($address);
         $this->em->persist($venue);
         $this->em->flush();
 

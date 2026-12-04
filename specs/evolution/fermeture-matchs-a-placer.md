@@ -70,8 +70,8 @@ Décisions du fondateur :
   `Security/ClosureImpactSaysTheSameEverywhereTest` (assertion :69 `preview.matchesToMove === saved.matchesToMove`,
   contredite par le besoin), `Integration/Service/VenueClosureImpactTest` :48-66 ; Behat
   `backend/features/une-fermeture-du-calendrier-s-applique-aux-matchs.feature:31-37` (le scénario « le radar signale
-  le match déjà dans ce gymnase » serait contredit). Rôle Membre : `AbstractStateProcessor.php:89 assertManager()`,
-  `ClosureWindowApplyController.php:67` ; gymnase étranger : `assertClosedVenueBelongsToTheClub`
+  le match déjà dans ce gymnase » serait contredit). Rôle Membre : refusé par le contrôle central
+  (`backend/src/Access/ClubAccessListener.php`) ; gymnase étranger : `assertClosedVenueBelongsToTheClub`
   (`ConstraintStateProcessor.php:229-238` → 422), NR `MatchTenantIsolationTest.php:240-271`.
 
 ### 1.3 Le plan final (plan d'origine + révision 1, tel que relu)
@@ -326,11 +326,8 @@ le planning n'est pas validé.
   `docs/architecture/adr-0002-pattern-plan.md:199-202` (point 6 : structure partagée, indépendance des versions par la
   photo) ; l'alternative « chaque version possède ses équipes » est **écartée** (`:381-384` : explosion de données,
   ambiguïté « quelle version j'édite »).
-- « Charger » **écrase** la structure vivante : `Service/StructureRestorer.php:93-130` (`apply`) et `:266-273`
-  (`wipeStructure`) ; il **efface pour de bon** les lignes d'absence des coachs absents de la photo
-  (`eraseStaffLinesOfCoachesAbsentFromPhoto`, :131-152) et **recrée les liens de collecte** (`coachWishTokenSync->syncSeason`,
-  :126-129 : les anciens liens sont perdus). Sa confirmation front (`frontend/src/features/planning/PlanningPage.tsx:1609-1621`)
-  ne le dit pas : P4-509 de la roadmap.
+- « Charger » (`POST /api/schedules/{id}/load`, `LoadVersionController`) remet l'état de travail du plan d'après la copie du
+  froid de la version (`PlanStates::restore`) ; il ne crée ni ne supprime équipe, gymnase, coach ou catégorie.
 - « Valider » est le **seul geste** qui met « à placer » les matchs dont le gymnase n'existe plus
   (`Controller/ValidateScheduleController.php:252-262`, `OrphanedFixtureFinder` + `FixtureVenueLossMarker`).
 - Supprimer à la main un gymnase qui a des matchs est **refusé** (`State/Processor/VenueStateProcessor.php:58-60`).

@@ -12,6 +12,7 @@ use ApiPlatform\Validator\Exception\ValidationException;
 use App\Entity\TenantOwnedInterface;
 use App\Entity\User;
 use App\Enum\AuditAction;
+use App\Plans\SoclePlan;
 use App\Service\AuditTrail;
 use App\Service\EntityCascadeDeleter;
 use App\Service\ManagementAccessGuard;
@@ -22,6 +23,7 @@ use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Error;
+use LogicException;
 use ReflectionClass;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -52,6 +54,9 @@ abstract class AbstractStateProcessor implements ProcessorInterface
 
     protected ?Security $actorSecurity = null;
 
+    /** Le plan de saison qui porte le socle (lot 4) — set via #[Required]. */
+    protected ?SoclePlan $soclePlan = null;
+
     public function __construct(
         protected readonly EntityManagerInterface $entityManager,
         protected readonly RequestStack $requestStack,
@@ -78,16 +83,21 @@ abstract class AbstractStateProcessor implements ProcessorInterface
         $this->actorSecurity = $actorSecurity;
     }
 
+    #[Required]
+    public function setSoclePlan(SoclePlan $soclePlan): void
+    {
+        $this->soclePlan = $soclePlan;
+    }
+
     public function process(mixed $data, Operation $operation, array $uriVariables = [], array $context = []): mixed
     {
         $request = $this->requestStack->getCurrentRequest();
         $clubId = $request?->attributes->get('_club_id');
         $seasonId = $request?->attributes->get('_season_id') ?? $request?->headers->get('X-Season-Id');
 
-        // SEC-07 — before the season guard so 403 wins over 409 (Import idiom).
-        if ($this->requiresManagementRole()) {
-            $this->managementAccessGuard->assertManager();
-        }
+        // Le rôle est contrôlé avant tout contrôleur par `App\Access\ClubAccessListener`, d'après
+        // la déclaration `#[ClubResource]` de la ressource : aucun Membre n'arrive ici pour une
+        // écriture « gestionnaire ».
 
         // Archived-season writes are refused (409). Only season-scoped entities
         // are gated — Club/User/Season carry no seasonId and stay editable.
@@ -117,19 +127,23 @@ abstract class AbstractStateProcessor implements ProcessorInterface
         return $data;
     }
 
-    /**
-     * P1-1: the club role model is in place — every API Platform write is
-     * management by default. Any POST/PUT/PATCH/DELETE requires an owner/admin
-     * membership (ManagementAccessGuard). Wizard/cockpit entities are all
-     * management-sensitive, so this is the correct default; a processor only
-     * opts OUT explicitly, with its reason.
-     *
-     * (The former opt-in `true` overrides on the six cockpit processors are now
-     * redundant but kept — removing them is out of this PR's scope.)
-     */
-    protected function requiresManagementRole(): bool
+    /** Le planning de saison de la saison de la requête : là où se range une écriture qui ne laisse pas choisir le plan. */
+    protected function seasonPlanOfRequest(): string
     {
-        return true;
+        $request = $this->requestStack->getCurrentRequest();
+        $clubId = $request?->attributes->get('_club_id');
+        $seasonId = $request?->attributes->get('_season_id') ?? $request?->headers->get('X-Season-Id');
+        $resolved = $this->resolveSeasonId(\is_string($clubId) ? $clubId : null, \is_string($seasonId) ? $seasonId : null);
+        if (null === $resolved) {
+            $this->refuse('Aucune saison en cours : créez d\'abord la saison.');
+        }
+
+        return $this->soclePlanService()->idOf($resolved);
+    }
+
+    protected function soclePlanService(): SoclePlan
+    {
+        return $this->soclePlan ?? throw new LogicException('SoclePlan non câblé : setSoclePlan() est requis.');
     }
 
     /**
@@ -196,7 +210,7 @@ abstract class AbstractStateProcessor implements ProcessorInterface
         try {
             $this->entityManager->flush();
         } catch (UniqueConstraintViolationException) {
-            // P4-67 — les contraintes d'unicité en base (Competition, TeamTag…)
+            // P4-67 — les contraintes d'unicité en base (Competition…)
             // transforment un doublon en erreur SQL : la nommer en 409 plutôt
             // que de laisser fuir un 500 (le doublon vient toujours du client —
             // double-clic, re-soumission).
@@ -329,6 +343,28 @@ abstract class AbstractStateProcessor implements ProcessorInterface
     protected function refuse(string $message): never
     {
         throw new ValidationException(new ConstraintViolationList([new ConstraintViolation($message, null, [], null, null, null)]));
+    }
+
+    /**
+     * Un champ que l'API ne lit plus est refusé, jamais ignoré en silence : 422 qui le nomme, avant toute écriture. Liste
+     * FERMÉE, lue dans le corps brut (le désérialiseur, lui, ignore un champ absent du DTO) — jamais un refus général
+     * des champs inconnus. Appelé par les écritures des équipes, des règles de match et des habitudes de match.
+     */
+    protected function refuseUnreadFields(): void
+    {
+        $body = json_decode((string) $this->requestStack->getCurrentRequest()?->getContent(), true);
+        if (!\is_array($body)) {
+            return;
+        }
+        foreach ([
+            'matchDay' => 'Le champ matchDay n\'est plus lu : le jour de match vient de l\'habitude de match de l\'équipe.',
+            'forcedVenueId' => 'Le champ forcedVenueId n\'est plus lu : le gymnase imposé se pose par une règle.',
+            'schedulePlanId' => 'Le champ schedulePlanId n\'est pas lu par cette API.',
+        ] as $field => $message) {
+            if (\array_key_exists($field, $body)) {
+                $this->refuse($message);
+            }
+        }
     }
 
     /**

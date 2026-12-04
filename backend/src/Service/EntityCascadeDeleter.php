@@ -8,17 +8,17 @@ use App\Deletion\CascadePlan;
 use App\Deletion\CascadeStep;
 use App\Deletion\DeletionTarget;
 use App\Deletion\SlotDeletionTarget;
+use App\Deletion\TouchedPlans;
 use App\Entity\Coach;
 use App\Entity\Constraint;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
-use App\Entity\SchedulePlan;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
-use App\Enum\SchedulePlanType;
+use App\Plans\StructureMark;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -44,21 +44,27 @@ final class EntityCascadeDeleter
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
+        private readonly TouchedPlans $touchedPlans,
+        private readonly StructureMark $structureMark,
     ) {}
 
+    /**
+     * Les trois suppressions de structure : les plannings touchés (ceux que la fenêtre annonce, {@see TouchedPlans}) sont
+     * relevés avant la cascade, puis marqués « à revoir » ; un planning de période terminé ne l'est pas (ADR-0008).
+     */
     public function purgeChildrenOfTeam(Team $team): void
     {
-        $this->run(CascadePlan::forTeam(), new DeletionTarget($team->getId(), $team->getClubId(), $team->getSeasonId()));
+        $this->runAndMark(CascadePlan::forTeam(), new DeletionTarget($team->getId(), $team->getClubId(), $team->getSeasonId()), 'team');
     }
 
     public function purgeChildrenOfVenue(Venue $venue): void
     {
-        $this->run(CascadePlan::forVenue(), new DeletionTarget($venue->getId(), $venue->getClubId(), $venue->getSeasonId()));
+        $this->runAndMark(CascadePlan::forVenue(), new DeletionTarget($venue->getId(), $venue->getClubId(), $venue->getSeasonId()), 'venue');
     }
 
     public function purgeChildrenOfCoach(Coach $coach): void
     {
-        $this->run(CascadePlan::forCoach(), new DeletionTarget($coach->getId(), $coach->getClubId(), $coach->getSeasonId()));
+        $this->runAndMark(CascadePlan::forCoach(), new DeletionTarget($coach->getId(), $coach->getClubId(), $coach->getSeasonId()), 'coach');
     }
 
     /**
@@ -152,6 +158,18 @@ final class EntityCascadeDeleter
     }
 
     /**
+     * @param list<CascadeStep>      $steps
+     * @param 'team'|'venue'|'coach' $kind
+     */
+    private function runAndMark(array $steps, DeletionTarget $target, string $kind): void
+    {
+        $this->disableTenantFilters($this->entityManager);
+        $touched = array_map(static fn (array $plan): string => $plan['planId'], $this->touchedPlans->of($steps, $target, $kind));
+        $this->run($steps, $target);
+        $this->structureMark->markNow($touched);
+    }
+
+    /**
      * Exécute un plan de cascade dans l'ordre déclaré (les enfants avant les parents, les
      * bascules de période avant leurs contraintes — cf. {@see CascadePlan}).
      *
@@ -195,14 +213,11 @@ final class EntityCascadeDeleter
 
         $planId = $before->getSchedulePlanId();
         if (Reservation::class === $entityClass) {
-            $qb->andWhere(null === $planId ? 'e.schedulePlanId IS NULL' : 'e.schedulePlanId = :planId');
-            if (null !== $planId) {
-                $qb->setParameter('planId', $planId);
-            }
+            $qb->andWhere('e.schedulePlanId = :planId')->setParameter('planId', $planId);
         } elseif (ScheduleSlotTemplate::class === $entityClass) {
             $scheduleIds = array_map(
                 static fn (Schedule $s): string => $s->getId(),
-                $this->entityManager->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId ?? $this->seasonPlanIds($seasonId)]),
+                $this->entityManager->getRepository(Schedule::class)->findBy(['schedulePlanId' => $planId]),
             );
             if ([] === $scheduleIds) {
                 return;
@@ -213,21 +228,6 @@ final class EntityCascadeDeleter
             $qb->andWhere('e.lockLevel = :hard')->setParameter('hard', LockLevel::HARD);
         }
         $qb->getQuery()->execute();
-    }
-
-    /**
-     * Les plans SOCLE de la saison — la couche d'un créneau saisonnier (schedulePlanId
-     * null). Une liste, pas un id : rien n'interdit en base d'en avoir plus d'un, et un
-     * `find` unique choisirait silencieusement.
-     *
-     * @return list<string>
-     */
-    private function seasonPlanIds(string $seasonId): array
-    {
-        return array_map(
-            static fn (SchedulePlan $p): string => $p->getId(),
-            $this->entityManager->getRepository(SchedulePlan::class)->findBy(['seasonId' => $seasonId, 'type' => SchedulePlanType::SEASON]),
-        );
     }
 
     private function withoutTenantFilters(callable $work): void

@@ -11,8 +11,10 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\ReservationGroupOccupancy;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -68,7 +70,7 @@ final class NestedBlockOccupantFoldParityTest extends KernelTestCase
         $occupantCount = new ReflectionMethod($occupancy, 'occupantCount');
         $occupantCount->setAccessible(true);
         $teamSet = [$t1->getId() => true, $t2->getId() => true, $t3->getId() => true];
-        $backendOccupants = $occupantCount->invoke($occupancy, $teamSet, null);
+        $backendOccupants = $occupantCount->invoke($occupancy, $teamSet, SeasonPlanOf::id(self::getContainer(), $season->getId()));
         self::assertSame(
             1,
             $backendOccupants,
@@ -163,9 +165,10 @@ final class NestedBlockOccupantFoldParityTest extends KernelTestCase
         $team->setSportCategoryId($this->uuid());
         $team->setPriorityTierId(3);
         $team->setName('T' . substr($this->uuid(), 0, 6));
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         return $team;
     }
@@ -180,7 +183,7 @@ final class NestedBlockOccupantFoldParityTest extends KernelTestCase
         $block = new SharedTrainingBlock;
         $block->setClubId($club->getId());
         $block->setSeasonId($season->getId());
-        $block->setSchedulePlanId(null);
+        $block->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $block->setCommonSessions($commonSessions);
         $this->em->persist($block);
 
@@ -188,7 +191,7 @@ final class NestedBlockOccupantFoldParityTest extends KernelTestCase
             $member = new SharedTrainingBlockTeam;
             $member->setClubId($club->getId());
             $member->setSeasonId($season->getId());
-            $member->setSchedulePlanId(null);
+            $member->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($teamId);
             $this->em->persist($member);

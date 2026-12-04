@@ -16,7 +16,7 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 class SharedTrainingBlockInput
 {
-    /** NULL = socle saison ; un UUID = plan de période. */
+    /** Le planning du groupe, planning de saison compris ; nul ou absent à la création : 422 (nullable pour que le refus soit un 422, jamais une erreur de type). */
     #[Assert\Uuid]
     #[Groups(['write'])]
     public ?string $schedulePlanId = null;

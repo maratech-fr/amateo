@@ -3,6 +3,8 @@ import { Navigate, Outlet, useLocation } from "react-router";
 
 import { OfflineScreen } from "@/app/OfflineScreen";
 import { ServerErrorScreen } from "@/app/ServerErrorScreen";
+import { STRUCTURE_TEXTS } from "@/features/structure/texts";
+import { useStructureReadiness } from "@/features/structure/useStructureReadiness";
 import { useCanManage, useMe } from "@/shared/session/queries";
 import { FullPageSpinner } from "@/shared/components/ui/spinner";
 import { useOnline } from "@/shared/lib/online";
@@ -16,7 +18,7 @@ import { toast } from "@/shared/stores/toastStore";
 // missing here is a visible link that bounces back to /wizard. `/confidentialite`
 // was exactly that — and it is the page a user is most likely to want BEFORE
 // finishing signup.
-const ONBOARDING_ALLOWED = ["/wizard", "/profile", "/club", "/confidentialite", "/boite-aux-lettres"];
+const ONBOARDING_ALLOWED = ["/wizard", "/profile", "/club", "/structure", "/confidentialite", "/boite-aux-lettres"];
 
 /**
  * Gate for authenticated routes:
@@ -50,7 +52,20 @@ export function AuthGuard() {
   const onboardingLocked = Boolean(data) && !data?.seasonPlan?.hasFinishedVersion;
   // Un Membre ne peut pas générer : l'inviter à le faire serait un mensonge (toast ssi gestionnaire).
   const canManage = useCanManage();
-  const showCockpitHint = canManage && membershipActive && onboardingLocked && "/" === location.pathname;
+  // Lot 11 — la structure d'abord : en accueil, une route qui mènerait au Wizard (`/wizard`, ou toute route
+  // verrouillée) atterrit sur « Structure du club » tant que la structure ne suffit pas. La condition se lit par
+  // le seul `useStructureReadiness`, interrogé seulement quand elle peut décider ; ses listes en chargement ne
+  // décident rien (spinner).
+  const pathname = location.pathname;
+  const needsReadiness = membershipActive && onboardingLocked && ("/wizard" === pathname || !ONBOARDING_ALLOWED.includes(pathname));
+  const readiness = useStructureReadiness(needsReadiness);
+  const structureFirst = needsReadiness && !readiness.isLoading && !readiness.ready;
+  useEffect(() => {
+    if (structureFirst) {
+      toast.info(STRUCTURE_TEXTS.landingStructureFirst);
+    }
+  }, [structureFirst]);
+  const showCockpitHint = canManage && needsReadiness && readiness.ready && "/" === pathname;
   useEffect(() => {
     if (showCockpitHint) {
       toast.info("Lancez votre première génération d'abord.");
@@ -78,7 +93,13 @@ export function AuthGuard() {
   if (data.membershipStatus !== "active") {
     return <Navigate to="/waiting" replace />;
   }
-  if (onboardingLocked && !ONBOARDING_ALLOWED.includes(location.pathname)) {
+  if (needsReadiness && readiness.isLoading) {
+    return <FullPageSpinner />;
+  }
+  if (structureFirst) {
+    return <Navigate to="/structure" replace />;
+  }
+  if (onboardingLocked && !ONBOARDING_ALLOWED.includes(pathname)) {
     return <Navigate to="/wizard" replace />;
   }
 

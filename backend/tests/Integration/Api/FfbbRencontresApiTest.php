@@ -17,19 +17,26 @@ use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
+use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
 use App\Enum\FbiIngestionSource;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureReviewState;
 use App\Enum\FixtureStatus;
 use App\Enum\SeasonStatus;
+use App\Matches\CompetitionRegistry;
+use App\Matches\FederalFollowUp;
+use App\Plans\PlanComposition;
 use App\Service\Basketball\FfbbRencontreReconciler;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use App\Tests\VerifiesRegistration;
 use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
@@ -55,6 +62,8 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class FfbbRencontresApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
 
@@ -142,13 +151,20 @@ final class FfbbRencontresApiTest extends WebTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['ffbbRencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID]);
         self::assertInstanceOf(Fixture::class, $fixture);
         self::assertSame($team->getId(), $fixture->getTeamId());
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em));
         // A freshly created rencontre is « à traiter » (PR-3a).
         self::assertSame(FixtureReviewState::NEW, $fixture->getReviewState());
         self::assertNull($fixture->getReviewedAt());
         self::assertSame(FixtureHomeAway::HOME, $fixture->getHomeAway());
         self::assertSame(FfbbHttpClientStub::AMICAL_OPPONENT, $fixture->getOpponentLabel());
-        self::assertNull($fixture->getCompetitionId(), 'the « AMICAL PNM » label makes it a friendly (null competitionId), even though it carries a competitionFfbbId (P4-194 R1)');
+        // Lot 7, PR 4a : le libellé « AMICAL PNM » en fait un amical (P4-194 R1, même s'il porte un competitionFfbbId) ;
+        // l'amical de la fédération entre dans la compétition amicale de SON libellé, jamais dans « Amicaux ».
+        $friendly = $this->em->getRepository(Competition::class)->find((string) $fixture->getCompetitionId());
+        self::assertInstanceOf(Competition::class, $friendly);
+        self::assertSame(CompetitionType::FRIENDLY, $friendly->getCompetitionType(), 'un amical de la fédération est rangé dans une compétition AMICALE');
+        self::assertSame('AMICAL PNM', $friendly->getName(), 'celle de son libellé');
+        self::assertFalse($friendly->isDefaultFriendly(), 'jamais dans « Amicaux »');
+        self::assertNull($friendly->getFfbbCompetitionId(), 'un amical n\'est jamais apparié');
         self::assertSame(FfbbHttpClientStub::AMICAL_KICKOFF, $fixture->getKickoffTime()?->format('H:i'));
         self::assertSame('GYMNASE STUB', $fixture->getFbiVenueLabel());
 
@@ -156,6 +172,32 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertNotContains(FfbbHttpClientStub::RENCONTRE_AMICAL_ID, $this->listCreatableIds($token));
         $again = $this->apply($token, [], [['rencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID, 'teamId' => $team->getId()]]);
         self::assertSame(0, $again['created'], 'a rencontre already created is never re-created');
+    }
+
+    /**
+     * Lot 7, PR 6b : un amical de la fédération dont le libellé porte le nom « Amicaux » n'entre jamais dans la compétition
+     * d'office de ce nom (MANUAL, non suivie) où l'équipe est engagée — il naît dans une compétition amicale FBI, suivi.
+     */
+    public function testAFederalFriendlyLabelledAmicauxNeverLandsInTheDefaultFriendly(): void
+    {
+        [$token, , $clubId] = $this->register('FRAMX');
+        $this->useStubClubCode($clubId);
+        $team = $this->createTeam($clubId);
+        $seasonId = $this->seasonOf($clubId)->getId();
+        $amicaux = $this->friendlyCompetitionIdFor($team->getId(), $clubId, $seasonId);
+        FfbbHttpClientStub::$amicalCompetition = ['nom' => 'Amicaux'];
+
+        $created = $this->apply($token, [], [['rencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID, 'teamId' => $team->getId()]]);
+        self::assertSame(1, $created['created'], 'témoin : la rencontre est créée');
+
+        $connection = $this->scoped($clubId);
+        $this->em->clear();
+        $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['ffbbRencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID]);
+        self::assertInstanceOf(Fixture::class, $fixture);
+        self::assertNotSame($amicaux, $fixture->getCompetitionId(), 'l\'amical fédéral n\'est pas rangé dans « Amicaux »');
+        $competition = $connection->fetchAssociative('SELECT competition_type, source FROM competition WHERE id = ?', [$fixture->getCompetitionId()]);
+        self::assertSame(['competition_type' => CompetitionType::FRIENDLY->value, 'source' => 'FBI'], $competition, 'sa compétition est amicale et de source FBI');
+        self::assertTrue(self::getContainer()->get(FederalFollowUp::class)->isTracked($fixture), 'le match est suivi par la fédération (fbiTracked)');
     }
 
     public function testApplyCreatesAPastRencontreAlreadyTreated(): void
@@ -178,7 +220,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertInstanceOf(Fixture::class, $fixture);
         self::assertSame(FixtureReviewState::REVIEWED, $fixture->getReviewState(), 'une rencontre passée naît traitée');
         self::assertNotNull($fixture->getReviewedAt());
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus(), 'traitée ne veut pas dire placée');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em), 'traitée ne veut pas dire placée');
     }
 
     public function testApplyCreatesACupCompetitionForAnUnpairedCoupeRencontre(): void
@@ -204,11 +246,11 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertSame(CompetitionType::CUP, $competition->getCompetitionType());
         self::assertSame(FfbbHttpClientStub::COUPE_NAME, $competition->getName());
         self::assertSame(FfbbHttpClientStub::COUPE_FFBB_ID, $competition->getFfbbCompetitionId());
-        self::assertNull($competition->getExpectedMatchdays(), 'a cup carries no 2×(N−1) completeness');
+        self::assertNull(self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->expectedMatchdays, 'a cup carries no 2×(N−1) completeness');
         // Assertion tenant : club / saison / équipe corrects.
         self::assertSame($clubId, $competition->getClubId());
         self::assertSame($season->getId(), $competition->getSeasonId());
-        self::assertSame($team->getId(), $competition->getTeamId());
+        self::assertSame($team->getId(), self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->teamId);
     }
 
     public function testTwoRencontresOfTheSameCupShareOneCompetitionAndReApplyIsIdempotent(): void
@@ -242,11 +284,15 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertCount(2, $this->em->getRepository(Fixture::class)->findBy(['teamId' => $team->getId()]), 'no duplicate fixture on re-apply');
     }
 
-    public function testAnExistingFixtureWithoutCompetitionIsRetroactivelyAttachedToTheCup(): void
+    /**
+     * P4-194 R3 — un domicile déjà en base (matché tier-0 par ffbbRencontreId) rangé dans « Amicaux » d'office
+     * (l'ancien « sans compétition », que la conversion du lot 7 PR 4a y a versé) reçoit la coupe résolue-ou-créée
+     * que l'API lui donne, et RIEN d'autre : date / statut / reviewState intouchés (fixture UNPLACED = hors
+     * périmètre). ⚠ ROUGE à l'écriture (passe tank PR 4a) : `FfbbRencontreReconciler.php:190` ne rattache plus
+     * qu'un match SANS compétition, cas devenu impossible — décision ouverte, voir le rapport.
+     */
+    public function testAnExistingFixtureInTheDefaultFriendliesIsRetroactivelyAttachedToTheCup(): void
     {
-        // P4-194 R3 — un domicile déjà en base (matché tier-0 par ffbbRencontreId)
-        // SANS compétition reçoit la coupe résolue-ou-créée, et RIEN d'autre :
-        // date / statut / reviewState intouchés (fixture UNPLACED = hors périmètre).
         [$token, , $clubId] = $this->register('FRCUP3');
         $this->useStubClubCode($clubId);
         $team = $this->createTeam($clubId);
@@ -255,11 +301,12 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $existing = $this->buildFixture($clubId, $season->getId(), $team->getId(), $this->rencontreDate(), FfbbHttpClientStub::COUPE_OPPONENT_1, FixtureHomeAway::HOME);
         $existing->setFfbbRencontreId(FfbbHttpClientStub::RENCONTRE_COUPE_1_ID);
-        $existing->setStatus(FixtureStatus::UNPLACED, new DateTimeImmutable);
+        $this->stageFixture($existing, FixtureStatus::UNPLACED, new DateTimeImmutable, $this->em);
         $this->em->persist($existing);
         $this->em->flush();
         $existingId = $existing->getId();
         $dateBefore = $existing->getMatchDate()->format('Y-m-d');
+        self::assertTrue($this->em->getRepository(Competition::class)->find((string) $existing->getCompetitionId())?->isDefaultFriendly(), 'décor : le match est dans « Amicaux »');
 
         $this->apply($token, [], []);
 
@@ -267,10 +314,9 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Fixture::class)->find($existingId);
         self::assertInstanceOf(Fixture::class, $reloaded);
-        self::assertNotNull($reloaded->getCompetitionId(), 'the cup is retroactively attached to the matched fixture');
-        $competition = $this->em->getRepository(Competition::class)->find($reloaded->getCompetitionId());
-        self::assertSame(CompetitionType::CUP, $competition?->getCompetitionType());
-        self::assertSame(FixtureStatus::UNPLACED, $reloaded->getStatus(), 'the status is untouched');
+        $competition = $this->em->getRepository(Competition::class)->find((string) $reloaded->getCompetitionId());
+        self::assertSame(CompetitionType::CUP, $competition?->getCompetitionType(), 'the cup is retroactively attached to the matched fixture');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($reloaded, $this->em), 'the status is untouched');
         self::assertSame($dateBefore, $reloaded->getMatchDate()->format('Y-m-d'), 'the date is untouched');
         self::assertSame(FixtureReviewState::NEW, $reloaded->getReviewState(), 'no treatment induced');
     }
@@ -289,7 +335,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $existing = $this->buildFixture($clubId, $season->getId(), $team->getId(), $this->rencontreDate(), FfbbHttpClientStub::CHAMP_OPPONENT, FixtureHomeAway::AWAY);
         $existing->setFfbbRencontreId(FfbbHttpClientStub::RENCONTRE_CHAMP_ID);
-        $existing->setStatus(FixtureStatus::UNPLACED, new DateTimeImmutable);
+        $this->stageFixture($existing, FixtureStatus::UNPLACED, new DateTimeImmutable, $this->em);
         $existing->setReviewState(FixtureReviewState::NEW);
         $this->em->persist($existing);
         $this->em->flush();
@@ -303,7 +349,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertInstanceOf(Fixture::class, $reloaded);
         self::assertSame(FixtureReviewState::REVIEWED, $reloaded->getReviewState(), 'un extérieur resté NEW est rattrapé au passage API');
         self::assertNotNull($reloaded->getReviewedAt());
-        self::assertSame(FixtureStatus::UNPLACED, $reloaded->getStatus(), 'rattraper le traitement ne place pas');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($reloaded, $this->em), 'rattraper le traitement ne place pas');
     }
 
     public function testACoupeWithAnAlreadyPairedCompetitionReusesItUnchanged(): void
@@ -316,15 +362,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $season = $this->seasonOf($clubId);
 
         $this->scopeGucToClub($clubId);
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($season->getId());
-        $competition->setTeamId($team->getId());
-        $competition->setName(FfbbHttpClientStub::COUPE_NAME);
-        $competition->setCompetitionType(CompetitionType::CUP);
-        $competition->setFfbbCompetitionId(FfbbHttpClientStub::COUPE_FFBB_ID);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $competition = $this->competitionFor($team->getId(), FfbbHttpClientStub::COUPE_NAME, CompetitionType::CUP, static fn ($c) => $c->setFfbbCompetitionId(FfbbHttpClientStub::COUPE_FFBB_ID));
         $competitionId = $competition->getId();
 
         self::assertSame(1, $this->apply($token, [], [['rencontreId' => FfbbHttpClientStub::RENCONTRE_COUPE_1_ID, 'teamId' => $team->getId()]])['created']);
@@ -334,6 +372,55 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertCount(1, $this->em->getRepository(Competition::class)->findBy(['ffbbCompetitionId' => FfbbHttpClientStub::COUPE_FFBB_ID]), 'the already-paired competition is reused, never duplicated');
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['ffbbRencontreId' => FfbbHttpClientStub::RENCONTRE_COUPE_1_ID]);
         self::assertSame($competitionId, $fixture?->getCompetitionId());
+        self::assertSame('FBI', $this->scoped($clubId)->fetchOne('SELECT source FROM competition WHERE id = ?', [$competitionId]), 'lot 7, PR 6b : la compétition créée à la main où le canal API range un match devient FBI');
+    }
+
+    /**
+     * Promesse (lot 7, PR 3b, étape 2 du canal API) : une compétition de l'équipe sans référence fédérale (effacée par
+     * un réappariement), dont le nom ne diffère de celui de la coupe que par la casse et les accents, est ré-adoptée —
+     * sa référence reposée, le match y entre — jamais une seconde compétition de ce nom pour l'équipe. La comparaison
+     * est celle de la porte, normalisée ; son jumeau pour `POST /api/competitions` est
+     * `CompetitionUniquenessTest::testASecondCompetitionOfTheSameNameForATeamIsRefusedAtTheDoor`.
+     */
+    public function testACupCompetitionNamedDifferentlyOnlyByCaseAndAccentsIsReAdopted(): void
+    {
+        [$token, , $clubId] = $this->register('FRCUP5');
+        $this->useStubClubCode($clubId);
+        $team = $this->createTeam($clubId);
+        $this->scopeGucToClub($clubId);
+        $twin = $this->competitionFor($team->getId(), 'u18 Masculin Coupe du Rhône', CompetitionType::CUP);
+
+        self::assertSame(1, $this->apply($token, [], [['rencontreId' => FfbbHttpClientStub::RENCONTRE_COUPE_1_ID, 'teamId' => $team->getId()]])['created']);
+
+        $connection = $this->scoped($clubId);
+        self::assertSame([$twin->getId()], $connection->fetchFirstColumn('SELECT competition_id FROM engagement WHERE team_id = ?', [$team->getId()]), 'aucune seconde compétition de ce nom pour l\'équipe');
+        self::assertSame(FfbbHttpClientStub::COUPE_FFBB_ID, $connection->fetchOne('SELECT ffbb_competition_id FROM competition WHERE id = ?', [$twin->getId()]), 'sa référence fédérale est reposée');
+        self::assertSame($twin->getId(), $connection->fetchOne('SELECT competition_id FROM fixture WHERE ffbb_rencontre_id = ?', [FfbbHttpClientStub::RENCONTRE_COUPE_1_ID]), 'le match entre dans la compétition ré-adoptée');
+        self::assertSame('FBI', $connection->fetchOne('SELECT source FROM competition WHERE id = ?', [$twin->getId()]), 'lot 7, PR 6b : la compétition ré-adoptée, créée à la main, devient FBI');
+    }
+
+    /**
+     * Promesse (étape 2 du canal API, son refus gardé) : la compétition de même nom normalisé qui porte DÉJÀ une autre
+     * référence fédérale n'est jamais ré-adoptée — sa référence n'est pas écrasée, aucune coupe n'est créée. Depuis le
+     * lot 7 (PR 4a) un match a toujours une compétition : ce cas pathologique range la rencontre dans « Amicaux », la
+     * compétition d'office de la saison, l'équipe y engagée (avant : la rencontre restait sans compétition).
+     */
+    public function testACupCompetitionOfTheSameNameCarryingAnotherFederalRefIsNeverOverwritten(): void
+    {
+        [$token, , $clubId] = $this->register('FRCUP6');
+        $this->useStubClubCode($clubId);
+        $team = $this->createTeam($clubId);
+        $this->scopeGucToClub($clubId);
+        $other = $this->competitionFor($team->getId(), 'u18 Masculin Coupe du Rhône', CompetitionType::CUP, static fn ($c) => $c->setFfbbCompetitionId('autre-coupe'));
+
+        $this->apply($token, [], [['rencontreId' => FfbbHttpClientStub::RENCONTRE_COUPE_1_ID, 'teamId' => $team->getId()]]);
+
+        $connection = $this->scoped($clubId);
+        self::assertSame('autre-coupe', $connection->fetchOne('SELECT ffbb_competition_id FROM competition WHERE id = ?', [$other->getId()]), 'la référence de l\'autre coupe n\'est pas écrasée');
+        $amicaux = $connection->fetchOne('SELECT id FROM competition WHERE club_id = ? AND default_friendly', [$clubId]);
+        self::assertIsString($amicaux, 'la saison a sa compétition « Amicaux »');
+        self::assertEqualsCanonicalizing([$other->getId(), $amicaux], $connection->fetchFirstColumn('SELECT competition_id FROM engagement WHERE team_id = ?', [$team->getId()]), 'aucune coupe n\'est créée : l\'équipe n\'est engagée que dans l\'autre coupe et dans « Amicaux »');
+        self::assertSame($amicaux, $connection->fetchOne('SELECT competition_id FROM fixture WHERE ffbb_rencontre_id = ?', [FfbbHttpClientStub::RENCONTRE_COUPE_1_ID]), 'la rencontre est rangée dans « Amicaux »');
     }
 
     public function testApplyReFetchesServerAndIgnoresForgedOrForeignCreations(): void
@@ -367,7 +454,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['ffbbRencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID]);
         self::assertInstanceOf(Fixture::class, $fixture);
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable, $this->em);
         $fixture->setKickoffTime(new DateTimeImmutable('2000-01-01')->setTime(18, 0));
         $this->em->flush();
         $fixtureId = $fixture->getId();
@@ -391,7 +478,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         self::assertSame(FfbbHttpClientStub::AMICAL_KICKOFF, $reloaded?->getKickoffTime()?->format('H:i'));
         // take_file resolved the last écart → the fixture is treated (REVIEWED, D5).
         self::assertSame(FixtureReviewState::REVIEWED, $reloaded?->getReviewState());
-        self::assertSame([], $reloaded?->getPendingDeviations());
+        self::assertSame([], $this->pendingDeviationsOf($reloaded, $this->em));
     }
 
     public function testApplyWithoutDecisionMarksThePlacedHomeOutOfSync(): void
@@ -405,7 +492,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['ffbbRencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID]);
         self::assertInstanceOf(Fixture::class, $fixture);
         // Place at a kickoff DIFFERENT from the API's → a divergence, then treat it.
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable, $this->em);
         $fixture->setKickoffTime(new DateTimeImmutable('2000-01-01')->setTime(18, 0));
         $this->em->flush();
         $fixtureId = $fixture->getId();
@@ -420,7 +507,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $reloaded = $this->em->getRepository(Fixture::class)->find($fixtureId);
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $reloaded?->getReviewState());
         self::assertSame('18:00', $reloaded?->getKickoffTime()?->format('H:i'), 'no decision never writes the source value');
-        $entry = $reloaded?->getPendingDeviation('kickoff');
+        $entry = $this->pendingDeviationOf($reloaded, 'kickoff', $this->em);
         self::assertNotNull($entry);
         self::assertSame('FFBB_API', $entry['channel']);
         self::assertSame(FfbbHttpClientStub::AMICAL_KICKOFF, $entry['sourceValue']);
@@ -444,7 +531,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['ffbbRencontreId' => FfbbHttpClientStub::RENCONTRE_AMICAL_ID]);
         self::assertInstanceOf(Fixture::class, $fixture);
         self::assertSame($venueId, $fixture->getVenueId(), 'l\'alias confirmé rattache le gymnase à la création');
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus(), 'jamais placé d\'office');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em), 'jamais placé d\'office');
     }
 
     public function testApplyAttachesTheVenueOfAnExistingUnplacedHomeWithoutTouchingDateOrStatus(): void
@@ -469,7 +556,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Fixture::class)->find($existingId);
         self::assertSame($venueId, $reloaded?->getVenueId(), 'le gymnase est rattaché depuis l\'alias');
-        self::assertSame(FixtureStatus::UNPLACED, $reloaded?->getStatus(), 'le statut ne bouge pas');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($reloaded, $this->em), 'le statut ne bouge pas');
         self::assertSame($dateBefore, $reloaded?->getMatchDate()->format('Y-m-d'), 'la date ne bouge pas');
         self::assertSame(FixtureReviewState::NEW, $reloaded?->getReviewState(), 'aucun traitement induit');
     }
@@ -509,7 +596,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $reloaded = $this->em->getRepository(Fixture::class)->find($existingId);
         self::assertSame($appVenueId, $reloaded?->getVenueId(), 'aucune décision ne déplace le gymnase');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $reloaded?->getReviewState());
-        $entry = $reloaded?->getPendingDeviation('venue');
+        $entry = $this->pendingDeviationOf($reloaded, 'venue', $this->em);
         self::assertNotNull($entry);
         self::assertSame('FFBB_API', $entry['channel']);
         self::assertSame('GYMNASE STUB', $entry['sourceValue']);
@@ -569,7 +656,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Fixture::class)->find($existingId);
         self::assertSame($cosec2, $reloaded?->getVenueId(), 'le gymnase choisi inline est posé');
-        self::assertSame(FixtureStatus::UNPLACED, $reloaded?->getStatus(), 'apparier ne place jamais');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($reloaded, $this->em), 'apparier ne place jamais');
         self::assertSame(FixtureReviewState::REVIEWED, $reloaded?->getReviewState());
         $venue = $this->em->getRepository(Venue::class)->find($cosec2);
         self::assertContains('gymnase stub', $venue?->getExternalLabels() ?? [], 'le libellé source est rattaché en alias');
@@ -658,7 +745,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Fixture::class)->find($fixtureId);
         self::assertSame($champDate->modify('+7 days')->format('Y-m-d'), $reloaded?->getMatchDate()->format('Y-m-d'), 'la date de l\'appli est intacte');
-        self::assertSame(FixtureStatus::VALIDATED, $reloaded?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($reloaded, $this->em));
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $reloaded?->getReviewState());
     }
 
@@ -752,7 +839,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         [, , $clubId] = $this->register('FRI');
         $this->useStubClubCode($clubId);
         $this->createTeam($clubId);
-        $editorToken = $this->addActiveMember($clubId, 'editor');
+        $editorToken = $this->addActiveMember($clubId, 'member');
 
         $this->client->request('GET', '/api/ffbb/rencontres', [], [], $this->auth($editorToken));
         self::assertResponseStatusCodeSame(403, 'the rencontre list leaks the club calendar — management only');
@@ -824,7 +911,15 @@ final class FfbbRencontresApiTest extends WebTestCase
         // Relâche toute horloge épinglée (Redis partagé, non transactionnel) — sinon
         // elle fuirait sur les tests suivants.
         self::getContainer()->get(DevClockStore::class)->set(null);
+        FfbbHttpClientStub::$amicalCompetition = null;
         parent::tearDown();
+    }
+
+    private function scoped(string $clubId): Connection
+    {
+        $this->scopeGucToClub($clubId);
+
+        return $this->em->getConnection();
     }
 
     /** @return array<string, string> */
@@ -906,15 +1001,7 @@ final class FfbbRencontresApiTest extends WebTestCase
     private function pairTeamToStubCompetition(string $clubId, string $seasonId, string $teamId): void
     {
         $this->scopeGucToClub($clubId);
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName('Pré test masculine');
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $competition->setFfbbCompetitionId(FfbbHttpClientStub::COMPETITION_ID);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $this->competitionFor($teamId, 'Pré test masculine', CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setSource(CompetitionSource::FBI)->setFfbbCompetitionId(FfbbHttpClientStub::COMPETITION_ID));
     }
 
     private function replaceTeamFixtures(string $clubId, string $teamId): void
@@ -930,7 +1017,7 @@ final class FfbbRencontresApiTest extends WebTestCase
     {
         $this->scopeGucToClub($clubId);
         $fixture = $this->buildFixture($clubId, $seasonId, $teamId, $date, $opponent, $home ? FixtureHomeAway::HOME : FixtureHomeAway::AWAY);
-        $fixture->setStatus($status, new DateTimeImmutable);
+        $this->stageFixture($fixture, $status, new DateTimeImmutable, $this->em);
         if (null !== $kickoff) {
             [$h, $m] = array_map('intval', explode(':', $kickoff));
             $fixture->setKickoffTime(new DateTimeImmutable('2000-01-01')->setTime($h, $m));
@@ -950,6 +1037,7 @@ final class FfbbRencontresApiTest extends WebTestCase
         $fixture->setClubId($clubId);
         $fixture->setSeasonId($seasonId);
         $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $clubId, $seasonId));
         $fixture->setMatchDate($date->setTime(0, 0));
         $fixture->setHomeAway($homeAway);
         $fixture->setOpponentLabel($opponent);
@@ -982,17 +1070,17 @@ final class FfbbRencontresApiTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Fixture::class)->find($fixtureId);
         self::assertSame($champDate->format('Y-m-d'), $reloaded?->getMatchDate()->format('Y-m-d'), 'la date de la fédération est écrite');
-        self::assertSame($status, $reloaded?->getStatus(), 'statut conservé');
+        self::assertSame($status, $this->stageOfFixture($reloaded, $this->em), 'statut conservé');
         self::assertSame($venueId, $reloaded?->getVenueId(), 'gymnase conservé');
         self::assertSame(FixtureReviewState::REVIEWED, $reloaded?->getReviewState());
-        self::assertTrue($reloaded?->getPendingDeviation('date')['autoApplied'] ?? false, 'bandeau « la fédération a déplacé ce match »');
+        self::assertTrue($this->pendingDeviationOf($reloaded, 'date', $this->em)['autoApplied'] ?? false, 'bandeau « la fédération a déplacé ce match »');
     }
 
     /** Le championnat du stub apparié à l'équipe ; rend son id. */
     private function pairedCompetitionId(string $clubId, string $seasonId, string $teamId): string
     {
         $this->pairTeamToStubCompetition($clubId, $seasonId, $teamId);
-        $competition = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $teamId, 'ffbbCompetitionId' => FfbbHttpClientStub::COMPETITION_ID]);
+        $competition = self::getContainer()->get(CompetitionRegistry::class)->findForTeamByFederalId($teamId, FfbbHttpClientStub::COMPETITION_ID);
         self::assertInstanceOf(Competition::class, $competition);
 
         return $competition->getId();
@@ -1006,6 +1094,8 @@ final class FfbbRencontresApiTest extends WebTestCase
     {
         $fixture = $this->createFixture($clubId, $seasonId, $teamId, $date, FfbbHttpClientStub::CHAMP_OPPONENT, true, $status, FfbbHttpClientStub::CHAMP_KICKOFF);
         $fixture->setCompetitionId($competitionId);
+        // Lot 7, PR 6b : « saisi » et « validé » s'écrivent dans le championnat apparié (FBI), pas dans « Amicaux ».
+        $this->stageFixture($fixture, $status, new DateTimeImmutable, $this->em);
         $fixture->setVenueId($this->venueWithAlias($clubId, $seasonId, 'Gymnase App', ['gymnase stub']));
         $this->em->flush();
 
@@ -1014,11 +1104,7 @@ final class FfbbRencontresApiTest extends WebTestCase
 
     private function aVenue(string $clubId, string $seasonId): string
     {
-        $venue = new Venue;
-        $venue->setClubId($clubId);
-        $venue->setSeasonId($seasonId);
-        $venue->setName('GYMNASE APP');
-        $venue->setSource('manual');
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName('GYMNASE APP')->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -1033,12 +1119,7 @@ final class FfbbRencontresApiTest extends WebTestCase
     private function venueWithAlias(string $clubId, string $seasonId, string $name, array $aliases): string
     {
         $this->scopeGucToClub($clubId);
-        $venue = new Venue;
-        $venue->setClubId($clubId);
-        $venue->setSeasonId($seasonId);
-        $venue->setName($name);
-        $venue->setSource('manual');
-        $venue->setExternalLabels($aliases);
+        $venue = new Venue()->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual')->setExternalLabels($aliases);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -1092,9 +1173,10 @@ final class FfbbRencontresApiTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SM-Test');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

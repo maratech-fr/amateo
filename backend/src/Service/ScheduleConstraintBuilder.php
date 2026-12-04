@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Service;
 
-use App\Entity\CalendarEntry;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
+use App\Entity\ImplicitRuleSetting;
+use App\Entity\PlanTeam;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
-use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
@@ -21,15 +21,23 @@ use App\Entity\TeamLink;
 use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
-use App\Entity\VenueTravelRuleSetting;
 use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintFamily;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
-use App\Enum\VenueTravelRuleIntensity;
+use App\Enum\RuleIntensity;
+use App\Enum\SchedulePlanType;
+use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Plans\PlanLinks;
+use App\Plans\SeasonSlotPhoto;
+use App\Plans\SoclePlan;
+use App\Repository\ImplicitRuleSettingRepository;
 use App\Repository\VenueTrainingSlotRepository;
-use App\Repository\VenueTravelRuleSettingRepository;
+use App\Repository\VenueTravelTimeRepository;
+use App\Structure\LiveStructure;
+use App\Support\SchemaEpoch;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
@@ -43,12 +51,6 @@ use Symfony\Contracts\Cache\ItemInterface;
 final class ScheduleConstraintBuilder
 {
     /**
-     * Les clés de `config` qui nomment un gymnase. Partagées avec le gate pré-solve
-     * (ValidateConstraintsController) : les deux doivent voir le MÊME jeu de contraintes,
-     * sans quoi le récap annonce applicable ce que le solveur ne recevra pas.
-     */
-    public const VENUE_CONFIG_KEYS = ['forcedVenueId', 'preferredVenueId', 'minAtVenueId', 'forbiddenVenueId', 'setVenueId'];
-    /**
      * Version du CONTRAT backend⇄engine que ce payload s'attribue. Ce n'est pas
      * une version « de schéma » indépendante : c'est la MÊME chose que
      * `engine/CONTRACT_VERSION`, que l'engine compare au champ `version` reçu.
@@ -56,6 +58,13 @@ final class ScheduleConstraintBuilder
      * `PayloadVersionMatchesContractVersionTest`.
      */
     public const string CONTRACT_VERSION = '1.12';
+
+    /**
+     * La règle de trajet quand rien n'est réglé, dans la forme que lit {@see self::fingerprint} (vocabulaire rangé).
+     *
+     * @var array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
+     */
+    public const array TRAVEL_DEFAULTS = ['defaultMinutes' => 20, 'intensity' => 'PREFERRED', 'toleranceMinutes' => 20];
     private const CACHE_TTL_SECONDS = 14_400;
     private const DEFAULT_SOLVER_SEED = 42;
     /**
@@ -65,6 +74,19 @@ final class ScheduleConstraintBuilder
      * the maximum a manager can be made to wait, not a fixed solve time.
      */
     private const DEFAULT_SOLVER_TIMEOUT_SECONDS = 650;
+
+    /**
+     * Les clés LIBRES de la demande, par liste (lot 5) : hors de l'empreinte ({@see self::structureHash}). Les
+     * lignes d'adjoint et les temps de trajet, libres aussi, s'y retirent à part.
+     *
+     * @var array<string, list<string>>
+     */
+    private const array FREE_KEYS = [
+        'venues' => ['name'],
+        'teams' => ['name'],
+        'coaches' => ['firstName', 'lastName', 'isEmployee', 'isVehicled', 'maxDaysOverride'],
+        'constraints' => ['name'],
+    ];
 
     /** @var array<string, array<VenueTrainingSlot>> */
     private array $currentAvailabilitiesByVenue = [];
@@ -80,31 +102,15 @@ final class ScheduleConstraintBuilder
     private array $currentFreeSlotCountByCase = [];
 
     /**
-     * Period-editable structure: teamId → period sessions-per-week override, set
-     * only during an overlay build (serializeTeam reads it, else the seasonal value).
+     * PR 6 (lot 8), bulle PR 3b — les entrées des PHOTOS des contraintes « Garder ses créneaux de saison » ACTIVES du
+     * plan de période en cours de construction ({@see SeasonSlotPhoto}), sans celles dont le gymnase n'existe plus dans
+     * la saison. Positionné par `buildForPlan` (période) depuis la sélection déjà résolue, lu par le handler JUSTE APRÈS
+     * `buildForPlan` pour greffer les keep. Vide hors build d'overlay (réinitialisé par les autres chemins) : chemin
+     * byte-identique.
      *
-     * @var array<string, int>
+     * @var list<array{slotId: string, teamId: string, dayOfWeek: int, startTime: string, venueId: string}>
      */
-    private array $currentSessionOverrides = [];
-
-    /**
-     * teamId → séances max par jour surchargées pour la période, posé le temps d'un build de période
-     * (même cycle de vie que {@see $currentSessionOverrides}).
-     *
-     * @var array<string, int>
-     */
-    private array $currentMaxPerDayOverrides = [];
-
-    /**
-     * PR 6 (lot 8) — ids des équipes qui portent une contrainte « Garder ses créneaux de saison »
-     * ACTIVE pour le plan de période en cours de construction. Positionné par
-     * `buildForPeriodPlan` depuis la sélection déjà résolue (zéro requête de plus), lu par le
-     * handler JUSTE APRÈS `buildForOverlay` pour greffer les placements de socle en keep. Vide
-     * hors build d'overlay (réinitialisé par les autres chemins) : chemin byte-identique.
-     *
-     * @var list<string>
-     */
-    private array $currentSeasonSlotKeepTeamIds = [];
+    private array $currentSeasonSlotPhotos = [];
 
     /**
      * BCK-04 (assumed by design): the three enrichment deps are nullable ON
@@ -117,9 +123,8 @@ final class ScheduleConstraintBuilder
      * backend↔engine payload SHAPE without a database. Forcing them non-nullable
      * would only push mocks into that critical test for zero prod benefit.
      *
-     * P2-9ter : `TeamTagService` a été RETIRÉ d'ici — le builder ne synchronise
-     * plus les tags, il les lit (cf. serializeTeam). Le service reste injecté
-     * dans `TeamTagSyncListener`, qui les maintient au write-path.
+     * Les étiquettes se calculent à la lecture : le builder les obtient du
+     * résolveur (`TeamTagResolver`), jamais d'une table.
      */
     public function __construct(
         private readonly LoggerInterface $logger,
@@ -136,44 +141,91 @@ final class ScheduleConstraintBuilder
         // pour le mode léger sans DB : le chemin `build()` en mémoire retombe alors sur les
         // défauts (tout HARD), byte-identique au payload historique de PR 1 côté absence.
         private readonly ?ImplicitRuleResolver $implicitRuleResolver = null,
-        // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle `travelTime` (PREFERRED|MANDATORY).
-        // Nullable pour le même mode léger sans DB : sans lui (ou sans matrice) → PREFERRED, le
-        // défaut, donc payload byte-identique à avant PR-4 pour un club qui n'a rien réglé.
-        private readonly ?VenueTravelRuleSettingRepository $travelRuleSettingRepository = null,
+        // La règle `travelTime` de chaque plan (lot 9) : sa ligne des réglages de règles. Nullable pour le mode léger
+        // sans DB : sans lui (ou sans matrice) → les défauts, payload byte-identique pour un club qui n'a rien réglé.
+        private readonly ?ImplicitRuleSettingRepository $ruleSettingRepository = null,
         // V1 « les verrous d'une période survivent à Régénérer » — résout la version SOURCE des
         // verrous d'un plan (maison unique) pour en greffer les HARD en forme canonique sur le
-        // payload de période (buildForPeriodPlan). LAZY : SchedulePlanProvisioner injecte CE builder,
+        // payload de période (buildForPlan). LAZY : SchedulePlanProvisioner injecte CE builder,
         // le rendre eager boucle le conteneur ; le proxy ne s'instancie qu'au premier appel overlay.
         // Nullable pour le même mode léger sans DB que les deps ci-dessus (le chemin `build()` en
         // mémoire ne connaît aucun plan) — un build de période sans lui n'hérite d'aucun verrou.
         #[Autowire(lazy: true)]
         private readonly ?SchedulePlanProvisioner $schedulePlanProvisioner = null,
+        // L'identité des coachs (prénom, nom) se lit par la porte unique, mode léger compris.
+        // Lot 4 : le plan de saison, qui porte les lignes du socle. Nullable pour le mode léger sans DB.
+        private readonly ?SoclePlan $soclePlan = null,
+        // Lot 4, PR 3a : les équipes d'un plan (séances, plafond par jour), lues sur ses lignes. Nullable pour le mode
+        // léger sans DB, qui reçoit les lignes de l'appelant.
+        private readonly ?PlanComposition $planComposition = null,
+        // Lot 12 : la structure du jour (équipes, gymnases, liens équipe-coach, coachs-joueurs), que lit la demande
+        // d'une période. Nullable pour le mode léger sans DB ; le chemin période l'exige.
+        private readonly ?LiveStructure $liveStructure = null,
+        // Lot 11 : les passerelles qu'un plan coche, à l'intensité de sa case. Nullable pour le mode léger sans DB.
+        private readonly ?PlanLinks $planLinks = null,
     ) {}
 
     /**
-     * P2-9ter — la clé porte la SAISON : `buildForClubSeason` en reçoit une, et sans elle
+     * P2-9ter — la clé porte la SAISON : `buildForPlan` (socle) en reçoit une, et sans elle
      * un club à deux saisons se voyait resservir le payload de l'autre. Elle porte aussi la VERSION
      * dont le payload reprend les séances : obligatoire, un appelant qui l'oublie ne compile pas au lieu
      * de lire le payload d'une autre version. Elle porte enfin la version du CONTRAT : un payload mis en
-     * cache par le code d'avant une montée de contrat (champs retirés compris) n'est jamais resservi.
+     * cache par le code d'avant une montée de contrat (champs retirés compris) n'est jamais resservi. Et
+     * l'ÉPOQUE du schéma ({@see SchemaEpoch}) : un payload mis en cache par un code aux migrations différentes
+     * n'est jamais resservi non plus, même quand la migration ajoutée porte une date ancienne.
      */
     public static function cacheKey(string $clubId, string $seasonId, ?string $lockVersionId): string
     {
-        return \sprintf('club.%s.season.%s.version.%s.contract.%s.schedule_input', $clubId, $seasonId, $lockVersionId ?? 'none', self::CONTRACT_VERSION);
+        return \sprintf('club.%s.season.%s.version.%s.contract.%s.epoch.%s.schedule_input', $clubId, $seasonId, $lockVersionId ?? 'none', self::CONTRACT_VERSION, SchemaEpoch::current());
     }
 
     /**
      * Le tag porté par TOUTES les entrées payload d'un club, saisons confondues.
      *
      * ⚠ C'est ce qui rend la clé par saison SÛRE. `CacheInvalidationListener` purge par
-     * CLUB, or deux entités du payload (`SportCategory`, `TeamTag`) portent un `clubId`
-     * mais AUCUN `seasonId` : les éditer ne pourrait plus viser aucune clé. Le listener
+     * CLUB, or une entité du payload (`SportCategory`) porte un `clubId` mais AUCUN
+     * `seasonId` : l'éditer ne pourrait viser aucune clé. Le listener
      * invalide donc ce tag plutôt que de reconstruire une clé — d'où source unique, et
      * plus de « changer la clé d'un seul côté casse l'invalidation en silence ».
      */
     public static function cacheTag(string $clubId): string
     {
         return \sprintf('club.%s.schedule_input', $clubId);
+    }
+
+    /**
+     * L'EMPREINTE d'un plan ou d'une version, point d'entrée unique (lot 5) : {@see self::structureHash} de la demande
+     * (sans ses clés libres), combinée à la règle de trajet (froide) lue à part — la demande ne la porte que si une
+     * matrice (libre) est saisie. Le `snapshotHash` d'une version et le signal « périmé » du plan sortent d'ici.
+     *
+     * La règle vaut ses défauts quand rien n'est réglé ; aux défauts, l'empreinte est celle de la demande seule (une
+     * empreinte d'avant le lot reste valable pour un club qui n'a jamais réglé la règle). `null` : règle inconnue,
+     * celle d'une version sans copie du froid (version échouée, ou ni validée ni chargée née avant le lot) — elle
+     * compte comme les défauts.
+     *
+     * La règle arrive dans le vocabulaire rangé (`HARD`) ; l'empreinte hache le mot du moteur
+     * ({@see RuleIntensity::engineValue()}), si bien qu'une version générée avant le vocabulaire unique garde la même.
+     *
+     * @param array<mixed>                                                              $payload
+     * @param array{defaultMinutes: int, intensity: string, toleranceMinutes: int}|null $travelRule
+     */
+    public static function fingerprint(array $payload, ?array $travelRule): string
+    {
+        $hash = self::structureHash($payload);
+        if (null === $travelRule) {
+            return $hash;
+        }
+        $rule = [
+            'defaultMinutes' => $travelRule['defaultMinutes'],
+            'intensity' => $travelRule['intensity'],
+            'toleranceMinutes' => $travelRule['toleranceMinutes'],
+        ];
+        if (self::TRAVEL_DEFAULTS === $rule) {
+            return $hash;
+        }
+        $rule['intensity'] = RuleIntensity::from($rule['intensity'])->engineValue();
+
+        return hash('sha256', $hash . '|travelRule|' . json_encode($rule, \JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -190,13 +242,39 @@ final class ScheduleConstraintBuilder
      * des ids neufs), ni l'ordre des lignes, et le même placement répété compte une fois. Les contraintes
      * sont triées par id (puis par contenu) : l'ordre lu en base n'est pas de la structure. Changer cette
      * recette impose de réaligner les versions existantes : `app:schedule:prune-unread-snapshot-fields`
-     * (allègement du contrat, tri des contraintes), `app:schedule:dedupe-snapshot-pins` (épingles).
+     * (allègement du contrat, tri des contraintes, clés libres), `app:schedule:dedupe-snapshot-pins` (épingles).
+     *
+     * Elle ignore enfin les clés LIBRES (lot 5, {@see self::FREE_KEYS}) : un nom, une case salarié, le véhiculé,
+     * les jours maximum d'un coach, un adjoint (ligne `TEAM_COACH` de rôle `ASSISTANT`), les temps de trajet — et
+     * avec eux le bloc `implicitRules.travelTime`, émis seulement quand une matrice existe. Les changer ne périme
+     * rien ; la demande, elle, les porte toujours.
      *
      * @param array<mixed> $payload
      */
     public static function structureHash(array $payload): string
     {
-        unset($payload['version']);
+        unset($payload['version'], $payload['venueTravelTimes']);
+        // La règle de trajet ne part qu'avec une matrice saisie (libre) : sa présence suit le libre, elle sort aussi.
+        if (\is_array($payload['implicitRules'] ?? null)) {
+            unset($payload['implicitRules']['travelTime']);
+        }
+        foreach (self::FREE_KEYS as $list => $keys) {
+            if (!\is_array($payload[$list] ?? null)) {
+                continue;
+            }
+            foreach ($payload[$list] as $index => $row) {
+                if (\is_array($row)) {
+                    $payload[$list][$index] = array_diff_key($row, array_flip($keys));
+                }
+            }
+        }
+        if (\is_array($payload['constraints'] ?? null)) {
+            $payload['constraints'] = array_values(array_filter(
+                $payload['constraints'],
+                static fn (mixed $line): bool => !(\is_array($line) && 'TEAM_COACH' === ($line['type'] ?? null)
+                    && \is_array($line['metadata'] ?? null) && TeamCoachRole::ASSISTANT->value === ($line['metadata']['role'] ?? null)),
+            ));
+        }
         if (\is_array($payload['slotTemplates'] ?? null)) {
             $pins = array_values(array_filter(
                 $payload['slotTemplates'],
@@ -243,380 +321,71 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * Le payload de saison reprend les séances d'UNE version : la version chargée, ou celle que
-     * `$lockVersionId` nomme (la source explicite d'une régénération).
+     * La règle de trajet du plan, lue en direct sur sa ligne `travelTime` des réglages de règles, et sur elle seule
+     * (lot 9 : chaque planning a la sienne). Le plan de saison sans ligne vaut les défauts ; un plan de période en
+     * porte toujours une (sa naissance, la conversion) : son absence est un cas impossible, qui lève — jamais un repli
+     * sur la saison. Mode léger sans DB (aucun dépôt) : les défauts.
      *
-     * @return array<string, mixed>
+     * @return array{defaultMinutes: int, intensity: string, toleranceMinutes: int}
      */
-    public function buildForClubSeason(string $clubId, string $seasonId, int $solverSeed = self::DEFAULT_SOLVER_SEED, ?EntityManagerInterface $entityManager = null, ?string $lockVersionId = null): array
+    public function travelRuleOf(string $planId): array
     {
-        $em = $entityManager ?? $this->entityManager;
-        if (!$em instanceof EntityManagerInterface) {
-            throw new LogicException('ScheduleConstraintBuilder requires Doctrine for club/season builds.');
+        if (!$this->ruleSettingRepository instanceof ImplicitRuleSettingRepository) {
+            return self::TRAVEL_DEFAULTS;
         }
-
-        $lockVersionId ??= $this->schedulePlanProvisioner?->loadedVersionIdOfSeason($seasonId);
-
-        $cacheItem = null;
-        if ($this->scheduleCachePool instanceof CacheItemPoolInterface) {
-            $cacheItem = $this->scheduleCachePool->getItem(self::cacheKey($clubId, $seasonId, $lockVersionId));
-            if ($cacheItem->isHit()) {
-                $cached = $cacheItem->get();
-                if (\is_array($cached)) {
-                    return $cached;
-                }
-            }
-        }
-
-        // Base plan only: dated constraints (attached to a CalendarEntry period)
-        // are excluded from generation. See specs/courantes/calendar-entry-modele-donnees.md §c.
-        $constraints = $em->getRepository(Constraint::class)->findPermanentByClubSeason($clubId, $seasonId);
-
-        // Pre-load venue availabilities to avoid N+1 queries in serializeVenue().
-        // Base plan only: SEASONAL slots (calendarEntryId IS NULL) — a period's own
-        // slots (a gym lent for a window) must never leak into the base generation.
-        $availabilitiesByVenue = [];
-        if ($this->venueTrainingSlotRepository instanceof VenueTrainingSlotRepository) {
-            $rows = $this->venueTrainingSlotRepository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null]);
-            foreach ($rows as $row) {
-                $availabilitiesByVenue[$row->getVenueId()][] = $row;
-            }
-        }
-
-        $this->currentAvailabilitiesByVenue = $availabilitiesByVenue;
-        // The base plan has no period session overrides. Reset here (not just at the
-        // end of buildForOverlay) so a prior overlay build that threw mid-payload on
-        // the long-lived worker can never leak its overrides into a base generation.
-        $this->currentSessionOverrides = [];
-        $this->currentMaxPerDayOverrides = [];
-        $this->currentSeasonSlotKeepTeamIds = [];
-
-        $payload = $this->buildPayload(
-            clubId: $clubId,
-            seasonId: $seasonId,
-            venues: $this->findByClubSeason(Venue::class, $clubId, $seasonId, $em),
-            teams: $this->findByClubSeason(Team::class, $clubId, $seasonId, $em),
-            coaches: $this->findByClubSeason(Coach::class, $clubId, $seasonId, $em),
-            teamCoaches: $this->findByClubSeason(TeamCoach::class, $clubId, $seasonId, $em),
-            coachPlayerMemberships: $this->findByClubSeason(CoachPlayerMembership::class, $clubId, $seasonId, $em),
-            // Les séances de la SEULE version chargée : ni celles d'un overlay (palier B), ni celles
-            // d'une version sœur, dont un verrou retiré ou déplacé reviendrait sinon.
-            slotTemplates: null === $lockVersionId ? [] : $this->findSlotTemplatesOfVersion($lockVersionId, $em),
-            priorityTiers: $em->getRepository(PriorityTier::class)->findBy([], ['id' => 'ASC']),
-            solverSeed: $solverSeed,
-            constraints: $constraints,
-            // Base-plan reservations (schedulePlanId IS NULL) — durable HARD pins.
-            reservations: $em->getRepository(Reservation::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null], ['id' => 'ASC']),
-            // Base-plan mutualisation blocks (schedulePlanId IS NULL, P2-51). Un membre en pause
-            // est filtré au roster dans serializeSharedBlocks.
-            sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null], ['id' => 'ASC']),
-            // Passerelles (lot PASSERELLES) : STRUCTURE de club+saison (patron Team/Coach, PAS
-            // ancré au plan) — la même déclaration nourrit socle et périodes. Filtrée au roster
-            // dans serializeTeamLinks. Inerte en PR-1 (le moteur l'accepte, ne la consomme pas).
-            teamLinks: $em->getRepository(TeamLink::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId], ['id' => 'ASC']),
-            // P2-53 RMM-8 — matrice de trajet : STRUCTURE de club+saison (patron TeamLink), la
-            // même nourrit socle et périodes. Triée à la sérialisation ; sa présence (≥1 ligne)
-            // active la règle implicite `travelTime` (opt-in au premier geste).
-            venueTravelTimes: $em->getRepository(VenueTravelTime::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId], ['id' => 'ASC']),
-        );
-
-        $this->currentAvailabilitiesByVenue = [];
-
-        if ($cacheItem instanceof CacheItemInterface) {
-            $cacheItem->set($payload);
-            $cacheItem->expiresAfter(self::CACHE_TTL_SECONDS);
-            // Taguer par CLUB : c'est le tag, et non la clé, que le listener invalide.
-            // ⚠ La garde porte sur le POOL, pas sur l'item : `CacheItem::tag()` lève une
-            // LogicException si l'item ne vient pas d'un pool tag-aware, et son drapeau
-            // `isTaggable` est protected — un `instanceof ItemInterface` ne dirait rien.
-            if ($this->scheduleCachePool instanceof TagAwareAdapterInterface && $cacheItem instanceof ItemInterface) {
-                $cacheItem->tag(self::cacheTag($clubId));
-            }
-            $this->scheduleCachePool->save($cacheItem);
-        }
-
-        return $payload;
-    }
-
-    /**
-     * Build the engine payload for a period OVERLAY (palier B). BYPASSES the
-     * schedule-input cache (overlays are rare; the base key stays clean).
-     *
-     * - closure (fermeture): ALL permanent constraints kept by default (minus those
-     *   explicitly disabled) + dated.
-     * - holiday (reprise): permanent constraints inherited with a SMART default that
-     *   follows the team selection (inheritedPermanents, reprise predicate) + dated.
-     *
-     * A dated `config.type=venue_closed` entry produces NO constraint at all: since
-     * P2-5 5b the closed venue simply LOSES its training slots on the weekdays it is
-     * actually closed (VenueClosureDays, incident ∩ window). No slot ⇒ no variable ⇒
-     * the solver cannot place there that day, and stays free the other days. The old
-     * per-team `forbiddenVenueId` expansion is GONE — the engine's forbidden_assignments
-     * is day-blind, so it closed the venue for the WHOLE week.
-     *
-     * In both, a permanent/dated TEAM-scoped constraint whose team was deactivated for
-     * the period is dropped (its team is absent from the payload — no ghost teamId).
-     *
-     * slotTemplates are scoped to THIS overlay schedule (its own locks), not the
-     * base plan's — the base build (buildForClubSeason) is untouched.
-     *
-     * @return array<string, mixed>
-     */
-    public function buildForOverlay(Schedule $schedule, CalendarEntry $entry): array
-    {
-        // Adaptateur STRICT sur le chemin scalaire — aucune logique ici. Le `Schedule`
-        // n'apportait que ces cinq scalaires ; les extraire est ce qui rend le payload
-        // d'une période calculable AVANT toute génération (P2-9ter).
-        return $this->buildForPeriodPlan(
-            $schedule->getClubId(),
-            $schedule->getSeasonId(),
-            // ADR-0002 inv. 5 — les réglages de période (coches équipes/contraintes,
-            // créneaux prêtés) s'ancrent au PLAN. Le plan est non-nullable (lot D) : une
-            // version a toujours le sien.
-            $schedule->getSchedulePlanId(),
-            $entry,
-            $schedule->getSolverSeed(),
-            $schedule->getId(),
-        );
-    }
-
-    /**
-     * Le payload d'une période à partir de ses SEULS scalaires — aucun `Schedule` requis.
-     *
-     * Chemin de calcul UNIQUE de l'overlay : `buildForOverlay` n'en est qu'un adaptateur.
-     * C'est ce qui permet à un appelant PRÉ-GÉNÉRATION (le récap) d'obtenir les nombres
-     * exacts du solveur au lieu de les recalculer à la main — les trois tentatives qui
-     * ont recopié cette logique ont toutes divergé (P2-9ter).
-     *
-     * `$scheduleId` null = avant génération : aucun `ScheduleSlotTemplate` n'existe encore,
-     * et c'est SÉMANTIQUEMENT JUSTE — les verrous durables sont les `Reservation`, portées
-     * par le `schedulePlanId`, qui sont lues dans les deux cas.
-     *
-     * @return array<string, mixed>
-     */
-    public function buildForPeriodPlan(
-        string $clubId,
-        string $seasonId,
-        string $schedulePlanId,
-        CalendarEntry $entry,
-        int $solverSeed = self::DEFAULT_SOLVER_SEED,
-        ?string $scheduleId = null,
-        ?PeriodConstraintSelection $selection = null,
-    ): array {
         $em = $this->entityManager;
         if (!$em instanceof EntityManagerInterface) {
-            throw new LogicException('ScheduleConstraintBuilder requires Doctrine for overlay builds.');
+            throw new LogicException('ScheduleConstraintBuilder requires Doctrine to read the travel rule of a plan.');
+        }
+        $plan = $em->getConnection()->fetchAssociative('SELECT club_id, season_id, type FROM schedule_plan WHERE id = :pid', ['pid' => $planId]);
+        if (false === $plan) {
+            throw new LogicException(\sprintf('Le plan %s n\'existe pas.', $planId));
+        }
+        $row = $this->ruleSettingRepository->travelRuleOfPlan((string) $plan['club_id'], (string) $plan['season_id'], $planId);
+        if ($row instanceof ImplicitRuleSetting) {
+            return $row->travelRuleValues();
+        }
+        if (SchedulePlanType::SEASON === SchedulePlanType::from((string) $plan['type'])) {
+            return self::TRAVEL_DEFAULTS;
         }
 
-        if (!$this->periodConstraintSelector instanceof PeriodConstraintSelector) {
-            throw new LogicException('ScheduleConstraintBuilder requires the period constraint selector for overlay builds.');
-        }
+        throw new LogicException(\sprintf('Le planning de période %s ne porte pas sa règle de trajet : il la reçoit à sa naissance.', $planId));
+    }
 
-        // P2-14 — LA sélection (quelles entités partent au solveur, pourquoi les autres
-        // non) est calculée par la source UNIQUE partagée avec le gate pré-solve. Ce qui
-        // suit ne fait plus que SÉRIALISER cette sélection ; les post-filtres sur lignes
-        // sérialisées plus bas restent en défense en profondeur (ils attrapent les
-        // expansions par équipe, invisibles au niveau entité).
-        // Les équipes servent DEUX fois (la sélection dérive ses actives, le payload les
-        // sérialise) : une seule requête, passée à la sélection (revue #340 round 1).
-        $clubSeasonTeams = array_values($this->findByClubSeason(Team::class, $clubId, $seasonId, $em));
-        // Sélection RÉUTILISÉE quand l'appelant la tient déjà (le gate pré-solve la calcule
-        // pour ses warnings) : la recalculer coûtait ~7 requêtes par ouverture de récap pour
-        // une valeur en main (revue #341).
-        // Une sélection fournie DOIT être celle de ce plan : sinon on mélangerait deux
-        // périodes en silence (revue #341 round 2). Une incohérence ici est une faute de
-        // programmation, pas une donnée douteuse — on lève.
-        if ($selection instanceof PeriodConstraintSelection && $selection->schedulePlanId !== $schedulePlanId) {
-            throw new LogicException('The provided period selection belongs to another schedule plan.');
+    /**
+     * LA demande au moteur d'un plan, socle comme période (lot 4) : la nature du plan décide d'où
+     * viennent les verrous (limite écrite du lot).
+     *
+     * - plan de saison : les séances d'UNE version, la version chargée, ou celle que `$versionId` nomme
+     *   (la source explicite d'une régénération) ; mise en cache ;
+     * - plan de période : les séances propres de la version `$versionId` (null = avant génération : aucune),
+     *   plus les verrous HARD de la version source du plan ; la sélection de période (`$selection`) est
+     *   réutilisée quand l'appelant la tient déjà, recalculée sinon.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildForPlan(string $planId, int $solverSeed = self::DEFAULT_SOLVER_SEED, ?string $versionId = null, ?PlanSelection $selection = null): array
+    {
+        $em = $this->entityManager;
+        if (!$em instanceof EntityManagerInterface) {
+            throw new LogicException('ScheduleConstraintBuilder requires Doctrine for plan builds.');
         }
-        $selection ??= $this->periodConstraintSelector->selectForPeriodPlan($clubId, $seasonId, $schedulePlanId, $entry, $clubSeasonTeams);
-        $deactivatedTeamIds = $selection->deactivatedTeamIds;
-        $disabledVenueIds = $selection->disabledVenueIds;
-        $this->currentSessionOverrides = $selection->sessionOverrides;
-        $this->currentMaxPerDayOverrides = $selection->maxPerDayOverrides;
-        $constraints = $selection->kept;
+        $plan = $em->getConnection()->fetchAssociative('SELECT club_id, season_id, type FROM schedule_plan WHERE id = :pid', ['pid' => $planId]);
+        if (false === $plan) {
+            throw new LogicException(\sprintf('Le plan %s n\'existe pas.', $planId));
+        }
+        $clubId = (string) $plan['club_id'];
+        $seasonId = (string) $plan['season_id'];
 
-        // PR 6 (lot 8) — les équipes qui portent une contrainte « Garder ses créneaux de saison »
-        // ACTIVE pour ce plan, extraites de la sélection déjà calculée (pas de requête de plus). Le
-        // handler les lit après `buildForOverlay` pour greffer les placements de socle en keep. La
-        // famille SEASON_SLOTS est filtrée du payload moteur (serializeUnifiedConstraints) : ici on
-        // n'en garde que la CIBLE (l'équipe), jamais la contrainte elle-même.
-        $keepTeamIds = [];
-        foreach ($constraints as $constraint) {
-            if (ConstraintFamily::SEASON_SLOTS === $constraint->getFamily() && $constraint->getIsActive()) {
-                $targetId = $constraint->getScopeTargetId();
-                if (null !== $targetId) {
-                    $keepTeamIds[$targetId] = true;
-                }
+        if (SchedulePlanType::SEASON === SchedulePlanType::from((string) $plan['type'])) {
+            if ($selection instanceof PlanSelection) {
+                throw new LogicException('A period selection cannot be applied to a season plan build.');
             }
-        }
-        $this->currentSeasonSlotKeepTeamIds = array_keys($keepTeamIds);
 
-        // P2-5 5b / P2-38 / indispo informative — granularité JOUR des fermetures : les jours de
-        // semaine EFFECTIVEMENT fermés par gymnase (incident × masque manuel), portés par la
-        // SÉLECTION. La composition vit dans la MAISON UNIQUE `PlanVenueClosures`, TRANSVERSALE
-        // (toutes entrées confondues) : le gate et le garde partagent la même — sinon payload,
-        // récap et OrphanPinGuard diraient trois choses des mêmes fermetures. Pas de créneau ⇒ pas
-        // de variable ⇒ le solveur ne peut pas placer là ; il PEUT les autres jours (dont ceux
-        // rouverts OPEN par le gestionnaire, l'incident étant désormais informatif).
-        $closedWeekdaysByVenue = $selection->effectiveClosedWeekdaysByVenue;
-
-        // La grille de la PÉRIODE, et elle seule — aucune union avec les créneaux de
-        // saison. C'est ce qui rend le modèle sûr : un gymnase n'a jamais deux jeux de
-        // créneaux dans une période, donc rien ne peut se chevaucher entre couches ni
-        // rendre un verrou ambigu (deux créneaux au même horaire, l'un « de saison »
-        // l'autre « de période »). P2-5 5b : un gymnase fermé perd ses créneaux sur ses
-        // jours FERMÉS uniquement (day-précis) — le reste passe.
-        $availabilitiesByVenue = [];
-        if ($this->venueTrainingSlotRepository instanceof VenueTrainingSlotRepository) {
-            foreach ($this->venueTrainingSlotRepository->findBy(['schedulePlanId' => $schedulePlanId]) as $row) {
-                $rowVenueId = $row->getVenueId();
-                if (isset($disabledVenueIds[$rowVenueId])) {
-                    continue; // gymnase désactivé : il ne sert pas cette période
-                }
-                if (isset($closedWeekdaysByVenue[$rowVenueId][$row->getDayOfWeek()])) {
-                    continue; // gymnase fermé ce jour-là : créneau retiré du payload
-                }
-                $availabilitiesByVenue[$rowVenueId][] = $row;
-            }
-        }
-        $this->currentAvailabilitiesByVenue = $availabilitiesByVenue;
-
-        // Deactivated teams (computed by the selection) are dropped from the payload.
-        $teams = array_values(array_filter(
-            $clubSeasonTeams,
-            static fn (Team $team): bool => !isset($deactivatedTeamIds[$team->getId()]),
-        ));
-
-        $payload = $this->buildPayload(
-            clubId: $clubId,
-            seasonId: $seasonId,
-            // Un gymnase DÉSACTIVÉ sort du payload : l'y laisser avec 0 créneau serait
-            // inoffensif pour le solveur, mais toute contrainte le nommant deviendrait un
-            // id fantôme (cf. post-filtre plus bas) — on le retire à la source.
-            venues: array_values(array_filter(
-                $this->findByClubSeason(Venue::class, $clubId, $seasonId, $em),
-                static fn (Venue $venue): bool => !isset($disabledVenueIds[$venue->getId()]),
-            )),
-            teams: $teams,
-            coaches: $this->findByClubSeason(Coach::class, $clubId, $seasonId, $em),
-            teamCoaches: $this->findByClubSeason(TeamCoach::class, $clubId, $seasonId, $em),
-            coachPlayerMemberships: $this->findByClubSeason(CoachPlayerMembership::class, $clubId, $seasonId, $em),
-            // Overlay's OWN slot templates (its work-loop locks), not the base plan's.
-            // Filtre défensif : un verrou sur un gymnase désactivé pointerait un gymnase
-            // absent du payload. Un verrou ORPHELIN (plus aucun créneau à cet horaire) est,
-            // lui, une ERREUR annoncée AVANT la génération (GenerateScheduleController) —
-            // on ne l'escamote pas en silence.
-            // ⚠ Court-circuit d'INTENTION et d'économie, pas une branche de comportement :
-            // `scheduleId` est NOT NULL sur l'entité, donc `findBy(['scheduleId' => null])`
-            // rendrait `[]` de toute façon. Le retirer ne changerait aucun résultat — il
-            // évite une requête inutile à chaque appel pré-génération et dit au lecteur
-            // que « pas de version » n'est pas un cas dégradé. Aucun test ne peut donc le
-            // faire tomber : ne pas en écrire un qui prétendrait le contraire.
-            slotTemplates: null === $scheduleId ? [] : array_values(array_filter(
-                $em->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $scheduleId], ['id' => 'ASC']),
-                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]),
-            )),
-            priorityTiers: $em->getRepository(PriorityTier::class)->findBy([], ['id' => 'ASC']),
-            solverSeed: $solverSeed,
-            constraints: $constraints,
-            // Overlay reservations: this period's own pins (base ones don't leak in,
-            // mirroring how HOLIDAY overlays use only dated constraints).
-            reservations: array_values(array_filter(
-                $em->getRepository(Reservation::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
-                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()]),
-            )),
-            // Period mutualisation blocks: this plan's own (schedulePlanId = planId, P2-51). Un
-            // membre désactivé pour la période est filtré au roster dans serializeSharedBlocks.
-            sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
-            // Passerelles : STRUCTURE de club+saison (patron Team/Coach) — mêmes lignes que le
-            // socle, jamais des copies ancrées au plan. Le roster de période filtre : une équipe
-            // désactivée pour la période sort du payload, son lien est abandonné (serializeTeamLinks).
-            teamLinks: $em->getRepository(TeamLink::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId], ['id' => 'ASC']),
-            // P2-53 RMM-8 — matrice de trajet : STRUCTURE de club+saison, mêmes lignes que le
-            // socle (jamais une copie ancrée au plan) — le trajet entre deux gymnases ne change
-            // pas parce qu'on est en période. Sa présence active `travelTime` (opt-in).
-            venueTravelTimes: $em->getRepository(VenueTravelTime::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId], ['id' => 'ASC']),
-            // ADR-0002 inv. 5 — le bloc `implicitRules` résout la COPIE de CE plan (repli saison
-            // si legacy), jamais la portée saison directement : c'est ce que buildForClubSeason
-            // (plan null) fait, ici on porte la période.
-            schedulePlanId: $schedulePlanId,
-        );
-
-        $this->currentAvailabilitiesByVenue = [];
-        $this->currentSessionOverrides = [];
-        $this->currentMaxPerDayOverrides = [];
-        // ⚠ Ne PAS réinitialiser `currentSeasonSlotKeepTeamIds` ici : il est posé plus haut (depuis la
-        // sélection) et le handler le LIT APRÈS le retour de `buildForOverlay` pour greffer les keep.
-        // Les deux champs ci-dessus sont transients (consommés PENDANT buildPayload) ; celui-ci est un
-        // RÉSULTAT du build, exposé par `lastSeasonSlotKeepTeamIds()`.
-
-        // P2-5 5b : les gymnases fermés sont retirés de l'availability day-précisément
-        // (ci-dessus) — le forbid tous-jours `expandClosedVenues` est supprimé (l'engine
-        // forbidden_assignments était day-blind, il fermait le gymnase TOUTE la semaine
-        // même si l'incident n'en couvrait qu'une partie).
-
-        // Drop any SERIALIZED TEAM row targeting a team deactivated for the period — an
-        // original TEAM constraint, OR a CLUB/tag constraint expanded per-team during
-        // serialization (serializeConstraintRow emits scope=TEAM + scopeTargetId=teamId).
-        // The team is absent from the payload roster, so a ghost teamId here could turn the
-        // solve INFEASIBLE. Filtering the serialized payload (not the entity list) catches
-        // the CLUB+targetTag expansion the entity-level scope check would miss.
-        if ([] !== $deactivatedTeamIds) {
-            $payload['constraints'] = array_values(array_filter(
-                $payload['constraints'],
-                static fn (mixed $row): bool => !\is_array($row)
-                    || ConstraintScope::TEAM->value !== ($row['scope'] ?? null)
-                    || !isset($deactivatedTeamIds[(string) ($row['scopeTargetId'] ?? '')]),
-            ));
+            return $this->buildForSocle($em, $clubId, $seasonId, $solverSeed, $versionId);
         }
 
-        // Miroir du filtre équipes, côté GYMNASES : une contrainte qui nomme un gymnase
-        // absent du payload est un id fantôme. Le gestionnaire en est AVERTI au récap
-        // (ValidateConstraintsController) — ignorer sans le dire était le défaut de #285.
-        if ([] !== $disabledVenueIds) {
-            $payload['constraints'] = array_values(array_filter(
-                $payload['constraints'],
-                static function (mixed $row) use ($disabledVenueIds): bool {
-                    if (!\is_array($row)) {
-                        return true;
-                    }
-                    if (ConstraintScope::FACILITY->value === ($row['scope'] ?? null)
-                        && isset($disabledVenueIds[(string) ($row['scopeTargetId'] ?? '')])) {
-                        return false;
-                    }
-                    $config = \is_array($row['config'] ?? null) ? $row['config'] : [];
-                    foreach (self::VENUE_CONFIG_KEYS as $venueKey) {
-                        if (isset($disabledVenueIds[(string) ($config[$venueKey] ?? '')])) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                },
-            ));
-        }
-
-        // V1 — LES VERROUS D'UNE PÉRIODE SURVIVENT À « RÉGÉNÉRER ». Une version NUE (celle que crée
-        // « Régénérer ») n'a aucun slotTemplate propre : sans cette greffe les verrous HARD ne
-        // partaient qu'en `previousAssignments` (SOFT, convergence) et revenaient NONE. On greffe
-        // donc les HARD de la version SOURCE du plan (maison unique) comme épingles, en forme
-        // CANONIQUE pour que le hash de structure soit STABLE d'une génération à l'autre :
-        //  - `id` DÉRIVÉ DU PLACEMENT (team:venue:jour:HH:MM), jamais l'id de ligne (scopé par
-        //    version, il divergerait entre la source V et la version V+1 et ferait clignoter le
-        //    bandeau « à régénérer ») ;
-        //  - `pendingConstraintSuggestion` à null, tri par placement — déterministe.
-        // Dédupliqué par PLACEMENT, le PROPRE gagnant : les slotTemplates propres (gate sur une
-        // version existante) et les réservations déjà dans le payload priment ; un verrou repassé
-        // NONE ne revient pas (il n'est plus HARD dans la source). Source absente (1re génération)
-        // ou aucun HARD ⇒ payload byte-identique à avant V1 — rien n'est appendé.
-        $payload['slotTemplates'] = $this->appendInheritedCanonicalHardSlots(
-            \is_array($payload['slotTemplates'] ?? null) ? $payload['slotTemplates'] : [],
-            $schedulePlanId,
-            $disabledVenueIds,
-        );
-
-        return $payload;
+        return $this->buildForPeriod($em, $clubId, $seasonId, $planId, $solverSeed, $versionId, $selection);
     }
 
     /**
@@ -630,6 +399,7 @@ final class ScheduleConstraintBuilder
      * @param array<ScheduleSlotTemplate>  $slotTemplates
      * @param array<PriorityTier>          $priorityTiers
      * @param array<Constraint>            $constraints
+     * @param array<string, PlanTeam>      $teamLines              la ligne de chaque équipe (séances, plafond), par équipe
      *
      * @return array<string, mixed>
      */
@@ -642,14 +412,12 @@ final class ScheduleConstraintBuilder
         array $slotTemplates = [],
         array $priorityTiers = [],
         array $constraints = [],
+        array $teamLines = [],
     ): array {
-        // In-memory (DB-free) builder: no preloaded availabilities, no period
-        // overrides. Reset both for symmetry with the DB entry points so a reused
-        // instance can never leak a stale map into serializeVenue/serializeTeam.
+        // In-memory (DB-free) builder: no preloaded availabilities. Reset for symmetry with the
+        // DB entry points so a reused instance can never leak a stale map into serializeVenue.
         $this->currentAvailabilitiesByVenue = [];
-        $this->currentSessionOverrides = [];
-        $this->currentMaxPerDayOverrides = [];
-        $this->currentSeasonSlotKeepTeamIds = [];
+        $this->currentSeasonSlotPhotos = [];
 
         return $this->buildPayload(
             clubId: $this->firstString($venues, 'getClubId')
@@ -668,22 +436,26 @@ final class ScheduleConstraintBuilder
             slotTemplates: $slotTemplates,
             priorityTiers: $priorityTiers,
             constraints: $constraints,
+            teamLines: $teamLines,
         );
     }
 
     /**
-     * @param array<Venue>                 $venues
-     * @param array<Team>                  $teams
-     * @param array<Coach>                 $coaches
-     * @param array<TeamCoach>             $teamCoaches
-     * @param array<CoachPlayerMembership> $coachPlayerMemberships
-     * @param array<ScheduleSlotTemplate>  $slotTemplates
-     * @param array<PriorityTier>          $priorityTiers
-     * @param array<Constraint>            $constraints
-     * @param array<Reservation>           $reservations           persistent team→slot HARD pins (base/overlay)
-     * @param array<SharedTrainingBlock>   $sharedBlocks           P2-51 mutualisation blocks (base: plan NULL / period: = planId)
-     * @param array<TeamLink>              $teamLinks              lot PASSERELLES — club+season bridges (roster-filtered)
-     * @param array<VenueTravelTime>       $venueTravelTimes       P2-53 RMM-8 — travel matrix rows (club+season, symmetric)
+     * @param array<Venue>                                                              $venues
+     * @param array<Team>                                                               $teams
+     * @param array<Coach>                                                              $coaches
+     * @param array<TeamCoach>                                                          $teamCoaches
+     * @param array<CoachPlayerMembership>                                              $coachPlayerMemberships
+     * @param array<ScheduleSlotTemplate>                                               $slotTemplates
+     * @param array<PriorityTier>                                                       $priorityTiers
+     * @param array<Constraint>                                                         $constraints
+     * @param array<Reservation>                                                        $reservations           persistent team→slot HARD pins (base/overlay)
+     * @param array<SharedTrainingBlock>                                                $sharedBlocks           P2-51 mutualisation blocks (base: season plan / period: = planId)
+     * @param array<TeamLink>                                                           $teamLinks              lot PASSERELLES — club+season bridges (roster-filtered)
+     * @param list<array{row: VenueTravelTime, venueAId: string, venueBId: string}>     $venueTravelTimes       P2-53 RMM-8 — temps de trajet servis pour la saison (VenueTravelTimeRepository::forSeason)
+     * @param array<string, array<string, mixed>>|null                                  $implicitRules          le bloc bien-être d'un plan de période déjà résolu ; null = la portée saison
+     * @param array<string, PlanTeam>                                                   $teamLines              la ligne de chaque équipe dans le plan construit (séances, plafond), par équipe
+     * @param array{defaultMinutes: int, intensity: string, toleranceMinutes: int}|null $travelRule             la règle de trajet du plan construit ({@see self::travelRuleOf}) ; null = les défauts (mode léger sans DB)
      *
      * @return array<string, mixed>
      */
@@ -703,7 +475,9 @@ final class ScheduleConstraintBuilder
         array $sharedBlocks = [],
         array $teamLinks = [],
         array $venueTravelTimes = [],
-        ?string $schedulePlanId = null,
+        ?array $implicitRules = null,
+        array $teamLines = [],
+        ?array $travelRule = null,
     ): array {
         $serializedConstraints = array_merge(
             $this->serializeTeamCoachConstraints($teamCoaches),
@@ -745,15 +519,13 @@ final class ScheduleConstraintBuilder
         );
 
         // Règles implicites « bien-être » (contrat 2.7) : le bloc RÉSOLU des 4 clés, réglages
-        // stockés par-dessus les défauts. PORTÉE (ADR-0002 inv. 5) : un build de PÉRIODE
-        // (`schedulePlanId` non-null) résout la COPIE du plan (`resolveForPlan`, repli saison si
-        // le plan est legacy) ; un build de BASE (null) résout la portée saison (`resolve`). Sans
+        // stockés par-dessus les défauts. PORTÉE (ADR-0002 inv. 5) : un build de PÉRIODE passe le
+        // bloc résolu sur la COPIE du plan (`resolveForPlan`, repli saison si le plan est legacy) ;
+        // un build de BASE n'en passe pas et résout la portée saison (`resolve`). Sans
         // résolveur (mode léger sans DB) ou sans club/saison → défauts (tout HARD), payload
         // d'absence de PR 1.
-        $implicitRules = ($this->implicitRuleResolver instanceof ImplicitRuleResolver && '' !== $clubId && '' !== $seasonId)
-            ? (null !== $schedulePlanId
-                ? $this->implicitRuleResolver->resolveForPlan($clubId, $seasonId, $schedulePlanId)
-                : $this->implicitRuleResolver->resolve($clubId, $seasonId))
+        $implicitRules ??= ($this->implicitRuleResolver instanceof ImplicitRuleResolver && '' !== $clubId && '' !== $seasonId)
+            ? $this->implicitRuleResolver->resolve($clubId, $seasonId)
             : ImplicitRuleResolver::defaults();
 
         // P2-53 RMM-8 PR-2 — la règle implicite `travelTime` naît OPT-IN : elle n'est émise ACTIVE
@@ -764,26 +536,26 @@ final class ScheduleConstraintBuilder
         // garde `implicitRules` (bien-être) == sortie du résolveur pour les 5 clés historiques
         // (invariant `ImplicitRulePayloadParityTest`).
         //
-        // PR-4 — l'INTENSITÉ, elle, devient un RÉGLAGE stocké (levier Obligatoire) : le cran émis
-        // = ce que le gestionnaire a réglé (`venue_travel_rule_setting`, club+saison, patron
-        // matrice) ?? PREFERRED. Un club qui n'a rien réglé garde PREFERRED — payload
-        // byte-identique à avant PR-4. L'intensité, le battement TOLÉRÉ (`toleranceMinutes`) et le
-        // temps par défaut (`defaultMinutes`) viennent du réglage stocké (`venue_travel_rule_setting`)
-        // ou des défauts (PREFERRED, 20, 20). Gardé par `VenueTravelTimePayloadParityTest`.
+        // L'INTENSITÉ, elle, est un RÉGLAGE stocké (levier Obligatoire), propre à chaque plan (lot 9 : la ligne
+        // `travelTime` des réglages de règles du plan construit, {@see self::travelRuleOf}) : le cran, le battement
+        // TOLÉRÉ (`toleranceMinutes`) et le temps par défaut (`defaultMinutes`) de la ligne, ou les défauts
+        // (PREFERRED, 20, 20) — un club qui n'a rien réglé garde un payload byte-identique. Gardé par
+        // `VenueTravelTimePayloadParityTest`.
         //
         // ⚠ Cran OFF « Inactive » (décision fondateur 2026-09-30) : la règle N'EST PAS émise ET la
         // matrice non plus — payload d'un club sans matrice (la matrice reste STOCKÉE, simplement pas
         // envoyée). On vide donc `serializedTravelTimes` avant l'émission.
-        $travelSetting = $this->resolveTravelRuleSetting($clubId, $seasonId);
+        $travelRule ??= self::TRAVEL_DEFAULTS;
+        $travelIntensity = RuleIntensity::from($travelRule['intensity']);
         $serializedTravelTimes = $this->serializeVenueTravelTimes($venueTravelTimes);
-        if (VenueTravelRuleIntensity::OFF === $travelSetting->getIntensity()) {
+        if (RuleIntensity::OFF === $travelIntensity) {
             $serializedTravelTimes = [];
         }
         if ([] !== $serializedTravelTimes) {
             $implicitRules['travelTime'] = [
-                'intensity' => $travelSetting->getIntensity()->value,
-                'defaultMinutes' => $travelSetting->getDefaultMinutes(),
-                'toleranceMinutes' => $travelSetting->getToleranceMinutes(),
+                'intensity' => $travelIntensity->engineValue(),
+                'defaultMinutes' => $travelRule['defaultMinutes'],
+                'toleranceMinutes' => $travelRule['toleranceMinutes'],
             ];
         }
 
@@ -794,7 +566,7 @@ final class ScheduleConstraintBuilder
             'solverSeed' => $solverSeed,
             'solverTimeoutSeconds' => self::DEFAULT_SOLVER_TIMEOUT_SECONDS,
             'venues' => array_map($this->serializeVenue(...), $venues),
-            'teams' => array_map(fn (Team $team): array => $this->serializeTeam($team, $seasonId), $teams),
+            'teams' => array_map(fn (Team $team): array => $this->serializeTeam($team, $seasonId, $teamLines[$team->getId()] ?? throw new LogicException(\sprintf('L\'équipe %s n\'a pas de ligne dans le plan construit.', $team->getId()))), $teams),
             'coaches' => array_map($this->serializeCoach(...), $coaches),
             'constraints' => $serializedConstraints,
             'slotTemplates' => array_values($serializedSlots),
@@ -823,7 +595,7 @@ final class ScheduleConstraintBuilder
      * CONVERGER une régénération vers son placement précédent, en départageant les ex æquo
      * exacts de score, jamais en arbitrant) sur un payload DÉJÀ construit.
      *
-     * ⚠ Ce bloc n'entre PAS dans le payload construit/caché par `buildForClubSeason`
+     * ⚠ Ce bloc n'entre PAS dans le payload construit/caché par `buildForPlan`
      * (`buildPayload`) : le payload y est caché par club+saison, sa clé ne connaît pas la
      * version source. Le handler l'injecte donc APRÈS coup — et, décision B, APRÈS le hash
      * de snapshot : le précédent est une préférence de CONVERGENCE, pas une donnée de
@@ -932,51 +704,42 @@ final class ScheduleConstraintBuilder
     }
 
     /**
-     * Les ids des équipes qui portent une contrainte « Garder ses créneaux de saison » ACTIVE pour
-     * le DERNIER plan de période construit (`buildForPeriodPlan`/`buildForOverlay`). Le handler les
-     * lit juste après le build pour greffer les keep. Vide hors build d'overlay.
+     * Les entrées des photos des contraintes « Garder ses créneaux de saison » ACTIVES du DERNIER plan de période
+     * construit (`buildForPlan`), sans celles dont le gymnase n'existe plus dans la saison. Le handler les lit juste
+     * après le build pour greffer les keep. Vide hors build d'overlay.
      *
-     * @return list<string>
+     * @return list<array{slotId: string, teamId: string, dayOfWeek: int, startTime: string, venueId: string}>
      */
-    public function lastSeasonSlotKeepTeamIds(): array
+    public function lastSeasonSlotPhotos(): array
     {
-        return $this->currentSeasonSlotKeepTeamIds;
+        return $this->currentSeasonSlotPhotos;
     }
 
     /**
-     * PR 6 (lot 8) — « Garder ses créneaux de saison » : greffe `socleReferenceAssignments` en
-     * régime KEEP (gymnase INCLUS, `keep: true`) pour les équipes de `$keepTeamIds`, sur un payload
-     * de plan de période DÉJÀ construit, en génération PLEINE. Le solveur garde alors le
-     * jour+heure+gymnase de socle de ces équipes (préférence très forte) ; changer de gymnase reste
-     * possible (barème partiel), perdre le créneau aussi quand placer une séance l'exige (Q3bis).
+     * PR 6 (lot 8), bulle PR 3b — « Garder ses créneaux de saison » : greffe `socleReferenceAssignments` en régime KEEP
+     * (gymnase INCLUS, `keep: true`) à partir des PHOTOS rangées dans les règles de la période ({@see SeasonSlotPhoto}),
+     * sur un payload de plan de période DÉJÀ construit, en génération PLEINE. Le solveur garde alors le jour+heure+gymnase
+     * de la photo (préférence très forte) ; changer de gymnase reste possible (barème partiel), perdre le créneau aussi
+     * quand placer une séance l'exige (Q3bis). Le planning de saison n'est pas relu : la photo est ce que la saison était
+     * le jour de la demande.
      *
-     * DIFFÉRENCES avec `withSocleReferenceAssignments` (régime COMBLEMENT, à ne pas confondre — les
-     * deux sont EXCLUSIFS, jamais émis ensemble : le comblement est un fill, le keep une génération
-     * pleine) : chaque entrée porte `venueId` + `keep: true`, et seules les équipes « garder ses
-     * créneaux » (∩ roster) sont référencées (le comblement référence tout le placé de la source).
+     * DIFFÉRENCES avec `withSocleReferenceAssignments` (régime COMBLEMENT, à ne pas confondre — les deux sont EXCLUSIFS,
+     * jamais émis ensemble : le comblement est un fill, le keep une génération pleine) : chaque entrée porte `venueId` +
+     * `keep: true`, et seules les équipes « garder ses créneaux » sont référencées.
      *
-     * Comme le comblement, ce bloc n'entre PAS dans le snapshot/hash : le handler l'injecte APRÈS
-     * le hash (préférence de CONVERGENCE, pas de structure — sinon `snapshotHash` divergerait de
-     * l'empreinte de structure). FILTRÉ au ROSTER (une équipe hors sélection serait un id fantôme) ;
-     * DÉDUPLIQUÉ par `(teamId, dayOfWeek, startTime)` — le socle peut porter le même horaire sur
-     * deux gymnases, on garde le PREMIER (un créneau de saison = un keep). Liste vide (aucune équipe
-     * « garder ses créneaux », ou tout hors roster) ⇒ clé absente : chemin byte-identique.
+     * Comme le comblement, ce bloc n'entre PAS dans le snapshot/hash : le handler l'injecte APRÈS le hash. FILTRÉ au
+     * ROSTER (une équipe hors sélection serait un id fantôme) ; TRIÉ sur l'identifiant de séance de la photo ;
+     * DÉDUPLIQUÉ par `(teamId, dayOfWeek, HH:MM)`. Liste vide ⇒ clé absente : chemin byte-identique.
      *
-     * @param array<string, mixed>        $payload
-     * @param array<ScheduleSlotTemplate> $socleSlots  placements de la version pointée du socle
-     * @param list<string>                $keepTeamIds équipes portant la contrainte SEASON_SLOTS
+     * @param array<string, mixed>                                                                            $payload
+     * @param list<array{slotId: string, teamId: string, dayOfWeek: int, startTime: string, venueId: string}> $photoEntries
      *
      * @return array<string, mixed>
      */
-    public function withSeasonSlotKeepReferences(array $payload, array $socleSlots, array $keepTeamIds): array
+    public function withSeasonSlotKeepReferences(array $payload, array $photoEntries): array
     {
-        if ([] === $socleSlots || [] === $keepTeamIds) {
+        if ([] === $photoEntries) {
             return $payload;
-        }
-
-        $keep = [];
-        foreach ($keepTeamIds as $teamId) {
-            $keep[(string) $teamId] = true;
         }
 
         $rosterTeams = [];
@@ -986,25 +749,24 @@ final class ScheduleConstraintBuilder
             }
         }
 
+        usort($photoEntries, static fn (array $a, array $b): int => strcmp($a['slotId'], $b['slotId']) ?: strcmp($a['teamId'], $b['teamId']));
         $seen = [];
         $entries = [];
-        foreach ($socleSlots as $slot) {
-            $teamId = $slot->getTeamId();
-            if (!isset($keep[$teamId]) || !isset($rosterTeams[$teamId])) {
-                continue; // équipe sans « garder ses créneaux », ou hors sélection de période
+        foreach ($photoEntries as $entry) {
+            $teamId = $entry['teamId'];
+            if (!isset($rosterTeams[$teamId])) {
+                continue; // équipe hors sélection de période
             }
-            $dayOfWeek = $slot->getDayOfWeek();
-            $startTime = $slot->getStartTime()->format('H:i:s');
-            $key = $teamId . '|' . $dayOfWeek . '|' . substr($startTime, 0, 5);
+            $key = $teamId . '|' . $entry['dayOfWeek'] . '|' . substr($entry['startTime'], 0, 5);
             if (isset($seen[$key])) {
-                continue; // même horaire déjà référencé (socle sur 2 gymnases) : un seul keep
+                continue; // un créneau de saison = un keep
             }
             $seen[$key] = true;
             $entries[] = [
                 'teamId' => $teamId,
-                'dayOfWeek' => $dayOfWeek,
-                'startTime' => $startTime,
-                'venueId' => $slot->getVenueId(),
+                'dayOfWeek' => $entry['dayOfWeek'],
+                'startTime' => $entry['startTime'],
+                'venueId' => $entry['venueId'],
                 'keep' => true,
             ];
         }
@@ -1032,11 +794,11 @@ final class ScheduleConstraintBuilder
      * comblement n'a besoin d'AUCUN changement moteur : le solveur place le RESTE des séances par
      * équipe (`sessionsPerWeek` du payload) une fois les épingles honorées.
      *
-     * Deux garde-fous, mêmes doctrines que `buildForPeriodPlan` :
+     * Deux garde-fous, mêmes doctrines que `buildForPlan` :
      *  - FILTRÉ au roster du payload (équipes + gymnases) : une source qui nomme une entité hors
      *    sélection de période serait un id fantôme rendant le solve INFEASIBLE ;
      *  - DÉDUPLIQUÉ par placement (équipe, gymnase, jour, heure) contre les épingles DÉJÀ
-     *    présentes — les `Reservation` du plan sortent en HARD depuis `buildForOverlay`, et la
+     *    présentes — les `Reservation` du plan sortent en HARD depuis `buildForPlan`, et la
      *    copie transcrite reprend ces mêmes placements : sans dédup, l'équipe se retrouverait
      *    avec DEUX épingles pour UNE séance (compte de séances faussé / sur-contrainte).
      *
@@ -1093,18 +855,447 @@ final class ScheduleConstraintBuilder
     }
 
     /**
+     * Le payload de saison reprend les séances d'UNE version : la version chargée, ou celle que
+     * `$lockVersionId` nomme (la source explicite d'une régénération).
+     *
+     * @return array<string, mixed>
+     */
+    private function buildForSocle(EntityManagerInterface $em, string $clubId, string $seasonId, int $solverSeed, ?string $lockVersionId): array
+    {
+        $lockVersionId ??= $this->schedulePlanProvisioner?->loadedVersionIdOfSeason($seasonId);
+
+        $cacheItem = null;
+        if ($this->scheduleCachePool instanceof CacheItemPoolInterface) {
+            $cacheItem = $this->scheduleCachePool->getItem(self::cacheKey($clubId, $seasonId, $lockVersionId));
+            if ($cacheItem->isHit()) {
+                $cached = $cacheItem->get();
+                if (\is_array($cached)) {
+                    return $cached;
+                }
+            }
+        }
+
+        // Base plan only: dated constraints (attached to a CalendarEntry period)
+        // are excluded from generation. See specs/courantes/calendar-entry-modele-donnees.md §c.
+        $constraints = $this->sortedById($em->getRepository(Constraint::class)->findPermanentByClubSeason($clubId, $seasonId));
+        // Lot 4 : le socle a son plan — grille, réservations et groupes du socle portent le plan de saison.
+        $soclePlanId = $this->soclePlanIdOf($seasonId);
+        // Lot 6, PR 4 — les cases du planning de saison : une équipe ou un gymnase décoché sort de la demande par les
+        // sept filtres d'une période, dans le même ordre (`buildForPeriod`). Ses réservations et ses séances ne partent
+        // pas non plus, comme en période (lot 6, PR 8d : le décochage les retire, la demande ne les sert jamais).
+        ['teams' => $deactivatedTeamIds, 'venues' => $disabledVenueIds] = $this->uncheckedOf($soclePlanId);
+
+        // Pre-load venue availabilities to avoid N+1 queries in serializeVenue().
+        // Base plan only: the season plan's slots — a period's own slots (a gym lent
+        // for a window) must never leak into the base generation.
+        $availabilitiesByVenue = [];
+        if ($this->venueTrainingSlotRepository instanceof VenueTrainingSlotRepository) {
+            $rows = $this->venueTrainingSlotRepository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']);
+            foreach ($rows as $row) {
+                if (isset($disabledVenueIds[$row->getVenueId()])) {
+                    continue; // gymnase décoché : il ne sert pas ce planning
+                }
+                $availabilitiesByVenue[$row->getVenueId()][] = $row;
+            }
+        }
+
+        $this->currentAvailabilitiesByVenue = $availabilitiesByVenue;
+        $this->currentSeasonSlotPhotos = [];
+
+        $payload = $this->buildPayload(
+            clubId: $clubId,
+            seasonId: $seasonId,
+            venues: array_values(array_filter(
+                $this->findByClubSeason(Venue::class, $clubId, $seasonId, $em),
+                static fn (Venue $venue): bool => !isset($disabledVenueIds[$venue->getId()]),
+            )),
+            teams: array_values(array_filter(
+                $this->findByClubSeason(Team::class, $clubId, $seasonId, $em),
+                static fn (Team $team): bool => !isset($deactivatedTeamIds[$team->getId()]),
+            )),
+            coaches: $this->findByClubSeason(Coach::class, $clubId, $seasonId, $em),
+            teamCoaches: $this->findByClubSeason(TeamCoach::class, $clubId, $seasonId, $em),
+            coachPlayerMemberships: $this->findByClubSeason(CoachPlayerMembership::class, $clubId, $seasonId, $em),
+            // Les séances de la SEULE version chargée : ni celles d'un overlay (palier B), ni celles
+            // d'une version sœur, dont un verrou retiré ou déplacé reviendrait sinon. Celles d'un gymnase ou d'une
+            // équipe décochés ne partent pas.
+            slotTemplates: null === $lockVersionId ? [] : array_values(array_filter(
+                $this->findSlotTemplatesOfVersion($lockVersionId, $em),
+                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]) && !isset($deactivatedTeamIds[$template->getTeamId()]),
+            )),
+            priorityTiers: $em->getRepository(PriorityTier::class)->findBy([], ['id' => 'ASC']),
+            solverSeed: $solverSeed,
+            constraints: $constraints,
+            // Base-plan reservations (the season plan) — durable HARD pins ; celles d'un gymnase ou d'une équipe décochés
+            // ne partent pas (un créneau libre, sans équipe, reste).
+            reservations: array_values(array_filter(
+                $em->getRepository(Reservation::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
+                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()])
+                    && (null === $reservation->getTeamId() || !isset($deactivatedTeamIds[$reservation->getTeamId()])),
+            )),
+            // Base-plan mutualisation blocks (the season plan, P2-51). Un membre en pause
+            // est filtré au roster dans serializeSharedBlocks.
+            sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $soclePlanId], ['id' => 'ASC']),
+            // Passerelles (lot 11) : celles que le planning de saison coche, à l'intensité de sa case. Filtrées au
+            // roster dans serializeTeamLinks.
+            teamLinks: $this->linksOf($soclePlanId),
+            // P2-53 RMM-8 — matrice de trajet : temps au club entre deux lieux (lot 3, PR 5), servis
+            // pour la saison (les deux lieux y ont un gymnase), nommés par ses gymnases ; la même
+            // nourrit socle et périodes. Triée à la sérialisation ; sa présence (≥1 ligne) active la
+            // règle implicite `travelTime` (opt-in au premier geste).
+            venueTravelTimes: $this->travelTimesOfSeason($clubId, $seasonId, $em),
+            // Les séances et le plafond de chaque équipe : sa ligne du socle.
+            teamLines: $this->teamLinesOf($soclePlanId),
+            // La règle de trajet du plan de saison, la sienne seule.
+            travelRule: $this->travelRuleOf($soclePlanId),
+        );
+
+        $this->currentAvailabilitiesByVenue = [];
+        $payload = $this->withoutRulesOfUnchecked($payload, $deactivatedTeamIds, $disabledVenueIds);
+
+        if ($cacheItem instanceof CacheItemInterface) {
+            $cacheItem->set($payload);
+            $cacheItem->expiresAfter(self::CACHE_TTL_SECONDS);
+            // Taguer par CLUB : c'est le tag, et non la clé, que le listener invalide.
+            // ⚠ La garde porte sur le POOL, pas sur l'item : `CacheItem::tag()` lève une
+            // LogicException si l'item ne vient pas d'un pool tag-aware, et son drapeau
+            // `isTaggable` est protected — un `instanceof ItemInterface` ne dirait rien.
+            if ($this->scheduleCachePool instanceof TagAwareAdapterInterface && $cacheItem instanceof ItemInterface) {
+                $cacheItem->tag(self::cacheTag($clubId));
+            }
+            $this->scheduleCachePool->save($cacheItem);
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Le payload d'une période (palier B), hors cache (les périodes sont rares ; la clé du socle reste
+     * propre), à partir de ses SEULS scalaires — calculable AVANT toute génération (P2-9ter).
+     *
+     * - fermeture : toutes les règles de saison par défaut (moins celles décochées) + les datées ;
+     * - vacances (reprise) : les règles de saison selon le défaut de la nature, + les datées.
+     *
+     * Une entrée datée `config.type=venue_closed` ne produit AUCUNE contrainte : depuis P2-5 5b le
+     * gymnase fermé PERD ses créneaux les jours de semaine effectivement fermés (incident ∩ fenêtre).
+     * Pas de créneau ⇒ pas de variable ⇒ le solveur ne peut pas placer là ce jour-là.
+     *
+     * Une contrainte d'ÉQUIPE dont l'équipe est écartée de la période est abandonnée (son équipe est
+     * absente du payload — aucun teamId fantôme).
+     *
+     * `$scheduleId` null = avant génération : aucun `ScheduleSlotTemplate` n'existe encore, et c'est
+     * SÉMANTIQUEMENT JUSTE — les verrous durables sont les `Reservation`, portées par le
+     * `schedulePlanId`, qui sont lues dans les deux cas.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildForPeriod(
+        EntityManagerInterface $em,
+        string $clubId,
+        string $seasonId,
+        string $schedulePlanId,
+        int $solverSeed,
+        ?string $scheduleId,
+        ?PlanSelection $selection,
+    ): array {
+        if (!$this->periodConstraintSelector instanceof PeriodConstraintSelector) {
+            throw new LogicException('ScheduleConstraintBuilder requires the period constraint selector for overlay builds.');
+        }
+        if (!$this->liveStructure instanceof LiveStructure) {
+            throw new LogicException('ScheduleConstraintBuilder requires the live structure for overlay builds.');
+        }
+        $liveStructure = $this->liveStructure;
+
+        // P2-14 — LA sélection (quelles entités partent au solveur, pourquoi les autres
+        // non) est calculée par la source UNIQUE partagée avec le gate pré-solve. Ce qui
+        // suit ne fait plus que SÉRIALISER cette sélection ; les post-filtres sur lignes
+        // sérialisées plus bas restent en défense en profondeur (ils attrapent les
+        // expansions par équipe, invisibles au niveau entité).
+        // Les équipes servent DEUX fois (la sélection dérive ses actives, le payload les
+        // sérialise) : une seule requête, passée à la sélection (revue #340 round 1).
+        // La structure se lit du jour, triée par id.
+        $clubSeasonTeams = $liveStructure->rows($clubId, $seasonId, Team::class);
+        // Sélection RÉUTILISÉE quand l'appelant la tient déjà (le gate pré-solve la calcule
+        // pour ses warnings) : la recalculer coûtait ~7 requêtes par ouverture de récap pour
+        // une valeur en main (revue #341).
+        // Une sélection fournie DOIT être celle de ce plan : sinon on mélangerait deux
+        // périodes en silence (revue #341 round 2). Une incohérence ici est une faute de
+        // programmation, pas une donnée douteuse — on lève.
+        if ($selection instanceof PlanSelection && $selection->schedulePlanId !== $schedulePlanId) {
+            throw new LogicException('The provided period selection belongs to another schedule plan.');
+        }
+        $selection ??= $this->periodConstraintSelector->selectForPlan($schedulePlanId, $clubSeasonTeams);
+        $deactivatedTeamIds = $selection->deactivatedTeamIds;
+        $disabledVenueIds = $selection->disabledVenueIds;
+        $constraints = $this->sortedById($selection->kept);
+        $seasonVenues = $liveStructure->rows($clubId, $seasonId, Venue::class);
+
+        // PR 6 (lot 8), bulle PR 3b — les photos des contraintes « Garder ses créneaux de saison » ACTIVES de ce plan,
+        // extraites de la sélection déjà calculée. Le handler les lit après `buildForPlan` pour greffer les keep. La
+        // famille SEASON_SLOTS est filtrée du payload moteur (serializeUnifiedConstraints) : ici on n'en garde que la
+        // photo. Une entrée dont le gymnase n'existe plus dans la saison n'est pas émise ; une règle sans photo (base
+        // non convertie) lève ({@see SeasonSlotPhoto::entriesOf}).
+        $liveVenueIds = [];
+        foreach ($seasonVenues as $venue) {
+            $liveVenueIds[$venue->getId()] = true;
+        }
+        $photos = [];
+        foreach ($constraints as $constraint) {
+            if (ConstraintFamily::SEASON_SLOTS === $constraint->getFamily() && $constraint->getIsActive() && null !== $constraint->getScopeTargetId()) {
+                foreach (SeasonSlotPhoto::entriesOf($constraint) as $entry) {
+                    if (isset($liveVenueIds[$entry['venueId']])) {
+                        $photos[] = $entry;
+                    }
+                }
+            }
+        }
+        $this->currentSeasonSlotPhotos = $photos;
+
+        // P2-5 5b / P2-38 / indispo informative — granularité JOUR des fermetures : les jours de
+        // semaine EFFECTIVEMENT fermés par gymnase (incident × masque manuel), portés par la
+        // SÉLECTION. La composition vit dans la MAISON UNIQUE `PlanVenueClosures`, TRANSVERSALE
+        // (toutes entrées confondues) : le gate et le garde partagent la même — sinon payload,
+        // récap et OrphanPinGuard diraient trois choses des mêmes fermetures. Pas de créneau ⇒ pas
+        // de variable ⇒ le solveur ne peut pas placer là ; il PEUT les autres jours (dont ceux
+        // rouverts OPEN par le gestionnaire, l'incident étant désormais informatif).
+        $closedWeekdaysByVenue = $selection->effectiveClosedWeekdaysByVenue;
+
+        // La grille de la PÉRIODE, et elle seule — aucune union avec les créneaux de
+        // saison. C'est ce qui rend le modèle sûr : un gymnase n'a jamais deux jeux de
+        // créneaux dans une période, donc rien ne peut se chevaucher entre couches ni
+        // rendre un verrou ambigu (deux créneaux au même horaire, l'un « de saison »
+        // l'autre « de période »). P2-5 5b : un gymnase fermé perd ses créneaux sur ses
+        // jours FERMÉS uniquement (day-précis) — le reste passe.
+        $availabilitiesByVenue = [];
+        if ($this->venueTrainingSlotRepository instanceof VenueTrainingSlotRepository) {
+            foreach ($this->venueTrainingSlotRepository->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']) as $row) {
+                $rowVenueId = $row->getVenueId();
+                if (isset($disabledVenueIds[$rowVenueId])) {
+                    continue; // gymnase désactivé : il ne sert pas cette période
+                }
+                if (isset($closedWeekdaysByVenue[$rowVenueId][$row->getDayOfWeek()])) {
+                    continue; // gymnase fermé ce jour-là : créneau retiré du payload
+                }
+                $availabilitiesByVenue[$rowVenueId][] = $row;
+            }
+        }
+        $this->currentAvailabilitiesByVenue = $availabilitiesByVenue;
+
+        // Deactivated teams (computed by the selection) are dropped from the payload.
+        $teams = array_values(array_filter(
+            $clubSeasonTeams,
+            static fn (Team $team): bool => !isset($deactivatedTeamIds[$team->getId()]),
+        ));
+
+        $payload = $this->buildPayload(
+            clubId: $clubId,
+            seasonId: $seasonId,
+            // Un gymnase DÉSACTIVÉ sort du payload : l'y laisser avec 0 créneau serait
+            // inoffensif pour le solveur, mais toute contrainte le nommant deviendrait un
+            // id fantôme (cf. post-filtre plus bas) — on le retire à la source.
+            venues: array_values(array_filter(
+                $seasonVenues,
+                static fn (Venue $venue): bool => !isset($disabledVenueIds[$venue->getId()]),
+            )),
+            teams: $teams,
+            coaches: $this->findByClubSeason(Coach::class, $clubId, $seasonId, $em),
+            // La structure du jour rend les liens équipe-coach par date de création : la demande les veut par id.
+            teamCoaches: $this->sortedLinksById($liveStructure->rows($clubId, $seasonId, TeamCoach::class)),
+            coachPlayerMemberships: $liveStructure->rows($clubId, $seasonId, CoachPlayerMembership::class),
+            // Overlay's OWN slot templates (its work-loop locks), not the base plan's.
+            // Filtre défensif : un verrou sur un gymnase désactivé pointerait un gymnase
+            // absent du payload. Un verrou ORPHELIN (plus aucun créneau à cet horaire) est,
+            // lui, une ERREUR annoncée AVANT la génération (GenerateScheduleController) —
+            // on ne l'escamote pas en silence.
+            // ⚠ Court-circuit d'INTENTION et d'économie, pas une branche de comportement :
+            // `scheduleId` est NOT NULL sur l'entité, donc `findBy(['scheduleId' => null])`
+            // rendrait `[]` de toute façon. Le retirer ne changerait aucun résultat — il
+            // évite une requête inutile à chaque appel pré-génération et dit au lecteur
+            // que « pas de version » n'est pas un cas dégradé. Aucun test ne peut donc le
+            // faire tomber : ne pas en écrire un qui prétendrait le contraire.
+            slotTemplates: null === $scheduleId ? [] : array_values(array_filter(
+                $em->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $scheduleId], ['id' => 'ASC']),
+                static fn (ScheduleSlotTemplate $template): bool => !isset($disabledVenueIds[$template->getVenueId()]) && !isset($deactivatedTeamIds[$template->getTeamId()]),
+            )),
+            priorityTiers: $em->getRepository(PriorityTier::class)->findBy([], ['id' => 'ASC']),
+            solverSeed: $solverSeed,
+            constraints: $constraints,
+            // Overlay reservations: this period's own pins (base ones don't leak in,
+            // mirroring how HOLIDAY overlays use only dated constraints). Celles d'une équipe décochée ne partent pas
+            // (lot 6, PR 8d ; un créneau libre, sans équipe, reste).
+            reservations: array_values(array_filter(
+                $em->getRepository(Reservation::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
+                static fn (Reservation $reservation): bool => !isset($disabledVenueIds[$reservation->getVenueId()])
+                    && (null === $reservation->getTeamId() || !isset($deactivatedTeamIds[$reservation->getTeamId()])),
+            )),
+            // Period mutualisation blocks: this plan's own (schedulePlanId = planId, P2-51). Un
+            // membre désactivé pour la période est filtré au roster dans serializeSharedBlocks.
+            sharedBlocks: $em->getRepository(SharedTrainingBlock::class)->findBy(['schedulePlanId' => $schedulePlanId], ['id' => 'ASC']),
+            // Passerelles (lot 11) : celles que CE plan coche, à l'intensité de sa case, sous l'identifiant de la
+            // passerelle. Le roster de période filtre : une équipe désactivée pour la période sort du payload, son lien
+            // est abandonné (serializeTeamLinks).
+            teamLinks: $this->linksOf($schedulePlanId),
+            // P2-53 RMM-8 — matrice de trajet : STRUCTURE de club+saison, mêmes lignes que le
+            // socle (jamais une copie ancrée au plan) — le trajet entre deux gymnases ne change
+            // pas parce qu'on est en période. Sa présence active `travelTime` (opt-in).
+            venueTravelTimes: $this->travelTimesOfSeason($clubId, $seasonId, $em),
+            // ADR-0002 inv. 5 — le bloc `implicitRules` résout la COPIE de CE plan (repli saison
+            // si legacy), jamais la portée saison directement : c'est ce que le socle
+            // fait, ici on porte la période.
+            implicitRules: $this->implicitRuleResolver?->resolveForPlan($clubId, $seasonId, $schedulePlanId),
+            // Les séances et le plafond de chaque équipe : sa ligne dans CE plan, posée à sa naissance.
+            teamLines: $this->teamLinesOf($schedulePlanId),
+            // La règle de trajet de CE plan, posée à sa naissance : jamais celle de la saison.
+            travelRule: $this->travelRuleOf($schedulePlanId),
+        );
+
+        $this->currentAvailabilitiesByVenue = [];
+        // ⚠ Ne PAS réinitialiser `currentSeasonSlotPhotos` ici : il est posé plus haut (depuis la
+        // sélection) et le handler le LIT APRÈS le retour de `buildForPlan` pour greffer les keep.
+        // Le champ ci-dessus est transient (consommé PENDANT buildPayload) ; celui-ci est un
+        // RÉSULTAT du build, exposé par `lastSeasonSlotPhotos()`.
+
+        // P2-5 5b : les gymnases fermés sont retirés de l'availability day-précisément
+        // (ci-dessus) — le forbid tous-jours `expandClosedVenues` est supprimé (l'engine
+        // forbidden_assignments était day-blind, il fermait le gymnase TOUTE la semaine
+        // même si l'incident n'en couvrait qu'une partie).
+
+        $payload = $this->withoutRulesOfUnchecked($payload, $deactivatedTeamIds, $disabledVenueIds);
+
+        // V1 — LES VERROUS D'UNE PÉRIODE SURVIVENT À « RÉGÉNÉRER ». Une version NUE (celle que crée
+        // « Régénérer ») n'a aucun slotTemplate propre : sans cette greffe les verrous HARD ne
+        // partaient qu'en `previousAssignments` (SOFT, convergence) et revenaient NONE. On greffe
+        // donc les HARD de la version SOURCE du plan (maison unique) comme épingles, en forme
+        // CANONIQUE pour que le hash de structure soit STABLE d'une génération à l'autre :
+        //  - `id` DÉRIVÉ DU PLACEMENT (team:venue:jour:HH:MM), jamais l'id de ligne (scopé par
+        //    version, il divergerait entre la source V et la version V+1 et ferait clignoter le
+        //    bandeau « à régénérer ») ;
+        //  - `pendingConstraintSuggestion` à null, tri par placement — déterministe.
+        // Dédupliqué par PLACEMENT, le PROPRE gagnant : les slotTemplates propres (gate sur une
+        // version existante) et les réservations déjà dans le payload priment ; un verrou repassé
+        // NONE ne revient pas (il n'est plus HARD dans la source). Source absente (1re génération)
+        // ou aucun HARD ⇒ payload byte-identique à avant V1 — rien n'est appendé.
+        $payload['slotTemplates'] = $this->appendInheritedCanonicalHardSlots(
+            \is_array($payload['slotTemplates'] ?? null) ? $payload['slotTemplates'] : [],
+            $schedulePlanId,
+            $disabledVenueIds,
+            $deactivatedTeamIds,
+        );
+
+        return $payload;
+    }
+
+    /**
+     * Les deux derniers des sept filtres d'un plan (période, et planning de saison depuis le lot 6, PR 4), sur les règles
+     * SÉRIALISÉES.
+     *
+     * Drop any SERIALIZED TEAM row targeting a team deactivated for the plan — an original TEAM constraint, OR a CLUB/tag
+     * constraint expanded per-team during serialization (serializeConstraintRow emits scope=TEAM + scopeTargetId=teamId).
+     * The team is absent from the payload roster, so a ghost teamId here could turn the solve INFEASIBLE. Filtering the
+     * serialized payload (not the entity list) catches the CLUB+targetTag expansion the entity-level scope check would
+     * miss.
+     *
+     * Miroir du filtre équipes, côté GYMNASES : une contrainte qui nomme un gymnase absent du payload est un id fantôme.
+     * Le gestionnaire en est AVERTI au récap (ValidateConstraintsController) — ignorer sans le dire était le défaut de
+     * #285. Les clés qui nomment un gymnase sont celles du validateur (`uuidKeys()`), liste unique partagée avec le
+     * sélecteur de période : le récap et le solveur voient le MÊME jeu de contraintes.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<string, true>  $deactivatedTeamIds
+     * @param array<string, true>  $disabledVenueIds
+     *
+     * @return array<string, mixed>
+     */
+    private function withoutRulesOfUnchecked(array $payload, array $deactivatedTeamIds, array $disabledVenueIds): array
+    {
+        if ([] !== $deactivatedTeamIds && \is_array($payload['constraints'] ?? null)) {
+            $payload['constraints'] = array_values(array_filter(
+                $payload['constraints'],
+                static fn (mixed $row): bool => !\is_array($row)
+                    || ConstraintScope::TEAM->value !== ($row['scope'] ?? null)
+                    || !isset($deactivatedTeamIds[(string) ($row['scopeTargetId'] ?? '')]),
+            ));
+        }
+
+        if ([] !== $disabledVenueIds && \is_array($payload['constraints'] ?? null)) {
+            $venueKeys = new ConstraintConfigValidator()->uuidKeys();
+            $payload['constraints'] = array_values(array_filter(
+                $payload['constraints'],
+                static function (mixed $row) use ($disabledVenueIds, $venueKeys): bool {
+                    if (!\is_array($row)) {
+                        return true;
+                    }
+                    if (ConstraintScope::FACILITY->value === ($row['scope'] ?? null)
+                        && isset($disabledVenueIds[(string) ($row['scopeTargetId'] ?? '')])) {
+                        return false;
+                    }
+                    $config = \is_array($row['config'] ?? null) ? $row['config'] : [];
+                    foreach ($venueKeys as $venueKey) {
+                        if (isset($disabledVenueIds[(string) ($config[$venueKey] ?? '')])) {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                },
+            ));
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Les équipes et les gymnases décochés d'un plan, lus sur ses lignes (lot 6, PR 4).
+     *
+     * @return array{teams: array<string, true>, venues: array<string, true>}
+     */
+    private function uncheckedOf(string $planId): array
+    {
+        if (!$this->planComposition instanceof PlanComposition) {
+            throw new LogicException('ScheduleConstraintBuilder requires the plan composition for club/season and period builds.');
+        }
+
+        return $this->planComposition->uncheckedOf($planId);
+    }
+
+    /**
+     * Les lignes d'équipes d'un plan (lot 4, PR 3a) ; lève si une ligne manque.
+     *
+     * @return array<string, PlanTeam>
+     */
+    private function teamLinesOf(string $planId): array
+    {
+        if (!$this->planComposition instanceof PlanComposition) {
+            throw new LogicException('ScheduleConstraintBuilder requires the plan composition for club/season and period builds.');
+        }
+
+        return $this->planComposition->teamsOf($planId);
+    }
+
+    /** Le plan de saison, qui porte les lignes du socle (lot 4). */
+    private function soclePlanIdOf(string $seasonId): string
+    {
+        if (!$this->soclePlan instanceof SoclePlan) {
+            throw new LogicException('ScheduleConstraintBuilder requires the season plan (SoclePlan) for club/season builds.');
+        }
+
+        return $this->soclePlan->idOf($seasonId);
+    }
+
+    /**
      * Greffe les verrous HARD HÉRITÉS de la version SOURCE du plan ({@see SchedulePlanProvisioner::
      * lockSourceScheduleIdOfPlan}) sur les slotTemplates DÉJÀ sérialisés, en forme CANONIQUE et
      * dédupliqués par placement (les existants — propres + réservations — gagnent). Voir le POURQUOI
-     * au seul site d'appel (buildForPeriodPlan). Sans résolveur (mode sans DB) ou sans source → rend
+     * au seul site d'appel (buildForPlan, période). Sans résolveur (mode sans DB) ou sans source → rend
      * la liste telle quelle.
      *
-     * @param array<mixed>        $existing         slotTemplates déjà dans le payload (propres ∪ réservations)
+     * @param array<mixed>        $existing           slotTemplates déjà dans le payload (propres ∪ réservations)
      * @param array<string, true> $disabledVenueIds
+     * @param array<string, true> $deactivatedTeamIds
      *
      * @return array<mixed>
      */
-    private function appendInheritedCanonicalHardSlots(array $existing, string $schedulePlanId, array $disabledVenueIds): array
+    private function appendInheritedCanonicalHardSlots(array $existing, string $schedulePlanId, array $disabledVenueIds, array $deactivatedTeamIds): array
     {
         if (!$this->schedulePlanProvisioner instanceof SchedulePlanProvisioner || !$this->entityManager instanceof EntityManagerInterface) {
             return $existing;
@@ -1128,6 +1319,9 @@ final class ScheduleConstraintBuilder
             }
             if (isset($disabledVenueIds[$template->getVenueId()])) {
                 continue; // gymnase désactivé : même filtre défensif que les templates propres
+            }
+            if (isset($deactivatedTeamIds[$template->getTeamId()])) {
+                continue; // équipe décochée : sa séance ne part pas (lot 6, PR 8d)
             }
             $key = $this->pinKey($template->getTeamId(), $template->getVenueId(), $template->getDayOfWeek(), $template->getStartTime()->format('H:i'));
             if (isset($seen[$key])) {
@@ -1203,7 +1397,7 @@ final class ScheduleConstraintBuilder
      * Sérialise les passerelles en `{id, teamAId, teamBId, intensity}`. FILTRÉ au ROSTER du
      * payload : une passerelle dont l'une des deux équipes est absente du roster (désactivée pour
      * la période) est ABANDONNÉE — jamais un teamId fantôme (miroir de serializeSharedBlocks).
-     * `intensity` = l'intensité CÔTÉ ENTRAÎNEMENT (PREFERRED/MANDATORY). Inerte en PR-1.
+     * `intensity` = l'intensité CÔTÉ ENTRAÎNEMENT (rangée HARD/PREFERRED, émise par `RuleIntensity::engineValue()` : HARD part MANDATORY). Inerte en PR-1.
      *
      * @param array<TeamLink> $links
      * @param array<Team>     $teams
@@ -1230,7 +1424,7 @@ final class ScheduleConstraintBuilder
                 'id' => $link->getId(),
                 'teamAId' => $link->getTeamAId(),
                 'teamBId' => $link->getTeamBId(),
-                'intensity' => $link->getTrainingIntensity()->value,
+                'intensity' => $link->getTrainingIntensity()->engineValue(),
             ];
         }
 
@@ -1239,25 +1433,25 @@ final class ScheduleConstraintBuilder
 
     /**
      * Sérialise la matrice de trajet en `{venueAId, venueBId, drivingMinutes, walkingMinutes}`,
-     * TRIÉE par (venueAId, venueBId) — tri déterministe pour un payload stable. Les lignes sont
-     * déjà normalisées venueAId < venueBId à la saisie (VenueTravelTimeStateProcessor) ; on ne
-     * filtre PAS au roster des gymnases (la matrice est une STRUCTURE de club+saison, comme les
-     * passerelles côté équipes — le moteur ne lit un couple que si les deux gymnases portent des
-     * séances). Les minutes NULLABLES passent telles quelles : le moteur applique le défaut 20.
+     * TRIÉE par (venueAId, venueBId) — tri déterministe pour un payload stable. Les couples sont
+     * nommés par les gymnases de la saison et rangés selon eux, venueAId < venueBId
+     * ({@see VenueTravelTimeRepository::forSeason}) ; on ne filtre PAS au roster des gymnases (le
+     * moteur ne lit un couple que si les deux gymnases portent des séances). Les minutes NULLABLES
+     * passent telles quelles : le moteur applique le défaut 20.
      *
-     * @param array<VenueTravelTime> $rows
+     * @param list<array{row: VenueTravelTime, venueAId: string, venueBId: string}> $rows
      *
      * @return array<int, array{venueAId: string, venueBId: string, drivingMinutes: ?int, walkingMinutes: ?int}>
      */
     private function serializeVenueTravelTimes(array $rows): array
     {
         $result = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $served) {
             $result[] = [
-                'venueAId' => $row->getVenueAId(),
-                'venueBId' => $row->getVenueBId(),
-                'drivingMinutes' => $row->getDrivingMinutes(),
-                'walkingMinutes' => $row->getWalkingMinutes(),
+                'venueAId' => $served['venueAId'],
+                'venueBId' => $served['venueBId'],
+                'drivingMinutes' => $served['row']->getDrivingMinutes(),
+                'walkingMinutes' => $served['row']->getWalkingMinutes(),
             ];
         }
 
@@ -1267,26 +1461,6 @@ final class ScheduleConstraintBuilder
         );
 
         return $result;
-    }
-
-    /**
-     * Le réglage de la règle `travelTime` (P2-53 RMM-8 PR-4 + décision fondateur 2026-09-30) : le
-     * réglage STOCKÉ du club+saison (`venue_travel_rule_setting`), ou un réglage TRANSIENT aux
-     * défauts (PREFERRED, tolérance 20, défaut 20) quand rien n'est réglé, ou en mode léger sans DB.
-     * Portée club+saison SEULEMENT (la matrice qu'elle gouverne l'est aussi), donc NON scindée par
-     * plan : un plan de période émet le même réglage que le socle.
-     */
-    private function resolveTravelRuleSetting(string $clubId, string $seasonId): VenueTravelRuleSetting
-    {
-        if ($this->travelRuleSettingRepository instanceof VenueTravelRuleSettingRepository && '' !== $clubId && '' !== $seasonId) {
-            $stored = $this->travelRuleSettingRepository->findOneByClubSeason($clubId, $seasonId);
-            if ($stored instanceof VenueTravelRuleSetting) {
-                return $stored;
-            }
-        }
-
-        // Réglage transient aux défauts — jamais persisté, sert uniquement à lire les défauts.
-        return (new VenueTravelRuleSetting)->setIntensity(VenueTravelRuleIntensity::PREFERRED);
     }
 
     /**
@@ -1307,6 +1481,58 @@ final class ScheduleConstraintBuilder
             ['clubId' => $clubId, 'seasonId' => $seasonId],
             ['id' => 'ASC'],
         );
+    }
+
+    /** @return list<array{row: VenueTravelTime, venueAId: string, venueBId: string}> */
+    private function travelTimesOfSeason(string $clubId, string $seasonId, EntityManagerInterface $em): array
+    {
+        $repository = $em->getRepository(VenueTravelTime::class);
+
+        return $repository->forSeason($clubId, $seasonId);
+    }
+
+    /**
+     * Contraintes triées sur l'identifiant émis ({@see Constraint::engineId} : celui de l'origine d'une copie de période,
+     * le sien sinon) : sans ORDER BY, PostgreSQL rend l'ordre physique, qui change dès qu'une ligne est réécrite — la
+     * même donnée doit donner la même demande au moteur.
+     *
+     * @param array<Constraint> $constraints
+     *
+     * @return list<Constraint>
+     */
+    private function sortedById(array $constraints): array
+    {
+        usort($constraints, static fn (Constraint $a, Constraint $b): int => strcmp($a->engineId(), $b->engineId()));
+
+        return $constraints;
+    }
+
+    /**
+     * Les passerelles cochées dans un plan, à l'intensité de leur case, par identifiant de passerelle (lot 11).
+     *
+     * @return list<TeamLink>
+     */
+    private function linksOf(string $planId): array
+    {
+        if (!$this->planLinks instanceof PlanLinks) {
+            throw new LogicException('ScheduleConstraintBuilder requires the plan links for club/season and period builds.');
+        }
+
+        return $this->planLinks->ofPlan($planId);
+    }
+
+    /**
+     * Liens équipe-coach triés par id, l'ordre de la demande.
+     *
+     * @param list<TeamCoach> $links
+     *
+     * @return list<TeamCoach>
+     */
+    private function sortedLinksById(array $links): array
+    {
+        usort($links, static fn (TeamCoach $a, TeamCoach $b): int => strcmp($a->getId(), $b->getId()));
+
+        return $links;
     }
 
     /** @return array<ScheduleSlotTemplate> */
@@ -1394,7 +1620,7 @@ final class ScheduleConstraintBuilder
     }
 
     /** @return array<string, mixed> */
-    private function serializeTeam(Team $team, string $seasonId): array
+    private function serializeTeam(Team $team, string $seasonId, PlanTeam $line): array
     {
         $sportCategory = null;
         if ($this->entityManager instanceof EntityManagerInterface) {
@@ -1404,12 +1630,11 @@ final class ScheduleConstraintBuilder
         // Contrat 1.3 (ENG-53) — `tags`, `minSessionsOverride` et `isActive` d'entité ont quitté le
         // payload : aucun n'était lu par le solveur. La désactivation qui compte passe par les
         // overrides de période (`deactivatedTeamIds`), qui filtrent l'équipe du payload en amont ;
-        // `Team.isActive` reste un attribut d'archivage SANS effet solveur. Les tags, eux, étaient
-        // lus ici en SEULE lecture (jamais resynchronisés — c'est `TeamTagSyncListener` qui les tient
-        // au write-path) : plus rien à relire puisqu'ils ne voyagent plus.
+        // `Team.isActive` reste un attribut d'archivage SANS effet solveur. Les tags ne voyagent
+        // plus : ils ne servent qu'à éclater les règles de groupe (`TeamTagResolver`).
         // Contrat 1.10 — séances max par jour, émis SEULEMENT au-delà de 1 : un club resté partout à
         // 1 garde un payload (et une empreinte de structure) byte-identique à celui d'avant le champ.
-        $maxPerDay = $this->currentMaxPerDayOverrides[$team->getId()] ?? $team->getMaxSessionsPerDay();
+        $maxPerDay = $line->getMaxSessionsPerDay();
 
         // Contrat allégé (ENG-60) — catégorie, âge maximal, genre, niveau et lien de saison ne
         // partent plus : le solveur ne les lit pas. `ageMin` et le nom restent.
@@ -1418,9 +1643,11 @@ final class ScheduleConstraintBuilder
             'ageMin' => $sportCategory?->getAgeMin(),
             'priorityTierId' => $team->getPriorityTierId(),
             'name' => $team->getName(),
-            'sessionsPerWeek' => $this->currentSessionOverrides[$team->getId()] ?? $team->getSessionsPerWeek(),
+            'sessionsPerWeek' => $line->getSessionsPerWeek(),
             'matchDay' => $this->deriveMatchDay($team, $seasonId),
-            'forcedVenueId' => $team->getForcedVenueId(),
+            // Lot 9, PR 6 : la clé reste, toujours nulle, jusqu'au prochain changement de contrat ; le gymnase
+            // imposé ne vit plus que dans la règle « impose ce gymnase » (`constraints[].config.forcedVenueId`).
+            'forcedVenueId' => null,
             ...($maxPerDay > 1 ? ['maxSessionsPerDay' => $maxPerDay] : []),
         ];
     }
@@ -1440,11 +1667,7 @@ final class ScheduleConstraintBuilder
      * `max(habitudes ∪ rotations)` sur les données migrées, chaque membre de rotation étant
      * devenu une habitude le MÊME jour).
      *
-     * Repli — équipe SANS habitude : le champ déclaré `Team.matchDay`, stocké 0-based (0 = lundi,
-     * `TeamInput` valide 0..6), CONVERTI en ISO (+1) pour alimenter la MÊME formule moteur (sans
-     * conversion, un `matchDay=5` samedi produisait un repos samedi au lieu de dimanche — bug
-     * dormant). Sans champ déclaré non plus → null (comportement d'aujourd'hui). Le champ n'est
-     * PAS supprimé (repli legacy, zéro migration, conversion à l'émission SEULE).
+     * Équipe SANS habitude → null : l'habitude est le seul porteur du jour de match (lot 9, PR 6).
      */
     private function deriveMatchDay(Team $team, string $seasonId): ?int
     {
@@ -1458,23 +1681,18 @@ final class ScheduleConstraintBuilder
             }
         }
 
-        if ([] !== $days) {
-            return max($days);
-        }
-
-        // Repli legacy : champ déclaré 0-based (0 = lundi) → ISO (+1) ; null reste null.
-        $declared = $team->getMatchDay();
-
-        return null === $declared ? null : $declared + 1;
+        return [] !== $days ? max($days) : null;
     }
 
     /** @return array<string, mixed> */
     private function serializeCoach(Coach $coach): array
     {
+        $person = $coach->identity();
+
         return [
             'id' => $coach->getId(),
-            'firstName' => $coach->getFirstName(),
-            'lastName' => $coach->getLastName(),
+            'firstName' => $person->firstName,
+            'lastName' => $person->lastName,
             // Contrat 1.3 (RGPD-03) — `email`/`phone` du coach ne voyagent plus : le solveur ne les
             // lisait jamais, ils n'ont donc plus à partir ni à se dupliquer dans les snapshots et les
             // feedbacks. `isActive` d'entité (jamais lu) retiré avec eux (ENG-53).
@@ -1645,7 +1863,7 @@ final class ScheduleConstraintBuilder
                 if ([] === $teamIds) {
                     $this->logger->warning('Tag targeting "{label}" resolves to no team — constraint {id} skipped.', [
                         'label' => TeamTagResolver::tagTargetLabel($config),
-                        'id' => $constraint->getId(),
+                        'id' => $constraint->engineId(),
                     ]);
 
                     continue;
@@ -1659,7 +1877,7 @@ final class ScheduleConstraintBuilder
                         unset($resolvedConfig[$tagKey]);
                     }
 
-                    $result[] = $this->serializeConstraintRow($constraint, $constraint->getId() . ':' . $teamId, $teamId, $resolvedConfig);
+                    $result[] = $this->serializeConstraintRow($constraint, $constraint->engineId() . ':' . $teamId, $teamId, $resolvedConfig);
                 }
 
                 // D1 (décision fondateur, lecture 1) — « impose Y au groupe X » FORCE le
@@ -1679,7 +1897,7 @@ final class ScheduleConstraintBuilder
             $expandableFamilies = [ConstraintFamily::TIME, ConstraintFamily::DAY, ConstraintFamily::FACILITY];
             if (ConstraintScope::CLUB === $scope && \in_array($constraint->getFamily(), $expandableFamilies, true)) {
                 foreach ($teams as $team) {
-                    $result[] = $this->serializeConstraintRow($constraint, $constraint->getId() . ':' . $team->getId(), $team->getId(), $config);
+                    $result[] = $this->serializeConstraintRow($constraint, $constraint->engineId() . ':' . $team->getId(), $team->getId(), $config);
                 }
 
                 continue;
@@ -1687,7 +1905,7 @@ final class ScheduleConstraintBuilder
 
             // Pass through as-is (TEAM, COACH, or CLUB variants handled above)
             $result[] = [
-                'id' => $constraint->getId(),
+                'id' => $constraint->engineId(),
                 'scope' => $scope->value,
                 'scopeTargetId' => $constraint->getScopeTargetId(),
                 'family' => $constraint->getFamily()->value,

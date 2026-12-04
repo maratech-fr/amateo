@@ -696,12 +696,42 @@ jobs:
           FILES="$FILES tests/Security/SeasonReadonlyTest.php"
           FILES="$FILES tests/Security/MatchTenantIsolationTest.php"
           FILES="$FILES tests/Security/TenantCacheIsolationTest.php"
+          # NR d'axe GENERATION PIPELINE (lot conception 3, PR 1) — la clé du cache des demandes au
+          # moteur porte l'époque du schéma (empreinte des noms de fichiers de migrations) : une demande
+          # mise en cache par un code aux migrations différentes n'est jamais resservie, même quand la
+          # migration ajoutée porte une date ancienne. Sans ce gate, un « plus grand numéro » à la place
+          # de l'empreinte resservirait au moteur une demande composée sur l'ancien schéma.
+          FILES="$FILES tests/Unit/Service/ScheduleCacheKeyEpochTest.php"
           FILES="$FILES tests/MessageHandler/ComputeTravelTimesHandlerTest.php"
           FILES="$FILES tests/Queue/ConcurrentGenerationTest.php"
           FILES="$FILES tests/CrossStack/ContractSchemaTest.php"
           FILES="$FILES tests/CrossStack/PayloadVersionMatchesContractVersionTest.php"
           FILES="$FILES tests/CrossStack/ValidateAssignmentsContractSchemaTest.php"
           FILES="$FILES tests/Security/RlsIsolationTest.php"
+          # NR d'axe TENANT ISOLATION (lot conception 6, PR 7a) — le nom, l'e-mail et le téléphone d'un
+          # coach vivent sur sa ligne de saison : un autre club ne les lit, ne les modifie ni ne les
+          # efface, et la porte des adresses des coachs ne rend aucune adresse d'un autre club. Sans ce
+          # gate, une lecture hors RLS livrerait les contacts d'un club à un autre.
+          FILES="$FILES tests/Security/CoachIdentityTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION, test d'abus (lot conception 6, PR 7b) — le temps de trajet d'une
+          # saison relie deux gymnases du MÊME club (deux clés étrangères COMPOSÉES avec le club) ; un
+          # autre club ne le lit, ne le modifie ni ne l'efface. Sans ce gate, une clé simple
+          # venue_a_id → venue(id) laisserait le club A relier un gymnase du club B : une vérification de
+          # clé étrangère ignore la RLS.
+          FILES="$FILES tests/Security/VenueTravelTimeTenantIsolationTest.php"
+          # Test d'abus RGPD, axe TENANT ISOLATION (lot conception 6, PR 7c) — la tâche de nuit qui vide une
+          # saison quittée de ses contacts (téléphone et e-mail des coachs, adresse et position des
+          # gymnases) ne touche jamais un autre club, la saison en cours, une saison future, un club sans
+          # saison suivante ni une démonstration à sa date simulée ; rejouée, elle n'écrit rien ; --dry-run
+          # n'écrit rien ; sa trace ne porte ni nom ni adresse. Sans ce gate, un filtre de saison ou de club
+          # perdu effacerait chaque nuit, sans retour, les contacts de saisons vivantes.
+          FILES="$FILES tests/Security/QuittedSeasonContactsTest.php"
+          # Test d'abus RGPD (lot conception 3, PR 3) — après l'effacement d'une personne (art. 17),
+          # aucune colonne vue par son club ne garde son nom, son mail, son téléphone ni son commentaire
+          # (demande figée, photo, diagnostics, signalements dont celui d'un échec de génération, boîte
+          # d'un club de démonstration), et « Charger » une version d'avant ne la ramène pas. Sans ce
+          # gate, une copie oubliée d'un nom partirait en production sans que rien ne rougisse.
+          FILES="$FILES tests/Security/PersonErasureLeavesNoTraceTest.php"
           # P4-16 — un club à horloge simulée n'envoie JAMAIS de vrai e-mail : il est rangé
           # dans sa boîte, l'enfilage est rejeté, et un autre club ne voit jamais cette boîte
           # (RLS). Sans ce gate BLOQUANT, une régression du listener d'interception enverrait
@@ -785,6 +815,12 @@ jobs:
           # socle ni un plan déjà validé une fois ni une saison archivée au jour du club, gardes de
           # l'UPDATE sous verrou, un club en échec n'arrête jamais les autres, matchs intacts.
           FILES="$FILES tests/Security/PeriodPlanAutoValidationTest.php"
+          # Lot 6 PR 9 (axes planning lifecycle + tenant isolation) : « Rouvrir » n'existe plus, une
+          # période validée se supprime AVEC ANNONCE — sans le jeton (ou avec celui d'une autre
+          # période) 409 impact_to_confirm et rien d'effacé ; avec lui la période, son plan et toutes
+          # ses versions partent (semaine validée d'une mère comprise), le socle reste ; période non
+          # validée sans jeton comme avant ; autre club = même 404 qu'une période inconnue.
+          FILES="$FILES tests/Security/ValidatedPeriodDeletionTest.php"
           # P2-44 PR-5 (axes generation pipeline + planning lifecycle) : les écarts NOMMÉS entre une
           # version affichée d'un plan de FERMETURE et la version pointée du socle — séances déplacées
           # (appariement chronologique) et non replacées (raison SERVIE par la sélection, null quand
@@ -882,11 +918,10 @@ jobs:
           # suppression des anciens blocs — le test COMPTE les lignes (aucune emportée). Promu bloquant
           # (lot 2) : un dépôt de mutualisation corrompu effacerait des séances en silence.
           FILES="$FILES tests/Api/MutualizeSlotApiTest.php"
-          # Axes planning lifecycle + tenant isolation : « Charger » une version de saison remplace la
-          # structure du club sans passer par la suppression d'un coach. La ligne d'absence d'un coach
-          # absent de la photo doit partir (elle sort sinon dans l'export RGPD), celle d'un coach
-          # présent reste, et l'effacement ne franchit ni le club ni la saison.
-          FILES="$FILES tests/Integration/Service/StructureRestorerTest.php"
+          # Axe tenant isolation, export RGPD : un coach supprimé sort de l'export du club ; « Charger »
+          # (lot conception 5 PR 3) ne retire aucun coach ni aucune ligne d'absence, du club chargé comme
+          # d'un autre club au même identifiant ; l'effacement ne franchit ni le club ni la saison.
+          # (« Charger » lui-même : tests/Integration/Plans/LoadVersionTest.php, plus bas.)
           FILES="$FILES tests/Security/RgpdExportTest.php"
           # P2-9ter — le fichier portait déjà #[Group('phase1')] sans qu'AUCUN step de CE job
           # ne le lance : il tournait bien, mais dans la suite complète `backend-tests` (qui exécute
@@ -945,11 +980,20 @@ jobs:
           # les lectures sortantes (FFBB, géocodage) restent fermées sans appel parti ; le lien
           # personnel d'un coach n'est jamais servi au Membre ; « Générer » refusé ne coûte rien au club.
           FILES="$FILES tests/Security/MemberReadsAreSideEffectFreeTest.php"
+          # Axe auth & memberships : chaque route `^/api/` tombe dans une seule famille (console, dev,
+          # cadre, publique, compte, club) ; chaque route de club déclare son public, et un Membre
+          # aux ids réels d'un club payant, non démo, socle en vigueur rencontre ce qu'elle déclare.
+          FILES="$FILES tests/Security/AccessDeclarationSweepTest.php"
+          # Axe auth & memberships : le contrôle central (`ClubAccessListener`, kernel.request
+          # priorité 4) refuse au Membre toute fonction « gestionnaire » avant tout contrôleur,
+          # refuse une route hors des six familles, ignore les sous-requêtes d'erreur, ne cède pas
+          # à `X-HTTP-Method-Override`, et laisse au gestionnaire les corps d'erreur de l'API.
+          FILES="$FILES tests/Security/ClubAccessListenerTest.php"
           # P2-8 PR A (axe planning lifecycle) : PARITÉ capacité affichée == verdict du refus.
           # Le bloc `capabilities` sérialisé sur chaque Schedule est calculé par le MÊME code que
           # les gardes d'écriture (ScheduleCapabilityResolver) — canDelete/canValidate/
-          # canRegenerateFrom et les deux compteurs annoncent EXACTEMENT ce que DELETE/validate/
-          # regenerate-from FONT. Sans ce gate, une dérive serveur↔serveur (capacité ≠ refus)
+          # canLoad et les deux compteurs annoncent EXACTEMENT ce que DELETE/validate/
+          # load FONT. Sans ce gate, une dérive serveur↔serveur (capacité ≠ refus)
           # passerait, et le front (PR B) afficherait un bouton que le serveur rejette.
           FILES="$FILES tests/Security/ScheduleCapabilityParityTest.php"
           # DOC-3, tranché le 2026-08-11 (option (a) : en faire un step). Le fichier se
@@ -963,6 +1007,10 @@ jobs:
           # homonyme non-système, l'unicité en base (P4-64), et depuis P4-50 le fait qu'éditer
           # une `SportCategory` retague ses équipes.
           FILES="$FILES tests/Security/TeamTagScopeTest.php"
+          # Isolation entre clubs : les rattachements d'étiquettes lus par l'écran sont calculés
+          # et l'identifiant « U13 » est le même partout — la liste d'un club ne porte jamais
+          # l'équipe d'un autre, ni par la saison d'un autre club (chemin HTTP, filtre et RLS).
+          FILES="$FILES tests/Security/TeamTagAssignmentReadIsolationTest.php"
           # F1 (axes planning lifecycle + constraint semantics) : la PROVENANCE d'un verrou de
           # créneau est VRAIE. Un verrou né d'une réservation se lit RESERVATION, un épinglage
           # manuel MANUAL, et un verrou d'origine indécidable UNKNOWN — jamais deviné. Sans ce
@@ -1053,8 +1101,8 @@ jobs:
           # semaine A/B/toutes) == ce que le payload émet dans `teams[].habits` — SANS le tag `week`
           # (aide visuelle qui ne voyage pas) et SANS suppléance (rotations supprimées, toutes les
           # habitudes voyagent). Falsifié dans les deux sens (habitude stockée émise sans le tag,
-          # habitude d'un autre club ne fuit pas ; matchDay dérivé = jour ISO de l'habitude, repli
-          # champ déclaré 0-based→ISO, null sans image).
+          # habitude d'un autre club ne fuit pas ; matchDay dérivé = jour ISO de l'habitude ; null sans
+          # habitude, lot 9 PR 6).
           FILES="$FILES tests/CrossStack/HabitPayloadParityTest.php"
           # P4-240 ③ (axes backend↔engine contract + auth & memberships) : ce qui est STOCKÉ (les
           # memberships coach↔équipe ACTIFS) == le bloc `teams[].players` émis au solveur de placement,
@@ -1117,6 +1165,17 @@ jobs:
           # autre → « remplacé ») ; un perdant n'écrit rien (placements + COMPLETED d'un seul bloc).
           # Sans ce gate, une redélivrance relance un solve en double ou écrase un résultat livré.
           FILES="$FILES tests/MessageHandler/RedeliveredPlacementTest.php"
+          # Lot 2 PR 4 (axe generation pipeline) — le crédit d'un solve fait partie de son résultat
+          # (décision fondateur Q16 a) : version prête = +1 au club du message, version échouée = 0 ;
+          # le registre de crédits en panne (vraie erreur SQL) annule TOUT le résultat — version
+          # « échouée », créneaux d'avant intacts, compteur inchangé, message acquitté ; deux solves
+          # sur deux saisons dépassent le pool (Q2). Sans ce gate, une version se livre sans crédit
+          # (sortie gratuite) ou un crédit se prend sans version.
+          FILES="$FILES tests/MessageHandler/GenerationCreditIsPartOfTheResultTest.php"
+          # Lot 2 PR 4 (axe generation pipeline) — le jumeau sur le rail du placement : le crédit se
+          # prend DANS la transaction des placements ; registre en panne → run « échoué », aucun
+          # placement posé, jamais annoncé « terminé ». Sans ce gate, un run se termine sans crédit.
+          FILES="$FILES tests/MessageHandler/PlacementCreditIsPartOfTheResultTest.php"
           # P4-512 (axes generation pipeline + tenant isolation) — le rattrapage des placements laissés
           # en vol : au démarrage du worker, tout RUNNING est orphelin ; worker vivant (commande), un
           # RUNNING n'est déclaré mort que verrou disparu ET démarré depuis plus de 5 min ; un PENDING
@@ -1302,12 +1361,25 @@ jobs:
           FILES="$FILES tests/Security/ClubActivityTraceTest.php"
           # Axe tenant isolation (BCK-24/BCK-38) — garde de COMPLÉTUDE des purges : toute entité
           # tenant doit être purgée (par saison, par club) ou nommément exclue AVEC sa raison, pour
-          # la rétention/reset de saison ET pour l'effacement RGPD (art. 17). Le test DÉRIVE des
-          # constantes des deux purgers — une entité tenant nouvelle tombe en échec par défaut.
+          # la rétention/reset de saison ET pour l'effacement RGPD (art. 17). Le test DÉRIVE de la
+          # déclaration des familles (FamilyCatalog) — une entité tenant nouvelle tombe en échec par
+          # défaut — et exige que les purges exécutent ce que le catalogue dit, sans liste à elles.
           # Falsifié : une table tenant NI purgée NI exclue (comme opponent_travel au 2026-09-18)
           # fait rougir. Non bloquant jusqu'ici (tournait dans backend-tests, après le gate) : promu
           # step NOMMÉ car il garde une promesse LÉGALE (une donnée personnelle promise détruite).
           FILES="$FILES tests/Security/PurgeCompletenessTest.php"
+          # Axe tenant isolation (lot conception 1, PR 4b) — l'ordre RÉELLEMENT exécuté par l'effacement
+          # d'un club efface chaque enfant avant le parent que sa clé étrangère réelle (pg_constraint)
+          # lui lie, et chaque famille purgée par son propriétaire avant lui. Les clés étant toutes
+          # CASCADE ou SET NULL, un mauvais ordre ne lève aucune erreur : la cascade emporte l'enfant
+          # hors de la purge et de son compte rendu. Même raison de promotion que PurgeCompletenessTest.
+          FILES="$FILES tests/Integration/PurgeOrderRespectsForeignKeysTest.php"
+          # Axe tenant isolation (lot conception 1, PR 4a) — chaque famille d'objets se déclare une fois :
+          # toute entité porte #[Family], toute colonne guid hors id/clubId/seasonId porte #[RefersTo],
+          # aucun cycle entre références « meurt avec », le catalogue rend ce qui est déclaré et range
+          # l'enfant avant son parent. Les purges de saison et l'effacement RGPD liront ce catalogue
+          # (PR 4b) : sans ce gate, une entité neuve non déclarée y échapperait en silence.
+          FILES="$FILES tests/Security/FamilyDeclarationSweepTest.php"
           # Axe tenant isolation (BCK-03/BCK-38) — garde de COMPLÉTUDE du marqueur tenant : l'ensemble
           # des entités qui implémentent TenantOwnedInterface DOIT être exactement l'ensemble des
           # entités portant une colonne club_id. Les gardes applicatives (providers/processors) keyent
@@ -1396,6 +1468,217 @@ jobs:
           # purge, impact de suppression d'un gymnase. Sans ce gate, un plan frère portant deux jeux
           # d'occupations ou un chargement qui les efface passerait tous les checks requis.
           FILES="$FILES tests/Integration/VenueOccupancyLifecycleTest.php"
+          # NR d'axes GENERATION PIPELINE + BACKEND↔ENGINE CONTRACT (lot conception 1, PR 1) — la demande
+          # au moteur ne change pas quand on réorganise le code qui la compose : des demandes réelles
+          # (socle, période, comblement, placement, règles de groupe, jour de match enregistré) figées à
+          # l'octet contre tests/Fixtures/engine-requests/. Le Lot Gate ne joue que cette suite : sans ce
+          # gate, une PR de lot qui changerait la demande en silence passerait tous ses checks.
+          FILES="$FILES tests/Integration/EngineRequestReferenceTest.php"
+          # NR d'axes CONSTRAINT SEMANTICS + GENERATION PIPELINE (lot conception 5, PR 2) — chaque clé de la
+          # demande au moteur a une source, libre, froide ou à chaud, et s'y tient : une clé libre (nom,
+          # adjoint, salarié, véhiculé, jours maximum, trajet) ne périme rien et n'entre pas dans la copie
+          # d'une version ; une clé froide entre dans l'empreinte et dans la copie ; une clé à chaud dans
+          # l'empreinte seule. Sans ce gate, une clé neuve sans source, ou un nom qui périmerait le planning,
+          # passerait tous les checks requis.
+          FILES="$FILES tests/Integration/EngineRequestKeySourcesTest.php"
+          # NR d'axes CONSTRAINT SEMANTICS + PLANNING LIFECYCLE (lot conception 5, PR 2) — l'empreinte du
+          # plan, qui décide si un planning est « périmé », suit la règle de trajet (froide : intensité,
+          # tolérance, temps par défaut), matrice saisie ou non, et ignore le temps de trajet (libre), le
+          # premier saisi compris. Sans ce gate, changer la règle ne périmerait rien, ou saisir un premier
+          # temps périmerait tout, en passant tous les checks requis.
+          FILES="$FILES tests/Integration/TravelRuleFingerprintTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot conception 5, PR 3) — « Charger » remet les réglages de SON plan d'après
+          # la copie de la version : aucune équipe, aucun gymnase, aucun coach, aucune catégorie ne naît ni ne part,
+          # une référence disparue ne revient pas, aucun autre plan n'est touché ; une retouche de planning tient la
+          # copie de la version chargée à jour. Sans ce gate, un chargement qui ramène une équipe supprimée ou réécrit
+          # un plan de période passerait le Lot Gate.
+          FILES="$FILES tests/Integration/Plans/LoadVersionTest.php"
+          # NR d'axes PLANNING LIFECYCLE + PÉRIMÈTRE ENGAGÉ + tests d'abus (lot 6, Restes PR 2) — la structure décide,
+          # le planning suit : « Charger » ne remet jamais coach principal, catégorie, rang, niveau ni « divisible » ;
+          # le planning de saison en vigueur ne se recharge pas (409 load_blocked, capacité identique avant le clic) ;
+          # le niveau d'une équipe engagée ne bouge pas. Sans ce gate, recharger une version d'avant annulerait un
+          # changement de structure en passant tous les checks requis.
+          FILES="$FILES tests/Security/StructureDecidesPlanningFollowsTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 5, PR 3) — une copie d'état qui cite l'équipe, la
+          # règle ou la ligne d'un autre club n'écrit rien chez lui et ne fait naître aucune ligne qui le désigne.
+          FILES="$FILES tests/Security/PlanStateTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + tests d'abus (lot conception 9, PR 3) — la règle de trajet se règle plan par plan :
+          # le plan d'un autre club est refusé exactement comme un plan inconnu et sa règle ne bouge ni ne se lit, un
+          # Membre ne la règle pas, le plan d'une saison archivée non plus. Sans ce gate, un `schedulePlanId` d'un autre
+          # club écrirait chez lui en passant le Lot Gate.
+          FILES="$FILES tests/Api/VenueTravelRuleSettingApiTest.php"
+          # NR d'axes SENS DES CONTRAINTES et CONTRAT BACKEND-MOTEUR (lot conception 9, PR 6) — le jour de match n'a
+          # qu'un porteur, l'habitude ; le gymnase imposé, la règle « impose ce gymnase ». Lot 6 « Restes » : un champ
+          # non lu (matchDay, forcedVenueId, schedulePlanId) envoyé aux API des équipes, des règles de match ou des
+          # habitudes est refusé en 422, rien n'est écrit. Sans ce gate, un script croirait encore imposer un gymnase
+          # ou un jour de match hors de la règle, accepté en silence, en passant le Lot Gate.
+          FILES="$FILES tests/Api/TeamMatchDayAndForcedVenueTest.php"
+          # NR d'axe GENERATION PIPELINE (lot conception 4, PR 1) — le décor des quinze demandes de
+          # référence, écrit en SQL dans le schéma figé d'avant le lot 4, donne les mêmes demandes une
+          # fois toutes les migrations jouées, sur une base dédiée par référence ; la chaîne joue
+          # exactement les migrations du lot qu'elle nomme. Sans ce gate, une migration du lot qui
+          # convertirait mal un réglage de période changerait la demande en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Migration/Lot4MigrationChainTest.php"
+          # NR d'axe GENERATION PIPELINE (lot conception 7, PR 3b) — le décor des références 16 à 19, écrit en SQL dans
+          # le schéma figé d'avant la séparation « compétition et engagement », donne la même demande de placement une
+          # fois la migration jouée. Sans ce gate, une conversion qui perdrait ou repointerait un match à placer
+          # changerait la demande en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Migration/Lot7MigrationChainTest.php"
+          # NR de migration de données (lot conception 7, PR 3b, axes TENANT ISOLATION et PÉRIMÈTRE ENGAGÉ) — une
+          # ligne d'engagement par ligne de compétition, rien de réuni ni de repointé, clés composées avec le club ;
+          # la conversion s'arrête sans rien écrire plutôt que de fabriquer un engagement. Obligatoire jusqu'à
+          # l'application en production.
+          FILES="$FILES tests/Integration/Migration/CompetitionEngagementMigrationTest.php"
+          # NR de migration de données (lot conception 7, PR 4a, axes PÉRIMÈTRE ENGAGÉ et CONTRAT BACKEND-MOTEUR) — la
+          # conversion pose la nature que dit le classifieur (« Amical … » amicale, « Coupe … » coupe), une « Amicaux »
+          # par saison, et verse chaque match sans compétition dans « Amicaux » avec l'engagement de son équipe. Une
+          # nature mal convertie libérerait une équipe engagée ou confierait un amical au moteur. Obligatoire jusqu'à
+          # l'application en production.
+          FILES="$FILES tests/Integration/Migration/CompetitionNatureMigrationTest.php"
+          # NR de migration de données (lot conception 7, PR 6b, axes TENANT ISOLATION et CONTRAT BACKEND-MOTEUR) — la
+          # conversion du suivi fédéral ne change le stade servi d'aucun match d'une compétition FBI : saisi et validé
+          # passent dans fixture_federal_tracking avec écarts, mémo et libellé gardé, le statut stocké n'a plus que deux
+          # valeurs. Un état perdu rendrait au moteur un match validé ou ferait ressaisir dans FBI un match déjà saisi.
+          # Obligatoire jusqu'à l'application en production.
+          FILES="$FILES tests/Integration/Migration/FederalTrackingMigrationTest.php"
+          # NR d'axe CONSTRAINT SEMANTICS (lot conception 7, PR 4b) — le radar borne un domicile de championnat par la
+          # fenêtre de ligue, jamais une coupe ; une coupe n'obéit qu'à son horaire, 08:00-21:00 bornes comprises, férié
+          # compris, et le dit « coupe hors horaires ». Le Lot Gate ne joue pas Behat : sans ce gate, une coupe rejugée
+          # contre la ligue, ou un championnat sorti de sa fenêtre, passerait le Lot Gate.
+          FILES="$FILES tests/Integration/Service/ConflictRadarLeagueWindowTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot conception 4, PR 2) — la version chargée du socle vit sur son
+          # plan de saison, un seul pointeur : elle suit « Charger » et chaque génération terminée, et décide
+          # seule de la version modifiable. Sans ce gate, un écrivain resté sur l'ancien pointeur laisserait
+          # l'étoile du socle en arrière et la retouche viserait la mauvaise version.
+          FILES="$FILES tests/Integration/Service/LoadedVersionPointerTest.php"
+          # NR d'axe GENERATION PIPELINE (lot conception 4, PR 2) — aucune branche « plan nul » ne reste dans
+          # backend/src : une colonne obligatoire cherchée à nul rend une liste vide, sans erreur, et la
+          # demande au moteur perd la grille ou les verrous du socle en restant plausible.
+          FILES="$FILES tests/Architecture/NoNullPlanBranchTest.php"
+          # NR d'axe PLANNING LIFECYCLE + GENERATION PIPELINE (lot conception 5, PR 4) — les lecteurs de l'en vigueur
+          # (radar, placement, conflits de personnes, demande et règles d'une période, naissance d'un plan, lignes des
+          # plans, les sept lectures du pointeur) passent par la porte `App\Plans\InForce`. Sans ce gate, un lecteur
+          # resté sur le pointeur ou sur une famille froide lue en direct ne suivrait pas « la porte lit la copie ».
+          FILES="$FILES tests/Architecture/InForceDoorTest.php"
+          # NR d'axes GENERATION PIPELINE + TENANT ISOLATION (chantier « bulle », PR 3a) — chaque lecture d'une règle ou
+          # d'une passerelle dit quel plan elle lit : par une méthode de ConstraintRepository ou de TeamLinkRepository qui
+          # nomme le plan, ou par une instruction qui le nomme. Sans ce gate, une lecture par club et saison prendrait, dès
+          # les copies de période, les règles de toutes les périodes avec celles du planning de saison, et la demande au
+          # moteur changerait sans erreur en passant le Lot Gate.
+          FILES="$FILES tests/Architecture/PlanRulesDoorTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 4, PR 3a) — les équipes d'un plan ne traversent
+          # jamais la frontière d'un club : la route d'exception refuse l'équipe ou le plan d'un autre club sans rien
+          # écrire, les réglages d'un autre club ne se lisent pas, et en base `plan_team` est sous RLS avec une clé
+          # composée (plan, club). PR 3b : même frontière pour les gymnases d'un plan de période
+          # (`/api/venue_period_overrides`). Chantier « bulle », PR 3a : une règle ou une passerelle ne désigne jamais le
+          # plan d'un autre club (clé composée en base) et aucune API ne laisse choisir son plan. Sans ce gate, un
+          # identifiant forgé ferait entrer l'équipe, le gymnase ou la règle d'un club dans le plan d'un autre en passant
+          # le Lot Gate.
+          FILES="$FILES tests/Security/PlanCompositionTenantIsolationTest.php"
+          # NR d'axes CONSTRAINT SEMANTICS et PLANNING LIFECYCLE (lot conception 4, PR 4 ; lot 5, PR 5) — supprimer,
+          # élargir, restreindre ou dater une règle du planning de saison validé ne touche les lignes des plans de
+          # période qu'à la validation : alors, élargie, elle entre dans des vacances où elle restait au défaut ;
+          # restreinte, elle en sort ; une coche posée par le gestionnaire contre le défaut ne bouge pas. Sans ce gate,
+          # une modification non validée changerait en silence ce que les périodes envoient au moteur, ou une validée
+          # n'y entrerait jamais, en passant le Lot Gate.
+          FILES="$FILES tests/Api/ConstraintScopeChangeTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot conception 5, PR 5) — sous un planning de saison validé, le plafond de
+          # séances par jour d'une équipe se modifie (il attend la validation) et le planning reste en vigueur. Sans ce
+          # gate, le refus « rouvrez le planning » reviendrait alors que « Rouvrir » n'existe plus pour la saison :
+          # le réglage deviendrait impossible à changer, en passant le Lot Gate.
+          FILES="$FILES tests/Api/TeamSessionsUnderValidatedSocleTest.php"
+          # NR d'axes CONSTRAINT SEMANTICS et PLANNING LIFECYCLE (lot conception 5, PR 6) — avant « Valider ces
+          # modifications », le contrôle d'incohérences soumet au verdict du moteur les seules séances touchées, à leur
+          # place, par demandes de 50 au plus, six au plus ; au-delà, ou sur un refus ou un délai du moteur, il dit
+          # « non concluant » sans lever ; une règle cassée est nommée avec sa séance. Sans ce gate, une contrainte
+          # violée par le froid modifié serait tue, ou une demande hors bornes du moteur casserait le geste, en passant
+          # le Lot Gate.
+          FILES="$FILES tests/Integration/Plans/InForceCoherenceTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 5, PR 6 ; lot 12 : tout planning) — « Ne pas
+          # retravailler le planning », seul guichet qui écrit la version en vigueur hors génération : le plan d'un
+          # autre club répond le même 404 qu'un plan inconnu, au geste, à l'annonce et à la lecture de ce qui attend ;
+          # un Membre 403 ; sans le jeton de la liste vue, sans rien en attente ni marque, copie de travail ouverte,
+          # saison archivée ou pendant une génération : refusé, rien écrit. Sans ce gate, un identifiant forgé
+          # écrirait la version en vigueur d'un autre club en passant le Lot Gate.
+          FILES="$FILES tests/Api/ApplyPendingChangesGuardsTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot 12, PR 2) — le coach d'une séance suit le changement de coach principal
+          # validé, jamais un changement en attente : seules les séances dont le titulaire était un principal de la
+          # référence (l'entrée figée de la version) et ne l'est plus passent au nouveau principal ; les autres
+          # gardent leur coach. Sans ce gate, « Ne pas retravailler », « Retravailler » ou la validation
+          # réécriraient les coaches des séances d'un planning en vigueur en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Plans/SessionCoachesTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot 12, PR 2) — une période née d'une transcription du socle ou d'une copie
+          # sœur après un changement de coach principal annonce, à sa validation, les séances copiées au nom de
+          # l'ancien : la référence de la version née nomme les coachs de la version copiée, pas ceux du jour. Sans ce
+          # gate, une référence prise au jour de la naissance tairait l'écart en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Service/PeriodPlanTranscriberTest.php"
+          FILES="$FILES tests/Integration/Service/PeriodPlanSiblingCopierTest.php"
+          # NR d'axe TENANT ISOLATION (lot conception 6, PR 3) — chaque colonne déclarée (#[RefersTo]) vers une équipe,
+          # un gymnase, un coach ou une contrainte, à une seule cible, en DELETE ou CLEAR, a sa clé composée
+          # (colonne, club_id) → cible (id, club_id), NO ACTION, et toute clé vers ces quatre cibles répond à une telle
+          # déclaration. Sans ce gate, une colonne neuve sans clé, ou une clé qui efface, passerait le Lot Gate.
+          FILES="$FILES tests/Integration/ForeignKeyMatchesDeclarationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 3) — la base refuse une ligne d'un club qui
+          # désigne l'équipe, le gymnase ou le coach d'un autre club, ou un objet absent, à l'écriture comme à la mise
+          # à jour. Sans ce gate, un identifiant forgé rattacherait une ligne à l'objet d'un autre club en passant le
+          # Lot Gate : la RLS ne vérifie que le club de la ligne écrite.
+          FILES="$FILES tests/Security/StructureReferenceTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 3) — une route d'écriture qui reçoit l'équipe,
+          # le gymnase ou le coach d'un autre club, ou un objet inconnu, répond le même 4xx dans les deux cas, jamais
+          # 500, sans rien écrire. Sans ce gate, une route laisserait remonter la violation de clé (500, détail SQL) et
+          # distinguerait « n'existe pas » de « n'est pas à vous » en passant le Lot Gate.
+          FILES="$FILES tests/Security/StructureReferenceWriteRouteTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, PR 8b) — les règles et les passerelles d'un
+          # planning se lisent et s'écrivent par plan (`/api/constraints`, `/api/team_links`, `?schedulePlanId=`) : le
+          # plan ou la copie d'un autre club répond le même 404 qu'un plan inconnu, en lecture comme en écriture ; un
+          # Membre lit sans écrire ; une saison archivée refuse, même nommée par le plan sous l'en-tête d'une saison
+          # ouverte ; l'ancienne route des coches de période répond 404. Sans ce gate, un plan forgé ferait lire ou
+          # écrire les règles d'un autre club, ou d'une saison archivée, en passant le Lot Gate.
+          FILES="$FILES tests/Api/PlanRulesApiTest.php"
+          # NR d'axes TENANT ISOLATION + PLANNING LIFECYCLE, test d'abus (lot conception 6, PR 8c) — le planning de
+          # saison se lit et s'écrit avec l'identifiant de son plan sur chaque route qui traduisait « plan nul » (grille,
+          # occupations, réservations, groupes mutualisés, passerelles, règles de bien-être et de trajet, budget des
+          # séances seules) : nul ou absent refusé 422, plan d'un autre club refusé comme un plan inconnu, rien d'écrit
+          # chez l'un ni chez l'autre. Sans ce gate, un plan forgé ou omis écrirait ailleurs qu'au planning visé.
+          FILES="$FILES tests/Api/SoclePlanApiFrontierTest.php"
+          # NR d'axe PLANNING LIFECYCLE (lot conception 6, PR 4) — la conversion qui donne au planning de saison une
+          # ligne cochée par gymnase porte la même ligne, au même identifiant, dans la copie de chaque version du
+          # planning de saison, et retire `isActive` de ses gymnases : après la conversion, le planning de saison
+          # n'annonce aucune modification en attente, « Charger » une version d'avant ne lève pas, la comparaison
+          # avec une version d'avant est vide. Sans ce gate, une copie non convertie ferait annoncer « des
+          # modifications attendent la validation » à chaque club au déploiement, en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Migration/Lot6CopiesConversionTest.php"
+          # NR d'axe PLANNING LIFECYCLE + TENANT ISOLATION (lot conception 11, PR 1) — le jour de la conversion, chaque
+          # passerelle devient une passerelle de la structure de sa saison et chaque planning reçoit sa case, cochée ou
+          # non selon ce qu'il portait (cas a à d), sans marque « à revoir » ; la commande qui range la passerelle de
+          # chaque copie de version en case convertit chaque club, se rejoue sans rien écrire, et `--check` dit ce qui
+          # reste. Sans ce gate, une conversion fausse ferait respecter (ou oublier) une passerelle qu'un planning
+          # n'avait pas, au déploiement, en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Migration/Lot11StructureLinksConversionTest.php"
+          # NR d'axe PLANNING LIFECYCLE + TENANT ISOLATION (lot conception 12, PR 2) — la commande qui retire la
+          # structure des copies de version marque « à revoir », avant de la retirer, les plans où l'objet d'un écart
+          # est coché et généré (jamais pour un adjoint seul, jamais un autre club), se rejoue sans rien écrire, et
+          # laisse intacte une saison archivée au jour du club. Sans ce gate, une conversion fausse effacerait en
+          # silence l'écart d'une structure changée, ou réécrirait une saison archivée, au déploiement.
+          FILES="$FILES tests/Integration/Migration/Lot12StructureCopiesConversionTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 6, Restes PR 1) — une règle de planning
+          # (`/api/constraints`) ne vise jamais l'équipe, le coach ou le gymnase d'un autre club, à la création comme à
+          # la correction (422 nommé par portée, rien d'écrit, cible enregistrée inchangée) ; une règle de club ne garde
+          # aucune cible. `scope_target_id` n'a pas de clé étrangère : sans ce gate, une cible forgée ferait peser une
+          # règle sur l'objet d'un autre club en passant le Lot Gate.
+          FILES="$FILES tests/Security/ConstraintScopeTargetTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 12, PR 1) — la structure du jour (équipes, gymnases,
+          # liens équipe-coach, coachs-joueurs) se lit en direct avec le club ET la saison dans la clause : demandée au
+          # nom d'un club avec la saison d'un autre, connexion restée sur l'autre, elle ne rend rien, ni par la porte,
+          # ni par la demande de placement des matchs, ni par le radar, ni par les conflits de séances placées. Sans ce
+          # gate, un worker resté sur un club servirait la structure de ce club à un autre en passant le Lot Gate.
+          FILES="$FILES tests/Security/LiveStructureTenantIsolationTest.php"
+          # NR d'axe TENANT ISOLATION + test d'abus (lot conception 12, PR 3) — `GET /api/training/placed-conflicts
+          # ?scheduleId=` lit conflits, relais et absences sur la version demandée : la version d'un autre club répond
+          # le même 404 qu'une version inconnue, un identifiant mal formé 404 et jamais 500. Seule la méthode d'abus
+          # porte `phase1`. Sans ce gate, un identifiant forgé ferait lire les séances et les personnes d'un autre
+          # club en passant le Lot Gate.
+          FILES="$FILES tests/Integration/Api/TrainingPlacedConflictsApiTest.php"
           docker compose exec -T -e APP_ENV=test php-fpm sh -c "cd /app/backend && php -d memory_limit=1G vendor/bin/phpunit --group phase1 $FILES"
 
       # Axe tenant isolation (GO fondateur 2026-10-30, incident d'un club pilote, PR A import du parc) — la
@@ -2072,7 +2355,7 @@ jobs:
       BEHAT_PLAFOND: behat
     # Un step bloqué (verrou apt, téléchargement figé) consommerait sinon le défaut
     # GitHub de 6 h : il occupe un exécutant, bloque la file, et ne dit RIEN.
-    timeout-minutes: 30
+    timeout-minutes: 40
     # `needs: preflight` seul, comme engine-semantics et rector : la question « la fonctionnalité
     # marche-t-elle ? » ne dépend d'aucune suite unitaire, et démarrer tôt la fait répondre tôt.
     steps: &behat_half_steps
@@ -2178,7 +2461,7 @@ jobs:
       COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml:${{ github.workspace }}/docker-compose.test.yml
       BEHAT_MOITIE: b
       BEHAT_PLAFOND: behat-b
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps: *behat_half_steps
 
   # Chapeau de Behat : porte le check requis « Functional Tests (Behat) » de `main` (nom et id

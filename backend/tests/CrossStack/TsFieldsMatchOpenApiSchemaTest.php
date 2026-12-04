@@ -30,7 +30,7 @@ use PHPUnit\Framework\TestCase;
  *  1. **Existence, dans un seul sens.** Tout champ que le TS déclare DOIT exister dans le schéma.
  *     C'est ce qui attrape un renommage ou une suppression côté serveur. L'inverse n'est PAS
  *     vérifié : un champ du schéma absent du TS est un choix du front (il ignore ce dont il n'a
- *     pas besoin — `planning/Team` ne lit que 6 des 17 propriétés du schéma `Team`), pas une
+ *     pas besoin, il n'en lit souvent qu'une partie), pas une
  *     dérive. Un garde qui exigerait la symétrie serait inutilisable et se ferait désarmer.
  *
  *  2. **L'enum perdu.** Si le champ porte un `enum` côté schéma, le champ TS ne doit pas être un
@@ -76,10 +76,8 @@ final class TsFieldsMatchOpenApiSchemaTest extends TestCase
      * @var array<string, array<string, mixed>>
      */
     public const array PAIRS = [
-        // Les trois copies de Team écrites à la main : c'est ici que vit la dérive démontrée.
-        'wizard/Team' => ['ts' => 'wizard/api.ts', 'interface' => 'Team', 'schema' => 'Team'],
-        'matches/Team' => ['ts' => 'matches/api/teams.ts', 'interface' => 'Team', 'schema' => 'Team'],
-        'planning/Team' => ['ts' => 'planning/api.ts', 'interface' => 'Team', 'schema' => 'Team'],
+        // Lot 6, PR 5 — l'équipe déclarée une fois pour tous les écrans (les trois copies écrites à la main ont fusionné).
+        'structure/Team' => ['ts' => '../shared/structure/teams.ts', 'interface' => 'Team', 'schema' => 'Team'],
         // Les 4 APIs de FRT-28.
         'wizard/VenueTravelTime' => ['ts' => 'wizard/api.ts', 'interface' => 'VenueTravelTime', 'schema' => 'VenueTravelTime'],
         // P4-154 (P2-51) — le bloc de mutualisation, type miroir écrit à la main côté wizard.
@@ -89,6 +87,12 @@ final class TsFieldsMatchOpenApiSchemaTest extends TestCase
         // pour rafraîchir les rencontres — un renommage serveur le rendrait muet sans bruit.
         'matches/LeagueValidationOutlook' => ['ts' => 'matches/api/competitions.ts', 'interface' => 'LeagueValidationOutlook', 'response' => ['GET', '/api/fixtures/league-validation']],
         'planning/ValidateImpact' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateImpact', 'response' => ['GET', '/api/schedules/{id}/validate-impact']],
+        // Bulle, PR 2 — une ligne de ce que change la validation ; `structure` (servi) décide la phrase « à revoir » des deux dialogues.
+        'planning/ValidateChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateChange', 'response' => ['GET', '/api/schedules/{id}/validate-impact'], 'items' => 'changes'],
+        'planning/PendingChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateChange', 'response' => ['GET', '/api/schedule_plans/{id}/pending-impact'], 'items' => 'changes'],
+        // Lot 5 — le coach qui tiendra les séances d'une équipe dont le coach principal change, lu par les deux dialogues.
+        'planning/ValidateCoachChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateCoachChange', 'response' => ['GET', '/api/schedules/{id}/validate-impact'], 'items' => 'coachChanges'],
+        'planning/PendingCoachChange' => ['ts' => 'planning/api.ts', 'interface' => 'ValidateCoachChange', 'response' => ['GET', '/api/schedule_plans/{id}/pending-impact'], 'items' => 'coachChanges'],
         'matches/FfbbRencontresResult' => ['ts' => 'matches/api/ffbb.ts', 'interface' => 'FfbbRencontresResult', 'response' => ['GET', '/api/ffbb/rencontres']],
         // Une ligne d'engagement vit dans le tableau `engagements` du corps 200 : `items` descend
         // dans le schéma d'UN élément (deducedLevel/alignment gardés contre une dérive de champ).

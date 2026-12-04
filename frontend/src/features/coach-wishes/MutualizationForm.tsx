@@ -1,6 +1,8 @@
 import { type FormEvent, useState } from "react";
 
-import type { Coach, PriorityTier, Team, TeamCoach } from "@/features/wizard/api";
+import type { PriorityTier } from "@/features/wizard/api";
+import type { Coach, TeamCoach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
 import { Button } from "@/shared/components/ui/button";
 import { CtcMark } from "@/shared/components/ui/ctc-mark";
 import { Select } from "@/shared/components/ui/select";

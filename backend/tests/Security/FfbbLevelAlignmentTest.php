@@ -5,21 +5,23 @@ declare(strict_types=1);
 namespace App\Tests\Security;
 
 use App\Entity\Club;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamTag;
-use App\Entity\TeamTagAssignment;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLevel;
+use App\Matches\CompetitionRegistry;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
+use App\Service\TeamTagService;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use App\Tests\VerifiesRegistration;
 use DateTimeImmutable;
@@ -53,6 +55,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class FfbbLevelAlignmentTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
 
@@ -130,6 +133,30 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         self::assertContains('DEPARTEMENTAL', $this->tagNamesOf($team->getId()), 'le tag NIVEAU déduit est présent');
     }
 
+    /**
+     * Lot 12, ligne 30 du plan : l'import FFBB qui aligne le niveau d'une équipe est une écriture de structure — il marque
+     * « à revoir » le planning de saison généré où l'équipe est cochée ; le même confirm sans alignement ne marque rien.
+     * Jumeau (toutes les écritures ORM qui marquent) : `Integration/Plans/StructureChangeMarkTest`.
+     */
+    public function testAnImportThatAlignsTheLevelMarksTheGeneratedSeasonPlan(): void
+    {
+        [$token, , $clubId] = $this->register('FLAM');
+        $this->useStubClubCode($clubId);
+        $team = $this->createTeam($clubId); // niveau null ; le planning de saison a une version réussie
+        $seasonPlan = SeasonPlanOf::id(self::getContainer(), $team->getSeasonId());
+        $pairing = ['ffbbCompetitionId' => FfbbHttpClientStub::YOUNG_D13_COMPETITION_ID, 'teamId' => $team->getId()];
+
+        $this->clearMarks($clubId);
+        $this->confirm($token, [$pairing]);
+        self::assertResponseStatusCodeSame(200);
+        self::assertFalse($this->isMarked($clubId, $seasonPlan), 'sans alignement, le niveau ne bouge pas : rien n\'est « à revoir »');
+
+        $this->clearMarks($clubId);
+        $this->confirm($token, [[...$pairing, 'alignLevel' => true]]);
+        self::assertResponseStatusCodeSame(200);
+        self::assertTrue($this->isMarked($clubId, $seasonPlan), 'le niveau aligné par l\'import marque le planning de saison généré');
+    }
+
     public function testAlignLevelIsANoOpOnIneligibleEngagements(): void
     {
         [$token, , $clubId] = $this->register('FLAD');
@@ -201,7 +228,7 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         $this->scopeGucToClub($clubB);
         $this->em->clear();
         self::assertNull($this->em->getRepository(Team::class)->find($teamB->getId())?->getLevel(), 'rien écrit sur l\'équipe étrangère');
-        self::assertCount(0, $this->em->getRepository(Competition::class)->findBy(['teamId' => $teamB->getId()]));
+        self::assertCount(0, self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($teamB->getId()));
     }
 
     protected function setUp(): void
@@ -220,20 +247,32 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         ], json_encode(['pairings' => $pairings], \JSON_THROW_ON_ERROR));
     }
 
-    /** @return list<string> */
+    /**
+     * Les étiquettes CALCULÉES de l'équipe relue (lot conception 1, PR 3 : rien ne les enregistre
+     * plus) — celles que les règles de groupe et les routes de lecture voient.
+     *
+     * @return list<string>
+     */
     private function tagNamesOf(string $teamId): array
     {
-        $this->scopeGucToClub($this->em->getRepository(Team::class)->find($teamId)?->getClubId() ?? '');
-        $assignments = $this->em->getRepository(TeamTagAssignment::class)->findBy(['teamId' => $teamId]);
-        $names = [];
-        foreach ($assignments as $assignment) {
-            $tag = $this->em->getRepository(TeamTag::class)->find($assignment->getTagId());
-            if ($tag instanceof TeamTag) {
-                $names[] = $tag->getName();
-            }
-        }
+        $team = $this->em->getRepository(Team::class)->find($teamId);
+        self::assertInstanceOf(Team::class, $team);
+        $this->scopeGucToClub($team->getClubId());
 
-        return $names;
+        return self::getContainer()->get(TeamTagService::class)->tagNamesOf($team);
+    }
+
+    private function clearMarks(string $clubId): void
+    {
+        $this->scopeGucToClub($clubId);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET structure_changed_at = NULL WHERE club_id = ?', [$clubId]);
+    }
+
+    private function isMarked(string $clubId, string $planId): bool
+    {
+        $this->scopeGucToClub($clubId);
+
+        return (bool) $this->em->getConnection()->fetchOne('SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = ?', [$planId]);
     }
 
     private function setTeamLevel(Team $team, TeamLevel $level): void
@@ -248,13 +287,7 @@ final class FfbbLevelAlignmentTest extends WebTestCase
     private function engage(Team $team): void
     {
         $this->scopeGucToClub($team->getClubId());
-        $competition = new Competition;
-        $competition->setClubId($team->getClubId());
-        $competition->setSeasonId($team->getSeasonId());
-        $competition->setTeamId($team->getId());
-        $competition->setName('ENGAGE');
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
+        $competition = $this->competitionFor($team->getId(), 'ENGAGE', CompetitionType::CHAMPIONSHIP);
 
         $fixture = new Fixture;
         $fixture->setClubId($team->getClubId());
@@ -287,6 +320,7 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->settleSeasonPlan($season);
 
         return $season;
@@ -324,9 +358,10 @@ final class FfbbLevelAlignmentTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName($categoryName . '-Test');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

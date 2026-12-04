@@ -1,8 +1,6 @@
 import { HTTPError, TimeoutError } from "ky";
 
 import { api } from "@/shared/api/client";
-import type { CoachGender } from "@/shared/lib/coachWording";
-import { sortByName } from "@/shared/lib/nameOrder";
 import type { ScheduleStatus } from "@/shared/lib/scheduleStatus";
 
 /**
@@ -83,24 +81,21 @@ export type SchedulePlanType = "SEASON" | "CLOSURE" | "HOLIDAY";
  * un geste ne s'offre que sur `=== true`, jamais par défaut permissif.
  *  - canDelete         : supprimer cette version (choisie / en vol / seule terminée de saison → false)
  *  - canValidate       : la valider (terminée, aucune sœur en vol ; la choisie reste validable — no-op)
- *  - canRegenerateFrom : recharger sa structure (socle terminé non-choisi, rien en cours, photo présente)
- *  - canLoadLocks      : V1bis — « Charger » pour une PÉRIODE : poser ses verrous comme données en cours
- *                        (période terminée, plan non validé, rien en cours, pas déjà la source)
+ *  - canLoad           : « Charger » cette version, tout plan (terminée, plan non validé, rien en cours,
+ *                        chargeable, pas déjà la version chargée)
  *  - versionsDeletedOnValidate : nb de sœurs supprimées si l'on valide (annoncé avant le clic)
- *  - overlaysDroppedOnValidate : nb de plannings de période détruits si l'on valide (= count du 409 overlays_exist)
+ * Les plannings de période qu'une validation supprime se lisent sur l'annonce (`getValidateImpact`, lot 5).
  */
 export interface ScheduleCapabilities {
   canDelete: boolean;
   canValidate: boolean;
-  canRegenerateFrom: boolean;
-  canLoadLocks: boolean;
+  canLoad: boolean;
   versionsDeletedOnValidate: number;
-  overlaysDroppedOnValidate: number;
   /** Absent d'un cache antérieur : aucun motif n'est alors inventé, le serveur refusera seul. */
   canEdit?: boolean;
   editBlockedReason?: string | null;
   /** Pourquoi cette version ne se charge pas, mot pour mot le refus du serveur. */
-  regenerateFromBlockedReason?: string | null;
+  loadBlockedReason?: string | null;
 }
 // isSeasonPlanType vit dans ./lib/versions (module PUR, jamais mocké) : le définir ici,
 // où plusieurs tests posent un vi.mock("./api") manuel, le rendait indéfini sous le mock.
@@ -207,9 +202,8 @@ export interface VenueOccupancy {
   schedulePlanId: string | null;
 }
 
-/** Les occupations de la couche affichée (saison si null) — celles d'un gymnase existant seulement. */
-export const getVenueOccupancies = (schedulePlanId: string | null): Promise<VenueOccupancy[]> =>
-  collectionAll<VenueOccupancy>("venue_occupancies", null === schedulePlanId ? undefined : { schedulePlanId });
+/** Les occupations de la couche affichée (le plan visé, planning de saison compris) — celles d'un gymnase existant seulement. */
+export const getVenueOccupancies = (schedulePlanId: string): Promise<VenueOccupancy[]> => collectionAll<VenueOccupancy>("venue_occupancies", { schedulePlanId });
 
 export interface Slot {
   id: string;
@@ -397,30 +391,6 @@ export interface Diagnostic {
   openCandidates: number | null;
 }
 
-export interface Team {
-  id: string;
-  name: string;
-  sportCategoryId: string;
-  /** Priority tier (1=S…5=D) + manual order within it — drives the canonical
-   *  team ordering (see shared/lib/teamTiers). Exposed by TeamResource. */
-  priorityTierId: number;
-  tierOrder: number;
-  /** P2-30 : nombre de séances attendues par semaine (seuil de dérive). Exposé par
-   *  TeamResource ; le plan de PÉRIODE peut le surcharger (override). Le front l'AFFICHE
-   *  (compte des séances à replacer), il ne décide d'aucune règle. */
-  sessionsPerWeek: number;
-  /** Équipe « en entente (CTC) » — repère visuel porté devant le nom sur les tuiles (exposé par TeamResource). */
-  isCtc?: boolean;
-  /** Le/les partenaire(s) de l'entente, texte libre ; null hors entente. */
-  ctcPartner?: string | null;
-}
-
-export interface Venue {
-  id: string;
-  name: string;
-  color: string | null;
-}
-
 /** A venue availability window (defined in the wizard). A window with no team
  *  placement in the schedule is an "empty slot" surfaced in the grid. */
 export interface VenueTrainingSlot {
@@ -435,31 +405,9 @@ export interface VenueTrainingSlot {
   groupLabel?: string | null;
 }
 
-export interface Coach {
-  id: string;
-  firstName: string;
-  lastName: string;
-  /** P4-311 — genre pour l'accord du tag de rôle planning (`coachWording`). */
-  gender: CoachGender;
-}
-
 export interface Category {
   id: string;
   name: string;
-}
-
-export interface TeamCoach {
-  id: string;
-  teamId: string;
-  coachId: string;
-  role: "MAIN" | "ASSISTANT";
-}
-
-export interface CoachPlayerMembership {
-  id: string;
-  teamId: string;
-  coachId: string;
-  isActive: boolean;
 }
 
 export interface SlotMovePatch {
@@ -1116,79 +1064,104 @@ export const generateSchedule = (id: string): Promise<unknown> => api.post(`sche
 
 /**
  * Choose a COMPLETED version: its plan POINTS at it — it becomes the calendar in
- * force (read-only), and its sibling versions are SUPPRIMÉES. Choosing a different
- * version while period overlays exist → 409 overlays_exist unless
- * confirmDeleteOverlays is passed (same destructive idiom as reopen).
+ * force (read-only), and its sibling versions are SUPPRIMÉES. Aucun planning de
+ * période n'est supprimé, aucun jeton n'est exigé (ADR-0008).
  */
-export async function validateSchedule(id: string, opts?: { confirmDeleteOverlays?: boolean }): Promise<unknown> {
-  try {
-    return await api.post(`schedules/${id}/validate`, opts?.confirmDeleteOverlays ? { json: { confirmDeleteOverlays: true } } : undefined).json();
-  } catch (error) {
-    if (error instanceof HTTPError && 409 === error.response.status) {
-      const body = ((error as { data?: unknown }).data ?? {}) as { code?: string; count?: number; coachWishCount?: number; overlays?: { entryId: string; title: string }[] };
-      if ("overlays_exist" === body.code) {
-        throw new OverlaysExistError(body.count ?? 0, body.overlays ?? [], body.coachWishCount ?? 0);
-      }
-    }
-    throw error;
+export const validateSchedule = (id: string): Promise<unknown> => api.post(`schedules/${id}/validate`).json();
+
+/** Lot 5 — la liste de ce qui change a bougé depuis l'annonce (409 `changes_to_confirm`) : l'écran relit l'annonce. */
+export class ChangesToConfirmError extends Error {
+  constructor() {
+    super("changes_to_confirm");
+    this.name = "ChangesToConfirmError";
   }
 }
 
-/** Thrown when reopening the season's chosen version would delete period overlays (409). */
-export class OverlaysExistError extends Error {
-  readonly count: number;
-  readonly overlays: { entryId: string; title: string }[];
-  /**
-   * Doléances déjà reçues sur les vacances à venir, emportées avec la collecte (Q8bis,
-   * P2-63) — annoncées en même temps que les plannings de période à refaire.
-   */
-  readonly coachWishCount: number;
-
-  constructor(count: number, overlays: { entryId: string; title: string }[], coachWishCount = 0) {
-    super("overlays_exist");
-    this.name = "OverlaysExistError";
-    this.count = count;
-    this.overlays = overlays;
-    this.coachWishCount = coachWishCount;
-  }
-}
-
-/**
- * Reopen the version the plan points at → the plan un-points it. Reopening the
- * season's chosen version with overlays
- * → 409 {code:"overlays_exist"} unless confirmDeleteOverlays is passed.
- */
-export async function reopenSchedule(id: string, opts?: { confirmDeleteOverlays?: boolean }): Promise<unknown> {
-  try {
-    return await api.post(`schedules/${id}/reopen`, opts?.confirmDeleteOverlays ? { json: { confirmDeleteOverlays: true } } : undefined).json();
-  } catch (error) {
-    if (error instanceof HTTPError && 409 === error.response.status) {
-      // ky 2.x parses the error body into error.data (re-reading the response
-      // throws "body stream already read").
-      const body = ((error as { data?: unknown }).data ?? {}) as { code?: string; count?: number; coachWishCount?: number; overlays?: { entryId: string; title: string }[] };
-      if ("overlays_exist" === body.code) {
-        throw new OverlaysExistError(body.count ?? 0, body.overlays ?? [], body.coachWishCount ?? 0);
-      }
+function asChangesToConfirm(error: unknown): unknown {
+  if (error instanceof HTTPError && 409 === error.response.status) {
+    // ky 2.x parses the error body into error.data (re-reading the response throws "body stream already read").
+    const body = ((error as { data?: unknown }).data ?? {}) as { code?: string };
+    if ("changes_to_confirm" === body.code) {
+      return new ChangesToConfirmError();
     }
-    throw error;
   }
+  return error;
 }
 
 /** Delete a work version (server refuses the chosen version / in-flight with 409). */
 export const deleteSchedule = (id: string): Promise<void> => api.delete(`schedules/${id}`).then(() => undefined);
 
 /**
- * planning-versions D3: restore this version's structure photo and queue a
- * fresh generation → a new linear version. Returns the new schedule id.
+ * « Charger cette version », tout plan : le serveur remet les réglages du plan comme à la génération de
+ * cette version et en fait la version chargée. Ne génère PAS — la prochaine « Régénérer » repartira
+ * d'elle, ses verrous compris. Un refus (409 : non terminée, génération en cours, plan validé, version
+ * qui ne se charge pas ; 404 : autre club) remonte tel quel.
  */
-export const regenerateFromVersion = (id: string): Promise<{ id: string }> => api.post(`schedules/${id}/regenerate-from`).json();
+export const loadVersion = (id: string): Promise<{ id: string; status: string }> => api.post(`schedules/${id}/load`).json();
 
 /**
- * V1bis — « Charger » pour un plan de PÉRIODE : pose les verrous de cette version comme les
- * données EN COURS de son plan (le serveur pose le pointeur). Ne génère PAS — la prochaine
- * « Régénérer » repartira de ces verrous. Un refus (409 : non-période / non terminée / plan validé /
- * génération en cours ; 404 : autre club) remonte tel quel. */
-export const loadLocks = (id: string): Promise<{ id: string }> => api.post(`schedules/${id}/load-locks`).json();
+ * « Retravailler » le planning de saison (lot 5) : le serveur copie la version EN VIGUEUR en une version de travail,
+ * chargée. Le planning validé reste en vigueur tant que la copie n'est pas validée ; ce qui attendait déjà la
+ * validation est gardé. Un refus (409 : pas la version en vigueur d'un plan de saison, génération en cours) remonte
+ * tel quel.
+ */
+export const reworkSchedule = (id: string): Promise<{ id: string }> => api.post(`schedules/${id}/rework`).json();
+
+/** Ce qui attend la validation du planning de saison (lot 5), une ligne par famille de réglages modifiée. */
+export interface PendingChanges {
+  pending: boolean;
+  hasWorkVersion: boolean;
+  changes: { family: string; count: number; cold: boolean }[];
+  /** Lot 12 — le planning est à revoir : sa structure a changé (`structure`), ou ses réglages attendent (`settings`). */
+  review: "structure" | "settings" | null;
+  /** « Ne pas retravailler le planning » est offert (calculé serveur). */
+  canApply: boolean;
+  /** « Retravailler » est offert (calculé serveur). */
+  canRework: boolean;
+}
+
+/**
+ * Ce qui attend la validation du planning de saison : calculé serveur (l'état de travail comparé à la copie de la
+ * version en vigueur, et la présence d'une version de travail) ; toujours faux pour une période.
+ */
+export const getPendingChanges = (planId: string): Promise<PendingChanges> => api.get(`schedule_plans/${planId}/pending-changes`).json<PendingChanges>();
+
+/** Une règle cassée par les modifications en attente sur une séance du planning en vigueur, nommée par le serveur. */
+export interface PendingIncoherence {
+  slotId: string;
+  teamId: string;
+  teamName: string;
+  dayOfWeek: number;
+  startTime: string;
+  rule: string;
+  label: string;
+}
+
+/**
+ * Lot 5 — ce que change « Ne pas retravailler le planning » : la forme de {@link ValidateImpact}, plus le contrôle
+ * d'incohérences avec le planning en vigueur (règles cassées, séances manquantes, contrôle non concluant).
+ */
+export interface PendingImpact extends ValidateImpact {
+  incoherences: PendingIncoherence[];
+  missingSessions: { teamId: string; teamName: string; count: number }[];
+  checkInconclusive: boolean;
+  /** Le contrôle a été fait (gestionnaire seulement : il appelle le moteur) ; faux, ses listes sont vides. */
+  checkPerformed: boolean;
+}
+
+export const getPendingImpact = (planId: string): Promise<PendingImpact> => api.get(`schedule_plans/${planId}/pending-impact`).json<PendingImpact>();
+
+/**
+ * « Ne pas retravailler le planning » (lot 5) : la version en vigueur adopte ce qui attend, sans régénérer, sur le jeton de
+ * la liste annoncée. Une liste qui a changé depuis → {@link ChangesToConfirmError} ; tout autre refus remonte tel quel.
+ */
+export async function applyPendingChanges(planId: string, confirmChanges: string): Promise<{ id: string }> {
+  try {
+    return await api.post(`schedule_plans/${planId}/apply-pending-changes`, { json: { confirmChanges } }).json<{ id: string }>();
+  } catch (error) {
+    throw asChangesToConfirm(error);
+  }
+}
 /** planning-versions: the plain "Régénérer" creates a NEW linear version (V2…)
  *  from the current structure, carrying the version's HARD-locked slots. */
 export const regenerate = (id: string): Promise<{ id: string; status: string; sourceScheduleId: string | null }> => api.post(`schedules/${id}/regenerate`).json();
@@ -1286,39 +1259,58 @@ export async function mutualizeSlot(id: string, body: MutualizeBody): Promise<Mu
  * P4-266 — l'empreinte de la structure COURANTE d'un plan (SEASON ou période). Le signal
  * « structure modifiée » : si elle diverge du `snapshotHash` figé d'une version, le planning est
  * périmé (à régénérer) ; si elle l'égale, rien à régénérer (bouton « Régénérer » grisé). `null`
- * quand la structure ne peut pas être bâtie (le backend tranche, le front ne re-dérive rien). */
-export const getStructureHash = (planId: string): Promise<{ currentStructureHash: string | null }> =>
-  api.get(`schedule_plans/${planId}/structure-hash`).json<{ currentStructureHash: string | null }>();
+ * quand la structure ne peut pas être bâtie (le backend tranche, le front ne re-dérive rien).
+ * `unsavedSettings` : un réglage du planning diffère de sa version chargée — ce que « Charger » perdrait. */
+interface StructureHash { currentStructureHash: string | null; unsavedSettings: boolean }
+export const getStructureHash = (planId: string): Promise<StructureHash> =>
+  api.get(`schedule_plans/${planId}/structure-hash`).json<StructureHash>();
 /**
  * Les écarts NOMMÉS d'une version de plan de FERMETURE vs le socle pointé (P2-44 PR-5). Lecture pure
  * re-appelable ; le backend calcule, le front présente. Réponse JSON simple (pas une collection).
  */
 export const getSocleDeviation = (scheduleId: string): Promise<SocleDeviation> => api.get(`schedules/${scheduleId}/socle-deviation`).json<SocleDeviation>();
 
+/** Une ligne de ce que change une validation (lot 5) : une famille de réglages, ou les séances déplacées
+ *  (`ScheduleSlotTemplate`, pour information : `cold` toujours faux). */
+export interface ValidateChange {
+  family: string;
+  count: number;
+  cold: boolean;
+}
+
+/** Lot 5 — une équipe dont le coach principal change, et le coach qui tiendra ses séances (null : l'équipe n'a plus
+ *  de coach principal). */
+export interface ValidateCoachChange {
+  teamId: string;
+  teamName: string;
+  coachId: string | null;
+  coachName: string | null;
+  /** Lot 12 — le nombre de séances de l'équipe que ce changement touche. */
+  sessions: number;
+}
+
 /** P2-52 — combien de matchs perdront leur salle si l'on VALIDE ce planning (gymnase disparu),
- * et combien parmi eux sont déjà déclarés à la fédération. Même prédicat que la gâchette. */
+ * et combien parmi eux sont déjà déclarés à la fédération. Même prédicat que la gâchette.
+ * Lot 5 — ce qui change par rapport au planning en vigueur, et le jeton de la liste vue (« Valider ces
+ * modifications » le renvoie en confirmant). Aucun planning de période n'est supprimé (ADR-0008). */
 export interface ValidateImpact {
   orphanedFixtures: number;
   declaredOrphanedFixtures: number;
+  changes: ValidateChange[];
+  changesToken: string;
+  coachChanges: ValidateCoachChange[];
 }
 
 export const getValidateImpact = (scheduleId: string): Promise<ValidateImpact> => api.get(`schedules/${scheduleId}/validate-impact`).json<ValidateImpact>();
 export const getDiagnostics = (scheduleId: string): Promise<Diagnostic[]> => collection<Diagnostic>("schedule_diagnostics", { scheduleId });
-export const getTeams = (): Promise<Team[]> => collectionAll<Team>("teams");
-export const getVenues = async (): Promise<Venue[]> => sortByName(await collectionAll<Venue>("venues"));
 /**
- * Les créneaux de la COUCHE d'une version : le socle (aucun filtre → le provider
- * restreint à `schedulePlanId IS NULL`) ou la grille que possède un plan de période
- * (#8). Sans ce filtre, l'écran affichait les cases vides de la SAISON sur un planning
+ * Les créneaux de la COUCHE d'une version : la grille du planning de saison ou celle que possède un plan de période
+ * (#8) ; le serveur exige le plan visé. Sans ce filtre, l'écran affichait les cases vides de la SAISON sur un planning
  * de période, alors que l'export PDF remis aux coachs listait celles de la période :
  * deux vues du même planning qui ne coïncidaient pas.
  */
-export const getTrainingSlots = (schedulePlanId: string | null): Promise<VenueTrainingSlot[]> =>
-  collectionAll<VenueTrainingSlot>("venue_training_slots", null === schedulePlanId ? undefined : { schedulePlanId });
-export const getCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
+export const getTrainingSlots = (schedulePlanId: string): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots", { schedulePlanId });
 export const getCategories = (): Promise<Category[]> => collectionAll<Category>("sport_categories");
-export const getTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
-export const getCoachPlayers = (): Promise<CoachPlayerMembership[]> => collectionAll<CoachPlayerMembership>("coach_player_memberships");
 /** Toutes les contraintes du club — le wrap de créneau (F1) filtre côté client celles qui
  *  s'appliquent au créneau sélectionné (composition, pas de calcul serveur). */
 export const getConstraints = (): Promise<Constraint[]> => collectionAll<Constraint>("constraints");

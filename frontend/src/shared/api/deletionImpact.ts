@@ -19,18 +19,47 @@ export interface DeletionImpactLine {
   many: string;
 }
 
+/** Un planning qu'une suppression touche (chantier « bulle », PR 2) — compté par le serveur. */
+export interface DeletionImpactPlan {
+  planId: string;
+  name: string;
+  finished: boolean;
+  sessions: number;
+  settings: number;
+  /** Parmi `settings`, les règles de l'objet que le planning perd : la cause d'un planning touché sans séance. */
+  rules: number;
+}
+
+/** Lot 6, PR 2 — une séance verrouillée qu'une suppression emporte de toutes les versions du planning (« 18:00 », jour ISO). */
+export interface LockedSession {
+  teamName: string;
+  dayOfWeek: number;
+  startTime: string;
+}
+
 export interface DeletionImpact {
-  /** Le serveur REFUSERA le geste (équipe engagée) : ne pas l'offrir. */
+  /** Le serveur REFUSERA le geste : ne pas l'offrir. Depuis le lot 6 (PR 2), toujours faux pour une équipe, un gymnase ou un coach. */
   blocked: boolean;
   reason: string | null;
   lines: DeletionImpactLine[];
-  /** Séances touchées vivant dans une version EN VIGUEUR. */
-  slotsInForce: number;
   /**
-   * P4-270 : matchs déjà PLACÉS dans ce gymnase (PLACED/SUBMITTED/VALIDATED) qui redeviendront
-   * « à placer » à sa disparition. `declaredFixtures` en est le sous-ensemble.
+   * Chaque planning touché, période terminée comprise, dans l'ordre servi (planning de saison, puis par date de début) :
+   * séances de l'objet dans sa version en vigueur (à défaut chargée), autres lignes, « terminé ». Vide pour un créneau.
+   */
+  plans: DeletionImpactPlan[];
+  /**
+   * Les matchs qui désignent ce gymnase, quel que soit leur stade : tous redeviendront « à placer » à sa disparition.
+   * `declaredFixtures` et `playedFixtures` en sont des sous-ensembles. Zéro hors gymnase.
    */
   placedFixtures: number;
-  /** DOC-2 : matchs déjà déclarés à la fédération qui perdront leur salle (sous-ensemble de placedFixtures). */
+  /** Parmi eux, ceux déjà déclarés à la fédération, à re-soumettre. */
   declaredFixtures: number;
+  /** Parmi eux, ceux dont la date est passée. */
+  playedFixtures: number;
+  /** Lot 6, PR 2 : la suppression emporte quelque chose — la fenêtre demande d'écrire « supprimer », le serveur exige `confirmToken`. */
+  strong: boolean;
+  /** L'empreinte de cette annonce, renvoyée à la suppression (`?confirm=`). */
+  confirmToken: string;
+  /** Les séances verrouillées que la suppression d'un créneau emporte, sans doublon entre versions ; vide hors créneau. */
+  lockedSessions: LockedSession[];
 }

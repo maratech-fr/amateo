@@ -17,13 +17,15 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Service\CoachDoubleBookingDetector;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -59,6 +61,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class CoachDoubleBookingTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -252,11 +255,11 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $a = $this->reserve($ctx, $ctx['teamA'], $ctx['venue1'], 2, '17:00', 90);
         $b = $this->reserve($ctx, $ctx['teamB'], $ctx['venue1'], 2, '17:00', 90);
         // Même case : seul un groupe DÉCLARÉ prête ses coachs (décision fondateur 2026-10-30).
-        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setCommonSessions(1);
+        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
         foreach ([$ctx['teamA'], $ctx['teamB']] as $teamId) {
-            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($teamId));
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setBlockId($block->getId())->setTeamId($teamId));
         }
         $this->em->flush();
         $maximeOff = $this->unavailability($ctx, ['unavailableDays' => [2]]); // Maxime (teamA) bloqué mardi
@@ -339,11 +342,11 @@ final class CoachDoubleBookingTest extends KernelTestCase
     public function testADeclaredGroupLendsItsCoaches(): void
     {
         ['ctx' => $ctx, 'reservations' => $reservations] = $this->seedSameCase();
-        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setCommonSessions(1);
+        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
         foreach ([$ctx['teamA'], $ctx['teamB']] as $teamId) {
-            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($teamId));
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setBlockId($block->getId())->setTeamId($teamId));
         }
         $this->em->flush();
 
@@ -436,7 +439,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
 
         $venueIds = [];
         foreach (['Gymnase Un', 'Gymnase Deux'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $this->em->flush();
             $venueIds[] = $venue->getId();
@@ -466,9 +469,10 @@ final class CoachDoubleBookingTest extends KernelTestCase
                 ->setSeasonId($seasonId)
                 ->setSportCategoryId($category->getId())
                 ->setPriorityTierId($tier->getId())
-                ->setName($name)
-                ->setSessionsPerWeek(2);
+                ->setName($name);
             $this->em->persist($team);
+            $this->em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
             $this->em->flush();
             $teamIds[] = $team->getId();
         }
@@ -500,11 +504,12 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId']);
         $constraint->setSeasonId($ctx['seasonId']);
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Maxime indisponible');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($ctx['coachId']);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['coachId' => $ctx['coachId'], ...$config]);
         $constraint->setIsActive($isActive);
         $this->em->persist($constraint);
@@ -525,11 +530,12 @@ final class CoachDoubleBookingTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($ctx['clubId']);
         $constraint->setSeasonId($ctx['seasonId']);
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Indisponibilité');
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['coachId' => $coachId, ...$config]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -552,9 +558,10 @@ final class CoachDoubleBookingTest extends KernelTestCase
             ->setSeasonId($model->getSeasonId())
             ->setSportCategoryId($model->getSportCategoryId())
             ->setPriorityTierId($model->getPriorityTierId())
-            ->setName($name)
-            ->setSessionsPerWeek(2);
+            ->setName($name);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team->getId();
@@ -565,7 +572,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
      */
     private function thirdVenue(array $ctx): string
     {
-        $venue = (new Venue)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Gymnase Trois')->setSource('manual');
+        $venue = $this->newVenue($ctx['clubId'], $ctx['seasonId'], 'Gymnase Trois');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -574,7 +581,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
 
     private function createCoach(string $clubId, string $seasonId, string $firstName): string
     {
-        $coach = (new Coach)->setClubId($clubId)->setSeasonId($seasonId)->setFirstName($firstName)->setLastName('Dupont');
+        $coach = $this->newCoach($clubId, $seasonId, $firstName, 'Dupont');
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -595,7 +602,7 @@ final class CoachDoubleBookingTest extends KernelTestCase
     {
         $reservation = (new Reservation)
             ->setClubId($ctx['clubId'])
-            ->setSeasonId($ctx['seasonId'])
+            ->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))
             ->setTeamId($teamId)
             ->setVenueId($venueId)
             ->setDayOfWeek($dayOfWeek)

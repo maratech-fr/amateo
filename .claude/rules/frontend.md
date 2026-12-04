@@ -161,6 +161,10 @@ paths:
   nominative des pages de route de `app/routes.tsx`) ; `Spinner` inline / `FullPageSpinner` de page ;
   `snapshotFile` (`shared/lib/fileSnapshot.ts`) fige un `File` en mémoire avant envoi
   (`ERR_UPLOAD_FILE_CHANGED` déguisé en « Problème de connexion »).
+- **Équipe, gymnase, coach et leurs liens : une seule déclaration, `shared/structure/`** (types,
+  clés `["structure", …]`, hooks, appels `list*`) — jamais une seconde lecture de la collection ni
+  une clé de cache à soi, sinon une écriture du Wizard n'arrive plus aux autres écrans. Gardé par
+  `frontend/src/test/structureSingleReadGuard.test.ts`.
 - **Couleurs = tokens du thème** (`text-warning`, `text-muted-foreground`, `bg-muted`,
   `border-border`…), jamais un `#hex` ni une classe sans jeton. `PRODUCT_ACCENT`
   (`shared/lib/product.ts`) est la SEULE maison d'un hex d'accent produit ; les accents statiques
@@ -188,7 +192,7 @@ paths:
   arrondi recodé. Garde : `pillPrimitiveGuard.test.ts` (forme `rounded-full text-xs` + classe de TON
   sur une ligne ; les pastilles neutres `bg-muted`/`border-border` échappent à la garde, la revue les
   tient ; exemptions nominatives dans le test). Hors portée délibérée : les quatre indices de chargement restés en TEXTE
-  (`ClubPage` § statistiques et § offres, `PeriodTeams`, `PeriodVenues`).
+  (`ClubPage` § statistiques et § offres, `PeriodVenueGrid`).
 - **Un `onError` de mutation (toast d'erreur) vit UNE fois, au NIVEAU HOOK** (`useMutation({
   onError })`), jamais passé à `mutate(vars, { onError })` : le filet global `MutationCache.onError`
   (`shared/lib/queryClient.ts`) ne se désarme que sur le `onError` du hook, un toast posé au
@@ -273,6 +277,10 @@ Primitives dans `src/shared/session/` et `shared/components/ui/`, jamais réécr
   (`isManagementRole`), le serveur reste seul juge.
 - `ManagerOnly` — masque ses enfants (absents du DOM, jamais grisés) pour un Membre : boutons
   d'écriture, « Copier le lien », relance, envoi.
+- `useCanWrite()` / `SeasonWriteOnly` (`shared/session/canWrite.ts`, `ManagerOnly.tsx`) — comme
+  `useCanManage` / `ManagerOnly`, et masqués aussi dans une saison archivée (le serveur y refuse l'écriture, 409).
+  Pour tout geste d'écriture sur la structure d'une saison (équipes, gymnases, coachs, fenêtres de match) ;
+  `ManagerOnly` reste pour un geste qui ne dépend pas de la saison (réglages du club, membres).
 - `ReadOnlyNotice` — bandeau « Consultation : réservé aux gestionnaires » (texte dans
   `SESSION_TEXTS`) sur chaque écran de SAISIE ; pas sur les écrans de lecture (Accueil, Planning,
   Consulter, Conflits…).

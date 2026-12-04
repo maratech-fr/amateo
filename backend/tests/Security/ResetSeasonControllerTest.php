@@ -16,6 +16,8 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ScheduleStatus;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use App\Tests\VerifiesRegistration;
 use DateTimeImmutable;
@@ -36,6 +38,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class ResetSeasonControllerTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
 
@@ -68,16 +71,13 @@ final class ResetSeasonControllerTest extends WebTestCase
         self::assertInstanceOf(Season::class, $season);
 
         // Venue + its weekly slot (venueId is a plain string column, no FK cascade).
-        $venue = new Venue;
-        $venue->setClubId($clubId);
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Gymnase');
-        $venue->setSource('manual');
+        $venue = $this->newVenue($clubId, $season->getId(), 'Gymnase');
         $em->persist($venue);
         $em->flush();
         $slot = new VenueTrainingSlot;
         $slot->setClubId($clubId);
         $slot->setSeasonId($season->getId());
+        $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $slot->setVenueId($venue->getId());
         $slot->setDayOfWeek(2);
         $slot->setStartTime(new DateTimeImmutable('18:00'));
@@ -160,7 +160,7 @@ final class ResetSeasonControllerTest extends WebTestCase
     public function testResetRequiresAManagementRole(): void
     {
         [, , $clubId] = $this->register('RSTB');
-        $editorToken = $this->addActiveMember($clubId, 'editor');
+        $editorToken = $this->addActiveMember($clubId, 'member');
 
         // Active member of the club, but not a management role → 403.
         $this->client->request('DELETE', '/api/reset-season', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $editorToken]);
@@ -170,7 +170,7 @@ final class ResetSeasonControllerTest extends WebTestCase
     public function testResetAsOwnerIsAllowed(): void
     {
         [, , $clubId] = $this->register('RSTC');
-        $ownerToken = $this->addActiveMember($clubId, 'owner');
+        $ownerToken = $this->addActiveMember($clubId, 'admin');
 
         $this->client->request('DELETE', '/api/reset-season', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $ownerToken]);
         self::assertResponseIsSuccessful();
@@ -189,11 +189,7 @@ final class ResetSeasonControllerTest extends WebTestCase
         self::assertInstanceOf(Season::class, $season);
 
         for ($i = 0; $i < $count; ++$i) {
-            $venue = new Venue;
-            $venue->setClubId($clubId);
-            $venue->setSeasonId($season->getId());
-            $venue->setName(\sprintf('Gymnase %d', $i));
-            $venue->setSource('manual');
+            $venue = $this->newVenue($clubId, $season->getId(), \sprintf('Gymnase %d', $i));
             $em->persist($venue);
         }
         $em->flush();

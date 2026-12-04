@@ -12,6 +12,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\VenueTrainingSlotInput;
 use App\Entity\VenueTrainingSlot;
 use App\State\Processor\VenueTrainingSlotStateProcessor;
@@ -27,6 +30,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Delete,
 ], input: VenueTrainingSlotInput::class, paginationEnabled: true, paginationItemsPerPage: 30, provider: VenueTrainingSlotStateProvider::class, processor: VenueTrainingSlotStateProcessor::class)]
 #[ApiFilter(SearchFilter::class, properties: ['venueId' => 'exact', 'seasonId' => 'exact'])]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class VenueTrainingSlotResource
 {
     #[Groups(['read'])]
@@ -60,9 +64,9 @@ class VenueTrainingSlotResource
     #[Groups(['read'])]
     public ?string $groupLabel = null;
 
-    /** Period-editable structure: null = permanent seasonal slot; set = a slot scoped to that period (additive). */
+    /** Le planning dont la grille porte le créneau, planning de saison compris. */
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     public static function fromEntity(VenueTrainingSlot $entity): self
     {

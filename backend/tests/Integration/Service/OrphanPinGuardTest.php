@@ -8,6 +8,7 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -15,21 +16,22 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
-use App\Enum\VenuePeriodMode;
+use App\Plans\PlanComposition;
 use App\Service\OrphanPinGuard;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -56,6 +58,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class OrphanPinGuardTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -113,10 +116,10 @@ final class OrphanPinGuardTest extends WebTestCase
         // Gymnase fermé le mardi 2025-10-21 de la période ; la réservation du mardi 18:00
         // (un créneau qui EXISTE dans la grille) devient orpheline par cette fermeture.
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName('Gymnase réquisitionné')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($this->venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($this->entryId);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => '2025-10-21', 'endDate' => '2025-10-21']);
         $this->em->persist($constraint);
@@ -171,13 +174,7 @@ final class OrphanPinGuardTest extends WebTestCase
     public function testAPinOnADisabledVenueNoLongerBlocksTheGeneration(): void
     {
         $this->em->persist($this->slotTemplate(2, '18:00', LockLevel::HARD)); // le créneau que la période possède
-        $override = new VenuePeriodOverride;
-        $override->setClubId($this->club->getId());
-        $override->setSeasonId($this->season->getId());
-        $override->setSchedulePlanId((string) $this->overlay->getSchedulePlanId());
-        $override->setVenueId($this->venue->getId());
-        $override->setMode(VenuePeriodMode::DISABLED);
-        $this->em->persist($override);
+        $this->venueLine((string) $this->overlay->getSchedulePlanId())->setParticipating(false);
         $this->em->flush();
 
         self::assertNull(
@@ -418,6 +415,10 @@ final class OrphanPinGuardTest extends WebTestCase
         // Contre-épreuve du cas précédent : même overlay, épinglage qui retombe bien.
         $this->em->persist($this->slotTemplate(2, '18:00', LockLevel::HARD));
         $this->em->flush();
+        // Lot 6, PR 4 : un planning où aucune équipe ne participe est bloqué. L'équipe du décor, créée après la naissance
+        // des vacances, y arrive décochée (bulle) : le gestionnaire la coche, sans quoi le refus serait celui-là.
+        self::getContainer()->get(PlanComposition::class)->lineOf($this->planId, '11111111-1111-4111-8111-111111111111')->setParticipating(true);
+        $this->em->flush();
         $overlayId = $this->overlay->getId();
 
         $this->client->request('POST', '/api/schedules/' . $overlayId . '/generate', [], [], $this->headers());
@@ -451,11 +452,10 @@ final class OrphanPinGuardTest extends WebTestCase
         $this->em->persist($this->season);
         $this->em->flush();
 
-        $this->venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName('Halle Coubertin')->setSource('manual')->setIsActive(true);
+        $this->venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Halle Coubertin')->setIsActive(true);
         $this->em->persist($this->venue);
         // Grille de SAISON : un seul créneau, mardi 18:00 — la période en héritera.
-        $this->em->persist((new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+        $this->em->persist((new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($this->venue->getId())->setDayOfWeek(2)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(1));
         $this->em->flush();
@@ -479,6 +479,8 @@ final class OrphanPinGuardTest extends WebTestCase
 
     private function slotTemplate(int $dayOfWeek, string $startTime, LockLevel $lockLevel): ScheduleSlotTemplate
     {
+        $this->ensureFileTeam();
+
         return (new ScheduleSlotTemplate)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setScheduleId($this->overlay->getId())
@@ -490,6 +492,8 @@ final class OrphanPinGuardTest extends WebTestCase
 
     private function reservation(int $dayOfWeek, string $startTime): Reservation
     {
+        $this->ensureFileTeam();
+
         return (new Reservation)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSchedulePlanId($this->planId)
@@ -508,10 +512,10 @@ final class OrphanPinGuardTest extends WebTestCase
     private function closureOnEntry(string $name, string $startDate, string $endDate, string $carrierEntryId): Constraint
     {
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName($name)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($this->venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($carrierEntryId);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $startDate, 'endDate' => $endDate]);
 
@@ -525,11 +529,16 @@ final class OrphanPinGuardTest extends WebTestCase
      */
     private function mask(array $dayOverrides): void
     {
-        $override = (new VenuePeriodOverride)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($this->planId)->setVenueId($this->venue->getId())
-            ->setDayOverrides($dayOverrides);
-        $this->em->persist($override);
+        $this->venueLine($this->planId)->setDayOverrides($dayOverrides);
+    }
+
+    /** La ligne du gymnase de ce fichier dans un plan de période (lot 4, PR 3b), posée par la porte. */
+    private function venueLine(string $planId): PlanVenue
+    {
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($this->season->getId());
+
+        return $composition->venuesOf($planId)[$this->venue->getId()];
     }
 
     /** Une AUTRE entrée de période du club/saison, porteuse d'une fermeture transversale. */
@@ -544,6 +553,14 @@ final class OrphanPinGuardTest extends WebTestCase
         return $entry->getId();
     }
 
+    /** L'équipe que les épinglages désignent existe (clé `(team_id, club_id)`) : posée par `seedTeam` si le cas ne l'a pas nommée. */
+    private function ensureFileTeam(): void
+    {
+        if (!$this->em->find(Team::class, '11111111-1111-4111-8111-111111111111') instanceof Team) {
+            $this->seedTeam('Équipe du décor');
+        }
+    }
+
     /** L'équipe portée par les épinglages de ce fichier (teamId hardcodé) — pour que le message la NOMME. */
     private function seedTeam(string $name): void
     {
@@ -553,9 +570,10 @@ final class OrphanPinGuardTest extends WebTestCase
             ->setSportCategoryId('99999999-9999-4999-8999-999999999999')
             ->setPriorityTierId(1)
             ->setName($name)
-            ->setSessionsPerWeek(1)
             ->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
         $this->em->flush();
     }
 

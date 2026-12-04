@@ -9,9 +9,11 @@ use App\Entity\ClubUser;
 use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\SeasonStatus;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -35,6 +37,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class SlotMoveCarriesReservationsTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -118,19 +122,20 @@ final class SlotMoveCarriesReservationsTest extends WebTestCase
     /** @return array{0: string, 1: string} [slotId, reservationId] */
     private function slotWithReservation(int $dayOfWeek, string $start): array
     {
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName('Matéo')->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Matéo');
         $this->em->persist($venue);
         $this->em->flush();
 
-        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venue->getId())->setDayOfWeek($dayOfWeek)
             ->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(1);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
 
-        $reservation = (new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+        $reservation = (new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setTeamId('11111111-1111-4111-8111-111111111111')->setVenueId($venue->getId())
             ->setDayOfWeek($dayOfWeek)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
         $this->em->flush();
 

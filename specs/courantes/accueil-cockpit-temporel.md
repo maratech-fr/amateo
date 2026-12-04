@@ -39,12 +39,12 @@ travail préliminaire des calendriers secondaires.
    │   COCKPIT (accueil) — débloqué par la génération    │
    │   bandeau (socle) · calendrier d'exceptions · radar  │
    └──────┬───────────────────────────────┬──────────────┘
-          │ clic date / « Adapter »         │ « Rouvrir » le socle
+          │ clic date / « Adapter »         │ « Retravailler » le socle
           ▼                                 ▼
    ┌──────────────────────┐      ┌──────────────────────────────┐
    │  WIZARD mode PÉRIODE   │      │  WIZARD mode LIBRE            │
-   │  → overlay (2ndaire)   │      │  ⚠ 1er 2ndaire = fige le socle│
-   │  structure verrouillée │      │  ⚠ modifier = détruit les 2nd │
+   │  → overlay (2ndaire)   │      │  1er 2ndaire = copie du socle │
+   │  structure verrouillée │      │  modifier ne détruit rien      │
    └──────────┬───────────┘      └──────────────┬───────────────┘
               │ valider                          │ valider
               ▼                                  ▼
@@ -82,54 +82,25 @@ adapté, borné à une période**, qui **surcharge** la base uniquement sur ces 
 > (overlays) sont **construits par-dessus** : ils héritent de sa structure (équipes / salles /
 > coachs) et de ses contraintes permanentes.
 
-**Conséquence : modifier le socle invalide ce qui repose dessus.** Les overlays ont été calculés
-contre le socle ; si on le change, ils ne valent plus.
+**Conséquence : un planning de période naît d'une copie du socle, puis vit dans sa bulle**
+([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Modifier ou valider le socle
+ensuite ne supprime aucun planning de période et n'en change ni les séances ni la grille. Il n'y a
+donc ni gel du socle, ni confirmation destructive : « Rouvrir » n'existe plus (un planning validé se
+retravaille), et la validation d'un planning de saison annonce ce qui change, sans rien supprimer.
 
-**Mais le coût est PROGRESSIF — pas un gel brutal à la validation :**
-- **Tant qu'aucun calendrier secondaire n'existe** (typiquement en **début de saison** — les
-  contraintes coach arrivent encore le 12 septembre), on **remanie le socle librement**, sans
-  friction : **rien ne dépend encore de lui**. Le figer de force serait absurde.
-- **Dès que des secondaires existent**, « Rouvrir » devient **coûteux** : ça **supprime les
-  calendriers secondaires concernés** → **confirmation proportionnée**, qui les **nomme**. Zéro
-  concerné = zéro confirmation ; sinon avertissement à la hauteur.
+> Au dialogue de validation du planning de saison, une phrase dit que les plannings de période
+> gardent leurs règles, leur grille et leurs séances ; à l'étape Génération d'un premier planning
+> de période, un avis dit qu'il part d'une copie du planning de saison. Une période porte sa copie des règles et
+> des passerelles, prise à sa naissance : rien de ce que le planning de saison devient ensuite ne la change.
 
-> **Portée bornée — ce n'est PAS « tous les secondaires »** (ADR-0002 inv. 14) : seules partent
-> les périodes **entièrement à venir**. Le pivot est la date de **début** — « rien du passé, rien
-> de ce qui est en cours ». Une période déjà commencée **survit** à la réouverture du socle. Sont
-> concernées les périodes qui **portent un plan**, **validé ou non** (une période « Adaptée » mais
-> jamais générée compte). Référence normative :
-> [`planning-lifecycle-validated.md`](planning-lifecycle-validated.md) §6.
-
-> **Le gel est donc DE FACTO, pas une serrure.** On ne verrouille pas la base par un état ; on
-> **arrête d'y toucher parce que ça coûterait les overlays** — pas parce que c'est interdit.
-
-**Deux avertissements symétriques matérialisent ce coût — les seuls garde-fous nécessaires :**
-1. **À la création du PREMIER calendrier secondaire** → ⚠ « Ceci **fige** ton planning de saison :
-   à partir de maintenant, le modifier supprimera tes plannings de période. Ton socle est-il
-   prêt ? » — c'est le **moment de bascule** où la base devient **porteuse**. On le **rend visible**
-   (sinon la bascule serait silencieuse).
-2. **À la modification du socle quand des secondaires à venir existent** → ⚠ « Ceci **supprime**
-   ces calendriers secondaires (à refaire) », la liste à l'appui. Ceux déjà commencés n'y sont pas.
-
-Le premier **annonce** le gel au bon moment ; le second **protège** contre la perte. C'est tout —
-pas d'état « verrouillé » à gérer, juste ces deux confirmations.
-
-> **Ex.** 8 sept, **0 overlay** : le coach U15 se libère le jeudi → « Rouvrir » le socle, **aucune
-> friction**, on régénère. 3 mars, **4 overlays** (Toussaint, Noël, 2 fermetures) : « Rouvrir »
-> avertit « **ceci supprime 4 calendriers secondaires** » → en pratique on n'y touche plus.
-
-C'est cohérent avec la vraie vie du club : la semaine type se **stabilise** en début de saison
-(quelques itérations), puis tient toute l'année ; ce sont les **exceptions** (vacances,
-fermetures, événements) qui bougent ensuite — plus la base.
-
-**Ça réutilise le cycle de vie existant** (`planning-lifecycle-validated.md`) : **« Rouvrir » =
-`reopen`**. La seule chose à ajouter : la réouverture **liste et supprime les plans de période
-non commencés** — **silencieuse s'il n'y en a pas**, avec confirmation sévère sinon (409
-`overlays_exist` puis rejeu avec `confirmDeleteOverlays: true`). La destruction va **de bout en
-bout** : versions, plan, et tous les réglages ancrés au plan (grille copiée, réservations, modes
-gymnase, overrides d'équipes et de contraintes) — **l'entrée de calendrier survit** et retombe
-« à traiter » au radar. Le work-loop « générer → ajuster → régénérer » vit surtout **avant** que
-des secondaires existent.
+**Ça réutilise le cycle de vie existant** (`planning-lifecycle-validated.md`) : le socle en vigueur
+se **retravaille** (`rework`, version de travail ; « Rouvrir » n'existe plus, pour aucun plan). Ce que change
+la validation est annoncé (`validate-impact`), sans jamais supprimer un **plan
+de période** : ni jeton ni confirmation, chaque planning vit dans sa bulle
+([ADR-0008](../../docs/architecture/adr-0008-planning-bubble.md)). Rien ne se détruit : les
+versions, le plan et tous les réglages ancrés au plan (grille copiée, réservations, modes
+gymnase, overrides d'équipes et de contraintes) restent, l'entrée de calendrier aussi. Le
+work-loop « générer → ajuster → régénérer » vit surtout **avant** que des secondaires existent.
 
 ## 2ter. Le socle débloque le cockpit (le plancher d'abord)
 
@@ -144,7 +115,7 @@ D'où le parcours, en **deux seuils** (ADR-0002 — `/api/me` les expose ensembl
   jusqu'à ce que le plan de saison porte **au moins une version terminée**
   (`seasonPlan.hasFinishedVersion`, inv. 8/16).
 - **Seuil 1 — le plan a généré → l'accueil devient le cockpit.** Le critère est **dérivé** des
-  versions du plan et **indépendant du pointeur** : rouvrir un planning ne re-verrouille donc
+  versions du plan et **indépendant du pointeur** : retravailler un planning ne re-verrouille donc
   **jamais** le cockpit et ne renvoie personne à l'onboarding.
 - **Seuil 2 — le plan pointe une version** (`seasonPlan.chosenScheduleId ≠ null`, inv. 13) → les
   fonctions qui se **bâtissent sur le calendrier de base** se débloquent : **matchs** et
@@ -246,8 +217,8 @@ secondaire.
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
 │  BANDEAU · Planning de saison — Validé   [ Ouvrir ▸ ] [ Modifier les données du club ] │
-│  (Ouvrir = grille en lecture seule, avec son propre « Rouvrir » destructeur ·        │
-│   Modifier les données du club = complète équipes/gymnases/coachs SANS rouvrir)      │
+│  (Ouvrir = grille en lecture seule, avec son propre « Retravailler » ·                  │
+│   Modifier les données du club = complète équipes/gymnases/coachs SANS retravailler)  │
 ├──────────────────────────────────────────────┬────────────────────────────┤
 │  CALENDRIER (mois entier · jour courant ⭕ · navigable) │  RADAR — à traiter │
 │  (montre les ÉVÉNEMENTS, pas la semaine type)  │                             │
@@ -268,17 +239,15 @@ secondaire.
 score du solveur ne s'affiche nulle part** (décision fermée, `etat-des-lieux.md` §2).
 - **« Ouvrir »** → l'**écran de consultation** (grille lecture seule) — **le même écran** qui
   sert aussi à consulter les calendriers secondaires (§6ter). Pas de zones d'édition ; les entités
-  sont visibles, non modifiables. C'est là, et seulement là, que vit **« Rouvrir »** pour changer
-  le socle (mode libre) : **libre tant qu'il n'y a pas encore de calendrier secondaire** (début de
-  saison) ; sinon **destructeur** — ça supprime les secondaires **encore à venir** (les périodes
-  déjà commencées survivent, §2bis) → **confirmation proportionnée** (cf. coût progressif §2bis).
-  En routine (saison lancée), on n'y touche plus.
+  sont visibles, non modifiables. C'est là, et seulement là, que vit **« Retravailler »** pour changer
+  le socle (mode libre) ; il ne supprime aucun calendrier secondaire (§2bis). En routine
+  (saison lancée), on n'y touche plus.
 - **« Modifier les données du club »** (P4-268, rendu **seulement socle validé**) → ouvre le
-  wizard sur l'étape Équipes **sans rouvrir** : un geste **séparé et non destructeur**, pour
+  wizard sur l'étape Équipes **sans retravailler** : un geste **séparé et non destructeur**, pour
   compléter le modèle (coach déclaré tard, équipe, gymnase) pendant que le planning de saison
   reste en vigueur. Contraintes et Génération y restent verrouillées, et la grille des créneaux
   d'entraînement passe en lecture seule — les créneaux et les contraintes sont ce qui reste
-  derrière « Rouvrir ». Détail mécanique : `frontend/docs/frontend-features.md` §6.6bis.
+  derrière « Retravailler ». Détail mécanique : `frontend/docs/frontend-features.md` §6.6bis.
 
 **Calendrier** = **la couche des événements / exceptions**, **PAS la semaine type** (elle est la
 base, accessible derrière le bandeau — inutile de la redessiner). Il montre **uniquement ce qui
@@ -350,6 +319,15 @@ Une to-do n'est pas un inventaire. Trois règles :
   calendrier. Une seule version validée seule = marque sans carte. « J'ai vu » et « Reprendre »
   sont des écritures (`<ManagerOnly>`) ; « Voir le planning » reste ouvert au Membre. « Validé
   automatiquement » ne s'affiche que dans « Tous les plannings ».
+- **« La structure du club a changé : ce planning est à revoir. »** (ADR-0008, décision 3) : le BACKEND sert
+  `structureChanged` sur chaque plan (`SchedulePlanResource`, lu en SQL ; faux pour une période terminée) ; le
+  radar affiche une carte par plan marqué, **planning de saison compris** (`StructureChangedCard`), et `/planning`
+  un bandeau unique (`ReviewBanner`, pour tout planning, saison comme période), planning validé compris. Quand ce bandeau s'affiche, le bandeau « périmé »
+  ne dit plus « vos données ont changé » (un seul bandeau porte le fait ; la retouche à la main reste dite,
+  `stalenessMessage({structureMarked})`). La carte porte « Voir le planning » (la version retenue du plan, tous rôles) et
+  aucun « J'ai vu » : la marque ne s'éteint que par « Ne pas retravailler le planning », la validation ou une version
+  réussie (`planning-lifecycle-validated.md` §3.1). Limite : un plan marqué sans version retenue (période en préparation)
+  n'a pas le bouton. La pastille « À revoir » du bandeau de saison suit `review`, servi par `pending-changes`.
 - **La carte de couverture est repliée par défaut** ; les autres gardent leur action visible —
   tout replier mettait chaque geste du radar à deux clics sans raccourcir ce qui est réellement
   long (les N puces de semaine). L'en-tête (titre, dates, compteur « x/y couvertes ») reste
@@ -419,11 +397,9 @@ porte une case « garder les créneaux habituels » (`CoachWish.keepSeasonSlots`
 non coché) — le coach souhaite conserver ses créneaux du planning de SAISON pour cette semaine de
 vacances, sans que la page ne lui montre jamais ces horaires. Un souhait de plus, zéro effet
 solveur ici ; coché, il se voit dans la todo-list (pastille `StatusPill`) et le récap de la page
-publique. **Valider ou rouvrir le socle emporte aussi la collecte des vacances À VENIR** (campagne,
-doléances, mutualisations — jamais une vacance déjà commencée, même pivot que la destruction des
-plannings de période) : la confirmation annonce le nombre de doléances déjà reçues qui partiront
-avec, et qu'il faudra relancer la collecte (`FutureHolidayCollectePurger`, détail
-[`planning-lifecycle-validated.md`](planning-lifecycle-validated.md) §6).
+publique. Au transfert, la règle « garder ses créneaux de saison » retient une photo des séances de l'équipe dans le planning de saison en vigueur ce jour-là ; transférer de nouveau la doléance la reprend. **La collecte des vacances à venir survit à la validation du socle** : une doléance modifiée avant la
+dernière validation qui a changé du froid porte la mention « Réponse donnée avant la modification du
+planning de saison » (détail [`planning-lifecycle-validated.md`](planning-lifecycle-validated.md) §6).
 
 **Chargement** : tant que les plans, les versions, les campagnes, les impacts de fermeture ou la
 zone scolaire sont en vol, le radar affiche un **squelette** (région live pour les lecteurs
@@ -490,7 +466,7 @@ saison en cours.
     que de partir en bloc en silence ; le plan de bloc porte déjà une version → le picker le
     **nomme**, garde « Continuer d'un bloc », et — si ce bloc n'est **pas validé** — propose une
     découpe destructive confirmée qui nomme sa portée (versions supprimées, réglages qui repartent
-    de la saison) ; un bloc **validé** n'offre pas ce bouton et renvoie vers Rouvrir→Supprimer ; le
+    de la saison) ; un bloc **validé** n'offre pas ce bouton : son texte d'aide dit de supprimer d'abord la période (la suppression annonce l'effacement du planning validé) puis de la recréer ; le
     bouton est désactivé, avec sa raison, pendant une génération en vol. Les deux surfaces qui
     ouvrent ce picker (« Ajuster »/« Adapter » une fermeture depuis la liste du jour, la carte
     d'indisponibilité du gymnase du radar) matérialisent l'entrée SEULEMENT à la confirmation —
@@ -550,7 +526,7 @@ saison en cours.
     ferme le dialogue et annonce « Fermeture re-datée du … au … » (jamais de mention du pivot
     socle ni de « à régénérer » dans ce toast, décision fermée `etat-des-lieux.md` §2) : la
     version pointée survit. Prolonger/raccourcir la fenêtre ne fait PAS, en soi, diverger
-    l'empreinte de structure (`buildForPeriodPlan` ne dépend des dates de l'entrée QUE via la
+    l'empreinte de structure (`buildForPlan` ne dépend des dates de l'entrée QUE via la
     sélection des contraintes datées retenues) — un re-datage qui ne fait entrer ni sortir aucune
     contrainte datée laisse `/planning` **MUET** ; c'est seulement si le re-datage en fait
     entrer/sortir une que le bandeau apparaît sur une version de travail — voir ci-dessous.
@@ -564,9 +540,9 @@ saison en cours.
     changée (empreinte ≠ snapshot — contrainte, gymnase, coach, créneau, équipe… une seule cause
     recouvre tout ce qui nourrit le solveur, y compris **rattacher un coach à une équipe**, qui
     entre désormais dans le payload). Un planning **VALIDÉ** (en vigueur, lecture seule) est
-    **MUET** : aucun signal, ni bandeau ni pastille — on le rouvre avant de régénérer
+    **MUET** : aucun signal, ni bandeau ni pastille — on le retravaille avant de régénérer
     (`stalenessMessage`, `frontend/src/features/planning/lib/staleness.ts`, consommé par
-    `PlanningPage.tsx`). Le même hash grise le bouton « Régénérer » quand il égale le snapshot.
+    `PlanningBanners.tsx`). Le même hash grise le bouton « Régénérer » quand il égale le snapshot.
   - **Sur une indisponibilité déjà découpée** (mère `closure` segmentée en début/milieu/fin,
     exclusif de `redatable`), « Modifier les dates de … » passe par un **aperçu puis
     confirmation** : le bouton s'intitule « Voir les effets » tant qu'aucun aperçu n'est chargé,
@@ -675,7 +651,7 @@ erreur silencieuse — résolu en générant l'overlay.
 > `seasonPlanChosen=false` : une fermeture est un fait déclaré, indépendant de l'existence d'un
 > calendrier à comparer, contrairement à `conflicts` (séances à replacer) qui, lui, dépend du
 > plan choisi. Surfacée dans les trois écrans concernés — créneau BARRÉ + libellé « Indispo du X
-> au Y — titre » au grain JOUR — sur les grilles Gymnases/Réserver, `PeriodVenues` et le récap.
+> au Y — titre » au grain JOUR — sur les grilles Gymnases/Réserver, `PeriodVenueGrid` et le récap.
 > Détail : [`frontend-wizard.md`](../../frontend/docs/frontend-wizard.md).
 
 ---
@@ -689,17 +665,17 @@ différents** :
 > **Structure éditable PAR PÉRIODE (F1) :** le mode période n'est plus « lecture seule ». Le
 > roster/les gymnases restent **hérités** (non ré-éditables comme entités), mais on peut
 > **surcharger la participation pour la fenêtre** — équipe **on/off** + **séances** — via un DIFF
-> sparse scopé **`schedulePlanId`** (`TeamPeriodOverride`, `ConstraintPeriodOverride` ; le socle
+> sparse scopé **`schedulePlanId`** (`PlanTeam` — servi par `/api/plan_teams` —, la coche des copies de règle — le `isActive` de la copie, servie par `/api/constraints?schedulePlanId=` ; le socle
 > n'est jamais touché). Les **créneaux** ne sont **pas** un diff : la période **possède sa grille**
 > (copie des créneaux de saison à la naissance du plan — voir la ligne Gymnases ci-dessous).
 > Modèle : [`../../docs/architecture/adr-0002-pattern-plan.md`](../../docs/architecture/adr-0002-pattern-plan.md) inv. 5.
 
 | Étape wizard | En mode période |
 |---|---|
-| Équipes | Roster **hérité** (non ré-éditable), mais **activable/désactivable** pour la période + **séances** surchargeables (champ 1–7, toggle = 0 séance). **Défaut conscient du type de période** : **reprise** (`holiday`) = **Fanion + importantes** (les 2 premiers rangs, S+A) pré-cochées, avec repli sur le meilleur rang réellement présent si le club n'a ni S ni A — la reprise n'est jamais vide ; **fermeture** (`closure`) = **tout le club actif** (structure verrouillée, les équipes loisir se décochent à la main). **Même règle matérialisée CÔTÉ SERVEUR** (P2-63 PR 5, D-e) : `PlanTeamSelectionSeeder::keptTeamIds` (maison unique) écrit ce défaut avant la 1ʳᵉ écriture d'un « Transférer au planning » sur un plan pas encore ouvert au wizard — miroir déclaré de `periodSeedSelection.ts`, parité mécanique gardée par `PeriodSeedSelectionMirrorParityTest`. |
-| Gymnases | **La période possède SA grille** : les créneaux de saison y sont **copiés** à la naissance du plan, puis modifiables sans jamais toucher au planning de saison — aucune union entre le socle et la période. Fermetures datées marquées au **grain JOUR** (`frontend-wizard.md` pour le détail). Un **sélecteur de gymnase** (une grille à la fois) montre la grille servie à la période, éditable créneau par créneau (clic = poser, clic sur un créneau = modale jour/heure/durée/capacité + suppression confirmée) ; chaque option porte, en sous-ligne sous son nom, l'état effectif — « désactivé » / « indisponible toute la période » / « fermé {jours} » (masque manuel OU indispo déclarée, priorité désactivé > fermé total > fermé partiel) ou rien s'il est ouvert. La modale d'édition d'un créneau dit si le jour est fermé (cause nommée) — poser reste **permis**, l'éditeur se contente de le dire. Les deux lisent l'état effectif SERVI, jamais recomposé côté front. Par gymnase : un état actif/désactivé qui ne touche jamais la grille, et deux actions destructives atomiques (« reprendre la grille du planning de saison », « vider »), chacune confirmée en nommant les réservations emportées ; un gymnase désactivé a sa grille **gelée** (créneaux non éditables) — réactiver la rend telle quelle. Sous le capot : réglage épars `VenuePeriodOverride` — `mode` NULLABLE (DISABLED/BLANK/hériter) et un **masque manuel** jour ISO 1..7 → OPEN\|CLOSED (`dayOverrides`), qui s'ajoute au défaut jour par jour. Une **fermeture datée est INFORMATIVE** : elle PRÉ-REMPLIT le défaut, que le masque du plan peut contredire (jour rouvert `OPEN`, jour décoché `CLOSED`) — la composition (incident × masque) vit dans la maison unique `PlanVenueClosures::effectiveStateForPlan/Entry`, partagée par TOUS les consommateurs (gate, payload, `OrphanPinGuard`, réservations, radar). Un épinglage qui ne retombe sur aucun créneau **bloque la génération** en nommant le gymnase, le jour et l'équipe — sauf sur un gymnase désactivé ou **effectivement fermé-total**, où il devient inerte ; un jour effectivement fermé d'un gymnase par ailleurs ouvert reste bloquant, un jour rouvert par le masque ne l'est plus. Réactiver un gymnase entièrement fermé (POST/PUT ou DELETE de son override) est **accepté** : DELETE purge mode ET masque, retour complet au défaut. **Écran** : sous le sélecteur, une **rangée de 7 coches jour** lit l'état EFFECTIF servi (`effectiveClosedWeekdays`) — cochée = ouvert, décochée = effectivement fermé — avec sa **provenance** en info-bulle (indisponibilité déclarée / décoché manuellement / réactivé malgré l'indisponibilité) ; cliquer une coche écrit l'opposé de l'état effectif dans le masque, ou retire l'entrée existante (retour au défaut), jamais de recomposition côté front. L'interrupteur Désactiver/Réactiver reste visible même sur un gymnase entièrement fermé (le serveur accepte le geste) — la raison s'affiche en badge d'information, à côté de l'interrupteur, jamais à sa place. Sous la rangée de coches : « Réactiver malgré l'indisponibilité » (pose `dayOverrides` = OPEN×7, mode préservé) et « Revenir au défaut » (DELETE, purge mode ET masque). Sous **DISABLED**, la rangée est gelée (coches conservées, réactiver ne perd pas le masque manuel posé avant). **Grain semaine-type** : décocher/cocher un jour vaut pour **toutes les semaines de la période**, pas une date précise. Un bandeau au-dessus du sélecteur liste les gymnases indisponibles (déclaré) ET ceux portant des jours décochés à la main. Le **récap** lit le même état effectif pour les réservations non servies et le motif affiché, plus les fermetures brutes pour le titre. ⚠ **Point contre-intuitif, vérifié au code** : la grille d'un gymnase entièrement fermé reste **modifiable** (créneaux, Reprendre/Vider) — seule la réservation est refusée en 422 au grain jour effectif, jamais un geste de grille ; le front serait sinon plus strict que le serveur (règle d'or). Point tranché, `etat-des-lieux.md` §2. |
+| Équipes | Roster **hérité** (non ré-éditable), mais **activable/désactivable** pour la période + **séances** surchargeables (champ 1–7, toggle = 0 séance). **Défaut conscient du type de période** : **reprise** (`holiday`) = **Fanion + importantes** (les 2 premiers rangs, S+A) pré-cochées, avec repli sur le meilleur rang réellement présent si le club n'a ni S ni A — la reprise n'est jamais vide ; **fermeture** (`closure`) = **tout le club actif** (structure verrouillée, les équipes loisir se décochent à la main). **Cette règle est posée par le SERVEUR, à la naissance du plan** (`PlanComposition::ensureLines`, règle pure `PlanTeamSelectionSeeder::keptTeamIds`) : l'écran n'écrit rien à l'ouverture de l'étape, et un plan de vacances fait à la main reçoit la même pré-sélection. |
+| Gymnases | **La période possède SA grille** : les créneaux de saison y sont **copiés** à la naissance du plan, puis modifiables sans jamais toucher au planning de saison — aucune union entre le socle et la période. Fermetures datées marquées au **grain JOUR** (`frontend-wizard.md` pour le détail). Un **sélecteur de gymnase** (une grille à la fois) montre la grille servie à la période, éditable créneau par créneau (clic = poser, clic sur un créneau = modale jour/heure/durée/capacité + suppression confirmée) ; chaque option porte, en sous-ligne sous son nom, l'état effectif — « désactivé » / « indisponible toute la période » / « fermé {jours} » (masque manuel OU indispo déclarée, priorité désactivé > fermé total > fermé partiel) ou rien s'il est ouvert. La modale d'édition d'un créneau dit si le jour est fermé (cause nommée) — poser reste **permis**, l'éditeur se contente de le dire. Les deux lisent l'état effectif SERVI, jamais recomposé côté front. Par gymnase : un état actif/désactivé qui ne touche jamais la grille, et deux actions destructives atomiques (« reprendre la grille du planning de saison », « vider »), chacune confirmée en nommant les réservations emportées ; un gymnase désactivé a sa grille **gelée** (créneaux non éditables) — réactiver la rend telle quelle. Sous le capot : ligne `PlanVenue` (`/api/plan_venues`) — `participates` et `closureLifted`, lus comme un `mode` NULLABLE (DISABLED/BLANK/hériter), et un **masque manuel** jour ISO 1..7 → OPEN\|CLOSED (`dayOverrides`), qui s'ajoute au défaut jour par jour. Une **fermeture datée est INFORMATIVE** : elle PRÉ-REMPLIT le défaut, que le masque du plan peut contredire (jour rouvert `OPEN`, jour décoché `CLOSED`) — la composition (incident × masque) vit dans la maison unique `PlanVenueClosures::effectiveStateForPlan/Entry`, partagée par TOUS les consommateurs (gate, payload, `OrphanPinGuard`, réservations, radar). Un épinglage qui ne retombe sur aucun créneau **bloque la génération** en nommant le gymnase, le jour et l'équipe — sauf sur un gymnase désactivé ou **effectivement fermé-total**, où il devient inerte ; un jour effectivement fermé d'un gymnase par ailleurs ouvert reste bloquant, un jour rouvert par le masque ne l'est plus. Réactiver un gymnase entièrement fermé (POST/PUT ou DELETE de son override) est **accepté** : DELETE purge mode ET masque, retour complet au défaut. **Écran** : sous le sélecteur, une **rangée de 7 coches jour** lit l'état EFFECTIF servi (`effectiveClosedWeekdays`) — cochée = ouvert, décochée = effectivement fermé — avec sa **provenance** en info-bulle (indisponibilité déclarée / décoché manuellement / réactivé malgré l'indisponibilité) ; cliquer une coche écrit l'opposé de l'état effectif dans le masque, ou retire l'entrée existante (retour au défaut), jamais de recomposition côté front. L'interrupteur Désactiver/Réactiver reste visible même sur un gymnase entièrement fermé (le serveur accepte le geste) — la raison s'affiche en badge d'information, à côté de l'interrupteur, jamais à sa place. Sous la rangée de coches : « Réactiver malgré l'indisponibilité » (pose `dayOverrides` = OPEN×7, mode préservé) et « Revenir au défaut » (DELETE, purge mode ET masque). Sous **DISABLED**, la rangée est gelée (coches conservées, réactiver ne perd pas le masque manuel posé avant). **Grain semaine-type** : décocher/cocher un jour vaut pour **toutes les semaines de la période**, pas une date précise. Un bandeau au-dessus du sélecteur liste les gymnases indisponibles (déclaré) ET ceux portant des jours décochés à la main. Le **récap** lit le même état effectif pour les réservations non servies et le motif affiché, plus les fermetures brutes pour le titre. ⚠ **Point contre-intuitif, vérifié au code** : la grille d'un gymnase entièrement fermé reste **modifiable** (créneaux, Reprendre/Vider) — seule la réservation est refusée en 422 au grain jour effectif, jamais un geste de grille ; le front serait sinon plus strict que le serveur (règle d'or). Point tranché, `etat-des-lieux.md` §2. |
 | Coachs | **Hérités, lecture seule** (lien équipe↔coach préservé) |
-| **Contraintes** | **Active.** Pré-remplie avec **l'exception** (ex. De Barros indispo sur la fenêtre) ; le gestionnaire **ajoute les contraintes propres à la période** (« du coup U13 passe le mercredi ») et **hérite les contraintes permanentes du socle**, chacune **cochable/décochable** pour la fenêtre. DIFF `ConstraintPeriodOverride` épars : une ligne n'existe que pour une **déviation** du défaut (le socle et le `isActive` propre de la contrainte ne sont **jamais** touchés). **Défaut selon le type de période :** <br>• **Fermeture** (closure) → **tout gardé** (on décoche ce qui gêne). <br>• **Vacances** (holiday) → **seul le scope CLUB reste hérité** ; contrainte **d'équipe, de coach et de gymnase** (TEAM/COACH/FACILITY) **désactivée par défaut** (décision fondateur 2026-10-10), le gestionnaire réactive au cas par cas — un bandeau compte celles encore désactivées. `PeriodConstraintSelector::selectForPeriodPlan`, miroir back/front. |
+| **Contraintes** | **Active.** Pré-remplie avec **l'exception** (ex. De Barros indispo sur la fenêtre) ; le gestionnaire **ajoute les contraintes propres à la période** (« du coup U13 passe le mercredi ») et **porte la copie des contraintes permanentes du socle prise à sa naissance**, chacune **cochable/décochable** pour la fenêtre (une règle ajoutée ou modifiée en saison ensuite n'y apparaît pas : elle se saisit dans la période). `GET /api/constraints?schedulePlanId=` sert les copies du plan, à leur coche, avec les règles datées de l'entrée ; le socle et le `isActive` de la règle source ne sont **jamais** touchés. **Défaut selon le type de période, posé à la naissance :** <br>• **Fermeture** (closure) → **tout gardé** (on décoche ce qui gêne). <br>• **Vacances** (holiday) → **seul le scope CLUB reste hérité** ; contrainte **d'équipe, de coach et de gymnase** (TEAM/COACH/FACILITY) **désactivée par défaut** (décision fondateur 2026-10-10), le gestionnaire réactive au cas par cas — un bandeau compte celles encore désactivées. `PeriodConstraintSelector::selectForPlan`, miroir back/front. |
 | Récap | Résumé de la **période** (fenêtre + exceptions + contraintes) |
 | **Génération** | Génère l'**overlay** borné à la fenêtre (le calendrier secondaire) |
 
@@ -738,7 +714,7 @@ endroits** seulement.
         │   ACCUEIL    │ ─────────────────────────────▸ │  CONSULTATION  │
         │  (cockpit)   │ ◀───────── « Accueil » ─────── │ (grille R/O)   │
         └──────┬───────┘                                 └───────┬────────┘
-               │  Modifier les données / Adapter / Créer période  │ Rouvrir
+               │  Modifier les données / Adapter / Créer période  │ Retravailler
                ▼                                                  ▼
         ┌────────────────────────────────────────────────────────────────┐
         │      WIZARD  (onboarding · libre · période — mêmes 6 écrans)     │
@@ -754,7 +730,7 @@ endroits** seulement.
 > désorientation.
 
 > **Ex.** Je consulte le planning principal (grille R/O), « Accueil », je clique la période
-> Toussaint → **la même grille R/O** pour son overlay. Je clique « Rouvrir » → **le même
+> Toussaint → **la même grille R/O** pour son overlay. Je clique « Retravailler » → **le même
 > enchaînement wizard** qu'à l'inscription (en mode période). **Aucun écran neuf** dans tout le
 > parcours.
 

@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from "./fixtures";
 
+import { WIZARD_TEXTS } from "../../src/features/wizard/texts";
 import { ensureValidated, loginSeededClub, settleVeil } from "./support";
 
 /**
@@ -101,7 +102,10 @@ test("vue « Par club » du planning : l'en-tête de colonne reste figé au déf
   ).toBeLessThanOrEqual(2);
 });
 
-test("matrice des trajets (wizard · gymnases) : en-têtes figés (coin + 1ʳᵉ colonne)", async ({ page }) => {
+// Parcours réel : depuis le lot 11 (PR 3, T18), la matrice des trajets s'ouvre depuis l'onglet Gymnases
+// de « Structure du club » (`StructurePage.tsx`, `VenuesTab`), plus depuis le Wizard
+// (`VenuesStep.test.tsx` garde l'absence du bouton dans l'étape).
+test("matrice des trajets (structure · gymnases) : en-têtes figés (coin + 1ʳᵉ colonne)", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 720 });
 
@@ -127,11 +131,11 @@ test("matrice des trajets (wizard · gymnases) : en-têtes figés (coin + 1ʳᵉ
     expect(created.ok(), `la création d'un temps de trajet doit réussir (HTTP ${created.status()})`).toBe(true);
   }
 
-  await page.goto("/wizard?step=venues");
+  await page.goto("/structure?onglet=gymnases");
   await settleVeil(page);
-  await page.getByRole("button", { name: "Trajets entre gymnases" }).click();
+  await page.getByRole("button", { name: WIZARD_TEXTS.venueTravelButton }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Trajets entre gymnases" });
+  const dialog = page.getByRole("dialog", { name: WIZARD_TEXTS.venueTravelButton });
   await expect(dialog).toBeVisible({ timeout: 15_000 });
 
   // Coin figé : l'en-tête « Depuis \ vers » est collé en haut ET à gauche.

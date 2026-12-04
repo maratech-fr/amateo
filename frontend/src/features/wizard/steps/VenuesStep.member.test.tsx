@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * PROMESSE (chantier Membre, PR 2, décision fondateur 4) : aucun appel sortant n'est déclenché par
@@ -31,27 +31,39 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
-  listVenues: h.listVenues,
   geoCheckVenues: h.geoCheckVenues,
   listFfbbSalles: h.listFfbbSalles,
   listFfbbSallesProches: h.listFfbbSallesProches,
   listFfbbSallesByName: h.listFfbbSallesByName,
 }));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listVenues: h.listVenues,
+}));
 
 vi.mock("../queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../queries")>()),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useReservations: () => ({ data: [] }),
-  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteVenue: () => ({ mutate: vi.fn() }),
-  useCreateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useCreateSlot: () => ({ mutate: vi.fn() }),
   useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSlot: () => ({ mutate: vi.fn() }),
   useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteVenue: () => ({ mutate: vi.fn() }),
+  useCreateVenue: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("@/shared/lib/travelStream", () => ({ useTravelStream: () => ({ connected: false, latest: null }) }));
@@ -76,15 +88,17 @@ vi.mock("../store", () => ({
   },
 }));
 
-import { VenuesStep } from "./VenuesStep";
+// Lot 11, T16 : ajouter, renommer, associer un gymnase ne se fait plus que dans « Structure du club » ; la promesse
+// se prouve sur l'éditeur tel que l'ouvre la structure (avant : le Wizard de saison, qui montait le même éditeur).
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
-const GYM: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, isActive: true, externalRef: "S123", address: null, latitude: "45.7", longitude: "4.8" };
+const GYM: Venue = { id: "v1", name: "Gymnase Un", color: "#E6194B", canSplit: false, externalRef: "S123", address: null, latitude: "45.7", longitude: "4.8", externalLabels: [] };
 
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
     <WizardFooterContext.Provider value={{ setFooterExtra: setExtra, setSuppressScrollJump: () => {} }}>
-      <VenuesStep />
+      <VenueIdentityEditor structure="edit" canDelete />
       <div>{extra}</div>
     </WizardFooterContext.Provider>
   );
@@ -120,7 +134,7 @@ beforeEach(() => {
 describe("VenuesStep — un Membre ne déclenche aucun appel sortant", () => {
   it("témoin gestionnaire : le montage interroge le contrôle de position et la FFBB", async () => {
     renderStep();
-    expect(await screen.findByText(/Accès match de « Gymnase Un »/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Gymnase Un/)).length).toBeGreaterThan(0); // la fiche du gymnase est rendue (l’accès match reste au Wizard)
     await waitFor(() => expect(h.geoCheckVenues).toHaveBeenCalled());
     expect(h.listFfbbSallesProches.mock.calls.length + h.listFfbbSalles.mock.calls.length).toBeGreaterThan(0);
   });
@@ -128,7 +142,7 @@ describe("VenuesStep — un Membre ne déclenche aucun appel sortant", () => {
   it("Membre : la liste des gymnases se lit, aucun appel FFBB ni geo-check, aucun ajout", async () => {
     h.canManage = false;
     renderStep();
-    expect(await screen.findByText(/Accès match de « Gymnase Un »/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Gymnase Un/)).length).toBeGreaterThan(0); // la fiche du gymnase est rendue (l’accès match reste au Wizard)
     await flushScheduledCallbacks();
     expect(h.geoCheckVenues).not.toHaveBeenCalled();
     expect(h.listFfbbSalles).not.toHaveBeenCalled();

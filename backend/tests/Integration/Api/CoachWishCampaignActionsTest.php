@@ -18,6 +18,9 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -36,6 +39,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('phase1')]
 final class CoachWishCampaignActionsTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -263,7 +267,7 @@ final class CoachWishCampaignActionsTest extends WebTestCase
 
         // 422 : un adjoint n'est jamais destinataire.
         $this->scopeGucToClub($this->club->getId());
-        $assistant = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setFirstName('Benoît')->setLastName('Roux');
+        $assistant = $this->newCoach($this->club->getId(), $this->season->getId(), 'Benoît', 'Roux');
         $this->em->persist($assistant);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
@@ -348,7 +352,7 @@ final class CoachWishCampaignActionsTest extends WebTestCase
         $user->setPasswordHash($hasher->hashPassword($user, 'Password123!'));
         $this->em->persist($user);
         $this->em->flush();
-        $this->em->persist((new ClubUser)->setClubId($this->club->getId())->setUserId($user->getId())->setRole('editor')->setIsActive(true));
+        $this->em->persist((new ClubUser)->setClubId($this->club->getId())->setUserId($user->getId())->setRole('member')->setIsActive(true));
         $this->em->flush();
         $jwt = self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
 
@@ -406,7 +410,7 @@ final class CoachWishCampaignActionsTest extends WebTestCase
     {
         // Un coach HORS du périmètre de la campagne → 404.
         $this->scopeGucToClub($this->club->getId());
-        $stranger = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setFirstName('Zoé')->setLastName('Hors');
+        $stranger = $this->newCoach($this->club->getId(), $this->season->getId(), 'Zoé', 'Hors');
         $this->em->persist($stranger);
         $this->em->flush();
 
@@ -469,14 +473,16 @@ final class CoachWishCampaignActionsTest extends WebTestCase
         $this->season = (new Season)->setClubId($this->club->getId())->setName('2025-2026')
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName('SM1');
         $this->em->persist($team);
-        $this->withEmail = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Maxime')->setLastName('Durand')->setEmail('maxime@test.com');
-        $this->noEmail = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Mara')->setLastName('Petit');
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
+        $this->withEmail = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
+        $this->managedCoach($this->withEmail)->setEmail('maxime@test.com');
+        $this->noEmail = $this->newCoach($this->club->getId(), $this->season->getId(), 'Mara', 'Petit');
         $this->em->persist($this->withEmail);
         $this->em->persist($this->noEmail);
         $this->em->flush();
@@ -510,6 +516,8 @@ final class CoachWishCampaignActionsTest extends WebTestCase
         $second = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName('SM2');
         $this->em->persist($second);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($second->getSeasonId());
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setTeamId($second->getId())->setCoachId($this->withEmail->getId())->setRole(TeamCoachRole::MAIN));
@@ -549,6 +557,7 @@ final class CoachWishCampaignActionsTest extends WebTestCase
         $season = (new Season)->setClubId($club->getId())->setName('2025-2026')
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $entry = (new CalendarEntry)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Toussaint')
             ->setStartDate(new DateTimeImmutable('2026-02-16'))->setEndDate(new DateTimeImmutable('2026-03-01'));

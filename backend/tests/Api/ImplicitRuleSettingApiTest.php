@@ -9,11 +9,12 @@ use App\Entity\ClubUser;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
 use App\Tests\CrossStack\ImplicitRulePayloadParityTest;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -36,11 +37,14 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
 
     private EntityManagerInterface $em;
 
+    /** @var array<string, string> le plan de saison du club de chaque utilisateur semé */
+    private array $seasonPlans = [];
+
     public function testCollectionAlwaysResolvesTheFiveRulesWithDefaults(): void
     {
         [$user] = $this->seed();
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $this->authHeaders($user));
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($user), [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(200);
 
         $rules = $this->members();
@@ -65,10 +69,10 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED', 'minRestDays' => 3], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED', 'minRestDays' => 3], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $auth);
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         $coachRest = $this->member('coachRestDay');
         self::assertSame('PREFERRED', $coachRest['intensity']);
         self::assertSame(3, $coachRest['minRestDays']);
@@ -80,13 +84,13 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
         $auth = $this->authHeaders($user);
 
-        $this->client->request('PUT', '/api/implicit_rule_settings/maxConsecutiveSessions', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED', 'maxConsecutive' => 5], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/maxConsecutiveSessions', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED', 'maxConsecutive' => 5], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
-        $this->client->request('DELETE', '/api/implicit_rule_settings/maxConsecutiveSessions', [], [], $auth);
+        $this->client->request('DELETE', '/api/implicit_rule_settings/maxConsecutiveSessions?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         self::assertResponseStatusCodeSame(204);
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $auth);
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         $rule = $this->member('maxConsecutiveSessions');
         self::assertSame('HARD', $rule['intensity'], 'après réinitialisation, retour au défaut');
         self::assertSame(3, $rule['maxConsecutive']);
@@ -98,7 +102,7 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
 
         // minRestDays borné 1-4 : 9 est hors bornes.
-        $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD', 'minRestDays' => 9], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'HARD', 'minRestDays' => 9], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
     }
 
@@ -107,7 +111,7 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         [$user] = $this->seed();
 
         // ageAscending n'a pas de seuil : lui envoyer minRestDays est un contresens refusé.
-        $this->client->request('PUT', '/api/implicit_rule_settings/ageAscending', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED', 'minRestDays' => 2], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/ageAscending', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED', 'minRestDays' => 2], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(422);
     }
 
@@ -115,7 +119,7 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
     {
         [$user] = $this->seed();
 
-        $this->client->request('PUT', '/api/implicit_rule_settings/notARule', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/notARule', [], [], $this->authHeaders($user) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(404);
     }
 
@@ -140,7 +144,7 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         self::assertSame(5, $planRule['maxConsecutive']);
 
         // Lecture PAR SAISON (sans portée) : intacte, au défaut.
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $auth);
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         $seasonRule = $this->member('maxConsecutiveSessions');
         self::assertSame('HARD', $seasonRule['intensity'], 'la portée saison ne voit pas le réglage du plan');
         self::assertSame(3, $seasonRule['maxConsecutive']);
@@ -157,7 +161,7 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         $auth = $this->authHeaders($user);
 
         // La SAISON dévie du défaut : coachRestDay PREFERRED, minRestDays 2.
-        $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'PREFERRED', 'minRestDays' => 2], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/coachRestDay', [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'PREFERRED', 'minRestDays' => 2], \JSON_THROW_ON_ERROR));
         self::assertResponseIsSuccessful();
 
         $planId = $this->adaptHolidayPlan($user);
@@ -199,14 +203,14 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         $auth = $this->authHeaders($user);
 
         foreach (['coachRestDay', 'salarieDistribution', 'maxConsecutiveSessions', 'ageAscending', 'maxConsecutiveDays'] as $ruleKey) {
-            $this->client->request('PUT', '/api/implicit_rule_settings/' . $ruleKey, [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+            $this->client->request('PUT', '/api/implicit_rule_settings/' . $ruleKey, [], [], $auth + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($user), 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
             self::assertResponseStatusCodeSame(200, \sprintf('« Ignorée » doit être accepté pour %s', $ruleKey));
             $resource = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
             self::assertIsArray($resource);
             self::assertSame('OFF', $resource['intensity'] ?? null, \sprintf('%s est servie ignorée au retour du PUT', $ruleKey));
         }
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $auth);
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($user), [], [], $auth);
         foreach ($this->members() as $rule) {
             self::assertSame('OFF', $rule['intensity'], \sprintf('%s est lue ignorée dans la collection', $rule['ruleKey']));
         }
@@ -224,12 +228,13 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         $stored = new ImplicitRuleSetting;
         $stored->setClubId($club->getId());
         $stored->setSeasonId($season->getId());
+        $stored->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $stored->setRuleKey(ImplicitRuleKey::SALARIE_DISTRIBUTION);
-        $stored->setIntensity(ImplicitRuleIntensity::HARD);
+        $stored->setIntensity(RuleIntensity::HARD);
         $this->em->persist($stored);
         $this->em->flush();
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $this->authHeaders($user));
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($user), [], [], $this->authHeaders($user));
         self::assertSame('PREFERRED', $this->member('salarieDistribution')['intensity']);
     }
 
@@ -265,14 +270,14 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         [$userA] = $this->seed();
         [$userB] = $this->seed();
 
-        $this->client->request('PUT', '/api/implicit_rule_settings/ageAscending', [], [], $this->authHeaders($userA) + ['CONTENT_TYPE' => 'application/json'], json_encode(['intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
+        $this->client->request('PUT', '/api/implicit_rule_settings/ageAscending', [], [], $this->authHeaders($userA) + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $this->planOf($userA), 'intensity' => 'OFF'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(200);
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $this->authHeaders($userB));
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($userB), [], [], $this->authHeaders($userB));
         self::assertSame('HARD', $this->member('ageAscending')['intensity'], 'l\'autre club garde la règle appliquée');
         self::assertTrue($this->member('ageAscending')['isDefault']);
 
-        $this->client->request('GET', '/api/implicit_rule_settings', [], [], $this->authHeaders($userA));
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $this->planOf($userA), [], [], $this->authHeaders($userA));
         self::assertSame('OFF', $this->member('ageAscending')['intensity'], 'témoin : le club qui l\'a ignorée la lit ignorée');
     }
 
@@ -349,8 +354,14 @@ final class ImplicitRuleSettingApiTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        $this->seasonPlans[$user->getId()] = SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$user, $club, $season];
+    }
+
+    private function planOf(User $user): string
+    {
+        return $this->seasonPlans[$user->getId()];
     }
 
     /** @return list<array{ruleKey: string, intensity: string, minRestDays: ?int, maxConsecutive: ?int, isDefault: bool}> */

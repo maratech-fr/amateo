@@ -11,7 +11,11 @@ use Behat\Step\Then;
 use Behat\Step\When;
 use DateTimeImmutable;
 use DateTimeZone;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
+use Symfony\Component\Mime\Part\DataPart;
+use Symfony\Component\Mime\Part\Multipart\FormDataPart;
 
 /**
  * Placement des matchs de bout en bout, sur la stack qui tourne.
@@ -34,6 +38,13 @@ final class MatchPlacementContext extends BaseContext
     private const int POLL_INTERVAL_SECONDS = 2;
 
     private const int TIMEOUT_SECONDS = 650;
+
+    /** Une division fédérale au libellé amical (lot 7, filet des matchs) et le numéro de son domicile. */
+    private const string AMICAL_PNF = 'Amical PNF';
+
+    private const string AMICAL_PNF_REF = 'BMP-7001';
+
+    private const string AMICAL_PNF_SALLE = 'SALLE BEHAT AMICAL';
 
     private string $token = '';
 
@@ -64,6 +75,13 @@ final class MatchPlacementContext extends BaseContext
     private string $fxSun = '';
 
     private string $friendlyId = '';
+
+    /** Lot 7, PR 4b : la coupe sans créneau, la coupe posée par le solveur, le championnat du même samedi. */
+    private string $cupId = '';
+
+    private string $placedCupId = '';
+
+    private string $championshipId = '';
 
     private string $coachId = '';
 
@@ -559,10 +577,11 @@ final class MatchPlacementContext extends BaseContext
         $this->closureConstraintId = $this->uuid();
         $this->dbalExec(
             \sprintf(
-                'INSERT INTO "constraint" (id, version, created_at, updated_at, club_id, season_id, name, scope, scope_target_id, family, rule_type, config, calendar_entry_id, is_active, sort_order)'
-                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', \'Gymnase en travaux\', \'FACILITY\', \'%s\', \'FACILITY\', \'HARD\', \'{"type":"venue_closed","startDate":"%s","endDate":"%s"}\', \'%s\', true, 0)',
+                'INSERT INTO "constraint" (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id, name, scope, scope_target_id, family, rule_type, config, calendar_entry_id, is_active, sort_order)'
+                . ' VALUES (\'%s\', 1, now(), now(), \'%s\', \'%s\', (SELECT id FROM schedule_plan WHERE season_id = \'%s\' AND type = \'SEASON\'), \'Gymnase en travaux\', \'FACILITY\', \'%s\', \'FACILITY\', \'HARD\', \'{"type":"venue_closed","startDate":"%s","endDate":"%s"}\', \'%s\', true, 0)',
                 $this->closureConstraintId,
                 $this->clubId,
+                $seasonId,
                 $seasonId,
                 $this->venueId,
                 $from,
@@ -790,18 +809,220 @@ final class MatchPlacementContext extends BaseContext
         throw new RuntimeException('le radar n\'a pas signalé le conflit de personne attendu entre le domicile et l\'extérieur du coach partagé');
     }
 
+    #[When('je dépose un fichier FBI où la division « Amical PNF » porte un domicile de la première équipe le samedi dans ce gymnase, sans heure')]
+    public function jeDeposeUnDomicileAmicalPnf(): void
+    {
+        $club = $this->apiGet('me', $this->token)['json']['club'] ?? null;
+        $clubName = \is_array($club) ? ($club['name'] ?? null) : null;
+        if (!\is_string($clubName) || '' === $clubName) {
+            throw new RuntimeException('le nom du club de démonstration est introuvable');
+        }
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([
+            ['Division', 'N° de match ', 'Equipe 1', 'Equipe 2', 'Date de rencontre', 'Heure', 'Salle'],
+            [self::AMICAL_PNF, self::AMICAL_PNF_REF, $clubName, 'Adversaire amical', date('d/m/Y', (int) strtotime($this->saturday)), '', self::AMICAL_PNF_SALLE],
+        ], null, 'A1');
+        $path = tempnam(sys_get_temp_dir(), 'bmp') . '.xlsx';
+        new Xlsx($spreadsheet)->save($path);
+        // « Pas de salle appariée, pas d'import » : la salle du domicile est appariée au gymnase jetable.
+        $form = new FormDataPart([
+            'file' => DataPart::fromPath($path),
+            'mappings' => json_encode([['division' => self::AMICAL_PNF, 'teamId' => $this->teamId]], \JSON_THROW_ON_ERROR),
+            'venueMappings' => json_encode([['label' => self::AMICAL_PNF_SALLE, 'venueId' => $this->venueId]], \JSON_THROW_ON_ERROR),
+        ]);
+        $response = $this->client->request('POST', 'fixtures/import', [
+            'headers' => array_merge(['Authorization' => 'Bearer ' . $this->token], $form->getPreparedHeaders()->toArray()),
+            'body' => $form->bodyToIterable(),
+        ]);
+        $status = $response->getStatusCode();
+        @unlink($path);
+        if (200 !== $status) {
+            throw new RuntimeException(\sprintf('le dépôt « Amical PNF » a répondu %d (200 attendu) : %s', $status, $response->getContent(false)));
+        }
+        $id = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM fixture WHERE club_id=\'%s\' AND external_ref=\'%s\' LIMIT 1', $this->clubId, self::AMICAL_PNF_REF), admin: true);
+        if ('' === $id) {
+            throw new RuntimeException('le domicile « Amical PNF » est introuvable après le dépôt');
+        }
+        // Lu par « je lance le placement des matchs », supprimé au nettoyage.
+        $this->fxSat = $id;
+    }
+
+    /**
+     * Lot 7, PR 4a : la nature s'écrit à la création, par le classifieur ; le premier mot « Amical » fait une
+     * compétition amicale (le filet de la PR 1 la voyait rangée en championnat).
+     */
+    #[Then('la compétition « Amical PNF » est rangée en amical')]
+    public function laCompetitionAmicalPnfEstAmicale(): void
+    {
+        $type = $this->dbalScalar(
+            \sprintf('SELECT c.competition_type AS behatval FROM competition c JOIN engagement e ON e.competition_id = c.id WHERE c.club_id=\'%s\' AND e.team_id=\'%s\' AND c.name=\'%s\'', $this->clubId, $this->teamId, self::AMICAL_PNF),
+            admin: true,
+        );
+        if ('FRIENDLY' !== $type) {
+            throw new RuntimeException(\sprintf('la compétition « %s » est rangée « %s » au lieu d\'amical', self::AMICAL_PNF, $type));
+        }
+        $served = $this->apiGet(\sprintf('fixtures/%s', $this->fxSat), $this->token)['json']['competitionType'] ?? null;
+        if ('FRIENDLY' !== $served) {
+            throw new RuntimeException(\sprintf('le domicile « %s » est servi avec la nature « %s » au lieu de FRIENDLY', self::AMICAL_PNF, \is_string($served) ? $served : 'absente'));
+        }
+    }
+
+    /** Absent des non-plaçables : le solveur ne l'a jamais reçu (pas « rejeté »), et il reste à placer. */
+    #[Then('le domicile « Amical PNF » n\'est jamais proposé au solveur et reste sans créneau')]
+    public function leDomicileAmicalPnfNEstJamaisPropose(): void
+    {
+        foreach (\is_array($this->placeResult['unplaced'] ?? null) ? $this->placeResult['unplaced'] : [] as $entry) {
+            if (\is_array($entry) && ($entry['matchId'] ?? null) === $this->fxSat) {
+                throw new RuntimeException('le domicile « Amical PNF » figure dans les non-plaçables : il aurait dû ne jamais être proposé au solveur');
+            }
+        }
+        $status = $this->satFixture['status'] ?? null;
+        if ('UNPLACED' !== $status) {
+            throw new RuntimeException(\sprintf('le domicile « Amical PNF » devrait rester à placer après « Placer », statut « %s » (source « %s »)', \is_string($status) ? $status : 'inconnu', \is_string($this->satFixture['placementSource'] ?? null) ? $this->satFixture['placementSource'] : 'aucune'));
+        }
+    }
+
+    /**
+     * L'écran renvoie la compétition du match à chaque geste : la garde « pas de match fédéral vers une amicale »
+     * compare l'avant et l'après, jamais la seule valeur reçue ; et un amical est exempté des accès match.
+     */
+    #[Then('je peux poser le domicile « Amical PNF » à la main à 20h00, hors de la fenêtre d\'accès match, en renvoyant sa compétition')]
+    public function jePoseLeDomicileAmicalPnfALaMain(): void
+    {
+        $current = $this->apiGet(\sprintf('fixtures/%s', $this->fxSat), $this->token)['json'];
+        $competitionId = $current['competitionId'] ?? null;
+        if (!\is_string($competitionId) || '' === $competitionId) {
+            throw new RuntimeException('le domicile « Amical PNF » n\'est servi avec aucune compétition');
+        }
+        $result = $this->apiPut(\sprintf('fixtures/%s', $this->fxSat), [
+            'teamId' => $this->teamId,
+            'competitionId' => $competitionId,
+            'matchDate' => \is_string($current['matchDate'] ?? null) ? $current['matchDate'] : $this->saturday,
+            'homeAway' => 'HOME',
+            'opponentLabel' => \is_string($current['opponentLabel'] ?? null) ? $current['opponentLabel'] : 'Adversaire amical',
+            'venueId' => $this->venueId,
+            'kickoffTime' => '20:00',
+            'status' => 'PLACED',
+        ], $this->token);
+        if (200 !== $result['status'] || 'PLACED' !== ($result['json']['status'] ?? null) || $competitionId !== ($result['json']['competitionId'] ?? null)) {
+            throw new RuntimeException(\sprintf('la pose à la main du domicile « Amical PNF » à 20h00 a répondu %d (200 attendu, PLACED, même compétition) : %s', $result['status'], json_encode($result['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
     #[Given('un amical à domicile le samedi sur ce gymnase, sans créneau posé')]
     public function unAmicalADomicile(): void
     {
-        // Amical = aucune compétition (competitionId absent).
+        // Amical posé à la main : aucune compétition envoyée (competitionId absent), comme un client minimal.
         $this->friendlyId = $this->createdId(
             $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $this->saturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Amical de gala'], $this->token),
             'amical',
         );
     }
 
-    #[Given('deux matchs à domicile le même mercredi, un par équipe, et aucune autre fenêtre d\'accès le mercredi')]
-    public function deuxMatchsUnMercredi(): void
+    /** Lot 7, PR 4a : un match sans compétition n'existe plus ; il est rangé dans la compétition d'office de sa saison. */
+    #[Then('cet amical est rangé dans « Amicaux », la compétition des amicaux de la saison')]
+    public function cetAmicalEstRangeDansAmicaux(): void
+    {
+        $this->assertFixtureIsInAmicaux($this->friendlyId, 'l\'amical posé sans compétition');
+    }
+
+    #[Given('/^un match à domicile de la première équipe le samedi, créé à la main dans son championnat « (?P<name>[^»]+) »$/u')]
+    public function unMatchCreeALaMainDansSonChampionnat(string $name): void
+    {
+        $this->competitionId = $this->createdId(
+            $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => $name, 'competitionType' => 'CHAMPIONSHIP'], $this->token),
+            'championnat ' . $name,
+        );
+        // Une compétition créée par l'API naît MANUAL : ses matchs se créent et changent de compétition à la main.
+        $this->fxSat = $this->createdId(
+            $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $this->saturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Adversaire du championnat', 'competitionId' => $this->competitionId], $this->token),
+            'match de championnat créé à la main',
+        );
+    }
+
+    /**
+     * Lot 7, PR 6b : la compétition passe de source FBI, comme quand l'import la reprend (`Competition.php:221-225`) ;
+     * ses matchs sont alors suivis (« saisi » s'y écrit) et viennent de FBI.
+     */
+    #[When('/^la fédération reprend « (?P<name>[^»]+) »$/u')]
+    public function laFederationReprend(string $name): void
+    {
+        $this->dbalExec(\sprintf('UPDATE competition SET source = \'FBI\' WHERE id = \'%s\'', $this->competitionId), true);
+        if ('FBI' !== $this->dbalScalar(\sprintf('SELECT source AS behatval FROM competition WHERE id = \'%s\'', $this->competitionId), true)) {
+            throw new RuntimeException(\sprintf('« %s » devait passer de source FBI', $name));
+        }
+    }
+
+    /** Le geste « Modifier le match » : l'option « Amicaux » envoie `""` quand l'écran ne connaît pas encore la compétition d'office. */
+    #[When('je range ce match dans « Amicaux »')]
+    public function jeRangeCeMatchDansAmicaux(): void
+    {
+        $result = $this->putFixtureCompetition($this->fxSat, '');
+        if (200 !== $result['status']) {
+            throw new RuntimeException(\sprintf('ranger dans « Amicaux » un match créé à la main, non saisi, a répondu %d (200 attendu) : %s', $result['status'], json_encode($result['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('ce match est un amical de « Amicaux »')]
+    public function ceMatchEstUnAmicalDeAmicaux(): void
+    {
+        $this->assertFixtureIsInAmicaux($this->fxSat, 'le match rangé dans « Amicaux »');
+    }
+
+    #[When('/^je le remets dans « (?P<name>[^»]+) »$/u')]
+    public function jeLeRemetsDans(string $name): void
+    {
+        $result = $this->putFixtureCompetition($this->fxSat, $this->competitionId);
+        if (200 !== $result['status']) {
+            throw new RuntimeException(\sprintf('remettre le match dans « %s » a répondu %d (200 attendu) : %s', $name, $result['status'], json_encode($result['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('/^ce match est (?:de nouveau|toujours) un match de championnat$/u')]
+    public function ceMatchEstUnMatchDeChampionnat(): void
+    {
+        $fixture = $this->apiGet(\sprintf('fixtures/%s', $this->fxSat), $this->token)['json'];
+        if ($this->competitionId !== ($fixture['competitionId'] ?? null) || 'CHAMPIONSHIP' !== ($fixture['competitionType'] ?? null)) {
+            throw new RuntimeException(\sprintf('le match devrait être dans son championnat (%s, CHAMPIONSHIP) : %s', $this->competitionId, json_encode($fixture, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[When('je le pose à la main le samedi à 15h00 sur ce gymnase, puis le marque « saisi »')]
+    public function jeLePoseEtLeMarqueSaisi(): void
+    {
+        foreach (['PLACED', 'SUBMITTED'] as $status) {
+            $current = $this->apiGet(\sprintf('fixtures/%s', $this->fxSat), $this->token)['json'];
+            $result = $this->apiPut(\sprintf('fixtures/%s', $this->fxSat), [
+                'teamId' => $this->teamId,
+                'competitionId' => \is_string($current['competitionId'] ?? null) ? $current['competitionId'] : $this->competitionId,
+                'matchDate' => $this->saturday,
+                'homeAway' => 'HOME',
+                'opponentLabel' => 'Adversaire du championnat',
+                'venueId' => $this->venueId,
+                'kickoffTime' => '15:00',
+                'status' => $status,
+            ], $this->token);
+            if (200 !== $result['status'] || $status !== ($result['json']['status'] ?? null)) {
+                throw new RuntimeException(\sprintf('passer le match %s a répondu %d : %s', $status, $result['status'], json_encode($result['json'], \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+    }
+
+    #[Then('/^le ranger dans « Amicaux » est refusé : « (?P<message>.+) »$/u')]
+    public function leRangerDansAmicauxEstRefuse(string $message): void
+    {
+        $result = $this->putFixtureCompetition($this->fxSat, '');
+        if (422 !== $result['status'] || !str_contains(json_encode($result['json'], \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR), $message)) {
+            throw new RuntimeException(\sprintf('ranger dans « Amicaux » un match saisi devait être refusé (422, « %s »), obtenu %d : %s', $message, $result['status'], json_encode($result['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /**
+     * Lot 7, PR 4b : la première équipe joue une coupe (posée à la main, jamais confiée au solveur), la seconde un
+     * match de championnat remis ce mercredi (celui que le solveur pose dans l'ouverture).
+     */
+    #[Given('une coupe de la première équipe et un match de championnat remis de la seconde, à domicile le même mercredi, et aucune autre fenêtre d\'accès le mercredi')]
+    public function uneCoupeEtUnMatchRemisUnMercredi(): void
     {
         $this->wednesday = new DateTimeImmutable($this->saturday, new DateTimeZone('Europe/Paris'))->modify('next wednesday')->format('Y-m-d');
         $windows = $this->apiGet('venue_match_windows?itemsPerPage=100', $this->token);
@@ -821,7 +1042,7 @@ final class MatchPlacementContext extends BaseContext
             'compétition',
         );
         $secondCompetition = $this->createdId(
-            $this->apiPost('competitions', ['teamId' => $this->secondTeamId, 'name' => 'Coupe jetable B', 'competitionType' => 'CUP'], $this->token),
+            $this->apiPost('competitions', ['teamId' => $this->secondTeamId, 'name' => 'Championnat jetable B', 'competitionType' => 'CHAMPIONSHIP'], $this->token),
             'compétition B',
         );
         $this->fxSat = $this->createdId(
@@ -829,12 +1050,12 @@ final class MatchPlacementContext extends BaseContext
             'premier match du mercredi',
         );
         $this->fxSat2 = $this->createdId(
-            $this->apiPost('fixtures', ['teamId' => $this->secondTeamId, 'matchDate' => $this->wednesday, 'homeAway' => 'HOME', 'opponentLabel' => 'Coupe B', 'competitionId' => $secondCompetition], $this->token),
-            'second match du mercredi',
+            $this->apiPost('fixtures', ['teamId' => $this->secondTeamId, 'matchDate' => $this->wednesday, 'homeAway' => 'HOME', 'opponentLabel' => 'Match remis B', 'competitionId' => $secondCompetition], $this->token),
+            'match de championnat remis du mercredi',
         );
     }
 
-    #[Then('poser le premier à la main ce mercredi à 18h00 est refusé, faute d\'accès ce jour-là')]
+    #[Then('poser la coupe à la main ce mercredi à 18h00 est refusé, faute d\'accès ce jour-là')]
     public function poserLePremierEstRefuse(): void
     {
         $response = $this->poserLePremierMercredi();
@@ -852,7 +1073,7 @@ final class MatchPlacementContext extends BaseContext
         );
     }
 
-    #[Then('poser le premier à la main ce mercredi à 18h00 est accepté')]
+    #[Then('poser la coupe à la main ce mercredi à 18h00 est accepté')]
     public function poserLePremierEstAccepte(): void
     {
         $response = $this->poserLePremierMercredi();
@@ -861,16 +1082,98 @@ final class MatchPlacementContext extends BaseContext
         }
     }
 
-    #[Then('le second match du mercredi est posé par le solveur dans ce gymnase, à 19h45 dans l\'ouverture')]
+    #[Then('le match de championnat du mercredi est posé par le solveur dans ce gymnase, à 19h45 dans l\'ouverture')]
     public function leSecondMatchEstPoseDansLOuverture(): void
     {
         $fixture = $this->apiGet(\sprintf('fixtures/%s', $this->fxSat2), $this->token)['json'];
         if ('PLACED' !== ($fixture['status'] ?? null) || 'SOLVER' !== ($fixture['placementSource'] ?? null) || $this->venueId !== ($fixture['venueId'] ?? null)) {
-            throw new RuntimeException(\sprintf('le second match n\'est pas posé par le solveur dans ce gymnase : %s', json_encode($fixture, \JSON_THROW_ON_ERROR)));
+            throw new RuntimeException(\sprintf('le match de championnat remis n\'est pas posé par le solveur dans ce gymnase : %s', json_encode($fixture, \JSON_THROW_ON_ERROR)));
         }
         $kickoff = $fixture['kickoffTime'] ?? '';
         if (!\is_string($kickoff) || !str_starts_with($kickoff, '19:45')) {
             throw new RuntimeException(\sprintf('coup d\'envoi attendu à 19:45, juste après le premier match de l\'ouverture : « %s »', \is_string($kickoff) ? $kickoff : '?'));
+        }
+    }
+
+    #[Given('une coupe à domicile de la première équipe le samedi, sans créneau posé')]
+    public function uneCoupeSansCreneau(): void
+    {
+        $competitionId = $this->createdId(
+            $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => 'Coupe jetable', 'competitionType' => 'CUP'], $this->token),
+            'coupe de la première équipe',
+        );
+        $this->cupId = $this->createdId(
+            $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $this->saturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Adversaire coupe', 'competitionId' => $competitionId], $this->token),
+            'coupe sans créneau',
+        );
+    }
+
+    #[Given('un match de championnat à domicile de la seconde équipe le samedi à placer')]
+    public function unChampionnatDeLaSecondeEquipeAPlacer(): void
+    {
+        $this->competitionId2 = $this->createdId(
+            $this->apiPost('competitions', ['teamId' => $this->secondTeamId, 'name' => 'Championnat jetable B', 'competitionType' => 'CHAMPIONSHIP'], $this->token),
+            'championnat de la seconde équipe',
+        );
+        $this->championshipId = $this->createdId(
+            $this->apiPost('fixtures', ['teamId' => $this->secondTeamId, 'matchDate' => $this->saturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Adversaire championnat', 'competitionId' => $this->competitionId2], $this->token),
+            'championnat du samedi',
+        );
+    }
+
+    /**
+     * Posée PAR LE SOLVEUR à 20h00, hors de la fenêtre d'accès 14h00-18h00 (pointage SQL, comme le match « déjà posé
+     * par le solveur sur un autre week-end ») : re-résolue, elle bougerait ou finirait sans créneau ; ancre, elle reste.
+     */
+    #[Given('une coupe de la seconde équipe déjà posée par le solveur sur un autre samedi dans ce gymnase, à 20h00')]
+    public function uneCoupeDejaPoseeParLeSolveur(): void
+    {
+        $competitionId = $this->createdId(
+            $this->apiPost('competitions', ['teamId' => $this->secondTeamId, 'name' => 'Coupe jetable B', 'competitionType' => 'CUP'], $this->token),
+            'coupe de la seconde équipe',
+        );
+        $otherSaturday = new DateTimeImmutable($this->saturday, new DateTimeZone('Europe/Paris'))->modify('+7 days')->format('Y-m-d');
+        $this->placedCupId = $this->createdId(
+            $this->apiPost('fixtures', ['teamId' => $this->secondTeamId, 'matchDate' => $otherSaturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Adversaire coupe B', 'competitionId' => $competitionId], $this->token),
+            'coupe posée par le solveur',
+        );
+        $this->dbalExec(
+            \sprintf('UPDATE fixture SET status=\'PLACED\', placement_source=\'SOLVER\', venue_id=\'%s\', kickoff_time=\'20:00:00\' WHERE id=\'%s\'', $this->venueId, $this->placedCupId),
+            admin: true,
+        );
+    }
+
+    #[Then('la coupe sans créneau n\'est jamais proposée au solveur et reste sans créneau')]
+    public function laCoupeSansCreneauNEstJamaisProposee(): void
+    {
+        $unplaced = $this->placeResult['unplaced'] ?? [];
+        foreach (\is_array($unplaced) ? $unplaced : [] as $entry) {
+            if (\is_array($entry) && ($entry['matchId'] ?? null) === $this->cupId) {
+                throw new RuntimeException('la coupe figure dans les non-plaçables : le solveur l\'a reçue, il ne devait jamais la recevoir');
+            }
+        }
+        $fixture = $this->apiGet(\sprintf('fixtures/%s', $this->cupId), $this->token)['json'];
+        if ('UNPLACED' !== ($fixture['status'] ?? null) || null !== ($fixture['venueId'] ?? null)) {
+            throw new RuntimeException(\sprintf('la coupe aurait dû rester sans créneau : %s', json_encode(['status' => $fixture['status'] ?? null, 'placementSource' => $fixture['placementSource'] ?? null, 'venueId' => $fixture['venueId'] ?? null], \JSON_THROW_ON_ERROR)));
+        }
+    }
+
+    #[Then('la coupe déjà posée par le solveur n\'a pas bougé, toujours à 20h00 dans ce gymnase')]
+    public function laCoupeDejaPoseeNAPasBouge(): void
+    {
+        $fixture = $this->apiGet(\sprintf('fixtures/%s', $this->placedCupId), $this->token)['json'];
+        $kickoff = $fixture['kickoffTime'] ?? null;
+        if (!\is_string($kickoff) || !str_starts_with($kickoff, '20:00') || $this->venueId !== ($fixture['venueId'] ?? null) || 'PLACED' !== ($fixture['status'] ?? null) || 'SOLVER' !== ($fixture['placementSource'] ?? null)) {
+            throw new RuntimeException(\sprintf('la coupe posée par le solveur a été rendue au solveur : %s', json_encode(['status' => $fixture['status'] ?? null, 'placementSource' => $fixture['placementSource'] ?? null, 'venueId' => $fixture['venueId'] ?? null, 'kickoffTime' => $kickoff], \JSON_THROW_ON_ERROR)));
+        }
+    }
+
+    #[Then('le match de championnat du samedi est placé par le solveur')]
+    public function leChampionnatDuSamediEstPlace(): void
+    {
+        $fixture = $this->apiGet(\sprintf('fixtures/%s', $this->championshipId), $this->token)['json'];
+        if ('PLACED' !== ($fixture['status'] ?? null) || 'SOLVER' !== ($fixture['placementSource'] ?? null)) {
+            throw new RuntimeException(\sprintf('témoin : le championnat du samedi n\'est pas placé par le solveur (statut « %s ») — le placement a-t-il tourné ?', \is_string($fixture['status'] ?? null) ? $fixture['status'] : 'inconnu'));
         }
     }
 
@@ -1270,7 +1573,7 @@ final class MatchPlacementContext extends BaseContext
             return;
         }
 
-        foreach ([$this->fxSat, $this->fxSat2, $this->fxSun, $this->friendlyId, $this->awayId, $this->homeId, $this->nightAnchorId] as $id) {
+        foreach ([$this->fxSat, $this->fxSat2, $this->fxSun, $this->friendlyId, $this->awayId, $this->homeId, $this->nightAnchorId, $this->cupId, $this->placedCupId, $this->championshipId] as $id) {
             if ('' !== $id) {
                 $this->apiDelete(\sprintf('fixtures/%s', $id), $this->token);
             }
@@ -1299,7 +1602,7 @@ final class MatchPlacementContext extends BaseContext
         }
         foreach ([$this->coachId, $this->secondCoachId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('coaches/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('coaches', $id, $this->token);
             }
         }
         if ('' !== $this->habitIdealId) {
@@ -1319,11 +1622,11 @@ final class MatchPlacementContext extends BaseContext
         }
         foreach ([$this->teamId, $this->secondTeamId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('teams/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('teams', $id, $this->token);
             }
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
 
         foreach ($this->sundayWindows as $window) {
@@ -1502,5 +1805,45 @@ final class MatchPlacementContext extends BaseContext
         $members = $json['member'] ?? $json;
 
         return array_values(array_filter(\is_array($members) ? $members : [], 'is_array'));
+    }
+
+    /**
+     * « Modifier le match » : l'écran renvoie le match entier, seule la compétition change.
+     *
+     * @return array{status: int, json: array<mixed>}
+     */
+    private function putFixtureCompetition(string $fixtureId, string $competitionId): array
+    {
+        $current = $this->apiGet(\sprintf('fixtures/%s', $fixtureId), $this->token)['json'];
+        $body = [
+            'teamId' => $this->teamId,
+            'competitionId' => $competitionId,
+            'matchDate' => \is_string($current['matchDate'] ?? null) ? substr($current['matchDate'], 0, 10) : $this->saturday,
+            'homeAway' => \is_string($current['homeAway'] ?? null) ? $current['homeAway'] : 'HOME',
+            'opponentLabel' => \is_string($current['opponentLabel'] ?? null) ? $current['opponentLabel'] : 'Adversaire',
+        ];
+        foreach (['venueId', 'kickoffTime', 'status'] as $field) {
+            if (\is_string($current[$field] ?? null)) {
+                $body[$field] = $current[$field];
+            }
+        }
+
+        return $this->apiPut(\sprintf('fixtures/%s', $fixtureId), $body, $this->token);
+    }
+
+    /** Le match est servi dans la compétition d'office de la saison (`default_friendly`), de nature amicale. */
+    private function assertFixtureIsInAmicaux(string $fixtureId, string $what): void
+    {
+        $fixture = $this->apiGet(\sprintf('fixtures/%s', $fixtureId), $this->token)['json'];
+        $amicaux = $this->dbalScalar(
+            \sprintf('SELECT c.id AS behatval FROM competition c JOIN fixture f ON f.season_id = c.season_id WHERE f.id=\'%s\' AND c.club_id=\'%s\' AND c.default_friendly AND c.name=\'Amicaux\'', $fixtureId, $this->clubId),
+            admin: true,
+        );
+        if ('' === $amicaux) {
+            throw new RuntimeException(\sprintf('%s : la saison n\'a aucune compétition d\'office « Amicaux »', $what));
+        }
+        if ($amicaux !== ($fixture['competitionId'] ?? null) || 'FRIENDLY' !== ($fixture['competitionType'] ?? null)) {
+            throw new RuntimeException(\sprintf('%s devrait être servi dans « Amicaux » (%s), de nature FRIENDLY : %s', $what, $amicaux, json_encode($fixture, \JSON_UNESCAPED_UNICODE)));
+        }
     }
 }

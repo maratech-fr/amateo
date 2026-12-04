@@ -3,11 +3,11 @@ import { useState } from "react";
 
 import { useSchedules } from "@/features/planning/queries";
 import { Button } from "@/shared/components/ui/button";
-import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
+import { DeleteConfirm } from "@/shared/components/ui/delete-confirm";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { toast } from "@/shared/stores/toastStore";
 
-import { useDeleteEntry, useSchedulePlanForEntry } from "./queries";
+import { useCalendarEntryDeletionImpact, useDeleteEntry, useSchedulePlanForEntry } from "./queries";
 import { COCKPIT_TEXTS } from "./texts";
 
 interface DeletePlanningButtonProps {
@@ -50,8 +50,11 @@ export function DeletePlanningButton({ calendarEntryId, schedulePlanId, title, o
   const resolved = planResolved && undefined !== schedules;
   const hasVersions = !resolved || (null !== planId && (schedules ?? []).some((s) => s.schedulePlanId === planId));
 
-  const confirmDelete = () => {
-    deleteEntry.mutate(calendarEntryId, {
+  // Lot 6, PR 9 — l'annonce du serveur : un planning validé (le sien ou celui d'une semaine) sera effacé.
+  const impact = useCalendarEntryDeletionImpact(confirming ? calendarEntryId : null);
+
+  const confirmDelete = (confirmToken?: string) => {
+    deleteEntry.mutate({ id: calendarEntryId, confirm: true === impact.data?.strong ? confirmToken : undefined }, {
       onSuccess: () => {
         toast.success(COCKPIT_TEXTS.planningDeleted);
         onDeleted?.();
@@ -74,12 +77,14 @@ export function DeletePlanningButton({ calendarEntryId, schedulePlanId, title, o
         </Button>
       )}
 
-      <ConfirmDialog
+      <DeleteConfirm
         open={confirming}
-        title={COCKPIT_TEXTS.deletePlanningTitle(title)}
-        description={hasVersions ? COCKPIT_TEXTS.deletePlanningWithVersions : COCKPIT_TEXTS.deletePeriodPlanning}
+        entityName={title}
+        impact={impact.data}
+        impactLoading={impact.isLoading}
+        impactFailed={impact.isError}
+        note={hasVersions ? COCKPIT_TEXTS.deletePlanningWithVersions : COCKPIT_TEXTS.deletePeriodPlanning}
         confirmLabel={COCKPIT_TEXTS.delete}
-        destructive={hasVersions}
         onConfirm={confirmDelete}
         onCancel={() => setConfirming(false)}
       />

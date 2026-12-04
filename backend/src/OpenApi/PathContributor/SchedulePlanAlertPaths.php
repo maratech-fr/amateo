@@ -26,7 +26,7 @@ final readonly class SchedulePlanAlertPaths implements CustomPathContributor
             operationId: 'postSchedulePlanAlertSeen',
             tags: ['SchedulePlan'],
             responses: [
-                '200' => $this->schemas->jsonResponse('The club has seen this alert of the period plan (for every manager of the club), dated the club day.', [
+                '200' => $this->schemas->jsonResponse('The club has seen this alert of the plan (for every manager of the club). The alert is dated the club day (`alertSeenDate`). The "the club structure changed: this plan needs a review" mark is not cleared here (`structure_changed` is an unknown kind).', [
                     'type' => 'object',
                     'properties' => [
                         'id' => ['type' => 'string', 'format' => 'uuid'],

@@ -13,9 +13,12 @@ use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Service\MatchConflictDetector;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -43,6 +46,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class PlayersPayloadParityTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -165,9 +169,10 @@ final class PlayersPayloadParityTest extends KernelTestCase
         $team->setSportCategoryId($this->uuid());
         $team->setPriorityTierId(3);
         $team->setName('T' . substr($this->uuid(), 0, 6));
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         return $team;
     }
@@ -176,6 +181,7 @@ final class PlayersPayloadParityTest extends KernelTestCase
     private function membership(Club $club, Season $season, Team $team, bool $active, ?string $personId = null): string
     {
         $personId ??= $this->uuid();
+        $this->ensureCoachRow($personId, $club->getId(), $season->getId());
         $membership = new CoachPlayerMembership;
         $membership->setClubId($club->getId());
         $membership->setSeasonId($season->getId());
@@ -189,6 +195,7 @@ final class PlayersPayloadParityTest extends KernelTestCase
 
     private function teamCoach(Club $club, Season $season, Team $team, string $personId): void
     {
+        $this->ensureCoachRow($personId, $club->getId(), $season->getId());
         $link = new TeamCoach;
         $link->setClubId($club->getId());
         $link->setSeasonId($season->getId());
@@ -235,6 +242,7 @@ final class PlayersPayloadParityTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $season->setTransitionData([]);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         // Un sport actif est requis par le résolveur d'enveloppe (même rituel que
         // HabitPayloadParityTest) même si nos équipes ne mappent aucune fenêtre.

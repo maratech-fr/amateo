@@ -10,6 +10,7 @@ use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -37,9 +38,14 @@ final class UuidQueryParamGuardTest extends WebTestCase
 {
     use TenantGucTrait;
 
+    /** Les lectures dont le planning visé est obligatoire (lot 6, PR 8c). */
+    private const array PLAN_REQUIRED_ROUTES = ['/api/reservations', '/api/venue_training_slots'];
+
     private KernelBrowser $client;
 
     private EntityManagerInterface $em;
+
+    private string $seasonPlanId = '';
 
     /** @return iterable<string, array{string, string}> */
     public static function malformedFilterProvider(): iterable
@@ -47,10 +53,10 @@ final class UuidQueryParamGuardTest extends WebTestCase
         yield 'reservations / schedulePlanId' => ['/api/reservations', 'schedulePlanId'];
         yield 'venue_training_slots / schedulePlanId' => ['/api/venue_training_slots', 'schedulePlanId'];
         yield 'venue_training_slots / venueId' => ['/api/venue_training_slots', 'venueId'];
-        yield 'team_period_overrides / schedulePlanId' => ['/api/team_period_overrides', 'schedulePlanId'];
-        yield 'team_period_overrides / teamId' => ['/api/team_period_overrides', 'teamId'];
-        yield 'venue_period_overrides / venueId' => ['/api/venue_period_overrides', 'venueId'];
-        yield 'constraint_period_overrides / constraintId' => ['/api/constraint_period_overrides', 'constraintId'];
+        // Les règles d'un planning se lisent par plan (lot 6, PR 8b).
+        yield 'constraints / schedulePlanId' => ['/api/constraints', 'schedulePlanId'];
+        // Les passerelles d'un planning se lisent par plan (lot 6, PR 8b, fenêtre « Liens »).
+        yield 'team_links / schedulePlanId' => ['/api/team_links', 'schedulePlanId'];
         yield 'schedule_plans / calendarEntryId' => ['/api/schedule_plans', 'calendarEntryId'];
         yield 'constraints / calendarEntryId' => ['/api/constraints', 'calendarEntryId'];
         yield 'coach_wishes / calendarEntryId' => ['/api/coach_wishes', 'calendarEntryId'];
@@ -78,8 +84,9 @@ final class UuidQueryParamGuardTest extends WebTestCase
 
         $this->request($path . '?' . $param . '=', $token);
 
+        // Lot 6, PR 8c : là où le planning visé est obligatoire, un plan vide est un plan absent (422).
         self::assertSame(
-            400,
+            'schedulePlanId' === $param && \in_array($path, self::PLAN_REQUIRED_ROUTES, true) ? 422 : 400,
             $this->client->getResponse()->getStatusCode(),
             \sprintf('%s?%s= (vide) est une erreur d’appel, pas « absent »', $path, $param),
         );
@@ -89,10 +96,11 @@ final class UuidQueryParamGuardTest extends WebTestCase
     {
         $token = $this->authenticatedManager();
 
-        $this->request('/api/reservations', $token);
+        // Lot 6, PR 8c : le planning visé est obligatoire ; le filtre facultatif éprouvé est le gymnase.
+        $this->request('/api/venue_training_slots?schedulePlanId=' . $this->seasonPlanId, $token);
         self::assertTrue($this->client->getResponse()->isSuccessful(), 'filtre absent : le provider applique son défaut');
 
-        $this->request('/api/reservations?schedulePlanId=11111111-1111-4111-8111-111111111111', $token);
+        $this->request('/api/venue_training_slots?schedulePlanId=' . $this->seasonPlanId . '&venueId=11111111-1111-4111-8111-111111111111', $token);
         self::assertTrue($this->client->getResponse()->isSuccessful(), 'un UUID bien formé mais inconnu rend une liste vide, pas une erreur');
     }
 
@@ -152,6 +160,7 @@ final class UuidQueryParamGuardTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        $this->seasonPlanId = SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return self::getContainer()->get(JWTTokenManagerInterface::class)->create($user);
     }

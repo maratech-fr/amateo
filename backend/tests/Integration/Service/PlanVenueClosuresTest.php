@@ -8,19 +8,21 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
+use App\Entity\PlanVenue;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\VenuePeriodMode;
 use App\Service\PlanVenueClosures;
 use App\Service\SchedulePlanProvisioner;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -43,6 +45,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class PlanVenueClosuresTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -235,7 +238,7 @@ final class PlanVenueClosuresTest extends KernelTestCase
 
         // Le masque reste STOCKÉ : la réactivation le rendra tel quel.
         $this->em->clear();
-        self::assertSame([6 => 'CLOSED'], $this->em->getRepository(VenuePeriodOverride::class)->find($overrideId)?->getDayOverrides());
+        self::assertSame([6 => 'CLOSED'], $this->em->getRepository(PlanVenue::class)->find($overrideId)?->getDayOverrides());
     }
 
     public function testBlankIgnoresTheIncidentButKeepsTheMask(): void
@@ -281,12 +284,14 @@ final class PlanVenueClosuresTest extends KernelTestCase
      *
      * @param array<int, string> $dayOverrides
      */
-    private function override(Club $club, Season $season, string $schedulePlanId, ?VenuePeriodMode $mode, array $dayOverrides): VenuePeriodOverride
+    private function override(Club $club, Season $season, string $schedulePlanId, ?VenuePeriodMode $mode, array $dayOverrides): PlanVenue
     {
-        $override = (new VenuePeriodOverride)
+        $this->ensureVenueRow(self::VENUE, $club->getId(), $season->getId());
+        $override = (new PlanVenue)
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSchedulePlanId($schedulePlanId)->setVenueId(self::VENUE)
-            ->setMode($mode)->setDayOverrides([] === $dayOverrides ? null : $dayOverrides);
+            ->setParticipating(VenuePeriodMode::DISABLED !== $mode)->setClosureLifted(VenuePeriodMode::BLANK === $mode)
+            ->setDayOverrides([] === $dayOverrides ? null : $dayOverrides);
         $this->em->persist($override);
 
         return $override;
@@ -308,10 +313,10 @@ final class PlanVenueClosuresTest extends KernelTestCase
     private function closure(Club $club, Season $season, CalendarEntry $carrier, string $start, string $end): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId(self::VENUE)
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($carrier->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);
@@ -320,10 +325,10 @@ final class PlanVenueClosuresTest extends KernelTestCase
     private function closureWithoutDates(Club $club, Season $season, CalendarEntry $carrier): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Gym fermé (config nu)')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId(self::VENUE)
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($carrier->getId());
         $constraint->setConfig(['type' => 'venue_closed']); // AUCUNE date → repli legacy
         $this->em->persist($constraint);

@@ -39,7 +39,7 @@ vi.mock("@/shared/session/queries", () => ({
 }));
 vi.mock("@/features/cockpit/queries", () => ({
   useCalendarEntry: () => ({ data: null === h.entryId ? null : { id: h.entryId, periodType: h.entryPeriodType } }),
-  usePeriodAnchor: () => ("period" === h.mode && null !== h.planId ? { state: "period", planId: h.planId } : { state: "base", planId: null }),
+  usePeriodAnchor: () => ("period" === h.mode && null !== h.planId ? { state: "period", planId: h.planId } : { state: "absent", planId: null }),
   anchorIsWritable: () => true,
 }));
 vi.mock("@/features/planning/queries", () => ({
@@ -290,6 +290,43 @@ describe("GenerateStep — un run FAILED survit au retour sur l'étape (dérivé
     expect(screen.getByText(/n'a pas abouti/)).toBeInTheDocument();
     expect(screen.getByText(/capacité insuffisante/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Générer le planning de période/i })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Lot 2 PR 4 — le crédit d'une génération se prend quand la version est PRÊTE : à la fin d'une
+ * génération de période comme de saison, l'étape relit le solde (`["me"]`), sinon la pastille et
+ * « Combler automatiquement (N) » montreraient un solde d'avant la sortie.
+ */
+describe("GenerateStep — le solde se relit à la fin d'une génération", () => {
+  function renderWithSpy() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    render(
+      <QueryClientProvider client={qc}>
+        <GenerateStep />
+      </QueryClientProvider>,
+    );
+    return invalidate;
+  }
+
+  it("mode période : une version de la période terminée relit le solde", async () => {
+    h.mode = "period";
+    h.entryId = "entry-1";
+    h.planId = "plan-p";
+    h.schedules = [{ id: "ov-1", status: "COMPLETED", createdAt: "2026-09-10T00:00:00Z", planType: "CLOSURE", schedulePlanId: "plan-p" }];
+
+    const invalidate = renderWithSpy();
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["me"] }));
+  });
+
+  it("mode saison : une version de saison terminée relit le solde (NR)", async () => {
+    h.schedules = [{ id: "s-1", status: "COMPLETED", createdAt: "2026-09-10T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" }];
+
+    const invalidate = renderWithSpy();
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["me"] }));
   });
 });
 

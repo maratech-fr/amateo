@@ -7,7 +7,8 @@ import { Modal } from "@/shared/components/ui/modal";
 import { Spinner } from "@/shared/components/ui/spinner";
 import { readState } from "@/shared/lib/readState";
 
-import type { FfbbSalle, Venue } from "../api";
+import type { FfbbSalle } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { useFfbbSallesByName, useFfbbSallesProches } from "../queries";
 import { WIZARD_TEXTS } from "../texts";
 import { SalleResultRow } from "./SalleResultRow";

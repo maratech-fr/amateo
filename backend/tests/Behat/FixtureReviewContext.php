@@ -41,7 +41,23 @@ final class FixtureReviewContext extends BaseContext
 
     private const string VENUE_NAME = 'GYM BEHAT';
 
+    /** La division jouée par deux équipes du club (lot 7, filet des matchs). */
+    private const string DUO_DIVISION = 'BEHAT REVIEW DUO';
+
+    /** Les numéros de match des deux équipes de la division : « - 1 » puis « - 2 ». */
+    private const array DUO_REFS = ['BHR-3001', 'BHR-3002'];
+
+    /** Le match de plus de la seconde équipe, apporté par le re-dépôt qui ne porte qu'elle (lot 7, PR 3b). */
+    private const string DUO_EXTRA_REF = 'BHR-3003';
+
+    /** Lot 7, PR 4b : une division de coupe (le classifieur la fait naître coupe) et le numéro de son domicile. */
+    private const string CUP_DIVISION = 'BEHAT COUPE REVIEW';
+
+    private const string CUP_EXTERNAL_REF = 'BHR-4001';
+
     private string $token = '';
+
+    private string $duoTeamId = '';
 
     private string $clubId = '';
 
@@ -152,6 +168,76 @@ final class FixtureReviewContext extends BaseContext
             $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $this->matchDate, 'homeAway' => 'AWAY', 'opponentLabel' => 'Témoin absent'], $this->token),
             'rencontre-témoin',
         );
+    }
+
+    #[Given('une seconde équipe jetable du club')]
+    public function uneSecondeEquipeJetable(): void
+    {
+        $categories = $this->apiGet('sport_categories', $this->token);
+        $category = $this->members($categories['json'])[0]['id'] ?? null;
+        if (!\is_string($category) || '' === $category) {
+            throw new RuntimeException('aucune catégorie sportive pour bâtir la seconde équipe jetable');
+        }
+        $this->duoTeamId = $this->createdId($this->apiPost('teams', ['name' => 'Review Jetable 2', 'sportCategoryId' => $category, 'priorityTierId' => 1], $this->token), 'seconde équipe');
+    }
+
+    #[When('je dépose un fichier FBI où une division porte les deux équipes du club, chacune appariée à son libellé')]
+    public function jeDeposeUneDivisionADeuxEquipes(): void
+    {
+        $this->depositDuo([
+            ['division' => self::DUO_DIVISION, 'fbiTeamLabel' => $this->clubName . ' - 1', 'teamId' => $this->teamId],
+            ['division' => self::DUO_DIVISION, 'fbiTeamLabel' => $this->clubName . ' - 2', 'teamId' => $this->duoTeamId],
+        ]);
+    }
+
+    #[When('je re-dépose ce fichier aux deux équipes, sans aucune correspondance')]
+    public function jeReDeposeLaDivisionADeuxEquipes(): void
+    {
+        $this->depositDuo(null);
+    }
+
+    /** Lot 7, PR 3b : deux compétitions distinctes de ce nom, chacune portant UN engagement, celui de son équipe (Q8). */
+    #[Then('la division a donné deux compétitions de même nom, une par équipe')]
+    public function laDivisionADonneDeuxCompetitions(): void
+    {
+        $teams = $this->dbalScalar(
+            \sprintf('SELECT COUNT(DISTINCT c.id) || \'|\' || COUNT(e.id) || \'|\' || COALESCE(string_agg(e.team_id::text, \',\' ORDER BY e.team_id), \'\') AS behatval FROM competition c LEFT JOIN engagement e ON e.competition_id = c.id WHERE c.club_id=\'%s\' AND c.name=\'%s\'', $this->clubId, self::DUO_DIVISION),
+            admin: true,
+        );
+        $expected = [$this->teamId, $this->duoTeamId];
+        sort($expected);
+        if ('2|2|' . implode(',', $expected) !== $teams) {
+            throw new RuntimeException(\sprintf('compétitions « %s » (compétitions|engagements|équipes = %s) au lieu de deux, une par équipe [%s]', self::DUO_DIVISION, $teams, implode(',', $expected)));
+        }
+    }
+
+    #[Then('chaque équipe porte le seul match de son libellé, dans sa propre compétition')]
+    public function chaqueEquipePorteSonMatch(): void
+    {
+        foreach ([self::DUO_REFS[0] => $this->teamId, self::DUO_REFS[1] => $this->duoTeamId] as $ref => $teamId) {
+            $this->assertDuoMatchOf($ref, $teamId);
+        }
+    }
+
+    /**
+     * Lot 7, PR 3b (fin de C34) : le fichier ne porte qu'une des deux équipes de la division, avec un match de plus ;
+     * le libellé de la ligne désigne l'engagement, jamais « la première compétition de ce nom ».
+     */
+    #[When('je re-dépose, sans aucune correspondance, un fichier de cette division qui ne porte que la seconde équipe, avec un match de plus')]
+    public function jeReDeposeLaSecondeEquipeSeule(): void
+    {
+        $date = date('d/m/Y', (int) strtotime($this->matchDate));
+        $later = date('d/m/Y', (int) strtotime($this->matchDate . ' +7 days'));
+        $this->depositDuo(null, [
+            [self::DUO_DIVISION, self::DUO_REFS[1], 'Adversaire Duo Deux', $this->clubName . ' - 2', $date, '17:30', 'Salle Duo Deux'],
+            [self::DUO_DIVISION, self::DUO_EXTRA_REF, 'Adversaire Duo Trois', $this->clubName . ' - 2', $later, '17:30', 'Salle Duo Trois'],
+        ]);
+    }
+
+    #[Then('le match de plus est à la seconde équipe, dans sa propre compétition')]
+    public function leMatchDePlusEstALaSecondeEquipe(): void
+    {
+        $this->assertDuoMatchOf(self::DUO_EXTRA_REF, $this->duoTeamId);
     }
 
     #[Given('un accès match le samedi sur « GYM BEHAT »')]
@@ -619,6 +705,47 @@ final class FixtureReviewContext extends BaseContext
         throw new RuntimeException('l\'écart de date à trancher aurait dû rester intact');
     }
 
+    // ── Une division de coupe fait naître une coupe ; son jour arrive par le fichier FBI, jamais par « Modifier le match » ──
+
+    #[When('je dépose un fichier FBI d\'une coupe avec un match à domicile le samedi au gymnase « GYM BEHAT » à 15h30')]
+    public function jeDeposeUneCoupe(): void
+    {
+        $this->depositMatch($this->matchDate, 'HOME', 'Adversaire Coupe', self::VENUE_NAME, [['division' => self::CUP_DIVISION, 'teamId' => $this->teamId]], self::CUP_EXTERNAL_REF, self::CUP_DIVISION);
+        $this->fixtureId = $this->dbalScalar(
+            \sprintf('SELECT id AS behatval FROM fixture WHERE club_id=\'%s\' AND external_ref=\'%s\' LIMIT 1', $this->clubId, self::CUP_EXTERNAL_REF),
+            admin: true,
+        );
+        if ('' === $this->fixtureId) {
+            throw new RuntimeException('la coupe importée est introuvable après le dépôt');
+        }
+    }
+
+    #[Then('la division de coupe a fait naître une coupe')]
+    public function laDivisionDeCoupeAFaitNaitreUneCoupe(): void
+    {
+        $type = $this->apiGet(\sprintf('fixtures/%s', $this->fixtureId), $this->token)['json']['competitionType'] ?? null;
+        if ('CUP' !== $type) {
+            throw new RuntimeException(\sprintf('la division « %s » aurait dû faire naître une coupe, nature servie « %s »', self::CUP_DIVISION, \is_string($type) ? $type : 'absente'));
+        }
+    }
+
+    /** Le jour de la coupe changé dans FBI (samedi → dimanche) arrive par le re-dépôt du fichier. */
+    #[When('je re-dépose le fichier de coupe, FBI l\'ayant passée au dimanche')]
+    public function jeReDeposeLaCoupeAuDimanche(): void
+    {
+        $this->rescheduledDate = new DateTimeImmutable($this->matchDate)->modify('+1 day')->format('Y-m-d');
+        $this->depositMatch($this->rescheduledDate, 'HOME', 'Adversaire Coupe', self::VENUE_NAME, null, self::CUP_EXTERNAL_REF, self::CUP_DIVISION);
+    }
+
+    #[Then('la coupe porte le dimanche du fichier')]
+    public function laCoupePorteLeDimancheDuFichier(): void
+    {
+        $date = $this->apiGet(\sprintf('fixtures/%s', $this->fixtureId), $this->token)['json']['matchDate'] ?? null;
+        if ($date !== $this->rescheduledDate) {
+            throw new RuntimeException(\sprintf('une coupe non placée suit la date du fichier : « %s » au lieu du dimanche « %s »', \is_string($date) ? $date : 'inconnue', $this->rescheduledDate));
+        }
+    }
+
     #[AfterScenario]
     public function nettoyer(): void
     {
@@ -630,22 +757,43 @@ final class FixtureReviewContext extends BaseContext
                 $this->apiDelete(\sprintf('fixtures/%s', $id), $this->token);
             }
         }
+        if ('' !== $this->duoTeamId) {
+            foreach ([...self::DUO_REFS, self::DUO_EXTRA_REF] as $ref) {
+                $id = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM fixture WHERE club_id=\'%s\' AND external_ref=\'%s\' LIMIT 1', $this->clubId, $ref), admin: true);
+                if ('' !== $id) {
+                    $this->apiDelete(\sprintf('fixtures/%s', $id), $this->token);
+                }
+            }
+            $this->apiDeleteConfirmed('teams', $this->duoTeamId, $this->token);
+        }
         // La compétition part avec l'équipe (cascade teams → competitions) : les matchs
         // ayant été supprimés juste au-dessus, l'équipe n'est plus engagée et se supprime.
         if ('' !== $this->matchWindowId) {
             $this->apiDelete(\sprintf('venue_match_windows/%s', $this->matchWindowId), $this->token);
         }
         if ('' !== $this->teamId) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamId), $this->token);
+            $this->apiDeleteConfirmed('teams', $this->teamId, $this->token);
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
         if ($this->pointerSetBySelf && '' !== $this->clubId) {
             $this->dbalExec(
                 \sprintf('UPDATE schedule_plan SET chosen_schedule_id=NULL WHERE club_id=\'%s\' AND type=\'SEASON\'', $this->clubId),
                 admin: true,
             );
+        }
+    }
+
+    /** Le match de ce numéro existe une fois, à cette équipe, dans une compétition où cette équipe est engagée. */
+    private function assertDuoMatchOf(string $ref, string $teamId): void
+    {
+        $row = $this->dbalScalar(
+            \sprintf('SELECT COUNT(*) || \'|\' || COALESCE(MIN(f.team_id::text), \'\') || \'|\' || COALESCE(MIN(e.team_id::text), \'\') AS behatval FROM fixture f LEFT JOIN engagement e ON e.competition_id = f.competition_id AND e.team_id = f.team_id WHERE f.club_id=\'%s\' AND f.external_ref=\'%s\'', $this->clubId, $ref),
+            admin: true,
+        );
+        if (\sprintf('1|%s|%s', $teamId, $teamId) !== $row) {
+            throw new RuntimeException(\sprintf('le match %s devrait exister une fois, à l\'équipe %s et dans une compétition où elle est engagée (compte|équipe|engagement = %s)', $ref, $teamId, $row));
         }
     }
 
@@ -728,12 +876,12 @@ final class FixtureReviewContext extends BaseContext
      *
      * @param list<array{division: string, teamId: string}>|null $mappings
      */
-    private function depositMatch(string $date, string $homeAway, string $opponent, string $salle, ?array $mappings, string $externalRef = self::EXTERNAL_REF): void
+    private function depositMatch(string $date, string $homeAway, string $opponent, string $salle, ?array $mappings, string $externalRef = self::EXTERNAL_REF, string $division = self::DIVISION): void
     {
         $equipe1 = 'HOME' === $homeAway ? $this->clubName : $opponent;
         $equipe2 = 'HOME' === $homeAway ? $opponent : $this->clubName;
         $rows = [[
-            self::DIVISION,
+            $division,
             $externalRef,
             $equipe1,
             $equipe2,
@@ -767,6 +915,43 @@ final class FixtureReviewContext extends BaseContext
         }
         $report = json_decode($response->getContent(false), true);
         $this->lastReport = \is_array($report) ? $report : [];
+    }
+
+    /**
+     * Dépose, comme le dialog, une division jouée par DEUX équipes du club : un extérieur pour
+     * « <club> - 1 » et un pour « <club> - 2 », le même samedi. `$mappings` null = re-dépôt sans
+     * correspondance (les libellés mémorisés au premier dépôt doivent suffire).
+     *
+     * @param list<array{division: string, fbiTeamLabel: string, teamId: string}>|null $mappings
+     * @param list<list<string>>|null                                                  $rows     null = les deux équipes, un extérieur chacune
+     */
+    private function depositDuo(?array $mappings, ?array $rows = null): void
+    {
+        $date = date('d/m/Y', (int) strtotime($this->matchDate));
+        $path = $this->writeXlsx($rows ?? [
+            [self::DUO_DIVISION, self::DUO_REFS[0], 'Adversaire Duo Un', $this->clubName . ' - 1', $date, '15:30', 'Salle Duo Un'],
+            [self::DUO_DIVISION, self::DUO_REFS[1], 'Adversaire Duo Deux', $this->clubName . ' - 2', $date, '17:30', 'Salle Duo Deux'],
+        ]);
+        $parts = ['file' => DataPart::fromPath($path)];
+        if (null !== $mappings) {
+            $parts['mappings'] = json_encode($mappings, \JSON_THROW_ON_ERROR);
+        }
+        $form = new FormDataPart($parts);
+        $response = $this->client->request('POST', 'fixtures/import', [
+            'headers' => array_merge(['Authorization' => 'Bearer ' . $this->token], $form->getPreparedHeaders()->toArray()),
+            'body' => $form->bodyToIterable(),
+        ]);
+        $status = $response->getStatusCode();
+        @unlink($path);
+        if (200 !== $status) {
+            throw new RuntimeException(\sprintf('le dépôt de la division à deux équipes a répondu %d (200 attendu) : %s', $status, $response->getContent(false)));
+        }
+        $report = json_decode($response->getContent(false), true);
+        $this->lastReport = \is_array($report) ? $report : [];
+        $unmapped = $this->lastReport['unmappedDivisions'] ?? [];
+        if (\is_array($unmapped) && [] !== $unmapped) {
+            throw new RuntimeException(\sprintf('la division est revenue « à faire correspondre » : %s', json_encode($unmapped)));
+        }
     }
 
     /**

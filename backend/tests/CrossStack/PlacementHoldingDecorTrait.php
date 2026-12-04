@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Tests\CrossStack;
 
 use App\Entity\Club;
+use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
-use App\Entity\Competition;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
 use App\Entity\Schedule;
@@ -20,19 +20,24 @@ use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Enum\CompetitionType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Matches\CompetitionRegistry;
+use App\Matches\FriendlyCompetitions;
+use App\Plans\PlanComposition;
 use App\Service\ClubPublicHolidays;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -44,6 +49,7 @@ use Doctrine\ORM\EntityManagerInterface;
 trait PlacementHoldingDecorTrait
 {
     use ProvisionsPeriodPlanTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -133,6 +139,8 @@ trait PlacementHoldingDecorTrait
         self::assertInstanceOf(SchedulePlan::class, $plan);
         $plan->setChosenScheduleId($schedule->getId());
         $this->em->flush();
+        // Lot 5 : une version en vigueur porte la copie de son état (la porte lève sinon).
+        SeasonPlanOf::keepTheDecorInForce(static::getContainer(), $planId);
 
         return $schedule->getId();
     }
@@ -145,16 +153,37 @@ trait PlacementHoldingDecorTrait
         $team->setSportCategoryId($this->newUuid());
         $team->setPriorityTierId(3);
         $team->setName($name);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        SeasonPlanOf::keepTheSeasonInForce(static::getContainer(), $this->season->getId());
+        static::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team->getId();
     }
 
+    /**
+     * Le coach de cet identifiant existe dans le club, avec sa fiche : la porte écarte de la copie un
+     * lien qui nomme un coach absent de la base (lot 5, références disparues), le décor les crée donc.
+     */
+    private function ensureCoach(string $coachId): void
+    {
+        if (null !== $this->em->find(Coach::class, $coachId)) {
+            return;
+        }
+        $coach = new Coach()->setFirstName('Coach')->setLastName(substr($coachId, 0, 8))
+            ->setId($coachId)
+            ->setClubId($this->club->getId())
+            ->setSeasonId($this->season->getId())
+            ->setIsActive(true);
+        $this->em->persist($coach);
+        $this->em->flush();
+    }
+
     private function link(string $coachId, string $teamId, TeamCoachRole $role = TeamCoachRole::MAIN): void
     {
+        $this->ensureCoach($coachId);
         $link = new TeamCoach;
         $link->setClubId($this->club->getId());
         $link->setSeasonId($this->season->getId());
@@ -167,6 +196,7 @@ trait PlacementHoldingDecorTrait
 
     private function player(string $personId, string $teamId): void
     {
+        $this->ensureCoach($personId);
         $membership = new CoachPlayerMembership;
         $membership->setClubId($this->club->getId());
         $membership->setSeasonId($this->season->getId());
@@ -180,6 +210,9 @@ trait PlacementHoldingDecorTrait
     /** Une séance du vendredi, 90 minutes, dans la version donnée (par défaut le planning de saison). */
     private function session(string $teamId, ?string $coachId, string $start = '20:00', ?string $scheduleId = null): void
     {
+        if (null !== $coachId) {
+            $this->ensureCoach($coachId);
+        }
         $slot = new ScheduleSlotTemplate;
         $slot->setClubId($this->club->getId());
         $slot->setSeasonId($this->season->getId());
@@ -194,12 +227,15 @@ trait PlacementHoldingDecorTrait
         $this->em->flush();
     }
 
-    private function baseFixture(string $teamId, ?DateTimeImmutable $date, FixtureHomeAway $side, ?string $kickoff): Fixture
+    /** Le match, dans `$competitionId` ; sans compétition nommée, dans « Amicaux » (un amical, l'ancien `competitionId` nul). */
+    private function baseFixture(string $teamId, ?DateTimeImmutable $date, FixtureHomeAway $side, ?string $kickoff, ?string $competitionId = null): Fixture
     {
+        $competitionId ??= static::getContainer()->get(FriendlyCompetitions::class)->engageInDefault($this->club->getId(), $this->season->getId(), $teamId)->getId();
         $fixture = new Fixture;
         $fixture->setClubId($this->club->getId());
         $fixture->setSeasonId($this->season->getId());
         $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($competitionId);
         $fixture->setMatchDate($date ?? $this->friday);
         $fixture->setHomeAway($side);
         $fixture->setOpponentLabel('Adversaire');
@@ -213,13 +249,9 @@ trait PlacementHoldingDecorTrait
 
     private function competition(string $teamId): string
     {
-        $competition = new Competition;
-        $competition->setClubId($this->club->getId());
-        $competition->setSeasonId($this->season->getId());
-        $competition->setTeamId($teamId);
-        $competition->setName('Championnat ' . $this->newUuid());
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
+        $registry = static::getContainer()->get(CompetitionRegistry::class);
+        $competition = $registry->create($this->club->getId(), $this->season->getId(), 'Championnat ' . $this->newUuid(), CompetitionType::CHAMPIONSHIP);
+        $registry->engage($competition, $teamId);
         $this->em->flush();
 
         return $competition->getId();
@@ -228,8 +260,7 @@ trait PlacementHoldingDecorTrait
     /** Un domicile de championnat que le solveur doit poser. */
     private function homeToPlace(string $teamId, ?DateTimeImmutable $date = null): string
     {
-        $fixture = $this->baseFixture($teamId, $date, FixtureHomeAway::HOME, null);
-        $fixture->setCompetitionId($this->competition($teamId));
+        $fixture = $this->baseFixture($teamId, $date, FixtureHomeAway::HOME, null, $this->competition($teamId));
         $this->em->flush();
 
         return $fixture->getId();
@@ -238,10 +269,9 @@ trait PlacementHoldingDecorTrait
     /** Un domicile déjà posé par le solveur : au prochain « Placer », il repart à placer. */
     private function homePlacedBySolver(string $teamId, string $kickoff): string
     {
-        $fixture = $this->baseFixture($teamId, null, FixtureHomeAway::HOME, $kickoff);
-        $fixture->setCompetitionId($this->competition($teamId));
+        $fixture = $this->baseFixture($teamId, null, FixtureHomeAway::HOME, $kickoff, $this->competition($teamId));
         $fixture->setVenueId($this->venueId);
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setPlacementSource(FixturePlacementSource::SOLVER);
         $this->em->flush();
 
@@ -251,10 +281,9 @@ trait PlacementHoldingDecorTrait
     /** Un domicile posé à la main : figé pour le solveur. */
     private function homeFixed(string $teamId, string $kickoff, ?DateTimeImmutable $date = null): string
     {
-        $fixture = $this->baseFixture($teamId, $date, FixtureHomeAway::HOME, $kickoff);
-        $fixture->setCompetitionId($this->competition($teamId));
+        $fixture = $this->baseFixture($teamId, $date, FixtureHomeAway::HOME, $kickoff, $this->competition($teamId));
         $fixture->setVenueId($this->venueId);
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setPlacementSource(FixturePlacementSource::MANUAL);
         $this->em->flush();
 
@@ -271,8 +300,7 @@ trait PlacementHoldingDecorTrait
 
     private function neutralGround(string $teamId, string $kickoff): void
     {
-        $fixture = $this->baseFixture($teamId, null, FixtureHomeAway::HOME, $kickoff);
-        $fixture->setCompetitionId($this->competition($teamId));
+        $fixture = $this->baseFixture($teamId, null, FixtureHomeAway::HOME, $kickoff, $this->competition($teamId));
         $fixture->setUnplacedReason(FixtureUnplacedReason::NEUTRAL_GROUND);
         $this->em->flush();
     }
@@ -280,6 +308,7 @@ trait PlacementHoldingDecorTrait
     /** Indisponibilité d'entraînement (wizard), le vendredi, sur toute la journée ou une plage. */
     private function wizardUnavailable(string $coachId, ?string $from = null, ?string $until = null): string
     {
+        $this->ensureCoach($coachId);
         $config = ['unavailableDays' => [5]];
         if (null !== $from) {
             $config['fromTime'] = $from;
@@ -290,10 +319,11 @@ trait PlacementHoldingDecorTrait
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId($coachId);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Indisponible le vendredi');
         $constraint->setConfig($config);
         $constraint->setIsActive(true);
@@ -310,7 +340,7 @@ trait PlacementHoldingDecorTrait
         $block = new SharedTrainingBlock;
         $block->setClubId($this->club->getId());
         $block->setSeasonId($this->season->getId());
-        $block->setSchedulePlanId($planId);
+        $block->setSchedulePlanId($planId ?? SeasonPlanOf::id(static::getContainer(), $this->season->getId()));
         $block->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
@@ -318,7 +348,7 @@ trait PlacementHoldingDecorTrait
             $member = new SharedTrainingBlockTeam;
             $member->setClubId($this->club->getId());
             $member->setSeasonId($this->season->getId());
-            $member->setSchedulePlanId($planId);
+            $member->setSchedulePlanId($planId ?? SeasonPlanOf::id(static::getContainer(), $this->season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($teamId);
             $this->em->persist($member);
@@ -333,6 +363,8 @@ trait PlacementHoldingDecorTrait
      */
     private function payload(?array $window = null): array
     {
+        // Le décor est fini : le socle en vigueur porte son état (lot 5, la porte lit la copie).
+        SeasonPlanOf::keepTheSeasonInForce(static::getContainer(), $this->season->getId());
         $this->em->clear();
 
         return self::getContainer()->get(MatchPlacementPayloadBuilder::class)->build($this->club, $this->season->getId(), $window)['payload'];

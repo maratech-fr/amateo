@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Api;
 
+use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\PriorityTier;
@@ -11,19 +12,26 @@ use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
-use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Enum\CalendarEntryKind;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\Gender;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\ParcImport\ParcImportGate;
 use App\Service\ParcImport\TeamNameInterpreter;
+use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CrossStack\ParcImportReservationSemanticsGateTest;
+use App\Tests\Integration\Plans\PlanCompositionTest;
 use App\Tests\Integration\Service\FfbbExcelImporterTest;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -67,6 +75,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ParcImportExecuteTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use SubscribesClub;
     use TenantGucTrait;
     /** La date d'`updated_at` posée au décor d'un groupe : tout `touch()` la dépasse. */
     private const string BLOCK_PAST_UPDATE = '2020-01-01 00:00:00+00';
@@ -126,17 +136,22 @@ final class ParcImportExecuteTest extends WebTestCase
         self::assertSame($before, $this->rowCount('team'), 'un refus 403 n\'écrit rien');
     }
 
-    public function testImportRefusedWhenSeasonPlanChosen(): void
+    /**
+     * Planning lifecycle (lot 5, PR 5, ligne 31 du plan) : socle EN VIGUEUR → l'import est permis, ce qu'il écrit attend
+     * la validation, le planning validé reste en vigueur. Jumeau Behat, cité : `l-import-du-parc-en-un-geste.feature`,
+     * « Un parc s'importe aussi quand le planning de saison est en vigueur, qui le reste ».
+     */
+    public function testImportAcceptedWhileTheSeasonPlanIsInForce(): void
     {
-        // Planning lifecycle (ADR-0002) : socle EN VIGUEUR → l'import d'onboarding est refusé 409.
-        $this->settleSeasonPlan($this->season);
+        $inForce = $this->settleSeasonPlan($this->season);
         $this->scopeGucToClub($this->club->getId());
         $before = $this->rowCount('team');
 
         [$status] = $this->import($this->oneTeamCaseParc(), [['section' => 'equipes', 'index' => 0, 'coche' => true]]);
 
-        self::assertSame(409, $status, 'socle en vigueur → 409');
-        self::assertSame($before, $this->rowCount('team'), 'un refus 409 n\'écrit rien');
+        self::assertSame(200, $status, 'socle en vigueur → l\'import passe');
+        self::assertSame($before + 1, $this->rowCount('team'), 'l\'équipe du parc est créée');
+        self::assertSame($inForce->getId(), $this->chosenPlanVersion($this->season), 'le planning de saison en vigueur n\'a pas bougé');
     }
 
     // ───────────────────────── Dérivation d'une case → entités (promesse centrale) ─────────────────────────
@@ -174,11 +189,48 @@ final class ParcImportExecuteTest extends WebTestCase
 
         $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'Palais Neuf']);
         self::assertInstanceOf(Venue::class, $venue);
+        // Le gymnase créé n'a ni adresse ni position (le fichier n'en porte pas).
+        self::assertSame([$this->club->getId(), null, null, null], [$venue->getClubId(), $venue->getAddress(), $venue->getLatitude(), $venue->getLongitude()], 'un gymnase du club, sans adresse ni position');
         $slot = $this->em->getRepository(VenueTrainingSlot::class)->findOneBy(['clubId' => $this->club->getId(), 'venueId' => $venue->getId()]);
         self::assertInstanceOf(VenueTrainingSlot::class, $slot);
         self::assertSame(75, $slot->getDurationMinutes(), 'la durée de la case est transportée au créneau');
         self::assertSame(1, $slot->getDayOfWeek());
         self::assertSame('18:00', $slot->getStartTime()->format('H:i'));
+    }
+
+    /**
+     * Lot 4, PR 3b (ligne 26 du plan) : un import qui ne crée qu'un gymnase — l'équipe de la case existe déjà — lui
+     * pose sa ligne dans chaque plan de période de la saison, décochée dans ceux déjà nés (chantier « bulle », PR 1,
+     * ADR-0008). C'est le seul cas où aucune équipe créée n'appelle la
+     * porte des lignes après lui ; le balayage {@see PlanCompositionTest::testEveryVenueCreatorCallsTheDoor} voit
+     * l'appel, pas qu'il est atteint.
+     */
+    public function testAVenueCreatedAloneByTheImportGetsItsLineInEveryPeriodPlan(): void
+    {
+        $this->makeTeam('SM1', sessionsPerWeek: 2);
+        $this->scopeGucToClub($this->club->getId());
+        $entry = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::HOLIDAY)->setTitle('Noël')
+            ->setStartDate(new DateTimeImmutable('2026-12-21'))->setEndDate(new DateTimeImmutable('2026-12-27'));
+        $this->em->persist($entry);
+        $this->em->flush();
+        $holiday = self::getContainer()->get(SchedulePlanProvisioner::class)->provisionPeriodPlan($entry->getId());
+        self::assertIsString($holiday);
+        $teamsBefore = $this->rowCount('team');
+
+        $parc = $this->parcWithCases([
+            ['gymnase' => 'Palais Neuf', 'jour' => 1, 'debut' => '18:00', 'duree' => 90, 'equipes' => ['SM1']],
+        ]);
+        [$status] = $this->import($parc, [['section' => 'gymnases', 'index' => 0, 'coche' => true]]);
+        self::assertSame(200, $status);
+
+        self::assertSame($teamsBefore, $this->rowCount('team'), 'témoin : aucune équipe créée');
+        $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'Palais Neuf']);
+        self::assertInstanceOf(Venue::class, $venue, 'le gymnase dérivé est créé');
+        self::assertSame(1, (int) $this->em->getConnection()->fetchOne(
+            'SELECT COUNT(*) FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ? AND NOT participates AND NOT closure_lifted AND day_overrides IS NULL',
+            [$holiday, $venue->getId()],
+        ), 'le gymnase créé a sa ligne dans les vacances déjà nées, décochée');
     }
 
     public function testUncheckedDerivedLineIsNotWritten(): void
@@ -224,7 +276,7 @@ final class ParcImportExecuteTest extends WebTestCase
 
         $team = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'SM1']);
         self::assertInstanceOf(Team::class, $team);
-        self::assertSame(3, $team->getSessionsPerWeek(), 'l\'équipe créée porte le nombre de séances corrigé (3), jamais le défaut');
+        self::assertSame(3, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getSessionsPerWeek(), 'l\'équipe créée porte le nombre de séances corrigé (3), jamais le défaut');
     }
 
     // ───────────────────────── PR2 (D9) — rang/genre/entente d'une équipe CRÉÉE (corrections) ─────────────────────────
@@ -308,7 +360,7 @@ final class ParcImportExecuteTest extends WebTestCase
         self::assertInstanceOf(Team::class, $reloaded);
         self::assertNull($reloaded->getCtcPartner(), 'appariée : le club partenaire ne bouge PAS (corrections.ctcPartner ignorée)');
         self::assertFalse($reloaded->getIsCtc(), 'appariée : l\'entente ne bouge PAS (corrections.ctc ignorée)');
-        self::assertSame(3, $reloaded->getSessionsPerWeek(), 'SEULES les séances bougent sur une appariée');
+        self::assertSame(3, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$reloaded->getId()])[$reloaded->getId()]->getSessionsPerWeek(), 'SEULES les séances bougent sur une appariée');
     }
 
     public function testACreatedTeamWithoutAKnownGenderIsRefusedNamingTheLineWritingNothing(): void
@@ -357,7 +409,7 @@ final class ParcImportExecuteTest extends WebTestCase
         self::assertSame(3, $reloaded->getPriorityTierId(), 'appariée : le rang ne bouge PAS (corrections.tierId ignorée)');
         self::assertNull($reloaded->getGender(), 'appariée : le genre ne bouge PAS (corrections.genre ignorée)');
         self::assertFalse($reloaded->getIsCtc(), 'appariée : l\'entente ne bouge PAS (corrections.ctc ignorée)');
-        self::assertSame(4, $reloaded->getSessionsPerWeek(), 'SEULES les séances bougent sur une appariée');
+        self::assertSame(4, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$reloaded->getId()])[$reloaded->getId()]->getSessionsPerWeek(), 'SEULES les séances bougent sur une appariée');
     }
 
     public function testACreatedTeamWithAForgedTierIdIsRefusedBeforePersist(): void
@@ -496,7 +548,7 @@ final class ParcImportExecuteTest extends WebTestCase
         foreach ([$a, $b] as $team) {
             foreach ([3, 4] as $day) {
                 $this->em->persist((new Reservation)
-                    ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+                    ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
                     ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)
                     ->setStartTime(new DateTimeImmutable('1970-01-01 16:00:00'))->setDurationMinutes(90));
             }
@@ -1057,7 +1109,7 @@ final class ParcImportExecuteTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Team::class)->find($armand->getId());
         self::assertInstanceOf(Team::class, $reloaded);
-        self::assertSame(3, $reloaded->getSessionsPerWeek(), 'seules les séances de l\'équipe choisie bougent');
+        self::assertSame(3, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$reloaded->getId()])[$reloaded->getId()]->getSessionsPerWeek(), 'seules les séances de l\'équipe choisie bougent');
     }
 
     public function testACibleIdFromAnotherClubOnAnAmbiguousTeamLineIsRefusedWritingNothing(): void
@@ -1509,8 +1561,8 @@ final class ParcImportExecuteTest extends WebTestCase
         $sm2 = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'SM2']);
         self::assertInstanceOf(Team::class, $sm1);
         self::assertInstanceOf(Team::class, $sm2);
-        self::assertSame(2, $sm1->getSessionsPerWeek(), 'SM1 recomptée : 1 individuelle + 1 commune');
-        self::assertSame(2, $sm2->getSessionsPerWeek(), 'SM2 recomptée : 2 séances');
+        self::assertSame(2, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$sm1->getId()])[$sm1->getId()]->getSessionsPerWeek(), 'SM1 recomptée : 1 individuelle + 1 commune');
+        self::assertSame(2, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$sm2->getId()])[$sm2->getId()]->getSessionsPerWeek(), 'SM2 recomptée : 2 séances');
     }
 
     public function testHandCorrectedSessionsSurviveTheRecompute(): void
@@ -1542,7 +1594,7 @@ final class ParcImportExecuteTest extends WebTestCase
 
         $sm1 = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => 'SM1']);
         self::assertInstanceOf(Team::class, $sm1);
-        self::assertSame(5, $sm1->getSessionsPerWeek(), 'la valeur corrigée à la main (5) n\'est jamais écrasée par le recompte');
+        self::assertSame(5, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$sm1->getId()])[$sm1->getId()]->getSessionsPerWeek(), 'la valeur corrigée à la main (5) n\'est jamais écrasée par le recompte');
     }
 
     /** L'import relève le plafond d'après les cases de l'équipe et le dit, ligne par ligne, dans `dailyCaps`. */
@@ -1599,7 +1651,7 @@ final class ParcImportExecuteTest extends WebTestCase
     public function testAnAppariedTeamIsRaisedButNeverLowered(): void
     {
         $three = $this->makeTeam('SM1', sessionsPerWeek: 4);
-        $three->setMaxSessionsPerDay(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$three->getId()])[$three->getId()]->setMaxSessionsPerDay(3);
         $this->makeTeam('SM2', sessionsPerWeek: 4);
         $this->em->flush();
 
@@ -1627,7 +1679,7 @@ final class ParcImportExecuteTest extends WebTestCase
         $venue = $this->makeVenue('Salle à la main');
         foreach (['09:00', '12:00'] as $start) {
             $this->makeSlot($venue->getId(), 1, $start);
-            $this->em->persist((new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($team->getId())
+            $this->em->persist((new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setTeamId($team->getId())
                 ->setVenueId($venue->getId())->setDayOfWeek(1)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90));
         }
         $this->em->flush();
@@ -1692,11 +1744,15 @@ final class ParcImportExecuteTest extends WebTestCase
             ->setStatus(SeasonStatus::ARCHIVED)->setTransitionData([]);
         $this->em->persist($previousSeason);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $previousSeason->getId());
+        SeasonPlanOf::id(self::getContainer(), $previousSeason->getId());
         $oldTeam = (new Team)
             ->setClubId($this->club->getId())->setSeasonId($previousSeason->getId())
             ->setSportCategoryId($this->uuid())->setPriorityTierId(3)
-            ->setName('SM1')->setSessionsPerWeek(2)->setIsActive(true);
+            ->setName('SM1')->setIsActive(true);
         $this->em->persist($oldTeam);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($oldTeam->getSeasonId(), [$oldTeam->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
         $oldTeamId = $oldTeam->getId();
         $teamsBefore = $this->rowCount('team');
@@ -1723,8 +1779,8 @@ final class ParcImportExecuteTest extends WebTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Team::class)->find($oldTeamId);
         self::assertInstanceOf(Team::class, $reloaded);
-        self::assertSame(1, $reloaded->getMaxSessionsPerDay(), 'l\'équipe de l\'autre saison n\'est pas relevée');
-        self::assertSame(2, $reloaded->getSessionsPerWeek(), 'ni ses séances');
+        self::assertSame(1, self::getContainer()->get(PlanComposition::class)->socleValuesOfSeason($reloaded->getSeasonId())[$reloaded->getId()]['maxSessionsPerDay'] ?? null, 'l\'équipe de l\'autre saison n\'est pas relevée');
+        self::assertSame(2, self::getContainer()->get(PlanComposition::class)->socleValuesOfSeason($reloaded->getSeasonId())[$reloaded->getId()]['sessionsPerWeek'] ?? null, 'ni ses séances');
     }
 
     // ───────────────────────── Cap payant (grille 20 / 34 / 35+) ─────────────────────────
@@ -1755,8 +1811,7 @@ final class ParcImportExecuteTest extends WebTestCase
         );
         self::assertSame(422, $status, 'à 34/34, la 35ᵉ équipe est refusée');
         $message = (string) json_encode($body, \JSON_UNESCAPED_UNICODE);
-        self::assertStringContainsString('Votre offre Club permet 34 équipes', $message, 'le refus nomme le cap Club');
-        self::assertStringContainsString('Grand club retire la limite', $message, 'le refus nomme le palier supérieur');
+        self::assertStringContainsString('Votre palier permet 34 équipes — le palier suivant retire la limite.', $message, 'le refus dit le plafond du palier 2 et que le suivant n\'a pas de limite');
         $this->scopeGucToClub($this->club->getId());
         self::assertSame(34, $this->rowCount('team'), 'le refus n\'écrit rien');
     }
@@ -1795,6 +1850,7 @@ final class ParcImportExecuteTest extends WebTestCase
             ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]);
         $this->em->persist($this->season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         $this->provisionSeasonPlan($this->season);
 
@@ -1986,7 +2042,7 @@ final class ParcImportExecuteTest extends WebTestCase
         $team = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $this->club->getId(), 'name' => $teamName]);
         self::assertInstanceOf(Team::class, $team, $teamName . ' existe');
 
-        return $team->getMaxSessionsPerDay();
+        return self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getMaxSessionsPerDay();
     }
 
     /** @param array{teamId: string, clubId: string} $foreign */
@@ -1994,7 +2050,7 @@ final class ParcImportExecuteTest extends WebTestCase
     {
         // Lecture SQL sous le GUC de l'autre club : le filtre Doctrine reste réglé sur le club de la dernière requête.
         $this->scopeGucToClub($foreign['clubId']);
-        $cap = $this->em->getConnection()->fetchOne('SELECT max_sessions_per_day FROM team WHERE id = ?', [$foreign['teamId']]);
+        $cap = $this->em->getConnection()->fetchOne('SELECT l.max_sessions_per_day FROM plan_team l JOIN schedule_plan p ON p.id = l.schedule_plan_id AND p.type = \'SEASON\' WHERE l.team_id = ?', [$foreign['teamId']]);
         $this->scopeGucToClub($this->club->getId());
         self::assertNotFalse($cap, 'l\'équipe de l\'autre club existe toujours');
 
@@ -2019,9 +2075,7 @@ final class ParcImportExecuteTest extends WebTestCase
     private function makeVenue(string $name, bool $canSplit = false): Venue
     {
         $this->scopeGucToClub($this->club->getId());
-        $venue = (new Venue)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName($name)->setSource('manual')->setIsActive(true)->setCanSplit($canSplit);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name)->setIsActive(true)->setCanSplit($canSplit);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -2032,7 +2086,7 @@ final class ParcImportExecuteTest extends WebTestCase
     {
         $this->scopeGucToClub($this->club->getId());
         $slot = (new VenueTrainingSlot)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setVenueId($venueId)
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setVenueId($venueId)
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity($capacity);
         $this->em->persist($slot);
         $this->em->flush();
@@ -2044,8 +2098,10 @@ final class ParcImportExecuteTest extends WebTestCase
         $team = (new Team)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId($this->uuid())->setPriorityTierId(3)
-            ->setName($name)->setSessionsPerWeek($sessionsPerWeek)->setIsActive(true);
+            ->setName($name)->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
         $this->em->flush();
 
         return $team;
@@ -2072,10 +2128,9 @@ final class ParcImportExecuteTest extends WebTestCase
             ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]);
         $this->em->persist($otherSeason);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $otherSeason->getId());
 
-        $venue = (new Venue)
-            ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
-            ->setName($venueName)->setSource('manual')->setIsActive(true);
+        $venue = $this->newVenue($otherClub->getId(), $otherSeason->getId(), $venueName)->setIsActive(true);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -2105,12 +2160,15 @@ final class ParcImportExecuteTest extends WebTestCase
             ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]);
         $this->em->persist($otherSeason);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $otherSeason->getId());
 
         $team = (new Team)
             ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
             ->setSportCategoryId($this->uuid())->setPriorityTierId(3)
-            ->setName($teamName)->setSessionsPerWeek(2)->setIsActive(true);
+            ->setName($teamName)->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         $this->scopeGucToClub($this->club->getId());
@@ -2142,12 +2200,12 @@ final class ParcImportExecuteTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
         $block = (new SharedTrainingBlock)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId(null)->setCommonSessions($commonSessions)->setLabel($label);
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setCommonSessions($commonSessions)->setLabel($label);
         $this->em->persist($block);
         foreach ($teams as $team) {
             $this->em->persist((new SharedTrainingBlockTeam)
                 ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-                ->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($team->getId()));
+                ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setBlockId($block->getId())->setTeamId($team->getId()));
         }
         $this->em->flush();
         $this->em->getConnection()->executeStatement(
@@ -2235,6 +2293,7 @@ final class ParcImportExecuteTest extends WebTestCase
             ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]);
         $this->em->persist($otherSeason);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $otherSeason->getId());
         $seasonId = $otherSeason->getId();
         $this->scopeGucToClub($this->club->getId());
 
@@ -2262,10 +2321,11 @@ final class ParcImportExecuteTest extends WebTestCase
             ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]);
         $this->em->persist($otherSeason);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $otherSeason->getId());
 
         $block = (new SharedTrainingBlock)
             ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
-            ->setSchedulePlanId(null)->setCommonSessions(1)->setLabel($label);
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $otherSeason->getId()))->setCommonSessions(1)->setLabel($label);
         $this->em->persist($block);
         $this->em->flush();
         $this->scopeGucToClub($this->club->getId());
@@ -2289,20 +2349,17 @@ final class ParcImportExecuteTest extends WebTestCase
 
         $this->scopeGucToClub($this->club->getId());
         $cu = new ClubUser;
-        $cu->setClubId($this->club->getId())->setUserId($viewer->getId())->setRole('viewer')->setIsActive(true);
+        $cu->setClubId($this->club->getId())->setUserId($viewer->getId())->setRole('member')->setIsActive(true);
         $this->em->persist($cu);
         $this->em->flush();
 
         return $container->get(JWTTokenManagerInterface::class)->create($viewer);
     }
 
-    /** Pose l'offre Club, réglée pour la saison du test (offre effective = Club). */
+    /** Pose l'offre complète au palier 2 (34 équipes), réglée pour la saison du test. */
     private function giveClubOffer(): void
     {
-        $plan = $this->em->getRepository(SubscriptionPlan::class)->findOneBy(['code' => 'club']);
-        self::assertInstanceOf(SubscriptionPlan::class, $plan);
-        $this->club->setPlanId($plan->getId())->setPaidSeasonYear(SeasonResolver::seasonYear($this->season->getStartDate()));
-        $this->em->flush();
+        $this->subscribeClub($this->club->getId(), SeasonResolver::seasonYear($this->season->getStartDate()), 'complete', 'palier-2');
     }
 
     private function rowCount(string $table): int

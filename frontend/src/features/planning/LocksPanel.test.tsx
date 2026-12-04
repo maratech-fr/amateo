@@ -2,18 +2,21 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 
-import type { Coach, Slot, Team, Venue } from "./api";
+import type { Slot } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import type { Lookups } from "./lib/grid";
 import { LocksPanel } from "./LocksPanel";
 
 const lookups: Lookups = {
   teams: new Map<string, Team>([
-    ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }],
-    ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2 }],
+    ["t1", { id: "t1", name: "U11", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
+    ["t2", { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }],
   ]),
   venues: new Map<string, Venue>([
-    ["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00" }],
-    ["v2", { id: "v2", name: "Gymnase Beta", color: "#0000aa" }],
+    ["v1", { id: "v1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }],
+    ["v2", { id: "v2", name: "Gymnase Beta", color: "#0000aa", canSplit: false, externalLabels: [] }],
   ]),
   coaches: new Map<string, Coach>(),
   teamCoach: new Map<string, string>(),

@@ -30,6 +30,8 @@ use App\Service\SeasonResolver;
 use App\Service\TenantConnectionContext;
 use App\Service\TravelComputeLock;
 use App\Service\TravelProgressPublisher;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Double\IgnRoutingHttpClientStub;
 use App\Tests\Double\SteppingClock;
 use App\Tests\TenantGucTrait;
@@ -54,6 +56,8 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 #[Group('integration')]
 final class ComputeTravelTimesHandlerTest extends WebTestCase
 {
+    use CreatesCompetitionsTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -209,7 +213,8 @@ final class ComputeTravelTimesHandlerTest extends WebTestCase
             $fixture = new Fixture;
             $fixture->setClubId($club->getId());
             $fixture->setSeasonId($season->getId());
-            $fixture->setTeamId('11111111-1111-4111-8111-111111111111');
+            $fixture->setTeamId($teamId = $this->clubTeamId('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+            $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $club->getId(), $season->getId()));
             $fixture->setMatchDate(new DateTimeImmutable('+10 days'));
             $fixture->setHomeAway(FixtureHomeAway::AWAY);
             $fixture->setOpponentLabel('Adverse ' . $suffix . ' ' . $i);
@@ -265,7 +270,8 @@ final class ComputeTravelTimesHandlerTest extends WebTestCase
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
-        $fixture->setTeamId('11111111-1111-4111-8111-111111111111');
+        $fixture->setTeamId($teamId = $this->clubTeamId('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $club->getId(), $season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable('+10 days'));
         $fixture->setHomeAway(FixtureHomeAway::AWAY);
         $fixture->setOpponentLabel('Adverse ' . $suffix);

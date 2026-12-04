@@ -11,8 +11,8 @@ habitudes/passerelles/`opponent_venue_link`/`club_travel_cache`/`ConflictResolut
 table tenant du module). **NR tenant GATANT (chemin du step `Blocking suite` de `ci.yml` +
 `docs/testing/blocking-tests.md`)** : `MessageHandler/ComputeTravelTimesHandlerTest` (GUC posé/
 clear, verrou, jamais la ligne d'un autre club). Cache de trajets : `TravelTimeCacheTest` (clé
-arrondie, jamais recalculé, profils séparés), `ClubTravelCacheSeedTest` (rejoue le seed de la
-migration verbatim, zéro dérive). Client IGN : `IgnRoutingClientTest` (pacing 1/s, 429 réessayé,
+arrondie, jamais recalculé, profils séparés), `VenueTravelTimeAutofillCacheTest` (un trajet de la
+matrice entre dans le cache et ne repart pas vers IGN). Client IGN : `IgnRoutingClientTest` (pacing 1/s, 429 réessayé,
 journalisé). Progression Mercure : `TravelProgressPublisherTest`. Logo fédéral :
 `OpponentLogoApiTest` (401 anonyme, 404, MIME, Cache-Control, code invalide). Contrats cross-stack
 (groupe `contract`) : `MatchPlacementContractSchemaTest`,
@@ -20,9 +20,11 @@ journalisé). Progression Mercure : `TravelProgressPublisherTest`. Logo fédéra
 `MatchVisitDeltaParityTest`, `ClubRulePayloadParityTest` (P4-272 ③, NR bloquant — `MatchConstraint`
 scope CLUB ⇄ bloc `clubRules`, falsifié dans les deux sens, RLS), `ForbiddenVenuePayloadParityTest`
 (P4-272 ④, NR bloquant — `MatchConstraint` scope TEAM HARD ⇄ `teams[].forbiddenVenueIds`, sur la
-BONNE équipe, falsifié dans les deux sens, un scope CLUB ne fuit pas dans le bloc TEAM, RLS).
-Alerte de cohérence règle ⇄
-créneau idéal : `Unit/Service/ClubRuleCoherenceCheckerTest`. Sémantique solveur `club_rule_no_slot`/
+BONNE équipe, falsifié dans les deux sens, un scope CLUB ne fuit pas dans le bloc TEAM, RLS ; plusieurs interdictions
+d'une équipe partent dédoublonnées et triées par gymnase). Lecture radar des règles stockées :
+`Integration/Service/MatchRuleRadarSourceTest`. Alerte de cohérence règle ⇄
+créneau idéal : `Unit/Service/ClubRuleCoherenceCheckerTest` (croisement) et
+`Integration/Api/ClubRuleCoherenceApiTest` (lecture des règles stockées par le contrôleur). Sémantique solveur `club_rule_no_slot`/
 `W_CLUB_RULE`/`team_venue_forbidden` : `engine/tests/semantic/test_match_placement_semantics.py` +
 feature Behat `backend/features/placement-des-matchs.feature` (scénarios règle CLUB HARD/PREFERRED,
 interdiction de gymnase honorée, seul gymnase ouvert interdit). Tables partagées : un `*ShareTest` par table (`OpponentDirectoryShareTest`

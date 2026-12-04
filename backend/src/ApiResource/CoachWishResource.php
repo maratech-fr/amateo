@@ -12,6 +12,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\CoachWishInput;
 use App\Entity\CoachWish;
 use App\State\Processor\CoachWishStateProcessor;
@@ -32,6 +35,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Delete,
 ], input: CoachWishInput::class, paginationEnabled: false, provider: CoachWishStateProvider::class, processor: CoachWishStateProcessor::class)]
 #[ApiFilter(SearchFilter::class, properties: ['calendarEntryId' => 'exact', 'teamId' => 'exact'])]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class CoachWishResource
 {
     #[Groups(['read'])]
@@ -92,7 +96,15 @@ class CoachWishResource
     #[Groups(['read'])]
     public bool $keepSeasonSlots = false;
 
-    public static function fromEntity(CoachWish $entity): self
+    /**
+     * La réponse a été donnée avant la dernière validation du planning de saison qui a changé du froid (lot 5) : la
+     * doléance est conservée, l'écran porte la mention.
+     */
+    #[Groups(['read'])]
+    public bool $answeredBeforeSocleChange = false;
+
+    /** `$socleColdChangedAt` : l'instant de la dernière validation du socle qui a changé du froid (null : aucune). */
+    public static function fromEntity(CoachWish $entity, ?DateTimeImmutable $socleColdChangedAt = null): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
@@ -110,6 +122,7 @@ class CoachWishResource
         $dto->comment = $entity->getComment();
         $dto->done = $entity->isDone();
         $dto->keepSeasonSlots = $entity->keepsSeasonSlots();
+        $dto->answeredBeforeSocleChange = $socleColdChangedAt instanceof DateTimeImmutable && $entity->getUpdatedAt() < $socleColdChangedAt;
 
         return $dto;
     }

@@ -75,7 +75,7 @@ final class DevScheduleReportWriter
         }
         $coachNames = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $coach) {
-            $coachNames[$coach->getId()] = trim($coach->getFirstName() . ' ' . $coach->getLastName());
+            $coachNames[$coach->getId()] = $coach->identity()->fullName();
         }
 
         $summaryLines = [
@@ -97,7 +97,7 @@ final class DevScheduleReportWriter
         if ([] !== $activeConstraints) {
             // Sort by ruleType (HARD first), then sortOrder
             usort($activeConstraints, static function (Constraint $a, Constraint $b): int {
-                $typeOrder = ['HARD' => 0, 'PREFERRED' => 1];
+                $typeOrder = ['HARD' => 0, 'PREFERRED' => 1, 'OFF' => 2];
                 $aType = $typeOrder[$a->getRuleType()->value];
                 $bType = $typeOrder[$b->getRuleType()->value];
                 if ($aType !== $bType) {
@@ -237,7 +237,7 @@ final class DevScheduleReportWriter
         $timeConstraints = array_values(array_filter($activeConstraints, static fn (Constraint $constraint): bool => ConstraintFamily::TIME === $constraint->getFamily()));
         if ([] !== $timeConstraints) {
             usort($timeConstraints, static function (Constraint $a, Constraint $b): int {
-                $typeOrder = ['HARD' => 0, 'PREFERRED' => 1];
+                $typeOrder = ['HARD' => 0, 'PREFERRED' => 1, 'OFF' => 2];
                 $aType = $typeOrder[$a->getRuleType()->value];
                 $bType = $typeOrder[$b->getRuleType()->value];
                 if ($aType !== $bType) {
@@ -314,7 +314,7 @@ final class DevScheduleReportWriter
 
         $coachNames = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy($criteria) as $coach) {
-            $coachNames[$coach->getId()] = trim($coach->getFirstName() . ' ' . $coach->getLastName());
+            $coachNames[$coach->getId()] = $coach->identity()->fullName();
         }
 
         // Build team → coaches map from TeamCoach (names for display, IDs for player matching)

@@ -4,21 +4,25 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\CalendarEntry;
 use App\Entity\Constraint;
 use App\Entity\Reservation;
 use App\Enum\CalendarEntryPeriodType;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Repository\CalendarEntryRepository;
 use App\Repository\ConstraintRepository;
-use App\Repository\TeamRepository;
 use App\Repository\VenueRepository;
 use App\Service\CoachDoubleBookingDetector;
 use App\Service\ConstraintValidationService;
 use App\Service\GenerationBlockersGuard;
 use App\Service\ImplicitRuleResolver;
 use App\Service\PayloadCapacityMirror;
-use App\Service\PeriodConstraintSelection;
 use App\Service\PeriodConstraintSelector;
+use App\Service\PlanSelection;
 use App\Service\PreSolvePreventionWarnings;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
@@ -39,6 +43,7 @@ use Throwable;
  * over the club's constraints so the wizard can flag gross errors (a coach who
  * "starts after he ends", contradictory HARD rules…) BEFORE generating.
  */
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MEMBER)]
 final class ValidateConstraintsController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -49,7 +54,6 @@ final class ValidateConstraintsController extends AbstractController
         private readonly SeasonResolver $seasonResolver,
         private readonly ConstraintValidationService $validationService,
         private readonly RequestStack $requestStack,
-        private readonly TeamRepository $teamRepository,
         private readonly EntityManagerInterface $entityManager,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly VenueRepository $venueRepository,
@@ -62,6 +66,8 @@ final class ValidateConstraintsController extends AbstractController
         private readonly GenerationBlockersGuard $generationBlockersGuard,
         private readonly SecondSessionSameDayDetector $secondSessionSameDayDetector,
         private readonly ImplicitRuleResolver $implicitRuleResolver,
+        private readonly SoclePlan $soclePlan,
+        private readonly PlanComposition $planComposition,
     ) {}
 
     #[Route('/api/constraints/validate', name: 'api_constraints_validate', methods: ['POST'])]
@@ -102,8 +108,9 @@ final class ValidateConstraintsController extends AbstractController
         $teamSessions = [];
         $needsTeams = array_filter($constraints, static fn (Constraint $c): bool => isset($c->getConfig()['minAtVenueId']));
         if ([] !== $needsTeams) {
-            foreach ($this->teamRepository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $team) {
-                $teamSessions[$team->getId()] = $team->getSessionsPerWeek();
+            // Les séances de saison : la ligne de chaque équipe au socle (lot 4, PR 3a).
+            foreach ($this->planComposition->teamsOf($this->soclePlan->idOf($seasonId)) as $teamId => $line) {
+                $teamSessions[$teamId] = $line->getSessionsPerWeek();
             }
         }
 
@@ -137,9 +144,8 @@ final class ValidateConstraintsController extends AbstractController
         );
 
         // P2-9 PR A — LE VOLET CAPACITÉ, dans les deux sens (décision fondateur 2026-07-31).
-        // Les nombres viennent du PAYLOAD que le solveur recevra (`buildForClubSeason` /
-        // `buildForPeriodPlan`, en lecture seule depuis P2-9ter) — JAMAIS d'un recalcul à la
-        // main : trois tentatives sont mortes exactement là-dessus, dont une en perdant des
+        // Les nombres viennent du PAYLOAD que le solveur recevra (`buildForPlan`, en lecture
+        // seule depuis P2-9ter) — JAMAIS d'un recalcul à la main : trois tentatives sont mortes exactement là-dessus, dont une en perdant des
         // données. Une période sans plan (non génératrice, ou antérieure au lot C1) n'a pas
         // de payload : rien à mesurer.
         // ⚠ Le build ne doit JAMAIS faire tomber le récap : c'est l'écran où le gestionnaire
@@ -153,13 +159,13 @@ final class ValidateConstraintsController extends AbstractController
         try {
             $capacityPayload = null;
             if (null !== $calendarEntryId) {
-                if ($selection instanceof PeriodConstraintSelection) {
+                if ($selection instanceof PlanSelection) {
                     // La sélection est déjà calculée pour les warnings : on la PASSE au
                     // builder plutôt que de la lui faire recalculer (revue #341).
-                    $capacityPayload = $this->scheduleConstraintBuilder->buildForPeriodPlan($clubId, $seasonId, $selection->schedulePlanId, $calendarEntry, selection: $selection);
+                    $capacityPayload = $this->scheduleConstraintBuilder->buildForPlan($selection->schedulePlanId, selection: $selection);
                 }
             } else {
-                $capacityPayload = $this->scheduleConstraintBuilder->buildForClubSeason($clubId, $seasonId);
+                $capacityPayload = $this->scheduleConstraintBuilder->buildForPlan($this->soclePlan->idOf($seasonId));
             }
             if (null !== $capacityPayload) {
                 $warnings = [
@@ -219,7 +225,7 @@ final class ValidateConstraintsController extends AbstractController
         $blockers = [
             // La même liste que les guichets `/generate`, `/regenerate` et `/fill` : une seule vérité.
             ...(null !== $capacityPayload
-                ? $this->generationBlockersGuard->blockersFor($capacityPayload, $reservations, $constraints, $selection instanceof PeriodConstraintSelection ? $selection->schedulePlanId : null)
+                ? $this->generationBlockersGuard->blockersFor($capacityPayload, $reservations, $constraints, $selection instanceof PlanSelection ? $selection->schedulePlanId : $this->soclePlan->idOf($seasonId))
                 : [...$this->generationBlockersGuard->overBookedOnEntities($reservations, $clubId, $seasonId), ...$secondSession['blockers']]),
             ...array_map(
                 fn (array $conflict): string => $this->coachDoubleBookingDetector->describeForRecap($conflict),
@@ -247,8 +253,8 @@ final class ValidateConstraintsController extends AbstractController
         // Les règles du club réglées sur « Ignorée » pour CE plan : annoncées au Récap, jamais
         // comptées parmi les alertes. Une période sans plan n'envoie rien au solveur : rien à annoncer.
         $ignoredRules = null === $calendarEntryId
-            ? $this->implicitRuleResolver->ignoredRuleKeys($clubId, $seasonId, null)
-            : ($selection instanceof PeriodConstraintSelection ? $this->implicitRuleResolver->ignoredRuleKeys($clubId, $seasonId, $selection->schedulePlanId) : []);
+            ? $this->implicitRuleResolver->ignoredRuleKeys($clubId, $seasonId, $this->soclePlan->idOf($seasonId))
+            : ($selection instanceof PlanSelection ? $this->implicitRuleResolver->ignoredRuleKeys($clubId, $seasonId, $selection->schedulePlanId) : []);
 
         return $this->json(
             ['valid' => $valid, 'errors' => $errors, 'conflicts' => $conflicts, 'warnings' => $warnings, 'blockers' => $blockers, 'doubledReservationIds' => $secondSession['reservationIds'], 'overlappingReservationIds' => $secondSession['overlappingReservationIds'], 'ignoredRules' => $ignoredRules, 'notices' => $this->coachDoubleBookingDetector->detectHoldNotices($reservations, $constraints, $clubId, $seasonId), 'capacity' => $capacity],
@@ -358,7 +364,7 @@ final class ValidateConstraintsController extends AbstractController
     }
 
     /**
-     * @return array{constraints: list<Constraint>, warnings: list<string>, selection: PeriodConstraintSelection|null}
+     * @return array{constraints: list<Constraint>, warnings: list<string>, selection: PlanSelection|null}
      */
     private function constraintsForPeriod(string $clubId, string $seasonId, CalendarEntry $calendarEntry): array
     {
@@ -382,7 +388,7 @@ final class ValidateConstraintsController extends AbstractController
             return $datedOnly();
         }
 
-        $selection = $this->periodConstraintSelector->selectForPeriodPlan($clubId, $seasonId, $schedulePlanId, $calendarEntry);
+        $selection = $this->periodConstraintSelector->selectForPlan($schedulePlanId);
 
         // Une contrainte sortie pour gymnase désactivé ne partira pas au solveur : elle
         // sort donc aussi du gate (sinon le récap valide un jeu que le payload n'aura
@@ -424,28 +430,26 @@ final class ValidateConstraintsController extends AbstractController
     /**
      * Les réservations qui partiront RÉELLEMENT au solveur — le même périmètre que
      * `ScheduleConstraintBuilder`, jamais un autre : le socle ne lit que les siennes
-     * (`schedulePlanId IS NULL`) et une période que les siennes, gymnases désactivés
+     * (celles du plan de saison) et une période que les siennes, gymnases désactivés
      * retirés. Mélanger les deux inventerait des conflits entre mondes disjoints ;
      * bloquer sur une réservation qui ne part pas au solveur enfermerait le
      * gestionnaire sur un problème qui n'existe pas.
      *
      * @return list<Reservation>
      */
-    private function reservationsInScope(string $clubId, string $seasonId, ?string $calendarEntryId, ?PeriodConstraintSelection $selection): array
+    private function reservationsInScope(string $clubId, string $seasonId, ?string $calendarEntryId, ?PlanSelection $selection): array
     {
         $repository = $this->entityManager->getRepository(Reservation::class);
 
         if (null === $calendarEntryId) {
-            return $repository->findBy(
-                ['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null],
-                ['id' => 'ASC'],
-            );
+            // Lot 6, PR 4 : celles d'un gymnase décoché du planning de saison ne partent pas au solveur.
+            return $this->generationBlockersGuard->socleReservationsInPayload($clubId, $seasonId, $this->soclePlan->idOf($seasonId));
         }
 
         // P2-14 : le plan et ses gymnases désactivés viennent de la SÉLECTION déjà
         // calculée — les re-résoudre ici était la 2e copie du même filtre. Pas de
         // sélection (période sans plan, ou non génératrice) : rien ne partira au solveur.
-        if (!$selection instanceof PeriodConstraintSelection) {
+        if (!$selection instanceof PlanSelection) {
             return [];
         }
 

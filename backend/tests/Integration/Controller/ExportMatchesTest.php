@@ -8,16 +8,18 @@ use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Fixture;
 use App\Entity\Season;
-use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\ClubRole;
 use App\Enum\FixtureHomeAway;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\BrandAssets;
 use App\Service\PdfGenerator;
 use App\Service\ProductIdentity;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +44,8 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 #[Group('integration')]
 final class ExportMatchesTest extends WebTestCase
 {
+    use CreatesCompetitionsTrait;
+    use SubscribesClub;
     use TenantGucTrait;
 
     private const string URI = '/api/fixtures/export-pdf';
@@ -125,7 +129,7 @@ final class ExportMatchesTest extends WebTestCase
 
     public function testAMemberOfAPaidOfferExportsWithoutCounting(): void
     {
-        $ctx = $this->seedClub(role: ClubRole::MEMBER, planCode: 'essentiel');
+        $ctx = $this->seedClub(role: ClubRole::MEMBER, planCode: 'complete', tierCode: 'palier-1');
         $this->workerWrites();
 
         $this->export($ctx['user'], $this->november());
@@ -427,7 +431,7 @@ final class ExportMatchesTest extends WebTestCase
     }
 
     /** @return array{user: User, club: Club, season: Season, team: Team} */
-    private function seedClub(ClubRole $role = ClubRole::MANAGER, int $credits = 0, ?string $planCode = null, bool $withSeason = true): array
+    private function seedClub(ClubRole $role = ClubRole::MANAGER, int $credits = 0, ?string $planCode = null, bool $withSeason = true, ?string $tierCode = null): array
     {
         $uid = uniqid('', true);
         $hasher = self::getContainer()->get('security.user_password_hasher');
@@ -439,12 +443,6 @@ final class ExportMatchesTest extends WebTestCase
         $club->setLocale('fr');
         $club->setOnboardingCompleted(true);
         $club->setOutputCreditsUsed($credits);
-        if (null !== $planCode) {
-            $plan = $this->em->getRepository(SubscriptionPlan::class)->findOneBy(['code' => $planCode]);
-            \assert($plan instanceof SubscriptionPlan);
-            $club->setPlanId($plan->getId());
-            $club->setPaidSeasonYear($this->year);
-        }
         $this->em->persist($club);
 
         $user = new User;
@@ -454,6 +452,9 @@ final class ExportMatchesTest extends WebTestCase
         $user->setPasswordHash($hasher->hashPassword($user, 'pass'));
         $this->em->persist($user);
         $this->em->flush();
+        if (null !== $planCode) {
+            $this->subscribeClub($club->getId(), $this->year, $planCode, $tierCode);
+        }
 
         $this->scopeGucToClub($club->getId());
 
@@ -491,9 +492,10 @@ final class ExportMatchesTest extends WebTestCase
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')
             ->setPriorityTierId(1)
             ->setName($name)
-            ->setSessionsPerWeek(2)
             ->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -507,6 +509,7 @@ final class ExportMatchesTest extends WebTestCase
         $fixture->setClubId($ctx['club']->getId());
         $fixture->setSeasonId($ctx['season']->getId());
         $fixture->setTeamId(($team ?? $ctx['team'])->getId());
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor(($team ?? $ctx['team'])->getId(), $ctx['club']->getId(), $ctx['season']->getId()));
         $fixture->setMatchDate(new DateTimeImmutable($this->year . '-11-14'));
         $fixture->setHomeAway($homeAway);
         $fixture->setOpponentLabel($opponent);

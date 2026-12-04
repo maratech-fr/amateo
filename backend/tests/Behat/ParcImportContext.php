@@ -22,7 +22,7 @@ use RuntimeException;
  * isolée.
  *
  * Les règles isolées sont déjà prouvées plus bas :
- *  - socle EN VIGUEUR → 409 sans rien écrire : {@see ParcImportExecuteTest::testImportRefusedWhenSeasonPlanChosen} ;
+ *  - socle EN VIGUEUR → l'import passe, le planning validé reste en vigueur (lot 5, PR 5) : {@see ParcImportExecuteTest::testImportAcceptedWhileTheSeasonPlanIsInForce} ;
  *  - idempotence « aucun doublon » : {@see ParcImportExecuteTest::testReplayingTheSameImportCreatesNoDuplicate} ;
  *  - case parc-v2 → réservation dérivée HONORÉE par le VRAI moteur /generate :
  *    {@see ParcImportReservationSemanticsGateTest} (NR bloquant) ;
@@ -61,6 +61,9 @@ final class ParcImportContext extends BaseContext
     /** Version que le socle pointait à l'entrée du scénario (à restaurer « en vigueur »). */
     private string $chosenAtEntry = '';
 
+    /** La version en vigueur posée par le décor « planning de saison en vigueur » (lot 5, PR 5 : l'import ne la touche pas). */
+    private string $inForceAtImport = '';
+
     /** @var array<mixed> */
     private array $analyzeJson = [];
 
@@ -92,6 +95,7 @@ final class ParcImportContext extends BaseContext
             throw new RuntimeException('aucun planning de saison COMPLETED — la base est-elle seedée ?');
         }
         $this->pointSocleTo($target);
+        $this->inForceAtImport = $target;
     }
 
     #[Given('mon parc déjà importé une fois')]
@@ -191,24 +195,15 @@ final class ParcImportContext extends BaseContext
         }
     }
 
-    #[Then('l\'import est refusé faute de planning rouvert')]
-    public function lImportEstRefuse(): void
+    #[Then('le planning de saison en vigueur n\'a pas changé')]
+    public function lePlanningEnVigueurNaPasChange(): void
     {
-        if (409 !== $this->importStatus) {
-            throw new RuntimeException(\sprintf('socle en vigueur → l\'import doit être refusé (409), reçu %d', $this->importStatus));
-        }
-    }
-
-    #[Then('rien du parc n\'a été écrit')]
-    public function rienDuParcNaEteEcrit(): void
-    {
-        foreach ([self::TEAM_A, self::TEAM_B] as $name) {
-            if (0 !== $this->teamCount($name)) {
-                throw new RuntimeException(\sprintf('un refus 409 n\'écrit rien : « %s » ne doit pas exister', $name));
-            }
-        }
-        if (0 !== $this->venueCount() || 0 !== $this->socleReservationCount() || 0 !== $this->namedBlockCount()) {
-            throw new RuntimeException('un refus 409 n\'écrit rien : aucun gymnase, bloc ni réservation jetable ne doit exister');
+        $chosen = $this->dbalScalar(
+            \sprintf('SELECT chosen_schedule_id AS behatval FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' AND chosen_schedule_id IS NOT NULL LIMIT 1', $this->clubId),
+            admin: true,
+        );
+        if ($chosen !== $this->inForceAtImport) {
+            throw new RuntimeException(\sprintf('importer le parc ne touche pas au planning en vigueur : %s attendu, %s lu', $this->inForceAtImport, $chosen));
         }
     }
 
@@ -552,7 +547,7 @@ final class ParcImportContext extends BaseContext
                 . ' JOIN team t ON t.id=r.team_id JOIN venue v ON v.id=r.venue_id'
                 . ' WHERE r.club_id=\'%s\' AND t.name=\'%s\' AND v.name=\'%s\''
                 . ' AND r.day_of_week=1 AND EXTRACT(HOUR FROM r.start_time)=18 AND EXTRACT(MINUTE FROM r.start_time)=0'
-                . ' AND r.schedule_plan_id IS NULL',
+                . ' AND r.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')',
                 $this->clubId,
                 self::TEAM_A,
                 self::VENUE,
@@ -571,6 +566,8 @@ final class ParcImportContext extends BaseContext
         $this->dbalExec(\sprintf('DELETE FROM shared_training_block_team WHERE block_id IN (%s) OR team_id IN (%s)', $blocks, $teams), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM shared_training_block WHERE club_id=\'%s\' AND label=\'%s\'', $this->clubId, self::GROUP_LABEL), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM venue_training_slot WHERE venue_id IN (%s)', $venues), admin: true);
+        $this->purgeRowsReferencing('team', $teams);
+        $this->purgeRowsReferencing('venue', $venues);
         $this->dbalExec(\sprintf('DELETE FROM team WHERE club_id=\'%s\' AND name LIKE \'ZZQWXYBEHAT%%\'', $this->clubId), admin: true);
         $this->dbalExec(\sprintf('DELETE FROM venue WHERE club_id=\'%s\' AND name=\'%s\'', $this->clubId, self::VENUE), admin: true);
     }

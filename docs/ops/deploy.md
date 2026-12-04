@@ -471,7 +471,7 @@ clubs, **PAS une frontière** — l'opérateur peut poser n'importe quel club) :
 
 ```bash
 scripts/prod-read.sh "SELECT id, name FROM club ORDER BY name;"
-scripts/prod-read.sh --club "<uuid|nom>" "SELECT * FROM team_tag;"   # pose SET app.club_id
+scripts/prod-read.sh --club "<uuid|nom>" "SELECT * FROM venue;"      # pose SET app.club_id
 echo "SELECT count(*) FROM team;" | scripts/prod-read.sh --csv        # requête sur stdin, sortie CSV
 ```
 
@@ -848,6 +848,30 @@ gardé.
 
 Vert dans *Actions → Deploy* = en prod.
 
+### Purge du cache des demandes au moteur — automatique, à relancer seulement sur alerte
+
+Après toute migration qui réécrit une table lue par le constructeur de demande au moteur, le payload
+du socle reste servi du pool `cache.schedule` pendant 4 h (`ScheduleConstraintBuilder.php:59`, lecture
+`:260-268`) : une écriture SQL de migration ne l'invalide pas, et l'ancienne stack peut y remettre une
+demande d'avant la migration entre `migrate` et le redémarrage des services.
+**`scripts/remote-deploy.sh` purge le pool lui-même**, juste après « ==> Deploy … OK » (sondes de santé
+passées, version écrite), dans les deux branches (installation existante et première installation) —
+le déploiement programmé, qui tourne sans personne, est couvert.
+La clé du cache porte en plus l'époque du schéma (`Support/SchemaEpoch`, empreinte des noms de fichiers de
+migration) : le code d'après une migration ne relit jamais une demande mise en cache par celui d'avant ; la
+purge reste la ceinture contre une migration corrigée sans être renommée.
+
+Un échec de la purge **ne fait pas échouer le déploiement** (il reste marqué réussi) : il écrit au
+journal du déploiement l'alerte « ==> ⚠ CACHE DES DEMANDES NON PURGÉ (sans effet sur le déploiement) »,
+et le cache peut alors rester périmé 4 h au plus. Sur cette alerte seulement, à la main :
+
+```bash
+docker exec amateo-php-fpm php bin/console cache:pool:clear cache.schedule
+```
+
+Gardé par `backend/tests/Unit/Scripts/RemoteDeployPurgesScheduleCacheTest.php`. L'outil qui compare
+les demandes avant/après une migration : [`lot-conception-filet.md`](../../specs/evolution/lot-conception-filet.md).
+
 ### Étape post-déploiement OBLIGATOIRE — réparer les empreintes des plannings (version « réservation souveraine » ; REJOUER avec la version « version chargée »)
 
 ⚠ **À rejouer au déploiement de « version chargée »** : l'empreinte `ScheduleConstraintBuilder::structureHash`
@@ -964,7 +988,7 @@ docker exec amateo-php-fpm php bin/console app:period-plans:auto-validate       
 - **Un plan validé puis rouvert avant le 2026-07-18** a `first_chosen_at` NULL (le rattrapage de
   l'époque ne couvrait que les plans alors pointés) : il peut figurer dans la liste alors qu'un
   gestionnaire l'avait déjà validé ; le lire avant d'appliquer.
-- **Réversible** : « Rouvrir » dépointe, et la tâche ne revalide jamais un plan déjà passé par elle.
+- **Réversible** : « Retravailler » crée une copie de travail (la version validée reste en vigueur jusqu'à la validation de la copie), et la tâche ne revalide jamais un plan déjà passé par elle.
 - Un club en échec n'arrête pas les autres mais la commande sort en `FAILURE` : la rejouer.
 - Une version en cours de génération diffère le plan au passage suivant, sans rien écrire.
 
@@ -997,6 +1021,42 @@ règle d'écriture des migrations) ; plus de `schema_filter` dans `doctrine.yaml
   `DELETE FROM venue_unavailability` sur la connexion admin, puis relancer.
 - **Retour arrière** : le code d'avant ne lit déjà plus la table. Restaurer le dump d'avant migration
   (ci-dessus) ne sert que si l'on veut les anciennes lignes ; `down()` ne les rend pas.
+
+### Première nuit après le déploiement du lot « conception » — les saisons déjà quittées sont vidées de leurs contacts
+
+La tâche de nuit `app:seasons:purge` vide la saison quittée de chaque club (téléphone et mail des coachs, adresse et
+position des gymnases ; `docs/security/rgpd.md`). À la mise en production, **toutes les saisons déjà quittées**
+sont vidées dès la première nuit : aucune n'attend de passage manuel, et rien ne les rend (hors restauration d'une
+sauvegarde). **Avant de tagger**, `link` compte, en lecture seule, par club et démonstration exclue : les coachs d'une
+saison quittée qui portent un mail ou un téléphone, les gymnases d'une saison quittée qui portent une adresse ; le
+fondateur lit ce compte avant le déploiement. Mesure du 2026-11-30 : zéro saison quittée, la première nuit n'efface
+rien. `app:seasons:purge --dry-run` donne le même compte sur la VM, sans rien écrire.
+
+### Mise en production du lot « conception » — la chaîne de conversion, site fermé, une seule fois
+
+Le lot conception change le schéma ET convertit les données existantes (copies de version, règles de période,
+passerelles, structure des copies). Rien de cela ne tourne dans `scripts/remote-deploy.sh` ni `deploy.yml` : c'est une
+procédure manuelle. **L'ordre des commandes** est celui de
+[`lot-conception-decoupage.md`](../../specs/evolution/lot-conception-decoupage.md) (lot 11, « Conversion à la mise en
+production ») ; **les options et les refus de chaque commande** : [`commands.md`](../../backend/docs/commands.md)
+(`app:plans:*`). Chaque commande se lance sur la VM par
+`docker exec amateo-php-fpm php bin/console <commande>`.
+
+1. **Aperçu, avant toute migration** : `app:plans:convert-structure-links --preview`, sur l'ancien schéma. Il est
+   **montré au fondateur avant toute migration sur sa base**, après annonce et avec son accord ; sans son accord, on
+   n'y va pas.
+2. **Site fermé** (fenêtre de maintenance, § *Maintenance planifiée*), puis les migrations.
+3. Les quatre conversions, dans cet ordre : `app:plans:capture-version-states`, `app:plans:convert-period-rules`,
+   `app:plans:convert-structure-links`, `app:plans:convert-structure-copies` (son `--preview` nomme d'avance les
+   plannings qu'elle marquera « à revoir »).
+4. Les quatre `--check` (une commande chacune) rendent le code 0. Sinon le site ne rouvre pas : relire la sortie, rejouer
+   la commande nommée (chacune est rejouable).
+5. `docker exec amateo-php-fpm php bin/console cache:pool:clear cache.schedule` : la conversion écrit en SQL brut, le
+   pool des demandes au moteur ne le sait pas.
+6. Réouverture du site.
+
+⚠ **Aucune requête applicative entre la migration et les quatre `--check`** : sur une copie non convertie, la porte de
+l'en vigueur lirait les cases du jour comme si elles étaient en vigueur, sans rien lever.
 
 ### Rituel sécurité post-déploiement (ZAP + Nuclei) — obligatoire sauf correctif mineur
 

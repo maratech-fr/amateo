@@ -63,8 +63,14 @@ final class VenueTravelTimeAutofillService
      */
     public function autofill(string $clubId, string $seasonId, ?callable $onProgress = null, ?float $budgetSeconds = null): array
     {
-        // RLS + the Doctrine tenant/season filters already scope this, but the
-        // explicit clubId/seasonId is defence in depth and makes the query intent plain.
+        // Le calcul vise une saison NOMMÉE, qui peut ne pas être celle
+        // qu'une requête en cours a posée sur le `season_filter` (il épinglerait la lecture des
+        // gymnases à cette autre saison). Chaque lecture nomme club et saison ; filtre de club et RLS
+        // restent posés. Pas de réactivation (patron SeasonTransitionService).
+        $filters = $this->entityManager->getFilters();
+        if ($filters->isEnabled('season_filter')) {
+            $filters->disable('season_filter');
+        }
         /** @var list<Venue> $venues */
         $venues = $this->entityManager->getRepository(Venue::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]);
         // Deterministic pairing order (venueAId < venueBId is derived from this).
@@ -130,12 +136,12 @@ final class VenueTravelTimeAutofillService
             $row = $existing[$key] ?? null;
 
             if ($pair['drivingNeeded'] && null !== $drivingValue) {
-                $row ??= $this->newRow($clubId, $seasonId, $a->getId(), $b->getId());
+                $row ??= $this->newRow($clubId, $seasonId, $a, $b);
                 $row->setDrivingMinutes($drivingValue)->setDrivingSource(VenueTravelTimeSource::AUTO);
                 $wrote = true;
             }
             if ($pair['walkingNeeded'] && null !== $walkingValue) {
-                $row ??= $this->newRow($clubId, $seasonId, $a->getId(), $b->getId());
+                $row ??= $this->newRow($clubId, $seasonId, $a, $b);
                 $row->setWalkingMinutes($walkingValue)->setWalkingSource(VenueTravelTimeSource::AUTO);
                 $wrote = true;
             }
@@ -307,27 +313,25 @@ final class VenueTravelTimeAutofillService
     }
 
     /**
+     * Les temps de la saison, par couple de gymnases.
+     *
      * @return array<string, VenueTravelTime> keyed by "venueAId|venueBId"
      */
     private function existingByCouple(string $clubId, string $seasonId): array
     {
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
         $map = [];
-        /** @var list<VenueTravelTime> $rows */
-        $rows = $this->entityManager->getRepository(VenueTravelTime::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]);
-        foreach ($rows as $row) {
-            $map[$row->getVenueAId() . '|' . $row->getVenueBId()] = $row;
+        foreach ($repository->forSeason($clubId, $seasonId) as $served) {
+            $map[$served['venueAId'] . '|' . $served['venueBId']] = $served['row'];
         }
 
         return $map;
     }
 
-    private function newRow(string $clubId, string $seasonId, string $venueAId, string $venueBId): VenueTravelTime
+    /** Un temps neuf de la saison, entre les deux gymnases. */
+    private function newRow(string $clubId, string $seasonId, Venue $a, Venue $b): VenueTravelTime
     {
-        return (new VenueTravelTime)
-            ->setClubId($clubId)
-            ->setSeasonId($seasonId)
-            ->setVenueAId($venueAId)
-            ->setVenueBId($venueBId);
+        return VenueTravelTime::between($clubId, $seasonId, $a->getId(), $b->getId());
     }
 
     private function isGeolocated(Venue $venue): bool

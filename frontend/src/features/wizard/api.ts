@@ -2,45 +2,15 @@ import { HTTPError } from "ky";
 
 import { api } from "@/shared/api/client";
 import { collection, collectionAll } from "@/shared/api/collection";
-import type { DeletionImpact } from "@/shared/api/deletionImpact";
-import type { CoachGender } from "@/shared/lib/coachWording";
+import type { DeletionImpact, LockedSession } from "@/shared/api/deletionImpact";
 import type { ToReplaceEntry } from "@/features/planning/lib/toReplaceReason";
-import { sortByName } from "@/shared/lib/nameOrder";
+import type { ActiveRuleIntensity, RuleIntensity } from "@/shared/lib/ruleIntensity";
+import type { CoachPlayerMembership, TeamCoach, TeamCoachRole } from "@/shared/structure/coaches";
 // P4-148 — `Gender`/`TeamLevel` (l'identité FFBB d'une équipe) sont descendus dans shared/lib/ ;
 // on les ré-exporte ici pour ne pas casser les ~consommateurs qui les lisent depuis ce module.
 import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
 
 export type { Gender, TeamLevel };
-
-export interface Team {
-  id: string;
-  name: string;
-  sportCategoryId: string;
-  priorityTierId: number;
-  tierOrder: number;
-  gender: Gender | null;
-  level: TeamLevel | null;
-  sessionsPerWeek: number;
-  isActive: boolean;
-  /** Séances max le même jour pour cette équipe (1 à 4, 1 par défaut) — valeur de SAISON, lue par
-   *  le Récap, les gestes et le système. En période, la surcharge du plan peut la remplacer. */
-  maxSessionsPerDay: number;
-  /** Équipe « en entente (CTC) » — repère visuel interne, aucun effet moteur (exposé par TeamResource). */
-  isCtc?: boolean;
-  /** Le/les partenaire(s) de l'entente, texte libre opaque ; null hors entente. */
-  ctcPartner?: string | null;
-  /**
-   * L'équipe joue déjà en compétition — vrai dès qu'elle porte AU MOINS UN match, quel
-   * qu'en soit le statut : la correspondance faite par l'import FBI suffit, la
-   * fédération la connaît. Donc ni suppression ni changement de niveau. Son nom, son
-   * rang, son `isActive` et ses créneaux restent libres.
-   *
-   * Vient du serveur — celui-là même qui refuse ces écritures. Le recalculer ici
-   * ferait un second endroit qui répond « engagée ? », et il finirait par répondre
-   * autre chose que le serveur : l'écran offrirait un geste toujours refusé.
-   */
-  isEngaged?: boolean;
-}
 
 export interface SportCategory {
   id: string;
@@ -55,30 +25,8 @@ export interface PriorityTier {
   color: string | null;
 }
 
-export interface TeamPayload {
-  name: string;
-  sportCategoryId?: string;
-  priorityTierId?: number;
-  tierOrder?: number;
-  gender?: Gender | null;
-  level?: TeamLevel | null;
-  sessionsPerWeek?: number;
-  maxSessionsPerDay?: number;
-  isActive?: boolean;
-  isCtc?: boolean;
-  ctcPartner?: string | null;
-}
-
-export const listTeams = (): Promise<Team[]> => collectionAll<Team>("teams");
 export const listSportCategories = (): Promise<SportCategory[]> => collection<SportCategory>("sport_categories");
 export const listPriorityTiers = (): Promise<PriorityTier[]> => collection<PriorityTier>("priority_tiers");
-
-export const createTeam = (body: TeamPayload): Promise<Team> => api.post("teams", { json: body }).json();
-export const updateTeam = (id: string, body: TeamPayload): Promise<Team> => api.put(`teams/${id}`, { json: body }).json();
-/** Bulk reorder in one transaction (atomic) — avoids N concurrent PUTs racing on the optimistic-lock version. */
-export const reorderTeams = (items: { id: string; priorityTierId: number; tierOrder: number }[]): Promise<unknown> =>
-  api.post("teams/reorder", { json: { items } }).json();
-export const deleteTeam = (id: string): Promise<void> => api.delete(`teams/${id}`).then(() => undefined);
 
 // --- FFBB team import (P3-7) : deposit an FBI export, pick the lines, import them ---
 
@@ -156,21 +104,6 @@ export const importTeams = (clubId: string, seasonId: string, file: File, rows: 
 
 // --- Venues + availability slots (W2) ---
 
-export interface Venue {
-  id: string;
-  name: string;
-  color: string | null;
-  canSplit: boolean;
-  isActive: boolean;
-  /** Numéro fédéral FFBB (ancre P2-20/P2-21) — null pour un gymnase saisi à la main. */
-  externalRef?: string | null;
-  /** P2-53 RMM-8 — adresse saisie (géocodée en lat/long via GET /api/geocode). null tant que non renseignée. */
-  address?: string | null;
-  /** GPS posé par une salle FFBB (P2-20) OU par le géocodage d'une adresse (P2-53). Chaînes numériques. */
-  latitude?: string | null;
-  longitude?: string | null;
-}
-
 export interface VenueTrainingSlot {
   id: string;
   venueId: string;
@@ -181,29 +114,8 @@ export interface VenueTrainingSlot {
   /** P2-17 — libellé d'un créneau mutualisé (« CEC3 »), ≤ 40 ; null/absent quand il n'en porte pas.
    *  Le backend le trim, normalise vide→null et le refuse (422) sur une capacité < 2. Esthétique. */
   groupLabel?: string | null;
-  /** null = créneau de SAISON ; set = créneau de la grille que ce plan de période possède (#8). */
+  /** Le planning dont la grille porte le créneau, planning de saison compris. */
   schedulePlanId?: string | null;
-}
-
-export interface VenuePayload {
-  name: string;
-  color?: string | null;
-  canSplit?: boolean;
-  isActive?: boolean;
-  // Ancrage FFBB (P2-20) : posés quand le gymnase est créé depuis une
-  // suggestion de salle — numéro fédéral + GPS, colonnes déjà en base.
-  externalRef?: string | null;
-  latitude?: string | null;
-  longitude?: string | null;
-  /** P2-53 RMM-8 — adresse saisie, posée par le géocodage de `VenuesStep`. null = inchangée (PUT partiel). */
-  address?: string | null;
-  /**
-   * v2 cohérence canSplit — confirme une transition « terrain divisible » true→false alors que
-   * des créneaux du gymnase accueillent 2 équipes ou plus. Sans elle, le backend refuse (422) ;
-   * avec elle, il ramène ces créneaux à 1 et vide leurs réservations. Posée par la modale de
-   * confirmation de `VenuesStep` uniquement.
-   */
-  confirmSplitCascade?: boolean;
 }
 
 /** Une salle FFBB de la commune (P2-20) — mapping serveur, jamais le hit brut. */
@@ -242,7 +154,7 @@ export interface SlotPayload {
   /** P2-17 — libellé de groupe envoyé tel quel (le backend trim/normalise vide→null) ; null pour
    *  l'effacer. L'éditeur ne l'envoie non nul que si la capacité effective est ≥ 2 (aligné 422). */
   groupLabel?: string | null;
-  /** Period-editable structure: set to scope the slot to a PLAN (gym lent for the window). */
+  /** Le planning de la grille, planning de saison compris : exigé à la création (ignoré en modification). */
   schedulePlanId?: string | null;
 }
 
@@ -266,13 +178,10 @@ export interface VenueGeoAlert {
 /** Les gymnases du club+saison dont la position paraît incohérente (tableau vide = rien à signaler). */
 export const geoCheckVenues = (): Promise<VenueGeoAlert[]> => api.get("venues/geo-check").json<VenueGeoAlert[]>();
 
-export const listVenues = async (): Promise<Venue[]> => sortByName(await collectionAll<Venue>("venues"));
-export const listVenueSlots = (): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots");
+/** La grille d'un planning, planning de saison compris (le serveur exige le plan visé). */
+export const listVenueSlots = (schedulePlanId: string): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots", { schedulePlanId });
 /** #8 — la grille que la période POSSÈDE (copie du modèle de saison, plus rien d'additif). */
 export const listPeriodSlots = (schedulePlanId: string): Promise<VenueTrainingSlot[]> => collectionAll<VenueTrainingSlot>("venue_training_slots", { schedulePlanId });
-export const createVenue = (body: VenuePayload): Promise<Venue> => api.post("venues", { json: { source: "manual", ...body } }).json();
-export const updateVenue = (id: string, body: VenuePayload): Promise<Venue> => api.put(`venues/${id}`, { json: { source: "manual", ...body } }).json();
-export const deleteVenue = (id: string): Promise<void> => api.delete(`venues/${id}`).then(() => undefined);
 
 /**
  * Les entités qu'une suppression peut viser. Le TYPE de l'impact (`DeletionImpact`)
@@ -287,12 +196,14 @@ export const fetchDeletionImpact = (kind: DeletableKind, id: string): Promise<De
 
 export const createSlot = (body: SlotPayload): Promise<VenueTrainingSlot> => api.post("venue_training_slots", { json: body }).json();
 export const updateSlot = (id: string, body: SlotPayload): Promise<VenueTrainingSlot> => api.put(`venue_training_slots/${id}`, { json: body }).json();
-export const deleteSlot = (id: string): Promise<void> => api.delete(`venue_training_slots/${id}`).then(() => undefined);
+/** Lot 6, PR 2 — `confirm` : le jeton de l'annonce vue, que le serveur exige quand le créneau porte une séance verrouillée. */
+export const deleteSlot = (id: string, confirm?: string): Promise<void> =>
+  api.delete(`venue_training_slots/${id}`, undefined === confirm || "" === confirm ? undefined : { searchParams: { confirm } }).then(() => undefined);
 
 /**
  * Une OCCUPATION de gymnase : un moment où le gymnase n'est pas au club (« École », mardi
  * 14:00-16:15), défini comme un créneau. Information seulement : elle ne change rien au planning.
- * `schedulePlanId` null = grille de saison ; posé = la grille de ce plan de période.
+ * `schedulePlanId` : le planning dont la grille porte l'occupation, planning de saison compris.
  */
 export interface VenueOccupancy {
   id: string;
@@ -315,21 +226,16 @@ export interface VenueOccupancyPayload {
   schedulePlanId?: string | null;
 }
 
-/** Les occupations d'une couche : la saison sans argument, sinon la grille de ce plan de période. */
-export const listVenueOccupancies = (schedulePlanId?: string): Promise<VenueOccupancy[]> =>
-  collectionAll<VenueOccupancy>("venue_occupancies", undefined === schedulePlanId ? undefined : { schedulePlanId });
+/** Les occupations de la grille d'un planning, planning de saison compris. */
+export const listVenueOccupancies = (schedulePlanId: string): Promise<VenueOccupancy[]> => collectionAll<VenueOccupancy>("venue_occupancies", { schedulePlanId });
 export const createVenueOccupancy = (body: VenueOccupancyPayload): Promise<VenueOccupancy> => api.post("venue_occupancies", { json: body }).json();
 export const updateVenueOccupancy = (id: string, body: VenueOccupancyPayload): Promise<VenueOccupancy> => api.put(`venue_occupancies/${id}`, { json: body }).json();
 export const deleteVenueOccupancy = (id: string): Promise<void> => api.delete(`venue_occupancies/${id}`).then(() => undefined);
 
 /**
- * #8 — le MODE d'un gymnase POUR une période. Réglage SPARSE : pas de ligne = « hériter »,
- * le défaut. Seuls les deux écarts sont stockés.
- *
- * `DISABLED` : le gymnase ne sert pas cette période — sa grille est CONSERVÉE (on la voit
- * à l'écran, elle sort juste du payload envoyé au solveur), pour que réactiver ne coûte
- * jamais la saisie déjà faite.
- * `BLANK` : on repart d'une grille vierge — destructif, à confirmer.
+ * #8 — l'état d'un gymnase POUR une période, lu sur sa ligne de plan (`/api/plan_venues`, lot 6, PR 8c) :
+ * `DISABLED` = décoché (sa grille est CONSERVÉE, elle sort juste du payload envoyé au solveur) ; `BLANK` = fermeture
+ * levée ; `null` = ni l'un ni l'autre.
  */
 export type VenuePeriodMode = "DISABLED" | "BLANK";
 /** Le masque manuel tri-état d'un jour : OPEN (rouvert) / CLOSED (fermé). L'absence = « hériter ». */
@@ -337,49 +243,19 @@ export type VenueDayState = "OPEN" | "CLOSED";
 /** Masque manuel SPARSE : jour ISO (1..7) → OPEN|CLOSED. Clés string en JSON. */
 export type VenueDayMask = Record<string, VenueDayState>;
 
+/** La ligne d'un gymnase dans un plan de période, vue par les écrans de période (`useVenuePeriodOverrides`). */
 export interface VenuePeriodOverride {
   id: string;
   schedulePlanId: string;
   venueId: string;
-  /**
-   * FACULTATIF (indispo informative, 2026-08-18) : une ligne peut n'exister que pour son masque.
-   * null = pas de mode (hériter), le défaut étant matérialisé par l'ABSENCE de ligne (DELETE).
-   */
   mode: VenuePeriodMode | null;
   /** Masque manuel jour ISO → OPEN|CLOSED (ou null). Le front le LIT ; la composition vit serveur. */
   dayOverrides: VenueDayMask | null;
 }
 
-/** Corps d'écriture d'un réglage (mode ET/OU masque — au moins l'un, garde serveur). */
-export interface VenuePeriodOverridePayload {
-  schedulePlanId: string;
-  venueId: string;
-  mode?: VenuePeriodMode | null;
-  dayOverrides?: VenueDayMask | null;
-}
-
-export const listVenuePeriodOverrides = (schedulePlanId: string): Promise<VenuePeriodOverride[]> =>
-  collectionAll<VenuePeriodOverride>("venue_period_overrides", { schedulePlanId });
-export const createVenuePeriodOverride = (body: VenuePeriodOverridePayload): Promise<VenuePeriodOverride> =>
-  api.post("venue_period_overrides", { json: body }).json();
-export const updateVenuePeriodOverride = (id: string, body: VenuePeriodOverridePayload): Promise<VenuePeriodOverride> =>
-  api.put(`venue_period_overrides/${id}`, { json: body }).json();
-/** Retirer la ligne = revenir au défaut « hériter ». Depuis VIERGE, cela reprend la grille
- *  de saison ; depuis DÉSACTIVÉ, cela réactive SANS toucher à la grille (revue #8 round 4). */
-export const deleteVenuePeriodOverride = (id: string): Promise<void> =>
-  api.delete(`venue_period_overrides/${id}`).then(() => undefined);
-/** Action atomique : vider puis recopier le modèle de saison pour CE gymnase. Destructif. */
-export const resetVenuePeriodGrid = (schedulePlanId: string, venueId: string): Promise<unknown> =>
-  api.post("venue_period_overrides/reset-grid", { json: { schedulePlanId, venueId } }).json();
-/** Action atomique : vider la grille de CE gymnase. Destructif, idempotent (vider une
- *  grille déjà vide ne fait rien) — jamais un PUT de mode BLANK, qui serait un no-op. */
-export const clearVenuePeriodGrid = (schedulePlanId: string, venueId: string): Promise<unknown> =>
-  api.post("venue_period_overrides/clear-grid", { json: { schedulePlanId, venueId } }).json();
-
 /**
- * Period-editable structure: a sparse per-(plan, team) override — off for the period, or a
- * different session count. Ancré au PLAN (ADR-0002 inv. 5), pas au déclencheur calendrier :
- * c'est ce qui permettra à 2 semaines de vacances (2 plans) de porter 2 jeux de réglages.
+ * La ligne d'une équipe dans un plan de période, vue par les écrans de période (`useTeamPeriodOverrides`) : `isActive`
+ * = la case « participe » ; séances et plafond = ceux de la ligne.
  */
 export interface TeamPeriodOverride {
   id: string;
@@ -389,42 +265,82 @@ export interface TeamPeriodOverride {
   sessionsPerWeek: number | null;
   /** Séances max par jour pour cette période ; `null` = la valeur de saison de l'équipe. */
   maxSessionsPerDay: number | null;
-  /** Lot 9 — origine d'un override posé par un geste nommé (`mutualisation` = équipe activée par la
+  /** Lot 9 — origine d'une ligne posée par un geste nommé (`mutualisation` = équipe activée par la
    *  mutualisation d'une case) ; `null` pour un réglage ordinaire du wizard. Le planning l'AFFICHE. */
   source: string | null;
 }
 
-export interface TeamPeriodOverridePayload {
-  schedulePlanId: string;
-  teamId: string;
-  isActive: boolean;
-  sessionsPerWeek?: number | null;
-  maxSessionsPerDay?: number | null;
-}
-
-export const listTeamPeriodOverrides = (schedulePlanId: string): Promise<TeamPeriodOverride[]> => collectionAll<TeamPeriodOverride>("team_period_overrides", { schedulePlanId });
-export const createTeamPeriodOverride = (body: TeamPeriodOverridePayload): Promise<TeamPeriodOverride> => api.post("team_period_overrides", { json: body }).json();
-export const updateTeamPeriodOverride = (id: string, body: TeamPeriodOverridePayload): Promise<TeamPeriodOverride> => api.put(`team_period_overrides/${id}`, { json: body }).json();
-export const deleteTeamPeriodOverride = (id: string): Promise<void> => api.delete(`team_period_overrides/${id}`).then(() => undefined);
-
-/** Period-editable structure: a sparse per-(period, constraint) toggle — isActive=false disables the permanent constraint for the period. No row = applies as usual. */
-export interface ConstraintPeriodOverride {
+/** La ligne d'une équipe dans un planning, planning de saison compris (lot 6) : une par équipe et par planning. */
+export interface PlanTeam {
   id: string;
   schedulePlanId: string;
-  constraintId: string;
-  isActive: boolean;
+  teamId: string;
+  participates: boolean;
+  sessionsPerWeek: number;
+  maxSessionsPerDay: number;
+  /** L'origine d'une ligne posée par un geste nommé (`coach_wish`, `mutualisation`) ; affichée, jamais décisive. */
+  source: string | null;
 }
 
-export interface ConstraintPeriodOverridePayload {
+/** Écriture partielle d'une ligne : un champ absent garde sa valeur. */
+export interface PlanTeamPayload {
+  participates?: boolean;
+  sessionsPerWeek?: number;
+  maxSessionsPerDay?: number;
+}
+
+export const listPlanTeams = (schedulePlanId: string): Promise<PlanTeam[]> => collectionAll<PlanTeam>("plan_teams", { schedulePlanId });
+/** `confirmToken` : le jeton de l'annonce « décocher » vue, exigé par le serveur quand le décochage retire quelque chose (lot 6, PR 8d). */
+export const updatePlanTeam = (id: string, body: PlanTeamPayload, confirmToken?: string): Promise<PlanTeam> =>
+  api.put(`plan_teams/${id}`, { json: body, searchParams: undefined === confirmToken ? undefined : { confirm: confirmToken } }).json();
+
+/** Une ligne de l'annonce « décocher » : libellés portés par le serveur ; `removed` = retiré du planning, `dormant` = en sommeil. */
+export interface UncheckImpactLine {
+  key: string;
+  count: number;
+  one: string;
+  many: string;
+  effect: "removed" | "dormant";
+}
+
+/** Ce que décocher une équipe fait dans CE planning, compté par le serveur (`GET /api/plan_teams/{id}/uncheck-impact`). */
+export interface UncheckImpact {
+  lines: UncheckImpactLine[];
+  confirmToken?: string;
+}
+
+export const fetchPlanTeamUncheckImpact = (planTeamId: string): Promise<UncheckImpact> => api.get(`plan_teams/${planTeamId}/uncheck-impact`).json<UncheckImpact>();
+
+/** « Reprendre les règles du planning de saison » dans un plan de période : ce qui est repris. */
+export const retakeSeasonRules = (schedulePlanId: string): Promise<{ rules: number; links: number }> =>
+  api.post(`schedule_plans/${schedulePlanId}/retake-season-rules`, { json: {} }).json();
+
+/** La ligne d'un gymnase dans un planning, planning de saison compris (lot 6). */
+export interface PlanVenue {
+  id: string;
   schedulePlanId: string;
-  constraintId: string;
-  isActive: boolean;
+  venueId: string;
+  participates: boolean;
+  closureLifted: boolean;
+  dayOverrides: VenueDayMask | null;
 }
 
-export const listConstraintPeriodOverrides = (schedulePlanId: string): Promise<ConstraintPeriodOverride[]> => collectionAll<ConstraintPeriodOverride>("constraint_period_overrides", { schedulePlanId });
-export const createConstraintPeriodOverride = (body: ConstraintPeriodOverridePayload): Promise<ConstraintPeriodOverride> => api.post("constraint_period_overrides", { json: body }).json();
-export const updateConstraintPeriodOverride = (id: string, body: ConstraintPeriodOverridePayload): Promise<ConstraintPeriodOverride> => api.put(`constraint_period_overrides/${id}`, { json: body }).json();
-export const deleteConstraintPeriodOverride = (id: string): Promise<void> => api.delete(`constraint_period_overrides/${id}`).then(() => undefined);
+/** Écriture partielle d'une ligne de gymnase : un champ absent garde sa valeur ; fermeture et masque, en période seulement. */
+export interface PlanVenuePayload {
+  participates?: boolean;
+  closureLifted?: boolean;
+  dayOverrides?: VenueDayMask | null;
+}
+
+export const listPlanVenues = (schedulePlanId: string): Promise<PlanVenue[]> => collectionAll<PlanVenue>("plan_venues", { schedulePlanId });
+export const updatePlanVenue = (id: string, body: PlanVenuePayload): Promise<PlanVenue> => api.put(`plan_venues/${id}`, { json: body }).json();
+/** Action atomique sur la ligne d'un gymnase de période : vider puis recopier la grille du planning de saison. Destructif. */
+export const resetPlanVenueGrid = (lineId: string): Promise<unknown> => api.post(`plan_venues/${lineId}/reset-grid`, { json: {} }).json();
+/** Action atomique : vider la grille du gymnase dans la période. Destructif, rejouable. */
+export const clearPlanVenueGrid = (lineId: string): Promise<unknown> => api.post(`plan_venues/${lineId}/clear-grid`, { json: {} }).json();
+/** Lot 6, PR 2 — les séances verrouillées que vider ou reprendre la grille de cette ligne emporterait, lues au serveur. */
+export const fetchGridImpact = (planVenueId: string): Promise<{ lockedSessions: LockedSession[] }> =>
+  api.get(`plan_venues/${planVenueId}/grid-impact`).json<{ lockedSessions: LockedSession[] }>();
 
 /**
  * A persistent HARD pin (base plan or a period overlay). Server-backed. Lot 4bis — une réservation
@@ -502,8 +418,8 @@ export const createGroupReservation = (body: GroupReservationPayload): Promise<{
 /**
  * Un BLOC de mutualisation (P2-51, D9) : un ensemble de 2..10 équipes qui se comporte comme UNE
  * équipe, déclaré avec son propre nombre de séances communes (`commonSessions`) — le solveur les
- * place comme celles d'une équipe (PR-3). Club+saison, filtrable par `schedulePlanId` (null = socle
- * saison, un UUID = plan de période).
+ * place comme celles d'une équipe (PR-3). Club+saison, filtrable par `schedulePlanId` (le planning, planning
+ * de saison compris).
  *
  * La multi-appartenance ENTRE blocs est PERMISE (une équipe peut figurer dans plusieurs blocs) ;
  * la garde centrale Σ des séances
@@ -547,7 +463,7 @@ export interface SharedTrainingBlockPayload {
   label?: string | null;
 }
 
-/** Sans `schedulePlanId`, le provider renvoie socle ET périodes (le front trie). */
+/** Sans `schedulePlanId`, le provider renvoie les groupes de tous les plannings de la saison. */
 export const listSharedTrainingBlocks = (params?: Record<string, string>): Promise<SharedTrainingBlock[]> =>
   collectionAll<SharedTrainingBlock>("shared_training_blocks", params);
 export const createSharedTrainingBlock = (body: SharedTrainingBlockPayload): Promise<SharedTrainingBlock> =>
@@ -582,71 +498,14 @@ export interface TeamSoloBudget {
   inBlock: boolean;
 }
 
-/** `null` = socle saison (aucun paramètre) ; un UUID = plan de période. Ressource non paginée → `collection`. */
-export const listTeamSoloBudgets = (schedulePlanId: string | null): Promise<TeamSoloBudget[]> =>
-  collection<TeamSoloBudget>("team_solo_budgets", schedulePlanId ? { schedulePlanId } : undefined);
+/** Le budget d'un planning, planning de saison compris (le serveur exige le plan visé). Ressource non paginée → `collection`. */
+export const listTeamSoloBudgets = (schedulePlanId: string): Promise<TeamSoloBudget[]> => collection<TeamSoloBudget>("team_solo_budgets", { schedulePlanId });
 
 // --- Coaches + links (W3) ---
 
-export type TeamCoachRole = "MAIN" | "ASSISTANT";
-
-export interface Coach {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string | null;
-  isEmployee: boolean;
-  isActive: boolean;
-  /** P4-51 — plafond de jours au club par semaine. null = pas de plafond. PRÉFÉRÉ côté
-   *  solveur : il regroupe quand il peut, ne sacrifie jamais une séance, et le récap
-   *  nomme le dépassement quand il n'y arrive pas. */
-  maxDaysOverride: number | null;
-  /** P2-53 RMM-8 — le coach a un véhicule. Détermine le barème de trajet appliqué à ses
-   *  enchaînements (voiture s'il est véhiculé, à vélo sinon). Défaut false. */
-  isVehicled: boolean;
-  /** P4-311 — genre pour l'accord des libellés (`coachWording`). Défaut UNSPECIFIED. */
-  gender: CoachGender;
-}
-
-export interface TeamCoach {
-  id: string;
-  teamId: string;
-  coachId: string;
-  role: TeamCoachRole;
-  /** Le coach principal choisi pour recevoir le lien de collecte de l'équipe. */
-  wishRecipient: boolean;
-}
-
-export interface CoachPlayerMembership {
-  id: string;
-  teamId: string;
-  coachId: string;
-  isActive: boolean;
-}
-
-export interface CoachPayload {
-  firstName: string;
-  lastName?: string | null;
-  email?: string | null;
-  isEmployee?: boolean;
-  isActive?: boolean;
-  maxDaysOverride?: number | null;
-  /** P2-53 RMM-8 — statut véhiculé (PUT partiel : null = inchangé côté serveur). */
-  isVehicled?: boolean | null;
-  /** P4-311 — genre (PUT partiel : null = inchangé côté serveur). */
-  gender?: CoachGender | null;
-}
-
-export const listCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
-export const createCoach = (body: CoachPayload): Promise<Coach> => api.post("coaches", { json: body }).json();
-export const updateCoach = (id: string, body: CoachPayload): Promise<Coach> => api.put(`coaches/${id}`, { json: body }).json();
-export const deleteCoach = (id: string): Promise<void> => api.delete(`coaches/${id}`).then(() => undefined);
-
-export const listTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
 export const createTeamCoach = (body: { teamId: string; coachId: string; role: TeamCoachRole }): Promise<TeamCoach> => api.post("team_coaches", { json: body }).json();
 export const deleteTeamCoach = (id: string): Promise<void> => api.delete(`team_coaches/${id}`).then(() => undefined);
 
-export const listCoachPlayers = (): Promise<CoachPlayerMembership[]> => collectionAll<CoachPlayerMembership>("coach_player_memberships");
 export const createCoachPlayer = (body: { teamId: string; coachId: string; isActive: boolean }): Promise<CoachPlayerMembership> =>
   api.post("coach_player_memberships", { json: body }).json();
 export const deleteCoachPlayer = (id: string): Promise<void> => api.delete(`coach_player_memberships/${id}`).then(() => undefined);
@@ -710,34 +569,31 @@ export const autofillVenueTravelTimes = (): Promise<{ queued: boolean; alreadyRu
 // --- Levier d'intensité de la règle de trajet (P2-53 RMM-8 PR-4) ---
 
 /**
- * Le cran de la règle « Trajet entre gymnases » — store DÉDIÉ, singleton par club+saison :
- * OFF (Inactive — la règle n'est pas émise, la matrice reste stockée), PREFERRED (préférence
- * souple) ou MANDATORY (obligatoire).
- */
-export type VenueTravelRuleIntensity = "OFF" | "PREFERRED" | "MANDATORY";
-
-/**
  * Le levier RÉSOLU (stocké OU défauts : PREFERRED, tolérance 20, défaut 20). `isDefault` : true
  * tant qu'aucune ligne stockée. `toleranceMinutes` = battement toléré retranché du barème ;
- * `defaultMinutes` = temps d'un couple de gymnases sans temps saisi.
+ * `defaultMinutes` = temps d'un couple de gymnases sans temps saisi. `intensity` : OFF (Inactive —
+ * la règle n'est pas émise, la matrice reste stockée), PREFERRED (préférence souple) ou HARD
+ * (obligatoire).
  */
 export interface VenueTravelRuleSetting {
   ruleKey: "travelTime";
-  intensity: VenueTravelRuleIntensity;
+  intensity: RuleIntensity;
   toleranceMinutes: number;
   defaultMinutes: number;
   isDefault: boolean;
 }
 
-/** Corps du PUT du levier. */
+/** Corps du PUT du levier. `schedulePlanId` : le planning réglé, planning de saison compris (exigé). */
 export interface VenueTravelRuleSettingPayload {
-  intensity: VenueTravelRuleIntensity;
+  intensity: RuleIntensity;
   toleranceMinutes?: number;
   defaultMinutes?: number;
+  schedulePlanId?: string;
 }
 
-/** GET du levier résolu du club+saison courant (SeasonFilter serveur-side, identifiant fixe). */
-export const getTravelRuleSetting = (): Promise<VenueTravelRuleSetting> => api.get("venue_travel_rule_settings/travelTime").json();
+/** GET du levier résolu d'un planning (lot 9 : chaque planning a le sien), planning de saison compris. */
+export const getTravelRuleSetting = (schedulePlanId: string): Promise<VenueTravelRuleSetting> =>
+  api.get("venue_travel_rule_settings/travelTime", { searchParams: { schedulePlanId } }).json();
 
 /** PUT du levier (management) — 422 sur une valeur inconnue/hors bornes, 409 saison archivée. */
 export const updateTravelRuleSetting = (payload: VenueTravelRuleSettingPayload): Promise<VenueTravelRuleSetting> =>
@@ -751,7 +607,6 @@ export const updateTravelRuleSetting = (payload: VenueTravelRuleSettingPayload):
 // se rendent. Son effet moteur passe par socleReferenceAssignments (keep), pas par le payload.
 export type ConstraintFamily = "TIME" | "DAY" | "FACILITY" | "COACH_AVAILABILITY" | "SEASON_SLOTS";
 export type ConstraintScope = "CLUB" | "TEAM" | "COACH" | "FACILITY";
-export type ConstraintRuleType = "HARD" | "PREFERRED";
 
 export interface Constraint {
   id: string;
@@ -759,9 +614,15 @@ export interface Constraint {
   scope: ConstraintScope;
   scopeTargetId: string | null;
   family: ConstraintFamily;
-  ruleType: ConstraintRuleType;
+  ruleType: ActiveRuleIntensity;
   config: Record<string, unknown>;
   isActive: boolean;
+  /** L'entrée de calendrier d'une règle datée ; null pour une règle permanente ou une copie. */
+  calendarEntryId?: string | null;
+  /** Lot 6, PR 8b — le planning qui range la règle, la règle de saison dont une copie de période est née, et si elle est datée. */
+  schedulePlanId?: string;
+  copiedFromId?: string | null;
+  dated?: boolean;
 }
 
 export interface ConstraintPayload {
@@ -769,7 +630,7 @@ export interface ConstraintPayload {
   scope: ConstraintScope;
   scopeTargetId?: string | null;
   family: ConstraintFamily;
-  ruleType: ConstraintRuleType;
+  ruleType: ActiveRuleIntensity;
   config: Record<string, unknown>;
   isActive?: boolean;
   /** Attach to a CalendarEntry (period) → dated constraint, excluded from base generation. */
@@ -817,13 +678,12 @@ export const deleteConstraint = (id: string): Promise<void> => api.delete(`const
  * le serveur (422). Voir `App\ApiResource\ImplicitRuleSettingResource`.
  */
 export type ImplicitRuleKey = "coachRestDay" | "salarieDistribution" | "maxConsecutiveSessions" | "ageAscending" | "maxConsecutiveDays";
-/** `OFF` = « Ignorée » : la règle n'est pas appliquée. Une règle OPT-IN (P2-42) y naît ; les autres
- *  y sont réglées par le club. La présence d'un salarié n'accepte jamais `HARD` (422). */
-export type ImplicitRuleIntensity = "HARD" | "PREFERRED" | "OFF";
 
 export interface ImplicitRuleSetting {
   ruleKey: ImplicitRuleKey;
-  intensity: ImplicitRuleIntensity;
+  /** `OFF` = « Ignorée » : la règle n'est pas appliquée. Une règle OPT-IN (P2-42) y naît ; les autres
+   *  y sont réglées par le club. La présence d'un salarié n'accepte jamais `HARD` (422). */
+  intensity: RuleIntensity;
   /** Seuil de repos coach — non-null UNIQUEMENT pour coachRestDay (le serveur le résout ainsi). */
   minRestDays: number | null;
   /** Plafond de créneaux consécutifs — non-null UNIQUEMENT pour maxConsecutiveSessions. */
@@ -836,30 +696,29 @@ export interface ImplicitRuleSetting {
 }
 
 export interface ImplicitRuleSettingPayload {
-  intensity: ImplicitRuleIntensity;
+  intensity: RuleIntensity;
   minRestDays?: number;
   maxConsecutive?: number;
   maxConsecutiveDays?: number;
   /**
-   * ADR-0002 inv. 5 — la PORTÉE, lue du CORPS par le PUT : null/absent = saison ; un UUID = la
-   * copie d'un plan de période. Le GET la lit en query, le DELETE aussi ; le PUT dans le corps.
+   * La PORTÉE : le planning, planning de saison compris (exigé). Le GET la lit en query, le DELETE aussi ; le PUT
+   * dans le corps.
    */
   schedulePlanId?: string | null;
 }
 
-/** Collection RÉSOLUE (toujours 4, non paginée) — portée saison (null) ou plan de période (uuid). */
-export const listImplicitRuleSettings = (schedulePlanId?: string | null): Promise<ImplicitRuleSetting[]> =>
-  collection<ImplicitRuleSetting>("implicit_rule_settings", schedulePlanId ? { schedulePlanId } : undefined);
+/** Collection RÉSOLUE (toujours 4, non paginée) d'un planning, planning de saison compris. */
+export const listImplicitRuleSettings = (schedulePlanId: string): Promise<ImplicitRuleSetting[]> => collection<ImplicitRuleSetting>("implicit_rule_settings", { schedulePlanId });
 /** Upsert d'un réglage par sa clé (crée la ligne au premier réglage) ; la portée voyage dans le corps. */
 export const updateImplicitRuleSetting = (ruleKey: string, body: ImplicitRuleSettingPayload): Promise<ImplicitRuleSetting> =>
   api.put(`implicit_rule_settings/${ruleKey}`, { json: body }).json();
 /**
- * Réinitialiser une règle. Portée saison (planId absent) : le serveur supprime la ligne → retour
- * au défaut. Portée période (`?schedulePlanId=`) : le serveur RE-COPIE la valeur de saison courante
+ * Réinitialiser une règle. Planning de saison : le serveur supprime la ligne → retour au défaut.
+ * Plan de période : le serveur RE-COPIE la valeur de saison courante
  * dans la copie du plan (il ne supprime pas — l'invariant 4 lignes tient).
  */
-export const resetImplicitRuleSetting = (ruleKey: string, schedulePlanId?: string | null): Promise<void> =>
-  api.delete(`implicit_rule_settings/${ruleKey}`, schedulePlanId ? { searchParams: { schedulePlanId } } : undefined).then(() => undefined);
+export const resetImplicitRuleSetting = (ruleKey: string, schedulePlanId: string): Promise<void> =>
+  api.delete(`implicit_rule_settings/${ruleKey}`, { searchParams: { schedulePlanId } }).then(() => undefined);
 
 // --- Recap + generate (W5) ---
 

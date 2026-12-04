@@ -15,21 +15,17 @@ final class CoachIsEmployeePayloadTest extends TestCase
     {
         $builder = new ScheduleConstraintBuilder($this->createMock(LoggerInterface::class));
 
-        $employeeCoach = (new Coach)
+        $employeeCoach = new Coach()->setFirstName('Eva')->setLastName('Employee')
             ->setId('coach-employee')
             ->setClubId('club-1')
             ->setSeasonId('season-1')
-            ->setFirstName('Eva')
-            ->setLastName('Employee')
             ->setIsActive(true)
             ->setIsEmployee(true);
 
-        $volunteerCoach = (new Coach)
+        $volunteerCoach = new Coach()->setFirstName('Vera')->setLastName('Volunteer')
             ->setId('coach-volunteer')
             ->setClubId('club-1')
             ->setSeasonId('season-1')
-            ->setFirstName('Vera')
-            ->setLastName('Volunteer')
             ->setIsActive(true)
             ->setIsEmployee(false);
 

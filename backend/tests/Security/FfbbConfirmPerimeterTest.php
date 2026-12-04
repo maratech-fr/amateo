@@ -14,8 +14,10 @@ use App\Entity\Team;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
 use App\Tests\TenantGucTrait;
 use App\Tests\VerifiesRegistration;
@@ -47,6 +49,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class FfbbConfirmPerimeterTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
 
@@ -80,6 +83,8 @@ final class FfbbConfirmPerimeterTest extends WebTestCase
         self::assertSame(FfbbHttpClientStub::COMPETITION_ID, $reloadedTarget->getFfbbCompetitionId(), 'the refs land on the fixture-bearing competition');
 
         self::assertNull($this->em->getRepository(Competition::class)->find($twinId), 'the empty twin is resorbed (deleted)');
+        self::assertSame([], $this->engagedTeams($clubId, $twinId), 'the resorbed twin leaves no engagement behind');
+        self::assertSame([$team->getId()], $this->engagedTeams($clubId, $target->getId()), 'the target keeps its single engagement');
 
         $reloadedFixture = $this->em->getRepository(Fixture::class)->find($fixtureId);
         self::assertInstanceOf(Fixture::class, $reloadedFixture, 'the target match survives the confirm');
@@ -112,6 +117,7 @@ final class FfbbConfirmPerimeterTest extends WebTestCase
         $reloadedEngaged = $this->em->getRepository(Competition::class)->find($engagedId);
         self::assertInstanceOf(Competition::class, $reloadedEngaged, 'a competition carrying matches is NEVER deleted at confirm');
         self::assertNull($reloadedEngaged->getFfbbCompetitionId(), 'it loses the refs (they moved to the target)');
+        self::assertSame([$team->getId()], $this->engagedTeams($clubId, $engagedId), 'it keeps its engagement: its matches still designate it');
 
         $reloadedTarget = $this->em->getRepository(Competition::class)->find($target->getId());
         self::assertInstanceOf(Competition::class, $reloadedTarget);
@@ -123,6 +129,65 @@ final class FfbbConfirmPerimeterTest extends WebTestCase
             self::assertSame($team->getId(), $reloaded->getTeamId(), 'a fixture never changes team at confirm');
             self::assertSame($engagedId, $reloaded->getCompetitionId(), 'the match stays on its original competition');
         }
+    }
+
+    /**
+     * Abus par reclassement (lot 7, PR 4a) : une compétition existante ne devient jamais amicale. Apparier un
+     * championnat qui porte des matchs à une ligne fédérale « Amical … » y pose les références fédérales, jamais la
+     * nature amicale : ses matchs restent ceux d'un championnat et l'équipe reste engagée (suppression refusée, 409).
+     */
+    public function testPairingAChampionshipToAFederalFriendlyLineNeverMakesItFriendly(): void
+    {
+        [$token, , $clubId] = $this->register('FCPC');
+        $this->useStubClubCode($clubId);
+        $seasonId = $this->seasonOf($clubId)->getId();
+        $team = $this->createTeam($clubId);
+        $championship = $this->createCompetition($clubId, $seasonId, $team->getId(), 'PNM');
+        $fixtureId = $this->createFixture($clubId, $seasonId, $team->getId(), $championship->getId())->getId();
+
+        $this->confirm($token, FfbbHttpClientStub::FRIENDLY_COMPETITION_ID, $team->getId(), $championship->getId());
+        self::assertResponseStatusCodeSame(200);
+
+        $this->scopeGucToClub($clubId);
+        $this->em->clear();
+        $reloaded = $this->em->getRepository(Competition::class)->find($championship->getId());
+        self::assertInstanceOf(Competition::class, $reloaded);
+        self::assertSame(FfbbHttpClientStub::FRIENDLY_COMPETITION_ID, $reloaded->getFfbbCompetitionId(), 'témoin : l\'appariement a bien porté sur ce championnat');
+        self::assertSame(CompetitionType::CHAMPIONSHIP, $reloaded->getCompetitionType(), 'un championnat apparié à une ligne « Amical … » reste un championnat');
+        self::assertSame($championship->getId(), $this->em->getRepository(Fixture::class)->find($fixtureId)?->getCompetitionId(), 'son match reste dans sa compétition');
+
+        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $token]);
+        self::assertResponseStatusCodeSame(409, 'l\'équipe reste engagée : le reclassement n\'a pas ouvert la cascade');
+    }
+
+    /**
+     * Lot 7, PR 6b : apparier à la fédération une compétition créée à la main (MANUAL) la fait FBI — ses matchs sont
+     * désormais suivis, à saisir dans FBI. « Amicaux », la compétition d'office, reste MANUAL : un appariement proposé sur
+     * elle est ignoré, la référence fédérale de l'amical va à une compétition amicale FBI de l'équipe.
+     */
+    public function testPairingAHandMadeCompetitionMakesItFbiButNeverAmicaux(): void
+    {
+        [$token, , $clubId] = $this->register('FCPD');
+        $this->useStubClubCode($clubId);
+        $seasonId = $this->seasonOf($clubId)->getId();
+        $team = $this->createTeam($clubId);
+        $handMade = $this->createCompetition($clubId, $seasonId, $team->getId(), 'PNM');
+        $this->scopeGucToClub($clubId);
+        $amicaux = $this->friendlyCompetitionIdFor($team->getId(), $clubId, $seasonId);
+        self::assertSame(['MANUAL', 'MANUAL'], $this->sourcesOf($clubId, [$handMade->getId(), $amicaux]), 'témoin : les deux naissent hors FBI');
+
+        $this->confirm($token, FfbbHttpClientStub::COMPETITION_ID, $team->getId(), $handMade->getId());
+        self::assertResponseStatusCodeSame(200);
+        $this->confirm($token, FfbbHttpClientStub::FRIENDLY_COMPETITION_ID, $team->getId(), $amicaux);
+        self::assertResponseStatusCodeSame(200);
+
+        self::assertSame(['FBI', 'MANUAL'], $this->sourcesOf($clubId, [$handMade->getId(), $amicaux]), 'la compétition appariée devient FBI ; « Amicaux » reste MANUAL');
+        // L'appariement proposé sur « Amicaux » y est ignoré : la référence fédérale de l'amical va à une compétition à lui.
+        $connection = $this->em->getConnection();
+        self::assertNull($connection->fetchOne('SELECT ffbb_competition_id FROM competition WHERE id = ?', [$amicaux]), '« Amicaux » ne porte aucune référence fédérale');
+        $carrier = $connection->fetchAssociative('SELECT c.id, c.competition_type, c.source, c.default_friendly FROM competition c JOIN engagement e ON e.competition_id = c.id WHERE e.team_id = ? AND c.ffbb_competition_id = ?', [$team->getId(), FfbbHttpClientStub::FRIENDLY_COMPETITION_ID]);
+        self::assertIsArray($carrier, 'la référence de l\'amical fédéral est posée sur une compétition de l\'équipe');
+        self::assertSame([CompetitionType::FRIENDLY->value, 'FBI', false], [$carrier['competition_type'], $carrier['source'], $carrier['default_friendly']], 'une compétition amicale, FBI, qui n\'est pas « Amicaux »');
     }
 
     protected function setUp(): void
@@ -151,22 +216,34 @@ final class FfbbConfirmPerimeterTest extends WebTestCase
         return $season;
     }
 
+    /** Une compétition de l'équipe (lot 7, PR 3b : compétition puis engagement, par la porte), ses refs fédérales posées. */
     private function createCompetition(string $clubId, string $seasonId, string $teamId, string $name, ?string $ffbbCompetitionId = null): Competition
     {
         $this->scopeGucToClub($clubId);
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName($name);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        if (null !== $ffbbCompetitionId) {
-            $competition->setFfbbCompetitionId($ffbbCompetitionId);
-        }
-        $this->em->persist($competition);
-        $this->em->flush();
+        $competition = $this->competitionFor($teamId, $name, CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setFfbbCompetitionId($ffbbCompetitionId));
+        self::assertSame($seasonId, $competition->getSeasonId());
 
         return $competition;
+    }
+
+    /**
+     * @param list<string> $competitionIds
+     *
+     * @return list<string> la source de chaque compétition, lue en base, dans l'ordre donné
+     */
+    private function sourcesOf(string $clubId, array $competitionIds): array
+    {
+        $this->scopeGucToClub($clubId);
+
+        return array_map(fn (string $id): string => (string) $this->em->getConnection()->fetchOne('SELECT source FROM competition WHERE id = ?', [$id]), $competitionIds);
+    }
+
+    /** @return list<string> les équipes engagées dans la compétition, lues en base */
+    private function engagedTeams(string $clubId, string $competitionId): array
+    {
+        $this->scopeGucToClub($clubId);
+
+        return array_map(strval(...), $this->em->getConnection()->fetchFirstColumn('SELECT team_id FROM engagement WHERE competition_id = ? ORDER BY team_id', [$competitionId]));
     }
 
     private function createFixture(string $clubId, string $seasonId, string $teamId, string $competitionId): Fixture
@@ -240,9 +317,10 @@ final class FfbbConfirmPerimeterTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SM-Test');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

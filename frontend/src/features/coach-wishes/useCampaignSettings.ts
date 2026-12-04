@@ -1,10 +1,12 @@
 import { type Dispatch, type SetStateAction, useMemo, useState } from "react";
 
 import type { CalendarEntry } from "@/features/cockpit/api";
-import type { PriorityTier, Team } from "@/features/wizard/api";
+import type { PriorityTier } from "@/features/wizard/api";
+import { useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
 import { addDays, isActionableWeek, todayISO } from "@/features/cockpit/lib/date";
 import { useCalendarEntries, useSchedulePlans } from "@/features/cockpit/queries";
-import { usePriorityTiers, useWizardTeamCoaches, useWizardTeams } from "@/features/wizard/queries";
+import { usePriorityTiers } from "@/features/wizard/queries";
 import { useCreateCoachWishCampaign, useUpdateCoachWishCampaign } from "./campaignQueries";
 import { planDerivedWeeks } from "./campaignWeeks";
 
@@ -67,8 +69,8 @@ export function useCampaignSettings({
   existing: CoachWishCampaign | null;
   onCreated: () => void;
 }): CampaignSettings {
-  const teamsQuery = useWizardTeams();
-  const teamCoachesQuery = useWizardTeamCoaches();
+  const teamsQuery = useTeams();
+  const teamCoachesQuery = useTeamCoaches();
   const { data: tiers = [] } = usePriorityTiers();
   const createCampaign = useCreateCoachWishCampaign();
   const updateCampaign = useUpdateCoachWishCampaign();
@@ -130,7 +132,7 @@ export function useCampaignSettings({
     }
     return map;
   }, [teamCoachesQuery.data]);
-  const teams = (teamsQuery.data ?? []).filter((t) => t.isActive && (coachCountByTeam.get(t.id) ?? 0) > 0);
+  const teams = (teamsQuery.data ?? []).filter((t) => (coachCountByTeam.get(t.id) ?? 0) > 0);
 
   // Défaut : les semaines À VENIR seulement — cocher d'office une semaine révolue partait
   // solliciter les coachs pour du passé.
@@ -188,7 +190,7 @@ export function useCampaignSettings({
     const shown = new Set(teams.map((t) => t.id));
     const strays = (teamsQuery.data ?? []).filter((t) => !shown.has(t.id) && teamIds.has(t.id));
     const known = new Set([...shown, ...strays.map((t) => t.id)]);
-    const ghosts = [...teamIds].filter((id) => !known.has(id)).map((id) => ({ id, name: "Équipe supprimée", isActive: false, priorityTierId: Number.MAX_SAFE_INTEGER, tierOrder: 0 }) as Team);
+    const ghosts = [...teamIds].filter((id) => !known.has(id)).map((id) => ({ id, name: "Équipe supprimée", priorityTierId: Number.MAX_SAFE_INTEGER, tierOrder: 0 }) as Team);
 
     return 0 === strays.length && 0 === ghosts.length ? teams : [...teams, ...strays, ...ghosts];
   }, [teams, teamsQuery.data, teamIds]);

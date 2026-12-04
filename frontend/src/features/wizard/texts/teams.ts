@@ -70,7 +70,10 @@ export const TEAMS_TEXTS = {
   moveDownTeam: (name: string) => `Descendre ${name}`,
   linksOfTeam: (name: string) => `Liens de ${name}`,
   deleteTeam: (name: string) => `Supprimer l'équipe ${name}`,
-  engagedRowMarker: "Engagée en compétition — niveau et suppression verrouillés.",
+  engagedRowMarker: "Engagée en compétition — niveau verrouillé.",
+  /** Lot 6, PR 2 — la fenêtre de suppression d'une équipe engagée : ses matchs partent avec elle. */
+  engagedDeleteNote: (fixtures: number) =>
+    `Cette équipe joue en compétition. ${fixtures > 1 ? `Ses ${fixtures} matchs partent avec elle.` : "Son match part avec elle."} La fédération les connaît toujours : au prochain import, sa division reviendra sans correspondance.`,
   bonusWarning: "Équipe en compétition classée Bonus (D) — elle passera en dernier ; vérifiez le rang.",
 
   // ── Mode « Trier » (glisser-déposer) ──
@@ -111,10 +114,8 @@ export const TEAMS_TEXTS = {
   // ── Bandeaux (liste) ──
   engagedReason: "Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération.",
   engagedListRest:
-    " Leur niveau de jeu et leur suppression sont verrouillés ; le reste (nom, rang, créneaux, gymnase) se modifie librement. Pour (re)poser le niveau d'une équipe jeune depuis sa division, passez par Matchs › Importer › « Engagements FFBB ».",
-  sessionsLockHint: "Rouvrez le planning de saison pour modifier le nombre de séances.",
-  sessionsLockedNoticeLead:
-    "Le nombre de séances par semaine fait partie du planning de saison en vigueur : il reste visible mais verrouillé. ",
+    " Leur niveau de jeu est verrouillé ; le reste (nom, rang, créneaux, gymnase) se modifie librement. Pour (re)poser le niveau d'une équipe jeune depuis sa division, passez par Matchs › Importer › « Engagements FFBB ».",
+  sessionsLockHint: "Retravaillez le planning de saison pour modifier le nombre de séances.",
 
   // ── Modale d'annonce de l'import automatique FFBB ──
   importNoticeTitle: "Équipes importées depuis la FFBB",
@@ -122,4 +123,44 @@ export const TEAMS_TEXTS = {
     "Les équipes ont été importées automatiquement depuis la FFBB. Des erreurs ont pu se glisser — merci de corriger et de compléter cet écran (vos équipes loisir et école de basket ne sont pas connues de la fédération).",
   importNoticeConfirm: "Compris",
   importNoticeCancel: "Fermer",
+
+  // ── Lot 6 : les colonnes du planning ouvert, et ce qui se fait dans « Structure du club » ──
+  participates: "Participe",
+  participatesAria: (name: string) => `${name} participe à ce planning`,
+  // Lot 6, PR 8d : la fenêtre « décocher une équipe » (les lignes de l'annonce viennent du serveur).
+  uncheckTitle: (name: string) => `Décocher ${name} de ce planning ?`,
+  uncheckIntro: "Voici ce qui la concerne dans ce planning.",
+  uncheckFoot: "Règles, passerelles et groupes reviennent tels quels si vous la recochez. Vos autres plannings ne changent pas.",
+  uncheckImpactLoading: "Calcul de ce qui la concerne…",
+  uncheckImpactLoadError: "Impossible de vérifier ce qui concerne cette équipe dans ce planning. Réessayez plus tard.",
+  uncheckGroupRemoved: "Retiré",
+  uncheckGroupDormant: "En sommeil",
+  uncheckConfirm: "Décocher",
+  uncheckCancel: "Annuler",
+  // Lot 6, PR 8d : la même fenêtre pour un préréglage de période, qui décoche plusieurs équipes d'un coup.
+  uncheckRampTitle: (count: number) => (count > 1 ? `Décocher ${count} équipes de ce planning ?` : "Décocher une équipe de ce planning ?"),
+  uncheckRampIntro: "Voici ce qui concerne chacune dans ce planning.",
+  uncheckRampOthersLoseNothing: (others: number) => (others > 1 ? "Les autres équipes décochées ne perdent rien." : "L'autre équipe décochée ne perd rien."),
+  uncheckRampFoot: "Règles, passerelles et groupes reviennent tels quels si vous les recochez. Vos autres plannings ne changent pas.",
+  uncheckRampImpactLoadError: "Impossible de vérifier ce qui concerne ces équipes dans ce planning. Réessayez plus tard.",
+  planSessionsLabel: "séances",
+  planSessionsColumn: "Séances par semaine",
+  planSessionsAria: (name: string) => `Séances de ${name} dans ce planning`,
+  planLinesLoadError: "Impossible de charger les équipes de ce planning.",
+  structureLinkLeadPeriod: "Pour créer, renommer ou supprimer une équipe, rendez-vous dans",
+  periodIntroClosure: "Tout le club reste actif sur cette période ; décochez les équipes qui ne s'entraînent pas (ex. loisir).",
+  periodIntroHoliday:
+    "Choisissez qui reprend sur cette période. Par défaut le Fanion et les équipes importantes reprennent ; cochez les autres au fur et à mesure de la montée en charge.",
+  rampFanion: "Fanion seul",
+  rampImportant: "+ importantes",
+  rampAll: "Tout le club",
+  rampApplying: "Application…",
+  rampNothingToWrite: "Aucune modification à enregistrer",
+  rampApplied: "Sélection appliquée",
+  viaCoachWish: "via doléances",
+  removeSeasonSlotsAria: (name: string) => `Ne plus garder les créneaux de saison de ${name}`,
+  removeSeasonSlotsTitle: "Ne plus garder les créneaux de saison",
+  removeSeasonSlotsDescription: (name: string) =>
+    `L'équipe ${name} ne gardera plus ses créneaux de saison sur cette période. Vous pourrez la re-transférer depuis les doléances.`,
+  removeSeasonSlotsConfirm: "Confirmer",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

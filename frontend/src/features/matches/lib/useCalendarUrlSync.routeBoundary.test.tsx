@@ -3,7 +3,10 @@ import { useSyncExternalStore } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { Coach, Competition, Fixture, Team, Venue } from "../api";
+import type { Competition, Fixture } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { useMatchesStore } from "../store";
 import { useCalendarUrlSync } from "./useCalendarUrlSync";
 

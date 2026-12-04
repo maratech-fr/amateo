@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\TeamResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\TeamInput;
 use App\Entity\Club;
+use App\Entity\PlanTeam;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Enum\Gender;
 use App\Enum\TeamLevel;
+use App\Plans\PlanComposition;
 use App\Service\ManagementAccessGuard;
 use App\Service\PlanEntitlements;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
-use App\Service\SocleGuard;
 use App\Service\TeamEngagementGuard;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -26,6 +29,13 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  */
 class TeamStateProcessor extends AbstractStateProcessor
 {
+    /**
+     * Les séances et le plafond saisis à la création, en attente de la ligne du socle (posée après l'écriture).
+     *
+     * @var array{sessionsPerWeek?: int, maxSessionsPerDay?: int}|null
+     */
+    private ?array $createdSocleValues = null;
+
     public function __construct(
         EntityManagerInterface $entityManager,
         RequestStack $requestStack,
@@ -34,7 +44,9 @@ class TeamStateProcessor extends AbstractStateProcessor
         ManagementAccessGuard $managementAccessGuard,
         private readonly TeamEngagementGuard $teamEngagementGuard,
         private readonly PlanEntitlements $planEntitlements,
-        private readonly SocleGuard $socleGuard,
+        private readonly PlanComposition $planComposition,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -44,15 +56,18 @@ class TeamStateProcessor extends AbstractStateProcessor
         return Team::class;
     }
 
+    /** Lot 6, PR 2 — la suppression tient les deux verrous du club, de la cascade à l'écriture ({@see StructureDeletionGate}). */
+    protected function processDelete(array $uriVariables, ?string $clubId): void
+    {
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
+    }
+
     /**
-     * Une équipe ENGAGÉE (elle joue déjà) n'est pas supprimable : ses matchs sont connus
-     * de la fédération, et `purgeChildrenOfTeam` les emporterait avec elle.
+     * Lot 6, PR 2 — une équipe engagée en compétition se supprime, ses matchs et son engagement avec elle, mais
+     * seulement en confirmant l'annonce (jeton) ; son niveau, lui, reste figé ({@see self::updateEntityFromInput}).
      *
-     * Le refus vit dans ce hook parce qu'il est le dernier point AVANT la cascade et le
-     * `remove()` — le placer après ne refuserait rien, les matchs seraient déjà détruits.
-     * Et le parent a déjà chargé l'entité ET vérifié le tenant : surcharger
-     * `processDelete` pour re-chercher l'équipe y ajouterait une troisième variante
-     * maison du même contrôle d'appartenance.
+     * Le contrôle vit dans ce hook parce qu'il est le dernier point AVANT la cascade et le `remove()` — le placer après
+     * ne refuserait rien, les matchs seraient déjà détruits. Le parent a déjà chargé l'entité ET vérifié le tenant.
      */
     protected function cascadeBeforeDelete(object $entity): void
     {
@@ -60,11 +75,7 @@ class TeamStateProcessor extends AbstractStateProcessor
             return;
         }
 
-        $this->teamEngagementGuard->assertNotEngaged(
-            $entity->getId(),
-            'Cette équipe joue en compétition : ses matchs sont engagés auprès de la fédération. Elle ne peut plus être supprimée.',
-        );
-
+        $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forTeam($entity));
         $this->cascadeDeleter?->purgeChildrenOfTeam($entity);
     }
 
@@ -73,6 +84,7 @@ class TeamStateProcessor extends AbstractStateProcessor
      */
     protected function createEntityFromInput(object $input): Team
     {
+        $this->refuseUnreadFields();
         // P1-3 — cap payant aux portes de création : au-delà du cap de l'offre effective, refus
         // 422 nommant le palier supérieur. Découverte/Bêta/démo (cap null) passent sans test.
         $this->assertWithinTeamCap();
@@ -93,16 +105,10 @@ class TeamStateProcessor extends AbstractStateProcessor
             }
         }
         $entity->setLevel(null !== $input->level ? TeamLevel::tryFrom($input->level) : null);
-        if (null !== $input->sessionsPerWeek) {
-            $entity->setSessionsPerWeek($input->sessionsPerWeek);
-        }
-        if (null !== $input->maxSessionsPerDay) {
-            $entity->setMaxSessionsPerDay($input->maxSessionsPerDay);
-        }
+        // Les séances et le plafond saisis partent sur la ligne du socle, posée après l'écriture de l'équipe
+        // (afterPersist) ; ils ne vivent plus sur l'équipe.
+        $this->createdSocleValues = array_filter(['sessionsPerWeek' => $input->sessionsPerWeek, 'maxSessionsPerDay' => $input->maxSessionsPerDay], static fn (?int $value): bool => null !== $value);
         $entity->setMinSessionsOverride($input->minSessionsOverride);
-        $entity->setMatchDay($input->matchDay);
-        $entity->setForcedVenueId($input->forcedVenueId);
-        $entity->setIsActive($input->isActive ?? true);
 
         $isCtc = $input->isCtc ?? false;
         $entity->setIsCtc($isCtc);
@@ -117,6 +123,7 @@ class TeamStateProcessor extends AbstractStateProcessor
      */
     protected function updateEntityFromInput(object $entity, object $input): void
     {
+        $this->refuseUnreadFields();
         $entity->setSportCategoryId($input->sportCategoryId ?? '33333333-3333-3333-3333-333333333333');
         $entity->setPriorityTierId($input->priorityTierId ?? 1);
         if (null !== $input->tierOrder) {
@@ -137,8 +144,8 @@ class TeamStateProcessor extends AbstractStateProcessor
         // remettre en cause auprès de la fédération.
         //
         // Le niveau se saisit AVANT de générer : il alimente le tag NIVEAU, donc les
-        // contraintes du solveur, donc la photo de structure de la version. Le laisser
-        // bouger après ferait diverger la photo (qui l'a figé) et la base — deux vérités
+        // contraintes du solveur, donc la copie du froid de la version. Le laisser
+        // bouger après ferait diverger la copie (qui l'a figé) et la base — deux vérités
         // sur la même chose, et « Charger cette version » ramènerait silencieusement
         // l'ancienne. Le figer VRAIMENT rend cette divergence impossible.
         //
@@ -165,42 +172,29 @@ class TeamStateProcessor extends AbstractStateProcessor
             $entity->setLevel($newLevel);
         }
 
+        // Lot 4, PR 3a — séances et plafond par jour : la ligne de l'équipe au socle. Absent = on garde.
+        $socleLine = $this->socleLineOf($entity);
         if (null !== $input->sessionsPerWeek) {
-            $entity->setSessionsPerWeek($input->sessionsPerWeek);
+            $socleLine->setSessionsPerWeek($input->sessionsPerWeek);
         }
 
-        // Séances par jour : absent = on garde. Sous planning de saison EN VIGUEUR, la valeur ne
-        // change plus (le même verrou que l'écran pose sur le nombre de séances) ; un écho à
-        // l'identique passe, le plafond d'une PÉRIODE reste libre (surcharge de période).
-        if (null !== $input->maxSessionsPerDay && $input->maxSessionsPerDay !== $entity->getMaxSessionsPerDay()) {
-            if ($this->socleGuard->isSeasonPlanChosen($entity->getSeasonId())) {
-                $this->refuse('Rouvrez le planning de saison pour modifier le nombre de séances.');
-            }
-            $entity->setMaxSessionsPerDay($input->maxSessionsPerDay);
+        // Séances par jour : absent = on garde. Sous planning de saison EN VIGUEUR, la valeur se modifie
+        // sur la ligne de travail et attend la validation (lot 5) ; le plafond d'une PÉRIODE reste son
+        // réglage de période.
+        if (null !== $input->maxSessionsPerDay && $input->maxSessionsPerDay !== $socleLine->getMaxSessionsPerDay()) {
+            $socleLine->setMaxSessionsPerDay($input->maxSessionsPerDay);
         }
 
-        // PUT PARTIEL : un champ ABSENT du payload garde sa valeur. Aucun client
-        // n'envoie ces quatre-là — `TeamPayload` ne les déclare même pas — donc les
-        // écrire inconditionnellement les mettait à NULL à CHAQUE édition. Renommer une
-        // équipe effaçait ainsi son gymnase forcé, son jour de match, son plancher de
-        // séances et sa filiation de saison (posée par la transition N→N+1). Les quatre
-        // partent DIRECTEMENT au payload du solveur (`ScheduleConstraintBuilder`) : la
-        // génération suivante replaçait l'équipe n'importe où, n'importe quand, sans une
-        // erreur ni un moyen de s'en apercevoir.
+        // PUT PARTIEL : un champ ABSENT du payload garde sa valeur. Un seul champ est
+        // concerné, le plancher de séances : aucun client ne l'envoie — `TeamPayload` ne le
+        // déclare même pas — donc l'écrire inconditionnellement le mettait à NULL à CHAQUE
+        // édition, et renommer une équipe effaçait son plancher.
         //
-        // Même idiome que `SeasonStateProcessor` (« absent dates keep the current
-        // values »). Ils ne deviennent pas non plus effaçables par l'API : ils ne l'ont
-        // jamais été — aucun client ne peut les poser.
+        // Il ne devient pas non plus effaçable par l'API : il ne l'a jamais été — aucun
+        // client ne peut le poser.
         if (null !== $input->minSessionsOverride) {
             $entity->setMinSessionsOverride($input->minSessionsOverride);
         }
-        if (null !== $input->matchDay) {
-            $entity->setMatchDay($input->matchDay);
-        }
-        if (null !== $input->forcedVenueId) {
-            $entity->setForcedVenueId($input->forcedVenueId);
-        }
-        $entity->setIsActive($input->isActive ?? $entity->getIsActive());
 
         // Entente (CTC) : PERCEPTION INTERNE, aucune garde d'engagement (modifiable comme le nom,
         // contrairement au `level`). Même idiome « PUT partiel » que les champs ci-dessus : absent =
@@ -216,11 +210,25 @@ class TeamStateProcessor extends AbstractStateProcessor
     }
 
     /**
+     * Lot 4, PR 3a — une équipe créée reçoit sa ligne dans chaque plan de sa saison, par la seule porte : au socle,
+     * les séances et le plafond saisis ; dans un plan de période, ceux du socle, cochée.
+     */
+    protected function afterPersist(object $entity): void
+    {
+        if (!$entity instanceof Team || null === $this->createdSocleValues) {
+            return;
+        }
+        $values = $this->createdSocleValues;
+        $this->createdSocleValues = null;
+        $this->planComposition->ensureLines($entity->getSeasonId(), [$entity->getId() => $values]);
+    }
+
+    /**
      * @param Team $entity
      */
     protected function mapEntityToOutput(object $entity): TeamResource
     {
-        $dto = TeamResource::fromEntity($entity);
+        $dto = TeamResource::fromEntity($entity, $this->socleLineOf($entity));
         // `fromEntity` laisse isEngaged à false : sans ça, un POST/PUT répondrait
         // « isEngaged: false » là où le GET de la même équipe répond true — le même
         // champ donnant deux réponses selon le verbe, donc deux vérités. Un client qui
@@ -229,6 +237,11 @@ class TeamStateProcessor extends AbstractStateProcessor
         $dto->isEngaged = $this->teamEngagementGuard->isEngaged($entity->getId());
 
         return $dto;
+    }
+
+    private function socleLineOf(Team $team): PlanTeam
+    {
+        return $this->planComposition->socleLinesOf([$team->getId()])[$team->getId()];
     }
 
     /**

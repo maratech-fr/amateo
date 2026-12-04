@@ -17,23 +17,26 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -69,6 +72,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class SlotRemovalTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -114,7 +118,7 @@ final class SlotRemovalTest extends WebTestCase
 
     /**
      * LOCK-SOURCE (falsification) — une séance HARD d'une version de SOCLE est greffée comme épingle
-     * dans le payload de génération (`buildForClubSeason`). Après retrait, elle N'Y EST PLUS : la
+     * dans le payload de génération (`buildForPlan`). Après retrait, elle N'Y EST PLUS : la
      * prochaine génération ne la figera plus. Un retrait qui n'écrirait pas (no-op) laisserait
      * l'épingle au payload — cette assertion le ferait rougir.
      */
@@ -123,7 +127,7 @@ final class SlotRemovalTest extends WebTestCase
         $ctx = $this->seedSeason('c');
         $slot = $this->placeSlot($ctx, $ctx['teamId'], LockLevel::HARD);
 
-        $before = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($ctx['clubId'], $ctx['seasonId']);
+        $before = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($ctx['seasonId']));
         self::assertTrue($this->payloadHasHardPin($before, $slot->getId()), 'le payload greffe bien l\'épingle HARD avant le retrait');
 
         $this->client->request('POST', '/api/schedule-slots/' . $slot->getId() . '/remove', [], [], $this->managerHeaders($ctx), '{}');
@@ -131,7 +135,7 @@ final class SlotRemovalTest extends WebTestCase
 
         $this->em->clear();
         $this->scopeGucToClub($ctx['clubId']);
-        $after = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($ctx['clubId'], $ctx['seasonId']);
+        $after = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($ctx['seasonId']));
         self::assertFalse($this->payloadHasHardPin($after, $slot->getId()), 'après retrait, l\'épingle HARD a disparu du payload');
     }
 
@@ -290,7 +294,7 @@ final class SlotRemovalTest extends WebTestCase
     {
         $ctx = $this->seedPeriod('m');
         $slot = $this->placeSlot($ctx, $ctx['teamId'], LockLevel::NONE);
-        $member = $this->createMember($ctx['clubId'], 'editor');
+        $member = $this->createMember($ctx['clubId'], 'member');
 
         $this->client->request('POST', '/api/schedule-slots/' . $slot->getId() . '/remove', [], [], $this->authHeaders($member) + ['CONTENT_TYPE' => 'application/json'], '{}');
         self::assertResponseStatusCodeSame(403);
@@ -391,7 +395,7 @@ final class SlotRemovalTest extends WebTestCase
         $this->em->flush();
         $this->provisionSeasonPlan($season);
 
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase ' . $suffix)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase ' . $suffix);
         $this->em->persist($venue);
 
         $sport = (new Sport)->setName('Basket ' . $uid)->setSlug('basket-' . $uid)->setIsActive(true);
@@ -440,9 +444,10 @@ final class SlotRemovalTest extends WebTestCase
             ->setSportCategoryId($ctx['categoryId'])
             ->setPriorityTierId($ctx['tierId'])
             ->setName($name)
-            ->setSessionsPerWeek($sessionsPerWeek)
             ->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
         $this->em->flush();
 
         return $team->getId();
@@ -480,13 +485,13 @@ final class SlotRemovalTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $window = (new VenueTrainingSlot)
             ->setClubId($clubId)
-            ->setSeasonId($seasonId)
+            ->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
             ->setVenueId($venueId)
             ->setDayOfWeek(2)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '18:00'))
             ->setDurationMinutes(90)
             ->setCapacity(2);
-        $window->setSchedulePlanId($planId);
+        $window->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $seasonId));
         $this->em->persist($window);
         $this->em->flush();
     }
@@ -502,13 +507,13 @@ final class SlotRemovalTest extends WebTestCase
         $this->scopeGucToClub($ctx['clubId']);
         $constraint = (new Constraint)
             ->setClubId($ctx['clubId'])
-            ->setSeasonId($ctx['seasonId'])
+            ->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))
             ->setCalendarEntryId($entryId)
             ->setName('Garder les créneaux de saison · Source')
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($teamId)
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig([])
             ->setIsActive(true)
             ->setSortOrder(0);

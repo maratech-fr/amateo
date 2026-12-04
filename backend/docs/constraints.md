@@ -60,7 +60,9 @@ Définit les jours autorisés, à éviter ou imposés pour l'entraînement (`all
 
 Oriente ou bloque l'utilisation d'une salle spécifique (`forcedVenueId`/`forbiddenVenueId`/`preferredVenueId`/`minAtVenueId`
 — au moins une des quatre). `minAtVenueId` (au moins N séances dans cette salle, N = `minAtVenueCount`,
-défaut 1) exige une règle `HARD` et un scope `TEAM`.
+défaut 1) exige une règle `HARD` et un scope `TEAM`. `forcedVenueId` (« impose ce gymnase ») est le seul porteur du
+gymnase imposé d'une équipe : l'équipe n'a pas de champ pour cela, et `teams[].forcedVenueId` de la demande au moteur part
+toujours nul (la clé reste dans le contrat).
 
 > Exemple : `{forbiddenVenueId: "uuid-jean-vilar"}` empêche toute équipe concernée d'aller au gymnase Jean Vilar.
 
@@ -86,7 +88,7 @@ Clés : `unavailableDays`/`availableDays` (whitelist), et `fromTime`/`untilTime`
 
 ### 2.3 Rule Type — Quelle sévérité ?
 
-Le champ `ruleType` (enum `ConstraintRuleType`) définit comment le solveur traite la contrainte.
+Le champ `ruleType` (enum `App\Enum\RuleIntensity`, restreint à HARD/PREFERRED par `withoutOff()`) définit comment le solveur traite la contrainte.
 
 | Valeur | Comportement | Analogie |
 |--------|--------------|----------|
@@ -101,7 +103,7 @@ Le champ `ruleType` (enum `ConstraintRuleType`) définit comment le solveur trai
 
 Quand le scope est `CLUB`, la contrainte s'applique par défaut à **toutes** les équipes du club. Pour cibler un sous-ensemble, on utilise la clé `config.targetTag`.
 
-Une contrainte `CLUB` avec `config.targetTag = "JEUNE"` s'applique uniquement aux équipes portant le tag `JEUNE`. Ces tags sont générés automatiquement par `TeamTagService` à partir des caractéristiques de l'équipe (âge, genre, niveau).
+Une contrainte `CLUB` avec `config.targetTag = "JEUNE"` s'applique uniquement aux équipes portant le tag `JEUNE`. Ces tags sont calculés à la lecture par `TeamTagService` à partir des caractéristiques de l'équipe (âge, genre, niveau) — rien ne les enregistre.
 
 **Tags système disponibles :**
 
@@ -147,7 +149,7 @@ Cette contrainte utilise le scope `CLUB` combiné au tag `JEUNE`. Dans la base d
 }
 ```
 
-Mais avant d'envoyer le payload au moteur de calcul, le backend résout ce tag. `ScheduleConstraintBuilder` interroge les tables `TeamTag` et `TeamTagAssignment` pour trouver toutes les équipes taguées `JEUNE` dans la saison active (par exemple : U9M, U9F, U11M, U11F, U13M1, U13M2, U13F, U15M, U15F). Pour chacune de ces équipes, il génère une contrainte individuelle de scope `TEAM`.
+Mais avant d'envoyer le payload au moteur de calcul, le backend résout ce tag. `ScheduleConstraintBuilder` calcule (par `TeamTagResolver`) toutes les équipes qui portent `JEUNE` dans la saison active (par exemple : U9M, U9F, U11M, U11F, U13M1, U13M2, U13F, U15M, U15F). Pour chacune de ces équipes, il génère une contrainte individuelle de scope `TEAM`.
 
 Le moteur ne voit jamais `targetTag`. Il reçoit huit contraintes `TEAM` distinctes, chacune avec `maxStartTime: "19:30"`. Cette résolution garantit que le solveur travaille avec des entités concrètes, pas avec des abstractions de tag.
 
@@ -175,7 +177,7 @@ C'est une contrainte très forte. Dans la pratique, le BCCL pourrait la déclare
 
 Une fermeture de salle ne se saisit **pas** comme une contrainte à la main (il n'existe pas de clé `closedDay` : une telle config serait rejetée par la validation, qui exige `forcedVenueId`, `forbiddenVenueId`, `preferredVenueId` ou `minAtVenueId`). Elle se déclare dans le **cockpit**, via une entrée de calendrier de type `venue_closed` portant la salle et la période concernées.
 
-Au moment de construire le payload d'overlay, `ScheduleConstraintBuilder::buildForOverlay` calcule (via `VenueClosureDays`) les **jours de semaine où chaque gymnase est réellement fermé** — l'intersection de l'incident et de la fenêtre du plan — puis **retire du payload les créneaux du gymnase sur ces jours-là**. Aucune contrainte n'est produite.
+Au moment de construire le payload d'overlay, `ScheduleConstraintBuilder::buildForPlan` (branche période) calcule (via `VenueClosureDays`) les **jours de semaine où chaque gymnase est réellement fermé** — l'intersection de l'incident et de la fenêtre du plan — puis **retire du payload les créneaux du gymnase sur ces jours-là**. Aucune contrainte n'est produite.
 
 Le raisonnement est celui du solveur : **pas de créneau ⇒ pas de variable ⇒ le solveur ne peut rien y placer** ce jour-là, mais il conserve toute liberté **les autres jours**. La sémantique « salle fermée » est portée par la structure du payload, plus par une contrainte.
 
@@ -195,22 +197,22 @@ Le mécanisme de résolution des tags est un passage obligé entre la saisie uti
 
 L'administrateur du BCCL crée une contrainte `CLUB` avec `targetTag = "JEUNE"`. Il n'a pas besoin de lister manuellement les 8 équipes jeunes. Le tag fait le travail.
 
-**Étape 2 — Génération automatique des tags**
+**Étape 2 — Les tags se calculent à la lecture**
 
-`TeamTagService` s'exécute régulièrement (ou à la création/modification d'une équipe) pour maintenir les tags à jour. Il inspecte chaque équipe et lui attribue des tags système. **`syncTeamTags` court-circuite si l'ensemble de tags désiré est identique à l'existant** (retour terrain 2026-09-27) : sans ce garde, un delete+recreate systématique du MÊME ensemble (rejoué à chaque écriture de `Team`, y compris depuis `TeamTagSyncListener::categoryUpdated` sur un simple changement de durée de match) écrivait des `TeamTagAssignment` pour rien, ce qui faisait diverger l'empreinte de structure pour rien (bannière « à régénérer » à tort — P4-266). La comparaison porte sur l'ENSEMBLE d'ids désiré vs existant, jamais sur un filtre de champs (`determineTagNames` reste libre d'évoluer sans faire revivre le bug) :
+Rien n'enregistre les tags : `TeamTagService::tagNamesOf` les calcule à l'instant depuis la catégorie (lue en base), le sexe et le niveau de l'équipe, sur un catalogue fermé de noms (`TeamTagService::catalog`, identique pour tous les clubs). Modifier une catégorie déplace donc ses équipes dans toutes les saisons du club, sans écriture :
 
-- Une équipe U13F se voit attribuer `JEUNE`, `U13`, `FEMININE`.
-- Une équipe SM1 se voit attribuer `SENIOR`, `MASCULINE` (plus un tag niveau si défini).
+- Une équipe U13F porte `JEUNE`, `U13`, `FEMININE`.
+- Une équipe SM1 porte `ADULTE`, `SENIOR`, `MASCULINE` (plus un tag niveau si défini).
 
-Ces assignations sont stockées dans `TeamTagAssignment`, liant `Team` + `TeamTag` + `Season`.
+Une équipe dont la catégorie n'existe plus n'a aucun groupe d'âge, sans message.
 
 **Étape 3 — Résolution au moment de la génération**
 
 Quand `GenerateScheduleHandler` déclenche la construction du payload, `ScheduleConstraintBuilder` parcourt toutes les contraintes `CLUB` avec un `targetTag`. Pour chacune :
 
 1. Il lit la valeur de `targetTag` (ex: `"JEUNE"`).
-2. Il cherche le `TeamTag` correspondant pour le club.
-3. Il récupère toutes les `TeamTagAssignment` actives pour ce tag et la saison en cours.
+2. Un nom hors du catalogue ne désigne aucune équipe (avertissement au journal).
+3. `TeamTagResolver::teamIdsByTag` calcule les équipes du club ET de la saison qui portent ce nom (mémo par message, clé club + saison).
 4. Pour chaque équipe trouvée, il crée une contrainte `TEAM` individuelle avec les mêmes `family`, `ruleType` et `config` (sans le `targetTag`).
 
 **Étape 4 — Payload envoyé au moteur**
@@ -236,6 +238,10 @@ Le solveur CP-SAT (OR-Tools) raisonne sur des variables binaires du type "l'équ
 
 Les contraintes implicites sont les fondations du système. Sans elles, le solveur pourrait placer Coach 05 sur deux terrains simultanément, ou assigner SM1 et SF3 dans la même salle à la même heure. Les contraintes utilisateur viennent affiner ce comportement de base pour refléter les réalités du BCCL : horaires des bus scolaires, disponibilités des salles municipales, préférences des entraîneurs bénévoles.
 
+
+### 5.1 Où vit une contrainte utilisateur : dans son plan
+
+Chaque ligne `Constraint` porte son plan (`schedule_plan_id`). Un planning de **période** reçoit, à sa naissance, une **copie** des règles permanentes en vigueur du planning de saison (`copied_from_id` nomme la source), avec leur coche, et ne suit plus ce que le planning de saison devient : une règle ajoutée, modifiée ou supprimée ensuite en saison ne change pas la période (ADR-0008). Les passerelles ne sont pas des règles de planning : elles vivent dans la structure de la saison, et chaque planning ne porte que sa case et son intensité par passerelle (`PlanTeamLink`, ADR-0008). Le solveur reçoit sous l'identifiant de la règle d'origine les copies actives de la période et les contraintes datées de son entrée. « Garder ses créneaux de saison » n'est jamais saisie : elle naît d'une doléance transférée, toujours datée, et retient une photo des séances de l'équipe au jour de la demande (`backend/docs/constraint-config-keys.md`).
 ---
 
 ## 6. Référence rapide des combinaisons valides

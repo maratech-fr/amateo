@@ -75,7 +75,7 @@ class SharedTrainingBlockStateProvider extends AbstractStateProvider
         $sessionsByBlock = $this->sessionsOfMany($blockIds);
 
         return array_map(
-            static fn (SharedTrainingBlock $block): SharedTrainingBlockResource => SharedTrainingBlockResource::fromEntity(
+            fn (SharedTrainingBlock $block): SharedTrainingBlockResource => SharedTrainingBlockResource::fromEntity(
                 $block,
                 $teamIdsByBlock[$block->getId()] ?? [],
                 $sessionsByBlock[$block->getId()] ?? [],

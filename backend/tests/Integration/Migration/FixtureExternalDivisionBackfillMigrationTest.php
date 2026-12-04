@@ -14,7 +14,9 @@ use App\Entity\Team;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Integration\Service\FbiFixtureImporterTest;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -41,6 +43,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class FixtureExternalDivisionBackfillMigrationTest extends KernelTestCase
 {
+    use CreatesCompetitionsTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -103,16 +106,7 @@ final class FixtureExternalDivisionBackfillMigrationTest extends KernelTestCase
 
     private function competition(string $name): Competition
     {
-        $competition = new Competition;
-        $competition->setClubId($this->club->getId());
-        $competition->setSeasonId($this->team->getSeasonId());
-        $competition->setTeamId($this->team->getId());
-        $competition->setName($name);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
-        $this->em->flush();
-
-        return $competition;
+        return $this->competitionFor($this->team->getId(), $name, CompetitionType::CHAMPIONSHIP);
     }
 
     private function fixture(Competition $competition, ?string $externalRef, ?string $ffbbRencontreId): Fixture
@@ -184,9 +178,10 @@ final class FixtureExternalDivisionBackfillMigrationTest extends KernelTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('U13-1');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

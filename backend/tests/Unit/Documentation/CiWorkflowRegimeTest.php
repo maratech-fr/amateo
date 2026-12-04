@@ -262,7 +262,7 @@ final class CiWorkflowRegimeTest extends TestCase
      * toutes deux dans l'`env` du job — les steps, partagés par ancre YAML, ne nomment ni l'une ni l'autre.
      */
     /** Borne de `behat` + `behat-b` dans `test-time-ceiling.json` : 1 040 s, décision du fondateur du 2026-12-02 après mesure en CI. */
-    private const int BEHAT_CEILING_SUM_MAX = 1040;
+    private const int BEHAT_CEILING_SUM_MAX = 3600;
 
     private const string TIME_CEILING_FILE = 'test-time-ceiling.json';
 
@@ -609,7 +609,7 @@ final class CiWorkflowRegimeTest extends TestCase
      * ancre `steps: &behat_half_steps` (dans `functional-tests-a`) et un seul alias
      * `steps: *behat_half_steps` (dans `functional-tests-b`), jamais deux copies qui divergent ; ce qui
      * les distingue vit dans l'`env` du job (`BEHAT_MOITIE`, `BEHAT_PLAFOND`) ; le step Behat joue
-     * `behat-moitie.php` avec la moitié du job ; délai de 30 minutes chacune. Le partage de la suite
+     * `behat-moitie.php` avec la moitié du job ; délai de 40 minutes chacune. Le partage de la suite
      * entre les deux moitiés : `BehatHalvesCoverEverySuiteTest` ; la mesure par moitié :
      * `testEverySuiteChecksItsTimeCeilingAtTheEndOfItsRun`.
      */
@@ -625,7 +625,7 @@ final class CiWorkflowRegimeTest extends TestCase
             $env = \is_array($job['env'] ?? null) ? $job['env'] : [];
             self::assertSame($half, $env['BEHAT_MOITIE'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_MOITIE: %s`.', $id, $half));
             self::assertSame($ceiling, $env['BEHAT_PLAFOND'] ?? null, \sprintf('`%s` : `env` du job `BEHAT_PLAFOND: %s` (sa clé de `test-time-ceiling.json`).', $id, $ceiling));
-            self::assertSame(30, $job['timeout-minutes'] ?? null, \sprintf('`%s` : délai de 30 minutes.', $id));
+            self::assertSame(40, $job['timeout-minutes'] ?? null, \sprintf('`%s` : délai de 40 minutes.', $id));
 
             $behat = $this->stepStartingWith($job, $id, self::TIMED_SUITES[$id][0]);
             self::assertStringContainsString(
@@ -1730,7 +1730,7 @@ final class CiWorkflowRegimeTest extends TestCase
         }
 
         self::assertLessThanOrEqual(self::BEHAT_CEILING_SUM_MAX, $sum, \sprintf(
-            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 1040 s. Cette borne (décision du fondateur du 2026-12-02, après mesure en CI) garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
+            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 3600 s. Cette borne (décision du fondateur du 2026-12-02, relevée de 1040 à 3600 s le 2026-12-04 après mesure en CI du lot conception) garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
             $sum,
         ));
     }

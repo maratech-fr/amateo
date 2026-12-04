@@ -6,6 +6,7 @@ namespace App\Tests\Api;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\PlanTeam;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -15,20 +16,21 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\ClubGenerationLock;
 use App\Service\MutualizeSlotService;
 use App\Service\ReservationGroupOccupancy;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -48,6 +50,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class MutualizeSlotApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -108,9 +111,9 @@ final class MutualizeSlotApiTest extends WebTestCase
 
         $this->em->clear();
         $this->scopeGucToClub($ctx['clubId']);
-        $override = $this->em->getRepository(TeamPeriodOverride::class)->findOneBy(['schedulePlanId' => $ctx['planId'], 'teamId' => $ctx['teams']['joiner']]);
-        self::assertInstanceOf(TeamPeriodOverride::class, $override);
-        self::assertTrue($override->isActive());
+        $override = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $ctx['planId'], 'teamId' => $ctx['teams']['joiner']]);
+        self::assertInstanceOf(PlanTeam::class, $override);
+        self::assertTrue($override->isParticipating());
         self::assertSame(1, $override->getSessionsPerWeek());
         self::assertSame(MutualizeSlotService::OVERRIDE_SOURCE, $override->getSource());
 
@@ -129,7 +132,7 @@ final class MutualizeSlotApiTest extends WebTestCase
     {
         $ctx = $this->seedPeriod('c', capacity: 2);
         $source = $this->placeSlot($ctx, $ctx['teams']['source'], $ctx['case']);
-        $member = $this->createMember($ctx['clubId'], 'editor');
+        $member = $this->createMember($ctx['clubId'], 'member');
 
         $this->client->request('POST', '/api/schedule-slots/' . $source->getId() . '/mutualize', [], [], $this->authHeaders($member) + ['CONTENT_TYPE' => 'application/json'], json_encode([
             'teamIds' => [$ctx['teams']['source'], $ctx['teams']['joiner']], 'replacedSlotIds' => [],
@@ -207,7 +210,7 @@ final class MutualizeSlotApiTest extends WebTestCase
     /**
      * Lot 2 (2026-10-13) — le socle est AUTORISÉ : l'ancre est une séance d'un planning de SAISON,
      * deux équipes DÉJÀ placées. Le bloc (et ses membres) naît à PORTÉE NULL — comme les blocs de
-     * saison que `copySocleSharedBlocks` recopie ensuite vers les fermetures —, séances co-localisées
+     * saison que `PlanBirth::copy` recopie ensuite vers les fermetures —, séances co-localisées
      * HARD/MANUAL et liées au bloc, exactement comme sur un plan de période.
      */
     public function testMutualizesAtSeasonBasePlanWithNullScope(): void
@@ -226,15 +229,15 @@ final class MutualizeSlotApiTest extends WebTestCase
         $this->em->clear();
         $this->scopeGucToClub($ctx['clubId']);
         // PORTÉE NULL : le bloc du socle n'est rattaché à aucun plan de période.
-        $block = $this->em->getRepository(SharedTrainingBlock::class)->findOneBy(['clubId' => $ctx['clubId'], 'schedulePlanId' => null]);
+        $block = $this->em->getRepository(SharedTrainingBlock::class)->findOneBy(['clubId' => $ctx['clubId'], 'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $ctx['seasonId'])]);
         self::assertInstanceOf(SharedTrainingBlock::class, $block);
-        self::assertNull($block->getSchedulePlanId(), 'au socle, le bloc vit à portée NULL');
+        self::assertSame(SeasonPlanOf::id(self::getContainer(), $block->getSeasonId()), $block->getSchedulePlanId(), 'au socle, le bloc porte le plan de saison');
         self::assertSame(1, $block->getCommonSessions());
         self::assertSame('Socle U11', $block->getLabel());
         $members = $this->em->getRepository(SharedTrainingBlockTeam::class)->findBy(['blockId' => $block->getId()]);
         self::assertCount(2, $members);
         foreach ($members as $member) {
-            self::assertNull($member->getSchedulePlanId(), 'les membres du bloc de socle vivent aussi à portée NULL');
+            self::assertSame(SeasonPlanOf::id(self::getContainer(), $member->getSeasonId()), $member->getSchedulePlanId(), 'les membres du bloc de socle portent aussi le plan de saison');
         }
 
         foreach ([$source->getId(), $joinerSlot->getId()] as $slotId) {
@@ -266,7 +269,7 @@ final class MutualizeSlotApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
         self::assertStringContainsString('Au planning de saison, on ne peut pas mutualiser une équipe qui n\'a aucune séance', (string) ($this->responseData()['error'] ?? ''));
         self::assertCount(0, $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $ctx['clubId']]), 'rien n\'est écrit : aucun bloc, aucun override');
-        self::assertCount(0, $this->em->getRepository(TeamPeriodOverride::class)->findBy(['clubId' => $ctx['clubId']]));
+        self::assertCount(0, $this->em->getRepository(PlanTeam::class)->findBy(['clubId' => $ctx['clubId'], 'source' => MutualizeSlotService::OVERRIDE_SOURCE]));
     }
 
     /** Ancre d'un AUTRE club : le filtre tenant la rend invisible → 404. */
@@ -590,7 +593,7 @@ final class MutualizeSlotApiTest extends WebTestCase
         $ctx = $this->seedPeriod('ac11', capacity: 2);
         $target = $this->placeSlot($ctx, $ctx['teams']['source'], $ctx['case']);
         $source = $this->placeSlot($ctx, $ctx['teams']['joiner'], $this->sourceCase($ctx));
-        $member = $this->createMember($ctx['clubId'], 'editor');
+        $member = $this->createMember($ctx['clubId'], 'member');
 
         $this->client->request('POST', '/api/schedule-slots/mutualize-at-case', [], [], $this->authHeaders($member) + ['CONTENT_TYPE' => 'application/json'], json_encode([
             'sourceSlotId' => $source->getId(), 'targetSlotId' => $target->getId(),
@@ -598,7 +601,7 @@ final class MutualizeSlotApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(403);
     }
 
-    /** Au SOCLE : équipe → équipe donne un bloc de portée NULL (comme les blocs de saison). */
+    /** Au SOCLE : équipe → équipe donne un bloc sur le plan de saison (comme les blocs de saison). */
     /**
      * Promesse fondateur 2026-10-30, chemin « mutualiser une séance » : créer un groupe à 1 séance commune
      * sur des équipes déjà réservées ensemble sur 2 cases sortirait en échec à la génération suivante.
@@ -679,7 +682,7 @@ final class MutualizeSlotApiTest extends WebTestCase
         $this->scopeGucToClub($ctx['clubId']);
         $block = $this->em->getRepository(SharedTrainingBlock::class)->findOneBy(['clubId' => $ctx['clubId']]);
         self::assertInstanceOf(SharedTrainingBlock::class, $block);
-        self::assertNull($block->getSchedulePlanId(), 'au socle, le bloc vit à portée NULL');
+        self::assertSame(SeasonPlanOf::id(self::getContainer(), $block->getSeasonId()), $block->getSchedulePlanId(), 'au socle, le bloc porte le plan de saison');
     }
 
     protected function setUp(): void
@@ -707,7 +710,7 @@ final class MutualizeSlotApiTest extends WebTestCase
     private function seedGroupAtCase(array $ctx, array $teamIds, array $case, int $commonSessions): array
     {
         $this->scopeGucToClub($ctx['clubId']);
-        $planId = $ctx['planId'] ?? null;
+        $planId = $ctx['planId'] ?? SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']);
         $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId($planId)->setCommonSessions($commonSessions);
         $this->em->persist($block);
         $this->em->flush();
@@ -811,7 +814,7 @@ final class MutualizeSlotApiTest extends WebTestCase
         $this->em->flush();
         $this->provisionSeasonPlan($season);
 
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase ' . $suffix)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase ' . $suffix);
         $this->em->persist($venue);
 
         $sport = (new Sport)->setName('Basket ' . $uid)->setSlug('basket-' . $uid)->setIsActive(true);
@@ -845,9 +848,10 @@ final class MutualizeSlotApiTest extends WebTestCase
             ->setSportCategoryId($ctx['categoryId'])
             ->setPriorityTierId($ctx['tierId'])
             ->setName($name)
-            ->setSessionsPerWeek($sessionsPerWeek)
             ->setIsActive($active);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
         $this->em->flush();
 
         return $team->getId();
@@ -884,13 +888,13 @@ final class MutualizeSlotApiTest extends WebTestCase
         $this->scopeGucToClub($ctx['clubId']);
         $reservation = (new Reservation)
             ->setClubId($ctx['clubId'])
-            ->setSeasonId($ctx['seasonId'])
+            ->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))
             ->setTeamId($teamId)
             ->setVenueId($case['venueId'])
             ->setDayOfWeek($case['dayOfWeek'])
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $case['startTime']))
             ->setDurationMinutes(90);
-        $reservation->setSchedulePlanId($ctx['planId'] ?? null);
+        $reservation->setSchedulePlanId($ctx['planId'] ?? SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $this->em->persist($reservation);
         $this->em->flush();
 
@@ -914,13 +918,13 @@ final class MutualizeSlotApiTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $window = (new VenueTrainingSlot)
             ->setClubId($clubId)
-            ->setSeasonId($seasonId)
+            ->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
             ->setVenueId($venueId)
             ->setDayOfWeek($dayOfWeek)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startTime))
             ->setDurationMinutes(90)
             ->setCapacity($capacity);
-        $window->setSchedulePlanId($planId);
+        $window->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $seasonId));
         $this->em->persist($window);
         $this->em->flush();
     }

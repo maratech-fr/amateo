@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Service;
 
 use App\Entity\Club;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\Season;
 use App\Entity\Sport;
@@ -17,8 +16,13 @@ use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +46,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class MatchPlacementPayloadBuilderWindowTest extends WebTestCase
 {
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -57,7 +64,7 @@ final class MatchPlacementPayloadBuilderWindowTest extends WebTestCase
         $outSolver = $this->createFixture($club->getId(), $season->getId(), $team->getId(), '2026-11-21');
         $outSolver->setVenueId($venue->getId());
         $outSolver->setKickoffTime(new DateTimeImmutable('16:00'));
-        $outSolver->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($outSolver, FixtureStatus::PLACED, new DateTimeImmutable, $this->em);
         $outSolver->setPlacementSource(FixturePlacementSource::SOLVER);
         $outUnplaced = $this->createFixture($club->getId(), $season->getId(), $team->getId(), '2026-11-28');
         $this->em->flush();
@@ -141,6 +148,7 @@ final class MatchPlacementPayloadBuilderWindowTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $sport = $this->em->getRepository(Sport::class)->findOneBy(['isActive' => true]);
         if (!$sport instanceof Sport) {
@@ -159,9 +167,10 @@ final class MatchPlacementPayloadBuilderWindowTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SF3');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return [$club, $season, $team];
@@ -169,11 +178,7 @@ final class MatchPlacementPayloadBuilderWindowTest extends WebTestCase
 
     private function createVenue(string $clubId, string $seasonId): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($clubId);
-        $venue->setSeasonId($seasonId);
-        $venue->setName('Mateo');
-        $venue->setSource('manual');
+        $venue = $this->newVenue($clubId, $seasonId, 'Mateo');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -182,14 +187,7 @@ final class MatchPlacementPayloadBuilderWindowTest extends WebTestCase
 
     private function createFixture(string $clubId, string $seasonId, string $teamId, string $date): Fixture
     {
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName('D2-' . uniqid('', true));
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $competition = $this->competitionFor($teamId, 'D2-' . uniqid('', true), CompetitionType::CHAMPIONSHIP);
 
         $fixture = new Fixture;
         $fixture->setClubId($clubId);

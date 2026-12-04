@@ -1,6 +1,13 @@
 # ADR-0002 — Pattern « Plan » : un plan nommé, des versions, un pointeur
 
-- **Status**: accepted — Date: 2026-07-12
+- **Status**: accepted — Date: 2026-07-12 — **remplacé partiellement par [ADR-0007](adr-0007-cold-socle-in-force.md)**
+  pour le cycle de vie du plan de SAISON : valider le socle (inv. 1 pour la garde « tant que le plan pointe »,
+  inv. 2 pour la réouverture du socle, inv. 14 pour ce qui détruit les plans de période), la photo de structure et
+  « Charger » (inv. 6, 7, 17, 21 pour la restauration), ce que lisent matchs, radar et plans de période (inv. 15).
+  Restent en vigueur ici : le modèle Plan → Versions → Pointeur, « valider = pointer », « Retravailler » pour un plan de
+  PÉRIODE (le « Rouvrir » n'existe plus), la règle de la version chargée (amendement 2026-11-03, avec l'exception nommée de l'ADR-0007), la grille
+  et les règles de bien-être possédées par la période, les verrous d'une période, les amendements de fermeture.
+- **Invariant 14 remplacé par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) : toucher au socle ne supprime plus aucun plan de période, la structure informe les plannings.
 - **Décidé avec le fondateur** point par point (session 2026-07-12) ; référence produit :
   [`specs/courantes/types-de-planning.md`](../../specs/courantes/types-de-planning.md).
 
@@ -55,26 +62,17 @@ Schedule (= Version)                    ← existant, recentré
 
    **Exception (pointage automatique d'une période, fondateur 2026-11-03/11) :** la validation
    automatique d'un planning de période (inv. 2, amendement) ne supprime PAS les sœurs : elles
-   sont gardées, `Rouvrir` les rend au gestionnaire ; seule la validation MANUELLE les supprime.
+   sont gardées, `Retravailler` puis « Charger » les rend au gestionnaire ; seule la validation MANUELLE les supprime.
 
-   **Tant que le plan SEASON pointe une version, aucune AUTRE version de saison n'est créée ni
-   résolue.** À la création : `ScheduleStateProcessor::processPost` refuse en 409 tout POST
-   « de saison » (sans `schedulePlanId`, ou visant explicitement le plan SEASON) tant que
-   `SchedulePlanProvisioner::chosenOfSeasonPlan` répond non-null, sous le verrou de plan-scope
-   de la saison et dans la transaction de création (NR `Security/SeasonVersionUniquenessTest`).
-   Sur les trois portes agissant sur une version de saison déjà existante — `generate`,
-   `regenerate`, `regenerate-from` — `SocleGuard::assertSeasonPlanNotChosen` (miroir de
-   `assertSeasonPlanChosen`, inv. 13) pose la même garde en défense en profondeur, sous le même
-   verrou et la même transaction ; `Security/SeasonPlanInForceTest` épingle la propriété qui la
-   rend redondante en pratique (`ValidateScheduleController` supprime déjà toutes les sœurs à la
-   validation, donc un plan SEASON pointé n'a jamais de sœur à viser) — si cette propriété
-   cessait d'être vraie, ce test tomberait avant que les trois portes ne se rouvrent. **Ce que
-   l'invariant NE dit PAS** : la structure du club (équipes, gymnases, coachs, contraintes
+   **Ce que l'invariant NE dit PAS** : la structure du club (équipes, gymnases, coachs, contraintes
    permanentes) reste modifiable toute l'année — c'est l'objet de la comparaison
    `snapshotHash` ⇄ empreinte de structure (`SchedulePlanProvisioner::structureHashOfPlan`,
-   P4-266), pas de son gel.
-2. **Pointeur NULL = espace de travail.** On (re)travaille ⇒ pointeur remis à null, on
-   génère des versions (V4, V5…), on choisira. **Aucun pointage automatique** (l'auto-baseline
+   P4-266), pas de son gel. Un plan de saison en vigueur autorise générer, régénérer, charger et
+   préparer une version de plus ([ADR-0007](adr-0007-cold-socle-in-force.md) décision 5) ; générer la
+   version même que le plan pointe reste refusé.
+2. **Pointeur NULL = espace de travail.** Un plan validé, de saison comme de période, ne se rouvre pas : il se
+   retravaille (copie de travail, la version validée reste en vigueur et non modifiable tant que la copie n'est pas
+   validée ; [ADR-0007](adr-0007-cold-socle-in-force.md), étendu aux périodes). Aucune route ne remet le pointeur à null. **Aucun pointage automatique** (l'auto-baseline
    au 1er COMPLETED disparaît) — seul le gestionnaire pointe.
 
    **Amendement (pointage automatique d'une période, fondateur 2026-11-03) :** un planning de
@@ -82,10 +80,10 @@ Schedule (= Version)                    ← existant, recentré
    période** est pointé seul, une fois, sur sa version chargée (`PeriodPlanAutoValidator`, tâche
    `app:period-plans:auto-validate`, 00:15 Europe/Paris, chaque club à son jour). **Jamais le plan
    SEASON** (le socle reste un geste du gestionnaire), jamais un plan déjà validé une fois (même
-   rouvert : `auto_validated_date` / `first_chosen_at`), jamais une entrée `ignored`, une mère
+   retravaillé : `auto_validated_date` / `first_chosen_at`), jamais une entrée `ignored`, une mère
    découpée ou une saison archivée. Rien d'autre ne bouge (ni matchs, ni e-mail, ni Mercure) ;
    `first_chosen_at` n'est pas posé (la stat « temps de clôture » reste humaine). Réversible par
-   `Rouvrir`.
+   `Retravailler`.
 
    **Amendement (version chargée, fondateur 2026-11-03) :** dans un plan, **seule la version
    chargée** (l'étoile = la source des verrous, `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan`)
@@ -95,6 +93,9 @@ Schedule (= Version)                    ← existant, recentré
    `capabilities.canEdit`). Remplace la règle d'atterrissage du 2026-08-19 : l'écran embarqué de saison
    atterrit sur la chargée, sauf génération en cours ou échec dans la session. Gardé par
    `Integration/LoadedVersionLocksOnlyTest` et `Security/LoadedVersionIsTheOnlyEditableTest`.
+
+   **Exception nommée** : « Ne pas retravailler le planning » (`apply-pending-changes`) écrit la version EN VIGUEUR de tout plan, et seulement
+   ce que l'[ADR-0007](adr-0007-cold-socle-in-force.md) décision 8 nomme.
 
    **Amendement (prolonger une fermeture à travers des vacances, fondateur 2026-10-27) :**
    exception NOMMÉE, bornée au rail NEUF `POST /api/schedule_plans/{id}/window-preview` +
@@ -161,11 +162,12 @@ Schedule (= Version)                    ← existant, recentré
      (motif nommant la fermeture) ; fin de l'ancienne exception P2-37 D4 (gymnase fermé toute la
      période = inerte).
 5. **Les réglages de période s'accrochent au Plan** (pas au déclencheur calendrier) :
-   coches équipes (`TeamPeriodOverride`), contraintes gardées/enlevées
-   (`ConstraintPeriodOverride`), sa grille de gymnases (`VenueTrainingSlot` scopé période —
+   composition d'équipes (une ligne `PlanTeam` par équipe : participation, séances, plafond par
+   jour, figées à la naissance du plan), contraintes gardées/enlevées
+   (une COPIE de chaque règle permanente, `constraint.schedule_plan_id` = le plan, servie par `GET /api/constraints?schedulePlanId=`, ADR-0008), sa grille de gymnases (`VenueTrainingSlot` scopé période —
    une COPIE du modèle de saison, cf. plus bas dans ce même invariant, #8) et ses modes de
-   gymnase (`VenuePeriodOverride`),
-   réservations, flag de seed (`teamSelectionInitialized`) →
+   gymnase (`PlanVenue`, une ligne par gymnase dans chaque plan de période, servie par `/api/plan_venues`),
+   réservations →
    **re-keyés `calendarEntryId` → `planId`**. Chaque plan-semaine a SES réglages.
 
    **Exception : les contraintes datées restent sur `CalendarEntry`.** Elles décrivent le
@@ -178,11 +180,11 @@ Schedule (= Version)                    ← existant, recentré
    **Une période POSSÈDE sa grille de gymnases et ses 4 règles de bien-être — copie, jamais
    union.** Le `VenueTrainingSlot` scopé période n'est pas une liste de « créneaux prêtés » qui
    s'ajoutent à ceux de la saison : à la naissance du plan, TOUTE la grille de saison de chaque
-   gymnase est **COPIÉE** en créneaux du plan (`SchedulePlanProvisioner::copySeasonalSlots`) —
-   `ScheduleConstraintBuilder::buildForOverlay` ne lit QUE les créneaux du plan, jamais d'union
+   gymnase est **COPIÉE** en créneaux du plan (`App\Plans\PlanBirth::copy`) —
+   `ScheduleConstraintBuilder::buildForPlan` ne lit QUE les créneaux du plan, jamais d'union
    saison ∪ période, un gymnase n'a jamais deux jeux de créneaux dans une même période. Un
-   réglage sparse par (plan, gymnase), `VenuePeriodOverride` (`mode` `DISABLED`\|`BLANK`\|hériter,
-   pas de ligne = hériter), agit sur cette copie : DÉSACTIVÉ conserve la grille mais sort le
+   réglage par (plan, gymnase), la ligne `PlanVenue` (`mode` `DISABLED`\|`BLANK`\|hériter ;
+   ligne au défaut = hériter), agit sur cette copie : DÉSACTIVÉ conserve la grille mais sort le
    gymnase du payload engine ; VIERGE la vide ; `DELETE` (retour à hériter) la revide puis la
    RECOPIE depuis le modèle de saison. Un épinglage (verrou HARD ou réservation) qui ne retombe
    plus sur aucun créneau de cette grille **bloque la génération en 422**, nommant le gymnase et
@@ -208,23 +210,25 @@ Schedule (= Version)                    ← existant, recentré
    `BcclSeeder`) dans chaque période de reprise sans que le gestionnaire l'ait choisi. La copie
    l'isole : une reprise démarre de la valeur saison du jour, puis devient LA SIENNE. Écran :
    en mode période, l'onglet Bien-être du wizard règle et affiche la COPIE du plan, derrière le
-   même ancrage que « Réserver » (`PeriodAnchorGate`), sans bouton « revenir à la saison » —
+   même ancrage que « Réserver » (le plan résolu avant l'affichage), sans bouton « revenir à la saison » —
    détail : `frontend/docs/frontend-wizard.md`.
 6. **La structure (équipes/gymnases/coachs/contraintes permanentes) reste PARTAGÉE**
    (état vivant du club par saison) — **pas de duplication par version**. L'indépendance
-   des versions passe par la **photo** (JSON, D2, existante) : chaque version COMPLETED
-   garde la photo de ses conditions ; « charger » une photo restaure ces conditions (D3).
-7. **L'étoile ★ = la version dont la photo est chargée dans le wizard** (l'espace de
+   des versions passe par la **copie du froid** de chaque version terminée (table `schedule_state`, sans la structure du club, lue en direct ;
+   [ADR-0007](adr-0007-cold-socle-in-force.md), qui a remplacé la photo JSON d'origine) ; « charger » une
+   version restaure ces conditions.
+7. **L'étoile ★ = la version dont la copie est chargée dans le wizard** (l'espace de
    travail). Ce n'est PAS un pointeur de plan. Avant un chargement qui écraserait des
-   données jamais photographiées (générées nulle part) → **avertissement explicite**
-   (perte assumée si confirmée).
+   réglages jamais générés → **avertissement explicite** (perte assumée si confirmée).
 8. **Déblocage du cockpit** : le plan SEASON possède **≥ 1 version terminée**
    (COMPLETED ou FAILED). *Changement assumé vs aujourd'hui (c'était la validation).*
 9. **Périodes sans plan** : `cutoff`/`mutualisation` restent des rappels calendrier —
    seuls SEASON/CLOSURE/HOLIDAY portent des plans.
 10. **Suppressions** : les vacances (référentiel) ne se suppriment pas ; supprimer une
     **indisponibilité** supprime ses plans et leurs versions (cascade complète :
-    slots, diagnostics, photos, réglages).
+    slots, diagnostics, photos, réglages). Une période dont le planning est **validé** (le sien ou celui d'une de ses
+    semaines) se supprime AVEC ANNONCE : `GET /api/calendar_entries/{id}/deletion-impact` (ligne
+    `validated_period_plan`), jeton `?confirm=` exigé sur le `DELETE` (409 `impact_to_confirm` sinon).
 11. **Exports** : nom de fichier = **nom du Plan**.
 12. **Défauts de nom** (à la création du plan, `SchedulePlanProvisioner` — source unique) :
     SEASON `Planning de la saison {saison}` · CLOSURE et HOLIDAY : **le titre de l'entrée** (2026-08-23 ; anciens gabarits supprimés, plans anciens non migrés) ·
@@ -249,8 +253,8 @@ puis le gestionnaire décide » : le fait existe avant tout plan, et parfois san
   périodes (closure/holiday/cutoff/mutualisation) ; l'affichage cockpit + radar ; le lien
   vacances scolaires (`schoolHolidayId`, zone) et les relances ; les contraintes **datées
   du fait** (« Barros fermé ») qui alimentent le radar de conflits.
-- **Perd** (part au Plan) : `overlayScheduleId` (pointeur), `teamSelectionInitialized`
-  (seed), la relation 1:1 avec un planning (→ 0..N plans par entry), et l'accroche des
+- **Perd** (part au Plan) : `overlayScheduleId` (pointeur), le drapeau de pré-sélection
+  d'équipes (la pré-sélection se pose à la naissance du plan), la relation 1:1 avec un planning (→ 0..N plans par entry), et l'accroche des
   réglages de période.
 
 ### Vocabulaire (fait foi — à reporter dans `docs/glossary.md` à l'implémentation)
@@ -261,7 +265,7 @@ puis le gestionnaire décide » : le fait existe avant tout plan, et parfois san
 | **Version (Vn)** | Une résolution du solveur (`Schedule`) : « V3 - 10 juil. ». Jamais nommée par l'humain. |
 | **Version choisie** | Celle que pointe le plan (= validée). |
 | **Espace de travail** | Plan au pointeur null : on génère/compare des versions. |
-| **★ / photo chargée** | La version dont la photo de structure est chargée dans le wizard. |
+| **★ / photo chargée** | La version dont les réglages du planning sont chargés dans le wizard (la structure se lit du jour, [ADR-0007](adr-0007-cold-socle-in-force.md)). |
 | **Réglages de période** | Coches équipes/contraintes + grille de gymnases (copie, #8) + modes de gymnase d'un plan CLOSURE/HOLIDAY + copie des 4 règles bien-être (inv. 5). |
 | **Termes bannis** | *baseline*, *planningName*, *overlayScheduleId*, *liveContext*, statuts *VALIDATED/ARCHIVED*. |
 
@@ -285,24 +289,22 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
 
 13. **Créer un plan CLOSURE/HOLIDAY exige que le plan SEASON soit pointé** (version
     choisie non-null) — reprend la règle actuelle « les plans secondaires attendent la
-    validation du socle ».
-14. **Toucher au socle quand des plans secondaires existent = destruction confirmée** :
+    validation du socle ». (La suite de la règle, « les plans secondaires attendent », reste ; ce que la validation du socle supprime ensuite est remplacé par l'[ADR-0008](adr-0008-planning-bubble.md).)
+14. **Toucher au socle quand des plans secondaires existent = destruction confirmée** (remplacé par l'[ADR-0008](adr-0008-planning-bubble.md), ce qui suit n'est plus appliqué) :
     remettre le pointeur SEASON à null (re-travailler) ou le changer, alors qu'une période
     **pas encore commencée** (`startDate > aujourd'hui`) **PORTE un plan, validé ou non**
     (`CalendarEntryRepository::findWithPlanNotStarted`) → avertissement proportionné
     (« supprime N plannings ») puis **suppression totale** : les versions, le **PLAN
     lui-même**, et tous les réglages qui s'y ancrent (grille copiée, réservations, modes
-    gymnase `VenuePeriodOverride`, overrides d'équipes et de contraintes) —
+    gymnase `PlanVenue`, overrides d'équipes et de contraintes) —
     `OverlayManager::deletePeriodPlanForEntry`. L'**entrée de calendrier survit** : la
     période retombe « à traiter » au radar, à refaire. Une période **déjà commencée** (passée
     ou en cours) n'est **jamais** détruite — annoncée aux coachs et à moitié jouée, elle finit
-    sur l'ancien socle. S'applique aux deux portes (`ValidateScheduleController` choisissant
-    une autre version, `ReopenScheduleController` dépointant le socle) via le même 409
-    `overlays_exist` + `confirmDeleteOverlays: true` — « le premier plan secondaire fige le
-    socle » reste vrai. **Amendement (Q8bis, P2-63 PR 7, 2026-10-10)** : la même bascule emporte
-    aussi la collecte de doléances des vacances **entièrement à venir** (campagne, doléances,
-    mutualisations), même pivot — le 409 gagne `coachWishCount`, `App\Service\FutureHolidayCollectePurger`
-    exécute la purge dans la même transaction destructive.
+    sur l'ancien socle. S'applique à la validation d'une version du socle (`ValidateScheduleController`) et à
+    « Ne pas retravailler le planning » (`ApplyPendingChangesController`), via un 409
+    `changes_to_confirm` et le jeton de la liste vue (`confirmChanges`) — « le premier plan
+    secondaire fige le socle » reste vrai. Seul le **froid** supprime, et le socle ne se rouvre plus : voir
+    [ADR-0007](adr-0007-cold-socle-in-force.md) décisions 5 et 6.
 15. **Module matchs & radars de conflits** : ils **lisent le plan SEASON** (sa version
     choisie). Le comportement en espace de travail (pointeur null) sera **confirmé au
     cadrage du module matchs**. Consommateurs recensés : `MatchConflictDetector`,
@@ -311,15 +313,15 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
     le mode guidé s'arrête quand le plan SEASON a ≥ 1 version terminée (aujourd'hui gaté
     sur la baseline auto, qui disparaît).
 17. **L'auto-★ reste, l'auto-pointeur meurt** : chaque génération COMPLETED du socle
-    continue de pointer la ★ (sa photo EST la structure chargée) ; c'est l'ancrage
+    continue de pointer la ★ (ses réglages sont les réglages chargés) ; c'est l'ancrage
     automatique du **pointeur de plan** qui disparaît (inv. 2).
 18. **Supprimés avec la reconstruction** (« on ne parle plus de baseline ») :
     `SetBaselineController` (désigner une référence sans valider n'a plus de sens —
     valider = pointer) ; le champ `Season.exportPdfUrl` (orphelin) — **l'export « du
     plan » = l'export de sa version choisie** (le fichier porte le **nom du Plan**,
     inv. 11 ; le lien d'export vit sur la version, comme aujourd'hui) ;
-    `PurgeOverlaysCommand` → devient une purge de **plans** échus ; l'erreur 409
-    `overlays_exist` renvoie des **plans**, plus des schedules.
+    `PurgeOverlaysCommand` → devient une purge de **plans** échus ; la confirmation de
+    suppression (409 `changes_to_confirm`) nomme des **plans**, plus des schedules.
 19. **RGPD** : la table `plan` entre dans l'export club (`RgpdExportService`) et dans les
     purges (`SeasonDataPurger`, cascades) comme toute donnée club.
 20. **Validation pré-solve** (`ValidateConstraintsController`) : filtre par **plan**
@@ -328,18 +330,18 @@ modèle — ils ne correspondent plus à une section de ce document (l'historiqu
     (amendement, lot verrous V1/V1bis, 2026-10-10) : une version NUE — celle que crée « Régénérer »
     sur un plan de PÉRIODE — n'a aucun `slotTemplates` propre ; sans greffe, ses verrous HARD ne
     voyageaient qu'en `previousAssignments` (terme SOFT de convergence, `backend/docs/schedule-generation-guide.md`
-    §10) et pouvaient se perdre. `ScheduleConstraintBuilder::buildForPeriodPlan` greffe donc les HARD de la version
+    §10) et pouvaient se perdre. `ScheduleConstraintBuilder::buildForPlan` (branche période) greffe donc les HARD de la version
     **SOURCE** du plan sur le payload déjà sérialisé, en forme CANONIQUE (`id` dérivé du placement
     `team:venue:jour:HH:MM`, jamais de l'id de ligne — pour que le hash de structure reste STABLE
     d'une régénération à l'autre), dédupliqués par placement (slotTemplates propres et réservations
     du payload priment ; un verrou repassé NONE ne revient pas). La version SOURCE d'un plan (SEASON
     comme PÉRIODE, maison unique `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan`) est le
     pointeur `schedule_plan.lock_source_schedule_id` s'il désigne une version COMPLETED existante
-    du même plan, sinon sa dernière version COMPLETED. Pour une PÉRIODE, ce pointeur se pose de deux
+    du même plan, sinon sa dernière version COMPLETED. Ce pointeur est le seul de version chargée, socle comme période ; il se pose de deux
     façons : automatiquement (chaque version qui vient de COMPLETED devient la source) ou par
-    « Charger » (`POST /api/schedules/{id}/load-locks`, réservé à un plan de période **non validé** —
-    un plan SEASON garde son propre « Charger cette version », `RegenerateFromVersionController`,
-    qui restaure une structure et ne pose jamais ce pointeur). Régénérer en REGARDANT une autre
+    « Charger » (tout plan : `POST /api/schedules/{id}/load`, `LoadVersionController`, refusé sur la version en vigueur d'un plan de SAISON ;
+    il remet d'abord l'état de travail du plan d'après la copie de la version,
+    `PlanStates::restore`, [ADR-0007](adr-0007-cold-socle-in-force.md)). Régénérer en REGARDANT une autre
     version que la source ne change pas la source retenue — le front confirme avant (« vous
     regardez la version N, les données en cours sont celles de la version M… »). `ScheduleResource`
     expose `isLockSource`/`hardLockCount` ; `OrphanPinGuard` et `ScheduleResultImporter` (origine
@@ -358,7 +360,7 @@ correspondance pour relire du code ou des specs antérieurs.
 | `Season.planningName` | `Plan.name` |
 | `CalendarEntry.overlayScheduleId` (1:1) | `Plan.chosenScheduleId` (N plans par entry via `Plan.calendarEntryId`) |
 | `Schedule.status VALIDATED` + `ARCHIVED` (validation archive les frères) | supprimés — valider = pointer + **supprimer** les autres versions |
-| `Season.liveContextScheduleId` | ★ conservée (version dont la photo est chargée) — hors du Plan |
+| `Season.liveContextScheduleId` | ★ conservée (version dont la photo est chargée), rangée sur le plan : `SchedulePlan.lockSourceScheduleId` (colonne `lock_source_schedule_id`) |
 | `Season.socleValidatedAt` (gate cockpit, sticky) | dérivé : plan SEASON a ≥ 1 version terminée |
 | Réglages sur `calendarEntryId` (overrides, créneaux, seed flag) | re-keyés sur `planId` (**C2/C3** dans le code) ; les contraintes datées du FAIT restent au calendrier (inv. 5) |
 | « V3 » dérivé de l'ordre de création | `Schedule.versionNumber` stocké côté serveur (les libellés du front dérivent encore de l'ordre de création — voir Questions ouvertes) |
@@ -366,7 +368,7 @@ correspondance pour relire du code ou des specs antérieurs.
 
 ## Conséquences
 
-- **Refactor structurant** (axe §7.1 planning lifecycle) : ValidateSchedule/Reopen/Regenerate,
+- **Refactor structurant** (axe §7.1 planning lifecycle) : ValidateSchedule/Rework/Regenerate,
   guards read-only, cockpit (radar, DayDialog, SeasonSchedulesModal), écran planning
   (sélecteur de versions, pinceau), GenerateStep, `/api/me`, exports, purges/cascades — à
   découper **en lots** avec NR phase1 à chaque lot.
@@ -376,7 +378,7 @@ correspondance pour relire du code ou des specs antérieurs.
   fidèlement (Plan créé par saison, pointeur depuis l'ex-baseline validée, nom depuis
   l'ex-planningName) ; les overlays existants peuvent être reconstruits.
 - **Tests & fixtures à adapter** : `ValidateScheduleTest`, `ScheduleLifecycleGuardTest`,
-  `ScheduleReadOnlyGuardTest`, `RegenerateTest`, `RegenerateFromVersionTest`, les fixtures
+  `ScheduleReadOnlyGuardTest`, `RegenerateTest`, `LoadVersionTest`, les fixtures
   d'import/démo (seed d'un Plan par saison) et le smoke-solveur (create → generate → poll
   passe par le Plan) ; blocking-tests inchangés sur le fond (tenant/season isolation).
 - **Engine : zéro impact** — le contrat backend↔engine (payload, `CONTRACT_VERSION`) ne

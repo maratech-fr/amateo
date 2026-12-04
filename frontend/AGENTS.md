@@ -131,9 +131,9 @@ page` : voir la puce dédiée.
   clic en mangeant le 2ᵉ clic ; ici AUCUN clic n'est parti, et le gel avalait les frappes du
   gestionnaire en train de taper sa première équipe (NR : `WhatsNewModal.test`, voile monté en
   vrai). Le critère de la famille : si la mutation peut partir SANS interaction, elle s'exempte.
-  ⚠ **`useRegenerateFromVersion` n'en fait PAS partie** et ne doit pas y entrer : `/regenerate-from`
-  ne lance **aucun solve** (`RegenerateFromVersionController.php:102-104`, 200 synchrone), c'est un
-  restore **destructif** — le voile est exactement la protection anti-double-clic qu'il réclame.
+  ⚠ **`useLoadVersion` n'en fait PAS partie** et ne doit pas y entrer : `/load`
+  ne lance **aucun solve** (`LoadVersionController`, 200 synchrone), c'est un
+  restore qui réécrit l'état de travail du plan — le voile est exactement la protection anti-double-clic qu'il réclame.
 - **Deux régimes de sortie.** Contextes courts : au-delà de 10 s on prévient **et on relâche** (une
   panne réseau ne doit pas rendre l'app inutilisable jusqu'au F5). Contexte long : **jamais de
   relâche au chrono** — relâcher autoriserait un second déplacement par-dessus le premier ; la
@@ -207,7 +207,7 @@ event while mounted, deliberately WITHOUT a global listener in `AppLayout`, and 
 ### Wizard store = UI only
 
 `features/wizard/store.ts` holds the current step, the furthest step reached, the mode
-(`season` | `period`) and `calendarEntryId` — **nothing else**, persisted at `version: 4`.
+(`season` | `period`), `calendarEntryId` and the open plan `planId` (`null` = the season plan) — **nothing else**, persisted at `version: 5`.
 There is **no draft blob and no `autoSave()`**: every team/venue/coach/constraint is
 POST/PUT/DELETE'd immediately via TanStack mutations. "Suivant" only validates and navigates.
 
@@ -329,7 +329,7 @@ survive is naturally bounded by a modal's lifetime.
    (`CLAUDE.md` §7.1) — touching it requires a non-regression test.
 9. **The planning pointer moves by validating, and by nothing else.** There is no "set as
    main" action (ADR-0002; locked by `PlanningToolbar.test.tsx`). Validating points the plan
-   at a version and deletes its sibling versions; reopening un-points it.
+   at a version and deletes its sibling versions; there is no reopen: a validated plan, season or period, is reworked ("Retravailler", ADR-0007).
 10. **A period owns its venue grid.** In wizard period mode the Venues step is **editable**, not
     a read-only summary: the period's slots are a copy taken at plan birth and never unioned
     with the season's own. Same gestures as the season, barre « À poser » included (P4-43).

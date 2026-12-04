@@ -250,14 +250,14 @@ seule la PR finale du lot joue le gate complet sur la VM, à allumer pour elle.
   et `functional-tests-b` (« … 2/2 ») jouent chacun une moitié des suites de `backend/behat.dist.php`
   (`backend/behat-moitie.php`, liste de la moitié b ; une suite nouvelle tombe en a), mêmes steps
   (ancre YAML, alias), moitié et clé de plafond lues de l'`env` du job (`BEHAT_MOITIE`,
-  `BEHAT_PLAFOND`), délai de 30 min chacun. `functional-tests`, nom « Functional Tests (Behat) »
+  `BEHAT_PLAFOND`), délai de 40 min chacun. `functional-tests`, nom « Functional Tests (Behat) »
   inchangé, est le **chapeau** : runner léger, aucun test, un seul step « Behat halves verdict »,
   rouge si une moitié n'est pas `success`. Il porte le check requis de `main`.
   - **La clé `behat` change de sens sans changer de nom** : suite entière avant la coupe, moitié 1/2
     après. Les deux séries ne se comparent pas (médianes de `ci-mesure`, plafond). `behat-b` est la
     moitié 2/2 ; `ci-mesure` lit chaque clé sur le job de sa moitié.
-  - **Borne de création** : `behat` + `behat-b` ≤ 1 040 s, assertion de `CiWorkflowRegimeTest`.
-    Plafonds 520/520 posés le 2026-12-02 d'après les médianes de trois gates complets, marge de 25 %.
+  - **Borne de création** : `behat` + `behat-b` ≤ 3 600 s, assertion de `CiWorkflowRegimeTest`.
+    Plafonds 520/520 posés le 2026-12-02 (marge de 25 %), relevés à 1 800/1 800 le 2026-12-04 après mesure du gate du lot conception (1 430 à 1 568 s) : décision du fondateur, provisoire jusqu'à sa révision des scénarios Behat.
     La borne bloque ensuite tout relèvement : relever un plafond Behat demande, en plus de la ligne datée du
     fondateur par clé, de changer cette constante. Un lot qui ajoute des exécutions Behat (le lot
     de conception) la dépassera : la décision se prend à sa PR finale, par le fondateur.

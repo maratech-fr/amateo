@@ -1,4 +1,5 @@
-import type { TeamCoach, VenueTrainingSlot } from "../api";
+import type { VenueTrainingSlot } from "../api";
+import type { TeamCoach } from "@/shared/structure/coaches";
 
 /**
  * Team names a coach handles (via TeamCoach links), in link order. Shared by the

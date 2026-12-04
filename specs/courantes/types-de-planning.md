@@ -79,8 +79,8 @@ début·milieu·fin) et `accueil-cockpit-temporel.md` §5bis.
 - **Contenu** : toute la structure du club (équipes, gymnases + créneaux, coachs, liens,
   contraintes permanentes) → génération CP-SAT → plan de saison.
 - **Cycle de vie (ADR-0002, livré)** : des **versions** (V1, V2… nom auto) ; **valider = le
-  plan pointe** sur la version choisie et les autres sont **supprimées** ; **rouvrir =
-  dépointer**, la version survit ; **pointeur null = espace de travail**. Générer ne pointe
+  plan pointe** sur la version choisie et les autres sont **supprimées** ; **retravailler =
+  une copie de travail**, la version validée reste en vigueur (plus de « Rouvrir ») ; **pointeur null = espace de travail**. Générer ne pointe
   jamais — seul le gestionnaire choisit. Modifier le socle invalide les plans construits
   dessus (confirmation proportionnée).
 - **État** : le flux de référence, le mieux rodé — cycle de vie porté par le pointeur du plan ([ADR-0002](../../docs/architecture/adr-0002-pattern-plan.md)).
@@ -218,7 +218,7 @@ début·milieu·fin) et `accueil-cockpit-temporel.md` §5bis.
   depuis n'est jamais purgée, elle est ignorée à l'affichage (décision fermée,
   [`etat-des-lieux.md`](etat-des-lieux.md) §2). Détail :
   [`backend-inventory.md`](../../backend/docs/backend-inventory.md) §2 (entités, token, page publique).
-- **État** : rodé — héritage des contraintes limité au scope CLUB par défaut, équipes activables/
+- **État** : rodé — règles COPIÉES à la naissance de la période (elle ne suit plus le planning de saison ensuite, ADR-0008) ; passerelles de la structure, chaque période portant sa case et son intensité, coche par défaut limitée au scope CLUB pour les vacances, équipes activables/
   désactivables et séances ajustables, grille de gymnases possédée par la période (copie du
   modèle de saison, éditable gymnase par gymnase à l'écran), choix des semaines, été inclus,
   défaut équipes = Fanion + importantes, nom auto `{label vacances} — {repère}` (E6), collecte

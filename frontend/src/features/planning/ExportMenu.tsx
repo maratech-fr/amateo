@@ -7,7 +7,7 @@ import { Button } from "@/shared/components/ui/button";
 import { VenueSelect } from "@/shared/components/ui/venue-select";
 import { useCredits } from "@/shared/credits/useCredits";
 
-import type { Venue } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { getShowCoaches, getShowOccupancies, setShowCoaches, setShowOccupancies } from "./lib/exportPrefs";
 import { type ExportFormat, useScheduleExport } from "./queries";
 import { PLANNING_TEXTS } from "./texts";

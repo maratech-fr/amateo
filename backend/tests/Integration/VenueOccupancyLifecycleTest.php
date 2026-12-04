@@ -13,14 +13,17 @@ use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanStates;
 use App\Service\PeriodPlanSiblingCopier;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonDataPurger;
 use App\Service\SeasonResolver;
 use App\Service\SeasonTransitionService;
-use App\Service\StructureRestorer;
-use App\Service\StructureSnapshotter;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -36,28 +39,32 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  * Une occupation nomme un moment où le gymnase n'est pas au club. Elle vit dans la grille, comme
  * un créneau : la saison porte les siennes, chaque plan de période sa COPIE prise à la naissance
  * (ADR-0002, grille possédée par la période). D'où les promesses gardées ici, un test par geste :
- * naissance du plan (copie fidèle, gymnase dormant exclu), « Reprendre » et « Vider » (limités au
- * gymnase visé), copie vers un plan frère (exactement les occupations du plan source), suppression
- * du plan (cascade, saison intacte), valider puis rouvrir le planning de saison (saison intacte),
- * charger une version (AUCUNE occupation supprimée — celles d'un gymnase absent dorment et
- * reviennent avec lui), passage de saison (la saison se copie, la période non, la dormante est
- * ignorée), purge de saison, suppression d'un gymnase (et son compte d'impact).
+ * naissance du plan (copie fidèle), « Reprendre » et « Vider » (limités au gymnase visé), copie
+ * vers un plan frère (exactement les occupations du plan source), suppression du plan (cascade,
+ * saison intacte), valider puis retravailler le planning de saison (saison intacte), charger une version
+ * (AUCUNE occupation supprimée : l'occupation est libre, hors de la copie d'une version), passage de
+ * saison (la saison se copie, la période non), purge de saison, suppression d'un gymnase (et son
+ * compte d'impact). Depuis le lot 5 (PR 3), « Charger » ne supprime plus aucun gymnase : une
+ * occupation « dormante » (gymnase absent) n'a plus de geste qui la fasse naître.
  *
  * Préparation par l'API là où le geste existe (pose, déplacement, naissance du plan, « Reprendre »,
- * « Vider », validation, suppression) ; services pour les gestes sans route directe dans un test
- * (copie sœur, chargement d'une photo, passage de saison, purge) ; SQL pour le pointage.
+ * « Vider », validation, suppression, « Charger ») ; services pour les gestes sans route directe dans
+ * un test (copie sœur, copie d'une version, passage de saison, purge) ; SQL pour le pointage.
  *
  * Falsifications à jouer (elles doivent rougir le cas nommé) :
  *  - retirer `VenueOccupancy::class` de `OverlayManager::purgePlanAnchoredSettings` → le plan
  *    frère porte en plus la copie de saison née avec lui : {@see testSiblingCopyCarriesExactlyTheSourcePlanOccupancies} rougit ;
- *  - ajouter une suppression d'occupations dans `StructureRestorer` (p. ex. dans `wipeStructure`
- *    ou dans le ménage des références pendantes) → {@see testLoadingAVersionDeletesNoOccupancy} rougit.
+ *  - déclarer `VenueOccupancy` froide du plan (la copie d'une version la porterait et « Charger »
+ *    la remettrait) → {@see testLoadingAVersionDeletesNoOccupancy} rougit.
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class VenueOccupancyLifecycleTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ConfirmsStrongDeletionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use SubscribesClub;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -80,7 +87,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
 
         [, $planId] = $this->periodPlan('Fermeture', 21);
 
-        $season = $this->rows('schedule_plan_id IS NULL');
+        $season = $this->rows('schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')');
         $copy = $this->rows('schedule_plan_id = \'' . $planId . '\'');
         self::assertCount(2, $season);
         self::assertSame($season, $copy, 'la période porte la copie exacte (club, saison, gymnase, jour, début, durée, motif) de chaque occupation de saison');
@@ -168,27 +175,30 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         self::assertSame([[2, '14:00', 135, 'École']], $this->shape($venue, null), 'celles de la saison restent');
     }
 
-    /** Valider puis rouvrir le planning de saison laisse les occupations de saison telles quelles. */
-    public function testValidatingThenReopeningTheSeasonPlanKeepsSeasonOccupancies(): void
+    /** Valider puis retravailler le planning de saison laisse les occupations de saison telles quelles. */
+    public function testValidatingThenReworkingTheSeasonPlanKeepsSeasonOccupancies(): void
     {
         $this->seedClub();
         $venue = $this->venue('Gymnase Barros');
         $this->postOccupancy($venue, 2, '14:00', 135, 'École');
         $this->periodPlan('Fermeture à venir', 21);
-        $before = $this->rowsWithIds('schedule_plan_id IS NULL');
+        $before = $this->rowsWithIds('schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')');
 
-        $version = $this->seasonVersion();
-        $this->em->flush();
-        foreach (['validate', 'reopen'] as $gesture) {
-            $this->client->request('POST', '/api/schedules/' . $version->getId() . '/' . $gesture, [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], json_encode(['confirmDeleteOverlays' => true], \JSON_THROW_ON_ERROR));
+        // Une version née d'une génération porte sa copie (la porte et « Retravailler » la lisent).
+        $version = $this->photo();
+        // La validation se confirme sur le jeton de la liste annoncée (lot 5, PR 6).
+        $this->client->request('GET', '/api/schedules/' . $version->getId() . '/validate-impact', [], [], $this->headers());
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR)['changesToken'] ?? null;
+        foreach (['validate', 'rework'] as $gesture) {
+            $this->client->request('POST', '/api/schedules/' . $version->getId() . '/' . $gesture, [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], json_encode(['confirmChanges' => $token], \JSON_THROW_ON_ERROR));
             self::assertResponseIsSuccessful(\sprintf('décor : « %s » du planning de saison doit réussir', $gesture));
         }
 
-        self::assertSame($before, $this->rowsWithIds('schedule_plan_id IS NULL'), 'valider puis rouvrir le planning de saison ne touche aucune occupation de saison');
+        self::assertSame($before, $this->rowsWithIds('schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'), 'valider puis retravailler le planning de saison ne touche aucune occupation de saison');
     }
 
     /**
-     * Charger une version ne supprime aucune occupation : ni celles d'un gymnase absent de la
+     * Charger une version ne supprime aucune occupation : ni celles d'un gymnase créé après la
      * version (saison et période), ni celle qu'un créneau revenu avec la version recouvre.
      */
     public function testLoadingAVersionDeletesNoOccupancy(): void
@@ -217,62 +227,32 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
     }
 
     /**
-     * Une occupation dont le gymnase est absent de la version chargée DORT : absente de la liste,
-     * non copiée à la naissance d'un plan — et revient avec son gymnase.
+     * Le passage de saison copie les occupations de saison vers les gymnases copiés, jamais celles des périodes
+     * (ni la copie de saison née avec le plan de période, ni une occupation posée sur la période seule).
      */
-    public function testADormantOccupancyIsHiddenNotCopiedAndComesBackWithItsVenue(): void
-    {
-        $this->seedClub();
-        $kept = $this->venue('Gymnase gardé');
-        $this->postOccupancy($kept, 2, '14:00', 135, 'École');
-        $withoutAbsent = $this->photo();
-        $absent = $this->venue('Gymnase absent');
-        $absentId = $absent->getId();
-        $this->postOccupancy($absent, 4, '10:00', 60, 'Mairie');
-        [, $earlierPlanId] = $this->periodPlan('Fermeture déjà née', 21);
-        $withAbsent = $this->photo();
-
-        $this->load($withoutAbsent);
-
-        self::assertSame([], $this->listIds($absentId, null), 'la dormante de saison est absente de la liste');
-        self::assertSame([], $this->listIds($absentId, $earlierPlanId), 'la dormante de période est absente de la liste');
-        self::assertCount(1, $this->listIds($kept->getId(), null), 'témoin : l\'occupation d\'un gymnase présent reste listée');
-
-        [, $newPlanId] = $this->periodPlan('Fermeture née après', 35);
-        self::assertSame([], $this->rows('schedule_plan_id = \'' . $newPlanId . '\' AND venue_id = \'' . $absentId . '\''), 'une dormante n\'est pas copiée à la naissance d\'un plan');
-        self::assertCount(1, $this->rows('schedule_plan_id = \'' . $newPlanId . '\' AND venue_id = \'' . $kept->getId() . '\''), 'témoin : celle d\'un gymnase présent est copiée');
-
-        $this->load($withAbsent);
-
-        self::assertCount(1, $this->listIds($absentId, null), 'la dormante de saison revient avec son gymnase');
-        self::assertCount(1, $this->listIds($absentId, $earlierPlanId), 'la dormante de période revient avec son gymnase');
-    }
-
-    /** Le passage de saison copie les occupations de saison vers les gymnases copiés ; ni celles des périodes, ni une dormante. */
     public function testSeasonTransitionCopiesSeasonOccupanciesOnly(): void
     {
         $this->seedClub();
         $kept = $this->venue('Gymnase gardé');
         $this->postOccupancy($kept, 2, '14:00', 135, 'École');
-        $withoutAbsent = $this->photo();
-        $absent = $this->venue('Gymnase absent');
-        $this->postOccupancy($absent, 4, '10:00', 60, 'Mairie');
         [, $planId] = $this->periodPlan('Fermeture', 21);
         $this->postOccupancy($kept, 3, '09:00', 60, 'Brocante', $planId);
-        $this->load($withoutAbsent);
+        self::assertCount(3, $this->rows('TRUE'), 'décor : l\'occupation de saison, sa copie de période et celle posée sur la période');
 
         $this->scopeGucToClub($this->club->getId());
         $season = $this->em->getRepository(Season::class)->find($this->season->getId());
         self::assertInstanceOf(Season::class, $season);
-        $target = self::getContainer()->get(SeasonTransitionService::class)->transition($season);
+        // Le 15 mai de la saison en cours : la saison suivante ne se prépare qu'à partir du 1er mai.
+        $inWindow = new DateTimeImmutable(\sprintf('%d-05-15', SeasonResolver::seasonYear(new DateTimeImmutable('today')) + 1));
+        $target = self::getContainer()->get(SeasonTransitionService::class)->transition($season, $inWindow);
 
         $this->scopeGucToClub($this->club->getId());
         $copiedVenue = (string) $this->em->getConnection()->fetchOne('SELECT id FROM venue WHERE season_id = :s AND name = :n', ['s' => $target->getId(), 'n' => $kept->getName()]);
         self::assertNotSame('', $copiedVenue, 'décor : le gymnase présent est copié vers la saison suivante');
         self::assertSame(
-            [[$copiedVenue, 2, '14:00', 135, 'École', null]],
+            [[$copiedVenue, 2, '14:00', 135, 'École', SeasonPlanOf::id(self::getContainer(), $target->getId())]],
             array_map(static fn (array $r): array => [$r['venue_id'], (int) $r['day_of_week'], $r['start'], (int) $r['duration_minutes'], $r['label'], $r['schedule_plan_id']], $this->rawRows('season_id = \'' . $target->getId() . '\'')),
-            'seule l\'occupation de saison d\'un gymnase copié passe à la saison suivante (ni la période, ni la dormante)',
+            'seule l\'occupation de saison d\'un gymnase copié passe à la saison suivante (ni la copie de période, ni celle posée sur la période)',
         );
     }
 
@@ -315,7 +295,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         }
         self::assertSame(['key' => 'venue_occupancy', 'count' => 2, 'one' => 'occupation', 'many' => 'occupations'], $line, 'la confirmation annonce les occupations que la suppression emporte');
 
-        $this->client->request('DELETE', '/api/venues/' . $venue->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venues/' . $venue->getId() . $this->confirmQueryFor($this->client, 'venues', $venue->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseIsSuccessful();
 
         self::assertSame([], $this->rows('venue_id = \'' . $venue->getId() . '\''), 'les occupations du gymnase supprimé partent avec lui');
@@ -334,8 +314,6 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         $club = (new Club)->setName('Club occupations')->setSlug('occ-life-' . $uid)
             ->setTimezone('Europe/Paris')->setLocale('fr')->setOnboardingCompleted(true)
             ->setFfbbClubCode('OCC' . strtoupper(substr(md5($uid), 0, 10)));
-        // Le passage de saison exige la saison suivante réglée : en règle très loin (le gate a ses tests).
-        $club->setPaidSeasonYear(9999);
         $this->em->persist($club);
 
         $user = new User;
@@ -345,6 +323,8 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         $user->setPasswordHash(self::getContainer()->get('security.user_password_hasher')->hashPassword($user, 'pass'));
         $this->em->persist($user);
         $this->em->flush();
+        // Le passage de saison exige la saison suivante réglée : elle l'est (le gate a ses tests).
+        $this->subscribeClub($club->getId(), SeasonResolver::seasonYear(new DateTimeImmutable('today')) + 1, 'beta');
 
         $this->scopeGucToClub($club->getId());
         $this->em->persist((new ClubUser)->setClubId($club->getId())->setUserId($user->getId())->setRole('admin')->setIsActive(true));
@@ -365,7 +345,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
     private function venue(string $name): Venue
     {
         $this->scopeGucToClub($this->club->getId());
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
         $this->seasonSlot($venue, 1, '18:00');
@@ -378,7 +358,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
         $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setVenueId($venue->getId())->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))
-            ->setDurationMinutes(90)->setCapacity(1)->setSchedulePlanId(null);
+            ->setDurationMinutes(90)->setCapacity(1)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -389,9 +369,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
     private function postOccupancy(Venue $venue, int $day, string $start, int $duration, string $label, ?string $planId = null): string
     {
         $body = ['venueId' => $venue->getId(), 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => $duration, 'label' => $label];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId());
         $this->client->request('POST', '/api/venue_occupancies', [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'décor : la pose de l\'occupation doit réussir — ' . $this->client->getResponse()->getContent());
 
@@ -430,10 +408,12 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         return [$entryId, $planId];
     }
 
-    /** « Reprendre la grille » (`reset-grid`) ou « Vider la grille » (`clear-grid`) par la route réelle. */
+    /** « Reprendre la grille » (`reset-grid`) ou « Vider la grille » (`clear-grid`) par la route réelle, sur la ligne du gymnase dans le plan (lot 6, PR 8c). */
     private function gridAction(string $action, string $planId, Venue $venue): void
     {
-        $this->client->request('POST', '/api/venue_period_overrides/' . $action, [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], json_encode(['schedulePlanId' => $planId, 'venueId' => $venue->getId()], \JSON_THROW_ON_ERROR));
+        $this->scopeGucToClub($this->club->getId());
+        $lineId = (string) $this->em->getConnection()->fetchOne('SELECT id FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$planId, $venue->getId()]);
+        $this->client->request('POST', '/api/plan_venues/' . $lineId . '/' . $action, [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], '{}');
         self::assertResponseIsSuccessful(\sprintf('décor : « %s » doit réussir', $action));
     }
 
@@ -461,24 +441,22 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
         return $version;
     }
 
-    /** La photo de la structure actuelle, posée sur une version neuve de saison (le geste « charger » la relira). */
+    /** La copie du froid du plan de saison, posée sur une version neuve de saison (le geste « charger » la relira). */
     private function photo(): Schedule
     {
         $version = $this->seasonVersion();
         $this->em->flush();
-        $snapshotter = self::getContainer()->get(StructureSnapshotter::class);
-        $snapshotter->store($version, $snapshotter->serialize($this->club->getId(), $this->season->getId()));
-        $this->em->flush();
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($version, $states->capture($version->getSchedulePlanId()));
 
         return $version;
     }
 
-    /** « Charger » une version : la structure de saison est remplacée par sa photo. */
+    /** « Charger » une version, par la route : l'état de travail du plan de saison est remis d'après sa copie. */
     private function load(Schedule $version): void
     {
-        $this->scopeGucToClub($this->club->getId());
-        $restorer = self::getContainer()->get(StructureRestorer::class);
-        $restorer->apply($this->club->getId(), $this->season->getId(), $restorer->readSnapshot($version));
+        $this->client->request('POST', '/api/schedules/' . $version->getId() . '/load', [], [], $this->headers() + ['CONTENT_TYPE' => 'application/json'], '{}');
+        self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
         $this->em->clear();
     }
 
@@ -520,7 +498,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
      */
     private function shape(Venue $venue, ?string $planId): array
     {
-        $where = 'venue_id = \'' . $venue->getId() . '\' AND ' . (null === $planId ? 'schedule_plan_id IS NULL' : 'schedule_plan_id = \'' . $planId . '\'');
+        $where = 'venue_id = \'' . $venue->getId() . '\' AND ' . (null === $planId ? 'schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')' : 'schedule_plan_id = \'' . $planId . '\'');
 
         return array_map(static fn (array $r): array => [(int) $r['day_of_week'], $r['start'], (int) $r['duration_minutes'], $r['label']], $this->rawRows($where));
     }
@@ -565,7 +543,7 @@ final class VenueOccupancyLifecycleTest extends WebTestCase
     /** @return list<string> les identifiants des occupations d'une couche (saison si `$planId` est nul), en base */
     private function ids(?string $planId): array
     {
-        return array_map(static fn (array $r): string => (string) $r['id'], $this->rawRows(null === $planId ? 'schedule_plan_id IS NULL' : 'schedule_plan_id = \'' . $planId . '\''));
+        return array_map(static fn (array $r): string => (string) $r['id'], $this->rawRows(null === $planId ? 'schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')' : 'schedule_plan_id = \'' . $planId . '\''));
     }
 
     /**

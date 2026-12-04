@@ -11,15 +11,14 @@ use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishCampaign;
 use App\Entity\CoachWishToken;
-use App\Entity\ScheduleStructureSnapshot;
 use App\Entity\Season;
 use App\Entity\Team;
-use App\Entity\TeamTag;
-use App\Entity\TeamTagAssignment;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -37,6 +36,7 @@ use Symfony\Component\Uid\Uuid;
 #[Group('integration')]
 final class PurgeSeasonsCommandTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -75,16 +75,13 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
         $this->em->clear();
         $this->scopeGucToClub($club->getId());
 
-        // N-2 (old) purged, row and children gone (team + its tag assignment).
+        // N-2 (old) purged, row and children gone.
         self::assertNull($this->em->getRepository(Season::class)->find($old->getId()));
         self::assertCount(0, $this->em->getRepository(Team::class)->findBy(['seasonId' => $old->getId()]));
-        self::assertCount(0, $this->em->getRepository(TeamTagAssignment::class)->findBy(['seasonId' => $old->getId()]));
         // #10 — la doléance coach de la saison purgée est partie.
         self::assertNull($this->em->getRepository(CoachWish::class)->find($this->oldWishId));
         self::assertNull($this->em->getRepository(CoachWishCampaign::class)->find($this->oldCampaignId), 'la campagne de collecte N-2 est purgée');
         self::assertNull($this->em->getRepository(CoachWishToken::class)->find($this->oldTokenId), 'son token part par la FK CASCADE');
-        // planning-versions D2: the structure photos die with their season.
-        self::assertCount(0, $this->em->getRepository(ScheduleStructureSnapshot::class)->findBy(['seasonId' => $old->getId()]));
         // Amendement 2026-09-20 : les APPARIEMENTS de gymnase sont club-scoped (sans saison) —
         // une purge de SAISON ne les touche jamais (ils survivent au changement de saison). Le
         // décrément P4-209(b) du compteur partagé a suivi ce grain et vit désormais à
@@ -144,6 +141,66 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
         self::assertSame(1, $count($current), 'ceux de la saison courante restent');
     }
 
+    /**
+     * Lot 6, PR 7a — les lignes de coach de la saison purgée partent avec elle, nom, e-mail et téléphone compris ; la
+     * ligne du même coach dans une saison gardée reste, avec son identité (la personne appartient à la saison).
+     */
+    public function testTheCoachLinesOfThePurgedSeasonGoWithTheirIdentityAndThoseOfAKeptSeasonStay(): void
+    {
+        [$club, $seasons] = $this->createClubWithSeasons();
+        [$old, , $current] = $seasons;
+        $leaving = $this->newCoach($club->getId(), $old->getId(), 'Ancien', 'Seulement')->setEmail('ancien@club.fr')->setPhone('0611111111');
+        $staying = $this->newCoach($club->getId(), $old->getId(), 'Toujours', 'Là')->setEmail('toujours@club.fr')->setPhone('0622222222');
+        $stayingNow = $this->newCoach($club->getId(), $current->getId(), 'Toujours', 'Là')->setEmail('toujours@club.fr')->setPhone('0622222222');
+        $this->em->flush();
+        [$leavingId, $stayingId, $stayingNowId] = [$leaving->getId(), $staying->getId(), $stayingNow->getId()];
+
+        $this->runPurge(['--club' => $club->getId(), '--date' => $this->purgeDate()])->assertCommandIsSuccessful();
+        $this->em->clear();
+        $this->scopeGucToClub($club->getId());
+
+        self::assertNull($this->em->find(Coach::class, $leavingId), 'la ligne de la saison purgée part');
+        self::assertNull($this->em->find(Coach::class, $stayingId), 'celle d\'un coach encore présent dans une saison gardée aussi');
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM coach WHERE club_id = ? AND email = ?', [$club->getId(), 'ancien@club.fr']), 'plus aucune ligne du club ne porte l\'e-mail du coach parti');
+        $kept = $this->em->find(Coach::class, $stayingNowId);
+        self::assertInstanceOf(Coach::class, $kept, 'la ligne de la saison gardée reste');
+        self::assertSame(['Toujours', 'Là', 'toujours@club.fr', '0622222222'], [$kept->getFirstName(), $kept->getLastName(), $kept->getEmail(), $kept->getPhone()], 'avec son nom, son e-mail et son téléphone');
+    }
+
+    /**
+     * Lot 6, PR 7b — même règle pour le gymnase : sa ligne de la saison purgée part, adresse et temps de trajet
+     * compris ; le « Gymnase Nord » de la saison gardée reste, avec son adresse et son temps de trajet.
+     */
+    public function testTheVenueOfThePurgedSeasonGoesWithItsAddressAndTravelTimesAndTheKeptOneStays(): void
+    {
+        [$club, $seasons] = $this->createClubWithSeasons();
+        [$old, , $current] = $seasons;
+        $oldNord = $this->newVenue($club->getId(), $old->getId(), 'Gymnase Nord');
+        $oldSud = $this->newVenue($club->getId(), $old->getId(), 'Gymnase Sud');
+        $nord = $this->newVenue($club->getId(), $current->getId(), 'Gymnase Nord');
+        $sud = $this->newVenue($club->getId(), $current->getId(), 'Gymnase Sud');
+        $this->em->flush();
+        $connection = $this->em->getConnection();
+        foreach ([[$oldNord, $oldSud, $old, '12 rue de l\'Ancien Nord'], [$nord, $sud, $current, '14 rue du Nord']] as [$a, $b, $season, $address]) {
+            $connection->executeStatement('UPDATE venue SET address = ? WHERE id = ?', [$address, $a->getId()]);
+            [$lo, $hi] = strcmp($a->getId(), $b->getId()) > 0 ? [$b->getId(), $a->getId()] : [$a->getId(), $b->getId()];
+            $connection->executeStatement(
+                'INSERT INTO venue_travel_time (id, version, created_at, updated_at, club_id, season_id, venue_a_id, venue_b_id, driving_minutes, driving_source) VALUES (?, 1, now(), now(), ?, ?, ?, ?, 12, \'MANUAL\')',
+                [Uuid::v4()->toRfc4122(), $club->getId(), $season->getId(), $lo, $hi],
+            );
+        }
+
+        $this->runPurge(['--club' => $club->getId(), '--date' => $this->purgeDate()])->assertCommandIsSuccessful();
+        $this->em->clear();
+        $this->scopeGucToClub($club->getId());
+
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue WHERE season_id = ?', [$old->getId()]), 'les gymnases de la saison purgée partent');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue WHERE club_id = ? AND address = ?', [$club->getId(), '12 rue de l\'Ancien Nord']), 'plus aucune ligne du club ne porte l\'adresse de la saison purgée');
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE season_id = ?', [$old->getId()]), 'ni son temps de trajet');
+        self::assertSame('14 rue du Nord', $connection->fetchOne('SELECT address FROM venue WHERE id = ?', [$nord->getId()]), 'le Gymnase Nord de la saison gardée garde son adresse');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM venue_travel_time WHERE season_id = ?', [$current->getId()]), 'et son temps de trajet');
+    }
+
     protected function setUp(): void
     {
         self::bootKernel();
@@ -197,26 +254,10 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
         $team->setSportCategoryId('00000000-0000-4000-8000-0000000000c1');
         $team->setPriorityTierId(1);
         $team->setName('Vieille équipe');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
-
-        // A tag assignment in the N-2 season — the outlier table (season_id,
-        // no club_id) SeasonDataPurger must delete by season.
-        $tag = new TeamTag;
-        $tag->setClubId($club->getId());
-        $tag->setName('CUSTOM-' . substr($uid, -4));
-        $tag->setIsSystem(false);
-        $this->em->persist($tag);
         $this->em->flush();
-
-        $assignment = new TeamTagAssignment;
-        // BCK-11 : tenant + RLS, une ligne sans club_id est refusée en base.
-        $assignment->setClubId($team->getClubId());
-        $assignment->setSeasonId($old->getId());
-        $assignment->setTeamId($team->getId());
-        $assignment->setTagId($tag->getId());
-        $this->em->persist($assignment);
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         // #10 — une doléance coach dans la saison N-2, ancrée à une entrée vacances : la
@@ -255,11 +296,7 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
         $this->em->flush();
         $this->oldCampaignId = $campaign->getId();
 
-        $coach = new Coach;
-        $coach->setClubId($club->getId());
-        $coach->setSeasonId($old->getId());
-        $coach->setFirstName('Vieux');
-        $coach->setLastName('Coach');
+        $coach = $this->newCoach($club->getId(), $old->getId(), 'Vieux', 'Coach');
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -282,11 +319,7 @@ final class PurgeSeasonsCommandTest extends KernelTestCase
     private function receiptCoachId(Club $club, Season $season): string
     {
         $this->scopeGucToClub($club->getId());
-        $coach = new Coach;
-        $coach->setClubId($club->getId());
-        $coach->setSeasonId($season->getId());
-        $coach->setFirstName('Reçu');
-        $coach->setLastName('Coach');
+        $coach = $this->newCoach($club->getId(), $season->getId(), 'Reçu', 'Coach');
         $this->em->persist($coach);
         $this->em->flush();
 

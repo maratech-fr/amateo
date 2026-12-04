@@ -3,15 +3,25 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_TEXTS } from "@/shared/session/texts";
+import { useSeasonStore } from "@/shared/stores/seasonStore";
 import { renderWithProviders } from "@/test/utils";
 
-import type { ClubLeagueWindow, Coach, MatchConstraint, MatchConstraintCoherence, PriorityTier, Team, Venue } from "./api";
+import type { ClubLeagueWindow, LeagueWindowsResponse, MatchConstraint, MatchConstraintCoherence, PriorityTier } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { ConstraintsPage } from "./ConstraintsPage";
+import { MATCHES_TEXTS } from "./texts";
 
 const createWindow = vi.fn();
 const updateWindow = vi.fn();
 const deleteWindow = vi.fn();
 const windowsState: { data: ClubLeagueWindow[] | undefined; isError: boolean } = { data: [], isError: false };
+// Lot 7 PR 5 — le repli de ligue vient du SERVEUR (`GET /api/league-match-windows`, `leagueFallback`).
+const leagueWindowsState: { data: LeagueWindowsResponse | undefined; isError: boolean } = {
+  data: { league: "AURA", items: [], resolvedTeamWindows: {}, leagueFallback: null },
+  isError: false,
+};
 const createRule = vi.fn();
 const updateRule = vi.fn();
 const deleteRule = vi.fn();
@@ -27,17 +37,29 @@ const coachesState: { data: Coach[] | undefined; isError: boolean } = { data: []
 const teamCoachesState: { data: { id: string; teamId: string; coachId: string; role: "MAIN" | "ASSISTANT" }[] | undefined; isError: boolean } = { data: [], isError: false };
 // P4-271 — le réglage d'affichage A/B vient de la session (`me.club.weekendAlternates`).
 // Chantier Membre (PR 2) : `role` piloté par cas (gestionnaire par défaut), `useCanManage` le suit.
-const meState: { weekendAlternates: boolean; role: string } = { weekendAlternates: true, role: "admin" };
+// Lot 6 Restes, B2-2 : club et saison de travail pilotés par cas (« J'ai vérifié » est retenu par club, saison et ligue de référence).
+const meState: { weekendAlternates: boolean; role: string; clubId: string; seasonId: string } = { weekendAlternates: true, role: "admin", clubId: "club-1", seasonId: "season-1" };
+const meSeason = (id: string) => ({ id, name: id, startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true });
 
 vi.mock("@/shared/session/queries", () => ({
-  useMe: () => ({ data: { role: meState.role, membershipStatus: "active", club: { weekendAlternates: meState.weekendAlternates } } }),
+  useMe: () => ({
+    data: {
+      role: meState.role,
+      membershipStatus: "active",
+      club: { id: meState.clubId, weekendAlternates: meState.weekendAlternates },
+      seasons: [meSeason(meState.seasonId)],
+      currentSeasonId: meState.seasonId,
+    },
+  }),
   useCanManage: () => "admin" === meState.role,
+  useWorkingSeason: () => meSeason(meState.seasonId),
 }));
 
 // On pilote les hooks (miroir de la copie stockée), jamais le réseau. Le badge et
 // l'alerte de cohérence viennent du SERVEUR : l'écran les affiche, on ne les recalcule pas ici.
 vi.mock("./queries", () => ({
   useClubLeagueWindows: () => ({ ...windowsState, refetch: vi.fn() }),
+  useLeagueWindows: () => ({ ...leagueWindowsState, refetch: vi.fn() }),
   useCreateClubLeagueWindow: () => ({ mutate: createWindow, isPending: false }),
   useUpdateClubLeagueWindow: () => ({ mutate: updateWindow, isPending: false }),
   useDeleteClubLeagueWindow: () => ({ mutate: deleteWindow, isPending: false }),
@@ -51,14 +73,23 @@ vi.mock("./queries", () => ({
   useCreateMatchConstraint: () => ({ mutate: createRule, isPending: false }),
   useUpdateMatchConstraint: () => ({ mutate: updateRule, isPending: false }),
   useDeleteMatchConstraint: () => ({ mutate: deleteRule, isPending: false }),
-  // Section Équipes (P4-272 ④) : équipes + gymnases + paliers pour les sélecteurs d'interdiction.
-  useTeams: () => ({ ...teamsState, refetch: vi.fn() }),
-  useVenues: () => ({ ...venuesState, refetch: vi.fn() }),
   usePriorityTiers: () => ({ ...tiersState, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
   // Section Coachs (P4-272 ⑤) : entraîneurs pour le sélecteur d'indisponibilité.
   useCoaches: () => ({ ...coachesState, refetch: vi.fn() }),
   // ALIGN-19 : liens équipe⇄coach (rôle) pour repérer un coach uniquement adjoint.
   useTeamCoaches: () => ({ ...teamCoachesState, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  // Section Équipes (P4-272 ④) : équipes + gymnases + paliers pour les sélecteurs d'interdiction.
+  useTeams: () => ({ ...teamsState, refetch: vi.fn() }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ ...venuesState, refetch: vi.fn() }),
 }));
 
 const window = (over: Partial<ClubLeagueWindow> = {}): ClubLeagueWindow => ({
@@ -104,7 +135,7 @@ function openCoachs(): void {
   renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=coachs" });
 }
 
-const coachOf = (id: string, firstName: string, lastName: string): Coach => ({ id, firstName, lastName, gender: "UNSPECIFIED" });
+const coachOf = (id: string, firstName: string, lastName: string): Coach => ({ id, firstName, lastName, gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false });
 
 beforeEach(() => {
   createWindow.mockClear();
@@ -112,6 +143,8 @@ beforeEach(() => {
   deleteWindow.mockClear();
   windowsState.data = [];
   windowsState.isError = false;
+  leagueWindowsState.data = { league: "AURA", items: [], resolvedTeamWindows: {}, leagueFallback: null };
+  leagueWindowsState.isError = false;
   createRule.mockClear();
   updateRule.mockClear();
   deleteRule.mockClear();
@@ -119,6 +152,10 @@ beforeEach(() => {
   rulesState.isError = false;
   coherenceState.data = { byRule: [], byHabit: [] };
   meState.weekendAlternates = true;
+  meState.clubId = "club-1";
+  meState.seasonId = "season-1";
+  useSeasonStore.setState({ selectedSeasonId: "season-1" });
+  localStorage.clear();
   teamsState.data = [];
   teamsState.isError = false;
   venuesState.data = [];
@@ -186,6 +223,58 @@ describe("ConstraintsPage — section Ligue (P4-272 ①)", () => {
       expect.anything(),
     );
   });
+
+  // Lot 7 PR 5 — le repli de ligue est dit : le bandeau suit `leagueFallback` servi par le
+  // serveur (jamais redérivé), nomme la ligue de référence servie, et se tait au catalogue.
+  it("affiche le bandeau de repli de ligue quand le serveur sert leagueFallback, et seulement alors", () => {
+    windowsState.data = [window()];
+    leagueWindowsState.data = {
+      league: "AURA",
+      items: [],
+      resolvedTeamWindows: {},
+      leagueFallback: { clubLeague: "BOFC", referenceLeagueLabel: "Ligue de référence servie" },
+    };
+    const { unmount } = renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=ligue" });
+    expect(screen.getByText(MATCHES_TEXTS.leagueFallbackNotice("Ligue de référence servie"))).toBeInTheDocument();
+    unmount();
+
+    leagueWindowsState.data = { league: "AURA", items: [], resolvedTeamWindows: {}, leagueFallback: null };
+    openLigue();
+    expect(screen.queryByText(MATCHES_TEXTS.leagueFallbackNotice("Ligue de référence servie"))).not.toBeInTheDocument();
+  });
+
+  /**
+   * Lot 6 Restes, B2-2 : « J'ai vérifié » retire le bandeau de repli de ligue, qui ne revient pas au rechargement
+   * pour le même club, la même saison et la même ligue de référence (clé du navigateur), et revient pour une autre saison.
+   */
+  it("« J'ai vérifié » retire le bandeau de repli, qui ne revient qu'à une autre saison", async () => {
+    const user = userEvent.setup();
+    const notice = MATCHES_TEXTS.leagueFallbackNotice("Ligue de référence servie");
+    windowsState.data = [window()];
+    leagueWindowsState.data = {
+      league: "AURA",
+      items: [],
+      resolvedTeamWindows: {},
+      leagueFallback: { clubLeague: "BOFC", referenceLeagueLabel: "Ligue de référence servie" },
+    };
+
+    const first = renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=ligue" });
+    const banner = screen.getByText(notice).closest("[role=status]") as HTMLElement;
+    await user.click(within(banner).getByRole("button", { name: MATCHES_TEXTS.leagueFallbackChecked }));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    first.unmount();
+
+    // Rechargement : même club, même saison, même ligue de référence → le bandeau ne revient pas.
+    const reloaded = renderWithProviders(<ConstraintsPage />, { route: "/matchs/contraintes?section=ligue" });
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    reloaded.unmount();
+
+    // Une autre saison : le bandeau revient.
+    meState.seasonId = "season-2";
+    useSeasonStore.setState({ selectedSeasonId: "season-2" });
+    openLigue();
+    expect(screen.getByText(notice)).toBeInTheDocument();
+  });
 });
 
 describe("ConstraintsPage — section Club (P4-272 ③)", () => {
@@ -246,7 +335,7 @@ describe("ConstraintsPage — section Club (P4-272 ③)", () => {
 });
 
 const teamOf = (id: string, name: string): Team => ({ id, name }) as Team;
-const venueOf = (id: string, name: string): Venue => ({ id, name, color: null, externalLabels: [] }) as Venue;
+const venueOf = (id: string, name: string): Venue => ({ id, name, color: null, externalLabels: [], canSplit: false }) as Venue;
 
 describe("ConstraintsPage — section Équipes (P4-272 ④)", () => {
   it("indique l'absence d'interdiction quand la liste est vide", () => {

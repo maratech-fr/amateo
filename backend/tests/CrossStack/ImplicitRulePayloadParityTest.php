@@ -12,15 +12,18 @@ use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\SoclePlan;
 use App\Service\ImplicitRuleResolver;
 use App\Service\ScheduleConstraintBuilder;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
@@ -67,11 +70,11 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
 
         // Deux règles DÉVIÉES du défaut : un cran (salarie → PREFERRED) et un cran + seuil
         // (coachRestDay → PREFERRED, minRestDays 3). Les deux autres restent au défaut (absentes).
-        $this->store($club, $season, ImplicitRuleKey::COACH_REST_DAY, ImplicitRuleIntensity::PREFERRED, ['minRestDays' => 3]);
-        $this->store($club, $season, ImplicitRuleKey::SALARIE_DISTRIBUTION, ImplicitRuleIntensity::PREFERRED, null);
+        $this->store($club, $season, ImplicitRuleKey::COACH_REST_DAY, RuleIntensity::PREFERRED, ['minRestDays' => 3]);
+        $this->store($club, $season, ImplicitRuleKey::SALARIE_DISTRIBUTION, RuleIntensity::PREFERRED, null);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         // Parité stricte : le payload émet EXACTEMENT ce que le résolveur résout — maison unique.
         self::assertSame(
@@ -98,7 +101,7 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
         [$club, $season] = $this->seed();
 
         // Réglage SAISON au moment de la naissance du plan : PREFERRED, maxConsecutive 5.
-        $this->store($club, $season, ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS, ImplicitRuleIntensity::PREFERRED, ['maxConsecutive' => 5]);
+        $this->store($club, $season, ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS, RuleIntensity::PREFERRED, ['maxConsecutive' => 5]);
         $this->em->flush();
 
         $entry = $this->holidayPeriod($club, $season);
@@ -110,16 +113,16 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
         $seasonRow = $this->em->getRepository(ImplicitRuleSetting::class)->findOneBy([
             'clubId' => $club->getId(),
             'seasonId' => $season->getId(),
-            'schedulePlanId' => null,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()),
             'ruleKey' => ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS,
         ]);
         self::assertInstanceOf(ImplicitRuleSetting::class, $seasonRow);
-        $seasonRow->setIntensity(ImplicitRuleIntensity::HARD);
+        $seasonRow->setIntensity(RuleIntensity::HARD);
         $seasonRow->setParams(null);
         $this->em->flush();
         $this->em->clear();
 
-        $payload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+        $payload = $this->builder->buildForPlan($planId);
 
         // Le payload de période garde la COPIE de naissance…
         self::assertSame(['intensity' => 'PREFERRED', 'maxConsecutive' => 5], $payload['implicitRules']['maxConsecutiveSessions']);
@@ -137,33 +140,34 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Un plan LEGACY (zéro ligne, né avant la fonctionnalité) émet le bloc SAISON — repli vivant.
+     * Chantier « bulle », PR 3b (ligne 31 du plan) : la demande d'un plan de période sans ligne de bien-être lève, elle ne
+     * retombe plus sur le planning de saison. Second angle voulu (chaîne de génération), jumeau au niveau du résolveur :
+     * `Integration/Service/TravelRuleStorageTest::testAPeriodPlanWithoutWellbeingLinesRaisesInsteadOfFollowingTheSeason`.
      */
-    public function testALegacyPlanWithoutCopyEmitsTheSeasonBlock(): void
+    public function testAPeriodPlanWithoutWellbeingLinesFailsTheRequestInsteadOfFollowingTheSeason(): void
     {
         [$club, $season] = $this->seed();
 
-        $this->store($club, $season, ImplicitRuleKey::COACH_REST_DAY, ImplicitRuleIntensity::PREFERRED, ['minRestDays' => 3]);
+        $this->store($club, $season, ImplicitRuleKey::COACH_REST_DAY, RuleIntensity::PREFERRED, ['minRestDays' => 3]);
         $this->em->flush();
 
         $entry = $this->holidayPeriod($club, $season);
         $planId = $this->planIdOf($entry);
 
-        // On simule un plan d'AVANT la fonctionnalité : ses 4 lignes copiées sont supprimées.
+        // Ses lignes de bien-être copiées à la naissance sont retirées ; sa règle de trajet reste la sienne (lot 9).
+        $removed = 0;
         foreach ($this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]) as $copied) {
-            $this->em->remove($copied);
+            if (!$copied->isTravelRule()) {
+                $this->em->remove($copied);
+                ++$removed;
+            }
         }
         $this->em->flush();
         $this->em->clear();
+        self::assertGreaterThan(0, $removed, 'témoin : le plan portait ses lignes de bien-être copiées');
 
-        $payload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
-
-        self::assertSame(
-            $this->resolver->resolve($club->getId(), $season->getId()),
-            $payload['implicitRules'],
-            'un plan legacy (zéro ligne) retombe sur la portée saison — repli vivant, byte-identique à l\'avant-fonctionnalité',
-        );
-        self::assertSame(['intensity' => 'PREFERRED', 'minRestDays' => 3], $payload['implicitRules']['coachRestDay']);
+        $this->expectException(LogicException::class);
+        $this->builder->buildForPlan($planId);
     }
 
     /**
@@ -174,7 +178,7 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertSame(ImplicitRuleResolver::defaults(), $payload['implicitRules']);
         // PR 1b — l'empreinte d'un club qui n'ignore aucune règle ne bouge pas : le bloc reste celui
@@ -199,10 +203,10 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
 
-        $this->store($club, $season, ImplicitRuleKey::COACH_REST_DAY, ImplicitRuleIntensity::OFF, null);
-        $this->store($club, $season, ImplicitRuleKey::SALARIE_DISTRIBUTION, ImplicitRuleIntensity::OFF, null);
-        $this->store($club, $season, ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS, ImplicitRuleIntensity::OFF, ['maxConsecutive' => 4]);
-        $this->store($club, $season, ImplicitRuleKey::AGE_ASCENDING, ImplicitRuleIntensity::OFF, null);
+        $this->store($club, $season, ImplicitRuleKey::COACH_REST_DAY, RuleIntensity::OFF, null);
+        $this->store($club, $season, ImplicitRuleKey::SALARIE_DISTRIBUTION, RuleIntensity::OFF, null);
+        $this->store($club, $season, ImplicitRuleKey::MAX_CONSECUTIVE_SESSIONS, RuleIntensity::OFF, ['maxConsecutive' => 4]);
+        $this->store($club, $season, ImplicitRuleKey::AGE_ASCENDING, RuleIntensity::OFF, null);
         $this->em->flush();
 
         $expected = [
@@ -212,7 +216,7 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
             'ageAscending' => ['intensity' => 'OFF'],
         ];
 
-        $seasonPayload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $seasonPayload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
         self::assertSame($expected, $seasonPayload['implicitRules'], 'saison : chaque règle historique ignorée part en OFF explicite');
         self::assertSame($this->resolver->resolve($club->getId(), $season->getId()), $seasonPayload['implicitRules']);
 
@@ -220,7 +224,7 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
         $entry = $this->holidayPeriod($club, $season);
         $planId = $this->planIdOf($entry);
         $this->em->clear();
-        $periodPayload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+        $periodPayload = $this->builder->buildForPlan($planId);
         self::assertSame($expected, $periodPayload['implicitRules'], 'période : la copie de naissance émet les mêmes OFF explicites');
     }
 
@@ -233,10 +237,10 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
 
-        $this->store($club, $season, ImplicitRuleKey::SALARIE_DISTRIBUTION, ImplicitRuleIntensity::HARD, null);
+        $this->store($club, $season, ImplicitRuleKey::SALARIE_DISTRIBUTION, RuleIntensity::HARD, null);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertSame(['intensity' => 'HARD'], $payload['implicitRules']['salarieDistribution']);
     }
@@ -271,9 +275,9 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
             'ruleKey' => ImplicitRuleKey::MAX_CONSECUTIVE_DAYS,
         ]);
         self::assertInstanceOf(ImplicitRuleSetting::class, $planRow);
-        self::assertSame(ImplicitRuleIntensity::OFF, $planRow->getIntensity(), 'précondition : le plan d\'un club neuf matérialise l\'opt-in à OFF');
+        self::assertSame(RuleIntensity::OFF, $planRow->getIntensity(), 'précondition : le plan d\'un club neuf matérialise l\'opt-in à OFF');
 
-        $payload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+        $payload = $this->builder->buildForPlan($planId);
 
         self::assertArrayNotHasKey(
             'maxConsecutiveDays',
@@ -302,10 +306,10 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
 
-        $this->store($club, $season, ImplicitRuleKey::MAX_CONSECUTIVE_DAYS, ImplicitRuleIntensity::OFF, null);
+        $this->store($club, $season, ImplicitRuleKey::MAX_CONSECUTIVE_DAYS, RuleIntensity::OFF, null);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertArrayNotHasKey(
             'maxConsecutiveDays',
@@ -329,11 +333,12 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
     }
 
     /** @param array<string, mixed>|null $params */
-    private function store(Club $club, Season $season, ImplicitRuleKey $ruleKey, ImplicitRuleIntensity $intensity, ?array $params): void
+    private function store(Club $club, Season $season, ImplicitRuleKey $ruleKey, RuleIntensity $intensity, ?array $params): void
     {
         $setting = new ImplicitRuleSetting;
         $setting->setClubId($club->getId());
         $setting->setSeasonId($season->getId());
+        $setting->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $setting->setRuleKey($ruleKey);
         $setting->setIntensity($intensity);
         $setting->setParams($params);
@@ -397,6 +402,7 @@ final class ImplicitRulePayloadParityTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season];
     }

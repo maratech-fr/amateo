@@ -227,16 +227,21 @@ framework:
         # qu'il a trois gestionnaires — c'est le club qui consomme, pas la personne.
         #
         # 5/h couvre les TROIS routes qui déclenchent un solve (generate, regenerate,
-        # regenerate-from) : ne capper que la première aurait laissé le work-loop, donc
+        # fill) : ne capper que la première aurait laissé le work-loop, donc
         # l'usage réel, hors de la borne. Un solve tient jusqu'à 600 s de CPU ; 5/h laisse
         # largement de quoi ajuster un planning dans une session de travail.
         schedule_generation:
             policy: 'sliding_window'
             limit: 5
             interval: '1 hour'
-        # 10/h : le rendu PDF mobilise un worker Puppeteer. L'XLSX n'est PAS capté (généré
-        # en mémoire, sans worker) — le limiteur global suffit à en borner un abus.
+        # 10/h : le rendu PDF mobilise un worker Puppeteer.
         schedule_pdf_export:
+            policy: 'sliding_window'
+            limit: 10
+            interval: '1 hour'
+        # 10/h, comme le PDF du planning : le tableur est ouvert à tout Membre et prend un crédit
+        # Découverte du club — sans seau, un Membre viderait le pool du club en quelques secondes.
+        schedule_xlsx_export:
             policy: 'sliding_window'
             limit: 10
             interval: '1 hour'

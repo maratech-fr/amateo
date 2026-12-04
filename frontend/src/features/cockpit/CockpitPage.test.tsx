@@ -18,13 +18,17 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 
 vi.mock("@/features/planning/queries", () => ({
   useSlots: () => ({ data: [], isLoading: false }),
-  useVenues: () => ({ data: [] }),
   useSchedules: () => ({ data: [{ id: "s1", name: "Planning A", status: "COMPLETED", score: 9011, createdAt: "", updatedAt: "", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }] }),
-  useReopenSchedule: () => ({ mutate: vi.fn(), isPending: false }),
   // P2-36 — useWeekAdapt (dans RadarPanel) lit useDeleteSchedule pour la découpe destructive.
   useDeleteSchedule: () => ({ mutateAsync: vi.fn(), isPending: false }),
   // P4-269 — SeasonPlanBanner lit le radar « personne à deux endroits » du planning en vigueur.
   usePlacedConflicts: () => ({ data: { conflicts: [] } }),
+  // Lot 5 — SeasonPlanBanner lit aussi ce qui attend la validation du planning de saison.
+  usePendingChanges: () => ({ data: undefined }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 
 const publicHolidayWindows: [string, string][] = [];
@@ -49,17 +53,21 @@ vi.mock("./queries", () => ({
   usePlannedWindows: () => ({ data: [], isError: false }),
   // Fermetures PR 1 — la carte des fermetures (réelle ici) et le radar lisent l'impact servi.
   useDeleteEntry: () => ({ mutate: vi.fn(), isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useEntryImpact: () => ({ data: undefined }),
   useEntryImpactList: (ids: string[]) => ids.map(() => ({ data: undefined, isPending: false })),
 }));
 // P4-68 — le radar lit les indispos gymnase (et la carte du cockpit les liste) :
 // rien à signaler dans ces cas d'état, la machine à états n'en dépend pas.
 vi.mock("@/features/matches/queries", () => ({
-  useVenues: () => ({ data: [] }),
   // Promesse 5 — RadarPanel (réel ici) lit le feed des fermetures ; vide, aucun changement d'état.
   useVenueClosures: () => ({ data: [] }),
   // RMM-6 PR-3 — la tuile échéances FBI consomme cet outlook ; muet dans ces états.
   useDeadlineOutlook: () => ({ data: undefined }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 
 function renderCockpit() {

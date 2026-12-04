@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/utils";
 
 import { WIZARD_TEXTS } from "../texts";
-import type { Venue } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 
 /**
  * D10 — PROMESSE : le bouton d'ajout de gymnase garde son NOM ACCESSIBLE complet
@@ -27,18 +27,12 @@ vi.mock("@/shared/lib/travelStream", () => ({
 }));
 
 vi.mock("../queries", () => ({
-  useWizardVenues: () => ({ data: [] as Venue[], isSuccess: true }),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useVenueOccupancies: () => ({ data: [] }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
-  useCreateVenue: () => ({ mutate: vi.fn(), data: null, isPending: false }),
-  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteVenue: () => ({ mutate: vi.fn() }),
   useCreateSlot: () => ({ mutate: vi.fn() }),
   useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSlot: () => ({ mutate: vi.fn() }),
@@ -46,6 +40,21 @@ vi.mock("../queries", () => ({
   useFfbbSalles: () => ({ data: { salles: [] } }),
   useFfbbSallesProches: () => ({ data: { salles: [] } }),
   useFfbbSallesByName: () => ({ data: { postalCode: null, salles: [] }, isPending: false }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] as Venue[], isSuccess: true }),
+  useCreateVenue: () => ({ mutate: vi.fn(), data: null, isPending: false }),
+  useUpdateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteVenue: () => ({ mutate: vi.fn() }),
 }));
 
 vi.mock("@/features/matches/queries", () => ({ useVenueMatchWindows: () => ({ data: [] }) }));
@@ -65,14 +74,16 @@ vi.mock("../store", () => ({
   },
 }));
 
-import { VenuesStep } from "./VenuesStep";
+// Lot 11, T16 : ajouter, renommer, associer un gymnase ne se fait plus que dans « Structure du club » ; la promesse
+// se prouve sur l'éditeur tel que l'ouvre la structure (avant : le Wizard de saison, qui montait le même éditeur).
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 beforeEach(() => {
-  renderWithProviders(<VenuesStep />);
+  renderWithProviders(<VenueIdentityEditor structure="edit" canDelete />);
 });
 
 describe("VenuesStep — bouton « Ajouter » : libellé court visible, nom accessible complet (D10)", () => {

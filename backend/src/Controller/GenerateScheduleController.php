@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
+use App\Access\Output;
 use App\Entity\Club;
 use App\Entity\Schedule;
 use App\Enum\ScheduleStatus;
@@ -13,7 +17,6 @@ use App\Service\CoachInTwoPlacesGuard;
 use App\Service\DeploymentGate;
 use App\Service\GenerationBlockersGuard;
 use App\Service\GenerationComplexityGuard;
-use App\Service\ManagementAccessGuard;
 use App\Service\OrphanPinGuard;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SocleGuard;
@@ -32,6 +35,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use Throwable;
 
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER, output: Output::SOLVE)]
 final class GenerateScheduleController extends AbstractController implements SeasonScopedWriteInterface
 {
     use ResolvesCurrentClubTrait;
@@ -42,7 +46,6 @@ final class GenerateScheduleController extends AbstractController implements Sea
         private EntityManagerInterface $entityManager,
         private MessageBusInterface $messageBus,
         private RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SocleGuard $socleGuard,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly GenerationComplexityGuard $complexityGuard,
@@ -63,8 +66,6 @@ final class GenerateScheduleController extends AbstractController implements Sea
 
     public function __invoke(string $id): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         // P4-350 (axe generation pipeline) : une mise en production imminente GÈLE l'enfilage —
         // refus AVANT tout lookup/état/socle, uniforme sur les quatre guichets.
         if ($this->deploymentGate->isFrozen()) {
@@ -87,9 +88,9 @@ final class GenerateScheduleController extends AbstractController implements Sea
         }
 
         // ADR-0002 inv. 1 : la version CHOISIE est le planning en vigueur — la
-        // régénérer l'écraserait. Rouvrir (dépointer) d'abord.
+        // régénérer l'écraserait. Il se retravaille d'abord, de saison (lot 5) comme de période (lot 6).
         if ($this->schedulePlanProvisioner->isChosen($schedule->getId())) {
-            return $this->json(['error' => 'La version choisie est le planning en vigueur. Rouvrez-le avant de régénérer.'], Response::HTTP_CONFLICT);
+            return $this->json(['error' => 'La version choisie est le planning en vigueur. Retravaillez-le avant de régénérer.'], Response::HTTP_CONFLICT);
         }
 
         // A secondary plan (period overlay) can only be generated once the season's
@@ -144,20 +145,16 @@ final class GenerateScheduleController extends AbstractController implements Sea
         // regardless of whether the solve ends up feasible.
         $club = $this->entityManager->getRepository(Club::class)->find($schedule->getClubId());
 
-        // P2-9bis (planning lifecycle) : défense en profondeur du socle en vigueur. Ce
-        // contrôleur n'avait NI transaction NI verrou : on enveloppe le passage en PENDING
-        // et le flush dans une transaction qui prend d'abord le verrou de plan-scope de la
-        // saison — sans lui la garde ne serait qu'un TOCTOU. On N'ARME l'assertion QUE pour
-        // une version de saison ; un overlay a déjà passé assertSeasonPlanChosen plus haut,
-        // qui exige l'INVERSE (les deux ne s'appliquent jamais au même appel). Le dispatch
-        // reste APRÈS le commit : le worker ne doit jamais consommer avant que la ligne soit
-        // visible.
+        // Le passage en PENDING et le flush vivent dans une transaction qui prend d'abord le
+        // verrou de plan-scope de la saison, pour une version de saison. Un socle en vigueur
+        // ne refuse plus rien (lot 5) : générer prépare une version de travail, le pointeur ne
+        // bouge pas. Le dispatch reste APRÈS le commit : le worker ne doit jamais consommer
+        // avant que la ligne soit visible.
         $isSeasonSchedule = $this->schedulePlanProvisioner->isSeasonSchedule($schedule);
         $seasonId = $schedule->getSeasonId();
         $this->entityManager->wrapInTransaction(function () use ($schedule, $club, $isSeasonSchedule, $seasonId): void {
             if ($isSeasonSchedule) {
                 $this->schedulePlanProvisioner->lockPlanScope(SchedulePlanProvisioner::seasonScopeKey($seasonId));
-                $this->socleGuard->assertSeasonPlanNotChosen($seasonId);
                 // Une version de saison TERMINÉE ne se réécrit pas : c'est le rail du brouillon et de la
                 // reprise après échec. Passer par ici écraserait une version en place, chargée ou non ;
                 // « Régénérer » en crée une nouvelle.

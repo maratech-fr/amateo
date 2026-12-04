@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Service\EntryDeadlineOutlook;
 use App\Service\FbiFixtureImporter;
 use App\Service\FriendlyAutoValidator;
 use App\Service\LeagueValidationOutlook;
-use App\Service\ManagementAccessGuard;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonAccessGuard;
-use App\Service\SocleGuard;
 use DateTimeImmutable;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Clock\ClockInterface;
@@ -49,17 +50,17 @@ use Symfony\Component\Routing\Attribute\Route;
  * championnats et compté dans `swept`.
  *
  * Gardes AVANT tout balayage, patron {@see ReviewFixturesController} : management + saison
- * écrivable + saison résolue + socle pointé.
+ * écrivable + saison résolue ; le socle pointé est exigé avant elles (module Matchs fermé sans
+ * lui, `ClubAccessListener`).
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER, refusedWhenModuleClosed: true)]
 final class LeagueValidatedFixturesController extends AbstractController
 {
     public function __construct(
         private readonly LeagueValidationOutlook $outlook,
         private readonly FriendlyAutoValidator $friendlyAutoValidator,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SeasonAccessGuard $seasonAccessGuard,
-        private readonly SocleGuard $socleGuard,
         private readonly ClockInterface $clock,
     ) {}
 
@@ -79,8 +80,6 @@ final class LeagueValidatedFixturesController extends AbstractController
      */
     private function guard(Request $request): array
     {
-        // SEC : le 403 doit gagner sur les 409 (idiome import).
-        $this->managementAccessGuard->assertManager();
         $this->seasonAccessGuard->assertWritable($request);
 
         // Défense en profondeur (revue lot L) : l'isolation de saison ne doit PAS reposer
@@ -90,9 +89,8 @@ final class LeagueValidatedFixturesController extends AbstractController
         if (!\is_string($seasonId) || '' === $seasonId) {
             throw new ConflictHttpException('Aucune saison active : impossible de valider les rencontres en lot.');
         }
-        $this->socleGuard->assertSeasonPlanChosen($seasonId);
 
-        // L'appelant est GESTIONNAIRE (assertManager ci-dessus), la saison écrivable et le
+        // L'appelant est GESTIONNAIRE (contrôle central, `ClubAccessListener`), la saison écrivable et le
         // socle en vigueur : les balayages peuvent écrire. Un Membre n'atteint jamais ce point.
         $clubId = $request->attributes->get('_club_id');
         $swept = $this->friendlyAutoValidator->sweep(\is_string($clubId) ? $clubId : null, $seasonId);

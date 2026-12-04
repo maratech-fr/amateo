@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Club;
 use App\Entity\Season;
 use App\Enum\TravelComputeScope;
@@ -39,8 +42,12 @@ use Throwable;
  * Division↔team mappings (multipart field « mappings », JSON). The persisted
  * mappings are created first, then every resolvable row is created/updated.
  * The dialog obtained the mapping table from /api/fixtures/import/analyze.
+ *
+ * Pas de `refusedWhenModuleClosed` : le 409 du socle de l'import de rencontres reste dans
+ * {@see FixtureImportGate} (lot 2, PR 5 — contrôle de socle hors périmètre, assumé).
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER)]
 final class ImportFixturesController extends AbstractController
 {
     /** Même règle que `ImportController` : aucun détail d'origine dans la réponse (P4-5). */

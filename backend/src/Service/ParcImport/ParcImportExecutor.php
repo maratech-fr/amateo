@@ -17,6 +17,8 @@ use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\Gender;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\Basketball\TeamCreationSuggester;
 use App\Service\Basketball\VenueAliasResolver;
 use App\Service\Basketball\VenueLabelNormalizer;
@@ -90,6 +92,9 @@ final class ParcImportExecutor
     /** @var array<string, string> nom normalisé → venueId (créés dans ce run OU résolus) */
     private array $venueByName = [];
 
+    /** Le plan de saison de la saison importée, posé au début de chaque import. */
+    private string $soclePlanId;
+
     /** @var array<string, string> nom normalisé → teamId */
     private array $teamByName = [];
 
@@ -155,6 +160,8 @@ final class ParcImportExecutor
         private readonly TeamLabelMatcher $matcher,
         private readonly TeamCreationSuggester $suggester,
         private readonly VenueGridOverlap $gridOverlap,
+        private readonly SoclePlan $soclePlan,
+        private readonly PlanComposition $planComposition,
     ) {}
 
     /**
@@ -165,6 +172,8 @@ final class ParcImportExecutor
      */
     public function import(Club $club, string $seasonId, array $parc, array $decisions): array
     {
+        // Le parc écrit le socle : chaque ligne porte le plan de saison (lot 4).
+        $this->soclePlanId = $this->soclePlan->idOf($seasonId);
         $this->venueByName = [];
         $this->teamByName = [];
         $this->teamIdByEquipesIndex = [];
@@ -255,17 +264,21 @@ final class ParcImportExecutor
                 $this->fail('gymnases', $i, 'appariement ambigu — choisissez le gymnase à apparier dans l\'aperçu, ou corrigez le nom.');
             }
 
-            $venue = (new Venue)
+            // Un gymnase créé n'a pas d'adresse : l'import ne la connaît pas.
+            $venue = new Venue()
                 ->setClubId($club->getId())
                 ->setSeasonId($seasonId)
                 ->setName($nom)
                 ->setSource('manual')
-                ->setIsActive(true)
                 ->setCanSplit($this->venueCanSplit($derived, $nom));
             $this->entityManager->persist($venue);
             $this->entityManager->flush();
             $this->venueByName[$this->normalizer->normalize($nom)] = $venue->getId();
             ++$recap['crees'];
+        }
+        // Lot 4, PR 3b — chaque gymnase créé reçoit sa ligne dans chaque plan de la saison.
+        if ($recap['crees'] > 0) {
+            $this->planComposition->ensureLines($seasonId);
         }
 
         return $recap;
@@ -305,9 +318,11 @@ final class ParcImportExecutor
                 $this->teamIdByEquipesIndex[$i] = $team->getId();
                 // Équipe appariée : SEUL le nombre de séances peut bouger, et seulement si la mise à
                 // jour a été acceptée (corrections.seances). Jamais le genre, la catégorie, le niveau.
+                // Lot 4, PR 3a : les séances sont celles de sa ligne au socle.
                 $sessions = $decision['corrections']['seances'] ?? null;
-                if (\is_int($sessions) && $sessions >= 1 && $sessions !== $team->getSessionsPerWeek()) {
-                    $team->setSessionsPerWeek($sessions);
+                $socleLine = $this->planComposition->lineOf($this->soclePlan->idOf($seasonId), $team->getId());
+                if (\is_int($sessions) && $sessions >= 1 && $sessions !== $socleLine->getSessionsPerWeek()) {
+                    $socleLine->setSessionsPerWeek($sessions);
                     $this->entityManager->flush();
                     ++$recap['misAJour'];
                 } else {
@@ -333,13 +348,13 @@ final class ParcImportExecutor
                 ->setSportCategoryId($this->categoryIdForCreatedTeam($entry, $club))
                 ->setPriorityTierId($tierId)
                 ->setName($nom)
-                ->setSessionsPerWeek($this->sessionsOf($entry, $decision))
-                ->setIsActive(true)
                 ->setGender($gender)
                 ->setIsCtc($isCtc)
                 ->setCtcPartner($ctcPartner);
             $this->entityManager->persist($team);
             $this->entityManager->flush();
+            // Sa ligne dans chaque plan de la saison : au socle, les séances lues dans le fichier.
+            $this->planComposition->ensureLines($seasonId, [$team->getId() => ['sessionsPerWeek' => $this->sessionsOf($entry, $decision)]]);
             $this->teamByName[$this->normalizer->normalize($nom)] = $team->getId();
             $this->teamIdByEquipesIndex[$i] = $team->getId();
             ++$recap['crees'];
@@ -417,7 +432,8 @@ final class ParcImportExecutor
                 ->setDayOfWeek($day)
                 ->setStartTime(new DateTimeImmutable($start))
                 ->setDurationMinutes($duration)
-                ->setCapacity(max(1, $capacity));
+                ->setCapacity(max(1, $capacity))
+                ->setSchedulePlanId($this->soclePlanId);
             $this->entityManager->persist($slot);
             $this->entityManager->flush();
             ++$recap['crees'];
@@ -495,7 +511,7 @@ final class ParcImportExecutor
             } else {
                 // Garde Σ séances communes ≤ séances d'un membre, rejouée depuis sa maison unique,
                 // AVANT toute écriture (un dépassement refuse l'import, rien n'est écrit).
-                foreach ($this->soloReservationBudget->forTeamsWithBlockSubstituted($teamIds, $club->getId(), $seasonId, null, null, $commonSessions) as $budget) {
+                foreach ($this->soloReservationBudget->forTeamsWithBlockSubstituted($teamIds, $club->getId(), $seasonId, $this->soclePlanId, null, $commonSessions) as $budget) {
                     if ($budget->block > $budget->effective) {
                         $this->fail('mutualisations', $i, 'Les séances communes de cette mutualisation dépassent les séances hebdomadaires d\'une des équipes.');
                     }
@@ -504,7 +520,7 @@ final class ParcImportExecutor
                 $block = (new SharedTrainingBlock)
                     ->setClubId($club->getId())
                     ->setSeasonId($seasonId)
-                    ->setSchedulePlanId(null)
+                    ->setSchedulePlanId($this->soclePlanId)
                     ->setCommonSessions($commonSessions)
                     // D8 — à la CRÉATION, le nom saisi l'emporte sur le groupe DÉRIVÉ de la case.
                     ->setLabel($this->blockLabel($decision['corrections'], $entry));
@@ -513,7 +529,7 @@ final class ParcImportExecutor
                     $member = (new SharedTrainingBlockTeam)
                         ->setClubId($club->getId())
                         ->setSeasonId($seasonId)
-                        ->setSchedulePlanId(null)
+                        ->setSchedulePlanId($this->soclePlanId)
                         ->setBlockId($block->getId())
                         ->setTeamId($teamId);
                     $this->entityManager->persist($member);
@@ -567,7 +583,7 @@ final class ParcImportExecutor
             // Déjà posée (rejeu) : aucun doublon. Mais ce retour saute le plafond de la garde ci-dessous :
             // un groupe à 1 séance sur des équipes déjà réservées ensemble sur deux cases est refusé ici
             // (décision fondateur 2026-10-30, l'import ne retire jamais une réservation en silence).
-            $reservedSessions = $this->reservationGroupOccupancy->groupCompleteCaseCount(array_fill_keys($teamIds, true), null);
+            $reservedSessions = $this->reservationGroupOccupancy->groupCompleteCaseCount(array_fill_keys($teamIds, true), $this->soclePlanId);
             if ($reservedSessions > $block->getCommonSessions()) {
                 $this->fail('mutualisations', $index, ReservationGroupOccupancy::belowReservedSessionsMessage($reservedSessions));
             }
@@ -576,7 +592,7 @@ final class ParcImportExecutor
         }
 
         try {
-            $this->reservationGroupOccupancy->assertBlockReservationAllowed($block, $teamIds, $venueId, $day, new DateTimeImmutable($start), null);
+            $this->reservationGroupOccupancy->assertBlockReservationAllowed($block, $teamIds, $venueId, $day, new DateTimeImmutable($start), $this->soclePlanId);
             $this->groupReservationWriter->writeBlockReservationsAtomically(
                 $club->getId(),
                 $seasonId,
@@ -585,7 +601,7 @@ final class ParcImportExecutor
                 $day,
                 new DateTimeImmutable($start),
                 $duration,
-                null,
+                $this->soclePlanId,
             );
         } catch (UnprocessableEntityHttpException $exception) {
             $this->fail('mutualisations', $index, $exception->getMessage());
@@ -669,7 +685,7 @@ final class ParcImportExecutor
                     $venueId,
                     $day,
                     new DateTimeImmutable($start),
-                    null,
+                    $this->soclePlanId,
                     $club->getId(),
                     $seasonId,
                     'import',
@@ -681,7 +697,7 @@ final class ParcImportExecutor
             $reservation = (new Reservation)
                 ->setClubId($club->getId())
                 ->setSeasonId($seasonId)
-                ->setSchedulePlanId(null)
+                ->setSchedulePlanId($this->soclePlanId)
                 ->setTeamId($teamId)
                 ->setVenueId($venueId)
                 ->setDayOfWeek($day)
@@ -746,14 +762,16 @@ final class ParcImportExecutor
             $max = max([0, ...$disjointByDay]);
             $firstDay = (int) array_search($max, $disjointByDay, true);
             $team = $this->ownedTeam($teamId, $club, $seasonId, 'reservations', 0);
-            $line = static fn (string $outcome, int $day, int $count): array => ['teamId' => $team->getId(), 'teamName' => $team->getName(), 'outcome' => $outcome, 'maxSessionsPerDay' => $team->getMaxSessionsPerDay(), 'day' => $day, 'count' => $count];
+            // Lot 4, PR 3a : le plafond par jour est celui de sa ligne au socle.
+            $socleLine = $this->planComposition->lineOf($this->soclePlan->idOf($seasonId), $team->getId());
+            $line = static fn (string $outcome, int $day, int $count): array => ['teamId' => $team->getId(), 'teamName' => $team->getName(), 'outcome' => $outcome, 'maxSessionsPerDay' => $socleLine->getMaxSessionsPerDay(), 'day' => $day, 'count' => $count];
             if ($max > self::MAX_SESSIONS_PER_DAY) {
-                if ($team->getMaxSessionsPerDay() < self::MAX_SESSIONS_PER_DAY) {
-                    $team->setMaxSessionsPerDay(self::MAX_SESSIONS_PER_DAY);
+                if ($socleLine->getMaxSessionsPerDay() < self::MAX_SESSIONS_PER_DAY) {
+                    $socleLine->setMaxSessionsPerDay(self::MAX_SESSIONS_PER_DAY);
                 }
                 $lines[] = $line('capped', $firstDay, $max);
-            } elseif ($max > $team->getMaxSessionsPerDay()) {
-                $team->setMaxSessionsPerDay($max);
+            } elseif ($max > $socleLine->getMaxSessionsPerDay()) {
+                $socleLine->setMaxSessionsPerDay($max);
                 $lines[] = $line('raised', $firstDay, $max);
             }
             foreach ($overlapDays as $day => $count) {
@@ -1094,7 +1112,7 @@ final class ParcImportExecutor
         $rows = $this->entityManager->getRepository(VenueTrainingSlot::class)->findBy([
             'venueId' => $venueId,
             'dayOfWeek' => $day,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->soclePlanId,
         ]);
         foreach ($rows as $slot) {
             if ($slot->getStartTime()->format('H:i') === $startHhmm) {
@@ -1112,7 +1130,7 @@ final class ParcImportExecutor
             return null;
         }
 
-        return $this->gridOverlap->firstConflict($venueId, $day, $start, $duration, null);
+        return $this->gridOverlap->firstConflict($venueId, $day, $start, $duration, $this->soclePlanId);
     }
 
     private function reservationExists(string $teamId, string $venueId, int $day, string $startHhmm): bool
@@ -1122,7 +1140,7 @@ final class ParcImportExecutor
             'teamId' => $teamId,
             'venueId' => $venueId,
             'dayOfWeek' => $day,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->soclePlanId,
         ]);
         foreach ($rows as $reservation) {
             if ($reservation->getStartTime()->format('H:i') === $startHhmm) {
@@ -1142,7 +1160,7 @@ final class ParcImportExecutor
     private function existingBlockForTeams(string $clubId, string $seasonId, array $teamIds): ?SharedTrainingBlock
     {
         $blocks = $this->entityManager->getRepository(SharedTrainingBlock::class)
-            ->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null]);
+            ->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $this->soclePlanId]);
         $memberRepository = $this->entityManager->getRepository(SharedTrainingBlockTeam::class);
 
         foreach ($blocks as $block) {
@@ -1535,10 +1553,9 @@ final class ParcImportExecutor
     private function activeTeamPool(): array
     {
         $pool = [];
+        // Toutes les équipes de la saison : la participation vit sur la ligne d'un plan (lot 6, PR 4).
         foreach ($this->entityManager->getRepository(Team::class)->findAll() as $team) {
-            if ($team->getIsActive()) {
-                $pool[] = ['id' => $team->getId(), 'nom' => $team->getName()];
-            }
+            $pool[] = ['id' => $team->getId(), 'nom' => $team->getName()];
         }
 
         return $pool;

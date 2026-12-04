@@ -11,7 +11,6 @@ use App\Controller\PlaceMatchesController;
 use App\Controller\RegenerateController;
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\Schedule;
 use App\Entity\Season;
@@ -19,13 +18,15 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -68,6 +69,8 @@ use Symfony\Component\Uid\Uuid;
 final class DeploymentImminentFreezeTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     /** Le message de refus EXACT — zéro interpolation, zéro oracle de déploiement. */
@@ -308,14 +311,13 @@ final class DeploymentImminentFreezeTest extends WebTestCase
         $category = (new SportCategory)->setClubId($this->club->getId())->setSportId($sport->getId())->setName('U15-' . uniqid('', true));
         $this->em->persist($category);
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSportCategoryId($category->getId())
-            ->setPriorityTierId(3)->setName('U15')->setSessionsPerWeek(2)->setIsActive(true);
+            ->setPriorityTierId(3)->setName('U15')->setIsActive(true);
         $this->em->persist($team);
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('Gymnase gel')->setSource('manual');
-        $this->em->persist($venue);
-        $competition = (new Competition)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($team->getId())
-            ->setName('Championnat gel')->setCompetitionType(CompetitionType::CHAMPIONSHIP)->setEntryDeadline(new DateTimeImmutable('2020-09-10'));
-        $this->em->persist($competition);
         $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Gymnase gel');
+        $this->em->persist($venue);
+        $competition = $this->competitionFor($team->getId(), 'Championnat gel', CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setEntryDeadline(new DateTimeImmutable('2020-09-10')));
 
         $fixture = (new Fixture)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($team->getId())
             ->setCompetitionId($competition->getId())->setMatchDate(new DateTimeImmutable('2099-03-14'))->setHomeAway(FixtureHomeAway::HOME)

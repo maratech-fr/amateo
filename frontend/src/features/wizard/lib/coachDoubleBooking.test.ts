@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Reservation, TeamCoach } from "../api";
+import type { Reservation } from "../api";
+import type { TeamCoach } from "@/shared/structure/coaches";
 import { conflictingReservation, mainCoachByTeam } from "./coachDoubleBooking";
 
 /**

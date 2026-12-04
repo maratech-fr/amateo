@@ -31,7 +31,7 @@ vi.mock("@/features/cockpit/queries", async (orig) => ({
   ...(await orig<typeof import("@/features/cockpit/queries")>()),
   useCalendarEntry: () => ({ data: { id: "entry-x", title: "Vacances de la Toussaint", startDate: "2026-10-16", endDate: "2026-10-31" }, error: null }),
   usePeriodAnchor: () => (null === periodPlanId ? { state: "loading", planId: null } : { state: "period", planId: periodPlanId }),
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
   useDeleteEntry: () => ({ mutate: vi.fn(), mutateAsync: deleteEntryMutateAsync, isPending: false }),
 }));
 vi.mock("@/features/planning/queries", async (orig) => ({
@@ -43,6 +43,7 @@ vi.mock("@/features/planning/api", async (orig) => ({
   listSchedules: vi.fn(() => Promise.resolve(freshSchedules)),
 }));
 
+import * as structureApi from "@/shared/structure/api";
 import * as api from "./api";
 import { useWizardStore } from "./store";
 import { WIZARD_TEXTS } from "./texts";
@@ -52,28 +53,15 @@ vi.mock("./api", async (orig) => ({
   // Partiel : les steps non ciblés (Contraintes en mode période) touchent d'autres
   // exports — un mock total ferait THROW tout l'arbre via l'ErrorBoundary du router.
   ...(await orig<typeof import("./api")>()),
-  listTeams: vi.fn(() => Promise.resolve([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true }])),
   listSportCategories: vi.fn(() => Promise.resolve([{ id: "cat1", name: "U11", sortOrder: 0 }])),
   listPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Elite", color: null }, { id: 2, label: "A", name: "Régional", color: null }])),
-  createTeam: vi.fn(() => Promise.resolve({})),
-  updateTeam: vi.fn(() => Promise.resolve({})),
-  reorderTeams: vi.fn(() => Promise.resolve({})),
-  deleteTeam: vi.fn(() => Promise.resolve()),
-  listVenues: vi.fn(() => Promise.resolve([])),
   listVenueSlots: vi.fn(() => Promise.resolve([])),
-  createVenue: vi.fn(() => Promise.resolve({})),
-  updateVenue: vi.fn(() => Promise.resolve({})),
-  deleteVenue: vi.fn(() => Promise.resolve()),
+  // Lot 6 — l'étape Équipes lit les lignes du planning ouvert (aucune équipe ici).
+  listPlanTeams: vi.fn(() => Promise.resolve([])),
   createSlot: vi.fn(() => Promise.resolve({})),
   deleteSlot: vi.fn(() => Promise.resolve()),
   listVenueOccupancies: vi.fn(() => Promise.resolve([])),
   createVenueOccupancy: vi.fn(() => Promise.resolve({})),
-  listCoaches: vi.fn(() => Promise.resolve([])),
-  listTeamCoaches: vi.fn(() => Promise.resolve([])),
-  listCoachPlayers: vi.fn(() => Promise.resolve([])),
-  createCoach: vi.fn(() => Promise.resolve({})),
-  updateCoach: vi.fn(() => Promise.resolve({})),
-  deleteCoach: vi.fn(() => Promise.resolve()),
   createTeamCoach: vi.fn(() => Promise.resolve({})),
   deleteTeamCoach: vi.fn(() => Promise.resolve()),
   createCoachPlayer: vi.fn(() => Promise.resolve({})),
@@ -92,11 +80,29 @@ vi.mock("./api", async (orig) => ({
   createSchedule: vi.fn(() => Promise.resolve({ id: "s1" })),
   generateSchedule: vi.fn(() => Promise.resolve({})),
 }));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listTeams: vi.fn(() => Promise.resolve([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true }])),
+  createTeam: vi.fn(() => Promise.resolve({})),
+  updateTeam: vi.fn(() => Promise.resolve({})),
+  reorderTeams: vi.fn(() => Promise.resolve({})),
+  deleteTeam: vi.fn(() => Promise.resolve()),
+  listVenues: vi.fn(() => Promise.resolve([])),
+  createVenue: vi.fn(() => Promise.resolve({})),
+  updateVenue: vi.fn(() => Promise.resolve({})),
+  deleteVenue: vi.fn(() => Promise.resolve()),
+  listCoaches: vi.fn(() => Promise.resolve([])),
+  listTeamCoaches: vi.fn(() => Promise.resolve([])),
+  listCoachPlayers: vi.fn(() => Promise.resolve([])),
+  createCoach: vi.fn(() => Promise.resolve({})),
+  updateCoach: vi.fn(() => Promise.resolve({})),
+  deleteCoach: vi.fn(() => Promise.resolve()),
+}));
 
 beforeEach(() => {
   useWizardStore.setState({ stepId: "teams", mode: "season", calendarEntryId: null });
   useNavTransition.setState({ token: 0 }); // NR voile : aucune transition en cours entre deux tests
-  vi.mocked(api.listTeams).mockResolvedValue([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true, maxSessionsPerDay: 1 }]);
+  vi.mocked(structureApi.listTeams).mockResolvedValue([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, maxSessionsPerDay: 1 }]);
   deleteEntryMutateAsync.mockClear();
   periodPlanId = "plan-x";
   schedulesData = [];
@@ -117,16 +123,17 @@ describe("Wizard (integration)", () => {
     await screen.findByDisplayValue("SF1");
 
     await user.click(screen.getByRole("button", { name: "Suivant" }));
-    // Assert on the Venues step BODY (its own control), not the store-derived
-    // sticky header, so the test still proves the step component actually rendered.
-    expect(await screen.findByLabelText("Nom du gymnase")).toBeInTheDocument();
+    // Assert on the Venues step BODY, not the store-derived sticky header, so the test still proves the step
+    // component actually rendered. In season the step reads the club's venues (lot 11, entry lives in Structure):
+    // its witness is the read list, empty here — a state the Teams step never shows.
+    expect(await screen.findByText(WIZARD_TEXTS.noVenuesYet)).toBeInTheDocument();
   });
 
   it("blocks Suivant + shows an alert when there is no team", async () => {
-    vi.mocked(api.listTeams).mockResolvedValue([]);
+    vi.mocked(structureApi.listTeams).mockResolvedValue([]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Ajoutez au moins une équipe");
+    expect(await screen.findByRole("alert")).toHaveTextContent(WIZARD_TEXTS.seasonNoTeamGoToStructure);
     expect(screen.getByRole("button", { name: "Suivant" })).toBeDisabled();
   });
 
@@ -144,7 +151,7 @@ describe("Wizard (integration)", () => {
 
     await user.click(screen.getByRole("button", { name: "Retirer la période" }));
     // La confirmation re-vérifie le serveur (lecture fraîche) puis supprime.
-    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith("entry-x"));
+    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith({ id: "entry-x" }));
   });
 
   it("confirm does NOT delete when the fresh server read reveals a version launched meanwhile", async () => {
@@ -174,7 +181,7 @@ describe("Wizard (integration)", () => {
     await user.click(await screen.findByRole("button", { name: /Retour à l'accueil/ }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Quitter l'ajustement ?");
     await user.click(screen.getByRole("button", { name: "Retirer la période" }));
-    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith("entry-x"));
+    await waitFor(() => expect(deleteEntryMutateAsync).toHaveBeenCalledWith({ id: "entry-x" }));
   });
 
   it("quitting a period whose plan HAS versions leaves silently (no dialog, nothing deleted)", async () => {
@@ -265,23 +272,23 @@ describe("Wizard (integration)", () => {
       // le socle validé les créneaux sont en lecture seule et ce chemin d'édition est fermé (P4-268,
       // gardé par le describe « mode saison, socle validé » plus bas).
       socleChosen = null;
-      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+      vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
 
       // Sur l'ÉCRAN : l'étape Gymnases est rendue…
-      expect(await screen.findByText(/Ajoutez vos gymnases/)).toBeInTheDocument();
+      expect(await screen.findByText(WIZARD_TEXTS.venuesIntro)).toBeInTheDocument();
       // …et sur l'OBJET : l'éditeur du créneau s1 est ouvert. C'EST le cœur du lot — sans
       // positionnement, l'écran serait là mais pas l'objet (falsification).
       expect(await screen.findByText("Modifier le créneau")).toBeInTheDocument();
     });
 
     it("un slot inconnu (id supprimé) → atterrissage propre sur l'étape, sans éditeur ni écran cassé", async () => {
-      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+      vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
       renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=ghost" });
 
-      expect(await screen.findByText(/Ajoutez vos gymnases/)).toBeInTheDocument();
+      expect(await screen.findByText(WIZARD_TEXTS.venuesIntro)).toBeInTheDocument();
       expect(screen.queryByText("Modifier le créneau")).not.toBeInTheDocument();
     });
 
@@ -314,23 +321,23 @@ describe("Wizard (integration)", () => {
 
     describe("retour nommé (règle C)", () => {
       it("apparaît SEULEMENT quand on est arrivé par un lien (from=), et nomme l'origine", async () => {
-        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+        vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1&from=reservation" });
         expect(await screen.findByRole("button", { name: /Retour à la réservation/ })).toBeInTheDocument();
       });
 
       it("ABSENT quand on ouvre l'étape sans lien (aucun from=)", async () => {
-        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+        vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         renderWithProviders(<WizardPage />, { route: "/wizard?step=venues&slot=s1" });
-        await screen.findByText(/Ajoutez vos gymnases/);
+        await screen.findByText(WIZARD_TEXTS.venuesIntro);
         expect(screen.queryByRole("button", { name: /Retour à/ })).not.toBeInTheDocument();
       });
 
       it("ÉPHÉMÈRE : disparaît dès qu'on repart (changement d'étape)", async () => {
         const user = userEvent.setup();
-        vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, isActive: true, externalRef: null }]);
+        vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: true, externalRef: null, externalLabels: [] }]);
         vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
         // maxIndex haut → toutes les étapes du rail sont cliquables (club établi de toute façon).
         useWizardStore.setState({ maxIndex: 5, deepLinkOrigin: null });
@@ -349,9 +356,9 @@ describe("Wizard (integration)", () => {
   // (Équipes/Gymnases/Coachs) sont en erreur — sinon ✓ sur une étape que le club n'a pas commencée.
   describe("rail — Contraintes ne se coche pas avant ses prérequis (UXS-06)", () => {
     it("club vierge : Contraintes n'est PAS « terminée » tant qu'Équipes est en erreur", async () => {
-      vi.mocked(api.listTeams).mockResolvedValue([]); // aucune équipe → Équipes en erreur
+      vi.mocked(structureApi.listTeams).mockResolvedValue([]); // aucune équipe → Équipes en erreur
       renderWithProviders(<WizardPage />, { route: "/wizard" });
-      await screen.findByRole("alert"); // l'écran a chargé (« Ajoutez au moins une équipe »)
+      await screen.findByRole("alert"); // l'écran a chargé (renvoi vers Structure du club)
 
       // Le rail ne coche pas Contraintes : son nom accessible n'a pas le suffixe « terminée ».
       const constraints = screen.getByRole("button", { name: /Contraintes/ });
@@ -361,97 +368,47 @@ describe("Wizard (integration)", () => {
     it("NR : Équipes/Gymnases/Coachs remplis, Contraintes SANS contrainte reste « terminée »", async () => {
       // Choix légitime : un club réel sans aucune contrainte déclarée. Une fois le reste rempli,
       // l'étape doit pouvoir se cocher — le fix ne casse pas le cas nominal.
-      vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true, externalRef: null }]);
+      vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, externalRef: null, externalLabels: [] }]);
       vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
-      vi.mocked(api.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
+      vi.mocked(structureApi.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
       renderWithProviders(<WizardPage />, { route: "/wizard" });
 
       expect(await screen.findByRole("button", { name: "Contraintes — étape terminée" })).toBeInTheDocument();
     });
   });
-
-  it("enters sort mode from the footer « Trier » button and shows the tier drop zones", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<WizardPage />, { route: "/wizard" });
-    await screen.findByDisplayValue("SF1");
-
-    // Nom EXACT : les en-têtes de colonne s'appellent « Trier par catégorie », « Trier par
-    // rang »… depuis P4-36 — un `/trier/i` en attrapait sept (revue #347).
-    await user.click(await screen.findByRole("button", { name: "Trier" }));
-    expect(await screen.findByRole("button", { name: /terminer le tri/i })).toBeInTheDocument();
-    expect(screen.getByText(/par sa poignée/i)).toBeInTheDocument();
-  });
 });
 
-// ── P4-268 — « Modifier les données du club » : compléter le modèle le socle EN VIGUEUR ──
-// Le socle validé (défaut du mock), en mode SAISON : un bandeau dit que le planning reste en vigueur,
-// Contraintes et Génération sont verrouillées dans le rail (le serveur refuse déjà en 409 — le verrou
-// est du confort qui dit POURQUOI), et la grille des créneaux passe en lecture seule (une contrainte).
-describe("mode saison, socle validé (P4-268)", () => {
-  it("affiche le bandeau « le planning reste en vigueur » avec le motif du verrou", async () => {
-    renderWithProviders(<WizardPage />, { route: "/wizard" });
-    expect(await screen.findByText(/Le planning de saison reste en vigueur/)).toBeInTheDocument();
-    expect(screen.getByText(/Rouvrez le planning de saison pour modifier les contraintes/)).toBeInTheDocument();
-  });
-
-  it("verrouille Contraintes et Génération dans le rail (boutons désactivés)", async () => {
-    // Le verrou = `disabled` sur le bouton du rail. On n'assère PAS l'aria-label : une étape à la
-    // fois « terminée » ET verrouillée porte « terminée » (le ✓ prime) — `disabled` reste le signal.
-    renderWithProviders(<WizardPage />, { route: "/wizard" });
-    await screen.findByDisplayValue("SF1");
-    expect(screen.getByRole("button", { name: /Contraintes/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Génération/ })).toBeDisabled();
-  });
-
-  it("verrouille la Génération MÊME sur un club valide (le verrou n'est pas celui du blocage récap)", async () => {
-    // Club complet : le récap ne bloque PAS la génération (`generateBlocked` faux) ; si le bouton
-    // Génération reste désactivé, c'est donc bien le verrou « socle en vigueur » qui la ferme — sinon
-    // ce test ne prouverait rien de plus que le blocage récap déjà existant.
-    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true, externalRef: null }]);
+// ── « Modifier les données du club » sous un socle EN VIGUEUR (lot 5, PR 5, lignes 29 et 35) ──
+// Le socle validé (défaut du mock), en mode SAISON : un bandeau dit que le planning validé reste en
+// vigueur et que la modification n'en fait partie qu'après validation ; aucune étape n'est verrouillée
+// par le socle. La grille modifiable sous socle validé est prouvée au plus près par
+// `steps/VenuesStep.occupancy.test.tsx` (« planning validé (lot 5, PR 5) »).
+describe("mode saison, socle validé (lot 5)", () => {
+  it("le bandeau dit que le planning validé reste en vigueur, et ni Contraintes ni Génération ne sont verrouillées", async () => {
+    // Club complet : le récap ne bloque pas la génération, seul un verrou du socle la fermerait.
+    vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: null, canSplit: false, externalRef: null, externalLabels: [] }]);
     vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
-    vi.mocked(api.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
+    vi.mocked(structureApi.listCoaches).mockResolvedValue([{ id: "co1", firstName: "Ana", lastName: "B", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false, gender: "UNSPECIFIED" }]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
-    expect(await screen.findByRole("button", { name: /Génération/ })).toBeDisabled();
+
+    expect(await screen.findByText(/Le planning de saison reste en vigueur/)).toBeInTheDocument();
+    expect(screen.queryByText(/Rouvrez le planning de saison/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Contraintes/ })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Génération/ })).toBeEnabled());
   });
 
   it("SANS socle validé (état 2) : NI bandeau NI verrou (Contraintes reste ouverte)", async () => {
     socleChosen = null;
     renderWithProviders(<WizardPage />, { route: "/wizard" });
     await screen.findByDisplayValue("SF1");
-    expect(screen.queryByText(/Le planning de saison reste en vigueur/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/reste en vigueur/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Contraintes/ })).toBeEnabled();
-  });
-
-  it("étape Gymnases : socle validé, les CRÉNEAUX sont en LECTURE SEULE (ni pose ni édition) ; un clic sur la grille ne pose qu'une occupation (Q1)", async () => {
-    useWizardStore.setState({ stepId: "venues" });
-    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: false, isActive: true, externalRef: null }]);
-    vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
-    vi.mocked(api.createSlot).mockClear();
-    vi.mocked(api.createVenueOccupancy).mockClear();
-    const user = userEvent.setup();
-    renderWithProviders(<WizardPage />, { route: "/wizard" });
-
-    // La MENTION explique le verrou…
-    expect(await screen.findByText(/Les créneaux d'entraînement sont une contrainte du planning/)).toBeInTheDocument();
-    // …ni sélecteur « Créneau », ni barre de pose de créneau…
-    expect(screen.queryByRole("button", { name: WIZARD_TEXTS.placementKindSlot })).toBeNull();
-    expect(screen.queryByText(/cliquez la grille pour ajouter un créneau/)).not.toBeInTheDocument();
-    // …le créneau existant se voit mais ne s'ouvre pas (pas d'édition)…
-    expect(screen.getByText("20:30 – 22:30")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /20:30 – 22:30/ })).toBeNull();
-    // …et la case cliquée pose une occupation, jamais un créneau (plan PR 6 §0 Q1, §5).
-    await user.type(screen.getByRole("textbox", { name: WIZARD_TEXTS.occupancyLabelField }), "École");
-    await user.click(screen.getByRole("button", { name: "Lun 08:00" }));
-    await waitFor(() => expect(api.createVenueOccupancy).toHaveBeenCalledWith(expect.objectContaining({ venueId: "v1", dayOfWeek: 1, startTime: "08:00" })));
-    expect(api.createSlot).not.toHaveBeenCalled();
-    // La fiche du gymnase, elle, reste éditable (nom).
-    expect(screen.getByLabelText("Renommer le gymnase")).toBeEnabled();
   });
 
   it("étape Gymnases : SANS socle validé, la grille reste ÉDITABLE (barre de pose + cellules cliquables)", async () => {
     socleChosen = null;
     useWizardStore.setState({ stepId: "venues" });
-    vi.mocked(api.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: false, isActive: true, externalRef: null }]);
+    vi.mocked(structureApi.listVenues).mockResolvedValue([{ id: "v1", name: "Gymnase A", color: "#3498DB", canSplit: false, externalRef: null, externalLabels: [] }]);
     vi.mocked(api.listVenueSlots).mockResolvedValue([{ id: "s1", venueId: "v1", dayOfWeek: 2, startTime: "20:30", durationMinutes: 120, capacity: 1 }]);
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
@@ -515,7 +472,7 @@ describe("Wizard — le voile s'arme au GESTE, pas au montage (NR)", () => {
 
 describe("Wizard — échec de lecture fondatrice jamais rendu comme une étape vide (UXS-10)", () => {
   it("une lecture fondatrice en échec → porte unique « Le chargement a échoué » (jamais l'étape Équipes à zéro)", async () => {
-    vi.mocked(api.listTeams).mockRejectedValue(new Error("boom"));
+    vi.mocked(structureApi.listTeams).mockRejectedValue(new Error("boom"));
     renderWithProviders(<WizardPage />, { route: "/wizard" });
 
     expect(await screen.findByText("Le chargement a échoué.")).toBeInTheDocument();

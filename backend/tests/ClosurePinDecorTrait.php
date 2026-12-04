@@ -23,6 +23,7 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
@@ -111,8 +112,8 @@ trait ClosurePinDecorTrait
         $em->flush();
         $this->provisionSeasonPlan($season);
 
-        $mistral = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Mistral')->setSource('manual')->setIsActive(true);
-        $brel = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Brel')->setSource('manual')->setIsActive(true);
+        $mistral = new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Mistral')->setSource('manual')->setIsActive(true);
+        $brel = new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Brel')->setSource('manual')->setIsActive(true);
         $em->persist($mistral);
         $em->persist($brel);
         $sm1 = $this->decorTeam($club, $season, 'SM1', 1);
@@ -121,7 +122,7 @@ trait ClosurePinDecorTrait
 
         // Grille de SAISON — la période en prend COPIE à la naissance de son plan (ADR-0002).
         foreach ([[$mistral, 2, '18:00'], [$mistral, 2, '19:30'], [$mistral, 4, '18:00'], [$brel, 2, '18:00']] as [$venue, $day, $time]) {
-            $em->persist((new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())
+            $em->persist((new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(static::getContainer(), $season->getId()))
                 ->setVenueId($venue->getId())->setDayOfWeek($day)
                 ->setStartTime(new DateTimeImmutable($time))->setDurationMinutes(90)->setCapacity(1));
         }
@@ -141,6 +142,9 @@ trait ClosurePinDecorTrait
             ->setStatus(CalendarEntryStatus::ACTIVE);
         $em->persist($holiday);
         $holidayPlanId = $this->planIdOf($holiday);
+        // Des vacances ne cochent d'office que le Fanion et les équipes importantes : U13 (rang 3), qui a ses verrous
+        // dans la période, y est cochée (une équipe décochée ne part pas au moteur, lot 6 PR 8d).
+        static::getContainer()->get(PlanComposition::class)->lineOf($holidayPlanId, $u13)->setParticipating(true);
 
         $version = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setName('Vacances de mars V1')->setStatus(ScheduleStatus::COMPLETED);
@@ -172,8 +176,9 @@ trait ClosurePinDecorTrait
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId($tier)
-            ->setName($name)->setSessionsPerWeek(2)->setIsActive(true);
+            ->setName($name)->setIsActive(true);
         static::getContainer()->get(EntityManagerInterface::class)->persist($team);
+        static::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         return $team->getId();
     }

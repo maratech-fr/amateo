@@ -22,9 +22,13 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
+use App\Service\OutputCreditLedger;
 use App\Service\RequestIdContext;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\ScheduleDiagnosticsRecorder;
@@ -33,10 +37,11 @@ use App\Service\ScheduleProgressPublisher;
 use App\Service\ScheduleResultImporter;
 use App\Service\SolverMetricsMapper;
 use App\Service\SolverMetricsRecorder;
-use App\Service\StructureSnapshotter;
 use App\Service\TenantConnectionContext;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -64,7 +69,7 @@ use Symfony\Component\Mercure\HubInterface;
  *
  * Ce fichier épingle les quatre falsifications :
  *   - base : la réservation figure UNE fois, pas deux, après import → ROUGE avant la correction ;
- *   - période : idem sur `buildForPeriodPlan` (prouve que le saut vit dans `buildPayload`, partagé,
+ *   - période : idem sur `buildForPlan` (prouve que le saut vit dans `buildPayload`, partagé,
  *     et non dans le seul `findBaseSlotTemplates`) → ROUGE avant la correction ;
  *   - empreinte : `structureHashOfPlan` juste après un import == celle d'avant → ROUGE avant ;
  *   - sur-filtrage : un HARD UNKNOWN sans réservation à l'origine RESTE au payload (le MANUAL, lui,
@@ -81,6 +86,7 @@ use Symfony\Component\Mercure\HubInterface;
 final class ReservationPinsNotDoubledTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -122,7 +128,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $this->em->flush();
 
         $this->purgeCache($club, $season);
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertCount(
             1,
@@ -153,13 +159,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $this->importedReservationPin($overlay);
         $this->em->flush();
 
-        $payload = $this->builder->buildForPeriodPlan(
-            $club->getId(),
-            $season->getId(),
-            $planId,
-            $entry,
-            scheduleId: $overlay->getId(),
-        );
+        $payload = $this->builder->buildForPlan($planId, versionId: $overlay->getId());
 
         self::assertCount(
             1,
@@ -185,6 +185,8 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $base = $this->baseSchedule($club, $season);
         $this->importedPin($base, LockOrigin::MANUAL);
         $this->em->flush();
+        // Le coach que le verrou va nommer existe déjà quand l'empreinte de départ se prend : seul le verrou change.
+        $this->ensureCoachRow('99999999-9999-4999-8999-999999999999', $club->getId(), $season->getId());
 
         $this->purgeCache($club, $season);
         $before = $this->provisioner->structureHashOfPlan($this->seasonPlanIdOf($season));
@@ -245,7 +247,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $this->em->flush();
 
         $this->purgeCache($club, $season);
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertCount(
             1,
@@ -323,11 +325,12 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $this->scopeGucToClub($club->getId());
         $season = $this->em->getRepository(Season::class)->find($season->getId());
         self::assertInstanceOf(Season::class, $season);
-        $season->setLiveContextScheduleId($older->getId());
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$older->getId(), $season->getId()]);
         $this->em->flush();
         $this->purgeCache($club, $season);
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         self::assertCount(1, $this->pinsAtReservationPlacement($payload));
         $olderRow = $this->em->getRepository(Schedule::class)->find($older->getId());
@@ -397,8 +400,9 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
             new SolverMetricsMapper,
             $container->get(ClubGenerationLock::class),
             $container->get(TenantConnectionContext::class),
-            $container->get(StructureSnapshotter::class),
             $this->provisioner,
+            $container->get(OutputCreditLedger::class),
+            $container->get(PlanStates::class),
             null,
             null,
             $container->get(SolverMetricsRecorder::class),
@@ -413,7 +417,10 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $free = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName('SM2')
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $free->setId(self::FREE_TEAM_ID);
+        $this->ensureReferencedStructureOf($free);
         $this->em->persist($free);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($free->getSeasonId());
         $this->venue($club, $season);
         $this->reservation($club, $season, $schedulePlanId);
     }
@@ -487,6 +494,7 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
             ->setDurationMinutes(self::DURATION)
             ->setLockLevel(LockLevel::HARD)
             ->setLockOrigin($origin);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 
@@ -495,12 +503,13 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
         $reservation = (new Reservation)
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())
-            ->setSchedulePlanId($schedulePlanId)
+            ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setTeamId(self::TEAM_ID)
             ->setVenueId(self::VENUE_ID)
             ->setDayOfWeek(self::DAY)
             ->setStartTime(new DateTimeImmutable(self::START))
             ->setDurationMinutes(self::DURATION);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
     }
 
@@ -510,11 +519,13 @@ final class ReservationPinsNotDoubledTest extends KernelTestCase
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $team->setId(self::TEAM_ID);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
     }
 
     private function venue(Club $club, Season $season): void
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase')
+        $venue = new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase')
             ->setCanSplit(false)->setSource('manual');
         $venue->setId(self::VENUE_ID);
         $this->em->persist($venue);

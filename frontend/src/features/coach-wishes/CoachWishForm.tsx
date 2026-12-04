@@ -1,6 +1,8 @@
 import { type FormEvent, useState } from "react";
 
-import type { Coach, PriorityTier, Team, TeamCoach } from "@/features/wizard/api";
+import type { PriorityTier } from "@/features/wizard/api";
+import type { Coach, TeamCoach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
 import { Button } from "@/shared/components/ui/button";
 import { DayMultiPicker } from "@/shared/components/ui/day-multi-picker";
 import { FIELD_CLASS } from "@/shared/components/ui/field";

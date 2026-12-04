@@ -23,7 +23,8 @@ enum AuditAction: string
     // P4-320 — gestes de GRILLE et de VERROU du plan : accountability RGPD (art. 5.2) sur qui a
     // touché quoi, quand, SANS PII. `lock.changed` = pose/retrait d'un verrou (ou « Charger »,
     // agrégé en un seul événement à compteur) ; `grid.changed` = création/édition d'un créneau de
-    // grille ou d'un réglage de gymnase de période. Une suppression reste `entity.deleted`.
+    // grille, réglage de la ligne d'un gymnase ou d'une équipe dans une période, ou geste « vider » /
+    // « reprendre » la grille d'un gymnase de période. Une suppression reste `entity.deleted`.
     case LOCK_CHANGED = 'lock.changed';
     case GRID_CHANGED = 'grid.changed';
     // P2-4 — le raccourci démo du register : émission d'une session démo + remplacement
@@ -41,4 +42,10 @@ enum AuditAction: string
     case MEMBERSHIP_ROLE_REQUEST_ESCALATED = 'membership.role_request_escalated';
     case MEMBERSHIP_ROLE_GRANTED = 'membership.role_granted';
     case MEMBERSHIP_ROLE_REFUSED = 'membership.role_refused';
+    // Lot conception 3 — l'effacement d'une personne (RGPD, art. 17) par la commande de support
+    // `app:people:erase`. Détails = identifiant de la fiche, identifiants des rôles retirés, comptes.
+    case PERSON_ERASED = 'person.erased';
+    // Lot conception 6 — la tâche de nuit vide la saison quittée de ses contacts (téléphones, e-mails, adresses).
+    // Détails = identifiant de la saison et comptes, jamais un nom ni une adresse.
+    case SEASON_CONTACTS_CLEARED = 'season.contacts_cleared';
 }

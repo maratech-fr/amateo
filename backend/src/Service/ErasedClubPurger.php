@@ -5,20 +5,12 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Entity\Club;
-use App\Entity\ClubInvitation;
-use App\Entity\ClubMailboxMessage;
-use App\Entity\ClubTravelCache;
-use App\Entity\ClubUser;
-use App\Entity\Feedback;
-use App\Entity\OpponentVenueLink;
 use App\Entity\Season;
-use App\Entity\SolverMetric;
-use App\Entity\SportCategory;
-use App\Entity\TeamTag;
 use App\Enum\AuditAction;
 use App\Enum\OpponentVenueLinkSource;
 use App\Repository\OpponentVenueSuggestionRepository;
 use App\Storage\FeedbackScreenshotStorage;
+use App\Structure\FamilyCatalog;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -26,8 +18,12 @@ use Doctrine\ORM\EntityManagerInterface;
  * RGPD — purge du workspace d'un club effacé (délai de grâce échu).
  *
  * Vide TOUTES les données d'exploitation du tenant : chaque saison via
- * SeasonDataPurger (ligne Season incluse), puis les entités club-scoped sans
- * saison (TeamTag, SportCategory custom) et les memberships ClubUser.
+ * SeasonDataPurger (ligne Season incluse), puis les familles de niveau club que la
+ * déclaration range dans l'effacement ({@see FamilyCatalog::purgedWithClub()} — étiquettes,
+ * catégories, adhésions, lignes d'abonnement, télémétrie, signalements…), effacées par clubId. Une famille
+ * épargnée l'est par sa déclaration (#[Family(keptAtErasure: …)]), raison comprise.
+ * Le compte rendu CLUB_PURGED (`rowsDeleted`) compte chaque ligne effacée, y compris les
+ * créneaux et occupations d'un plan de période que la cascade emportait autrefois hors du compte.
  *
  * ÉPARGNE l'identité publique FFBB du club (décision fondateur 2026-07-11) :
  * nom, ffbbClubCode, logo, ligue/comité, contacts président/correspondant tels
@@ -45,58 +41,6 @@ final class ErasedClubPurger
 {
     use DisablesTenantFilters;
 
-    /**
-     * Tenant, VOLONTAIREMENT hors de l'effacement DIRECT — chacune avec sa raison. Le
-     * test PurgeCompletenessTest exige que toute entité tenant soit purgée (par saison
-     * via SeasonDataPurger, ou par club ici) ou nommément exclue ici.
-     *
-     * @var array<string, string> table => pourquoi
-     */
-    public const EXCLUDED_FROM_ERASURE = [
-        'audit_log' => 'accountability : l\'effacement du club ÉCRIT lui-même une ligne d\'audit (CLUB_PURGED) — le journal a sa propre rétention (app:audit:purge)',
-        'coach_wish_token' => 'part par la FK ON DELETE CASCADE de sa campagne (supprimée avec chaque saison par SeasonDataPurger)',
-    ];
-
-    /**
-     * Entités CLUB-scoped SANS saison, purgées par club_id à l'effacement RGPD (les
-     * tables tenant+saison partent, elles, par SeasonDataPurger itéré sur chaque saison).
-     * La boucle de purge itère cette constante.
-     *
-     * @var list<class-string>
-     */
-    private const PURGED_BY_CLUB = [
-        // SolverMetric est APPEND-ONLY (SA2-stats, 2026-07-18) : ni la validation ni
-        // le reset de saison ne le purgent plus. CE chemin est donc sa SEULE porte de
-        // sortie — « seule l'identité FFBB survit » doit être vrai à la lettre, et la
-        // suppression par clubId emporte tout l'historique, rattaché ou orphelin.
-        SolverMetric::class,
-        // RGPD : un club effacé ne garde pas ses signalements (P5-6). Delete par
-        // clubId, comme les autres tables club-scoped sans saison.
-        Feedback::class,
-        TeamTag::class,
-        SportCategory::class,
-        ClubUser::class,
-        // Cache de trajets club-scoped (C4) : un club effacé ne garde pas les distances
-        // dérivées de son siège. Delete par clubId, comme les autres tables sans saison.
-        ClubTravelCache::class,
-        // Appariements « libellé FBI → gymnase » club-scoped SANS saison (amendement
-        // 2026-09-20). CE chemin est leur seule porte de sortie ; le décrément du compteur
-        // partagé des liens MANUAL ({@see decrementSharedVenueChoices}) tourne AVANT ce
-        // DELETE (les liens doivent encore exister).
-        OpponentVenueLink::class,
-        // Boîte aux lettres d'un club à horloge simulée (P4-16), sans saison. La FK
-        // ON DELETE CASCADE la vide à la SUPPRESSION du club (purge prospect) ; mais
-        // l'effacement RGPD GARDE la fiche club (identité FFBB survit) → sans ce DELETE
-        // par clubId les adresses + corps d'e-mail resteraient. CE chemin en est donc
-        // la vraie porte de sortie RGPD.
-        ClubMailboxMessage::class,
-        // P4-299 — invitations en attente d'un club (club-scoped, SANS saison). La FK
-        // ON DELETE CASCADE les vide à la SUPPRESSION du club (purge prospect) ; mais
-        // l'effacement RGPD GARDE la fiche club → sans ce DELETE par clubId les adresses
-        // invitées resteraient. CE chemin en est la porte de sortie RGPD.
-        ClubInvitation::class,
-    ];
-
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly SeasonDataPurger $seasonDataPurger,
@@ -104,6 +48,7 @@ final class ErasedClubPurger
         private readonly OpponentVenueSuggestionRepository $venueSuggestions,
         private readonly OrphanAccountNotifier $orphanAccountNotifier,
         private readonly FeedbackScreenshotStorage $feedbackScreenshots,
+        private readonly FamilyCatalog $familyCatalog,
     ) {}
 
     /** @return int nombre de lignes supprimées (workspace complet) */
@@ -161,7 +106,13 @@ final class ErasedClubPurger
         // garde la ligne `feedback` ; ce geste garde le blob, invisible à ce balayage de tables.
         $this->deleteFeedbackScreenshots($clubId);
 
-        foreach (self::PURGED_BY_CLUB as $entityClass) {
+        // Les lignes de saison dont la saison n'existe plus : `season_id` n'a aucune clé
+        // étrangère, aucune purge de saison ne les voit. Effacées par clubId, enfant avant
+        // parent, AVANT les familles de club (un gymnase orphelin garderait son adresse,
+        // un coach orphelin son nom et ses contacts).
+        $deleted += $this->deleteSeasonRowsWithoutSeason($clubId);
+
+        foreach ($this->familyCatalog->purgedWithClub() as $entityClass) {
             $deleted += (int) $this->entityManager->createQueryBuilder()
                 ->delete($entityClass, 'e')
                 ->where('e.clubId = :clubId')
@@ -172,9 +123,10 @@ final class ErasedClubPurger
 
         // 3. La fiche club survit (identité publique FFBB : nom, code, logo,
         //    ligue/comité, contacts FFBB) — mais l'état d'ABONNEMENT n'est pas
-        //    de l'identité publique : plan, cycle de facturation et compteurs
-        //    sont remis à zéro (revue sécurité PR-1 — « seule l'identité FFBB
-        //    survit » doit être vrai à la lettre).
+        //    de l'identité publique : cycle de facturation et compteurs sont
+        //    remis à zéro, les lignes d'abonnement par saison sont parties avec
+        //    les familles de club ci-dessus (revue sécurité PR-1 — « seule
+        //    l'identité FFBB survit » doit être vrai à la lettre).
         //
         //    RGPD-02 (lot robustesse) — l'adresse du SIÈGE n'est PAS de l'identité
         //    publique FFBB : c'est la localisation opérationnelle saisie par le
@@ -186,7 +138,6 @@ final class ErasedClubPurger
             $club->setErasureScheduledAt(null);
             $club->setUnsubscribedAt(new DateTimeImmutable);
             $club->setOnboardingCompleted(false);
-            $club->setPlanId(null);
             $club->setBillingCycle(null);
             $club->setPlanExpiresAt(null);
             $club->setGenerationCountSeason(0);
@@ -220,13 +171,31 @@ final class ErasedClubPurger
     }
 
     /**
-     * P4-209(b) — décrémente le compteur PARTAGÉ pour chaque appariement MANUAL du club
-     * qui épingle un gymnase fédéral (`venue_external_ref` non nul), AVANT que la purge ne
-     * supprime ces liens. Sémantique identique à l'ancien décrément d'opponent_travel
-     * (MANUAL + ref effectif seuls ; le décrément est idempotent, GREATEST(0, …)). SQL brut :
-     * les lignes sont supprimées en DQL de masse juste après, on ne veut pas d'entités
-     * gérées. Tourne sous le GUC du club (RLS borne la table tenant).
+     * Efface, pour chaque famille de la purge de saison ({@see FamilyCatalog::purgedWithSeason()},
+     * enfant avant parent), les lignes du club dont la saison n'est plus en base.
      */
+    private function deleteSeasonRowsWithoutSeason(string $clubId): int
+    {
+        $seasons = $this->entityManager->createQueryBuilder()
+            ->select('s.id')
+            ->from(Season::class, 's')
+            ->where('s.clubId = :clubId')
+            ->getDQL();
+
+        $deleted = 0;
+        foreach ($this->familyCatalog->purgedWithSeason() as $entityClass) {
+            $deleted += (int) $this->entityManager->createQueryBuilder()
+                ->delete($entityClass, 'e')
+                ->where('e.clubId = :clubId')
+                ->andWhere(\sprintf('e.seasonId NOT IN (%s)', $seasons))
+                ->setParameter('clubId', $clubId)
+                ->getQuery()
+                ->execute();
+        }
+
+        return $deleted;
+    }
+
     /**
      * Détruit les captures d'écran (blobs hors table) des signalements du club, AVANT le DELETE
      * de masse de leurs lignes. Tourne sous le GUC du club (RLS borne la table tenant) ; on ne
@@ -245,6 +214,14 @@ final class ErasedClubPurger
         }
     }
 
+    /**
+     * P4-209(b) — décrémente le compteur PARTAGÉ pour chaque appariement MANUAL du club
+     * qui épingle un gymnase fédéral (`venue_external_ref` non nul), AVANT que la purge ne
+     * supprime ces liens. Sémantique identique à l'ancien décrément d'opponent_travel
+     * (MANUAL + ref effectif seuls ; le décrément est idempotent, GREATEST(0, …)). SQL brut :
+     * les lignes sont supprimées en DQL de masse juste après, on ne veut pas d'entités
+     * gérées. Tourne sous le GUC du club (RLS borne la table tenant).
+     */
     private function decrementSharedVenueChoices(string $clubId): void
     {
         /** @var list<array{opponent_organisme_code: string, venue_external_ref: string}> $rows */

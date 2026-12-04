@@ -11,6 +11,7 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Enum\ClubRole;
 use App\Enum\SeasonStatus;
+use App\Matches\FriendlyCompetitions;
 use App\Repository\SportRepository;
 use App\Service\Basketball\CategoryCatalog;
 use DateTimeImmutable;
@@ -40,6 +41,7 @@ final class ClubProvisioner
         private readonly DefaultConstraintSeeder $defaultConstraintSeeder,
         private readonly ClubLeagueWindowSeeder $clubLeagueWindowSeeder,
         private readonly OrphanAccountNotifier $orphanAccountNotifier,
+        private readonly FriendlyCompetitions $friendlyCompetitions,
     ) {}
 
     public function createClub(string $clubName, string $ara): Club
@@ -70,7 +72,7 @@ final class ClubProvisioner
         $clubUser = new ClubUser;
         $clubUser->setClubId($clubId);
         $clubUser->setUserId($userId);
-        $clubUser->setRole($role->value);
+        $clubUser->setRole($role);
         $clubUser->setIsActive($isActive);
         $this->entityManager->persist($clubUser);
 
@@ -89,10 +91,8 @@ final class ClubProvisioner
         // 2026-2027 en cours, pas une saison future. Fenêtre alignée sur le pivot
         // (15/07 → 14/07), nom « 2026-2027 » (décision fondateur 2026-07-24 :
         // jamais « 2026 » seul — ambigu sur une saison à cheval).
+        // L'inscription n'écrit aucune ligne d'abonnement : sans ligne, le club est en Découverte.
         $seasonYear = SeasonResolver::seasonYear(new DateTimeImmutable);
-        // P1-5 : la saison de naissance est réputée couverte par l'inscription —
-        // la SUIVANTE exigera le paiement (gate de bascule, SeasonTransitionService).
-        $club->setPaidSeasonYear($seasonYear);
         $season = new Season;
         $season->setClubId($club->getId());
         $season->setName(SeasonResolver::defaultSeasonName(new DateTimeImmutable($seasonYear . '-07-15')));
@@ -104,7 +104,9 @@ final class ClubProvisioner
 
         // ADR-0002 Lot A: the onboarded club's season starts with its empty
         // SEASON plan (flushed with the rest of the seed by the caller).
-        $this->schedulePlanProvisioner->ensureSeasonPlan($season);
+        $seasonPlan = $this->schedulePlanProvisioner->ensureSeasonPlan($season);
+        // Lot 7, PR 4a — « Amicaux », la compétition d'office de la saison, naît avec elle.
+        $this->friendlyCompetitions->ensureDefault($club->getId(), $season->getId());
 
         // P4-272 ① — la copie club de l'enveloppe ligue naît avec la saison
         // (recopie de la ligue effective) : le placement lit désormais CETTE
@@ -140,6 +142,6 @@ final class ClubProvisioner
         // P2-16 — les contraintes de base (« la page pas vierge »), semées à la
         // création SEULEMENT : au changement de saison le planning précédent est
         // copié, le travail est déjà prémâché. Flushées avec le reste du seed.
-        $this->defaultConstraintSeeder->seed($club, $season);
+        $this->defaultConstraintSeeder->seed($club, $season, $seasonPlan);
     }
 }

@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
-import type { PriorityTier, Team, TeamLink } from "./api";
+import type { PriorityTier, TeamLink } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { HabitsLinksDialog } from "./HabitsLinksDialog";
 
 const createLink = vi.fn();
@@ -23,7 +24,7 @@ vi.mock("./queries", () => ({
   useDeleteTeamLink: () => ({ mutate: deleteLink, isPending: false }),
 }));
 
-const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0 });
+const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 });
 const TEAMS: Team[] = [team("t1", "SM1"), team("t2", "SM2")];
 const TIERS: PriorityTier[] = [{ id: 1, label: "S", name: "Fanion", color: null }];
 
@@ -45,16 +46,16 @@ describe("HabitsLinksDialog — l'intensité d'entraînement d'une passerelle (l
     expect(screen.getByText(/infaisable/)).toBeInTheDocument();
   });
 
-  it("crée une passerelle avec l'intensité d'entraînement choisie (défaut PREFERRED, ici MANDATORY)", async () => {
+  it("crée une passerelle avec l'intensité d'entraînement choisie (défaut PREFERRED, ici « Obligatoire », rangé HARD)", async () => {
     const user = userEvent.setup();
     renderWithProviders(<HabitsLinksDialog teams={TEAMS} tiers={TIERS} onClose={vi.fn()} />);
 
     await pickListboxOption(user, "Première équipe du lien", "SM1"); // t1
     await pickListboxOption(user, "Seconde équipe du lien", "SM2"); // t2
-    await user.selectOptions(screen.getByLabelText("Intensité d'entraînement du lien"), "MANDATORY");
+    await user.selectOptions(screen.getByLabelText("Intensité de départ"), "HARD");
     await user.click(screen.getByRole("button", { name: "Ajouter la passerelle" }));
 
-    expect(createLink).toHaveBeenCalledWith({ teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "MANDATORY" });
+    expect(createLink).toHaveBeenCalledWith({ teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "HARD" });
   });
 
   it("change l'intensité d'une passerelle existante via un vrai contrôle labellisé (pas une icône)", async () => {
@@ -64,8 +65,8 @@ describe("HabitsLinksDialog — l'intensité d'entraînement d'une passerelle (l
 
     const control = screen.getByLabelText("Intensité d'entraînement, passerelle SM1 – SM2");
     expect(control).toHaveValue("PREFERRED");
-    await user.selectOptions(control, "MANDATORY");
+    await user.selectOptions(control, "HARD");
 
-    expect(updateLink).toHaveBeenCalledWith({ link: linksState.data[0], input: { trainingIntensity: "MANDATORY" } });
+    expect(updateLink).toHaveBeenCalledWith({ link: linksState.data[0], input: { trainingIntensity: "HARD" } });
   });
 });

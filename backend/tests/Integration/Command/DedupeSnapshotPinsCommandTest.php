@@ -7,6 +7,7 @@ namespace App\Tests\Integration\Command;
 use App\Command\DedupeSnapshotPinsCommand;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -16,13 +17,19 @@ use App\Entity\Venue;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Integration\ReservationPinsNotDoubledTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -58,6 +65,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 final class DedupeSnapshotPinsCommandTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -148,6 +156,35 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
         self::assertNotNull($doubled);
         self::assertCount(3, $doubled->getSnapshotData()['slotTemplates'], 'en dry-run le snapshot doublé n’est pas nettoyé');
         self::assertSame($f['doubledHash'], $doubled->getSnapshotHash(), 'en dry-run le hash n’est pas recalculé');
+    }
+
+    /**
+     * Lot 5, PR 2 — le recalcul passe par le point d'entrée unique de l'empreinte, avec la règle de trajet que la
+     * version a vue (sa copie du froid) : un club à règle NON par défaut, structure inchangée, n'est pas périmé après la
+     * commande. Avec la seule empreinte de la demande, rejouer la commande ferait paraître périmés ses plannings.
+     */
+    public function testAVersionWithANonDefaultTravelRuleIsNotStaleAfterTheCommand(): void
+    {
+        $f = $this->seedLegacyVersion();
+        $this->scopeGucToClub($f['clubId']);
+        $this->em->persist((new ImplicitRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])->setSchedulePlanId($f['planId'])
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(35, 20)));
+        $this->em->flush();
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($this->reloadLegacy($f), $states->capture($f['planId']));
+        $this->em->flush();
+        self::assertNotNull($states->travelRuleOfVersion($f['scheduleId']), 'témoin : la copie porte la règle de trajet');
+
+        $this->runCommand([])->assertCommandIsSuccessful();
+
+        // La commande rend le contexte du club en fin de passe : la version se relit d'abord, ce qui le remet.
+        $rehashed = $this->reloadLegacy($f)->getSnapshotHash();
+        $this->purgeCache($f);
+        self::assertSame(
+            self::getContainer()->get(SchedulePlanProvisioner::class)->structureHashOfPlan($f['planId']),
+            $rehashed,
+            'règle de trajet non par défaut, structure inchangée : la version recalculée n\'est pas périmée',
+        );
     }
 
     /** Une version d'avant le correctif, structure inchangée, n'est plus vue comme périmée après passage. */
@@ -348,7 +385,7 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
         $this->em->flush();
 
         $this->seedTeam($club->getId(), $season->getId(), self::TEAM_ID, 'Seniors A');
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Platane')
+        $venue = new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Platane')
             ->setCanSplit(false)->setSource('manual');
         $venue->setId(self::VENUE_ID);
         $this->em->persist($venue);
@@ -365,7 +402,7 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
 
         $f = ['clubId' => $club->getId(), 'seasonId' => $season->getId(), 'planId' => $planId];
         $this->purgeCache($f);
-        $snapshot = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($club->getId(), $season->getId());
+        $snapshot = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
         self::assertContains('NONE', array_column($snapshot['slotTemplates'], 'lockLevel'), 'témoin : le snapshot d\'avant le correctif compte la séance du solveur');
         if (null !== $contractVersion) {
             $snapshot['version'] = $contractVersion;
@@ -387,6 +424,8 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $team->setId($id);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
     }
 
     /** @param array{clubId: string, seasonId: string, scheduleId: string} $f */
@@ -431,8 +470,10 @@ final class DedupeSnapshotPinsCommandTest extends KernelTestCase
         $this->em->flush();
 
         // La réservation durable dont le template HARD/RESERVATION est né à l'import.
+        $this->ensureTeamRow(self::TEAM_ID, $club->getId(), $season->getId());
+        $this->ensureVenueRow(self::VENUE_ID, $club->getId(), $season->getId());
         $reservation = (new Reservation)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setSchedulePlanId(null)->setTeamId(self::TEAM_ID)->setVenueId(self::VENUE_ID)
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setTeamId(self::TEAM_ID)->setVenueId(self::VENUE_ID)
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90);
         $this->em->persist($reservation);
         $this->em->flush();

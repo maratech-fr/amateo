@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\CoachResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\CoachInput;
 use App\Entity\Coach;
 use App\Enum\CoachGender;
@@ -13,6 +15,8 @@ use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\HttpFoundation\Exception\JsonException;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -27,6 +31,8 @@ class CoachStateProcessor extends AbstractStateProcessor
         SeasonAccessGuard $seasonAccessGuard,
         ManagementAccessGuard $managementAccessGuard,
         private readonly CoachWishCampaignTokenSync $tokenSync,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -36,23 +42,28 @@ class CoachStateProcessor extends AbstractStateProcessor
         return Coach::class;
     }
 
-    /** Le coach parti, le suivant répond pour ses équipes dans les collectes ouvertes. */
+    /**
+     * La suppression tient les deux verrous du club, de la cascade à l'écriture (lot 6, PR 2,
+     * {@see StructureDeletionGate}). Le coach parti, le suivant répond pour ses équipes dans les collectes ouvertes.
+     */
     protected function processDelete(array $uriVariables, ?string $clubId): void
     {
         $coach = $this->entityManager->find(Coach::class, $uriVariables['id'] ?? null);
         $coachClubId = $coach?->getClubId();
         $seasonId = $coach?->getSeasonId();
 
-        parent::processDelete($uriVariables, $clubId);
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
 
         if (null !== $coachClubId && null !== $seasonId) {
             $this->tokenSync->syncSeason($coachClubId, $seasonId);
         }
     }
 
+    /** Lot 6, PR 2 — un coach dont quelque chose dépend se supprime en confirmant l'annonce (jeton). */
     protected function cascadeBeforeDelete(object $entity): void
     {
         if ($entity instanceof Coach) {
+            $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forCoach($entity));
             $this->cascadeDeleter?->purgeChildrenOfCoach($entity);
         }
     }
@@ -63,17 +74,9 @@ class CoachStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): Coach
     {
         $entity = new Coach;
-        if (null !== $input->firstName) {
-            $entity->setFirstName($input->firstName);
-        }
         // last_name is NOT NULL in the schema; a coach may have only a first name.
+        $this->writeIdentity($entity, $input);
         $entity->setLastName($input->lastName ?? '');
-        if (null !== $input->email) {
-            $entity->setEmail($input->email);
-        }
-        if (null !== $input->phone) {
-            $entity->setPhone($input->phone);
-        }
         if (null !== $input->maxDaysOverride) {
             // P4-51 — 0 = « retirer le plafond ». Le PUT étant partiel (null = inchangé),
             // null ne peut pas porter le retrait : sans ce cas, un champ vidé à l'écran
@@ -88,9 +91,6 @@ class CoachStateProcessor extends AbstractStateProcessor
         }
         if (null !== $input->isVehicled) {
             $entity->setIsVehicled($input->isVehicled);
-        }
-        if (null !== $input->gender) {
-            $entity->setGender(CoachGender::from($input->gender));
         }
 
         return $entity;
@@ -102,17 +102,10 @@ class CoachStateProcessor extends AbstractStateProcessor
      */
     protected function updateEntityFromInput(object $entity, object $input): void
     {
-        if (null !== $input->firstName) {
-            $entity->setFirstName($input->firstName);
-        }
+        // L'identité s'écrit sur la ligne du coach : elle ne vaut que pour sa saison.
+        $this->writeIdentity($entity, $input);
         if (null !== $input->lastName) {
             $entity->setLastName($input->lastName);
-        }
-        if (null !== $input->email) {
-            $entity->setEmail($input->email);
-        }
-        if (null !== $input->phone) {
-            $entity->setPhone($input->phone);
         }
         if (null !== $input->maxDaysOverride) {
             // P4-51 — 0 = « retirer le plafond ». Le PUT étant partiel (null = inchangé),
@@ -129,9 +122,6 @@ class CoachStateProcessor extends AbstractStateProcessor
         if (null !== $input->isVehicled) {
             $entity->setIsVehicled($input->isVehicled);
         }
-        if (null !== $input->gender) {
-            $entity->setGender(CoachGender::from($input->gender));
-        }
     }
 
     /**
@@ -140,5 +130,50 @@ class CoachStateProcessor extends AbstractStateProcessor
     protected function mapEntityToOutput(object $entity): CoachResource
     {
         return CoachResource::fromEntity($entity);
+    }
+
+    /**
+     * Prénom et genre : null = inchangé. Mail et téléphone : absents du corps = inchangés, envoyés à
+     * null ou vides = effacés (le gestionnaire vide le champ à l'écran). Le nom de famille, l'appelant le décide.
+     */
+    private function writeIdentity(Coach $coach, CoachInput $input): void
+    {
+        $sent = $this->sentFields();
+        if (null !== $input->firstName) {
+            $coach->setFirstName($input->firstName);
+        }
+        if (null !== $input->email || \array_key_exists('email', $sent)) {
+            $coach->setEmail($this->blankToNull($input->email));
+        }
+        if (null !== $input->phone || \array_key_exists('phone', $sent)) {
+            $coach->setPhone($this->blankToNull($input->phone));
+        }
+        if (null !== $input->gender) {
+            $coach->setGender(CoachGender::from($input->gender));
+        }
+    }
+
+    /**
+     * Les champs que le corps de la requête porte : `CoachInput` met à null un champ absent comme un
+     * champ envoyé à null, seul le corps brut les distingue.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function sentFields(): array
+    {
+        $request = $this->requestStack->getCurrentRequest();
+        if (!$request instanceof Request || '' === $request->getContent()) {
+            return [];
+        }
+        try {
+            return $request->toArray();
+        } catch (JsonException) {
+            return [];
+        }
+    }
+
+    private function blankToNull(?string $value): ?string
+    {
+        return null === $value || '' === trim($value) ? null : $value;
     }
 }

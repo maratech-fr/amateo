@@ -12,6 +12,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\ConstraintInput;
 use App\Entity\Constraint;
 use App\State\Processor\ConstraintStateProcessor;
@@ -27,6 +30,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Delete,
 ], input: ConstraintInput::class, paginationEnabled: true, paginationItemsPerPage: 30, provider: ConstraintStateProvider::class, processor: ConstraintStateProcessor::class)]
 #[ApiFilter(SearchFilter::class, properties: ['scope' => 'exact', 'family' => 'exact', 'ruleType' => 'exact'])]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class ConstraintResource
 {
     #[Groups(['read'])]
@@ -81,6 +85,18 @@ class ConstraintResource
     #[Groups(['read'])]
     public int $sortOrder = 0;
 
+    /** Le planning qui range la règle : le planning de saison, ou une période pour une copie. */
+    #[Groups(['read'])]
+    public string $schedulePlanId = '';
+
+    /** La règle du planning de saison dont une copie de période est née ; null hors copie. */
+    #[Groups(['read'])]
+    public ?string $copiedFromId = null;
+
+    /** Vrai pour une règle datée : elle vit sur son entrée de calendrier et vaut pour chacune de ses semaines. */
+    #[Groups(['read'])]
+    public bool $dated = false;
+
     /**
      * Ce que l'enregistrement d'une fermeture de gymnase a retiré des plannings de période (verrous
      * et réservations au gymnase fermé, ces jours-là) ; null hors de ce geste.
@@ -110,6 +126,9 @@ class ConstraintResource
         $dto->calendarEntryId = $entity->getCalendarEntryId();
         $dto->isActive = $entity->getIsActive();
         $dto->sortOrder = $entity->getSortOrder();
+        $dto->schedulePlanId = $entity->getSchedulePlanId();
+        $dto->copiedFromId = $entity->getCopiedFromId();
+        $dto->dated = null !== $entity->getCalendarEntryId();
 
         return $dto;
     }

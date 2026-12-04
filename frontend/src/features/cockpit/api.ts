@@ -2,6 +2,7 @@ import { HTTPError } from "ky";
 
 import { api } from "@/shared/api/client";
 import { collectionAll } from "@/shared/api/collection";
+import type { DeletionImpact } from "@/shared/api/deletionImpact";
 import { errorMessage } from "@/shared/lib/errorMessage";
 
 /**
@@ -104,8 +105,6 @@ export interface SchedulePlan {
   startDate: string;
   calendarEntryId: string | null;
   chosenScheduleId: string | null;
-  /** Period-editable structure: has this plan's team selection been configured once (seed guard)? */
-  teamSelectionInitialized: boolean;
   /**
    * PR2 « Modifier les dates d'une fermeture » — 4 champs SERVIS par SchedulePlanResource (rail #1283).
    * Optionnels : seul un plan CLOSURE les porte, le front les LIT (règle d'or), il ne décide RIEN.
@@ -131,6 +130,12 @@ export interface SchedulePlan {
   autoValidated?: boolean;
   alert?: PlanAlert | null;
   radarDismissed?: boolean;
+  /**
+   * Chantier « bulle », PR 2 — CALCULÉ par le serveur, pour tout plan (saison comprise) : la structure du club a
+   * changé pour ce planning, il est « à revoir » (faux pour une période terminée). Éteint par « Ne pas retravailler le
+   * planning » ou une version réussie née après.
+   */
+  structureChanged?: boolean;
 }
 
 export type PlanAlertKind = "auto_validated" | "started_without_plan";
@@ -290,7 +295,14 @@ export const createCalendarEntry = (json: Record<string, unknown>): Promise<Cale
   api.post("calendar_entries", { json }).json();
 
 /** 204 sans corps : jamais de `.json()` (ky lèverait sur `JSON.parse('')` et un succès passerait pour un échec). */
-export const deleteCalendarEntry = (id: string): Promise<void> => api.delete(`calendar_entries/${id}`).then(() => undefined);
+export const deleteCalendarEntry = (id: string, confirm?: string): Promise<void> =>
+  api.delete(`calendar_entries/${id}`, undefined === confirm || "" === confirm ? undefined : { searchParams: { confirm } }).then(() => undefined);
+
+/**
+ * Lot 6, PR 9 — ce que supprimer cette période emporte, annoncé par le serveur : le planning validé (le sien ou celui
+ * d'une semaine) qui sera effacé. `strong` → la suppression exige `confirmToken` ({@link deleteCalendarEntry}).
+ */
+export const getCalendarEntryDeletionImpact = (id: string): Promise<DeletionImpact> => api.get(`calendar_entries/${id}/deletion-impact`).json();
 
 /**
  * D3 v1 PR-2 — RE-DATER une racine fermeture à plan (PUT). Corps MINIMAL mais complet : le DTO
@@ -430,7 +442,7 @@ export const getPlannedWindows = async (params: { start: string; end: string; en
  * `endDate` la fenêtre de la ligne, `label` la phrase française PRÊTE À AFFICHER (aucune reformulation
  * front — règle d'or). Les kinds connus aujourd'hui ; un kind inconnu retombe sur une présentation neutre.
  */
-export type ClosureWindowEffectKind = "convert" | "birth_copy" | "holiday_pause" | "vanish" | "shift" | "regenerate";
+export type ClosureWindowEffectKind = "convert" | "birth_copy" | "holiday_pause" | "shift" | "regenerate";
 
 export interface ClosureWindowEffect {
   kind: ClosureWindowEffectKind;
@@ -442,13 +454,12 @@ export interface ClosureWindowEffect {
 /**
  * L'aperçu SERVI par `POST /schedule_plans/{id}/window-preview` (lecture pure). `summary` = la phrase
  * de synthèse annoncée dans la région live ; `effects` = les lignes (ordre chronologique serveur, non
- * re-trié côté front) ; `futurePlansWarning` = des plannings de période FUTURS seraient balayés ;
+ * re-trié côté front) ;
  * `token` = l'état que l'apply renverra (recalculé sous verrous côté serveur → 409 s'il a péri).
  */
 export interface ClosureWindowPreview {
   token: string;
   summary: string;
-  futurePlansWarning: boolean;
   effects: ClosureWindowEffect[];
   /** Fermetures de gymnase (C3bis) — ce que confirmer retirerait des plans qui gouvernent les jours nouveaux. */
   pinRemoval?: PinRemoval | null;

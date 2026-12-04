@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Repository\MatchConstraintRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -34,6 +38,7 @@ use Doctrine\ORM\Mapping as ORM;
  * peut s'interdire plusieurs gymnases), et deux règles club peuvent se recouvrir sans
  * être un doublon.
  */
+#[Family(Level::SEASON, cold: [], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: MatchConstraintRepository::class)]
 #[ORM\Table(name: 'match_constraint')]
 #[ORM\Index(name: 'idx_match_constraint_club_season', columns: ['club_id', 'season_id'])]
@@ -65,10 +70,12 @@ class MatchConstraint implements TenantOwnedInterface
     private ConstraintScope $scope = ConstraintScope::CLUB;
 
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(Team::class, OnDelete::DELETE)]
+    #[RefersTo(Coach::class, OnDelete::DELETE)]
     private ?string $scopeTargetId = null;
 
-    #[ORM\Column(length: 20, enumType: ConstraintRuleType::class)]
-    private ConstraintRuleType $ruleType = ConstraintRuleType::HARD;
+    #[ORM\Column(length: 20, enumType: RuleIntensity::class)]
+    private RuleIntensity $ruleType = RuleIntensity::HARD;
 
     /**
      * Jours ISO couverts par la règle (1=lundi..7=dimanche), plusieurs par règle.
@@ -85,6 +92,7 @@ class MatchConstraint implements TenantOwnedInterface
     private ?DateTimeImmutable $kickoffMax = null;
 
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(Venue::class, OnDelete::DELETE)]
     private ?string $venueId = null;
 
     public function __construct()
@@ -176,12 +184,12 @@ class MatchConstraint implements TenantOwnedInterface
         return $this;
     }
 
-    public function getRuleType(): ConstraintRuleType
+    public function getRuleType(): RuleIntensity
     {
         return $this->ruleType;
     }
 
-    public function setRuleType(ConstraintRuleType $ruleType): self
+    public function setRuleType(RuleIntensity $ruleType): self
     {
         $this->ruleType = $ruleType;
 

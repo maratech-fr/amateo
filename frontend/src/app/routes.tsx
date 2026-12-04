@@ -229,6 +229,11 @@ export const routes: RouteObject[] = [
             lazy: async () => ({ Component: (await import("@/features/club/ClubPage")).ClubPage }),
           },
           {
+            // « Structure du club » : équipes, gymnases et personnes, hors de tout planning (`?onglet=`).
+            path: "/structure",
+            lazy: async () => ({ Component: (await import("@/features/structure/StructurePage")).StructurePage }),
+          },
+          {
             path: "/profile",
             lazy: async () => ({ Component: (await import("@/features/profile/ProfilePage")).ProfilePage }),
           },

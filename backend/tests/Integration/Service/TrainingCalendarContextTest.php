@@ -10,17 +10,19 @@ use App\Entity\Constraint;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\TrainingCalendarContext;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,6 +42,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class TrainingCalendarContextTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -80,8 +83,8 @@ final class TrainingCalendarContextTest extends KernelTestCase
             ->setName('V1')->setStatus(ScheduleStatus::COMPLETED);
         $this->linkSeededSchedule($version, $holiday->getId());
         $this->choosePlanVersion($version);
-        $this->em->persist((new VenuePeriodOverride)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($planId)->setVenueId($this->mistral->getId())->setDayOverrides([2 => 'OPEN']));
+        self::getContainer()->get(PlanComposition::class)->ensureLines($this->season->getId());
+        self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$this->mistral->getId()]->setDayOverrides([2 => 'OPEN']);
         $this->em->flush();
 
         $periods = $this->context->load($this->season->getId())['activePeriods'];
@@ -147,8 +150,7 @@ final class TrainingCalendarContextTest extends KernelTestCase
 
     private function venue(string $name): Venue
     {
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName($name)->setSource('manual')->setIsActive(true);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name)->setIsActive(true);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -177,9 +179,9 @@ final class TrainingCalendarContextTest extends KernelTestCase
 
     private function attachClosure(CalendarEntry $entry, Venue $venue, string $start, string $end): void
     {
-        $constraint = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+        $constraint = (new Constraint)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName($entry->getTitle())->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);

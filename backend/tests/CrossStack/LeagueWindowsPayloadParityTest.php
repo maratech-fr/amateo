@@ -16,7 +16,9 @@ use App\Entity\User;
 use App\Enum\Gender;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLevel;
+use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -194,9 +196,10 @@ final class LeagueWindowsPayloadParityTest extends KernelTestCase
         $team->setName('T' . substr($this->uuid(), 0, 6));
         $team->setLevel(TeamLevel::REGIONAL);
         $team->setGender(Gender::M);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         return $team;
     }
@@ -283,6 +286,7 @@ final class LeagueWindowsPayloadParityTest extends KernelTestCase
         $season->setEndDate(new DateTimeImmutable('2026-06-30'));
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $sport = new Sport;
         $sport->setName('Basketball');

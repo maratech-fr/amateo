@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace App\Tests\Unit\Service;
 
-use App\Entity\MatchConstraint;
 use App\Entity\Team;
 use App\Entity\TeamMatchHabit;
-use App\Enum\ConstraintRuleType;
-use App\Enum\ConstraintScope;
 use App\Enum\MatchWeek;
+use App\Enum\RuleIntensity;
 use App\Service\ClubRuleCoherenceChecker;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
@@ -29,7 +27,7 @@ final class ClubRuleCoherenceCheckerTest extends TestCase
     {
         // « Pas après 21h » le samedi ; le créneau idéal des U13M (semaine A) est
         // samedi 21:30 → il HEURTE la règle. Les deux projections le signalent.
-        $rule = $this->rule('rule-1', ConstraintRuleType::HARD, [6], null, '21:00');
+        $rule = $this->rule('rule-1', RuleIntensity::HARD, [6], null, '21:00');
         $team = $this->team('team-1', 'U13M');
         $habit = $this->habit('habit-1', 'team-1', 6, '21:30', MatchWeek::A);
 
@@ -49,7 +47,7 @@ final class ClubRuleCoherenceCheckerTest extends TestCase
 
     public function testAConformingOrOffDayIdealSlotNeverCollides(): void
     {
-        $rule = $this->rule('rule-1', ConstraintRuleType::HARD, [6], null, '21:00');
+        $rule = $this->rule('rule-1', RuleIntensity::HARD, [6], null, '21:00');
         $team = $this->team('team-1', 'U13M');
         // Conforme (samedi 20:00) ET hors jour couvert (dimanche 21:30) → aucune collision.
         $conforming = $this->habit('habit-1', 'team-1', 6, '20:00', MatchWeek::A);
@@ -64,7 +62,7 @@ final class ClubRuleCoherenceCheckerTest extends TestCase
     public function testAPreferredRuleAlsoAlerts(): void
     {
         // L'alerte de cohérence vaut pour HARD OU PREFERRED (décision fondateur).
-        $rule = $this->rule('rule-1', ConstraintRuleType::PREFERRED, [6], null, '21:00');
+        $rule = $this->rule('rule-1', RuleIntensity::PREFERRED, [6], null, '21:00');
         $team = $this->team('team-1', 'U13M');
         $habit = $this->habit('habit-1', 'team-1', 6, '21:30', MatchWeek::B);
 
@@ -81,18 +79,18 @@ final class ClubRuleCoherenceCheckerTest extends TestCase
 
     /**
      * @param list<int> $days
+     *
+     * @return array{id: string, ruleType: string, daysOfWeek: list<int>, kickoffMin: ?string, kickoffMax: ?string}
      */
-    private function rule(string $id, ConstraintRuleType $type, array $days, ?string $min, ?string $max): MatchConstraint
+    private function rule(string $id, RuleIntensity $type, array $days, ?string $min, ?string $max): array
     {
-        $rule = new MatchConstraint;
-        $rule->setId($id);
-        $rule->setScope(ConstraintScope::CLUB);
-        $rule->setRuleType($type);
-        $rule->setDaysOfWeek($days);
-        $rule->setKickoffMin(null === $min ? null : new DateTimeImmutable($min));
-        $rule->setKickoffMax(null === $max ? null : new DateTimeImmutable($max));
-
-        return $rule;
+        return [
+            'id' => $id,
+            'ruleType' => $type->value,
+            'daysOfWeek' => $days,
+            'kickoffMin' => $min,
+            'kickoffMax' => $max,
+        ];
     }
 
     private function team(string $id, string $name): Team

@@ -6,9 +6,19 @@ namespace App\Entity;
 
 use App\Enum\CoachGender;
 use App\Repository\CoachRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\PersonIdentity;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
+/**
+ * Un coach d'une saison : son identité (prénom, nom, mail, téléphone, genre) et ses options de planning
+ * (plafond de jours, salarié, véhiculé, actif). La personne appartient à la saison : « Préparer la saison
+ * suivante » recopie la ligne, aucun lien ne relie deux saisons ; supprimer le coach supprime son identité
+ * de la saison.
+ */
+#[Family(Level::SEASON, cold: [], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: CoachRepository::class)]
 #[ORM\Table(name: 'coach')]
 #[ORM\Index(name: 'idx_coach_club_season', columns: ['club_id', 'season_id'])]
@@ -36,16 +46,21 @@ class Coach implements TenantOwnedInterface
     private string $seasonId;
 
     #[ORM\Column(type: 'string', length: 120)]
-    private string $firstName;
+    private string $firstName = '';
 
+    /** Vide si le coach n'a été saisi que par son prénom. */
     #[ORM\Column(type: 'string', length: 120)]
-    private string $lastName;
+    private string $lastName = '';
 
     #[ORM\Column(type: 'string', length: 180, nullable: true)]
     private ?string $email = null;
 
     #[ORM\Column(type: 'string', length: 40, nullable: true)]
     private ?string $phone = null;
+
+    /** Genre pour accorder les libellés désignant la personne ; jamais envoyé au moteur. */
+    #[ORM\Column(length: 12, enumType: CoachGender::class, options: ['default' => 'UNSPECIFIED'])]
+    private CoachGender $gender = CoachGender::UNSPECIFIED;
 
     #[ORM\Column(type: 'smallint', nullable: true)]
     private ?int $maxDaysOverride = null;
@@ -63,14 +78,6 @@ class Coach implements TenantOwnedInterface
      */
     #[ORM\Column(type: 'boolean', options: ['default' => false])]
     private bool $isVehicled = false;
-
-    /**
-     * P4-311 — genre pour accorder les libellés désignant la personne (joueur·euse…).
-     * Non nulle, défaut UNSPECIFIED (double forme) : rien à saisir à la création, les
-     * coachs existants deviennent « non précisé ». Jamais envoyé au moteur (présentation).
-     */
-    #[ORM\Column(length: 12, enumType: CoachGender::class, options: ['default' => 'UNSPECIFIED'])]
-    private CoachGender $gender = CoachGender::UNSPECIFIED;
 
     public function __construct()
     {
@@ -199,6 +206,30 @@ class Coach implements TenantOwnedInterface
         return $this;
     }
 
+    public function getGender(): CoachGender
+    {
+        return $this->gender;
+    }
+
+    public function setGender(CoachGender $gender): self
+    {
+        $this->gender = $gender;
+
+        return $this;
+    }
+
+    /** L'identité de ce coach dans sa saison. */
+    public function identity(): PersonIdentity
+    {
+        return new PersonIdentity(
+            firstName: $this->firstName,
+            lastName: $this->lastName,
+            email: $this->email,
+            phone: $this->phone,
+            gender: $this->gender,
+        );
+    }
+
     public function getMaxDaysOverride(): ?int
     {
         return $this->maxDaysOverride;
@@ -248,18 +279,6 @@ class Coach implements TenantOwnedInterface
     public function setIsVehicled(bool $isVehicled): self
     {
         $this->isVehicled = $isVehicled;
-
-        return $this;
-    }
-
-    public function getGender(): CoachGender
-    {
-        return $this->gender;
-    }
-
-    public function setGender(CoachGender $gender): self
-    {
-        $this->gender = $gender;
 
         return $this;
     }

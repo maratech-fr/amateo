@@ -23,7 +23,7 @@ const deleteReservationAsyncMock = vi.hoisted(() => vi.fn(() => Promise.resolve(
 const { recapLayer, anchorState, storeState, constraintsState, constraintsArg, constraintsByEntry, calendarEntryState, calendarEntryById, conflictsState } = vi.hoisted(() => ({
   anchorState: { value: { state: "period", planId: "plan-1" } as { state: string; planId: string | null } },
   storeState: { value: { mode: "season", calendarEntryId: null } as { mode: string; calendarEntryId: string | null } },
-  // P2-22 / P2-59 — les contraintes affichées (D4) + le dernier id passé à useWizardConstraints.
+  // P2-22 / P2-59 — les contraintes affichées (D4) + le dernier id passé à useEntryConstraints.
   constraintsState: { data: [] as Array<Record<string, unknown>> },
   constraintsArg: { value: undefined as string | null | undefined },
   // P2-59 — genèses/faits lus PAR entrée : la semaine pour ses genèses, la mère pour ses faits.
@@ -50,27 +50,17 @@ const { recapLayer, anchorState, storeState, constraintsState, constraintsArg, c
 vi.mock("@/features/cockpit/queries", () => ({
   useSchedulePlanForEntry: () => ({ data: { id: "plan-1" }, isLoading: false }),
   usePeriodAnchor: () => anchorState.value,
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
   useCalendarEntry: (id: string | null) => ({ data: null != id && id in calendarEntryById.map ? calendarEntryById.map[id] : calendarEntryState.data }),
   useEntryConflicts: () => ({ data: conflictsState.data, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("../queries", () => ({
-  useWizardTeams: () => ({
-    data: [
-      { id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 3, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
-      { id: "t2", name: "Fanion", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
-    ],
-  }),
-  useWizardVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, isActive: true }] }),
   // P2-15 : le récap compte la COUCHE courante (période ou socle).
   useActiveVenues: () => ({ venues: recapLayer.venues, disabledIds: new Set<string>(), layerRead: recapLayer.venuesRead }),
   useActiveTeams: () => ({ teams: recapLayer.teams, pausedIds: new Set(recapLayer.pausedIds), layerRead: recapLayer.teamsRead }),
   useGridSlots: () => ({ data: recapLayer.slots }),
   useVenueSlots: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
-  useWizardCoachPlayers: () => ({ data: [] }),
-  useWizardTeamCoaches: () => ({ data: [] }),
-  useWizardConstraints: (entryId?: string | null, enabled = true) => {
+  useEntryConstraints: (entryId?: string | null, enabled = true) => {
     constraintsArg.value = entryId;
     if (false === enabled) {
       return { data: [] };
@@ -91,6 +81,25 @@ vi.mock("../queries", () => ({
       { id: 3, label: "B", name: "Moyenne", color: null },
     ],
   }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+  useCoachPlayers: () => ({ data: [] }),
+  useTeamCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({
+    data: [
+      { id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 3, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
+      { id: "t2", name: "Fanion", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
+    ],
+  }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, isActive: true }] }),
 }));
 // D2/D3 (lot 2) — le verdict du récap porte désormais `errors` (blocages), `warnings` et des
 // notices TYPÉES (créneaux partagés). RecapStep les rend dans l'accordéon d'alertes en haut.

@@ -4,6 +4,7 @@ import { HTTPError } from "ky";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EntryConflictsResponse, SchedulePlan } from "@/features/cockpit/api";
+import { COCKPIT_TEXTS } from "@/features/cockpit/texts";
 import { frDateNumericNoYear } from "@/shared/lib/date";
 import { errorMessage } from "@/shared/lib/errorMessage";
 import { SESSION_TEXTS } from "@/shared/session/texts";
@@ -11,7 +12,10 @@ import { useToastStore } from "@/shared/stores/toastStore";
 import { renderWithProviders, visibleTextOccurrences } from "@/test/utils";
 
 import { stalenessMessage } from "./lib/staleness";
-import { createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTeams, getTrainingSlots, getVenues, listSchedules, loadLocks, lockSlot, moveSlot, MoveRejectedError, OverlaysExistError, placeSlot, removeSlot, reopenSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { placedConflictLabel } from "./lib/placedConflictLabel";
+import { placedRelayLabel } from "./lib/placedRelayLabel";
+import { applyPendingChanges, createOverlayVersion, EngineTimeoutError, EngineVerificationInterruptedError, fillSchedule, GenerationInProgressError, getDiagnostics, getPendingChanges, getPendingImpact, getPlacedConflicts, getSlots, getSocleDeviation, getStructureHash, getTrainingSlots, listSchedules, loadVersion, lockSlot, moveSlot, MoveRejectedError, placeSlot, removeSlot, reworkSchedule, SlotEditError, TargetLockedError, validateSchedule } from "./api";
+import { listTeams, listVenues } from "@/shared/structure/api";
 import { regenerate } from "./api";
 import type { Schedule } from "./api";
 import { PlanningPage } from "./PlanningPage";
@@ -37,21 +41,6 @@ async function takePlaceOnU13(user: ReturnType<typeof userEvent.setup>): Promise
 }
 
 vi.mock("./api", () => {
-  // A real error class so PlanningPage's `error instanceof OverlaysExistError`
-  // escalation branch fires from the mocked reopen/validate rejections.
-  class OverlaysExistError extends Error {
-    public count: number;
-    public overlays: unknown[];
-    public coachWishCount: number;
-
-    constructor(count: number, overlays: unknown[], coachWishCount = 0) {
-      super("overlays");
-      this.name = "OverlaysExistError";
-      this.count = count;
-      this.overlays = overlays;
-      this.coachWishCount = coachWishCount;
-    }
-  }
   // F2b : mêmes classes réelles pour que `error instanceof …` branche depuis un moveSlot moqué.
   class MoveRejectedError extends Error {
     public violations: { rule: string; message: string; conflictingTeamId?: string | null; teamId?: string | null; coachId?: string | null; venueId?: string | null; dayOfWeek?: number | null; startTime?: string | null }[];
@@ -108,8 +97,15 @@ vi.mock("./api", () => {
       this.name = "VerdictAbandonedError";
     }
   }
+  // Lot 5, PR 6 : classe réelle pour le garde `error instanceof ChangesToConfirmError` des hooks de validation.
+  class ChangesToConfirmError extends Error {
+    constructor() {
+      super("changes_to_confirm");
+      this.name = "ChangesToConfirmError";
+    }
+  }
   return {
-  OverlaysExistError,
+  ChangesToConfirmError,
   MoveRejectedError,
   GenerationInProgressError,
   TargetLockedError,
@@ -117,7 +113,7 @@ vi.mock("./api", () => {
   EngineTimeoutError,
   EngineVerificationInterruptedError,
   VerdictAbandonedError,
-  reopenSchedule: vi.fn(),
+  reworkSchedule: vi.fn(() => Promise.resolve({ id: "work-1" })),
   fillSchedule: vi.fn(() => Promise.resolve({ id: "sched-fill" })),
   listSchedules: vi.fn(() => Promise.resolve([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" }])),
   getSlots: vi.fn(() =>
@@ -130,10 +126,15 @@ vi.mock("./api", () => {
   getSocleDeviation: vi.fn(() => Promise.resolve({ socleScheduleId: "socle", window: { startDate: "2026-09-07", endDate: "2026-09-13" }, moved: [], unplaced: [], changedSlotIds: [], teams: [], ranks: [] })),
   // P4-266 — l'empreinte de structure servie par plan. Par défaut `null` : aucune cause de
   // péremption dérivée, « Régénérer » non grisé. Les cas dédiés surchargent.
-  getStructureHash: vi.fn(() => Promise.resolve({ currentStructureHash: null })),
+  getStructureHash: vi.fn(() => Promise.resolve({ currentStructureHash: null, unsavedSettings: false })),
+  // Lot 5, PR 5 : ce qui attend la validation du planning de saison. Par défaut rien ; les cas dédiés surchargent.
+  getPendingChanges: vi.fn(() => Promise.resolve({ pending: false, hasWorkVersion: false, changes: [], review: null, canApply: false, canRework: false })),
   // P2-52 : par défaut aucun match ne perd sa salle → l'annonce de validation ne s'affiche pas,
   // « Valider » part comme aujourd'hui (les cas dédiés surchargent).
-  getValidateImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0 })),
+  getValidateImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] })),
+  // Restes A5 : l'annonce de « Ne pas retravailler le planning » (un coach changé, aucune incohérence) et le geste.
+  getPendingImpact: vi.fn(() => Promise.resolve({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [{ family: "Constraint", count: 1, cold: true }], changesToken: "jeton", coachChanges: [], incoherences: [], missingSessions: [], checkInconclusive: false, checkPerformed: true })),
+  applyPendingChanges: vi.fn(() => Promise.resolve({ id: SID })),
   getDiagnostics: vi.fn(() =>
     Promise.resolve([
       { id: "diag-1", scheduleId: SID, type: "conflict", severity: "ERROR", teamId: null, venueId: "venue-1", coachId: null, dayOfWeek: null, startTime: null, ruleKey: null, message: "Conflit de gymnase.", suggestions: [], causes: [], openCandidates: null },
@@ -141,8 +142,6 @@ vi.mock("./api", () => {
       { id: "diag-unused-slot-venue-1-2-19:00", scheduleId: SID, type: "unused_slot", severity: "WARNING", teamId: null, venueId: "venue-1", coachId: null, dayOfWeek: null, startTime: null, ruleKey: null, message: "Créneau disponible non utilisé : Gymnase Alpha (mardi de 19:00 à 20:30).", suggestions: [], causes: [], openCandidates: null },
     ]),
   ),
-  getTeams: vi.fn(() => Promise.resolve([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }])),
-  getVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" }])),
   // ts-1 matches slot-1 (filled) ; ts-2 is a defined-but-unfilled window → "vide".
   getTrainingSlots: vi.fn(() =>
     Promise.resolve([
@@ -150,13 +149,10 @@ vi.mock("./api", () => {
       { id: "ts-2", venueId: "venue-1", dayOfWeek: 2, startTime: "19:00:00", durationMinutes: 90, capacity: 1 },
     ]),
   ),
-  getCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont" }])),
   // P4-269 — par défaut aucun conflit « personne à deux endroits » (le bandeau ne rend rien) ;
   // le cas dédié le surcharge.
   getPlacedConflicts: vi.fn(() => Promise.resolve({ clubId: "club-1", seasonId: "s1", seasonPlanChosen: true, conflicts: [] })),
   getCategories: vi.fn(() => Promise.resolve([{ id: "cat-1", name: "U11" }])),
-  getTeamCoaches: vi.fn(() => Promise.resolve([{ id: "tc-1", teamId: "team-1", coachId: "coach-1", role: "MAIN" }])),
-  getCoachPlayers: vi.fn(() => Promise.resolve([])),
   lockSlot: vi.fn(),
   moveSlot: vi.fn(),
   placeSlot: vi.fn(),
@@ -172,8 +168,8 @@ vi.mock("./api", () => {
   regenerate: vi.fn(() => Promise.resolve({ id: "regen-new", status: "PENDING", sourceScheduleId: "v2" })),
   // V1 — « Régénérer » un overlay crée une nouvelle version puis la génère (useRegenerateOverlay).
   createOverlayVersion: vi.fn(() => Promise.resolve({ id: "ov-new" })),
-  // V1bis — « Charger » les verrous d'une version de période (pose le pointeur, ne génère pas).
-  loadLocks: vi.fn(() => Promise.resolve({ id: SID })),
+  // Lot conception 5, PR 3 — « Charger » : une seule route pour tout plan.
+  loadVersion: vi.fn(() => Promise.resolve({ id: SID, status: "COMPLETED" })),
   validateSchedule: vi.fn(),
   STATUS_LABELS: { DRAFT: "Brouillon", PENDING: "En attente", GENERATING: "Génération…", COMPLETED: "Terminé", FAILED: "Échec" },
   // P4-119 c bis : EvictConfirmDialog lit cette constante de `./api` pour AFFICHER la borne
@@ -184,6 +180,13 @@ vi.mock("./api", () => {
   moveGroup: vi.fn(() => Promise.resolve({ valid: true, compromises: [] })),
   };
 });
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: vi.fn(() => Promise.resolve([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }])),
+  listVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }])),
+  listCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }])),
+  listTeamCoaches: vi.fn(() => Promise.resolve([{ id: "tc-1", teamId: "team-1", coachId: "coach-1", role: "MAIN", wishRecipient: false }])),
+  listCoachPlayers: vi.fn(() => Promise.resolve([])),
+}));
 
 const navigate = vi.fn();
 vi.mock("react-router", async (orig) => ({ ...(await orig<typeof import("react-router")>()), useNavigate: () => navigate }));
@@ -198,7 +201,8 @@ vi.mock("@/features/planning/lib/scheduleStream", () => ({
 }));
 
 const { meState, renameSpy, plansState, conflictsState, reservationsState, teamOverridesState, capacityState, capacityGateEnabled } = vi.hoisted(() => ({
-  meState: { chosenScheduleId: null as string | null, canManage: true },
+  // Lot 2 PR 4 : les droits de l'offre servis par `/api/me` (`club.entitlements`) ; absents = non résolus.
+  meState: { chosenScheduleId: null as string | null, canManage: true, entitlements: undefined as Record<string, unknown> | undefined },
   renameSpy: vi.fn(),
   // Typé sur le VRAI contrat : un type inline recopié laisserait passer un champ ajouté à
   // `SchedulePlan` sans que ces fixtures soient recalées (revue #339 round 3).
@@ -276,7 +280,7 @@ function makeConflicts(partial: Partial<EntryConflictsResponse> = {}): EntryConf
 vi.mock("@/shared/session/queries", () => ({
   useMe: () => ({
     data: {
-      id: "u1", membershipStatus: "active", role: "admin", club: { id: "c", name: "C" },
+      id: "u1", membershipStatus: "active", role: "admin", club: { id: "c", name: "C", entitlements: meState.entitlements },
       seasonPlan: { id: "plan-1", name: "Planning A", chosenScheduleId: meState.chosenScheduleId, hasFinishedVersion: true },
       seasons: [{ id: "sn1", name: "2025-2026", startDate: "2025-09-01", endDate: "2026-06-30", isCurrent: true, isReadonly: false }], currentSeasonId: "sn1",
     },
@@ -291,11 +295,12 @@ vi.mock("@/features/auth/queries", () => ({
 
 // P2-8 : la toolbar lit les gestes (Valider…) du bloc `capabilities` serveur, plus d'un
 // calcul client — une version de travail terminée « ordinaire » est validable.
-const workVersion: Schedule[] = [{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", capabilities: { canDelete: false, canValidate: true, canRegenerateFrom: false, canLoadLocks: false, versionsDeletedOnValidate: 0, overlaysDroppedOnValidate: 0 } }];
+const workVersion: Schedule[] = [{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", capabilities: { canDelete: false, canValidate: true, canLoad: false, versionsDeletedOnValidate: 0 } }];
 
 beforeEach(() => {
   meState.chosenScheduleId = null;
   meState.canManage = true;
+  meState.entitlements = undefined;
   renameSpy.mockClear();
   plansState.plans = [];
   conflictsState.data = undefined;
@@ -310,7 +315,7 @@ beforeEach(() => {
   vi.mocked(getSlots).mockResolvedValue([
     { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE", lockOrigin: null, sharedTrainingBlockId: null },
   ]);
-  vi.mocked(getVenues).mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" }]);
+  vi.mocked(listVenues).mockResolvedValue([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] }]);
   vi.mocked(getTrainingSlots).mockResolvedValue([
     { id: "ts-1", venueId: "venue-1", dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, capacity: 1 },
     { id: "ts-2", venueId: "venue-1", dayOfWeek: 2, startTime: "19:00:00", durationMinutes: 90, capacity: 1 },
@@ -330,6 +335,8 @@ beforeEach(() => {
   vi.mocked(getSocleDeviation).mockResolvedValue({ socleScheduleId: "socle", window: { startDate: "2026-09-07", endDate: "2026-09-13" }, moved: [], unplaced: [], changedSlotIds: [], teams: [], ranks: [] });
   // P4-269 : ré-armement — défaut « aucun conflit de personne », le cas dédié surcharge.
   vi.mocked(getPlacedConflicts).mockResolvedValue({ clubId: "club-1", seasonId: "s1", seasonPlanChosen: true, absences: [], conflicts: [] });
+  // Lot 5, PR 5 : ré-armement — défaut « rien n'attend la validation », les cas dédiés surchargent.
+  vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [], review: null, canApply: false, canRework: false });
   navigate.mockClear();
   seasonState.isReadonly = false;
   usePlanningStore.setState({ viewMode: "gymnase", selectedScheduleId: null, selectedSlotId: null, resourceFilter: [] });
@@ -440,7 +447,7 @@ describe("PlanningPage (integration)", () => {
     renderWithProviders(<PlanningPage />);
 
     expect(await screen.findByText("U11")).toBeInTheDocument();
-    expect(vi.mocked(getTrainingSlots)).toHaveBeenCalledWith(null);
+    expect(vi.mocked(getTrainingSlots)).toHaveBeenCalledWith("plan-1");
   });
 
   it("lit la grille DE LA PÉRIODE quand la version affichée est un planning de période", async () => {
@@ -467,7 +474,7 @@ describe("PlanningPage (integration)", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: SID, name: "Version de période", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été S1", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été S1", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
     usePlanningStore.setState({ selectedScheduleId: SID });
     renderWithProviders(<PlanningPage />);
 
@@ -484,31 +491,63 @@ describe("PlanningPage (integration)", () => {
     expect(renameSpy).toHaveBeenCalledWith({ planId: "ete-plan", name: "Reprise d'été S2" });
   });
 
-  // V1bis — « Charger » pour une version de PÉRIODE : le bouton offert par le serveur
-  // (capabilities.canLoadLocks) ouvre une confirmation qui NOMME la version et dit l'effet,
-  // puis pose le pointeur (loadLocks) sans générer.
-  it("charge les verrous d'une version de période : confirmation nommée puis pose du pointeur", async () => {
+  // Promesse : « Charger » une version de PÉRIODE passe par la même route et le même dialogue qu'en saison —
+  // le bouton offert par le serveur (capabilities.canLoad) ouvre la confirmation qui dit l'effet, puis
+  // charge (loadVersion) sans générer. Jumeau saison, avec l'avertissement : le cas qui suit.
+  it("charge une version de période : la confirmation dit l'effet, puis la version se charge", async () => {
     vi.mocked(listSchedules).mockResolvedValue([
       {
         id: SID, name: "Version de période", status: "COMPLETED", score: null,
         createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
         planType: "HOLIDAY", schedulePlanId: "ete-plan", isChosen: false,
-        capabilities: { canDelete: true, canValidate: false, canRegenerateFrom: false, canLoadLocks: true, versionsDeletedOnValidate: 0, overlaysDroppedOnValidate: 0 },
+        capabilities: { canDelete: true, canValidate: false, canLoad: true, versionsDeletedOnValidate: 0 },
       },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été S1", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été S1", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
     usePlanningStore.setState({ selectedScheduleId: SID });
     renderWithProviders(<PlanningPage />);
 
     await userEvent.click(await screen.findByRole("button", { name: /charger cette version/i }));
 
-    // La confirmation NOMME la version (le libellé V1 — … d'une version seule) et dit l'effet,
-    // mot pour mot de la décision fondateur. On épingle l'effet (stable) et la mention de la version.
-    const confirmText = await screen.findByText(/deviendront les données en cours : la prochaine régénération repartira d'eux\./);
-    expect(confirmText).toHaveTextContent(/Les verrous de la version V1/);
+    // Lot 5, PR 3 : une seule définition de « Charger », un seul dialogue — il dit l'effet, période comme saison.
+    expect(await screen.findByText(PLANNING_TEXTS.loadVersionDescription)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Charger" }));
-    expect(vi.mocked(loadLocks)).toHaveBeenCalledWith(SID);
+    await userEvent.click(screen.getByRole("button", { name: PLANNING_TEXTS.load }));
+    expect(vi.mocked(loadVersion)).toHaveBeenCalledWith(SID);
+  });
+
+  // Lot conception 5, PR 3 (ligne 16 du plan, décision 3 du fondateur) — charger une version alors que des
+  // réglages ont changé depuis la génération de la version chargée : le dialogue prévient qu'ils seront
+  // perdus, puis charge. Sans réglage en attente, il ne prévient pas.
+  // Lot 12, PR 1 (ligne 6 du plan) : « en attente » = `unsavedSettings` servi par le serveur (un réglage du planning
+  // diffère de la copie de la version chargée), jamais l'écart d'empreinte : une structure changée seule (coach, équipe
+  // créée) change l'empreinte sans rien faire perdre. Les cas serveur : `charger-une-version-ramene-son-etat.feature`.
+  it.each([
+    { currentStructureHash: "H2-modifiée", unsavedSettings: true, warns: true },
+    { currentStructureHash: "H2-modifiée", unsavedSettings: false, warns: false },
+    { currentStructureHash: "H2", unsavedSettings: false, warns: false },
+  ])("charger une version : prévient que les réglages non générés seront perdus ($warns, structure changée : $currentStructureHash), puis charge", async ({ currentStructureHash, unsavedSettings, warns }) => {
+    vi.mocked(loadVersion).mockClear();
+    vi.mocked(listSchedules).mockResolvedValue([
+      { id: "v1", name: "Planning A", status: "COMPLETED", score: 10, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "H1", isLiveContext: false, capabilities: { canDelete: true, canValidate: false, canLoad: true, loadBlockedReason: null, versionsDeletedOnValidate: 0 } },
+      { id: "v2", name: "Planning A", status: "COMPLETED", score: 11, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "H2", isLiveContext: true, capabilities: { canDelete: true, canValidate: true, canLoad: false, loadBlockedReason: null, versionsDeletedOnValidate: 0 } },
+    ] as Schedule[]);
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash, unsavedSettings });
+    usePlanningStore.setState({ selectedScheduleId: "v1" });
+    const user = userEvent.setup();
+    renderWithProviders(<PlanningPage />);
+
+    await user.click(await screen.findByRole("button", { name: PLANNING_TEXTS.loadVersion }));
+
+    const dialog = await screen.findByRole("dialog", { name: PLANNING_TEXTS.loadVersionTitle });
+    expect(within(dialog).getByText(PLANNING_TEXTS.loadVersionDescription, { exact: false })).toBeInTheDocument();
+    if (warns) {
+      expect(within(dialog).getByText(PLANNING_TEXTS.loadVersionUnsavedLost, { exact: false })).toBeInTheDocument();
+    } else {
+      expect(within(dialog).queryByText(PLANNING_TEXTS.loadVersionUnsavedLost, { exact: false })).not.toBeInTheDocument();
+    }
+    await user.click(within(dialog).getByRole("button", { name: PLANNING_TEXTS.load }));
+    expect(vi.mocked(loadVersion)).toHaveBeenCalledWith("v1");
   });
 
   it("renomme bien le plan de SAISON quand c'est lui qui est affiché", async () => {
@@ -670,7 +709,7 @@ describe("PlanningPage (integration)", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: SID, name: "Période", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null }];
     // La séance par défaut (slot-1) est placée dans venue-1, que l'on désactive ensuite.
     conflictsState.data = makeConflicts({ disabledVenueIds: ["venue-1"] });
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
@@ -721,7 +760,7 @@ describe("PlanningPage (integration)", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: SID, name: "Période", status: "FAILED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null }];
     vi.mocked(getSlots).mockResolvedValue([]);
     conflictsState.data = makeConflicts({ disabledVenueIds: ["venue-1"] });
     reservationsState.rows = [
@@ -738,12 +777,12 @@ describe("PlanningPage (integration)", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: SID, name: "Période", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null }];
     // DEUX gymnases : sans un gymnase qui RESTE, la grille est vide et l'assertion
     // négative passerait pour la mauvaise raison (rien ne s'affiche).
-    vi.mocked(getVenues).mockResolvedValue([
-      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" },
-      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa" },
+    vi.mocked(listVenues).mockResolvedValue([
+      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] },
+      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa", canSplit: false, externalLabels: [] },
     ]);
     vi.mocked(getTrainingSlots).mockResolvedValue([
       { id: "ts-1", venueId: "venue-1", dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, capacity: 1 },
@@ -779,8 +818,186 @@ describe("PlanningPage (integration)", () => {
     expect(await screen.findByText("U11")).toBeInTheDocument();
     // Being pointed at IS being validated: the only way forward is « Rouvrir ».
     expect(screen.queryByRole("button", { name: /valider/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /rouvrir/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retravailler" })).toBeInTheDocument();
     expect(screen.getByText("Terminé")).toBeInTheDocument();
+  });
+
+  /**
+   * Lot 5, PR 5, ligne 33 du plan : l'écran dit quand des modifications attendent la validation du planning de saison
+   * (servi par `GET /api/schedule_plans/{id}/pending-changes`), et ne dit rien quand rien n'attend. Jumeau Behat, cité :
+   * `chaque-planning-vit-dans-sa-bulle.feature`, « L'écran sait quand des modifications attendent la validation ».
+   */
+  /**
+   * Restes A5-1 — la structure décide, le planning suit : sur le planning de saison en vigueur, un changement en
+   * attente n'offre que deux gestes, « Ne pas retravailler le planning » et « Retravailler » ; aucun bouton du
+   * planning ne l'annule (ni « Revenir au planning en vigueur », ni « Régénérer »). Jumeaux serveur, cités :
+   * `valider-des-modifications-sans-regenerer.feature:46-56` et `Security/StructureDecidesPlanningFollowsTest`.
+   */
+  it("Restes A5-1 — un changement en attente, sans version de travail : le bandeau n'offre que « Ne pas retravailler » et « Retravailler »", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, isLiveContext: true }]);
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review: "settings", canApply: true, canRework: true });
+    renderWithProviders(<PlanningPage />);
+
+    const banner = (await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).closest("[role='status']") as HTMLElement;
+    expect(banner).not.toBeNull();
+    // Exactement deux gestes, dans cet ordre : le bandeau ne porte aucun autre bouton.
+    expect(within(banner).getAllByRole("button").map((button) => button.textContent)).toEqual([PLANNING_TEXTS.applyPendingChanges, PLANNING_TEXTS.rework]);
+  });
+
+  it("Restes A5-1 — une version de travail est chargée : le planning en vigueur ne montre que le second bandeau, sans geste sur le changement", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([
+      { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true },
+      { id: "work-1", name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isLiveContext: true },
+    ]);
+    // Du froid attend ET une version de travail est ouverte : c'est elle qui portera le changement.
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "Constraint", count: 1, cold: true }], review: null, canApply: false, canRework: false });
+    usePlanningStore.setState({ selectedScheduleId: SID });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(PLANNING_TEXTS.inForceWithWorkVersionNotice)).toBeInTheDocument();
+    expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: PLANNING_TEXTS.applyPendingChanges })).not.toBeInTheDocument();
+  });
+
+  /**
+   * Restes A5-2 — après un refus de « Ne pas retravailler le planning » (409 `work_version_open` : un autre onglet a
+   * ouvert une version de travail), l'écran se remet à jour : le message du serveur s'affiche, la fenêtre se ferme,
+   * `pending-changes` et `schedules` sont relus, et le bandeau à deux boutons laisse la place au second bandeau.
+   * Le refus lui-même est prouvé côté serveur : `valider-des-modifications-sans-regenerer.feature:56`.
+   */
+  it("Restes A5-2 — « Ne pas retravailler » refusé (version de travail ouverte ailleurs) : message du serveur, fenêtre fermée, écran relu", async () => {
+    const inForce = { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true } as const;
+    vi.mocked(listSchedules).mockResolvedValue([{ ...inForce, isLiveContext: true }]);
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review: "settings", canApply: true, canRework: true });
+    const refusal = new HTTPError(
+      new Response(JSON.stringify({ code: "work_version_open", error: "Une version de travail est ouverte : validez-la ou supprimez-la." }), { status: 409, headers: { "content-type": "application/json" } }),
+      new Request("http://localhost/api/schedule_plans/season-plan/apply-pending-changes"),
+      {} as never,
+    );
+    vi.mocked(applyPendingChanges).mockRejectedValue(refusal);
+    useToastStore.setState({ toasts: [] });
+    usePlanningStore.setState({ selectedScheduleId: SID });
+    const user = userEvent.setup();
+    renderWithProviders(<PlanningPage />);
+
+    const banner = (await screen.findByText(PLANNING_TEXTS.pendingChangesBanner)).closest("[role='status']") as HTMLElement;
+    await user.click(within(banner).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }));
+    const dialog = await screen.findByRole("dialog", { name: PLANNING_TEXTS.applyPendingChangesTitle });
+    const confirm = within(dialog).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges });
+    await waitFor(() => expect(confirm).toBeEnabled());
+
+    // Ce que le serveur sait déjà : l'autre onglet a ouvert une version de travail.
+    vi.mocked(listSchedules).mockResolvedValue([inForce, { ...inForce, id: "work-1", isChosen: false, isLiveContext: true, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z" }]);
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: true, changes: [{ family: "Constraint", count: 1, cold: true }], review: null, canApply: false, canRework: false });
+    const pendingReads = vi.mocked(getPendingChanges).mock.calls.length;
+    const scheduleReads = vi.mocked(listSchedules).mock.calls.length;
+    await user.click(confirm);
+
+    const message = await errorMessage(refusal);
+    await waitFor(() => expect(useToastStore.getState().toasts.some((t) => "error" === t.variant && message === t.message)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: PLANNING_TEXTS.applyPendingChangesTitle })).not.toBeInTheDocument());
+    await waitFor(() => expect(vi.mocked(getPendingChanges).mock.calls.length).toBeGreaterThan(pendingReads));
+    await waitFor(() => expect(vi.mocked(listSchedules).mock.calls.length).toBeGreaterThan(scheduleReads));
+    expect(await screen.findByText(PLANNING_TEXTS.inForceWithWorkVersionNotice)).toBeInTheDocument();
+    expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
+  });
+
+  /**
+   * Lot 12, PR 2 (plan §6, ligne 18) — UN seul bandeau « à revoir » : son message suit `review` servi par
+   * `pending-changes` (structure ou réglages), ses gestes suivent `canApply` / `canRework` servis, sur saison, période
+   * et planning en préparation. Une copie de travail ouverte, un Membre ou une saison en lecture seule : le message
+   * seul. Jumeaux serveur, cités : `valider-des-modifications-sans-regenerer.feature` (lignes 10-11 du plan) et
+   * `ApplyPendingChangesGuardsTest` (ligne 13).
+   */
+  describe("lot 12 — le bandeau unique « à revoir »", () => {
+    const inForceSeason = { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, isLiveContext: true } as const;
+    const bannerOf = async (message: string) => (await screen.findByText(message)).closest("[role='status']") as HTMLElement;
+    const buttonsOf = (banner: HTMLElement) => within(banner).queryAllByRole("button").map((button) => button.textContent);
+
+    it("saison validée marquée : le message de structure, « Ne pas retravailler » et « Retravailler », jamais « J'ai vu » ni un second bandeau", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([inForceSeason]);
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review: "structure", canApply: true, canRework: true });
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf(PLANNING_TEXTS.structureChangedNotice);
+      expect(banner).not.toBeNull();
+      expect(buttonsOf(banner)).toEqual([PLANNING_TEXTS.applyPendingChanges, PLANNING_TEXTS.rework]);
+      expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: COCKPIT_TEXTS.seen })).not.toBeInTheDocument();
+    });
+
+    it("la marque se lit dans `pending-changes`, plus sur la liste des plans : `review` nul, aucun bandeau", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([inForceSeason]);
+      plansState.plans = [{ id: "season-plan", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: SID, structureChanged: true }];
+      renderWithProviders(<PlanningPage />);
+
+      expect(await screen.findByText("U11")).toBeInTheDocument();
+      await waitFor(() => expect(getPendingChanges).toHaveBeenCalled());
+      expect(screen.queryByText(PLANNING_TEXTS.structureChangedNotice)).not.toBeInTheDocument();
+    });
+
+    it("planning en préparation marqué : seul « Ne pas retravailler » ; la fenêtre et le geste visent CE plan", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([{ ...workVersion[0], name: "Février V1", planType: "HOLIDAY", schedulePlanId: "ete-plan" }]);
+      plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Février", startDate: "2026-02-14", calendarEntryId: "e-fev", chosenScheduleId: null }];
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [], review: "structure", canApply: true, canRework: false });
+      vi.mocked(applyPendingChanges).mockResolvedValue({ id: SID });
+      // Les appels d'un cas précédent ne comptent pas : seuls ceux de ce rendu prouvent le plan visé.
+      vi.mocked(getPendingChanges).mockClear();
+      vi.mocked(getPendingImpact).mockClear();
+      vi.mocked(applyPendingChanges).mockClear();
+      usePlanningStore.setState({ selectedScheduleId: SID });
+      const user = userEvent.setup();
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf(PLANNING_TEXTS.structureChangedNotice);
+      expect(buttonsOf(banner)).toEqual([PLANNING_TEXTS.applyPendingChanges]);
+      expect(getPendingChanges).toHaveBeenCalledWith("ete-plan");
+
+      await user.click(within(banner).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges }));
+      const dialog = await screen.findByRole("dialog", { name: PLANNING_TEXTS.applyPendingChangesTitle });
+      await waitFor(() => expect(getPendingImpact).toHaveBeenCalledWith("ete-plan"));
+      const confirm = within(dialog).getByRole("button", { name: PLANNING_TEXTS.applyPendingChanges });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await user.click(confirm);
+      await waitFor(() => expect(applyPendingChanges).toHaveBeenCalledWith("ete-plan", "jeton"));
+    });
+
+    it("copie de travail ouverte (« Retravailler » fait directement) : le message de structure reste, sans bouton", async () => {
+      vi.mocked(listSchedules).mockResolvedValue([
+        { ...inForceSeason, isLiveContext: false },
+        { ...inForceSeason, id: "work-1", isChosen: false, isLiveContext: true, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z" },
+      ]);
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: true, changes: [], review: "structure", canApply: false, canRework: false });
+      usePlanningStore.setState({ selectedScheduleId: "work-1" });
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf(PLANNING_TEXTS.structureChangedNotice);
+      expect(buttonsOf(banner)).toEqual([]);
+    });
+
+    it.each([
+      ["un Membre", "structure", () => { meState.canManage = false; }],
+      ["un Membre", "settings", () => { meState.canManage = false; }],
+      ["une saison en lecture seule", "structure", () => { seasonState.isReadonly = true; }],
+      ["une saison en lecture seule", "settings", () => { seasonState.isReadonly = true; }],
+    ] as const)("%s lit le message (review « %s ») sans aucun bouton", async (_who, review, arrange) => {
+      arrange();
+      vi.mocked(listSchedules).mockResolvedValue([inForceSeason]);
+      vi.mocked(getPendingChanges).mockResolvedValue({ pending: true, hasWorkVersion: false, changes: [{ family: "Constraint", count: 1, cold: true }], review, canApply: true, canRework: true });
+      renderWithProviders(<PlanningPage />);
+
+      const banner = await bannerOf("structure" === review ? PLANNING_TEXTS.structureChangedNotice : PLANNING_TEXTS.pendingChangesBanner);
+      expect(buttonsOf(banner)).toEqual([]);
+    });
+  });
+
+  it("lot 5 — rien n'attend la validation : aucune annonce", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }]);
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText("U11")).toBeInTheDocument();
+    await waitFor(() => expect(getPendingChanges).toHaveBeenCalled());
+    expect(screen.queryByText(PLANNING_TEXTS.pendingChangesBanner)).not.toBeInTheDocument();
   });
 
   it("embarqué (wizard) : sur la version EN VIGUEUR, n'offre PLUS « Rouvrir » (déplacé sur /planning) ni « Valider »", async () => {
@@ -799,7 +1016,7 @@ describe("PlanningPage (integration)", () => {
   // la cause et propose de régénérer pour SAVOIR. Sur un plan MODIFIABLE (non validé).
   it("shows the stale banner when the structure hash diverges from the version snapshot, on an editable plan", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
     renderWithProviders(<PlanningPage />);
 
     const banner = await screen.findByText(/vos données ont changé/i);
@@ -815,7 +1032,7 @@ describe("PlanningPage (integration)", () => {
   // avant de régénérer, le signal ne crie pas sur lui).
   it("is MUTE on a validated (in-force) plan even when the structure hash diverges", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true, snapshotHash: "OLD" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW" });
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
     renderWithProviders(<PlanningPage />);
 
     expect(await screen.findByText("U11")).toBeInTheDocument();
@@ -823,13 +1040,28 @@ describe("PlanningPage (integration)", () => {
     expect(screen.queryByText(/périmé/i)).not.toBeInTheDocument();
   });
 
+  // Lot 12, PR 2 (plan §6, ligne 18) — un plan marqué et « périmé » n'a qu'UN bandeau qui dit le changement de données : celui
+  // de la structure, dont la marque se lit désormais dans `pending-changes` (`review: "structure"`) ; le bandeau « périmé »
+  // ne dit plus « vos données ont changé ». La règle pure est prouvée par `lib/staleness.test.ts:40-49` ; ici, le câblage.
+  it("un plan marqué (review « structure ») et périmé n'a qu'un bandeau qui dit le changement : celui de la structure", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", snapshotHash: "OLD" }]);
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "NEW", unsavedSettings: false });
+    vi.mocked(getPendingChanges).mockResolvedValue({ pending: false, hasWorkVersion: false, changes: [], review: "structure", canApply: true, canRework: false });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(PLANNING_TEXTS.structureChangedNotice)).toBeInTheDocument();
+    expect(screen.getAllByText(PLANNING_TEXTS.structureChangedNotice)).toHaveLength(1);
+    expect(screen.queryByText(stalenessMessage({ manuallyEdited: false, structureChanged: true, readOnly: false }) as string)).not.toBeInTheDocument();
+    expect(screen.queryByText(/vos données ont changé/i)).not.toBeInTheDocument();
+  });
+
   // P4-266 décision 6 — « Régénérer » est grisé quand l'empreinte ÉGALE le snapshot, PÉRIODE
   // INCLUSE (plus de garde `isSeasonPlanType`) : une version de plan de période (CLOSURE) dont la
   // structure n'a pas bougé propose un « Régénérer » honnêtement grisé.
   it("greys « Régénérer » on a PERIOD plan whose structure hash equals the snapshot (no SEASON guard)", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ id: "ov-1", name: "Ajustement", status: "COMPLETED", score: 10, createdAt: "2026-09-10T00:00:00Z", updatedAt: "2026-09-10T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", snapshotHash: "SAME" }]);
-    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME" });
-    plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+    vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME", unsavedSettings: false });
+    plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
     renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
 
     const regen = await screen.findByRole("button", { name: /Régénérer/i });
@@ -853,8 +1085,8 @@ describe("PlanningPage (integration)", () => {
 
     const renderVersion = async (over: { snapshotHash: string; manuallyEditedSinceGeneration: boolean }) => {
       vi.mocked(listSchedules).mockResolvedValue([version(over)] as never);
-      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME" });
-      plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "SAME", unsavedSettings: false });
+      plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
       renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
       await screen.findByRole("button", { name: /Régénérer/i });
     };
@@ -889,7 +1121,7 @@ describe("PlanningPage (integration)", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: "ov-src", name: "Ajustement", status: "COMPLETED", score: 10, createdAt: "2026-09-12T00:00:00Z", updatedAt: "2026-09-12T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", isLockSource: true, hardLockCount: 2 },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
     renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
 
     await user.click(await screen.findByRole("button", { name: /^Régénérer/i }));
@@ -907,7 +1139,7 @@ describe("PlanningPage (integration)", () => {
       { id: "ov-old", name: "Ajustement", status: "COMPLETED", score: 10, createdAt: "2026-09-10T00:00:00Z", updatedAt: "2026-09-10T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", isLockSource: false, hardLockCount: 0 },
       { id: "ov-src", name: "Ajustement", status: "COMPLETED", score: 12, createdAt: "2026-09-12T00:00:00Z", updatedAt: "2026-09-12T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", isLockSource: true, hardLockCount: 3 },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
     // On REGARDE la version la plus ancienne (non source) — posée avant le rendu.
     usePlanningStore.setState({ selectedScheduleId: "ov-old" });
     renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
@@ -1140,7 +1372,7 @@ describe("PlanningPage (integration)", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: SID, name: "Période", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null }];
     // venue-1 est fermé le MARDI (jour ISO 2) — la fenêtre ts-2 (mardi 19:00) tombe dessus.
     conflictsState.data = makeConflicts({ effectiveClosedWeekdays: { "venue-1": { "2": "default-incident" } } });
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
@@ -1155,102 +1387,63 @@ describe("PlanningPage (integration)", () => {
     expect(closed.getAttribute("title")).toMatch(/mardi est fermé/);
   });
 
-  // planning lifecycle (§7.1): reopening the version the plan POINTS at, when the
-  // season has period overlays, 409s; the UI escalates to a proportional confirm,
-  // then re-sends with the flag.
-  describe("reopen escalation (the plan in force, with overlays)", () => {
+  // planning lifecycle (§7.1) — lot 5 : le planning de saison en vigueur ne se rouvre plus, il se
+  // RETRAVAILLE ; depuis le lot 6 (PR 9) une période validée aussi (dernier cas du bloc). « Rouvrir » n'existe plus
+  // (serveur : `Security/SeasonPlanInForceTest::testReopenNoLongerExists`).
+  describe("retravailler le plan en vigueur, socle ou période", () => {
     const validated: Schedule[] = [{ id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", isChosen: true }];
 
     beforeEach(() => {
-      vi.mocked(reopenSchedule).mockReset(); // per-test call count + queued once-values
+      vi.mocked(reworkSchedule).mockReset();
     });
 
-    it("409 → confirm naming the overlay count → re-sends confirmDeleteOverlays", async () => {
-      const user = userEvent.setup();
-      vi.mocked(listSchedules).mockResolvedValue(validated);
-      vi.mocked(reopenSchedule).mockRejectedValueOnce(new OverlaysExistError(2, [])).mockResolvedValueOnce({});
-      renderWithProviders(<PlanningPage />); // Nouveau contrat (2026-08-20) : Rouvrir vit sur /planning autonome
-      await screen.findByText("U11");
-
-      await user.click(screen.getByRole("button", { name: /rouvrir/i }));
-      // First reopen (no flag) → 409 → proportional confirm dialog.
-      // D5 « nom unique » : le dialogue compte des « plannings de période » (clé), jamais « secondaires ».
-      const reopenDialog = await screen.findByRole("dialog");
-      expect(reopenDialog).toHaveTextContent(PLANNING_TEXTS.reopenDeletesPeriodPlans("Planning A", 2));
-      expect(reopenDialog).not.toHaveTextContent(/secondaire/i);
-
-      // P2-7 : le geste lourd exige de taper la phrase — le bouton reste grisé sans elle.
-      const confirmButton = screen.getByRole("button", { name: "Rouvrir et supprimer" });
-      expect(confirmButton).toBeDisabled();
-      await user.type(within(screen.getByRole("dialog")).getByRole("textbox"), "modifier mon planning de saison");
-      expect(confirmButton).toBeEnabled();
-
-      await user.click(confirmButton);
-      expect(vi.mocked(reopenSchedule)).toHaveBeenCalledTimes(2);
-      expect(vi.mocked(reopenSchedule).mock.calls[1]).toEqual([SID, { confirmDeleteOverlays: true }]);
-      // Reopened → back to the wizard's generation step.
-      expect(navigate).toHaveBeenCalledWith("/wizard");
-    });
-
-    // Q8bis (P2-63) — le confirm annonce AUSSI les doléances des vacances à venir qui partiront.
-    it("409 avec doléances → le confirm annonce les doléances emportées (relancer la collecte)", async () => {
-      const user = userEvent.setup();
-      vi.mocked(listSchedules).mockResolvedValue(validated);
-      vi.mocked(reopenSchedule).mockRejectedValueOnce(new OverlaysExistError(1, [], 25)).mockResolvedValueOnce({});
-      renderWithProviders(<PlanningPage />);
-      await screen.findByText("U11");
-
-      await user.click(screen.getByRole("button", { name: /rouvrir/i }));
-      expect(await screen.findByText(/25 doléances déjà reçues pour les vacances à venir partiront aussi/i)).toBeInTheDocument();
-      expect(screen.getByText(/il faudra relancer la collecte/i)).toBeInTheDocument();
-    });
-
-    it("« Rouvrir » (no overlays) → wizard generation step", async () => {
-      const user = userEvent.setup();
-      vi.mocked(listSchedules).mockResolvedValue(validated);
-      vi.mocked(reopenSchedule).mockResolvedValueOnce({});
-      renderWithProviders(<PlanningPage />); // Nouveau contrat (2026-08-20) : Rouvrir vit sur /planning autonome
-      await screen.findByText("U11");
-
-      await user.click(screen.getByRole("button", { name: /rouvrir/i }));
-      expect(vi.mocked(reopenSchedule)).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledWith("/wizard");
-    });
-
-    // NR (défaut 3, axe planning lifecycle — LE bloquant) : toute navigation vers /wizard
-    // DÉCLARE son mode ; aucun héritage du localStorage. Rouvrir la SAISON repasse en mode
-    // saison même si un mode période traînait. Falsification : sans exitPeriodMode, la
-    // période persistée resterait et le wizard s'ouvrirait sur la mauvaise portée.
-    it("Rouvrir le SOCLE (SEASON) déclare le mode SAISON — une période persistée ne survit pas", async () => {
+    // NR (défaut 3, axe planning lifecycle) : toute navigation vers /wizard DÉCLARE son mode ;
+    // aucun héritage du localStorage. Retravailler la SAISON repasse en mode saison même si un
+    // mode période traînait. Falsification : sans exitPeriodMode, la période persistée resterait
+    // et le wizard s'ouvrirait sur la mauvaise portée.
+    it("« Retravailler » le SOCLE confirme, crée la copie, puis déclare le mode SAISON — une période persistée ne survit pas", async () => {
       const user = userEvent.setup();
       // Un mode période traîne du localStorage/écran précédent : le piège exact.
       useWizardStore.getState().startPeriodMode("stale-entry");
       vi.mocked(listSchedules).mockResolvedValue(validated);
-      vi.mocked(reopenSchedule).mockResolvedValueOnce({});
-      renderWithProviders(<PlanningPage />); // Nouveau contrat (2026-08-20) : Rouvrir vit sur /planning autonome
+      vi.mocked(reworkSchedule).mockResolvedValueOnce({ id: "work-1" });
+      renderWithProviders(<PlanningPage />);
       await screen.findByText("U11");
 
-      await user.click(screen.getByRole("button", { name: /rouvrir/i }));
+      await user.click(screen.getByRole("button", { name: PLANNING_TEXTS.rework }));
+      const dialog = await screen.findByRole("dialog");
+      expect(vi.mocked(reworkSchedule)).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: PLANNING_TEXTS.rework }));
+
       await waitFor(() => expect(navigate).toHaveBeenCalledWith("/wizard"));
+      expect(vi.mocked(reworkSchedule)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(reworkSchedule).mock.calls[0]?.[0]).toBe(SID);
       expect(useWizardStore.getState().mode).toBe("season");
       expect(useWizardStore.getState().calendarEntryId).toBeNull();
       expect(useWizardStore.getState().stepId).toBe("generate");
     });
 
-    // NR (défaut 3) — le REVERS : rouvrir un OVERLAY déclare le mode PÉRIODE ancré sur
-    // l'entrée DE CE plan (schedulePlanId → plan → calendarEntryId), jamais la saison.
-    it("Rouvrir un OVERLAY déclare le mode PÉRIODE sur l'entrée de CE plan", async () => {
+    // Lot 6, PR 9, ligne 38 (axe planning lifecycle) : une PÉRIODE validée se RETRAVAILLE comme le socle — le geste
+    // crée la copie de travail (jamais « Rouvrir », qui n'existe plus), puis déclare le mode PÉRIODE ancré sur
+    // l'entrée DE CE plan (schedulePlanId → plan → calendarEntryId), jamais la saison (NR défaut 3, le revers du cas
+    // précédent). Jumeau serveur : `Security/LoadedVersionIsTheOnlyEditableTest` (période retravaillée).
+    it("« Retravailler » une PÉRIODE validée confirme, crée la copie, puis déclare le mode PÉRIODE sur l'entrée de CE plan", async () => {
       const user = userEvent.setup();
       // On part en mode saison pour prouver le passage EN période (et la bonne entrée).
       useWizardStore.getState().exitPeriodMode();
       const overlayValidated: Schedule[] = [{ id: "ov-1", name: "Ajustement", status: "COMPLETED", score: null, createdAt: "2026-09-10T00:00:00Z", updatedAt: "2026-09-10T00:00:00Z", planType: "CLOSURE", schedulePlanId: "ete-plan", isChosen: true }];
       vi.mocked(listSchedules).mockResolvedValue(overlayValidated);
-      plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: "ov-1", teamSelectionInitialized: true }];
-      vi.mocked(reopenSchedule).mockResolvedValueOnce({});
-      renderWithProviders(<PlanningPage scopePlanId="ete-plan" />); // Nouveau contrat : Rouvrir vit sur /planning autonome
+      plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: "ov-1" }];
+      vi.mocked(reworkSchedule).mockResolvedValueOnce({ id: "work-ov" });
+      renderWithProviders(<PlanningPage scopePlanId="ete-plan" />); // le geste vit sur /planning autonome
 
-      await user.click(await screen.findByRole("button", { name: /rouvrir/i }));
+      await user.click(await screen.findByRole("button", { name: PLANNING_TEXTS.rework }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: PLANNING_TEXTS.rework }));
+
       await waitFor(() => expect(navigate).toHaveBeenCalledWith("/wizard"));
+      expect(vi.mocked(reworkSchedule)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(reworkSchedule).mock.calls[0]?.[0]).toBe("ov-1");
       expect(useWizardStore.getState().mode).toBe("period");
       expect(useWizardStore.getState().calendarEntryId).toBe("e-ete");
       expect(useWizardStore.getState().stepId).toBe("generate");
@@ -1274,34 +1467,6 @@ describe("PlanningPage (integration)", () => {
     expect(navigate).toHaveBeenCalledWith("/planning");
   });
 
-  // planning lifecycle (§7.1) — le JUMEAU de l'escalade « Rouvrir » (cf. describe « reopen
-  // escalation »). Valider une version dont l'ancien principal porte des plannings de période
-  // 409 (OverlaysExistError) ; l'UI escalade vers un confirm proportionné, PUIS re-POST avec
-  // `confirmDeleteOverlays`. Filet posé AVANT l'extraction de `useValidateReopen` (P4-255 PR 1) :
-  // ce chemin d'escalade n'était exercé que côté « Rouvrir » — son jumeau « Valider » ne l'était
-  // pas. Miroir exact du test reopen 409.
-  it("« Valider » : 409 → confirm nommant le compte d'overlays → re-POST avec confirmDeleteOverlays", async () => {
-    const user = userEvent.setup();
-    vi.mocked(validateSchedule).mockReset(); // per-test call count + queued once-values
-    vi.mocked(validateSchedule).mockRejectedValueOnce(new OverlaysExistError(2, [])).mockResolvedValueOnce({});
-    renderWithProviders(<PlanningPage embedded />); // Valider vit dans le wizard (embedded)
-    await screen.findByText("U11");
-
-    // Toolbar « Valider » ouvre la modale d'impact ; on confirme dedans (impact {0,0}).
-    await user.click(screen.getByRole("button", { name: /valider/i }));
-    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Valider" });
-    await waitFor(() => expect(confirm).toBeEnabled());
-    await user.click(confirm);
-
-    // First validate (no flag) → 409 → proportional confirm dialog naming the overlay count.
-    expect(await screen.findByText(/2 plannings de période/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Valider et remplacer" }));
-
-    // Re-sent with the flag (le second appel porte confirmDeleteOverlays: true).
-    expect(vi.mocked(validateSchedule)).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(validateSchedule).mock.calls[1]).toEqual([SID, { confirmDeleteOverlays: true }]);
-  });
-
   // F2b — retouche du rail : le geste PARLE (toast + surlignage du conflit) et déverrouiller
   // une RÉSERVATION demande confirmation.
   describe("retouche : feedback des gestes", () => {
@@ -1323,9 +1488,9 @@ describe("PlanningPage (integration)", () => {
     it("un déplacement REFUSÉ surligne le créneau de l'équipe en conflit (conflictingTeamId)", async () => {
       const user = userEvent.setup();
       // Deux équipes placées : l'une est déplacée, l'autre (team-2) est nommée par le verdict.
-      vi.mocked(getTeams).mockResolvedValue([
-        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      vi.mocked(listTeams).mockResolvedValue([
+        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
       ]);
       vi.mocked(getSlots).mockResolvedValue([
         { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE", lockOrigin: null, sharedTrainingBlockId: null },
@@ -1455,8 +1620,8 @@ describe("PlanningPage (integration)", () => {
   // P2-30 PR B — mode cible click-click, éviction (D6), bandeau dérive (placement), undo.
   describe("P2-30 : mode cible, éviction, dérive, undo", () => {
     const twoTeams = [
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ];
     // Source (slot-1, lundi 18:00) + occupant (slot-2, U13, mercredi 18:00) — cible d'éviction.
     const twoSlots = [
@@ -1488,7 +1653,7 @@ describe("PlanningPage (integration)", () => {
 
     it("clic sur une case OCCUPÉE → modale (essai dryRun), puis move RÉEL AVEC evictSlotId à la confirmation SEULEMENT", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // Essai accepté puis move réel accepté (mêmes valeurs — l'essai a `dryRun`, le réel non).
       vi.mocked(moveSlot).mockResolvedValue({ valid: true, dryRun: true, compromises: [], evicted: evictedBlock });
@@ -1512,7 +1677,7 @@ describe("PlanningPage (integration)", () => {
 
     it("après éviction, le raccourci REMET l'évincée sur la case libérée par la source (placeSlot)", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockResolvedValue({ valid: true, compromises: [], evicted: evictedBlock });
       vi.mocked(placeSlot).mockResolvedValue({ valid: true, slotId: "new", compromises: [] });
@@ -1531,7 +1696,7 @@ describe("PlanningPage (integration)", () => {
     // lit (fiche, toast) est une question de placement, prouvée par capture, pas ici.
     it("cible verrouillée concurremment → 422 target_locked pendant l'essai : modale fermée, aucun move réel, mode cible ARMÉ", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // La cible n'était pas verrouillée en cache (donc cliquable) mais l'est côté serveur : le
       // verrou (D3) est tranché AVANT le moteur, donc l'ESSAI lui-même échoue.
@@ -1588,7 +1753,7 @@ describe("PlanningPage (integration)", () => {
     it("bandeau dérive → arme le PLACEMENT → clic case vide → placeSlot pour l'équipe", async () => {
       const user = userEvent.setup();
       // U11 attend 2 séances, n'en a qu'une (slot-1) → dérive de 1.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(placeSlot).mockResolvedValue({ valid: true, slotId: "n", compromises: [] });
       renderWithProviders(<PlanningPage />);
 
@@ -1607,9 +1772,9 @@ describe("PlanningPage (integration)", () => {
       vi.mocked(listSchedules).mockResolvedValue([
         { id: SID, name: "Reprise été V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
       ]);
-      plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+      plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
       // U11 attend 2 séances, n'en a qu'une (slot-1) → 1 à replacer : le prédicat SERVI de la dérive.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(fillSchedule).mockResolvedValue({ id: "sched-fill" });
       usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
       renderWithProviders(<PlanningPage />);
@@ -1624,7 +1789,7 @@ describe("PlanningPage (integration)", () => {
     it("P2-44 : « Combler automatiquement » n'apparaît PAS sur le socle (saison), même à la dérive", async () => {
       // Socle par défaut (SEASON) : U11 attend 2, n'en a qu'une → le bandeau dérive s'affiche, mais
       // le comblement est un geste de PÉRIODE — jamais offert sur la saison (qui se régénère).
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       renderWithProviders(<PlanningPage />);
 
       await screen.findByRole("region", { name: /séances à replacer/i });
@@ -1635,9 +1800,9 @@ describe("PlanningPage (integration)", () => {
       vi.mocked(listSchedules).mockResolvedValue([
         { id: SID, name: "Reprise été V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
       ]);
-      plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+      plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
       // U11 attend 1 séance et l'a (slot-1 par défaut) → aucune à replacer → rien à combler.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }]);
       usePlanningStore.setState({ selectedScheduleId: SID });
       renderWithProviders(<PlanningPage />);
 
@@ -1651,7 +1816,7 @@ describe("PlanningPage (integration)", () => {
       vi.mocked(listSchedules).mockResolvedValue([
         { id: SID, name: "Planning A", status: "FAILED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" },
       ]);
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(getSlots).mockResolvedValue([]);
       renderWithProviders(<PlanningPage />);
 
@@ -1677,7 +1842,7 @@ describe("PlanningPage (integration)", () => {
 
     it("undo d'une éviction : move inverse PUIS replacement ; échec partiel = message honnête", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // 1er move = ESSAI (dryRun, porte `evicted`) ; 2e = move réel d'éviction ; 3e = inverse (undo).
       vi.mocked(moveSlot)
@@ -1770,7 +1935,7 @@ describe("PlanningPage (integration)", () => {
     it("changer de version ANNULE le placement d'une équipe à la dérive", async () => {
       const user = userEvent.setup();
       // U11 attend 2 séances, n'en a qu'une → dérive : le bandeau « séances à replacer » l'affiche.
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(listSchedules).mockResolvedValue([
         { id: SID, name: "Planning A", status: "COMPLETED", score: 9051, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" },
         { id: OTHER, name: "Planning B", status: "COMPLETED", score: 9100, createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan" },
@@ -1788,7 +1953,7 @@ describe("PlanningPage (integration)", () => {
 
     it("changer de vue ANNULE le placement d'une équipe à la dérive", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       renderWithProviders(<PlanningPage />);
       const banner = await screen.findByRole("region", { name: /séances à replacer/i });
       await user.click(within(banner).getByRole("button"));
@@ -1806,8 +1971,8 @@ describe("PlanningPage (integration)", () => {
   // reste réservé à une vraie panne réseau/5xx du backend.
   describe("P4-119 : abandon client ≠ moteur indisponible (message honnête)", () => {
     const twoTeams = [
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ];
     const twoSlots = [
       { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE" as const, lockOrigin: null, sharedTrainingBlockId: null },
@@ -1827,7 +1992,7 @@ describe("PlanningPage (integration)", () => {
 
     it("essai (case occupée) INTERROMPU côté client → la modale NOMME l'interruption, jamais « indisponible »", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockRejectedValueOnce(new EngineVerificationInterruptedError());
       renderWithProviders(<PlanningPage />);
@@ -1858,7 +2023,7 @@ describe("PlanningPage (integration)", () => {
 
     it("placement d'une équipe à la dérive INTERROMPU côté client → toast « interrompue », jamais « indisponible »", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+      vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
       vi.mocked(placeSlot).mockRejectedValueOnce(new EngineVerificationInterruptedError());
       renderWithProviders(<PlanningPage />);
       const banner = await screen.findByRole("region", { name: /séances à replacer/i });
@@ -1874,8 +2039,8 @@ describe("PlanningPage (integration)", () => {
   // affichés après un geste ÉCRIT accepté (toast suffixé + bandeau dismissible).
   describe("P2-32 : compromis nommés + essai (dry-run)", () => {
     const twoTeams = [
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ];
     const twoSlots = [
       { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE" as const, lockOrigin: null, sharedTrainingBlockId: null },
@@ -1900,7 +2065,7 @@ describe("PlanningPage (integration)", () => {
 
     it("clic occupé → la modale s'ouvre en VÉRIFICATION pendant l'essai (pas de bouton confirmer)", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       let resolveDry: (v: unknown) => void = () => {};
       vi.mocked(moveSlot).mockReturnValueOnce(new Promise((r) => (resolveDry = r)) as never);
@@ -1918,7 +2083,7 @@ describe("PlanningPage (integration)", () => {
 
     it("clic occupé → essai accepté LISTE les compromis → confirmer déclenche le move RÉEL sans dryRun", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot)
         .mockResolvedValueOnce({ valid: true, dryRun: true, compromises: brokenGained, evicted: evictedBlock })
@@ -1947,7 +2112,7 @@ describe("PlanningPage (integration)", () => {
 
     it("essai accepté SANS compromis → la modale le dit (« Aucun compromis détecté. »)", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockResolvedValue({ valid: true, dryRun: true, compromises: [], evicted: evictedBlock });
       renderWithProviders(<PlanningPage />);
@@ -1960,7 +2125,7 @@ describe("PlanningPage (integration)", () => {
 
     it("essai REFUSÉ (200 valid:false) → modale de refus SANS bouton confirmer, mode cible ARMÉ", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       vi.mocked(moveSlot).mockResolvedValueOnce({
         valid: false,
@@ -1986,7 +2151,7 @@ describe("PlanningPage (integration)", () => {
 
     it("timeout moteur pendant l'essai → la modale RESTE ouverte et NOMME l'échec (pas un numéro nu), avec Réessayer", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // Le moteur a été trop lent : le geste était peut-être légal, mais le backend a abandonné.
       vi.mocked(moveSlot).mockRejectedValueOnce(new EngineTimeoutError("Le moteur n'a pas répondu à temps — réessayez."));
@@ -2005,7 +2170,7 @@ describe("PlanningPage (integration)", () => {
 
     it("Réessayer depuis l'état d'échec REJOUE l'essai sur la MÊME cible → verdict rendu", async () => {
       const user = userEvent.setup();
-      vi.mocked(getTeams).mockResolvedValue(twoTeams);
+      vi.mocked(listTeams).mockResolvedValue(twoTeams);
       vi.mocked(getSlots).mockResolvedValue(twoSlots);
       // 1er essai : timeout ; 2e essai (Réessayer) : accepté.
       vi.mocked(moveSlot)
@@ -2084,9 +2249,9 @@ describe("PlanningPage (integration)", () => {
   // lentille (surbrillance de la grille par origine de verrou).
   describe("verrous lisibles : panneau + lentille", () => {
     beforeEach(() => {
-      vi.mocked(getTeams).mockResolvedValue([
-        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+      vi.mocked(listTeams).mockResolvedValue([
+        { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+        { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
       ]);
       // Un verrou MANUEL, une RÉSERVATION : seul le MANUEL doit compter et peupler le panneau.
       vi.mocked(getSlots).mockResolvedValue([
@@ -2147,7 +2312,7 @@ describe("PlanningPage (integration)", () => {
 describe("PlanningPage — portée période (embedded + scopePlanId)", () => {
   const seasonV = (id: string, over: Partial<Schedule> = {}): Schedule => ({ id, name: "Planning A", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "SEASON", schedulePlanId: "season-plan", ...over });
   const overlayV = (id: string, createdAt: string, over: Partial<Schedule> = {}): Schedule => ({ id, name: "Ajustement", status: "COMPLETED", score: null, createdAt, updatedAt: createdAt, planType: "CLOSURE", schedulePlanId: "ete-plan", ...over });
-  const etePlan: SchedulePlan = { id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true };
+  const etePlan: SchedulePlan = { id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null };
 
   it("une sélection de SAISON périmée dans le planningStore ne survit PAS — atterrit dans la période, titre = période, sans badge « saison »", async () => {
     vi.mocked(listSchedules).mockResolvedValue([
@@ -2208,7 +2373,7 @@ describe("PlanningPage — portée période (embedded + scopePlanId)", () => {
 describe("PlanningPage — atterrissage EMBARQUÉ = version la plus récente, pas le pointeur", () => {
   const seasonV = (id: string, createdAt: string, over: Partial<Schedule> = {}): Schedule => ({ id, name: "Planning A", status: "COMPLETED", score: null, createdAt, updatedAt: createdAt, planType: "SEASON", schedulePlanId: "season-plan", ...over });
   const overlayV = (id: string, createdAt: string, over: Partial<Schedule> = {}): Schedule => ({ id, name: "Ajustement", status: "COMPLETED", score: null, createdAt, updatedAt: createdAt, planType: "CLOSURE", schedulePlanId: "ete-plan", ...over });
-  const etePlan: SchedulePlan = { id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true };
+  const etePlan: SchedulePlan = { id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null };
 
   it("SAISON embarquée : une V1 POINTÉE plus ancienne cède la place à la V2 plus récente", async () => {
     // RED avant le fix : l'embarqué saison atterrissait via `pickLandingScheduleId` (pointeur
@@ -2583,7 +2748,7 @@ describe("PlanningPage — compteur de carence (P2-44 PR-4)", () => {
 describe("PlanningPage — écran de génération dès qu'une version EN PORTÉE est en vol (lot C)", () => {
   const seasonV = (id: string, status: Schedule["status"], createdAt: string): Schedule => ({ id, name: "Planning A", status, score: null, createdAt, updatedAt: createdAt, planType: "SEASON", schedulePlanId: "season-plan" });
   const overlayV = (id: string, status: Schedule["status"], createdAt: string): Schedule => ({ id, name: "Fermeture", status, score: null, createdAt, updatedAt: createdAt, planType: "CLOSURE", schedulePlanId: "plan-p" });
-  const closurePlan: SchedulePlan = { id: "plan-p", type: "CLOSURE", name: "Fermeture", startDate: "2026-09-10", calendarEntryId: "e-p", chosenScheduleId: null, teamSelectionInitialized: true };
+  const closurePlan: SchedulePlan = { id: "plan-p", type: "CLOSURE", name: "Fermeture", startDate: "2026-09-10", calendarEntryId: "e-p", chosenScheduleId: null };
 
   // DÉCISION FONDATEUR 2026-08-21 (assumée) : pendant une régénération de saison, sélectionner
   // manuellement une ancienne version COMPLETED montre malgré tout l'écran d'attente jusqu'à la
@@ -2624,9 +2789,9 @@ describe("PlanningPage — écran de génération dès qu'une version EN PORTÉE
    * parce qu'elle n'aurait de toute façon jamais eu de quoi s'afficher).
    */
   function twoTeamsOneUnplaced(): void {
-    vi.mocked(getTeams).mockResolvedValue([
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    vi.mocked(listTeams).mockResolvedValue([
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(getSlots).mockResolvedValue([
       { id: "slot-1", scheduleId: "ov-1", teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE", lockOrigin: null, sharedTrainingBlockId: null },
@@ -2673,8 +2838,8 @@ describe("PlanningPage — écran de génération dès qu'une version EN PORTÉE
 // carte estompée. Vue par défaut = « gymnase » → WeekGrid (cf. beforeEach global).
 describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   const twoTeams = [
-    { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 },
-    { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
+    { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
   ];
   const twoSlots = [
     { id: "slot-1", scheduleId: SID, teamId: "team-1", venueId: "venue-1", coachId: null, dayOfWeek: 1, startTime: "18:00:00", durationMinutes: 90, lockLevel: "NONE" as const, lockOrigin: null, sharedTrainingBlockId: null },
@@ -2702,7 +2867,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   //     estompe les autres. (chemin highlightViolations)
   it("un déplacement refusé marque le créneau en conflit et estompe les autres", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(moveSlot).mockRejectedValue(new MoveRejectedError([{ rule: "coach_double_booking", message: "le coach a déjà les U13 ici.", conflictingTeamId: "team-2" }]));
     const { container } = renderWithProviders(<PlanningPage />);
@@ -2719,7 +2884,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   //     (chemin clearHighlight, via le bloc de rendu de rejet)
   it("changer de créneau sélectionné après un rejet efface le surlignage", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(moveSlot).mockRejectedValue(new MoveRejectedError([{ rule: "coach_double_booking", message: "conflit.", conflictingTeamId: "team-2" }]));
     const { container } = renderWithProviders(<PlanningPage />);
@@ -2742,9 +2907,9 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 3 — un PLACEMENT refusé (équipe à la dérive) surligne le conflit. (chemin highlightViolations)
   it("un placement refusé surligne le créneau en conflit", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue([
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    vi.mocked(listTeams).mockResolvedValue([
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(placeSlot).mockRejectedValue(new MoveRejectedError([{ rule: "coach_double_booking", message: "conflit.", conflictingTeamId: "team-2" }]));
@@ -2767,7 +2932,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 4 — un ESSAI à blanc (dry-run d'éviction) REFUSÉ surligne le conflit. (chemin highlightViolations)
   it("un essai à blanc refusé surligne le créneau en conflit", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     vi.mocked(moveSlot).mockResolvedValueOnce({ valid: false, dryRun: true, violations: [{ rule: "coach_double_booking", message: "le coach a déjà les U13.", conflictingTeamId: "team-2" }], compromises: [] });
     const { container } = renderWithProviders(<PlanningPage />);
@@ -2785,9 +2950,9 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 5 — un PLACEMENT réussi APRÈS un surlignage l'efface. (chemin clearHighlight, doPlace onSuccess)
   it("un placement réussi après un surlignage l'efface", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue([
-      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 },
-      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1 },
+    vi.mocked(listTeams).mockResolvedValue([
+      { id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "U13", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     // 1er placement refusé (pose le surlignage), 2e accepté (l'efface).
@@ -2814,7 +2979,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   // 6 — cliquer un diagnostic marque/estompe la grille (câblage page ↔ panneau). (chemin highlightSlots)
   it("cliquer un diagnostic marque la grille et estompe le reste", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     // Un warning rattaché à team-1 : cliqué, il surligne les créneaux de team-1 (slot-1).
     vi.mocked(getDiagnostics).mockResolvedValue([
@@ -2838,7 +3003,7 @@ describe("PlanningPage — filet du surlignage (P4-255 PR 2)", () => {
   //     (chemin clearHighlight, doMoveGroup onSuccess)
   it("un déplacement de groupe réussi efface le surlignage", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeams).mockResolvedValue(twoTeams);
+    vi.mocked(listTeams).mockResolvedValue(twoTeams);
     vi.mocked(getSlots).mockResolvedValue(twoSlots);
     sharedBlocksState.blocks = [soloBlock]; // slot-1 devient une séance de bloc (déplaçable en groupe)
     vi.mocked(getDiagnostics).mockResolvedValue([
@@ -2928,14 +3093,12 @@ describe("PlanningPage — version antérieure (P4-98)", () => {
     // Ces mocks sont partagés au niveau module (des cas plus haut valident/rouvrent) : on remet
     // leur historique à zéro pour prouver que c'est CE clic, et lui seul, qui n'écrit rien.
     vi.mocked(validateSchedule).mockClear();
-    vi.mocked(reopenSchedule).mockClear();
     await user.click(openButton);
 
     // Sélection LOCALE de la dernière version…
     expect(usePlanningStore.getState().selectedScheduleId).toBe("new");
     // …aucune écriture serveur (la version en vigueur reste le calendrier)…
     expect(validateSchedule).not.toHaveBeenCalled();
-    expect(reopenSchedule).not.toHaveBeenCalled();
     // …et aucune redirection (jamais de navigate automatique).
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -2969,9 +3132,9 @@ describe("PlanningPage — retirer une séance placée (F4)", () => {
     useToastStore.setState({ toasts: [] });
     // Isoler des fuites inter-describe non couvertes par le beforeEach global : un test « groupe »
     // laisse `sharedBlocksState` peuplé (slot-1 deviendrait une séance de bloc → « Retirer le
-    // groupe »), et un test move réécrit `getTeams`. On repose les défauts « séance simple ».
+    // groupe »), et un test move réécrit `listTeams`. On repose les défauts « séance simple ».
     sharedBlocksState.blocks = [];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }]);
     // Défaut : un essai (dryRun) renvoie les conséquences, un retrait réel la séance partie. Les
     // cas surchargent via mockImplementation/mockRejectedValue.
     vi.mocked(removeSlot).mockImplementation((_id: string, opts?: { dryRun?: boolean }) =>
@@ -3086,7 +3249,6 @@ describe("PlanningPage — geste « Modifier les dates » d'une fermeture (PR2)"
     windowLockedReason: null,
     calendarEntryId: "e-clo",
     chosenScheduleId: "ov-1",
-    teamSelectionInitialized: true,
   } as unknown as SchedulePlan;
   const closureVersion = (over: Partial<Schedule> = {}): Schedule => ({
     id: "ov-1", name: CLO_TITLE, status: "COMPLETED", score: 10, createdAt: "2026-11-05T00:00:00Z", updatedAt: "2026-11-05T00:00:00Z", planType: "CLOSURE", schedulePlanId: "clo-plan", isChosen: true, ...over,
@@ -3106,7 +3268,7 @@ describe("PlanningPage — geste « Modifier les dates » d'une fermeture (PR2)"
     // seul le garde de TYPE (displayedClosurePlan ne retient qu'un plan CLOSURE) doit l'écarter. Sans
     // ce plan en state, displayedClosurePlan restait null quoi qu'il arrive et le test était vacuum
     // (falsifié : filtre de type retiré, test resté VERT) — il ne prouvait pas la discrimination.
-    plansState.plans = [{ id: "plan-1", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: null, teamSelectionInitialized: true, windowEditable: true, windowLockedReason: null }];
+    plansState.plans = [{ id: "plan-1", type: "SEASON", name: "Planning A", startDate: "2025-09-01", calendarEntryId: null, chosenScheduleId: null, windowEditable: true, windowLockedReason: null }];
     renderWithProviders(<PlanningPage />); // défaut = workVersion SEASON
     await screen.findByText("U11");
     expect(screen.queryByRole("button", { name: /^Modifier les dates/i })).not.toBeInTheDocument();
@@ -3148,10 +3310,10 @@ describe("PlanningPage — le dialogue de validation nomme ce qui manque", () =>
 
   beforeEach(() => {
     vi.mocked(listSchedules).mockResolvedValue(workVersion);
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
-    vi.mocked(getVenues).mockResolvedValue([
-      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00" },
-      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa" },
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
+    vi.mocked(listVenues).mockResolvedValue([
+      { id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", canSplit: false, externalLabels: [] },
+      { id: "venue-2", name: "Gymnase Beta", color: "#0000aa", canSplit: false, externalLabels: [] },
     ]);
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
   });
@@ -3174,7 +3336,7 @@ describe("PlanningPage — le dialogue de validation nomme ce qui manque", () =>
 
   it("nomme aussi le manque d'un gymnase masqué pour la période", async () => {
     vi.mocked(listSchedules).mockResolvedValue([{ ...workVersion[0], name: "Période", planType: "HOLIDAY", schedulePlanId: "ete-plan" }]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Été", startDate: "2026-08-17", calendarEntryId: "e", chosenScheduleId: null }];
     conflictsState.data = makeConflicts({ disabledVenueIds: ["venue-2"] });
     vi.mocked(getDiagnostics).mockResolvedValue([blocked("venue-2")]);
 
@@ -3185,7 +3347,7 @@ describe("PlanningPage — le dialogue de validation nomme ce qui manque", () =>
   });
 
   it("TÉMOIN : une équipe qui a toutes ses séances n'est pas citée, même avec une alerte", async () => {
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1 }]);
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U15", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, gender: null, level: null, maxSessionsPerDay: 1 }]);
     vi.mocked(getDiagnostics).mockResolvedValue([blocked("venue-1")]);
 
     const dialog = await openDialog();
@@ -3241,6 +3403,110 @@ describe("PlanningPage — séances sans coach sur la version affichée", () => 
   });
 });
 
+/**
+ * Promesse (lot 12 PR 3) : hors de la version en vigueur, l'écran dit les conflits et les relais de la version
+ * AFFICHÉE, pas ceux de la version en vigueur. Jumeau serveur : `TrainingPlacedConflictsApiTest::testConflictsAreThoseOfTheRequestedVersion`.
+ */
+describe("PlanningPage — conflits et relais de la version affichée", () => {
+  const side = (team: string, venue: string) => ({ teamId: `t-${team}`, teamName: team, venueId: `v-${venue}`, venueName: venue, startTime: "18h00" });
+  const ofWork = { personId: "anna", personName: "Anna Dupont", dayOfWeek: 2, first: side("U13F", "Gymnase B"), second: side("U11M1", "Gymnase A") };
+  const ofInForce = { personId: "bob", personName: "Bob Martin", dayOfWeek: 4, first: side("U15", "Nord"), second: side("U17", "Sud") };
+  const relay = { personId: "jules", personName: "Jules", lateMinutes: 30, adjointName: "Paul", dayOfWeek: 2, first: side("SENIORS", "Mont Blanc"), second: side("U21", "Louison Bobet") };
+  const radarOf = (conflicts: typeof ofWork[], relays: typeof relay[]) => ({ clubId: "club-1", seasonId: "s1", seasonPlanChosen: true, absences: [], conflicts, relays });
+
+  it("sur une version de travail : ses conflits et ses relais sont dits, ceux de la version en vigueur non", async () => {
+    vi.mocked(getPlacedConflicts).mockImplementation((scheduleId?: string) => Promise.resolve(SID === scheduleId ? radarOf([ofWork], [relay]) : radarOf([ofInForce], [])));
+    usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(placedConflictLabel(ofWork))).toBeInTheDocument();
+    expect(screen.getByText(placedRelayLabel(relay))).toBeInTheDocument();
+    expect(screen.queryByText(placedConflictLabel(ofInForce))).not.toBeInTheDocument();
+  });
+
+  it("sur une version de période : ses conflits sont dits", async () => {
+    vi.mocked(listSchedules).mockResolvedValue([
+      { id: SID, name: "Toussaint V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
+    ]);
+    vi.mocked(getPlacedConflicts).mockImplementation((scheduleId?: string) => Promise.resolve(SID === scheduleId ? radarOf([ofWork], []) : radarOf([], [])));
+    usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
+    renderWithProviders(<PlanningPage />);
+
+    expect(await screen.findByText(placedConflictLabel(ofWork))).toBeInTheDocument();
+  });
+});
+
+/**
+ * Promesse (lot 2 PR 4) : le comblement est une sortie payante en Découverte — son bouton porte le
+ * solde servi (« Combler automatiquement (N) »), à 0 il est désactivé et dit pourquoi ; hors
+ * Découverte bridée (offre payante, bêta, démo : `creditsMax` nul), aucun compteur. Solde et verdict
+ * viennent du SERVEUR (`/api/me`) ; le refus 403 reste la garde (`PlanEntitlementsTest`).
+ */
+describe("PlanningPage — « Combler automatiquement » porte le solde de crédits", () => {
+  const decouverte = (used: number) => ({ planCode: "decouverte", planName: "Découverte", maxTeams: null, teamsUsed: 1, creditsMax: 10, creditsUsed: used, canGenerate: used < 10, canPlaceMatches: used < 10, canExportPdf: used < 10, seasonTransition: false });
+
+  function renderPeriodAdrift() {
+    vi.mocked(listSchedules).mockResolvedValue([
+      { id: SID, name: "Reprise été V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
+    ]);
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
+    vi.mocked(fillSchedule).mockResolvedValue({ id: "sched-fill" });
+    usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
+    renderWithProviders(<PlanningPage />);
+  }
+
+  it("Découverte, 3 crédits restants : « Combler automatiquement (3) », actif", async () => {
+    const user = userEvent.setup();
+    meState.entitlements = decouverte(7);
+    renderPeriodAdrift();
+
+    const button = await screen.findByRole("button", { name: `${PLANNING_TEXTS.fillAutomatically} (3)` });
+    expect(screen.getByText(PLANNING_TEXTS.fillHint)).toBeVisible();
+    await user.click(button);
+
+    await vi.waitFor(() => expect(vi.mocked(fillSchedule)).toHaveBeenCalledWith(SID));
+  });
+
+  it("Découverte, 0 crédit : « Combler automatiquement (0) » désactivé, la raison dite", async () => {
+    const user = userEvent.setup();
+    meState.entitlements = decouverte(10);
+    renderPeriodAdrift();
+
+    const button = await screen.findByRole("button", { name: `${PLANNING_TEXTS.fillAutomatically} (0)` });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAccessibleDescription(PLANNING_TEXTS.fillNoCreditLeft);
+    await user.click(button);
+
+    expect(vi.mocked(fillSchedule)).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Contrôle visuel lot 2 PR 4 — la raison du blocage s'écrit EN CLAIR à côté du bouton, pas
+   * seulement au survol (`title`) ni pour un lecteur d'écran (le `<span sr-only>` de
+   * `disabledReason`, que ce test écarte) ; le texte d'aide du cas nominal lui laisse la place.
+   */
+  it("Découverte, 0 crédit : la raison se lit à côté du bouton, à la place du texte d'aide", async () => {
+    meState.entitlements = decouverte(10);
+    renderPeriodAdrift();
+
+    await screen.findByRole("button", { name: `${PLANNING_TEXTS.fillAutomatically} (0)` });
+    const shown = screen.getAllByText(PLANNING_TEXTS.fillNoCreditLeft).filter((el) => !el.classList.contains("sr-only"));
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toBeVisible();
+    expect(screen.queryByText(PLANNING_TEXTS.fillHint)).not.toBeInTheDocument();
+  });
+
+  it("offre payante, bêta ou démo (aucun pool) : le bouton n'a pas de compteur", async () => {
+    meState.entitlements = { ...decouverte(0), planCode: "essentiel", planName: "Essentiel", creditsMax: null };
+    renderPeriodAdrift();
+
+    expect(await screen.findByRole("button", { name: PLANNING_TEXTS.fillAutomatically })).toBeEnabled();
+    expect(screen.getByText(PLANNING_TEXTS.fillHint)).toBeVisible();
+    expect(screen.queryByText(PLANNING_TEXTS.fillNoCreditLeft)).not.toBeInTheDocument();
+  });
+});
+
 /** Promesse : un comblement refusé dit pourquoi, là où on l'a demandé, et mène au Récap ; jamais un toast qui disparaît. */
 describe("PlanningPage — comblement refusé par un blocage", () => {
   const MOTIF = "Groupe U15, U13 : réservé sur 2 cases pour 1 séance commune — la génération échouera.";
@@ -3259,8 +3525,8 @@ describe("PlanningPage — comblement refusé par un blocage", () => {
     vi.mocked(listSchedules).mockResolvedValue([
       { id: SID, name: "Reprise été V1", status: "COMPLETED", score: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", planType: "HOLIDAY", schedulePlanId: "ete-plan" },
     ]);
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
     usePlanningStore.setState({ selectedScheduleId: SID, viewMode: "gymnase" });
     useToastStore.setState({ toasts: [] });
     renderWithProviders(<PlanningPage />);
@@ -3317,7 +3583,7 @@ describe("PlanningPage — comblement refusé par un blocage", () => {
 // Plan « version chargée » : une version non chargée se consulte, ne se modifie pas. Le serveur décide
 // (`capabilities.canEdit`), la page affiche ; capacité absente = aucun motif, le serveur refusera seul.
 describe("PlanningPage — version chargée", () => {
-  const CAPS = { canDelete: false, canValidate: true, canRegenerateFrom: true, canLoadLocks: false, versionsDeletedOnValidate: 0, overlaysDroppedOnValidate: 0 };
+  const CAPS = { canDelete: false, canValidate: true, canLoad: true, versionsDeletedOnValidate: 0 };
   const LOADED_CAPS = { ...CAPS, canEdit: true, editBlockedReason: null };
   const NOT_LOADED_CAPS = { ...CAPS, canValidate: false, canEdit: false, editBlockedReason: "not_loaded_version" };
   const version = (id: string, createdAt: string, extra: Partial<Schedule> = {}): Schedule => ({ id, name: "Planning A", status: "COMPLETED", score: null, createdAt, updatedAt: createdAt, planType: "SEASON", schedulePlanId: "season-plan", ...extra });
@@ -3341,7 +3607,7 @@ describe("PlanningPage — version chargée", () => {
   });
 
   it("version impossible à charger : la bannière dit le motif réel servi par le serveur", async () => {
-    await open([older({ capabilities: { ...NOT_LOADED_CAPS, canRegenerateFrom: false, regenerateFromBlockedReason: "Pas de photo." } } as Partial<Schedule>), loaded()], "v1");
+    await open([older({ capabilities: { ...NOT_LOADED_CAPS, canLoad: false, loadBlockedReason: "Pas de photo." } } as Partial<Schedule>), loaded()], "v1");
     const banner = PLANNING_TEXTS.notLoadedBanner("V1", "V2", false, "Pas de photo.");
     expect(banner).toContain("Pas de photo.");
     expect(screen.getByText(banner)).toBeInTheDocument();
@@ -3350,7 +3616,7 @@ describe("PlanningPage — version chargée", () => {
   // Règle du fondateur : un geste grisé dit son motif en clair, sans survol. `title` et `sr-only` ne
   // comptent pas (visibleTextOccurrences). Une seule ligne par zone : la barre, puis la fiche.
   describe("le motif en clair", () => {
-    const unloadable = () => older({ capabilities: { ...NOT_LOADED_CAPS, canRegenerateFrom: false, regenerateFromBlockedReason: "Pas de photo." } } as Partial<Schedule>);
+    const unloadable = () => older({ capabilities: { ...NOT_LOADED_CAPS, canLoad: false, loadBlockedReason: "Pas de photo." } } as Partial<Schedule>);
 
     it("version non chargée : la barre et la fiche disent chacune pourquoi leurs gestes sont grisés", async () => {
       const user = userEvent.setup();
@@ -3396,7 +3662,7 @@ describe("PlanningPage — version chargée", () => {
   // Plan de période : même bannière neutre qu'en saison, plus de « version antérieure ». Le mot suit
   // le titre de la page, « (V2 source) ».
   describe("version non source d'une période", () => {
-    const NOT_SOURCE_CAPS = { ...NOT_LOADED_CAPS, canRegenerateFrom: false, canLoadLocks: true };
+    const NOT_SOURCE_CAPS = { ...NOT_LOADED_CAPS, canLoad: true };
     const period = (id: string, createdAt: string, extra: Record<string, unknown>) => version(id, createdAt, { planType: "CLOSURE", schedulePlanId: "ete-plan", ...extra } as Partial<Schedule>);
     const openPeriod = async (selected: string) => {
       vi.mocked(listSchedules).mockResolvedValue([
@@ -3457,8 +3723,8 @@ describe("PlanningPage — version chargée", () => {
   // « Combler » dérive une version : il suit la règle des autres gestes. Jumeau serveur :
   // LoadedVersionIsTheOnlyEditableTest::testFillingAPeriodVersionOtherThanTheSourceIsRefused.
   const periodAdrift = () => {
-    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
-    vi.mocked(getTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2 }]);
+    plansState.plans = [{ id: "ete-plan", type: "HOLIDAY", name: "Reprise d'été", startDate: "2026-08-17", calendarEntryId: "e-ete", chosenScheduleId: null }];
+    vi.mocked(listTeams).mockResolvedValue([{ id: "team-1", name: "U11", sportCategoryId: "cat-1", priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 2, gender: null, level: null, maxSessionsPerDay: 1 }]);
     vi.mocked(fillSchedule).mockClear();
     vi.mocked(fillSchedule).mockResolvedValue({ id: "sched-fill" });
     return [
@@ -3512,13 +3778,13 @@ describe("PlanningPage — version chargée", () => {
     const regenerateButton = () => screen.getByRole("button", { name: /^Régénérer/ });
 
     it("données identiques à la chargée : grisé, même si la version regardée diverge", async () => {
-      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same" });
+      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same", unsavedSettings: false });
       await open([older({ snapshotHash: "other" }), loaded({ snapshotHash: "same" })], "v1");
       await waitFor(() => expect(regenerateButton()).toBeDisabled());
     });
 
     it("données différentes de la chargée : actif, même si la version regardée coïncide", async () => {
-      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same" });
+      vi.mocked(getStructureHash).mockResolvedValue({ currentStructureHash: "same", unsavedSettings: false });
       await open([older({ snapshotHash: "same" }), loaded({ snapshotHash: "other" })], "v1");
       await waitFor(() => expect(vi.mocked(getStructureHash)).toHaveBeenCalled());
       expect(regenerateButton()).toBeEnabled();
@@ -3543,17 +3809,17 @@ describe("PlanningPage — version chargée", () => {
 
   describe("Régénérer depuis une autre version que la chargée", () => {
     it.each([
-      [{ hardLockCount: 2, canRegenerateFrom: true }],
-      [{ hardLockCount: 0, canRegenerateFrom: true }],
-      [{ hardLockCount: 2, canRegenerateFrom: false }],
-      [{ hardLockCount: 0, canRegenerateFrom: false }],
-    ])("le dialogue dit la version de départ : %j", async ({ hardLockCount, canRegenerateFrom }) => {
+      [{ hardLockCount: 2, canLoad: true }],
+      [{ hardLockCount: 0, canLoad: true }],
+      [{ hardLockCount: 2, canLoad: false }],
+      [{ hardLockCount: 0, canLoad: false }],
+    ])("le dialogue dit la version de départ : %j", async ({ hardLockCount, canLoad }) => {
       const user = userEvent.setup();
-      await open([older({ hardLockCount, capabilities: { ...NOT_LOADED_CAPS, canRegenerateFrom } } as Partial<Schedule>), loaded({ hardLockCount: 3, snapshotHash: "x" })], "v1");
+      await open([older({ hardLockCount, capabilities: { ...NOT_LOADED_CAPS, canLoad } } as Partial<Schedule>), loaded({ hardLockCount: 3, snapshotHash: "x" })], "v1");
 
       await user.click(screen.getByRole("button", { name: /^Régénérer/ }));
 
-      expect(await screen.findByText(PLANNING_TEXTS.regenerateFromLoadedDescription({ viewed: "V1", loaded: "V2", lockCount: 3, viewedHasLocks: hardLockCount > 0, canLoad: canRegenerateFrom }))).toBeInTheDocument();
+      expect(await screen.findByText(PLANNING_TEXTS.regenerateFromLoadedDescription({ viewed: "V1", loaded: "V2", lockCount: 3, viewedHasLocks: hardLockCount > 0, canLoad }))).toBeInTheDocument();
       expect(vi.mocked(regenerate)).not.toHaveBeenCalled();
     });
 
@@ -3661,7 +3927,7 @@ describe("PlanningPage — version chargée", () => {
       const period = (id: string, createdAt: string, extra: Record<string, unknown>) => version(id, createdAt, { planType: "CLOSURE", schedulePlanId: "ete-plan", ...extra } as Partial<Schedule>);
       const openSource = async () => {
         vi.mocked(listSchedules).mockResolvedValue([period("p1", "2026-01-01T00:00:00Z", { isLockSource: true, manuallyEditedSinceGeneration: true, capabilities: LOADED_CAPS })]);
-        plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null, teamSelectionInitialized: true }];
+        plansState.plans = [{ id: "ete-plan", type: "CLOSURE", name: "Ajustement gymnase", startDate: "2026-09-07", calendarEntryId: "e-ete", chosenScheduleId: null }];
         usePlanningStore.setState({ selectedScheduleId: "p1" });
         renderWithProviders(<PlanningPage embedded scopePlanId="ete-plan" />);
         await screen.findByText("U11");
@@ -3698,6 +3964,6 @@ describe("PlanningPage — version chargée", () => {
 
     await user.click(screen.getByRole("button", { name: /Charger cette version/ }));
 
-    expect(await screen.findByText(PLANNING_TEXTS.loadVersionDescriptionGeneric)).toBeInTheDocument();
+    expect(await screen.findByText(PLANNING_TEXTS.loadVersionDescription)).toBeInTheDocument();
   });
 });

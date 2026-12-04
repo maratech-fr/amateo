@@ -36,6 +36,7 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 vi.mock("./queries", () => ({
   useSchedulePlans: () => ({ data: plansMock }),
   useDeleteEntry: () => ({ mutate: vi.fn(), isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useSchedulePlanForEntry: () => ({ data: undefined }),
   useCalendarEntries: () => ({ data: calendarEntriesError ? undefined : calendarEntriesMock, isError: calendarEntriesError, refetch: calendarEntriesRefetch }),
 }));

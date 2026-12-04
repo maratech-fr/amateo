@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\OpponentDirectoryEntry;
 use App\Enum\CompetitionType;
@@ -13,6 +12,7 @@ use App\Enum\OpponentLocationPrecision;
 use App\Service\TenantConnectionContext;
 use App\Storage\LogoStorage;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\BanGeocodingHttpClientStub;
 use App\Tests\Double\FfbbHttpClientStub;
 use App\Tests\Double\IgnRoutingHttpClientStub;
@@ -63,6 +63,7 @@ use Symfony\Component\RateLimiter\RateLimiterFactory;
 final class MemberReadsAreSideEffectFreeTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
     use MemberReadOnlyDecorTrait;
     use StartsFreshBrowserSession;
     use VerifiesRegistration;
@@ -288,9 +289,10 @@ final class MemberReadsAreSideEffectFreeTest extends WebTestCase
     {
         $token = $this->registerManager('mr');
         $categoryId = $this->api($token, 'GET', '/api/sport_categories')['member'][0]['id'];
+        $this->ids['season_plan'] = (string) $this->api($token, 'GET', '/api/me')['seasonPlan']['id'];
         $this->ids['team'] = $this->create($token, '/api/teams', ['name' => 'MR1', 'sportCategoryId' => $categoryId, 'priorityTierId' => 1]);
         $this->ids['venue'] = $this->create($token, '/api/venues', ['name' => 'Gym MR', 'source' => 'manual']);
-        $this->create($token, '/api/venue_training_slots', ['venueId' => $this->ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1]);
+        $this->create($token, '/api/venue_training_slots', ['venueId' => $this->ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1, 'schedulePlanId' => $this->ids['season_plan']]);
         $this->ids['coach'] = $this->create($token, '/api/coaches', ['firstName' => 'Jean', 'lastName' => 'Coach', 'email' => 'coach-' . substr(md5(uniqid('', true)), 0, 8) . '@test.fr', 'isEmployee' => true]);
         $this->create($token, '/api/team_coaches', ['teamId' => $this->ids['team'], 'coachId' => $this->ids['coach'], 'role' => 'MAIN']);
         $this->create($token, '/api/constraints', ['name' => 'MR', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [6]], 'isActive' => true, 'sortOrder' => 1]);
@@ -324,15 +326,7 @@ final class MemberReadsAreSideEffectFreeTest extends WebTestCase
         \assert($em instanceof EntityManagerInterface);
         self::getContainer()->get(TenantConnectionContext::class)->setClubId($this->clubId);
 
-        $competition = new Competition;
-        $competition->setClubId($this->clubId);
-        $competition->setSeasonId($this->ids['season']);
-        $competition->setTeamId($this->ids['team']);
-        $competition->setName('Championnat MR');
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $competition->setEntryDeadline(new DateTimeImmutable('2020-09-10'));
-        $em->persist($competition);
-        $em->flush();
+        $competition = $this->competitionFor($this->ids['team'], 'Championnat MR', CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setEntryDeadline(new DateTimeImmutable('2020-09-10')));
 
         $home = new Fixture;
         $home->setClubId($this->clubId);
@@ -350,7 +344,7 @@ final class MemberReadsAreSideEffectFreeTest extends WebTestCase
         $pastFriendly->setClubId($this->clubId);
         $pastFriendly->setSeasonId($this->ids['season']);
         $pastFriendly->setTeamId($this->ids['team']);
-        $pastFriendly->setCompetitionId(null);
+        $pastFriendly->setCompetitionId($this->friendlyCompetitionIdFor($this->ids['team'], $this->clubId, $this->ids['season']));
         $pastFriendly->setMatchDate(new DateTimeImmutable('-10 days'));
         $pastFriendly->setHomeAway(FixtureHomeAway::HOME);
         $pastFriendly->setOpponentLabel('Amical passé MR');

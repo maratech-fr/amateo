@@ -7,7 +7,6 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\ReservationResource;
 use App\Entity\Reservation;
-use Symfony\Component\HttpFoundation\Request;
 
 /**
  * @extends AbstractStateProvider<Reservation, ReservationResource>
@@ -41,17 +40,8 @@ class ReservationStateProvider extends AbstractStateProvider
                ->setMaxResults($this->pagination->getLimit($operation, $context));
         }
 
-        // Base/overlay layering (same as constraints): ?schedulePlanId=<id> lists a
-        // period overlay's reservations; without it, the base plan (schedulePlanId
-        // IS NULL) so the wizard's Réserver tab shows the permanent reservations.
-        $request = $this->requestStack->getCurrentRequest();
-        $schedulePlanId = $request instanceof Request ? $this->uuidQueryParam($request, 'schedulePlanId') : null;
-        if (null !== $schedulePlanId) {
-            $qb->andWhere('e.schedulePlanId = :schedulePlanId')
-               ->setParameter('schedulePlanId', $schedulePlanId);
-        } else {
-            $qb->andWhere('e.schedulePlanId IS NULL');
-        }
+        // Les réservations d'un seul planning, planning de saison compris.
+        $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $this->requestedPlanOfRead());
 
         return array_map([$this, 'mapEntityToOutput'], $qb->getQuery()->getResult());
     }

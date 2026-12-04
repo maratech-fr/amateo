@@ -1,7 +1,8 @@
 import { Button } from "@/shared/components/ui/button";
 import { Modal } from "@/shared/components/ui/modal";
 
-import type { PriorityTier, Team } from "./api";
+import type { PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { TeamLinksSection } from "./TeamLinksSection";
 
 interface HabitsLinksDialogProps {
@@ -30,7 +31,7 @@ export function HabitsLinksDialog({ teams, tiers, onClose }: HabitsLinksDialogPr
       }
     >
       <div className="flex flex-col gap-4">
-        <TeamLinksSection teams={teams} tiers={tiers} />
+        <TeamLinksSection mode="structure" teams={teams} tiers={tiers} />
       </div>
     </Modal>
   );

@@ -13,10 +13,14 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -51,6 +55,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('contract')]
 final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const string ENGINE_URL = 'http://engine:8000/generate';
@@ -121,7 +126,7 @@ final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
     {
         $this->scheduleCache?->clear();
 
-        return $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        return $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
     }
 
     /**
@@ -187,7 +192,7 @@ final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
 
         return $venue;
@@ -196,7 +201,7 @@ final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
     private function trainingSlot(Club $club, Season $season, Venue $venue, int $day, string $start): void
     {
         $slot = (new VenueTrainingSlot)
-            ->setClubId($club->getId())->setSeasonId($season->getId())->setVenueId($venue->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setVenueId($venue->getId())
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(1);
         $this->em->persist($slot);
     }
@@ -204,27 +209,29 @@ final class SeasonSlotKeepSemanticsGateTest extends KernelTestCase
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
 
         return $team;
     }
 
     private function preferredDay(Club $club, Season $season, string $teamId, int $day): void
     {
-        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, ConstraintRuleType::PREFERRED, ['preferredDays' => [$day]]);
+        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, RuleIntensity::PREFERRED, ['preferredDays' => [$day]]);
     }
 
     private function allowedDaysHard(Club $club, Season $season, string $teamId, array $days): void
     {
-        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, ConstraintRuleType::HARD, ['allowedDays' => $days]);
+        $this->constraint($club, $season, $teamId, ConstraintFamily::DAY, RuleIntensity::HARD, ['allowedDays' => $days]);
     }
 
     /** @param array<string, mixed> $config */
-    private function constraint(Club $club, Season $season, string $teamId, ConstraintFamily $family, ConstraintRuleType $ruleType, array $config): void
+    private function constraint(Club $club, Season $season, string $teamId, ConstraintFamily $family, RuleIntensity $ruleType, array $config): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('règle de test')->setScope(ConstraintScope::TEAM)->setScopeTargetId($teamId)
             ->setFamily($family)->setRuleType($ruleType)->setConfig($config);
         $this->em->persist($constraint);

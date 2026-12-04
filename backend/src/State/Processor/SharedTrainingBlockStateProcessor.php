@@ -10,6 +10,7 @@ use App\Entity\Reservation;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
+use App\Plans\PlanComposition;
 use App\Service\ReservationGroupOccupancy;
 use App\Service\SoloReservationBudget;
 use Symfony\Contracts\Service\Attribute\Required;
@@ -23,7 +24,7 @@ use Symfony\Contracts\Service\Attribute\Required;
  *  - une équipe INACTIVE (une équipe qui ne s'entraîne pas ne se mutualise pas) ;
  *  - la GARDE CENTRALE : pour chaque équipe, Σ des ``commonSessions`` de ses blocs de MÊME
  *    portée (le bloc écrit compris) > ses séances/semaine EFFECTIVES
- *    ({@see EffectiveTeamSessions}, override de période inclus) ;
+ *    (sa ligne dans le plan, {@see PlanComposition}) ;
  *  - un bloc portant EXACTEMENT le même ensemble d'équipes existe déjà pour cette portée
  *    (deux blocs identiques sèmeraient la confusion).
  *
@@ -65,20 +66,18 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
     {
         return $this->entityManager->wrapInTransaction(function () use ($input, $clubId, $seasonId): object {
             $resolvedSeasonId = $this->resolveSeasonId($clubId, $seasonId);
-            $planId = $input->schedulePlanId;
-
-            if (null !== $planId) {
-                $this->assertSchedulePlanExists($this->entityManager, $planId);
+            if (null === $resolvedSeasonId) {
+                $this->refuse('Aucune saison en cours : créez d\'abord la saison.');
             }
+            $planId = $this->requiredPlan($input->schedulePlanId);
+            $this->assertSchedulePlanExists($this->entityManager, $planId);
             $this->assertBlockValid($clubId, $resolvedSeasonId, $planId, $input->teamIds, (int) $input->commonSessions, null);
 
             $block = new SharedTrainingBlock;
             if (null !== $clubId) {
                 $block->setClubId($clubId);
             }
-            if (null !== $resolvedSeasonId) {
-                $block->setSeasonId($resolvedSeasonId);
-            }
+            $block->setSeasonId($resolvedSeasonId);
             $block->setSchedulePlanId($planId);
             $block->setCommonSessions((int) $input->commonSessions);
             $block->setLabel($this->normalizedLabel($input->label));
@@ -102,7 +101,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): SharedTrainingBlock
     {
         $block = new SharedTrainingBlock;
-        $block->setSchedulePlanId($input->schedulePlanId);
+        $block->setSchedulePlanId($this->requiredPlan($input->schedulePlanId));
         $block->setCommonSessions((int) $input->commonSessions);
 
         return $block;
@@ -145,7 +144,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
         $planId = $entity->getSchedulePlanId();
         $clubId = $entity->getClubId();
         $seasonId = $entity->getSeasonId();
-        if (null !== $planId && null !== $clubId && [] !== $members) {
+        if (null !== $clubId && [] !== $members && !$this->soclePlanService()->isSeasonPlan($planId)) {
             $memberSet = [];
             foreach ($members as $member) {
                 $memberSet[$member->getTeamId()] = true;
@@ -207,7 +206,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
     /**
      * @param list<string> $teamIds
      */
-    private function assertBlockValid(?string $clubId, ?string $seasonId, ?string $planId, array $teamIds, int $commonSessions, ?string $excludeBlockId): void
+    private function assertBlockValid(?string $clubId, ?string $seasonId, string $planId, array $teamIds, int $commonSessions, ?string $excludeBlockId): void
     {
         if (null === $clubId || null === $seasonId) {
             return; // contexte sans tenant (non-HTTP) : rien à vérifier contre la base
@@ -218,9 +217,6 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
             $team = $teamRepo->findOneBy(['id' => $teamId, 'clubId' => $clubId, 'seasonId' => $seasonId]);
             if (!$team instanceof Team) {
                 $this->refuse('Une équipe du bloc est inconnue de cette saison.');
-            }
-            if (!$team->getIsActive()) {
-                $this->refuse('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
             }
         }
 
@@ -277,7 +273,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
      *
      * @param list<string> $teamIds
      */
-    private function sameTeamSetAlreadyDeclared(string $clubId, string $seasonId, ?string $planId, array $teamIds, ?string $excludeBlockId): bool
+    private function sameTeamSetAlreadyDeclared(string $clubId, string $seasonId, string $planId, array $teamIds, ?string $excludeBlockId): bool
     {
         $wanted = $teamIds;
         sort($wanted);
@@ -289,11 +285,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
             ->setParameter('clubId', $clubId)
             ->setParameter('seasonId', $seasonId);
 
-        if (null === $planId) {
-            $qb->andWhere('t.schedulePlanId IS NULL');
-        } else {
-            $qb->andWhere('t.schedulePlanId = :planId')->setParameter('planId', $planId);
-        }
+        $qb->andWhere('t.schedulePlanId = :planId')->setParameter('planId', $planId);
 
         if (null !== $excludeBlockId) {
             $qb->andWhere('t.blockId <> :excludeBlockId')->setParameter('excludeBlockId', $excludeBlockId);
@@ -320,7 +312,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
     /**
      * @param list<string> $teamIds
      */
-    private function addMembers(SharedTrainingBlock $block, array $teamIds, ?string $clubId, ?string $seasonId, ?string $planId): void
+    private function addMembers(SharedTrainingBlock $block, array $teamIds, ?string $clubId, ?string $seasonId, string $planId): void
     {
         foreach ($teamIds as $teamId) {
             $member = new SharedTrainingBlockTeam;
@@ -344,7 +336,7 @@ class SharedTrainingBlockStateProcessor extends AbstractStateProcessor
      *
      * @param list<string> $teamIds
      */
-    private function syncMembership(SharedTrainingBlock $block, array $teamIds, ?string $clubId, ?string $seasonId, ?string $planId): void
+    private function syncMembership(SharedTrainingBlock $block, array $teamIds, ?string $clubId, ?string $seasonId, string $planId): void
     {
         $existing = $this->membershipRows($block->getId());
         $wanted = array_fill_keys($teamIds, true);

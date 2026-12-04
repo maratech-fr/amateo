@@ -28,7 +28,7 @@ use UnitEnum;
  *
  *  (ii) DÉTECTEUR — attrape mécaniquement une redérivation NON déclarée, mais ÉTROITEMENT :
  *       seulement la famille CONTRAINTE (un fichier branchant sur les valeurs de `ConstraintScope`
- *       / `ConstraintRuleType` / `ConstraintFamily` pour DÉCIDER). C'est la demande littérale du
+ *       / `RuleIntensity` / `ConstraintFamily` pour DÉCIDER). C'est la demande littérale du
  *       fondateur (« si demain je crée une nouvelle contrainte ») — pas « si demain je code
  *       n'importe quoi ». La largeur EST un choix : un détecteur sur TOUS les enums de
  *       `TsUnionsMatchPhpEnumsTest::MIRRORED` noyait la vraie alerte sous ~13 faux positifs
@@ -63,7 +63,7 @@ final class FrontRederivationRegistryTest extends TestCase
      *
      * @var list<string>
      */
-    private const array POLICED_ENUMS = ['ConstraintScope', 'ConstraintRuleType', 'ConstraintFamily'];
+    private const array POLICED_ENUMS = ['ConstraintScope', 'RuleIntensity', 'ConstraintFamily'];
 
     /**
      * REGISTRE — chemin front (relatif à frontend/src) => [ce qu'il décide, sa source de vérité
@@ -81,11 +81,6 @@ final class FrontRederivationRegistryTest extends TestCase
         'features/planning/lib/applicableConstraints.ts' => [
             'decides' => 'quelles contraintes s\'appliquent à un créneau (scope, CLUB+tag éclaté en TEAM)',
             'backendTruth' => 'App\\Service\\ScheduleConstraintBuilder (expansion du payload)',
-            'parityTest' => 'TagTeamIdsMirrorParityTest.php',
-        ],
-        'features/wizard/steps/PeriodConstraints.tsx' => [
-            'decides' => 'défaut par scope (fermeture : tout gardé ; vacances : seul CLUB hérité, TEAM/COACH/FACILITY OFF) + masquage CLUB+tag sans équipe active',
-            'backendTruth' => 'App\\Service\\PeriodConstraintSelector::selectForPeriodPlan (keepByDefault)',
             'parityTest' => 'TagTeamIdsMirrorParityTest.php',
         ],
         'features/wizard/lib/coachDoubleBooking.ts' => [
@@ -109,8 +104,8 @@ final class FrontRederivationRegistryTest extends TestCase
             'parityTest' => 'MatchAccessMirrorParityTest.php',
         ],
         'features/matches/lib/envelope.ts' => [
-            'decides' => 'coup d\'envoi dans une fenêtre d\'enveloppe ligue de ce jour (intervalle fermé)',
-            'backendTruth' => 'App\\Service\\MatchConflictDetector::kickoffInsideLeagueWindow',
+            'decides' => 'coup d\'envoi dans une fenêtre d\'enveloppe ligue de ce jour (intervalle fermé) ; règle d\'une coupe, sans fenêtre de ligue : coup d\'envoi entre 08:00 et 21:00 (intervalle fermé), tout jour, férié compris',
+            'backendTruth' => 'App\\Service\\MatchConflictDetector::kickoffInsideLeagueWindow + App\\Matches\\CupKickoffRule::accepts (bornes KICKOFF_MIN / KICKOFF_MAX)',
             'parityTest' => 'LeagueEnvelopeMirrorParityTest.php',
         ],
         'features/matches/lib/awayKickoff.ts' => [
@@ -138,10 +133,10 @@ final class FrontRederivationRegistryTest extends TestCase
             'backendTruth' => 'App\\Service\\VenueWindowOccupancy::windowIsFilled (décide la case « vide » de l\'export PDF/XLSX)',
             'parityTest' => 'EmptySlotOverlapMirrorParityTest.php',
         ],
-        'features/wizard/steps/periodSeedSelection.ts' => [
-            'decides' => 'le tri d\'équipes par défaut d\'un plan de période de reprise (2 premiers rangs S+A, repli sur le meilleur rang présent ; fermeture = tout actif) — semé au wizard, matérialisé au transfert (D-e)',
-            'backendTruth' => 'App\\Service\\PlanTeamSelectionSeeder::keptTeamIds',
-            'parityTest' => 'PeriodSeedSelectionMirrorParityTest.php',
+        'features/matches/lib/conflictLabels.ts' => [
+            'decides' => 'la liste des familles de conflit offertes en chips (`CONFLICT_FAMILIES`, une clé par type de l\'union `ConflictType` de api/conflicts.ts) — un type inconnu de l\'écran n\'aurait ni libellé ni filtre',
+            'backendTruth' => 'App\\Matches\\ConflictType (lot 7, PR 2)',
+            'parityTest' => 'ConflictTypeListParityTest.php',
         ],
     ];
 
@@ -157,7 +152,7 @@ final class FrontRederivationRegistryTest extends TestCase
         'features/wizard/lib/constraintOrder.ts' => 'présentation : ordonne les contraintes pour l\'affichage (tri), aucun verdict solveur',
         'features/wizard/steps/ConstraintsStep.tsx' => 'éditeur de formulaire : quels CHAMPS montrer par famille lors de la saisie — pas ce que le solveur fait',
         'features/wizard/steps/RecapStep.tsx' => 'affichage : compte les contraintes HARD pour un chiffre du récap',
-        'features/wizard/steps/PeriodTeams.tsx' => 'présentation/lookup : retrouve LA contrainte SEASON_SLOTS servie d\'une équipe (filtre sur family dans les contraintes datées de l\'entrée) pour afficher la pastille « garde ses créneaux de saison » et offrir son retrait (DELETE) — aucun verdict, le transfert (backend) seul décide si la contrainte existe, le front ne fait que présenter et supprimer celle qu\'on lui sert (lot 8, décision 9 A)',
+        'features/wizard/steps/TeamsStep.tsx' => 'présentation/lookup : retrouve LA contrainte SEASON_SLOTS servie d\'une équipe (filtre sur family dans les contraintes datées de l\'entrée) pour afficher la pastille « garde ses créneaux de saison » et offrir son retrait (DELETE) — aucun verdict, le transfert (backend) seul décide si la contrainte existe, le front ne fait que présenter et supprimer celle qu\'on lui sert (lot 8, décision 9 A)',
         'features/planning/SlotDetail.tsx' => 'présentation : ruleType → libellé « obligatoire »/« préférence »',
         'features/matches/ConstraintsPage.tsx' => 'présentation : scope → SECTION d\'affichage (règles CLUB dans « Club », interdictions de gymnase TEAM dans « Équipes ») — un simple tri des lignes en deux listes, jamais un verdict d\'applicabilité (le solveur et le radar décident côté serveur, P4-272 ④)',
         'features/matches/lib/teamLinkLabel.ts' => 'présentation : maison UNIQUE du libellé d\'intensité de passerelle (table PREFERRED/MANDATORY → « Préféré »/« Obligatoire »), consommée par les deux hôtes de la sous-ligne — aucun verdict, le solveur reste seul juge de ce qu\'une intensité FAIT',

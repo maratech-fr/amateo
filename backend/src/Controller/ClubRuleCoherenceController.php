@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use App\Entity\MatchConstraint;
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Team;
 use App\Entity\TeamMatchHabit;
-use App\Enum\ConstraintScope;
+use App\Repository\MatchConstraintRepository;
 use App\Service\ClubRuleCoherenceChecker;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -23,6 +25,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * Semaine type / créneaux idéaux (`byHabit`). Scopé club+saison par les filtres
  * Doctrine ; le croisement vit dans {@see ClubRuleCoherenceChecker}.
  */
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MEMBER)]
 final class ClubRuleCoherenceController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -31,6 +34,7 @@ final class ClubRuleCoherenceController extends AbstractController
         private readonly RequestStack $requestStack,
         private readonly EntityManagerInterface $entityManager,
         private readonly ClubRuleCoherenceChecker $checker,
+        private readonly MatchConstraintRepository $matchConstraints,
     ) {}
 
     #[Route('/api/match-constraints/coherence', name: 'api_match_constraints_coherence', methods: ['GET'])]
@@ -41,8 +45,7 @@ final class ClubRuleCoherenceController extends AbstractController
             return $this->json(['error' => 'No club in context.'], Response::HTTP_BAD_REQUEST);
         }
 
-        /** @var list<MatchConstraint> $clubRules */
-        $clubRules = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::CLUB]);
+        $clubRules = $this->matchConstraints->kickoffRules();
         /** @var list<TeamMatchHabit> $habits */
         $habits = $this->entityManager->getRepository(TeamMatchHabit::class)->findBy([]);
         /** @var list<Team> $teams */

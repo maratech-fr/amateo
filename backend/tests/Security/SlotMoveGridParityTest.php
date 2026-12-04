@@ -13,8 +13,6 @@ use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
@@ -25,6 +23,8 @@ use App\Enum\SeasonStatus;
 use App\Enum\VenueDayState;
 use App\Exception\EvictTargetMismatchException;
 use App\Exception\SlotUnavailableException;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\EngineClient;
 use App\Service\MoveSlotService;
@@ -35,6 +35,9 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -77,6 +80,8 @@ use Symfony\Component\Mercure\HubInterface;
 final class SlotMoveGridParityTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -336,6 +341,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             new NullLogger,
             new TeamCaseOccupancyGuard($this->em),
             $container->get(PeriodConstraintSelector::class),
+            $container->get(SoclePlan::class),
         );
     }
 
@@ -356,6 +362,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startHi))
             ->setDurationMinutes($durationMinutes)
             ->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($occupant, withPlanLines: true);
         $this->em->persist($occupant);
         $this->em->flush();
 
@@ -365,7 +372,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
     /**
      * Un club/saison SEASON, un planning terminé NON pointé (donc éditable), une source (U13,
      * mardi 18h, `sourceDuration`) sur venue1, et UNE fenêtre de gymnase à venue2 / jeudi(4) /
-     * 20:00 de `windowDuration` (schedulePlanId null = grille de saison lue par buildForClubSeason).
+     * 20:00 de `windowDuration` (schedulePlanId null = grille de saison lue par buildForPlan).
      *
      * @return array{clubId: string, seasonId: string, scheduleId: string, venue1: string, venue2: string, slot: ScheduleSlotTemplate}
      */
@@ -404,6 +411,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setDayOfWeek(2)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '18:00'))
             ->setDurationMinutes($sourceDuration);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -468,13 +476,9 @@ final class SlotMoveGridParityTest extends KernelTestCase
 
         // Masque manuel : jeudi(4) FERMÉ pour la période, ancré au plan (grain JOUR, la maison
         // unique `PlanVenueClosures` le compose). Le vendredi(5), absent du masque, reste ouvert.
-        $override = (new VenuePeriodOverride)
-            ->setClubId($clubId)
-            ->setSeasonId($seasonId)
-            ->setSchedulePlanId($planId)
-            ->setVenueId($venueIds[1])
-            ->setDayOverrides([4 => VenueDayState::CLOSED->value]);
-        $this->em->persist($override);
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($seasonId);
+        $composition->venuesOf($planId)[$venueIds[1]]->setDayOverrides([4 => VenueDayState::CLOSED->value]);
         $this->em->flush();
 
         $slot = (new ScheduleSlotTemplate)
@@ -486,6 +490,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setDayOfWeek(2)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '18:00'))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -504,7 +509,7 @@ final class SlotMoveGridParityTest extends KernelTestCase
     {
         $venueIds = [];
         foreach (['Gymnase Un', 'Gymnase Deux'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $this->em->flush();
             $venueIds[] = $venue->getId();
@@ -523,7 +528,8 @@ final class SlotMoveGridParityTest extends KernelTestCase
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startHi))
             ->setDurationMinutes($durationMinutes)
             ->setCapacity(1)
-            ->setSchedulePlanId($schedulePlanId);
+            ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $seasonId));
+        $this->ensureReferencedStructureOf($window, withPlanLines: true);
         $this->em->persist($window);
         $this->em->flush();
     }
@@ -531,21 +537,26 @@ final class SlotMoveGridParityTest extends KernelTestCase
     private function seedTeam(string $clubId, string $seasonId, string $suffix): Team
     {
         $sport = (new Sport)->setName('Basketball')->setSlug('bball-' . $suffix)->setIsActive(true);
+        $this->ensureReferencedStructureOf($sport, withPlanLines: true);
         $this->em->persist($sport);
         $this->em->flush();
         $category = (new SportCategory)->setClubId($clubId)->setSportId($sport->getId())->setName('U13')->setIsCustom(false)->setSortOrder(0);
+        $this->ensureReferencedStructureOf($category, withPlanLines: true);
         $this->em->persist($category);
         $this->em->flush();
 
         $tier = $this->em->getRepository(PriorityTier::class)->find(1);
         if (!$tier instanceof PriorityTier) {
             $tier = (new PriorityTier)->setId(1)->setLabel('S')->setName('Senior')->setColor('#FF0000')->setOrToolsWeight(100)->setDefaultMinSessions(2);
+            $this->ensureReferencedStructureOf($tier, withPlanLines: true);
             $this->em->persist($tier);
             $this->em->flush();
         }
 
-        $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName('U13')->setSessionsPerWeek(2);
+        $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName('U13');
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

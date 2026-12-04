@@ -15,14 +15,20 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\CalendarEntryKind;
+use App\Enum\CompetitionType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Matches\CompetitionRegistry;
+use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\PlanVenueClosures;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -52,6 +58,8 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('contract')]
 final class VenueClosureSemanticsGateTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private const string ENGINE_URL = 'http://engine:8000/place-matches';
@@ -190,7 +198,7 @@ final class VenueClosureSemanticsGateTest extends KernelTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
 
         return $venue;
@@ -211,8 +219,10 @@ final class VenueClosureSemanticsGateTest extends KernelTestCase
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
 
         return $team;
     }
@@ -224,12 +234,19 @@ final class VenueClosureSemanticsGateTest extends KernelTestCase
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
         $fixture->setTeamId($team->getId());
-        // Non-amical (competitionId non null) → candidat TO_PLACE, pas un amical libre.
-        $fixture->setCompetitionId('88888888-8888-4888-8888-888888888888');
+        // Non-amical (competitionId non null) → candidat TO_PLACE, pas un amical libre. Une vraie
+        // compétition de l'équipe, son engagement compris : la clé du match vers l'engagement l'exige.
+        $registry = self::getContainer()->get(CompetitionRegistry::class);
+        $competition = $registry->findForTeam($team->getId(), 'Championnat');
+        if (null === $competition) {
+            $competition = $registry->create($club->getId(), $season->getId(), 'Championnat', CompetitionType::CHAMPIONSHIP);
+            $registry->engage($competition, $team->getId());
+        }
+        $fixture->setCompetitionId($competition->getId());
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adversaire');
-        $fixture->setStatus(FixtureStatus::UNPLACED, $now);
+        $this->stageFixture($fixture, FixtureStatus::UNPLACED, $now);
         $this->em->persist($fixture);
     }
 
@@ -252,10 +269,11 @@ final class VenueClosureSemanticsGateTest extends KernelTestCase
         $closure = new Constraint;
         $closure->setClubId($club->getId());
         $closure->setSeasonId($season->getId());
+        $closure->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $closure->setFamily(ConstraintFamily::FACILITY);
         $closure->setScope(ConstraintScope::FACILITY);
         $closure->setScopeTargetId($venue->getId());
-        $closure->setRuleType(ConstraintRuleType::HARD);
+        $closure->setRuleType(RuleIntensity::HARD);
         $closure->setName($name);
         $closure->setCalendarEntryId($carrier->getId());
         $config = ['type' => 'venue_closed'];
@@ -313,6 +331,7 @@ final class VenueClosureSemanticsGateTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season];
     }

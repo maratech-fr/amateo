@@ -16,9 +16,10 @@ import { groupTeamsByTier } from "@/shared/lib/teamTiers";
 import { formatMinutes, parseTime } from "@/shared/lib/time";
 import { cn } from "@/shared/lib/utils";
 
-import type { PriorityTier, SharedTrainingBlock, Team } from "../api";
+import type { PriorityTier, SharedTrainingBlock } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { filterCandidates, sharedGroupLabel } from "../lib/sharedTraining";
-import { blockCommonSessionOptions, blockMembershipCount, blocksInScope } from "../lib/sharedTrainingBlock";
+import { blockCommonSessionOptions, blockMembershipCount } from "../lib/sharedTrainingBlock";
 import { useCreateSharedTrainingBlock, useDeleteSharedTrainingBlock, useSharedTrainingBlocks, useTeamPeriodOverrides, useUpdateSharedTrainingBlock } from "../queries";
 import { WIZARD_TEXTS as T } from "../texts";
 
@@ -63,8 +64,7 @@ export function SharedTrainingBlockPanel({
   /** P2-45 — ouvert depuis une équipe : pré-coche cette équipe dans le nouveau bloc. */
   initialTeamId?: string;
 }) {
-  const { data: allBlocks = [] } = useSharedTrainingBlocks(schedulePlanId);
-  const scopeBlocks = blocksInScope(allBlocks, schedulePlanId);
+  const { data: scopeBlocks = [] } = useSharedTrainingBlocks(schedulePlanId);
   const listedBlocks = undefined === initialTeamId ? scopeBlocks : [...scopeBlocks.filter((b) => b.teamIds.includes(initialTeamId)), ...scopeBlocks.filter((b) => !b.teamIds.includes(initialTeamId))];
   const { data: overrides = [] } = useTeamPeriodOverrides(schedulePlanId);
   const create = useCreateSharedTrainingBlock();

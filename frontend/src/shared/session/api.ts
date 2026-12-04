@@ -24,6 +24,8 @@ export interface MeSeason {
   endDate: string;
   isCurrent: boolean;
   isReadonly: boolean;
+  /** Saison quittée vidée de ses contacts par la tâche de nuit (téléphones, e-mails, adresses). */
+  contactsCleared: boolean;
 }
 
 /** THE season's plan and where it stands (ADR-0002). See `MeResponse.seasonPlan`. */
@@ -45,7 +47,9 @@ export interface MeSeasonPlan {
 export interface ClubEntitlements {
   planCode: string;
   planName: string;
-  /** Cap d'équipes de l'offre (null = illimité : Découverte, bêta, grand-club, démo). */
+  /** Palier de l'offre payante pour la saison lue (`palier-1`…) ; null pour Découverte et la bêta. */
+  tierCode: string | null;
+  /** Plafond d'équipes du palier (null = aucun : Découverte, bêta, palier 3). */
   maxTeams: number | null;
   teamsUsed: number;
   /** Taille du pool de crédits ; null hors Découverte bridée. */
@@ -55,6 +59,8 @@ export interface ClubEntitlements {
   canPlaceMatches: boolean;
   canExportPdf: boolean;
   seasonTransition: boolean;
+  /** Message du dépassement de palier (sorties suspendues), servi tel quel ; null sans dépassement. */
+  teamCapMessage: string | null;
 }
 
 /** FFBB institutional contact block (lot C) — league or committee. */
@@ -177,6 +183,12 @@ export interface MeResponse {
   /** All the club's seasons, startDate ASC. */
   seasons: MeSeason[];
   currentSeasonId: string | null;
+  /**
+   * Date (Y-m-d) d'ouverture de la préparation de la saison suivante, à l'horloge du club : le
+   * serveur refuse la bascule avant. Null sans saison en cours. Aucun verdict « ouvert » :
+   * paiement et offre restent des refus distincts, dits au moment du geste.
+   */
+  seasonPreparationOpensOn: string | null;
 }
 
 export function getMe(): Promise<MeResponse> {

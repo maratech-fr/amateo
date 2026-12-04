@@ -13,6 +13,7 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\ScheduleDiagnosticsRecorder;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +43,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class ScheduleDiagnosticsRecorderTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string VENUE_ID = '11111111-1111-4111-8111-111111111111';
@@ -55,6 +57,8 @@ final class ScheduleDiagnosticsRecorderTest extends KernelTestCase
     private EntityManagerInterface $em;
 
     private ScheduleDiagnosticsRecorder $recorder;
+
+    private Season $seededSeason;
 
     public function testAConflictWithCamelCaseDayAndTimeFillsTheColumns(): void
     {
@@ -321,6 +325,16 @@ final class ScheduleDiagnosticsRecorderTest extends KernelTestCase
 
     private function seedSchedule(): Schedule
     {
+        // Une seconde version du même cas naît dans le club et la saison de la première : le gymnase, l'équipe et le
+        // coach qu'elle désigne y existent déjà (une ligne ne désigne jamais l'objet d'un autre club).
+        if (isset($this->seededSeason)) {
+            $this->scopeGucToClub($this->seededSeason->getClubId());
+            $schedule = (new Schedule)->setClubId($this->seededSeason->getClubId())->setSeasonId($this->seededSeason->getId())->setName('S')->setStatus(ScheduleStatus::COMPLETED);
+            $this->linkSeededSchedule($schedule);
+            $this->em->flush();
+
+            return $schedule;
+        }
         $uid = uniqid('', true);
         $club = (new Club)->setName('C ' . $uid)->setSlug('c-' . $uid)->setTimezone('Europe/Paris')->setLocale('fr')
             ->setOnboardingCompleted(true)->setFfbbClubCode('PSI' . strtoupper(substr(md5($uid), 0, 9)));
@@ -336,6 +350,11 @@ final class ScheduleDiagnosticsRecorderTest extends KernelTestCase
         $schedule = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())->setName('S')->setStatus(ScheduleStatus::COMPLETED);
         $this->linkSeededSchedule($schedule);
         $this->em->flush();
+        // Le gymnase, l'équipe et le coach que les diagnostics du moteur désignent.
+        $this->ensureVenueRow(self::VENUE_ID, $club->getId(), $season->getId());
+        $this->ensureTeamRow(self::TEAM_ID, $club->getId(), $season->getId());
+        $this->ensureCoachRow(self::COACH_ID, $club->getId(), $season->getId());
+        $this->seededSeason = $season;
 
         return $schedule;
     }

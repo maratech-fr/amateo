@@ -19,6 +19,8 @@ use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Mail\EmailTemplateRenderer;
+use App\Plans\PlanComposition;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use App\Tests\Unit\Mail\EmailTemplateRendererTest;
 use DateTimeImmutable;
@@ -47,6 +49,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('phase1')]
 final class CoachWishSendAbuseTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -123,7 +126,8 @@ final class CoachWishSendAbuseTest extends WebTestCase
         $this->client->enableProfiler();
         $this->client->request('POST', $this->sendLinksUrl(), [], [], $this->headers(), '{}');
         self::assertResponseStatusCodeSame(403);
-        $error = (string) ($this->lastJson()['error'] ?? '');
+        // Lu en `detail` ou en `error` : le refus vient du contrôle central depuis le lot 2 (PR 5).
+        $error = (string) ($this->lastJson()['detail'] ?? $this->lastJson()['error'] ?? '');
         self::assertStringContainsString('indisponible en démonstration', $error);
         self::assertQueuedEmailCount(0);
 
@@ -190,7 +194,9 @@ final class CoachWishSendAbuseTest extends WebTestCase
         $otherTeam = (new Team)->setClubId($other->getId())->setSeasonId($otherSeason->getId())
             ->setSportCategoryId('22222222-2222-4222-8222-222222222222')->setPriorityTierId(1)->setName('Autre');
         $this->em->persist($otherTeam);
-        $otherCoach = (new Coach)->setClubId($other->getId())->setSeasonId($otherSeason->getId())->setFirstName('Autre')->setLastName('Coach');
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($otherTeam->getSeasonId());
+        $otherCoach = $this->newCoach($other->getId(), $otherSeason->getId(), 'Autre', 'Coach');
         $this->em->persist($otherCoach);
         $this->em->flush();
         $otherLink = (new TeamCoach)->setClubId($other->getId())->setSeasonId($otherSeason->getId())
@@ -236,8 +242,10 @@ final class CoachWishSendAbuseTest extends WebTestCase
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName('SM1');
         $this->em->persist($team);
-        $this->coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Maxime')->setLastName('Durand')->setEmail('maxime@test.com');
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
+        $this->coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
+        $this->managedCoach($this->coach)->setEmail('maxime@test.com');
         $this->em->persist($this->coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
@@ -312,8 +320,8 @@ final class CoachWishSendAbuseTest extends WebTestCase
     private function seedExtraEligibleCoachOnCampaign(string $emailLocal): void
     {
         $this->scopeGucToClub($this->club->getId());
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName(ucfirst($emailLocal))->setLastName('Extra')->setEmail($emailLocal . '@test.com');
+        $coach = $this->newCoach($this->club->getId(), $this->season->getId(), ucfirst($emailLocal), 'Extra');
+        $this->managedCoach($coach)->setEmail($emailLocal . '@test.com');
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new CoachWishToken)->setCampaignId($this->campaign->getId())->setCoachId($coach->getId())->setClubId($this->club->getId())->setTeamIds($this->campaign->getTeamIds()));
@@ -327,8 +335,9 @@ final class CoachWishSendAbuseTest extends WebTestCase
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName('SF1');
         $this->em->persist($team);
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Nadia')->setLastName('Bernard')->setEmail('nadia@test.com');
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
+        $coach = new Coach()->setFirstName('Nadia')->setLastName('Bernard')->setEmail('nadia@test.com')->setClubId($this->club->getId())->setSeasonId($this->season->getId());
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())

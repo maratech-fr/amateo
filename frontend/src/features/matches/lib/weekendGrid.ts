@@ -1,4 +1,6 @@
-import type { Fixture, SportCategoryDuration, Team, TeamMatchHabit, Venue } from "../api";
+import type { Fixture, SportCategoryDuration, TeamMatchHabit } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { awayBandRows, buildAwayCells, shortWeekday } from "./awayColumn";
 import { awayHour, awayTimeline } from "./awayKickoff";
 import { isoWeekday, timeToMinutes } from "./envelope";

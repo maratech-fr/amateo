@@ -8,7 +8,8 @@ import { frDateWeekdayNoYear } from "@/shared/lib/date";
 import { formatDuration } from "@/shared/lib/duration";
 import { formatMinutes, parseTime } from "@/shared/lib/time";
 
-import type { Fixture, Team, TeamMatchHabit } from "./api";
+import type { Fixture, TeamMatchHabit } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { awayHour, awayTimeline } from "./lib/awayKickoff";
 import { FIXTURE_STATUS_LABEL } from "./lib/fixtureStatusLabel";
 import { opponentInitials } from "./lib/opponentInitials";

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/utils";
 
-import type { Team } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { TEAMS_TEXTS } from "../texts/teams";
 
 /**
@@ -11,7 +11,7 @@ import { TEAMS_TEXTS } from "../texts/teams";
  * maximum de séances d'une équipe le même jour, et le réglage part au bon endroit —
  *  - en SAISON (`schedulePlanId` null) : le PUT COMPLET de l'équipe (`useUpdateTeam`, jamais un patch
  *    partiel : l'API remplace l'entité) ;
- *  - en PÉRIODE : la surcharge du plan de période, jamais l'équipe (la saison reste à sa valeur) ;
+ *  - en PÉRIODE : la ligne de l'équipe dans le plan de période, jamais l'équipe (la saison reste à sa valeur) ;
  *  - sous planning de saison EN VIGUEUR (`readOnly`) : le champ de saison est en lecture seule et dit
  *    pourquoi (le serveur refuse aussi, 422 — `TeamApiTest` / scénario Behat S1 étape 14) ;
  *  - pour un MEMBRE : lecture seule, aucune écriture (le serveur refuse en 403 — `MemberWriteSweepTest`).
@@ -32,11 +32,12 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
   useCanManage: () => h.canManage,
 }));
 vi.mock("../queries", () => ({
-  useUpdateTeam: () => ({ mutate: h.updateTeam, mutateAsync: h.updateTeam, isPending: false }),
   useTeamPeriodOverrides: () => ({ data: h.overrides, isLoading: false, isPending: false, isError: false, refetch: vi.fn() }),
-  useCreateTeamPeriodOverride: () => ({ mutate: h.createOverride, mutateAsync: h.createOverride, isPending: false }),
-  useUpdateTeamPeriodOverride: () => ({ mutate: h.updateOverride, mutateAsync: h.updateOverride, isPending: false }),
-  useDeleteTeamPeriodOverride: () => ({ mutate: h.deleteOverride, mutateAsync: h.deleteOverride, isPending: false }),
+  useUpdatePlanTeam: () => ({ mutate: h.updateOverride, mutateAsync: h.updateOverride, isPending: false }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useUpdateTeam: () => ({ mutate: h.updateTeam, mutateAsync: h.updateTeam, isPending: false }),
 }));
 
 import { TeamDailyCapPanel } from "./TeamDailyCapPanel";
@@ -71,23 +72,13 @@ describe("TeamDailyCapPanel — le plafond part au bon endroit", () => {
     expect(h.updateOverride).not.toHaveBeenCalled();
   });
 
-  it("période : saisir 3 écrit la surcharge du plan, jamais l'équipe", () => {
+  it("période : saisir 3 écrit la ligne du plan, jamais l'équipe", () => {
+    h.overrides = [{ id: "line-t1", schedulePlanId: "plan-1", teamId: "t1", isActive: true, sessionsPerWeek: 3, maxSessionsPerDay: 2, source: null }];
     renderWithProviders(<TeamDailyCapPanel team={{ ...u15, maxSessionsPerDay: 2 }} schedulePlanId="plan-1" readOnly={false} />);
     enter("3");
 
-    const writes = [...h.createOverride.mock.calls, ...h.updateOverride.mock.calls].map((c) => {
-      const arg = c[0] as { body?: Record<string, unknown> } & Record<string, unknown>;
-      return arg.body ?? arg;
-    });
-    expect(writes).toContainEqual(expect.objectContaining({ schedulePlanId: "plan-1", teamId: "t1", maxSessionsPerDay: 3 }));
+    expect(h.updateOverride).toHaveBeenCalledWith({ id: "line-t1", body: { maxSessionsPerDay: 3 } });
     expect(h.updateTeam).not.toHaveBeenCalled();
-  });
-
-  it("saison sous planning en vigueur : le champ est en lecture seule et dit pourquoi", () => {
-    renderWithProviders(<TeamDailyCapPanel team={u15} schedulePlanId={null} readOnly />);
-
-    expect(field()).toBeDisabled();
-    expect(screen.getByText(TEAMS_TEXTS.sessionsLockHint)).toBeInTheDocument();
   });
 
   it("Membre : le champ est en lecture seule", () => {

@@ -14,20 +14,24 @@ use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
+use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ClosureSegmentation;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -63,6 +67,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class PeriodPlanBirthTest extends WebTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -91,7 +96,6 @@ final class PeriodPlanBirthTest extends WebTestCase
         $plan = $this->planOf($club->getId(), $entryId);
         self::assertInstanceOf(SchedulePlan::class, $plan, 'Le geste « Adapter » doit créer le plan de la période.');
         self::assertSame(SchedulePlanType::HOLIDAY, $plan->getType());
-        self::assertFalse($plan->isTeamSelectionInitialized(), 'Un plan neuf n’est pas encore configuré (garde de seed).');
         self::assertSame(0, $this->scheduleCount($club->getId()), 'Aucune génération ne doit être nécessaire.');
     }
 
@@ -111,9 +115,9 @@ final class PeriodPlanBirthTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         $seasonSetting = (new ImplicitRuleSetting)
             ->setClubId($club->getId())
-            ->setSeasonId($season->getId())
+            ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setRuleKey(ImplicitRuleKey::COACH_REST_DAY)
-            ->setIntensity(ImplicitRuleIntensity::PREFERRED)
+            ->setIntensity(RuleIntensity::PREFERRED)
             ->setParams(['minRestDays' => 3]);
         $this->em->persist($seasonSetting);
         $this->em->flush();
@@ -123,7 +127,11 @@ final class PeriodPlanBirthTest extends WebTestCase
 
         $this->scopeGucToClub($club->getId());
         $this->em->clear();
-        $copies = $this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]);
+        // Lot 9 : la ligne de trajet du plan n'est pas une règle de bien-être.
+        $copies = array_values(array_filter(
+            $this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]),
+            static fn (ImplicitRuleSetting $copy): bool => !$copy->isTravelRule(),
+        ));
         // P2-42 — CINQ règles depuis l'arrivée de `maxConsecutiveDays`. La copie reste TOTALE
         // (toutes les clés, pas seulement celles que le club a réglées) : c'est ce qui rend la
         // période indépendante de la saison. Ce qui change, c'est l'intensité de naissance —
@@ -144,15 +152,15 @@ final class PeriodPlanBirthTest extends WebTestCase
         // s'imposait alors à chacune de ses périodes. Falsification : rendre le défaut unique
         // (HARD pour tout le monde) rougit ici.
         self::assertSame(
-            ImplicitRuleIntensity::OFF,
+            RuleIntensity::OFF,
             $byKey['maxConsecutiveDays']->getIntensity(),
             'une règle opt-in non réglée en saison ne s\'allume pas toute seule sur une période',
         );
 
         // La déviation de saison est COPIÉE ; une règle au défaut copie HARD / params null.
-        self::assertSame(ImplicitRuleIntensity::PREFERRED, $byKey['coachRestDay']->getIntensity());
+        self::assertSame(RuleIntensity::PREFERRED, $byKey['coachRestDay']->getIntensity());
         self::assertSame(['minRestDays' => 3], $byKey['coachRestDay']->getParams());
-        self::assertSame(ImplicitRuleIntensity::HARD, $byKey['ageAscending']->getIntensity());
+        self::assertSame(RuleIntensity::HARD, $byKey['ageAscending']->getIntensity());
         self::assertNull($byKey['ageAscending']->getParams());
     }
 
@@ -168,9 +176,9 @@ final class PeriodPlanBirthTest extends WebTestCase
         foreach ([ImplicitRuleKey::AGE_ASCENDING, ImplicitRuleKey::SALARIE_DISTRIBUTION] as $ruleKey) {
             $this->em->persist((new ImplicitRuleSetting)
                 ->setClubId($club->getId())
-                ->setSeasonId($season->getId())
+                ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
                 ->setRuleKey($ruleKey)
-                ->setIntensity(ImplicitRuleIntensity::OFF));
+                ->setIntensity(RuleIntensity::OFF));
         }
         $this->em->flush();
 
@@ -180,11 +188,14 @@ final class PeriodPlanBirthTest extends WebTestCase
         $this->em->clear();
         $byKey = [];
         foreach ($this->em->getRepository(ImplicitRuleSetting::class)->findBy(['schedulePlanId' => $planId]) as $copy) {
+            if ($copy->isTravelRule()) {
+                continue; // lot 9 : la ligne de trajet n'est pas une règle de bien-être
+            }
             $byKey[$copy->getRuleKey()->value] = $copy->getIntensity();
         }
-        self::assertSame(ImplicitRuleIntensity::OFF, $byKey['ageAscending'] ?? null, 'l\'ordre des âges ignoré en saison reste ignoré sur la période');
-        self::assertSame(ImplicitRuleIntensity::OFF, $byKey['salarieDistribution'] ?? null, 'le salarié ignoré en saison reste ignoré sur la période');
-        self::assertSame(ImplicitRuleIntensity::HARD, $byKey['coachRestDay'] ?? null, 'témoin : une règle non réglée naît au défaut');
+        self::assertSame(RuleIntensity::OFF, $byKey['ageAscending'] ?? null, 'l\'ordre des âges ignoré en saison reste ignoré sur la période');
+        self::assertSame(RuleIntensity::OFF, $byKey['salarieDistribution'] ?? null, 'le salarié ignoré en saison reste ignoré sur la période');
+        self::assertSame(RuleIntensity::HARD, $byKey['coachRestDay'] ?? null, 'témoin : une règle non réglée naît au défaut');
     }
 
     public function testAdaptGestureBirthsAClosurePlan(): void
@@ -415,7 +426,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         self::assertCount(
             1,
-            $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $club->getId(), 'schedulePlanId' => null]),
+            $this->em->getRepository(SharedTrainingBlock::class)->findBy(['clubId' => $club->getId(), 'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId())]),
             'le socle survit à la suppression de la période',
         );
     }
@@ -534,7 +545,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         [$user, $club] = $this->createClubWithSeason();
         $entryId = $this->postPeriod($user, 'holiday', 'Vacances');
 
-        $coach = $this->addMember($club, 'coach');
+        $coach = $this->addMember($club, 'member');
         $this->client->request('POST', '/api/schedule_plans', [], [], $this->authHeaders($coach) + [
             'CONTENT_TYPE' => 'application/json',
         ], json_encode(['calendarEntryId' => $entryId], \JSON_THROW_ON_ERROR));
@@ -680,6 +691,17 @@ final class PeriodPlanBirthTest extends WebTestCase
         // Fenêtres DISJOINTES depuis P2-38 PR2 : deux plans ne gouvernent jamais les mêmes
         // dates. Le sujet du test reste le cloisonnement des réglages PAR PLAN.
         $entryB = $this->postPeriodDated($user, 'closure', 'Gymnase en travaux', '2026-12-07', '2026-12-13');
+        // Une vraie équipe de la saison, créée avant la naissance des deux plans (rang 1, chacun la coche à sa
+        // naissance) : le sujet est le cloisonnement par plan, et un réglage de période est la ligne de l'équipe dans
+        // le plan (lot 4, PR 3a).
+        $seasonId = $this->em->getConnection()->fetchOne('SELECT season_id FROM calendar_entry WHERE id = ?', [$entryA]);
+        self::assertIsString($seasonId);
+        $team = (new Team)->setClubId($club->getId())->setSeasonId($seasonId)
+            ->setSportCategoryId('33333333-3333-3333-3333-333333333333')->setPriorityTierId(1)->setName('SM1')->setIsActive(true);
+        $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
+        $teamId = $team->getId();
         $this->adaptPeriod($user, $entryA);
         $this->adaptPeriod($user, $entryB);
         $planA = $this->planOf($club->getId(), $entryA);
@@ -687,22 +709,18 @@ final class PeriodPlanBirthTest extends WebTestCase
         self::assertInstanceOf(SchedulePlan::class, $planA);
         self::assertInstanceOf(SchedulePlan::class, $planB);
 
-        // teamId opaque : le sujet est le cloisonnement par plan, pas l'équipe (l'API ne
-        // valide pas son existence — même parti pris que TeamPeriodOverrideApiTest).
-        $teamId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-        $this->client->request('POST', '/api/team_period_overrides', [], [], $this->authHeaders($user) + [
+        // Lot 6, PR 8c : le réglage s'écrit sur la ligne de l'équipe dans le plan A (`PUT /api/plan_teams/{id}`).
+        self::assertTrue($this->participationOf($user, $planB->getId(), $teamId), 'témoin : le plan B coche l\'équipe à sa naissance');
+        $line = $this->teamLineOf($user, $planA->getId(), $teamId);
+        $this->client->request('PUT', '/api/plan_teams/' . $line['id'], [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode([
-            'schedulePlanId' => $planA->getId(),
-            'teamId' => $teamId,
-            'isActive' => false,
-        ], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(201);
+        ], json_encode(['participates' => false], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(200);
 
         // Le réglage revient par SON plan…
-        self::assertCount(1, $this->overridesOf($user, $planA->getId()), 'le réglage se relit par le plan qui le porte');
+        self::assertFalse($this->participationOf($user, $planA->getId(), $teamId), 'le réglage se relit par le plan qui le porte');
         // …et reste invisible à l'autre.
-        self::assertCount(0, $this->overridesOf($user, $planB->getId()), 'un plan ne voit jamais les réglages d’un autre');
+        self::assertTrue($this->participationOf($user, $planB->getId(), $teamId), 'un plan ne voit jamais les réglages d’un autre');
     }
 
     /**
@@ -723,11 +741,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         // Un vrai gymnase : le payload de base sérialise les créneaux PAR gymnase,
         // un venueId fantôme rendrait l'assertion vide (donc verte à tort).
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Gymnase du NR');
-        $venue->setSource('manual');
+        $venue = new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase du NR')->setSource('manual');
         $this->em->persist($venue);
         $this->em->flush();
         $venueId = $venue->getId();
@@ -742,7 +756,7 @@ final class PeriodPlanBirthTest extends WebTestCase
             $slot->setStartTime(new DateTimeImmutable('18:00'));
             $slot->setDurationMinutes(90);
             $slot->setCapacity(1);
-            $slot->setSchedulePlanId($anchor);
+            $slot->setSchedulePlanId($anchor ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $this->em->persist($slot);
         }
         $this->em->flush();
@@ -756,12 +770,12 @@ final class PeriodPlanBirthTest extends WebTestCase
         // Le payload de BASE est la vraie assertion : il ne voit que l'ancre nulle.
         $builder = self::getContainer()->get(ScheduleConstraintBuilder::class);
         self::assertInstanceOf(ScheduleConstraintBuilder::class, $builder);
-        // `buildForClubSeason` sert d'abord le pool `cache.schedule` : les fixtures
+        // `buildForPlan` sert d'abord le pool `cache.schedule` : les fixtures
         // ci-dessus sont écrites hors requête, donc sans invalidation. Sans ce purge,
         // un hit rendrait l'assertion creuse — verte quoi qu'il arrive. Ne pas
         // dépendre du fait que l'env de test mappe ce pool sur un adaptateur array.
         self::getContainer()->get('cache.schedule')->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
-        $payload = $builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         $slots = [];
         foreach ($payload['venues'] ?? [] as $venue) {
@@ -785,18 +799,14 @@ final class PeriodPlanBirthTest extends WebTestCase
      * sans libellé propre, pendant que la grille de saison garde le sien.
      *
      * Falsification : remettre `group_label` (au lieu de NULL) dans le SELECT de
-     * SchedulePlanProvisioner::copySeasonalSlotRows rougit ici — le créneau copié porterait « CEC3 ».
+     * PlanBirth::copy rougit ici — le créneau copié porterait « CEC3 ».
      */
     public function testPeriodBornFromASeasonCarriesNoGroupLabelOnItsCopiedSlots(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
 
         $this->scopeGucToClub($club->getId());
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Gymnase du libellé');
-        $venue->setSource('manual');
+        $venue = new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase du libellé')->setSource('manual');
         $this->em->persist($venue);
 
         // Un créneau SAISONNIER mutualisé et NOMMÉ (capacité 2, libellé « CEC3 »).
@@ -809,7 +819,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         $seasonal->setDurationMinutes(90);
         $seasonal->setCapacity(2);
         $seasonal->setGroupLabel('CEC3');
-        $seasonal->setSchedulePlanId(null);
+        $seasonal->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $this->em->persist($seasonal);
         $this->em->flush();
 
@@ -825,7 +835,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         }
 
         // …et la grille de SAISON garde le sien : c'est elle qui possède le libellé.
-        $seasonalReread = $this->em->getRepository(VenueTrainingSlot::class)->findBy(['schedulePlanId' => null, 'venueId' => $venue->getId()]);
+        $seasonalReread = $this->em->getRepository(VenueTrainingSlot::class)->findBy(['schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()), 'venueId' => $venue->getId()]);
         self::assertCount(1, $seasonalReread);
         self::assertSame('CEC3', $seasonalReread[0]->getGroupLabel(), 'le libellé reste dans la grille de saison');
     }
@@ -851,10 +861,11 @@ final class PeriodPlanBirthTest extends WebTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Barros fermé');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setConfig([]);
         $dated->setCalendarEntryId($entryId); // le FAIT, pas la réponse
         $this->em->persist($dated);
@@ -1211,17 +1222,34 @@ final class PeriodPlanBirthTest extends WebTestCase
         return $member;
     }
 
-    /** @return array<int, mixed> */
-    private function overridesOf(User $user, string $schedulePlanId): array
+    /**
+     * La ligne d'une équipe dans un plan, lue par `/api/plan_teams` (le geste de l'écran).
+     *
+     * @return array<string, mixed>
+     */
+    private function teamLineOf(User $user, string $schedulePlanId, string $teamId): array
     {
-        $this->client->request('GET', '/api/team_period_overrides?schedulePlanId=' . $schedulePlanId, [], [], $this->authHeaders($user));
+        $this->client->request('GET', '/api/plan_teams?schedulePlanId=' . $schedulePlanId, [], [], $this->authHeaders($user));
         self::assertResponseIsSuccessful();
         $payload = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
         self::assertIsArray($payload);
-        $items = $payload['member'] ?? $payload['hydra:member'] ?? $payload;
+        $items = $payload['member'] ?? $payload;
         self::assertIsArray($items);
+        foreach ($items as $item) {
+            if (\is_array($item) && $teamId === ($item['teamId'] ?? null)) {
+                /* @var array<string, mixed> $item */
+                return $item;
+            }
+        }
+        self::fail('l\'équipe a sa ligne dans le plan ' . $schedulePlanId);
+    }
 
-        return array_values($items);
+    private function participationOf(User $user, string $schedulePlanId, string $teamId): bool
+    {
+        $participates = $this->teamLineOf($user, $schedulePlanId, $teamId)['participates'] ?? null;
+        self::assertIsBool($participates);
+
+        return $participates;
     }
 
     /** Une période aux dates CHOISIES — la garde d'unicité de fenêtre se teste sur des bornes. */
@@ -1310,14 +1338,15 @@ final class PeriodPlanBirthTest extends WebTestCase
         $block = (new SharedTrainingBlock)
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())
-            ->setSchedulePlanId(null)
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setCommonSessions($commonSessions);
         $this->em->persist($block);
         foreach ($teamIds as $teamId) {
+            $this->ensureTeamRow($teamId, $club->getId(), $season->getId());
             $member = (new SharedTrainingBlockTeam)
                 ->setClubId($club->getId())
                 ->setSeasonId($season->getId())
-                ->setSchedulePlanId(null)
+                ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
                 ->setBlockId($block->getId())
                 ->setTeamId($teamId);
             $this->em->persist($member);
@@ -1419,6 +1448,7 @@ final class PeriodPlanBirthTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$user, $club, $season];
     }

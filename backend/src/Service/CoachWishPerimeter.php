@@ -118,10 +118,11 @@ final class CoachWishPerimeter
             foreach ($links as $link) {
                 $coach = $coachById[$link->getCoachId()] ?? null;
                 if ($role === $link->getRole() && $coach instanceof Coach) {
+                    $person = $coach->identity();
                     $staff[$link->getTeamId()][] = [
                         'coachId' => $coach->getId(),
-                        'firstName' => $coach->getFirstName(),
-                        'lastName' => $coach->getLastName(),
+                        'firstName' => $person->firstName,
+                        'lastName' => $person->lastName,
                         'role' => TeamCoachRole::MAIN === $role ? 'MAIN' : 'ASSISTANT',
                     ];
                 }

@@ -5,10 +5,10 @@ import { ReadOnlyFieldset } from "@/shared/components/ui/read-only-fieldset";
 import { Select } from "@/shared/components/ui/select";
 import { useCanManage } from "@/shared/session/queries";
 
-import type { Team } from "../api";
-import { effectiveMaxPerDay, periodOverrideBody } from "../lib/periodOverride";
+import { type Team, useUpdateTeam } from "@/shared/structure/teams";
+import { effectiveMaxPerDay } from "../lib/periodOverride";
 import { payload } from "../lib/teamPayload";
-import { useCreateTeamPeriodOverride, useDeleteTeamPeriodOverride, useTeamPeriodOverrides, useUpdateTeam, useUpdateTeamPeriodOverride } from "../queries";
+import { useTeamPeriodOverrides, useUpdatePlanTeam } from "../queries";
 import { TEAMS_TEXTS } from "../texts/teams";
 
 const DAILY_CAP_VALUES = [1, 2, 3, 4] as const;
@@ -17,7 +17,7 @@ const DAILY_CAP_VALUES = [1, 2, 3, 4] as const;
  * Onglet « Séances par jour » de la modale Liens : séances max le même jour pour l'équipe (1 à 4).
  *  - SAISON (`schedulePlanId` null) : PUT complet de l'équipe ; en lecture seule sous planning de
  *    saison en vigueur (`readOnly`, le serveur refuse aussi le changement en 422).
- *  - PÉRIODE : la surcharge du plan (`periodOverrideBody`), jamais l'équipe ; modifiable sous socle.
+ *  - PÉRIODE : la ligne de l'équipe dans le plan (écriture partielle), jamais l'équipe ; modifiable sous socle.
  *  - Membre : lecture seule (le serveur refuse en 403).
  * La valeur s'enregistre au changement de la liste.
  */
@@ -26,9 +26,7 @@ export function TeamDailyCapPanel({ team, schedulePlanId, readOnly }: { team: Te
   const canManage = useCanManage();
   const updateTeam = useUpdateTeam();
   const { data: overrides = [] } = useTeamPeriodOverrides(schedulePlanId);
-  const createOverride = useCreateTeamPeriodOverride(schedulePlanId);
-  const updateOverride = useUpdateTeamPeriodOverride(schedulePlanId);
-  const deleteOverride = useDeleteTeamPeriodOverride(schedulePlanId);
+  const updateLine = useUpdatePlanTeam(schedulePlanId ?? "");
 
   const existing = null === schedulePlanId ? undefined : overrides.find((o) => o.teamId === team.id);
   const value = null === schedulePlanId ? (team.maxSessionsPerDay ?? 1) : effectiveMaxPerDay(team, existing);
@@ -41,17 +39,8 @@ export function TeamDailyCapPanel({ team, schedulePlanId, readOnly }: { team: Te
       updateTeam.mutate({ id: team.id, body: payload(team, { maxSessionsPerDay: next }) });
       return;
     }
-    const body = periodOverrideBody(schedulePlanId, team, existing, { maxSessionsPerDay: next });
-    if (null === body) {
-      if (existing) {
-        deleteOverride.mutate(existing.id);
-      }
-      return;
-    }
     if (existing) {
-      updateOverride.mutate({ id: existing.id, body });
-    } else {
-      createOverride.mutate(body);
+      updateLine.mutate({ id: existing.id, body: { maxSessionsPerDay: next } });
     }
   };
 

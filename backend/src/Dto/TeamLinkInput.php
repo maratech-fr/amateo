@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use App\Enum\TeamLinkIntensity;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
@@ -30,7 +30,12 @@ class TeamLinkInput
      * Intensité côté entraînement. Optionnel : absent ⇒ PREFERRED (rétro-compatible).
      * Pas de NotBlank — seule l'appartenance à l'enum est contrainte.
      */
-    #[Assert\Choice(callback: [TeamLinkIntensity::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'withoutOff'])]
     #[Groups(['write'])]
     public ?string $trainingIntensity = null;
+
+    /** Jamais lu : une passerelle se crée dans la structure du club, pas dans un planning ; renseigné, refusé 422. */
+    #[Assert\Uuid]
+    #[Groups(['write'])]
+    public ?string $schedulePlanId = null;
 }

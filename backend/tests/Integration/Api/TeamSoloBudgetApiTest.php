@@ -12,7 +12,9 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -119,6 +121,7 @@ final class TeamSoloBudgetApiTest extends WebTestCase
             ->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         $this->token = $container->get(JWTTokenManagerInterface::class)->create($this->user);
     }
@@ -128,9 +131,10 @@ final class TeamSoloBudgetApiTest extends WebTestCase
         $team = (new Team)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId($this->uuid())->setPriorityTierId(3)
-            ->setName('T' . substr($this->uuid(), 0, 6))
-            ->setSessionsPerWeek($sessionsPerWeek)->setIsActive(true);
+            ->setName('T' . substr($this->uuid(), 0, 6))->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
         $this->em->flush();
 
         return $team;
@@ -143,12 +147,12 @@ final class TeamSoloBudgetApiTest extends WebTestCase
     {
         $block = (new SharedTrainingBlock)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($planId)->setCommonSessions($commonSessions);
+            ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setCommonSessions($commonSessions);
         $this->em->persist($block);
         foreach ($teams as $team) {
             $member = (new SharedTrainingBlockTeam)
                 ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-                ->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($team->getId());
+                ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setBlockId($block->getId())->setTeamId($team->getId());
             $this->em->persist($member);
         }
         $this->em->flush();
@@ -159,7 +163,7 @@ final class TeamSoloBudgetApiTest extends WebTestCase
      */
     private function getBudgets(?string $schedulePlanId): array
     {
-        $query = null !== $schedulePlanId ? '?schedulePlanId=' . $schedulePlanId : '';
+        $query = '?schedulePlanId=' . ($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $this->client->request('GET', '/api/team_solo_budgets' . $query, [], [], $this->headers());
         self::assertResponseIsSuccessful();
         $body = json_decode((string) $this->client->getResponse()->getContent(), true);

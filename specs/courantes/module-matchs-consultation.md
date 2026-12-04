@@ -55,14 +55,26 @@ le layout — la nav des onglets reste inchangée.
   enchaînés ; bande « sans heure » en tête pour un AWAY sans heure ni habitude) ; bande `AwayList`
   (détail : salle fichier, n° rencontre, rôle coach) ; radar `ConflictRadar` en dernier. Mode
   échange : Échap désarme, les candidates (autres domiciles PLACED) portent un anneau, les autres
-  s'estompent. **Ouvrir un extérieur** (clic grille ou crayon de la bande) : un extérieur IMPORTÉ
-  (FBI `externalRef` ou canal API `ffbbRencontreId`, `lib/fixtureOrigin.ts::isImportedFixture`)
-  s'ouvre en LECTURE SEULE (`AwayFixtureCard` — logo fédéral de l'adversaire (repli initiales) +
+  s'estompent. **Ouvrir un extérieur** (clic grille ou crayon de la bande) : un extérieur SUIVI par
+  la fédération (`fbiTracked`, seul critère, `lib/fixtureOrigin.ts::isEditableAway` ; les références d'import n'y
+  entrent pas) s'ouvre en LECTURE SEULE (`AwayFixtureCard` — logo fédéral de l'adversaire (repli initiales) +
   libellé, lieu, adresse postale du gymnase (rendue SEULEMENT si le lien apparié la porte — jamais
   une ligne vide), date, coup d'envoi, durée, trajet, statut, aucun bouton de modification, « la
-  fédération en est la source ») ; un extérieur SAISI À
-  LA MAIN reste éditable (`FixtureFormDialog`), même logique côté grille et côté bande — une seule
+  fédération en est la source ») ; un extérieur NON suivi (amical saisi à
+  la main) reste éditable (`FixtureFormDialog`), même logique côté grille et côté bande — une seule
   maison (`openAway`).
+- **Ce qui s'écrit à la main sur un match (`FixtureStateProcessor`, 422)** : la mise en place d'un match fédéral
+  vient de FBI seule. (1) Aucun match ne se crée ni ne se range dans une compétition de source FBI
+  (`assertManualRewriteAllowed`, `isFromFbi`) ; un amical, ou une compétition créée à la main, reste libre. (2) Un
+  match suivi par la fédération (`FederalFollowUp::isTracked`) ne change ni d'équipe, ni de compétition, ni de date,
+  ni d'adversaire, ni de côté : comparaison sur la valeur, l'écran renvoie le match entier ; le poser, le déplacer,
+  le verrouiller, le marquer « saisi » et le supprimer restent permis. Aucune exception pour la coupe : sa date se
+  change dans FBI et arrive par l'import. (3) Le gymnase d'un match (`assertVenueFitsSide`) n'existe qu'à
+  domicile et est un gymnase du club ET de la saison (lu sous les filtres, `findOneBy`) ; à l'extérieur le match
+  garde la salle reçue de FBI (`fbiVenueLabel`), jamais un gymnase du club ; en modification, jugé seulement quand
+  le côté ou le gymnase change (un match écrit avant la règle reste modifiable). Côté écrans : « Ajouter un match »
+  (`FixtureFormDialog`) n'offre aucune compétition FBI (« Amicaux » reste) ; le panneau d'un match suivi
+  (`PlacementPanel`) n'a pas « Modifier », seulement « Supprimer ».
 - **Refus serveur du placement (D2)** : `FixtureStateProcessor::assertVenueAccessAllowed` (geste
   gestionnaire, create ET update d'un domicile) refuse en 422 (0, P4-300) toute rencontre — amical
   compris — posée dans un gymnase couvert par une FERMETURE du calendrier (`venue_closed`) à sa
@@ -94,8 +106,12 @@ le layout — la nav des onglets reste inchangée.
   `PlacementPanel` l'utilise seulement pour AVERTIR (`EnvelopeHint`, `isInEnvelope`), `canPlace` n'y
   regarde plus — ligue, club et équipe se comportent désormais pareil, seul un gymnase indisponible
   reste un refus dur côté client. Divergent PAR CONCEPTION : l'exemption amical (front `!isFriendly`
-  vs backend saut des `competitionId` null) et la résolution équipe↔fenêtre (déjà serveur, servie
-  depuis la COPIE club — §1).
+  vs backend saut des compétitions `FRIENDLY`) et la résolution équipe↔fenêtre (déjà serveur, servie
+  depuis la COPIE club — §1). Une COUPE n'a pas de fenêtre de ligue : `resolveEnvelope` rend une
+  enveloppe active `cup: true` (08:00–21:00, tout jour, férié compris, `cupKickoffInside`), un amical
+  aucune enveloppe ; `PlacementPanel` remplace alors `EnvelopeHint` par `CupHint` (« samedi ou dimanche
+  au choix » le week-end, « date imposée » en semaine, avertissement hors horaires) — règle du radar :
+  `module-matchs-radar-et-placement.md` § Coupes.
 - **Grille week-end** (`WeekendGrid`) : un match placé démarre au coup d'envoi et dure le match
   (`matchMinutes` résolu) ; il **s'enchaîne** avec un match suivant même gymnase/jour dont le coup
   d'envoi tombe ≤ 30 min après sa fin — au-delà, le trou reste visible. **Case « À confirmer »**
@@ -166,8 +182,8 @@ le layout — la nav des onglets reste inchangée.
   `lib/urlState.ts` `decodeFbiParam`/`applyFbiToParams`). `FbiEntryList` (maison unique de l'écran) :
   deux sections empilées, **« À corriger dans FBI » en premier** (l'appli fait foi, une ligne par
   match groupée par rencontre, gras = valeur Amateo à taper, FBI en sourdine jamais barré, « vu
-  dans FBI le … » tant que rien n'a bougé) puis **« À saisir »** (domiciles PLACED, mention « FBI
-  affiche … » depuis `Fixture.fbiEcho` sur une ligne contredite) ; une famille vide est masquée, les
+  dans FBI le … » tant que rien n'a bougé) puis **« À saisir »** (domiciles PLACED d'une compétition suivie par la fédération — `fbiTracked`, jamais un amical posé à la main —, mention « FBI
+  affiche … » depuis le mémo `fbiEcho` du suivi fédéral sur une ligne contredite) ; une famille vide est masquée, les
   deux vides → « Rien à faire dans FBI. ». Cocher « Corrigé dans FBI » (`POST …/close`, sans
   confirmation) ou « saisi » grise la ligne et offre « Annuler » (`POST …/reopen`) jusqu'à la
   fermeture de la modale (`Set`/`Map` local, remis à zéro à l'unmount — patron d'undo sans toast) ;
@@ -182,8 +198,8 @@ dates égales), « Regrouper par » **Équipe | Jour**, case « Matchs à domici
 « Télécharger le PDF » (`POST /api/fixtures/export-pdf`, rail synchrone,
 `ExportMatchesPdfController`). **Tout membre exporte**, pas seulement le gestionnaire (parité avec
 l'export du planning) ; l'export consomme un crédit selon les règles existantes (Découverte :
-mention dans la fenêtre, bouton désactivé à zéro ; le crédit ne se décompte qu'au 200, donc jamais
-sans fichier livré — `CreditBudgetSubscriber`) et passe par un limiteur dédié `fixtures_pdf_export`
+mention dans la fenêtre, bouton désactivé à zéro ; le crédit ne se décompte qu'à la réponse 2xx, donc jamais
+sans fichier livré — `ClubAccessListener::onKernelResponse`) et passe par un limiteur dédié `fixtures_pdf_export`
 (60 par heure et par club, distinct du limiteur de l'export du planning). Pré-remplissage de la
 fenêtre : `lib/exportRange.ts` (ce qui est à l'écran — semaine, mois, phase —, sinon le mois en cours).
 

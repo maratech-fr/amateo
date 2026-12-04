@@ -10,8 +10,9 @@ use Behat\Config\Config;
  * Le reste de la config est celui de `behat.dist.php`, inchangé. La CI joue les deux moitiés
  * en deux jobs ; `BehatHalvesCoverEverySuiteTest` garde que leur union est la suite entière.
  *
- * Rééquilibrer = déplacer un nom de la liste. Équilibre de départ : les suites triées par
- * durée (run entier en épreuve), prises une sur deux, `verrou` passé en b ; `socle` reste en a.
+ * Rééquilibrer = déplacer un nom de la liste. Équilibre : la durée de chaque suite lue dans les
+ * journaux des deux jobs CI (horodatage de chaque « Fonctionnalité: »), deux moitiés de durée
+ * voisine. Les deux plus lourdes, `bulle` et `overlay`, sont dans deux moitiés différentes.
  */
 
 if (!function_exists('behatMoitieB')) {
@@ -24,7 +25,9 @@ if (!function_exists('behatMoitieB')) {
             'placement',
             'fermeture-matchs',
             'traitement',
+            'overlay',
             'voeux',
+            'valider-sans-regenerer',
             'retrait-seance',
             'isolation',
             'contrainte',
@@ -33,11 +36,15 @@ if (!function_exists('behatMoitieB')) {
             'fermeture-enjambe-vacances',
             'alias-gymnase',
             'ecart-salle-non-place',
+            'conflits-verite',
             'conflits-aux-coachs',
             'conflits-resolution',
             'validation-ligue',
             'personne-deux-endroits',
             'invitation',
+            'suppression-en-cascade',
+            'passerelles-structure',
+            'charger-une-version',
         ];
     }
 }

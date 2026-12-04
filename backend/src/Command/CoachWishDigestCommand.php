@@ -245,7 +245,7 @@ final class CoachWishDigestCommand extends Command
             if (!$coach instanceof Coach) {
                 continue;
             }
-            $name = trim($coach->getFirstName() . ' ' . $coach->getLastName());
+            $name = $coach->identity()->fullName();
             $respondedAt = $token->getRespondedAt();
             if (null === $respondedAt) {
                 $silent[] = $name;

@@ -7,7 +7,6 @@ namespace App\Tests\Integration\Service;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
 use App\Entity\Fixture;
 use App\Entity\Schedule;
 use App\Entity\SchedulePlan;
@@ -20,15 +19,20 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Service\ConflictRadarLoader;
 use App\Service\SeasonResolver;
+use App\Tests\ComposesPlanConstraintsTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use App\Tests\Unit\Service\ConflictCoachMailingTest;
 use DateTimeImmutable;
@@ -44,6 +48,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class ConflictRadarPeriodHoldingTest extends WebTestCase
 {
+    use ComposesPlanConstraintsTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -83,13 +90,9 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $inPeriod = $this->homeMatch($this->periodFriday);
         $ordinary = $this->homeMatch($this->ordinaryFriday);
 
-        $override = new ConstraintPeriodOverride;
-        $override->setClubId($this->club->getId());
-        $override->setSeasonId($this->season->getId());
-        $override->setSchedulePlanId($this->periodPlanId);
-        $override->setConstraintId($unavailability);
-        $override->setIsActive(false);
-        $this->em->persist($override);
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($this->season->getId());
+        $this->setRuleCopy($this->periodPlanId, $unavailability, false);
         $this->em->flush();
 
         $radar = $this->radar();
@@ -240,6 +243,8 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         self::assertInstanceOf(SchedulePlan::class, $plan);
         $plan->setChosenScheduleId($scheduleId);
         $this->em->flush();
+        // Lot 5 : une version en vigueur porte la copie de son état (la porte lève sinon).
+        SeasonPlanOf::keepTheDecorInForce(self::getContainer(), $planId);
     }
 
     private function link(string $coachId, string $teamId): void
@@ -250,6 +255,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $link->setTeamId($teamId);
         $link->setCoachId($coachId);
         $link->setRole(TeamCoachRole::MAIN);
+        $this->ensureReferencedStructureOf($link, withPlanLines: true);
         $this->em->persist($link);
         $this->em->flush();
     }
@@ -267,6 +273,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $slot->setDayOfWeek(5);
         $slot->setStartTime(new DateTimeImmutable('20:00'));
         $slot->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
     }
@@ -276,10 +283,11 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId(self::COACH_E);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Emma indisponible le vendredi');
         $constraint->setConfig(['unavailableDays' => [5]]);
         $constraint->setIsActive(true);
@@ -296,10 +304,12 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $fixture->setClubId($this->club->getId());
         $fixture->setSeasonId($this->season->getId());
         $fixture->setTeamId(self::TEAM_MATCH);
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor(self::TEAM_MATCH, $this->club->getId(), $this->season->getId()));
         $fixture->setMatchDate($date);
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adv');
         $fixture->setKickoffTime(DateTimeImmutable::createFromFormat('!H:i', '20:30') ?: null);
+        $this->ensureReferencedStructureOf($fixture);
         $this->em->persist($fixture);
         $this->em->flush();
 
@@ -323,7 +333,7 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
         $block = new SharedTrainingBlock;
         $block->setClubId($this->club->getId());
         $block->setSeasonId($this->season->getId());
-        $block->setSchedulePlanId($planId);
+        $block->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $block->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
@@ -331,9 +341,10 @@ final class ConflictRadarPeriodHoldingTest extends WebTestCase
             $member = new SharedTrainingBlockTeam;
             $member->setClubId($this->club->getId());
             $member->setSeasonId($this->season->getId());
-            $member->setSchedulePlanId($planId);
+            $member->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($teamId);
+            $this->ensureReferencedStructureOf($member, withPlanLines: true);
             $this->em->persist($member);
         }
         $this->em->flush();

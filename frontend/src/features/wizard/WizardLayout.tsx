@@ -37,7 +37,10 @@ import { useStepValidation } from "./lib/useStepValidation";
 import { matchVenueIds } from "@/features/matches/lib/matchAccess";
 import { useVenueMatchWindows } from "@/features/matches/queries";
 
-import { useVenueSlots, useWizardCoaches, useWizardTeams, useWizardVenues } from "./queries";
+import { useVenueSlots } from "./queries";
+import { useCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { CoachesStep } from "./steps/CoachesStep";
 import { ConstraintsStep } from "./steps/ConstraintsStep";
 import { GenerateStep } from "./steps/GenerateStep";
@@ -202,13 +205,12 @@ export function WizardPage() {
   const guided = canManage && !periodMode && !me?.seasonPlan?.hasFinishedVersion;
 
   // « Modifier les données du club » (décision fondateur 2026-09-28) : en mode SAISON avec socle
-  // EN VIGUEUR, on complète le modèle (équipes, gymnases, coachs) sans rouvrir. Les Contraintes et la
-  // Génération y sont verrouillées — le serveur refuse déjà la génération en 409 (SocleGuard), le
-  // verrou rail n'est que du confort qui dit POURQUOI. Sans socle validé (onboarding, ou après
-  // « Rouvrir »), rien n'est verrouillé. Jamais en mode période (ses règles lui sont propres).
+  // EN VIGUEUR, toutes les étapes se modifient (lot 5) ; le planning validé reste en vigueur, ce qui
+  // est modifié n'en fait partie qu'après validation — le bandeau le dit. Jamais en mode période
+  // (ses règles lui sont propres).
   const socleValidated = useSocleValidated();
-  // Verrou et bandeau parlent d'une MODIFICATION : sans objet pour un Membre, qui lit toutes les étapes.
-  const seasonEditLocked = canManage && !periodMode && socleValidated;
+  // Le bandeau parle d'une MODIFICATION : sans objet pour un Membre, qui lit toutes les étapes.
+  const seasonInForceNotice = canManage && !periodMode && socleValidated;
 
   // ── P2-25 — porte d'entrée : l'URL décide l'étape (adressabilité) ──
   // On AJOUTE une lecture d'URL, on ne réécrit PAS la navigation interne (jumpTo/maxIndex/
@@ -249,13 +251,12 @@ export function WizardPage() {
     }
   }, [stepId, deepLinkOrigin, clearDeepLinkOrigin]);
 
-  // On first entry of a guided wizard, land on the first incomplete step (no
-  // team → Équipes, …); when everything is filled, land on Récap — the last
-  // stop before generating the main plan.
-  const teams = useWizardTeams();
-  const venues = useWizardVenues();
+  // On first entry of a guided wizard, land on Gymnases if a venue has no slot;
+  // otherwise land on Récap — the last stop before generating the main plan.
+  const teams = useTeams();
+  const venues = useVenues();
   const slots = useVenueSlots();
-  const coaches = useWizardCoaches();
+  const coaches = useCoaches();
   // P1-4 PR B — même exemption « fenêtre match » que le gate (useStepValidation)
   // et le bandeau (VenuesStep) : la règle vit à TROIS sites, ils bougent ensemble.
   // Un échec de lecture ne bloque pas le positionnement (settled, pas success) :
@@ -271,37 +272,18 @@ export function WizardPage() {
     const venueList = venues.data ?? [];
     const slotList = slots.data ?? [];
     const matchVenues = matchVenueIds(matchWindows.data ?? []);
-    let gap: WizardStepId | null = null;
-    // P2-21 lot A — des équipes importées AUTOMATIQUEMENT que le gestionnaire
-    // n'a pas encore vues : l'atterrissage vise Équipes (la modale d'annonce y
-    // vit), sinon le « premier trou » (gymnases) court-circuiterait l'écran que
-    // la modale invite justement à corriger. Gate = vérité serveur
-    // `ffbbTeamsImported` (jamais la seule absence du flag localStorage — elle
-    // capturait toute saisie manuelle vue d'un navigateur vierge, e2e comprises) ;
-    // même flag one-shot que TeamsStep.
-    const clubId = me?.club?.id;
-    const importUnseen =
-      true === me?.club?.ffbbTeamsImported &&
-      (teams.data ?? []).length > 0 &&
-      undefined !== clubId &&
-      null === window.localStorage.getItem(`ffbb-teams-import-notice-${clubId}`);
-    if (0 === (teams.data ?? []).length || importUnseen) {
-      gap = "teams";
-      // D-24 : même prédicat que la porte et le bandeau — la règle ne vit plus à trois sites.
-    } else if (0 === venueList.length || venuesWithoutSlot(venueList, slotList, matchVenues).length > 0) {
-      gap = "venues";
-    } else if (0 === (coaches.data ?? []).length) {
-      gap = "coaches";
-    }
-    if (null !== gap) {
-      jumpTo(gap); // pull back to the first incomplete step
+    // Lot 11 : équipes et coachs se saisissent dans « Structure du club » — l'atterrissage ne ramène plus vers ces
+    // étapes, qui se lisent. Seul le trou du planning (un gymnase sans créneau) y ramène encore.
+    // D-24 : même prédicat que la porte et le bandeau — la règle ne vit plus à trois sites.
+    if (0 === venueList.length || venuesWithoutSlot(venueList, slotList, matchVenues).length > 0) {
+      jumpTo("venues"); // pull back to the first incomplete step
     } else if (WIZARD_STEPS.findIndex((s) => s.id === stepId) < WIZARD_STEPS.findIndex((s) => "recap" === s.id)) {
       // Everything filled and the user is before Récap → land on Récap. Do NOT
       // pull a user already ON/AFTER Récap back (e.g. mid first-generation on the
       // génération step — a remount must not yank them off the progress view).
       jumpTo("recap");
     }
-  }, [guided, ready, stepId, teams.data, venues.data, slots.data, coaches.data, matchWindows.data, jumpTo, me?.club?.id, me?.club?.ffbbTeamsImported]);
+  }, [guided, ready, stepId, venues.data, slots.data, matchWindows.data, jumpTo]);
 
   // ── Abandon d'un ajustement de période jamais généré (retour fondateur 2026-07-18) ──
   // « Adapter » crée la période AVANT le wizard (ADR-0002 : le plan naît du geste) ;
@@ -384,7 +366,7 @@ export function WizardPage() {
       // démontage du wizard — le toast de succès arrive, et un échec est toasté
       // par le filet global MutationCache.onError (useDeleteEntry n'a pas d'onError).
       deleteEntry
-        .mutateAsync(entryId)
+        .mutateAsync({ id: entryId })
         .then(() => toast.success("Période retirée du calendrier"))
         .catch(() => { /* toasté par le filet global (queryClient.ts) */ });
     } else if ("has-version" === verdict) {
@@ -470,20 +452,15 @@ export function WizardPage() {
       ) : null}
       {/* Bannière de consultation d'un Membre : portée UNE fois ici, pour toutes les étapes. */}
       <ReadOnlyNotice />
-      {seasonEditLocked ? (
-        // « Modifier les données du club » (décision fondateur 2026-09-28) : le socle reste en
-        // vigueur pendant qu'on complète le modèle. Le bandeau dit l'état ET la porte de sortie —
-        // les Contraintes et la Génération sont verrouillées dans le rail, le motif est ici (le rail
-        // est présentation pure, il ne porte pas le POURQUOI).
+      {seasonInForceNotice ? (
+        // « Modifier les données du club » : le socle reste en vigueur ; l'écran du planning propose ensuite de le retravailler ou non.
         <NoticeBanner
-          tone="accent"
+          tone="muted"
           role="status"
           className="mb-4"
-          icon={<CalendarClock className="size-4 text-accent" />}
-          message="Le planning de saison reste en vigueur — vos modifications s'appliqueront à la prochaine génération."
-        >
-          <p>Rouvrez le planning de saison pour modifier les contraintes ou régénérer.</p>
-        </NoticeBanner>
+          icon={<CalendarClock className="size-4 text-muted-foreground" />}
+          message={WIZARD_TEXTS.seasonInForceNotice}
+        />
       ) : null}
       {periodMode ? (
         // P4-38 — DEUX lignes plutôt qu'une. La forme d'origine accolait les dates au titre
@@ -569,8 +546,7 @@ export function WizardPage() {
             state: stepState[step.id],
             locked:
               (guided && i > maxIndex) ||
-              ("generate" === step.id && generateBlocked) ||
-              (seasonEditLocked && ("constraints" === step.id || "generate" === step.id)),
+              ("generate" === step.id && generateBlocked),
           }))}
           currentId={stepId}
           onSelect={(id) => {
@@ -582,8 +558,10 @@ export function WizardPage() {
       )}
 
       {/* Current step — fills the viewport height so the sticky footer sits at
-          the real bottom (no floating gap on short steps) yet stays pinned on scroll. */}
-      <div className="flex min-h-[calc(100vh-5.5rem)] min-w-0 flex-1 flex-col">
+          the real bottom (no floating gap on short steps) yet stays pinned on scroll.
+          `sm:pr-12` : la gouttière des boutons de défilement flottants (`ScrollJumpButtons`, dès
+          `sm`), qui recouvraient sinon les actions alignées à droite (« Ajouter l'équipe »). */}
+      <div className="flex min-h-[calc(100vh-5.5rem)] min-w-0 flex-1 flex-col sm:pr-12">
         {/* Sticky step title + collapse toggle (W7 title, W8/N4 collapse) */}
         <div className="sticky top-0 z-20 mb-4 flex items-center justify-between gap-2 border-b border-border bg-background py-3">
           <div className="flex min-w-0 items-center gap-2">

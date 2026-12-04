@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Api;
 
+use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
 use App\Entity\PriorityTier;
 use App\Entity\Season;
 use App\Entity\Sport;
@@ -15,15 +15,22 @@ use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
+use App\Enum\CalendarEntryKind;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
-use App\Tests\CreatesPeriodPlanTrait;
+use App\Plans\PlanComposition;
+use App\Tests\ComposesPlanConstraintsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -33,7 +40,9 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 #[Group('integration')]
 final class ConstraintApiTest extends WebTestCase
 {
-    use CreatesPeriodPlanTrait;
+    use ComposesPlanConstraintsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -54,6 +63,14 @@ final class ConstraintApiTest extends WebTestCase
         yield 'family' => ['family', 'DAYS'];
         yield 'scope' => ['scope', 'CLUBS'];
         yield 'ruleType' => ['ruleType', 'HARDER'];
+    }
+
+    /** @return iterable<string, array{string, string, bool}> */
+    public static function familySwitchesAroundSeasonSlots(): iterable
+    {
+        yield 'une règle permanente vers « garder ses créneaux »' => ['DAY', 'SEASON_SLOTS', false];
+        yield 'une règle datée vers « garder ses créneaux »' => ['DAY', 'SEASON_SLOTS', true];
+        yield '« garder ses créneaux » vers une autre famille' => ['SEASON_SLOTS', 'DAY', true];
     }
 
     public function testCreateConstraint(): void
@@ -144,7 +161,7 @@ final class ConstraintApiTest extends WebTestCase
      * obtenait un autre, sans le savoir. Désormais la valeur est refusée à la SOURCE : un 422 qui
      * nomme le champ fautif, jamais une transformation muette.
      *
-     * Falsifiable : remettre le case `BONUS` dans `ConstraintRuleType` fait repasser cette écriture
+     * Falsifiable : remettre le case `BONUS` dans `RuleIntensity` fait repasser cette écriture
      * en 201 (le `Assert\Choice` dérivé de `values()` l'admet de nouveau) — le test rougit ; le
      * retirer le rend vert.
      *
@@ -180,7 +197,7 @@ final class ConstraintApiTest extends WebTestCase
      * « verrouillé » qui n'existait plus et obtenait un dur, sans le savoir. Désormais la valeur
      * est refusée à la SOURCE : un 422 qui nomme le champ fautif, jamais une normalisation muette.
      *
-     * Falsifiable : remettre le case `LOCK` dans `ConstraintRuleType` fait repasser cette écriture
+     * Falsifiable : remettre le case `LOCK` dans `RuleIntensity` fait repasser cette écriture
      * en 201 (le `Assert\Choice` dérivé de `values()` l'admet de nouveau) — le test rougit ; le
      * retirer le rend vert.
      *
@@ -297,7 +314,7 @@ final class ConstraintApiTest extends WebTestCase
     public function testChangingAPreferredVenueRuleToMandatoryIsRefused(): void
     {
         $venue = $this->createVenue();
-        $constraint = $this->createFacilityConstraint(ConstraintRuleType::PREFERRED, ['preferredVenueId' => $venue->getId()]);
+        $constraint = $this->createFacilityConstraint(RuleIntensity::PREFERRED, ['preferredVenueId' => $venue->getId()]);
 
         $this->client->loginUser($this->user);
         // PUT = remplacement complet (le DTO exige name/scope/family/ruleType) : on renvoie
@@ -321,7 +338,7 @@ final class ConstraintApiTest extends WebTestCase
     public function testAddingAPreferredVenueKeyToAMandatoryRuleIsRefused(): void
     {
         $venue = $this->createVenue();
-        $constraint = $this->createFacilityConstraint(ConstraintRuleType::HARD, ['forcedVenueId' => $venue->getId()]);
+        $constraint = $this->createFacilityConstraint(RuleIntensity::HARD, ['forcedVenueId' => $venue->getId()]);
 
         $this->client->loginUser($this->user);
         // La règle reste HARD, mais le config bascule d'un « impose » (forcedVenueId) à une
@@ -512,66 +529,70 @@ final class ConstraintApiTest extends WebTestCase
     }
 
     /**
-     * P2-59 (revue sécurité #814) — garde SYMÉTRIQUE : l'interdiction de décocher une datée est
-     * contournable par l'ORDRE (décocher une PERMANENTE puis la dater). On la ferme dans le
-     * chemin UPDATE : dater une contrainte qui porte ≥1 décochage par plan est refusé (422),
-     * sinon le décochage devient orphelin sur une datée — état que le modèle FAIT/GENÈSE proscrit.
+     * Chantier « bulle », PR 3b (la garde de datation disparaît, plan §9) : dater une règle du planning de saison est
+     * permis même quand une période l'a décochée ; la copie de chaque période reste, coche comprise.
      */
-    public function testDatingAConstraintThatHasPeriodOverridesIsRefused(): void
+    public function testDatingASeasonRuleIsAcceptedAndThePeriodCopiesStay(): void
     {
-        $client = $this->client;
-        $client->loginUser($this->user);
+        $ruleId = $this->postClubRule('Permanente à dater');
+        $closure = $this->periodPlanOf(CalendarEntryPeriodType::CLOSURE, '2026-02-02', '2026-02-08');
+        $holiday = $this->periodPlanOf(CalendarEntryPeriodType::HOLIDAY, '2026-04-06', '2026-04-12');
+        $this->publishRuleSetting($closure, $ruleId, false);
+        self::assertSame([false, true], [$this->copyIsActive($closure, $ruleId), $this->copyIsActive($holiday, $ruleId)], 'témoin : la fermeture décoche sa copie, les vacances gardent la leur cochée');
 
-        $constraint = $this->createConstraint('Permanente décochée', 'CLUB');
-        $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
-        $this->em->persist((new ConstraintPeriodOverride)
-            ->setClubId($this->club->getId())
-            ->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($planId)
-            ->setConstraintId($constraint->getId())
-            ->setIsActive(false));
-        $this->em->flush();
+        $this->dateRule($ruleId, 'Permanente à dater');
 
-        $client->request('PUT', \sprintf('/api/constraints/%s', $constraint->getId()), [], [], [
-            'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode([
-            'name' => 'Permanente décochée',
-            'scope' => 'CLUB',
-            'family' => 'DAY',
-            'ruleType' => 'HARD',
-            'config' => ['forbiddenDays' => [6]],
-            'calendarEntryId' => '22222222-2222-4222-8222-222222222222',
-        ], \JSON_THROW_ON_ERROR));
-
-        self::assertSame(422, $client->getResponse()->getStatusCode(), 'dater une contrainte qui porte un décochage par plan doit être refusé — sinon l\'override reste orpheline sur une datée.');
-        self::assertStringContainsString('décochages', (string) $client->getResponse()->getContent(), 'le message doit dire au gestionnaire de retirer les décochages avant de dater.');
+        self::assertResponseIsSuccessful((string) $this->client->getResponse()->getContent());
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertSame('22222222-2222-4222-8222-222222222222', $data['calendarEntryId'] ?? null);
+        self::assertSame([false, true], [$this->copyIsActive($closure, $ruleId), $this->copyIsActive($holiday, $ruleId)], 'datée en saison, la règle laisse chaque copie de période telle qu\'elle était');
     }
 
     /**
-     * P2-59 — cas NOMINAL : dater une contrainte SANS aucun décochage passe (200) et pose bien
-     * le calendarEntryId. La garde ne freine que l'état contradictoire (datée + décochée).
+     * Chantier « bulle », PR 3b (ADR-0008 décision 7) : une règle « garder ses créneaux de saison » est toujours datée —
+     * sa photo ne vaut que pour la période qui l'a demandée ; sans entrée de calendrier, l'API la refuse, rien n'est écrit.
      */
-    public function testDatingAConstraintWithoutOverridesIsAccepted(): void
+    public function testASeasonSlotsRuleWithoutCalendarEntryIsRefused(): void
     {
-        $client = $this->client;
-        $client->loginUser($this->user);
+        $team = $this->createTeamWithGender('U15', Gender::M);
+        $before = $this->seasonSlotsRuleCount();
 
-        $constraint = $this->createConstraint('Permanente à dater', 'CLUB');
-
-        $client->request('PUT', \sprintf('/api/constraints/%s', $constraint->getId()), [], [], [
-            'CONTENT_TYPE' => 'application/ld+json',
-        ], json_encode([
-            'name' => 'Permanente à dater',
-            'scope' => 'CLUB',
-            'family' => 'DAY',
-            'ruleType' => 'HARD',
-            'config' => ['forbiddenDays' => [6]],
-            'calendarEntryId' => '22222222-2222-4222-8222-222222222222',
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode([
+            'name' => 'Garder les créneaux de saison',
+            'scope' => 'TEAM',
+            'scopeTargetId' => $team->getId(),
+            'family' => 'SEASON_SLOTS',
+            'ruleType' => 'PREFERRED',
         ], \JSON_THROW_ON_ERROR));
 
-        self::assertResponseIsSuccessful();
-        $data = json_decode((string) $client->getResponse()->getContent(), true);
-        self::assertSame('22222222-2222-4222-8222-222222222222', $data['calendarEntryId']);
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($before, $this->seasonSlotsRuleCount(), 'aucune règle « garder ses créneaux » permanente n\'est écrite');
+    }
+
+    /**
+     * Chantier « bulle », PR 3b : un PUT ne fait passer aucune règle vers « garder ses créneaux de saison », ni l'en
+     * faire sortir — la photo ne naît qu'à la création d'une règle datée ; la règle reste telle qu'elle était.
+     */
+    #[DataProvider('familySwitchesAroundSeasonSlots')]
+    public function testAPutCannotSwitchARuleToOrFromSeasonSlots(string $from, string $to, bool $dated): void
+    {
+        $team = $this->createTeamWithGender('U15', Gender::M);
+        $entryId = $this->calendarEntryId();
+        $bodies = [
+            'SEASON_SLOTS' => ['family' => 'SEASON_SLOTS', 'ruleType' => 'PREFERRED'],
+            'DAY' => ['family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [6]]],
+        ];
+        $common = ['name' => 'Règle U15', 'scope' => 'TEAM', 'scopeTargetId' => $team->getId()] + ($dated ? ['calendarEntryId' => $entryId] : []);
+
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode($common + $bodies[$from], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
+        $ruleId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? null;
+        self::assertIsString($ruleId);
+
+        $this->client->request('PUT', '/api/constraints/' . $ruleId, [], [], $this->bearer(), json_encode($common + $bodies[$to], \JSON_THROW_ON_ERROR));
+
+        self::assertSame(422, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame($from, $this->em->getConnection()->fetchOne('SELECT family FROM "constraint" WHERE id = ?', [$ruleId]), 'la règle garde sa famille');
     }
 
     public function testDeleteConstraint(): void
@@ -666,6 +687,7 @@ final class ConstraintApiTest extends WebTestCase
         $season->setTransitionData([]);
 
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->em->flush();
 
         return $season;
@@ -729,9 +751,10 @@ final class ConstraintApiTest extends WebTestCase
         $team->setPriorityTierId(1);
         $team->setName($name);
         $team->setGender($gender);
-        $team->setSessionsPerWeek(1);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
         $this->em->flush();
 
         return $team;
@@ -739,11 +762,7 @@ final class ConstraintApiTest extends WebTestCase
 
     private function createVenue(): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($this->club->getId());
-        $venue->setSeasonId($this->season->getId());
-        $venue->setName('Gymnase D1 ' . uniqid('', true));
-        $venue->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Gymnase D1 ' . uniqid('', true));
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -753,11 +772,12 @@ final class ConstraintApiTest extends WebTestCase
     /**
      * @param array<string, mixed> $config
      */
-    private function createFacilityConstraint(ConstraintRuleType $rule, array $config): Constraint
+    private function createFacilityConstraint(RuleIntensity $rule, array $config): Constraint
     {
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName('Gymnase D1');
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId('11111111-1111-4111-8111-111111111111');
@@ -770,15 +790,113 @@ final class ConstraintApiTest extends WebTestCase
         return $constraint;
     }
 
+    /**
+     * Le gestionnaire, par son JWT : l'identité tient sur plusieurs requêtes, entre lesquelles le test écrit son décor.
+     *
+     * @return array<string, string>
+     */
+    private function bearer(): array
+    {
+        return [
+            'HTTP_AUTHORIZATION' => 'Bearer ' . self::getContainer()->get(JWTTokenManagerInterface::class)->create($this->user),
+            'HTTP_X-Season-Id' => $this->season->getId(),
+            'CONTENT_TYPE' => 'application/ld+json',
+        ];
+    }
+
+    /** Une règle de saison de tout le club, créée par le geste du gestionnaire ; rend son identifiant. */
+    private function postClubRule(string $name): string
+    {
+        $this->client->request('POST', '/api/constraints', [], [], $this->bearer(), json_encode([
+            'name' => $name,
+            'scope' => 'CLUB',
+            'family' => 'DAY',
+            'ruleType' => 'HARD',
+            'config' => ['forbiddenDays' => [6]],
+        ], \JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
+        $id = json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? null;
+        self::assertIsString($id);
+
+        return $id;
+    }
+
+    /** Une période et son plan, nés du geste ; rend le plan. */
+    private function periodPlanOf(CalendarEntryPeriodType $type, string $start, string $end): string
+    {
+        $entry = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType($type)->setTitle($type->value . ' ' . $start)
+            ->setStartDate(new DateTimeImmutable($start))->setEndDate(new DateTimeImmutable($end));
+        $this->em->persist($entry);
+
+        return $this->planIdOf($entry);
+    }
+
+    /** Le geste de l'étape Règles d'une période : cocher ou décocher la copie de la règle que ce plan porte. */
+    private function publishRuleSetting(string $planId, string $ruleId, bool $applies): void
+    {
+        $copyId = $this->em->getConnection()->fetchOne('SELECT id FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($copyId, 'la période porte la copie de la règle');
+        $this->client->request('GET', '/api/constraints/' . $copyId, [], [], $this->bearer());
+        $copy = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($copy);
+        $this->client->request('PUT', '/api/constraints/' . $copyId, [], [], $this->bearer(), json_encode([
+            ...array_intersect_key($copy, array_flip(['name', 'scope', 'scopeTargetId', 'family', 'ruleType', 'config'])),
+            'isActive' => $applies,
+        ], \JSON_THROW_ON_ERROR));
+        self::assertResponseIsSuccessful('la coche se publie : ' . $this->client->getResponse()->getContent());
+    }
+
+    /** La coche de la copie de la règle dans ce plan, relue en base. */
+    private function copyIsActive(string $planId, string $ruleId): bool
+    {
+        // `::text` : un booléen faux lu par `fetchOne` ne se distingue pas d'une ligne absente.
+        $value = $this->em->getConnection()->fetchOne('SELECT is_active::text FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id = ?', [$planId, $ruleId]);
+        self::assertIsString($value, 'la copie de la période existe toujours');
+
+        return 'true' === $value;
+    }
+
+    /** Le geste « dater » : rattacher la règle à une entrée de calendrier. */
+    private function dateRule(string $ruleId, string $name): void
+    {
+        $this->client->request('PUT', \sprintf('/api/constraints/%s', $ruleId), [], [], $this->bearer(), json_encode([
+            'name' => $name,
+            'scope' => 'CLUB',
+            'family' => 'DAY',
+            'ruleType' => 'HARD',
+            'config' => ['forbiddenDays' => [6]],
+            'calendarEntryId' => '22222222-2222-4222-8222-222222222222',
+        ], \JSON_THROW_ON_ERROR));
+    }
+
+    private function seasonSlotsRuleCount(): int
+    {
+        return (int) $this->em->getConnection()->fetchOne('SELECT count(*) FROM "constraint" WHERE club_id = ? AND family = ?', [$this->club->getId(), 'SEASON_SLOTS']);
+    }
+
+    /** Une fermeture de la saison, à laquelle dater une règle ; rend son identifiant. */
+    private function calendarEntryId(): string
+    {
+        $entry = (new CalendarEntry)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setKind(CalendarEntryKind::PERIOD)->setPeriodType(CalendarEntryPeriodType::CLOSURE)->setTitle('Fermeture de mai')
+            ->setStartDate(new DateTimeImmutable('2026-05-04'))->setEndDate(new DateTimeImmutable('2026-05-10'));
+        $this->em->persist($entry);
+        $this->em->flush();
+
+        return $entry->getId();
+    }
+
     private function createConstraint(string $name, string $scope): Constraint
     {
         $constraint = new Constraint;
         $constraint->setClubId($this->club->getId());
         $constraint->setSeasonId($this->season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $constraint->setName($name);
         $constraint->setScope(ConstraintScope::from($scope));
         $constraint->setFamily(ConstraintFamily::DAY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['forbiddenDays' => [6]]);
 
         if ('CLUB' !== $scope) {

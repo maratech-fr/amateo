@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\FbiCorrection;
 use App\Entity\Season;
 use App\Enum\FbiCorrectionCloseSource;
 use App\Repository\FbiCorrectionRepository;
 use App\Service\FbiCorrectionLedger;
-use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use DateTimeImmutable;
@@ -33,6 +35,7 @@ use Symfony\Component\Routing\Attribute\Route;
  *
  * Une entrée d'un autre club est invisible (filtres tenant) → 404 byte-identique.
  */
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER)]
 final class FbiCorrectionController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -48,13 +51,13 @@ final class FbiCorrectionController extends AbstractController
         private readonly SeasonResolver $seasonResolver,
         private readonly FbiCorrectionRepository $repository,
         private readonly FbiCorrectionLedger $ledger,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SeasonAccessGuard $seasonAccessGuard,
         private readonly ClockInterface $clock,
     ) {}
 
     // priority > 0: the static path must win over API Platform's /api/fixtures/{id}.
     #[Route('/api/fixtures/fbi-corrections', name: 'api_fixture_fbi_corrections', methods: ['GET'], priority: 10)]
+    #[ClubFunction(module: Module::MATCHES, audience: Audience::MEMBER)]
     public function list(): JsonResponse
     {
         $clubId = $this->resolveCurrentClubId($this->requestStack);
@@ -77,7 +80,6 @@ final class FbiCorrectionController extends AbstractController
     #[Route('/api/fixtures/fbi-corrections/{id}/close', name: 'api_fixture_fbi_correction_close', requirements: ['id' => self::UUID_REQUIREMENT], methods: ['POST'], priority: 10)]
     public function close(Request $request, string $id): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07 first, so 403 wins.
         $this->seasonAccessGuard->assertWritable($request);
 
         // Tenant/season filtered — une entrée étrangère est invisible → 404.
@@ -95,7 +97,6 @@ final class FbiCorrectionController extends AbstractController
     #[Route('/api/fixtures/fbi-corrections/{id}/reopen', name: 'api_fixture_fbi_correction_reopen', requirements: ['id' => self::UUID_REQUIREMENT], methods: ['POST'], priority: 10)]
     public function reopen(Request $request, string $id): JsonResponse
     {
-        $this->managementAccessGuard->assertManager();
         $this->seasonAccessGuard->assertWritable($request);
 
         $entry = $this->repository->findOneBy(['id' => $id]);

@@ -35,6 +35,11 @@ use RuntimeException;
  * (Les régénérations de PLAN DE PÉRIODE — :47/:57/:69 — et les edges :21/:40 restent dans
  * `un-verrou`, promesses distinctes du cycle de vie des plans de période, sans filet plus bas.)
  *
+ * Après la régénération, « périmé » suit la source de chaque donnée (lot 5, PR 2, ligne 7 du plan) : un nom, un libellé,
+ * un adjoint, la case salarié, le véhiculé, les jours maximum d'un coach et un temps de trajet sont libres et ne
+ * périment rien ; une séance de plus, un créneau de grille, un coach-joueur le périment (cas nombreux, clé par clé :
+ * `Integration/EngineRequestKeySourcesTest`).
+ *
  * Second scénario, sans solve de plus que le socle : une séance verrouillée compte comme une séance de l'équipe, une
  * fois seulement quand elle est posée sur sa propre réservation (cas nombreux, saison, période, groupe, comblement :
  * `GenerationRefusesARecapBlockerTest`).
@@ -97,6 +102,15 @@ final class SeasonWorkLoopContext extends BaseContext
     private int $sf1HeldDay = 0;
 
     private string $sf1HeldStart = '';
+
+    /** La réservation de SF1 à la case de sa séance (son libellé est libre). */
+    private string $sf1ReservationId = '';
+
+    /** Le créneau de grille ajouté puis retiré (froid). */
+    private string $addedGridSlotId = '';
+
+    /** Alex coach-joueur en SM1, ajouté puis retiré (froid). */
+    private string $coachPlayerMembershipId = '';
 
     /** La séance de SF1 tenue par sa réservation dans la version régénérée (celle qu'on essaie de déplacer). */
     private string $sf1HeldSlotId = '';
@@ -166,7 +180,7 @@ final class SeasonWorkLoopContext extends BaseContext
                 . ' JOIN venue v ON v.id = sst.venue_id AND v.can_split = false'
                 . ' JOIN venue_training_slot vts ON vts.venue_id = sst.venue_id AND vts.day_of_week = sst.day_of_week'
                 . ' AND to_char(vts.start_time, \'HH24:MI\') = to_char(sst.start_time, \'HH24:MI\')'
-                . ' AND vts.schedule_plan_id IS NULL AND vts.club_id = \'%1$s\' AND vts.capacity = 1'
+                . ' AND vts.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') AND vts.club_id = \'%1$s\' AND vts.capacity = 1'
                 . ' WHERE sst.schedule_id = \'%2$s\''
                 . ' AND (extract(hour from sst.start_time)::int * 60 + extract(minute from sst.start_time)::int + 90) <= 1440'
                 . ' AND NOT EXISTS ('
@@ -175,7 +189,7 @@ final class SeasonWorkLoopContext extends BaseContext
                 . ' AND to_char(g.start_time, \'HH24:MI\') = to_char(sst.start_time, \'HH24:MI\')'
                 . ' AND g.shared_training_block_id IS NOT NULL)'
                 . ' AND NOT EXISTS ('
-                . ' SELECT 1 FROM reservation res WHERE res.club_id = \'%1$s\' AND res.schedule_plan_id IS NULL'
+                . ' SELECT 1 FROM reservation res WHERE res.club_id = \'%1$s\' AND res.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'
                 . ' AND res.venue_id = sst.venue_id AND res.day_of_week = sst.day_of_week'
                 . ' AND to_char(res.start_time, \'HH24:MI\') = to_char(sst.start_time, \'HH24:MI\'))'
                 . ' ORDER BY sst.venue_id, sst.day_of_week, sst.start_time LIMIT 1',
@@ -197,7 +211,7 @@ final class SeasonWorkLoopContext extends BaseContext
             'dayOfWeek' => $this->reservedDay,
             'startTime' => $this->reservedStart,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la pose du créneau libre a répondu %d (201 attendu) — corps : %s', $created['status'], json_encode($created['json'], \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES)));
@@ -282,11 +296,12 @@ final class SeasonWorkLoopContext extends BaseContext
             'dayOfWeek' => $this->sf1HeldDay,
             'startTime' => $this->sf1HeldStart,
             'durationMinutes' => (int) $duration,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la réservation de SF1 à la case de sa séance a répondu %d (201 attendu) : %s', $created['status'], $this->encoded($created['json'])));
         }
+        $this->sf1ReservationId = $this->smallClubStringField($created['json'], 'id');
     }
 
     /**
@@ -318,12 +333,12 @@ final class SeasonWorkLoopContext extends BaseContext
             \sprintf(
                 'SELECT vts.venue_id || \'|\' || vts.day_of_week || \'|\' || to_char(vts.start_time, \'HH24:MI\') AS behatval'
                 . ' FROM venue_training_slot vts'
-                . ' WHERE vts.club_id=\'%3$s\' AND vts.schedule_plan_id IS NULL'
+                . ' WHERE vts.club_id=\'%3$s\' AND vts.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'
                 . ' AND NOT EXISTS (SELECT 1 FROM schedule_slot_template s WHERE s.schedule_id=\'%1$s\''
                 . ' AND s.venue_id=vts.venue_id AND s.day_of_week=vts.day_of_week AND s.start_time=vts.start_time)'
                 . ' AND EXISTS (SELECT 1 FROM schedule_slot_template o WHERE o.schedule_id=\'%1$s\' AND o.team_id=\'%2$s\''
                 . ' AND o.id <> \'%4$s\' AND o.day_of_week=vts.day_of_week AND o.day_of_week <> %5$d AND o.start_time <> vts.start_time)'
-                . ' AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.club_id=\'%3$s\' AND r.schedule_plan_id IS NULL'
+                . ' AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.club_id=\'%3$s\' AND r.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'
                 . ' AND r.venue_id=vts.venue_id AND r.day_of_week=vts.day_of_week AND r.start_time=vts.start_time)'
                 . ' AND NOT EXISTS (SELECT 1 FROM schedule_slot_template s'
                 . ' JOIN team t ON t.id = s.team_id JOIN sport_category c ON c.id = t.sport_category_id'
@@ -517,7 +532,7 @@ final class SeasonWorkLoopContext extends BaseContext
     #[When('j\'essaie de régler la présence d\'un salarié sur Obligatoire')]
     public function jEssaieDeRendreLeSalarieObligatoire(): void
     {
-        $response = $this->apiPut('implicit_rule_settings/salarieDistribution', ['intensity' => 'HARD'], $this->smallClubToken);
+        $response = $this->apiPut('implicit_rule_settings/salarieDistribution', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => 'HARD'], $this->smallClubToken);
         $this->ruleStatus = $response['status'];
         $this->ruleJson = $response['json'];
     }
@@ -639,31 +654,123 @@ final class SeasonWorkLoopContext extends BaseContext
         $this->putBack('teams', $this->smallClubTeamIds['Loisir'], ['name' => 'Loisir Adultes']);
     }
 
-    #[When('je lui rends son nom')]
-    public function jeLuiRendsSonNom(): void
-    {
-        $this->putBack('teams', $this->smallClubTeamIds['Loisir'], ['name' => 'Loisir']);
-    }
-
     /**
-     * Un nom de contrainte modifié périme le planning, et lui rendre son nom efface le signal.
-     * Ne prouve PAS que l'ordre des contraintes lu en base reste hors de l'empreinte (la contrainte
-     * renommée reste la dernière en base, son ordre ne bouge pas) : ce filet-là est
+     * Lot 5, PR 2 (ligne 7 du plan) — un nom de contrainte est libre : le changer ne périme pas le planning. Ne prouve
+     * PAS que l'ordre des contraintes lu en base reste hors de l'empreinte : ce filet-là est
      * `PruneUnreadSnapshotFieldsCommandTest::testAVersionWithConstraintsInAnotherOrderGetsTheSortedHash`.
      */
-    #[When('je renomme une contrainte puis lui rends son nom')]
-    public function jeRenommeUneContraintePuisLuiRendsSonNom(): void
+    #[When('je renomme une contrainte')]
+    public function jeRenommeUneContrainte(): void
     {
         $original = $this->apiGet(\sprintf('constraints/%s', $this->sm1ConstraintId), $this->smallClubToken);
         $name = $original['json']['name'] ?? null;
         if (!\is_string($name) || '' === $name) {
-            throw new RuntimeException('la contrainte SM1 n\'a pas de nom à rétablir');
+            throw new RuntimeException('la contrainte SM1 n\'a pas de nom');
         }
         $this->putBack('constraints', $this->sm1ConstraintId, ['name' => $name . ' (renommée)']);
-        if (!$this->planIsStale()) {
-            throw new RuntimeException('témoin : renommer une contrainte devrait périmer le planning (le nom fait partie de l\'envoi)');
+    }
+
+    /** Un libellé de réservation est libre (lot 5, ligne 7). */
+    #[When('je renomme la réservation de SF1')]
+    public function jeRenommeLaReservationDeSf1(): void
+    {
+        $current = $this->apiGet(\sprintf('reservations/%s', $this->sf1ReservationId), $this->smallClubToken);
+        if (200 !== $current['status']) {
+            throw new RuntimeException(\sprintf('lecture de la réservation de SF1 refusée (HTTP %d)', $current['status']));
         }
-        $this->putBack('constraints', $this->sm1ConstraintId, ['name' => $name]);
+        $renamed = $this->apiPatch(\sprintf('reservations/%s', $this->sf1ReservationId), [...$current['json'], 'label' => 'Créneau de SF1, renommé'], $this->smallClubToken);
+        if (200 !== $renamed['status']) {
+            throw new RuntimeException(\sprintf('renommer la réservation de SF1 a répondu %d (200 attendu) : %s', $renamed['status'], $this->encoded($renamed['json'])));
+        }
+    }
+
+    /** Un adjoint est libre (lot 5, ligne 7) ; le coach principal, lui, est froid. */
+    #[When('j\'ajoute Sacha comme adjoint de SF1')]
+    public function jAjouteSachaCommeAdjointDeSf1(): void
+    {
+        $added = $this->apiPost('team_coaches', [
+            'teamId' => $this->smallClubTeamIds['SF1'],
+            'coachId' => $this->smallClubCoachIds['Sacha'],
+            'role' => 'ASSISTANT',
+        ], $this->smallClubToken);
+        if (!\in_array($added['status'], [200, 201], true)) {
+            throw new RuntimeException(\sprintf('ajouter un adjoint à SF1 a répondu %d (201 attendu) : %s', $added['status'], $this->encoded($added['json'])));
+        }
+    }
+
+    /** Case salarié, véhiculé et jours maximum d'un coach : libres (lot 5, ligne 7, décision 6). */
+    #[When('je coche salarié et véhiculé pour Dominique et lui fixe 3 jours au plus')]
+    public function jeCocheSalarieEtVehiculePourDominique(): void
+    {
+        $this->putBack('coaches', $this->smallClubCoachIds['Dominique'], ['isEmployee' => true, 'isVehicled' => true, 'maxDaysOverride' => 3]);
+    }
+
+    /** Un temps de trajet est libre (lot 5, ligne 7) : le saisir, puis le corriger. */
+    #[When('je saisis puis corrige le trajet entre le Gymnase Nord et le Gymnase Sud')]
+    public function jeSaisisPuisCorrigeLeTrajet(): void
+    {
+        $pair = ['venueAId' => $this->smallClubVenueIds['Gymnase Nord'], 'venueBId' => $this->smallClubVenueIds['Gymnase Sud']];
+        $created = $this->apiPost('venue_travel_times', [...$pair, 'drivingMinutes' => 10], $this->smallClubToken);
+        $id = $created['json']['id'] ?? null;
+        if (201 !== $created['status'] || !\is_string($id)) {
+            throw new RuntimeException(\sprintf('saisir le trajet Nord – Sud a répondu %d (201 attendu) : %s', $created['status'], $this->encoded($created['json'])));
+        }
+        $corrected = $this->apiPut(\sprintf('venue_travel_times/%s', $id), [
+            'venueAId' => $created['json']['venueAId'] ?? $pair['venueAId'],
+            'venueBId' => $created['json']['venueBId'] ?? $pair['venueBId'],
+            'drivingMinutes' => 25,
+        ], $this->smallClubToken);
+        if (200 !== $corrected['status']) {
+            throw new RuntimeException(\sprintf('corriger le trajet Nord – Sud a répondu %d (200 attendu) : %s', $corrected['status'], $this->encoded($corrected['json'])));
+        }
+    }
+
+    /** Un créneau de grille est froid (lot 5, ligne 7). */
+    #[When('j\'ajoute un créneau au Gymnase Sud le vendredi')]
+    public function jAjouteUnCreneauAuGymnaseSudLeVendredi(): void
+    {
+        $created = $this->apiPost('venue_training_slots', [
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'venueId' => $this->smallClubVenueIds['Gymnase Sud'],
+            'dayOfWeek' => 5,
+            'startTime' => '18:00',
+            'durationMinutes' => 90,
+            'capacity' => 1,
+        ], $this->smallClubToken);
+        $id = $created['json']['id'] ?? null;
+        if (!\in_array($created['status'], [200, 201], true) || !\is_string($id)) {
+            throw new RuntimeException(\sprintf('ajouter un créneau au Gymnase Sud a répondu %d (201 attendu) : %s', $created['status'], $this->encoded($created['json'])));
+        }
+        $this->addedGridSlotId = $id;
+    }
+
+    #[When('je retire ce créneau')]
+    public function jeRetireCeCreneau(): void
+    {
+        $removed = $this->apiDelete(\sprintf('venue_training_slots/%s', $this->addedGridSlotId), $this->smallClubToken);
+        if (204 !== $removed['status']) {
+            throw new RuntimeException(\sprintf('retirer le créneau ajouté a répondu %d (204 attendu)', $removed['status']));
+        }
+    }
+
+    /** Un coach-joueur est froid (lot 5, ligne 7, décision 7). */
+    #[When('Alex joue aussi en SM1')]
+    public function alexJoueAussiEnSm1(): void
+    {
+        $created = $this->apiPost('coach_player_memberships', ['coachId' => $this->smallClubCoachIds['Alex'], 'teamId' => $this->smallClubTeamIds['SM1'], 'isActive' => true], $this->smallClubToken);
+        $id = $created['json']['id'] ?? null;
+        if (!\in_array($created['status'], [200, 201], true) || !\is_string($id)) {
+            throw new RuntimeException(\sprintf('faire jouer Alex en SM1 a répondu %d (201 attendu) : %s', $created['status'], $this->encoded($created['json'])));
+        }
+        $this->coachPlayerMembershipId = $id;
+    }
+
+    #[When('Alex ne joue plus en SM1')]
+    public function alexNeJouePlusEnSm1(): void
+    {
+        $removed = $this->apiDelete(\sprintf('coach_player_memberships/%s', $this->coachPlayerMembershipId), $this->smallClubToken);
+        if (204 !== $removed['status']) {
+            throw new RuntimeException(\sprintf('retirer Alex de SM1 a répondu %d (204 attendu)', $removed['status']));
+        }
     }
 
     #[Then('il est signalé périmé')]
@@ -674,8 +781,16 @@ final class SeasonWorkLoopContext extends BaseContext
         }
     }
 
-    #[Then('il ne l\'est plus')]
+    /** Lot 5, PR 2 (ligne 7 du plan) : une donnée libre a changé, rien ne périme le planning. */
     #[Then('il ne l\'est toujours pas')]
+    public function ilNeLEstToujoursPas(): void
+    {
+        if ($this->planIsStale()) {
+            throw new RuntimeException('le planning est signalé périmé alors que seule une donnée libre a changé : elle ne doit entrer ni dans l\'empreinte ni dans la copie');
+        }
+    }
+
+    #[Then('il ne l\'est plus')]
     public function ilNeLEstPlus(): void
     {
         if ($this->planIsStale()) {
@@ -722,10 +837,10 @@ final class SeasonWorkLoopContext extends BaseContext
             \sprintf(
                 'SELECT vts.venue_id || \'|\' || vts.day_of_week || \'|\' || to_char(vts.start_time, \'HH24:MI\') AS behatval'
                 . ' FROM venue_training_slot vts'
-                . ' WHERE vts.club_id=\'%1$s\' AND vts.schedule_plan_id IS NULL AND vts.day_of_week NOT IN (%3$d, %4$d)'
+                . ' WHERE vts.club_id=\'%1$s\' AND vts.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') AND vts.day_of_week NOT IN (%3$d, %4$d)'
                 . ' AND NOT EXISTS (SELECT 1 FROM schedule_slot_template s WHERE s.schedule_id=\'%2$s\''
                 . ' AND s.venue_id=vts.venue_id AND s.day_of_week=vts.day_of_week AND s.start_time=vts.start_time)'
-                . ' AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.club_id=\'%1$s\' AND r.schedule_plan_id IS NULL'
+                . ' AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.club_id=\'%1$s\' AND r.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'
                 . ' AND r.venue_id=vts.venue_id AND r.day_of_week=vts.day_of_week AND r.start_time=vts.start_time)'
                 . ' ORDER BY vts.day_of_week, vts.start_time, vts.venue_id LIMIT 1',
                 $this->smallClubId,
@@ -867,7 +982,7 @@ final class SeasonWorkLoopContext extends BaseContext
             'dayOfWeek' => $day,
             'startTime' => $start,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($created['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la réservation de %s a répondu %d (201 attendu) : %s', self::COUNTED_TEAM, $created['status'], $this->encoded($created['json'])));
@@ -962,7 +1077,7 @@ final class SeasonWorkLoopContext extends BaseContext
                 . ' FROM schedule_slot_template m'
                 . ' JOIN schedule_slot_template o ON o.schedule_id = m.schedule_id AND o.team_id = m.team_id'
                 . ' AND o.id <> m.id AND o.day_of_week <> m.day_of_week'
-                . ' JOIN venue_training_slot vts ON vts.club_id=\'%3$s\' AND vts.schedule_plan_id IS NULL'
+                . ' JOIN venue_training_slot vts ON vts.club_id=\'%3$s\' AND vts.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'
                 . ' AND vts.day_of_week = o.day_of_week AND vts.start_time <> o.start_time'
                 . ' WHERE m.schedule_id=\'%1$s\' AND m.team_id=\'%2$s\' AND m.lock_level=\'NONE\''
                 . ' AND NOT EXISTS (SELECT 1 FROM schedule_slot_template s WHERE s.schedule_id=\'%1$s\''
@@ -974,7 +1089,7 @@ final class SeasonWorkLoopContext extends BaseContext
                 . ' AND s.venue_id=vts.venue_id AND s.day_of_week=vts.day_of_week'
                 . ' AND c.age_min IS NOT NULL AND mc.age_min IS NOT NULL'
                 . ' AND ((c.age_min < mc.age_min AND s.start_time > vts.start_time) OR (c.age_min > mc.age_min AND s.start_time < vts.start_time)))'
-                . ' AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.club_id=\'%3$s\' AND r.schedule_plan_id IS NULL'
+                . ' AND NOT EXISTS (SELECT 1 FROM reservation r WHERE r.club_id=\'%3$s\' AND r.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')'
                 . ' AND r.venue_id=vts.venue_id AND r.day_of_week=vts.day_of_week AND r.start_time=vts.start_time)'
                 . ' ORDER BY (vts.venue_id = o.venue_id) DESC, vts.start_time DESC, m.id, vts.venue_id LIMIT 1',
                 $this->socleVersionId,
@@ -1014,7 +1129,7 @@ final class SeasonWorkLoopContext extends BaseContext
 
     private function putAgeAscending(string $intensity): void
     {
-        $written = $this->apiPut('implicit_rule_settings/ageAscending', ['intensity' => $intensity], $this->smallClubToken);
+        $written = $this->apiPut('implicit_rule_settings/ageAscending', ['schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken), 'intensity' => $intensity], $this->smallClubToken);
         if (200 !== $written['status']) {
             throw new RuntimeException(\sprintf('régler « Les jeunes avant les grands » sur %s a répondu %d (200 attendu) : %s', $intensity, $written['status'], $this->encoded($written['json'])));
         }

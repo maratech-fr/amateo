@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Tests\Behat\CategoryRuleContext;
 use App\Tests\Behat\ClosurePinsSmallClubContext;
 use App\Tests\Behat\ClosureStraddleContext;
 use App\Tests\Behat\CoachLateRelayContext;
@@ -10,26 +11,44 @@ use App\Tests\Behat\ConflictResolutionContext;
 use App\Tests\Behat\ConflictsToCoachesContext;
 use App\Tests\Behat\ConflictTruthContext;
 use App\Tests\Behat\ConstraintHonoredContext;
+use App\Tests\Behat\CreditsContext;
 use App\Tests\Behat\DailyCapSmallClubContext;
+use App\Tests\Behat\DeletionCascadeContext;
+use App\Tests\Behat\DemoRegimeContext;
 use App\Tests\Behat\DemoRetainedContext;
+use App\Tests\Behat\DiscoveryCreditContext;
 use App\Tests\Behat\ExportContext;
 use App\Tests\Behat\FbiCorrectionContext;
 use App\Tests\Behat\FbiErrorLedgerContext;
+use App\Tests\Behat\FederalMatchContext;
 use App\Tests\Behat\FixtureReviewContext;
 use App\Tests\Behat\InvitationContext;
+use App\Tests\Behat\KeepSeasonSlotsContext;
 use App\Tests\Behat\LeagueValidationContext;
+use App\Tests\Behat\LoadVersionContext;
 use App\Tests\Behat\LockContext;
+use App\Tests\Behat\MatchesAwaitSocleContext;
 use App\Tests\Behat\MatchPlacementContext;
+use App\Tests\Behat\MemberReadOnlyContext;
 use App\Tests\Behat\OnboardingContext;
 use App\Tests\Behat\ParcImportContext;
+use App\Tests\Behat\PendingChangesApplyContext;
 use App\Tests\Behat\PeriodAutoValidationContext;
 use App\Tests\Behat\PeriodLockSmallClubContext;
 use App\Tests\Behat\PeriodOverlayContext;
+use App\Tests\Behat\PersonErasureContext;
 use App\Tests\Behat\PlacedPersonConflictContext;
+use App\Tests\Behat\PlanTeamsSmallClubContext;
+use App\Tests\Behat\QuittedSeasonContext;
 use App\Tests\Behat\SeasonGenerationContext;
+use App\Tests\Behat\SeasonPreparationDateContext;
+use App\Tests\Behat\SeasonTransitionContext;
 use App\Tests\Behat\SeasonWorkLoopContext;
 use App\Tests\Behat\SmallClubSmokeContext;
 use App\Tests\Behat\SoclePlansContext;
+use App\Tests\Behat\StructureLinksContext;
+use App\Tests\Behat\SubscriptionBySeasonContext;
+use App\Tests\Behat\TeamCapContext;
 use App\Tests\Behat\TeamsImportContext;
 use App\Tests\Behat\TenantIsolationContext;
 use App\Tests\Behat\TrainingBlockContext;
@@ -85,6 +104,11 @@ return (new Config)
                     ->withContexts(MatchPlacementContext::class),
             )
             ->withSuite(
+                new Suite('match-federal')
+                    ->withPaths('%paths.base%/features/un-match-federal-vient-de-fbi.feature')
+                    ->withContexts(FederalMatchContext::class),
+            )
+            ->withSuite(
                 new Suite('fermeture-matchs')
                     ->withPaths('%paths.base%/features/une-fermeture-du-calendrier-s-applique-aux-matchs.feature')
                     ->withContexts(MatchPlacementContext::class),
@@ -102,17 +126,22 @@ return (new Config)
             ->withSuite(
                 new Suite('overlay')
                     ->withPaths('%paths.base%/features/plan-de-periode-en-overlay.feature')
-                    ->withContexts(PeriodOverlayContext::class, ClosurePinsSmallClubContext::class),
+                    ->withContexts(PeriodOverlayContext::class, ClosurePinsSmallClubContext::class, PlanTeamsSmallClubContext::class),
             )
             ->withSuite(
                 new Suite('voeux')
                     ->withPaths('%paths.base%/features/voeux-des-coachs.feature')
-                    ->withContexts(CoachWishesContext::class),
+                    ->withContexts(CoachWishesContext::class, KeepSeasonSlotsContext::class),
             )
             ->withSuite(
-                new Suite('socle')
-                    ->withPaths('%paths.base%/features/le-socle-commande-les-plans.feature')
+                new Suite('bulle')
+                    ->withPaths('%paths.base%/features/chaque-planning-vit-dans-sa-bulle.feature')
                     ->withContexts(SoclePlansContext::class),
+            )
+            ->withSuite(
+                new Suite('valider-sans-regenerer')
+                    ->withPaths('%paths.base%/features/valider-des-modifications-sans-regenerer.feature')
+                    ->withContexts(PendingChangesApplyContext::class),
             )
             ->withSuite(
                 new Suite('validation-automatique')
@@ -241,5 +270,80 @@ return (new Config)
                 new Suite('invitation')
                     ->withPaths('%paths.base%/features/une-invitation-fait-entrer-dans-le-club.feature')
                     ->withContexts(InvitationContext::class),
+            )
+            ->withSuite(
+                new Suite('saison-suivante')
+                    ->withPaths('%paths.base%/features/preparer-la-saison-suivante-reprend-la-structure.feature')
+                    ->withContexts(SeasonTransitionContext::class),
+            )
+            ->withSuite(
+                new Suite('saison-quittee')
+                    ->withPaths('%paths.base%/features/une-saison-quittee-ne-garde-que-les-noms.feature')
+                    ->withContexts(QuittedSeasonContext::class),
+            )
+            ->withSuite(
+                new Suite('premier-mai')
+                    ->withPaths('%paths.base%/features/la-saison-suivante-se-prepare-a-partir-du-1er-mai.feature')
+                    ->withContexts(SeasonPreparationDateContext::class),
+            )
+            ->withSuite(
+                new Suite('suppression-en-cascade')
+                    ->withPaths('%paths.base%/features/supprimer-emporte-ce-qui-en-depend.feature')
+                    ->withContexts(DeletionCascadeContext::class),
+            )
+            ->withSuite(
+                new Suite('effacement-personne')
+                    ->withPaths('%paths.base%/features/effacer-une-personne-efface-tout.feature')
+                    ->withContexts(PersonErasureContext::class),
+            )
+            ->withSuite(
+                new Suite('regle-de-categorie')
+                    ->withPaths('%paths.base%/features/une-regle-de-categorie-suit-ses-equipes.feature')
+                    ->withContexts(CategoryRuleContext::class),
+            )
+            ->withSuite(
+                new Suite('membre-lecteur')
+                    ->withPaths('%paths.base%/features/un-membre-lit-le-gestionnaire-ecrit.feature')
+                    ->withContexts(MemberReadOnlyContext::class),
+            )
+            ->withSuite(
+                new Suite('credits-decouverte')
+                    ->withPaths('%paths.base%/features/en-decouverte-une-sortie-coute-un-credit.feature')
+                    ->withContexts(DiscoveryCreditContext::class),
+            )
+            ->withSuite(
+                new Suite('abonnement-par-saison')
+                    ->withPaths('%paths.base%/features/l-abonnement-se-regle-par-saison.feature')
+                    ->withContexts(SubscriptionBySeasonContext::class),
+            )
+            ->withSuite(
+                new Suite('au-dessus-du-palier')
+                    ->withPaths('%paths.base%/features/au-dessus-du-palier-plus-de-sorties.feature')
+                    ->withContexts(TeamCapContext::class),
+            )
+            ->withSuite(
+                new Suite('credit-a-l-obtention')
+                    ->withPaths('%paths.base%/features/un-credit-se-prend-quand-la-sortie-est-obtenue.feature')
+                    ->withContexts(CreditsContext::class),
+            )
+            ->withSuite(
+                new Suite('demo-sans-envoi')
+                    ->withPaths('%paths.base%/features/le-club-de-demonstration-n-envoie-rien-a-un-tiers.feature')
+                    ->withContexts(DemoRegimeContext::class),
+            )
+            ->withSuite(
+                new Suite('matchs-apres-socle')
+                    ->withPaths('%paths.base%/features/les-matchs-attendent-le-planning-de-saison.feature')
+                    ->withContexts(MatchesAwaitSocleContext::class),
+            )
+            ->withSuite(
+                new Suite('passerelles-structure')
+                    ->withPaths('%paths.base%/features/les-passerelles-vivent-dans-la-structure.feature')
+                    ->withContexts(StructureLinksContext::class),
+            )
+            ->withSuite(
+                new Suite('charger-une-version')
+                    ->withPaths('%paths.base%/features/charger-une-version-ramene-son-etat.feature')
+                    ->withContexts(LoadVersionContext::class),
             ),
     );

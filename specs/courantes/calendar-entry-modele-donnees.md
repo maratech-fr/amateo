@@ -100,14 +100,13 @@ Ni l'une ni l'autre : **la période est PROPRIÉTAIRE.**
 
 - **Créneaux** : la période possède sa grille — copie du modèle de saison prise à la naissance du
   plan (ancre `schedulePlanId`), **jamais unie** au socle. Le build d'overlay ne lit que les
-  créneaux du plan. Détail des réglages par gymnase (`VenuePeriodOverride`, indisponibilité
+  créneaux du plan. Détail des réglages par gymnase (ligne `PlanVenue`, indisponibilité
   informative) : [`accueil-cockpit-temporel.md`](accueil-cockpit-temporel.md) §6bis, ligne
   Gymnases.
 - **Contraintes permanentes** : c'est là, et seulement là, que `periodType` porte encore une
   sémantique d'héritage. `closure` → toutes gardées (le gestionnaire décoche) ; `holiday` →
   seul le scope CLUB reste hérité par défaut (TEAM/COACH/FACILITY désactivées, décision
-  fondateur 2026-10-10, `PeriodConstraintSelector::selectForPeriodPlan`). Diff épars
-  `ConstraintPeriodOverride` : une ligne n'existe que pour une **déviation** du défaut.
+  fondateur 2026-10-10, `PeriodConstraintSelector::selectForPlan`). Chaque copie de règle prise à la naissance du plan porte le défaut de la nature du plan dans son `isActive` ; la décocher ou la recocher ne touche que ce plan (`PUT /api/constraints/{id}`).
 - **Contraintes datées** : portées par la `CalendarEntry` — le **fait** (« Barros fermé ») par
   la mère, la **genèse** d'une semaine par son entrée-enfant (modèle FAIT/GENÈSE, §c) ; jamais
   décochables par plan.

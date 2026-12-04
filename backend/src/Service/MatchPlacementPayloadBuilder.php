@@ -10,7 +10,6 @@ use App\Entity\ClubLeagueWindow;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Fixture;
 use App\Entity\LeagueWindowInterface;
-use App\Entity\MatchConstraint;
 use App\Entity\Season;
 use App\Entity\SportCategory;
 use App\Entity\Team;
@@ -20,13 +19,16 @@ use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\ConflictPersonRole;
-use App\Enum\ConstraintRuleType;
-use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
+use App\Matches\FederalFollowUp;
+use App\Matches\HandPlaced;
+use App\Repository\MatchConstraintRepository;
+use App\Repository\TeamLinkRepository;
 use App\Service\Conflicts\DayHoldings;
+use App\Structure\LiveStructure;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -44,7 +46,7 @@ use Doctrine\ORM\EntityManagerInterface;
  * - the league envelope is resolved per team by LeagueEnvelopeResolver
  *   (tolerant join — unmapped team = no league HARD + an INFO diagnostic).
  *
- * Match kinds (a FRIENDLY = competitionId null is handled apart, below):
+ * Match kinds (a FRIENDLY = a match of a FRIENDLY competition, and a CUP, are handled apart, below):
  * - competition HOME UNPLACED → TO_PLACE ;
  * - competition HOME PLACED by the SOLVER → TO_PLACE carrying its current
  *   placement (stability bonus + hint) ;
@@ -59,6 +61,8 @@ use Doctrine\ORM\EntityManagerInterface;
  *   anchored (venue+kickoff) → FIXED (its gym stays protected against the other
  *   matches, PLACED+SOLVER legacy included) ; UNPLACED or unanchored → absent
  *   from the payload (null) ;
+ * - a CUP follows the same rule (lot 7 PR 4b, Q7): no league window, the solver cannot pick its
+ *   Saturday or Sunday, the manager places it by hand ({@see HandPlaced}) ;
  * - AWAY → informative footprint (real or estimated hour, else none). The solver IGNORES an
  *   AWAY match's person footprint entirely (P4-240 ③ décision B), so neither its estimated-hour
  *   flag nor its round-trip travel is sent (contract 1.3, ALIGN-20) — the conflict radar computes
@@ -96,6 +100,11 @@ final class MatchPlacementPayloadBuilder
         private readonly MatchConflictDetector $conflictDetector,
         private readonly OpponentTravelProjection $opponentTravelProjection,
         private readonly PlanHoldingInputs $planHoldingInputs,
+        private readonly HandPlaced $handPlaced,
+        private readonly FederalFollowUp $followUp,
+        private readonly LiveStructure $liveStructure,
+        private readonly MatchConstraintRepository $matchConstraints,
+        private readonly TeamLinkRepository $teamLinks,
     ) {}
 
     /**
@@ -115,76 +124,48 @@ final class MatchPlacementPayloadBuilder
      */
     public function build(Club $club, ?string $seasonId, ?array $window = null): array
     {
+        // Lectures triées par id : sans ORDER BY, PostgreSQL rend l'ordre physique, qui change dès
+        // qu'une ligne est réécrite — la même donnée doit donner la même demande au moteur.
         /** @var list<Fixture> $fixtures */
-        $fixtures = $this->entityManager->getRepository(Fixture::class)->findBy([]);
-        /** @var list<Team> $teams */
-        $teams = $this->entityManager->getRepository(Team::class)->findBy([]);
+        $fixtures = $this->entityManager->getRepository(Fixture::class)->findBy([], ['id' => 'ASC']);
+        $this->followUp->prime($fixtures);
+        // La structure se lit du jour, club et saison en clause, triée par id (les liens équipe-coach
+        // par date de création puis id) ; sans saison, le club n'en a aucune.
+        $teams = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, Team::class);
         /** @var list<SportCategory> $categories */
-        $categories = $this->entityManager->getRepository(SportCategory::class)->findBy([]);
-        /** @var list<Venue> $venues */
-        $venues = $this->entityManager->getRepository(Venue::class)->findBy([]);
+        $categories = $this->entityManager->getRepository(SportCategory::class)->findBy([], ['id' => 'ASC']);
+        $venues = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, Venue::class);
         /** @var list<VenueMatchWindow> $matchWindows */
-        $matchWindows = $this->entityManager->getRepository(VenueMatchWindow::class)->findBy([]);
+        $matchWindows = $this->entityManager->getRepository(VenueMatchWindow::class)->findBy([], ['id' => 'ASC']);
         /** @var list<TeamMatchHabit> $habits */
-        $habits = $this->entityManager->getRepository(TeamMatchHabit::class)->findBy([]);
-        /** @var list<TeamLink> $teamLinks */
-        $teamLinks = $this->entityManager->getRepository(TeamLink::class)->findBy([]);
+        $habits = $this->entityManager->getRepository(TeamMatchHabit::class)->findBy([], ['id' => 'ASC']);
+        // Lot 11 : les passerelles sont de la structure de la saison, sans plan.
+        $teamLinks = null === $seasonId ? [] : $this->teamLinks->ofSeason($seasonId);
         // L'ordre de lien départage qui tient une séance ou un match, ici et côté moteur.
-        /** @var list<TeamCoach> $teamCoaches */
-        $teamCoaches = $this->entityManager->getRepository(TeamCoach::class)->findBy([], ['createdAt' => 'ASC', 'id' => 'ASC']);
-        /** @var list<CoachPlayerMembership> $playerMemberships */
-        $playerMemberships = $this->entityManager->getRepository(CoachPlayerMembership::class)->findBy([]);
+        $teamCoaches = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, TeamCoach::class);
+        $playerMemberships = null === $seasonId ? [] : $this->liveStructure->rows($club->getId(), $seasonId, CoachPlayerMembership::class);
         // P4-272 ① — la COPIE club de l'enveloppe ligue (scopée club+saison par les
         // filtres Doctrine). C'est la MAISON UNIQUE de lecture au placement : le
         // catalogue global ne sert plus qu'à semer cette copie. Copie VIDE = zéro
         // règle de ligue (aucun HARD, un seul diagnostic club plus bas).
         /** @var list<ClubLeagueWindow> $clubWindows */
-        $clubWindows = $this->entityManager->getRepository(ClubLeagueWindow::class)->findBy([]);
+        $clubWindows = $this->entityManager->getRepository(ClubLeagueWindow::class)->findBy([], ['id' => 'ASC']);
         // P4-272 ③ — les RÈGLES DE MATCH du club (scope CLUB), émises en bloc
         // top-level `clubRules`. Une règle HARD est HONORÉE par le solveur (le
         // coup d'envoi doit tomber dans la fourchette les jours couverts), une
         // règle PREFERRED est une pénalité. Les amicaux en sont exemptés
         // (structurel : jamais confiés au solveur). Scopé club+saison par les
         // filtres Doctrine.
-        /** @var list<MatchConstraint> $clubRules */
-        $clubRules = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::CLUB]);
+        $clubRules = $this->matchConstraints->kickoffRules();
         // P4-272 ④ — les INTERDICTIONS de gymnase par équipe (scope TEAM, toujours HARD).
         // Émises par équipe dans teams[].forbiddenVenueIds : le solveur retire ces gymnases
         // du domaine de l'équipe. Scopé club+saison par les filtres Doctrine.
-        /** @var list<MatchConstraint> $teamVenueBans */
-        $teamVenueBans = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::TEAM]);
-        $forbiddenVenuesByTeam = [];
-        foreach ($teamVenueBans as $ban) {
-            // Défensif : seule une règle HARD portant équipe + gymnase interdit compte
-            // (le processeur n'écrit rien d'autre en scope TEAM).
-            $teamId = $ban->getScopeTargetId();
-            $venueId = $ban->getVenueId();
-            if (ConstraintRuleType::HARD !== $ban->getRuleType() || null === $teamId || null === $venueId) {
-                continue;
-            }
-            $forbiddenVenuesByTeam[$teamId][$venueId] = true;
-        }
+        $forbiddenVenuesByTeam = $this->matchConstraints->forbiddenVenuesByTeam();
         // P4-272 ⑤ — les INDISPONIBILITÉS d'entraîneur (scope COACH, toujours SOFT). Émises
         // en bloc top-level `coachUnavailabilities` : le solveur pénalise (W_COACH_UNAVAILABLE)
         // un candidat dont le coup d'envoi tombe dans la plage d'un coach de l'équipe, sans
         // jamais bloquer. Scopé club+saison par les filtres Doctrine.
-        /** @var list<MatchConstraint> $coachUnavailabilities */
-        $coachUnavailabilities = $this->entityManager->getRepository(MatchConstraint::class)->findBy(['scope' => ConstraintScope::COACH]);
-        $coachUnavailabilityRows = [];
-        foreach ($coachUnavailabilities as $unavailability) {
-            // Défensif : un coach est requis (le processeur l'exige) ; une ligne sans cible
-            // ne porterait aucune indisponibilité exploitable.
-            $coachId = $unavailability->getScopeTargetId();
-            if (null === $coachId) {
-                continue;
-            }
-            $coachUnavailabilityRows[] = [
-                'coachId' => $coachId,
-                'daysOfWeek' => $unavailability->getDaysOfWeek(),
-                'kickoffMin' => $unavailability->getKickoffMin()?->format('H:i'),
-                'kickoffMax' => $unavailability->getKickoffMax()?->format('H:i'),
-            ];
-        }
+        $coachUnavailabilityRows = $this->matchConstraints->coachUnavailabilities();
 
         // PR2 — les dates FÉRIÉES du territoire du club dans la fenêtre de saison. Émises
         // top-level `publicHolidays` : pour une date fériée le moteur utilise la ligne « Jours
@@ -252,7 +233,7 @@ final class MatchPlacementPayloadBuilder
         // matchs (décision fondateur D1/D2) : on FUSIONNE son intervalle brut dans le MÊME bloc
         // `venues[].unavailabilities` que l'engine lit déjà — contrat 1.2 inchangé, zéro code
         // moteur. Le fait brut vient de `PlanVenueClosures` (config, repli legacy), jamais de la
-        // composition `VenuePeriodOverride`. Pas de saison sélectionnée = aucune fermeture à lire.
+        // composition `PlanVenue`. Pas de saison sélectionnée = aucune fermeture à lire.
         if (null !== $seasonId) {
             foreach ($this->planVenueClosures->closureIntervals($club->getId(), $seasonId) as $closure) {
                 $unavailabilitiesByVenue[$closure['venueId']][] = [
@@ -343,7 +324,7 @@ final class MatchPlacementPayloadBuilder
                 'matchMinutes' => $profile->matchMinutes,
                 // P4-272 ④ — les gymnases INTERDITS à cette équipe (scope TEAM HARD). Le
                 // solveur les retire de son domaine ; trié pour un payload déterministe.
-                'forbiddenVenueIds' => $this->sortedKeys($forbiddenVenuesByTeam[$team->getId()] ?? []),
+                'forbiddenVenueIds' => $forbiddenVenuesByTeam[$team->getId()] ?? [],
             ];
             // Copie NON vide mais équipe non mappée : diag PAR ÉQUIPE (« ta fenêtre
             // n'a pas trouvé preneuse »). Copie VIDE : on N'ÉMET PAS ce diag par
@@ -397,11 +378,11 @@ final class MatchPlacementPayloadBuilder
                 // P4-272 ③ — bloc top-level : chaque règle porte son type, ses jours
                 // ISO et sa fourchette de coup d'envoi (bornes nullables). Le solveur
                 // fait respecter les HARD et pénalise les PREFERRED violées.
-                'clubRules' => array_map(static fn (MatchConstraint $rule): array => [
-                    'ruleType' => $rule->getRuleType()->value,
-                    'daysOfWeek' => $rule->getDaysOfWeek(),
-                    'kickoffMin' => $rule->getKickoffMin()?->format('H:i'),
-                    'kickoffMax' => $rule->getKickoffMax()?->format('H:i'),
+                'clubRules' => array_map(static fn (array $rule): array => [
+                    'ruleType' => $rule['ruleType'],
+                    'daysOfWeek' => $rule['daysOfWeek'],
+                    'kickoffMin' => $rule['kickoffMin'],
+                    'kickoffMax' => $rule['kickoffMax'],
                 ], $clubRules),
                 // P4-272 ⑤ — bloc top-level : chaque indisponibilité porte son coach, ses
                 // jours ISO et sa fourchette de coup d'envoi (bornes nullables). Le solveur
@@ -457,19 +438,20 @@ final class MatchPlacementPayloadBuilder
             ];
         }
 
-        // A FRIENDLY (competitionId null) is NEVER handed to the solver (P4-193):
-        // it is never TO_PLACE. It falls straight through to the anchor branch —
-        // placed+anchored → FIXED (its gym stays protected), UNPLACED/unanchored
-        // → null (absent). The PLACED+SOLVER legacy case is caught here too.
-        $isFriendly = null === $fixture->getCompetitionId();
+        // A FRIENDLY or a CUP (lot 7, PR 4a and PR 4b — Q6, Q7) is placed by hand,
+        // NEVER handed to the solver: it is never TO_PLACE. It falls straight through to
+        // the anchor branch — placed+anchored → FIXED (its gym stays protected),
+        // UNPLACED/unanchored → null (absent). The PLACED+SOLVER case is caught here too.
+        $isHandPlaced = $this->handPlaced->is($fixture);
 
-        $isSolverPlaced = FixtureStatus::PLACED === $fixture->getStatus()
+        $stage = $this->followUp->stageOf($fixture);
+        $isSolverPlaced = FixtureStatus::PLACED === $stage
             && FixturePlacementSource::SOLVER === $fixture->getPlacementSource();
         // TO_PLACE seulement DANS la fenêtre (P4-240 ④). Hors fenêtre, le fixture tombe
         // dans la branche d'ancrage ci-dessous : déjà posé (venue+kickoff, SOLVER compris)
         // → FIXED (ancre, sa salle protégée, il ne bouge pas — le résultat ne le réécrit
         // pas, il n'est jamais renvoyé par le moteur) ; non posé → null (absent du payload).
-        if (!$isFriendly && $inWindow && (FixtureStatus::UNPLACED === $fixture->getStatus() || $isSolverPlaced)) {
+        if (!$isHandPlaced && $inWindow && (FixtureStatus::UNPLACED === $stage || $isSolverPlaced)) {
             $row = $base + [
                 'kind' => 'TO_PLACE',
                 'currentVenueId' => $isSolverPlaced ? $fixture->getVenueId() : null,
@@ -607,21 +589,5 @@ final class MatchPlacementPayloadBuilder
     private function clockTime(int $minutes): string
     {
         return \sprintf('%02d:%02d', intdiv($minutes, 60) % 24, $minutes % 60);
-    }
-
-    /**
-     * Les clés d'un set (valeurs `true`), triées — pour un payload déterministe
-     * insensible à l'ordre d'insertion des uuid.
-     *
-     * @param array<string, true> $set
-     *
-     * @return list<string>
-     */
-    private function sortedKeys(array $set): array
-    {
-        $keys = array_keys($set);
-        sort($keys);
-
-        return $keys;
     }
 }

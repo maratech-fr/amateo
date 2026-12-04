@@ -7,6 +7,7 @@ namespace App\Tests\Security;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\PlanVenue;
 use App\Entity\PriorityTier;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
@@ -16,10 +17,8 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
@@ -27,11 +26,13 @@ use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\VenueDayState;
-use App\Enum\VenuePeriodMode;
+use App\Plans\PlanComposition;
 use App\Service\PeriodPlanTranscriber;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -75,6 +76,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class SocleDeviationParityTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -262,7 +264,7 @@ final class SocleDeviationParityTest extends WebTestCase
         [, $club, $season, $planId, $period] = $this->closureScaffold('MEMBER', CalendarEntryPeriodType::CLOSURE, ScheduleStatus::COMPLETED, chooseSocle: true);
         unset($planId);
 
-        $member = $this->member($club->getId(), 'editor');
+        $member = $this->member($club->getId(), 'member');
         $body = $this->deviation($member, $club, $season, $period->getId());
         self::assertArrayHasKey('moved', $body);
         self::assertArrayHasKey('unplaced', $body);
@@ -1078,37 +1080,30 @@ final class SocleDeviationParityTest extends WebTestCase
 
     private function venueDayClosed(Club $club, Season $season, string $planId, Venue $venue, int $day): void
     {
-        $override = new VenuePeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setVenueId($venue->getId());
-        $override->setMode(null);
-        $override->setDayOverrides([$day => VenueDayState::CLOSED->value]);
-        $this->em->persist($override);
+        unset($club);
+        $this->venueLineOf($season, $planId, $venue)->setDayOverrides([$day => VenueDayState::CLOSED->value]);
     }
 
     private function venueDisabled(Club $club, Season $season, string $planId, Venue $venue): void
     {
-        $override = new VenuePeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setVenueId($venue->getId());
-        $override->setMode(VenuePeriodMode::DISABLED);
-        $this->em->persist($override);
+        unset($club);
+        $this->venueLineOf($season, $planId, $venue)->setParticipating(false);
+    }
+
+    /** La ligne du gymnase dans le plan de période (lot 4, PR 3b), posée par la porte. */
+    private function venueLineOf(Season $season, string $planId, Venue $venue): PlanVenue
+    {
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($season->getId());
+
+        return $composition->venuesOf($planId)[$venue->getId()];
     }
 
     private function teamOverride(Club $club, Season $season, string $planId, Team $team, bool $active, ?int $sessionsPerWeek): void
     {
-        $override = new TeamPeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setTeamId($team->getId());
-        $override->setIsActive($active);
-        $override->setSessionsPerWeek($sessionsPerWeek);
-        $this->em->persist($override);
+        $override = self::getContainer()->get(PlanComposition::class)->lineOf($planId, $team->getId());
+        $override->setParticipating($active);
+        $override->setSessionsPerWeek($sessionsPerWeek ?? self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getSessionsPerWeek());
     }
 
     private function team(Club $club, Season $season, string $name): Team
@@ -1119,9 +1114,10 @@ final class SocleDeviationParityTest extends WebTestCase
         $team->setSportCategoryId($this->category->getId());
         $team->setPriorityTierId(1);
         $team->setName($name . '-' . uniqid());
-        $team->setSessionsPerWeek(3);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 3]]);
         $this->em->flush();
 
         return $team;
@@ -1171,10 +1167,10 @@ final class SocleDeviationParityTest extends WebTestCase
     private function block(Club $club, Season $season, ?string $planId, array $teams): void
     {
         $this->scopeGucToClub($club->getId());
-        $block = (new SharedTrainingBlock)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($planId)->setCommonSessions(1);
+        $block = (new SharedTrainingBlock)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))->setCommonSessions(1);
         $this->em->persist($block);
         foreach ($teams as $team) {
-            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($team->getId()));
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))->setBlockId($block->getId())->setTeamId($team->getId()));
         }
         $this->em->flush();
     }
@@ -1275,12 +1271,7 @@ final class SocleDeviationParityTest extends WebTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
-        $venue->setCanSplit(false);
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name)->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 

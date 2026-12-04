@@ -16,7 +16,6 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
@@ -29,6 +28,8 @@ use App\Exception\EvictTargetMismatchException;
 use App\Exception\ScheduleGenerationInProgressException;
 use App\Exception\SlotUnavailableException;
 use App\Exception\TeamAlreadyAtCaseException;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\EngineClient;
 use App\Service\MoveSlotService;
@@ -39,6 +40,9 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -84,6 +88,8 @@ use Symfony\Component\Mercure\HubInterface;
 final class SlotMoveVerdictTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -288,8 +294,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
         $coachB = $this->seedMainCoach($ctx, $slot->getTeamId(), 'Bruno');
         $slot->setCoachId($coachA);
         $occupant = $this->seedOccupant($ctx, 4, '20:00', $ctx['venue1']);
-        $this->em->persist((new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($occupant->getTeamId())->setCoachId($coachA)->setRole(TeamCoachRole::MAIN));
-        $this->em->flush();
+        $this->linkKnownMainCoach($ctx, $occupant->getTeamId(), $coachA);
 
         $this->service(new MockHttpClient(new MockResponse(self::ACCEPT, ['http_code' => 200])))
             ->move($slot, 4, new DateTimeImmutable('20:00'), $ctx['venue2']);
@@ -299,6 +304,57 @@ final class SlotMoveVerdictTest extends KernelTestCase
         $reloaded = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
         self::assertInstanceOf(ScheduleSlotTemplate::class, $reloaded);
         self::assertSame($coachB, $reloaded->getCoachId());
+    }
+
+    /**
+     * Lot 12, ligne 27 du plan : déplacer une séance n'avance pas un changement de coach principal pas encore validé —
+     * le coach recalculé vient des coachs principaux de la génération (l'entrée figée), jamais du lien d'aujourd'hui.
+     */
+    public function testAMoveNeverInscribesAMainCoachChangeNotYetValidated(): void
+    {
+        $ctx = $this->seed();
+        $slot = $ctx['slot'];
+        $alice = $this->seedMainCoach($ctx, $slot->getTeamId(), 'Alice');
+        $slot->setCoachId($alice);
+        $this->em->flush();
+        $carla = $this->newCoach($ctx['clubId'], $ctx['seasonId'], 'Carla', 'Nouvelle');
+        $this->em->persist($carla);
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE team_coach SET coach_id = ? WHERE team_id = ? AND role = \'MAIN\'', [$carla->getId(), $slot->getTeamId()]);
+        $this->em->clear();
+        $this->scopeGucToClub($ctx['clubId']);
+        $slot = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
+        self::assertInstanceOf(ScheduleSlotTemplate::class, $slot);
+
+        $this->service(new MockHttpClient(new MockResponse(self::ACCEPT, ['http_code' => 200])))
+            ->move($slot, 4, new DateTimeImmutable('20:00'), $ctx['venue2']);
+
+        $this->em->clear();
+        $this->scopeGucToClub($ctx['clubId']);
+        $reloaded = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
+        self::assertInstanceOf(ScheduleSlotTemplate::class, $reloaded);
+        self::assertSame(4, $reloaded->getDayOfWeek(), 'témoin : la séance a été déplacée');
+        self::assertSame($alice, $reloaded->getCoachId(), 'Carla n\'est coach principale que depuis la génération : la séance garde Alice tant que le changement n\'est pas validé');
+    }
+
+    /** Lot 12, ligne 27 : une séance sans coach déplacée reste sans coach — le déplacement n'inscrit personne. */
+    public function testAMovedSessionWithoutCoachStaysWithoutCoach(): void
+    {
+        $ctx = $this->seed();
+        $slot = $ctx['slot'];
+        $this->seedMainCoach($ctx, $slot->getTeamId(), 'Alice');
+        $slot->setCoachId(null);
+        $this->em->flush();
+
+        $this->service(new MockHttpClient(new MockResponse(self::ACCEPT, ['http_code' => 200])))
+            ->move($slot, 4, new DateTimeImmutable('20:00'), $ctx['venue2']);
+
+        $this->em->clear();
+        $this->scopeGucToClub($ctx['clubId']);
+        $reloaded = $this->em->getRepository(ScheduleSlotTemplate::class)->find($slot->getId());
+        self::assertInstanceOf(ScheduleSlotTemplate::class, $reloaded);
+        self::assertSame(4, $reloaded->getDayOfWeek(), 'témoin : la séance a été déplacée');
+        self::assertNull($reloaded->getCoachId(), 'la séance sans coach le reste après le déplacement');
     }
 
     /** La baseline envoyée au moteur NE contient PAS la source (sinon l'équipe se heurte à elle-même). */
@@ -795,13 +851,15 @@ final class SlotMoveVerdictTest extends KernelTestCase
         $older = (new Schedule)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Ancienne')->setStatus(ScheduleStatus::COMPLETED);
         $this->linkSeededSchedule($older);
         $this->em->flush();
+        $this->ensureTeamRowInPlans(self::CONFLICTING_TEAM_ID, $ctx['clubId'], $ctx['seasonId']);
         $foreign = (new ScheduleSlotTemplate)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setScheduleId($older->getId())
             ->setTeamId(self::CONFLICTING_TEAM_ID)->setVenueId($ctx['venue2'])->setDayOfWeek(4)
             ->setStartTime(new DateTimeImmutable('20:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD)->setLockOrigin(LockOrigin::MANUAL);
         $this->em->persist($foreign);
         $season = $this->em->getRepository(Season::class)->find($ctx['seasonId']);
         self::assertInstanceOf(Season::class, $season);
-        $season->setLiveContextScheduleId($ctx['scheduleId']);
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$ctx['scheduleId'], $season->getId()]);
         $this->em->flush();
         self::getContainer()->get('cache.schedule')->invalidateTags([ScheduleConstraintBuilder::cacheTag($ctx['clubId'])]);
 
@@ -826,17 +884,41 @@ final class SlotMoveVerdictTest extends KernelTestCase
     }
 
     /**
-     * @param array{clubId: string, seasonId: string} $ctx
+     * Un coach principal de l'équipe, connu aussi du planning : sa ligne `TEAM_COACH` rejoint l'entrée figée de la
+     * version du contexte, dans l'ordre d'appel (la référence que lit le déplacement, lot 12).
+     *
+     * @param array{clubId: string, seasonId: string, scheduleId: string} $ctx
      */
     private function seedMainCoach(array $ctx, string $teamId, string $firstName): string
     {
-        $coach = (new Coach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setFirstName($firstName)->setLastName('Test');
+        $coach = $this->newCoach($ctx['clubId'], $ctx['seasonId'], $firstName, 'Test');
         $this->em->persist($coach);
         $this->em->flush();
-        $this->em->persist((new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($teamId)->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
-        $this->em->flush();
+        $this->linkKnownMainCoach($ctx, $teamId, $coach->getId());
 
         return $coach->getId();
+    }
+
+    /**
+     * Un coach existant devient principal de l'équipe, connu aussi du planning : le lien, et sa ligne `TEAM_COACH` dans
+     * l'entrée figée de la version du contexte (la référence que lit le déplacement, lot 12).
+     *
+     * @param array{clubId: string, seasonId: string, scheduleId: string} $ctx
+     */
+    private function linkKnownMainCoach(array $ctx, string $teamId, string $coachId): void
+    {
+        $link = (new TeamCoach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($teamId)->setCoachId($coachId)->setRole(TeamCoachRole::MAIN);
+        $this->em->persist($link);
+        $this->em->flush();
+        $schedule = $this->em->find(Schedule::class, $ctx['scheduleId']);
+        self::assertInstanceOf(Schedule::class, $schedule);
+        $snapshot = $schedule->getSnapshotData();
+        $snapshot['constraints'] = [...(\is_array($snapshot['constraints'] ?? null) ? $snapshot['constraints'] : []), [
+            'id' => 'team-coach:' . $link->getId(), 'teamId' => $teamId, 'type' => 'TEAM_COACH', 'value' => $coachId,
+            'metadata' => ['coachId' => $coachId, 'role' => TeamCoachRole::MAIN->value],
+        ]];
+        $schedule->setSnapshotData($snapshot);
+        $this->em->flush();
     }
 
     /**
@@ -870,6 +952,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
      */
     private function seedOccupant(array $ctx, int $day, string $startHi, string $venueId, int $durationMinutes = 90, LockLevel $lock = LockLevel::NONE): ScheduleSlotTemplate
     {
+        $this->ensureTeamRowInPlans('77777777-7777-4777-8777-777777777777', $ctx['clubId'], $ctx['seasonId']);
         $occupant = (new ScheduleSlotTemplate)
             ->setClubId($ctx['clubId'])
             ->setSeasonId($ctx['seasonId'])
@@ -901,12 +984,15 @@ final class SlotMoveVerdictTest extends KernelTestCase
     private function seedGroupOccupant(array $ctx, int $day, string $startHi, string $venueId): array
     {
         $teamIds = ['88888888-8888-4888-8888-888888888881', '88888888-8888-4888-8888-888888888882'];
+        foreach ($teamIds as $teamId) {
+            $this->ensureTeamRowInPlans($teamId, $ctx['clubId'], $ctx['seasonId']);
+        }
 
-        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setCommonSessions(1);
+        $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
         foreach ($teamIds as $teamId) {
-            $membership = (new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($teamId);
+            $membership = (new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setBlockId($block->getId())->setTeamId($teamId);
             $this->em->persist($membership);
         }
         $this->em->flush();
@@ -949,6 +1035,7 @@ final class SlotMoveVerdictTest extends KernelTestCase
             new NullLogger,
             new TeamCaseOccupancyGuard($this->em),
             $container->get(PeriodConstraintSelector::class),
+            $container->get(SoclePlan::class),
         );
     }
 
@@ -976,19 +1063,19 @@ final class SlotMoveVerdictTest extends KernelTestCase
 
         $venueIds = [];
         foreach (['Gymnase Un', 'Gymnase Deux'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $this->em->flush();
             $venueIds[] = $venue->getId();
         }
 
         // La fenêtre de gymnase de DESTINATION de tous les déplacements du test : venue2, jeudi (4),
-        // 20:00 (schedulePlanId null = grille de saison, ce que charge buildForClubSeason). Depuis
+        // 20:00 (schedulePlanId null = grille de saison, ce que charge buildForPlan). Depuis
         // la garde précoce de move(), un déplacement vers un triplet SANS fenêtre lève
         // SlotUnavailableException avant le moteur — sans cette fenêtre, tout le test rougirait.
         $window = (new VenueTrainingSlot)
             ->setClubId($clubId)
-            ->setSeasonId($seasonId)
+            ->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
             ->setVenueId($venueIds[1])
             ->setDayOfWeek(4)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '20:00'))
@@ -1011,8 +1098,10 @@ final class SlotMoveVerdictTest extends KernelTestCase
             $this->em->flush();
         }
 
-        $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName('U13')->setSessionsPerWeek(2);
+        $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName('U13');
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         $schedule = (new Schedule)->setClubId($clubId)->setSeasonId($seasonId)->setName('Plan')->setStatus(ScheduleStatus::COMPLETED)->setScore(80);

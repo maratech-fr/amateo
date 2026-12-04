@@ -9,7 +9,8 @@ import { Spinner } from "@/shared/components/ui/spinner";
 import { TeamSelect } from "@/shared/components/ui/team-select";
 import { LEVEL_LABEL } from "@/shared/lib/teamIdentity";
 
-import type { FfbbEngagement, FfbbPairing, PriorityTier, Team } from "./api";
+import type { FfbbEngagement, FfbbPairing, PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { useConfirmFfbbPairings, useFfbbEngagements } from "./queries";
 import { MATCHES_TEXTS } from "./texts";
 

@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\SchedulePlan;
 use App\Enum\SchedulePlanType;
 use App\Service\ClosurePinRemover;
 use App\Service\ClosureWindowApplier;
 use App\Service\ClosureWindowPlan;
 use App\Service\ClosureWindowPlanner;
-use App\Service\ManagementAccessGuard;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -27,8 +29,8 @@ use Throwable;
  * L'APERÇU des effets de la nouvelle fenêtre d'une fermeture : on annonce AVANT de confirmer.
  * LECTURE PURE (aucun persist, aucun flush), management (patron {@see RedatePreviewController}).
  *
- * Rend `effects` (liste FR chronologique — convert, copie validée/vide, pause de vacances, glissement/
- * disparition — dates en clair, aucun identifiant interne), `summary`, `futurePlansWarning` et un
+ * Rend `effects` (liste FR chronologique — convert, copie validée/vide, pause de vacances, glissement
+ * ou rétrécissement — dates en clair, aucun identifiant interne), `summary` et un
  * `token` d'état que le PUT confirmera (recalcul sous verrous ; différent → 409). Le calcul vit dans
  * le foyer UNIQUE {@see ClosureWindowPlanner}, partagé avec l'apply — l'aperçu == l'appliqué.
  *
@@ -36,6 +38,7 @@ use Throwable;
  * d'existence, patron {@see SchedulePlanStructureHashController}).
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
 final class ClosureWindowPreviewController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -43,7 +46,6 @@ final class ClosureWindowPreviewController extends AbstractController
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly ClosureWindowPlanner $planner,
         private readonly ClosureWindowApplier $applier,
         private readonly ClosurePinRemover $closurePinRemover,
@@ -52,8 +54,6 @@ final class ClosureWindowPreviewController extends AbstractController
     #[Route('/api/schedule_plans/{id}/window-preview', name: 'api_schedule_plan_window_preview', methods: ['POST'])]
     public function __invoke(string $id, Request $request): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         try {
             $context = $this->entityManager->getRepository(SchedulePlan::class)->find($id);
         } catch (Throwable) {
@@ -83,7 +83,6 @@ final class ClosureWindowPreviewController extends AbstractController
         return $this->json([
             'token' => $plan->token,
             'summary' => $plan->summary,
-            'futurePlansWarning' => $plan->futurePlansWarning,
             'effects' => $plan->effects,
             'pinRemoval' => $this->pinRemovalOf($context, $plan),
         ]);

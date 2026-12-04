@@ -14,12 +14,16 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ParcImport\ParcImportExecutor;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SecondSessionSameDayDetector;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -64,6 +68,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('contract')]
 final class ParcImportReservationSemanticsGateTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const string ENGINE_URL = 'http://engine:8000/generate';
@@ -106,9 +111,9 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
 
         // L'import a posé une réservation HARD du SOCLE (schedulePlanId null) sur la case lundi 18:00.
         $this->scopeGucToClub($club->getId());
-        $reservation = $this->reservationOf($team->getId(), $venue->getId(), 1, '18:00');
+        $reservation = $this->reservationOf($season, $team->getId(), $venue->getId(), 1, '18:00');
         self::assertInstanceOf(Reservation::class, $reservation, 'l\'import doit écrire la réservation cochée');
-        self::assertNull($reservation->getSchedulePlanId(), 'la réservation importée est un verrou HARD du socle');
+        self::assertSame(SeasonPlanOf::id(self::getContainer(), $reservation->getSeasonId()), $reservation->getSchedulePlanId(), 'la réservation importée est un verrou HARD du socle');
 
         // AVEC la réservation importée : le verrou HARD pose la séance le LUNDI, malgré la préférence mercredi.
         $kept = $this->solve($this->build($club, $season));
@@ -128,7 +133,8 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
         $this->trainingSlot($club, $season, $venue, 1, '09:00');
         $this->trainingSlot($club, $season, $venue, 1, '18:00');
         $this->trainingSlot($club, $season, $venue, 3, '18:00');
-        $team = $this->team($club, $season, 'SM1')->setSessionsPerWeek(2);
+        $team = $this->team($club, $season, 'SM1');
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->setSessionsPerWeek(2);
         $this->em->flush();
 
         $parc = [
@@ -147,8 +153,8 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
 
         $this->scopeGucToClub($club->getId());
         $this->em->clear();
-        self::assertSame(2, $this->em->getRepository(Team::class)->find($team->getId())?->getMaxSessionsPerDay(), 'l\'import relève le plafond');
-        $reservations = $this->em->getRepository(Reservation::class)->findBy(['teamId' => $team->getId(), 'schedulePlanId' => null]);
+        self::assertSame(2, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getMaxSessionsPerDay(), 'l\'import relève le plafond');
+        $reservations = $this->em->getRepository(Reservation::class)->findBy(['teamId' => $team->getId(), 'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId())]);
         self::assertCount(2, $reservations);
         self::assertSame([], self::getContainer()->get(SecondSessionSameDayDetector::class)->detect($reservations)['blockers'], 'le Récap ne bloque plus');
 
@@ -186,17 +192,17 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
     {
         $this->scheduleCache?->clear();
 
-        return $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        return $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
     }
 
-    private function reservationOf(string $teamId, string $venueId, int $day, string $start): ?Reservation
+    private function reservationOf(Season $season, string $teamId, string $venueId, int $day, string $start): ?Reservation
     {
         /** @var list<Reservation> $rows */
         $rows = $this->em->getRepository(Reservation::class)->findBy([
             'teamId' => $teamId,
             'venueId' => $venueId,
             'dayOfWeek' => $day,
-            'schedulePlanId' => null,
+            'schedulePlanId' => SeasonPlanOf::id(self::getContainer(), $season->getId()),
         ]);
         foreach ($rows as $reservation) {
             if ($reservation->getStartTime()->format('H:i') === $start) {
@@ -254,7 +260,7 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
 
         return $venue;
@@ -263,7 +269,7 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
     private function trainingSlot(Club $club, Season $season, Venue $venue, int $day, string $start): void
     {
         $slot = (new VenueTrainingSlot)
-            ->setClubId($club->getId())->setSeasonId($season->getId())->setVenueId($venue->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setVenueId($venue->getId())
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(1);
         $this->em->persist($slot);
     }
@@ -271,8 +277,10 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
 
         return $team;
     }
@@ -280,9 +288,9 @@ final class ParcImportReservationSemanticsGateTest extends KernelTestCase
     private function preferredDay(Club $club, Season $season, string $teamId, int $day): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('préférence de test')->setScope(ConstraintScope::TEAM)->setScopeTargetId($teamId)
-            ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['preferredDays' => [$day]]);
+            ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['preferredDays' => [$day]]);
         $this->em->persist($constraint);
     }
 

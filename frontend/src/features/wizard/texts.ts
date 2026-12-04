@@ -1,3 +1,6 @@
+import type { LockedSession } from "@/shared/api/deletionImpact";
+import { DELETE_CONFIRM_TEXTS } from "@/shared/components/ui/delete-confirm-texts";
+
 /**
  * Textes centralisés de l'assistant (wizard) — fondation PR7 (vague 1).
  * Une clé par intention ; valeur = copie byte-identique du libellé rendu par l'écran.
@@ -96,6 +99,12 @@ export const WIZARD_TEXTS = {
   colLevel: "Niveau",
   colActions: "Actions",
   deleteConstraintTitle: "Supprimer cette contrainte ?",
+  deleteCopyHint: "Pour la retrouver plus tard, éteignez-la au lieu de la supprimer.",
+  periodRuleAppliesAria: (name: string) => `${name} appliquée cette période`,
+  periodRuleTeamNotInPlan: "Cette équipe ne participe pas à ce planning.",
+  periodRuleTeamsPending: "En attente de la liste des équipes du planning.",
+  periodRulesOff: (count: number) =>
+    `${count} contrainte${count > 1 ? "s" : ""} du planning de saison ${count > 1 ? "sont désactivées" : "est désactivée"} pour cette période — activez celles qui s'appliquent pendant les vacances.`,
   coachDaysUnavailableLegend: "Jours d'indisponibilité",
   coachDaysAvailableOnlyLegend: "Jours de disponibilité exclusive",
   dayPreferredLegend: "Jours à privilégier",
@@ -117,7 +126,7 @@ export const WIZARD_TEXTS = {
   readyPeriod: "Tout est prêt. Générez le planning de la période.",
   readySeason: "Tout est prêt. Lancez la génération de votre planning.",
   firstPeriodPlanNotice:
-    "Premier planning de période : il s'appuie sur votre planning de saison, qui devient la référence — le modifier ensuite supprimera les plannings de période (après confirmation).",
+    "Premier planning de période : il part d'une copie de votre planning de saison. Modifier ensuite le planning de saison ne changera ni ses règles, ni sa grille, ni ses séances ; les équipes, gymnases et coachs restent communs à tous les plannings.",
   periodLoadFailedBlocked: "Impossible de charger la période — la génération est bloquée.",
   generatePeriodPlanning: "Générer le planning de période",
   launchGeneration: "Lancer la génération",
@@ -146,12 +155,26 @@ export const WIZARD_TEXTS = {
   capacityLabel: "Capacité",
   slotEntityName: (dayTime: string) => `créneau ${dayTime}`,
   periodNotFound: "Période introuvable — revenez au cockpit pour l'ouvrir.",
+  periodPlanLoading: "Chargement du planning de la période…",
+  periodPlanLoadError: "Impossible de charger la période : les modifications ne seraient pas enregistrées.",
+  // Lot 6 — la case d'un gymnase dans le planning ouvert, et ce qui se fait dans « Structure du club ».
+  venueParticipates: "Participe à ce planning",
+  venueParticipatesAria: (name: string) => `${name} participe à ce planning`,
+  venuePlanLinesLoadError: "Impossible de charger les gymnases de ce planning.",
+  planRulesLoadError: "Impossible de charger les contraintes de ce planning.",
+  venueStructureLinkLeadPeriod: "Pour créer, renommer ou supprimer un gymnase, rendez-vous dans",
+  coachStructureLinkLead: "Pour ajouter, modifier ou supprimer un coach, rendez-vous dans",
+  seasonCoachesReadonly: "Coachs — lus depuis « Structure du club », en lecture seule dans le planning de saison.",
+  structureLink: "Structure du club",
+  seasonNoTeamGoToStructure: "Aucune équipe — ajoutez-en au moins une dans « Structure du club ».",
+  seasonNoVenueGoToStructure: "Aucun gymnase — ajoutez-en au moins un dans « Structure du club ».",
+  seasonNoCoachGoToStructure: "Aucun coach — ajoutez-en au moins un dans « Structure du club ».",
   venueTravelButton: "Trajets entre gymnases",
   venueNameRequired: "Donnez un nom au gymnase avant de l'ajouter.",
   salleAlreadyLinked: "Cette salle FFBB est déjà liée à un de vos gymnases.",
   venueNameTaken: "Un gymnase porte déjà ce nom — utilisez l'existant, ou choisissez un autre nom.",
   venueAdded: (name: string) => `Gymnase « ${name} » ajouté.`,
-  venuesIntro: "Ajoutez vos gymnases, puis cliquez dans la grille pour poser les créneaux de disponibilité (jour + heure). Un gymnase sans créneau ne peut pas être utilisé.",
+  venuesIntro: "Choisissez un gymnase, puis cliquez dans sa grille pour poser ses créneaux d'entraînement (jour + heure) ou ses occupations ; ses accès aux matchs se règlent en dessous. Un gymnase sans créneau ni accès aux matchs ne peut pas être utilisé.",
   // Chantier G — libellé du bouton d'ouverture de l'import du parc par IA (Équipes ET Gymnases).
   importParcWithAi: "Importer mon parc avec l'IA",
   addVenuesSectionTitle: "Ajouter des gymnases",
@@ -204,14 +227,11 @@ export const WIZARD_TEXTS = {
   splitVenueHelp: "Un gymnase divisible peut accueillir 2 équipes en même temps (terrain coupé en deux).",
   splitVenueLabel: "Terrain divisible",
   deleteVenueLabel: "Supprimer ce gymnase",
-  slotsReadOnlyNotice: "Les créneaux d'entraînement sont une contrainte du planning : rouvrez le planning de saison pour les modifier.",
   toPlaceLabel: "À poser :",
   durationToPlaceLabel: "Durée à poser",
   clickGridHint: "— cliquez la grille pour ajouter un créneau d'entraînement",
 
   // ─────────── Occupations de gymnase : un moment où le gymnase n'est pas au club ───────────
-  /** Bandeau « planning validé », vu du gestionnaire : les occupations restent modifiables. */
-  slotsReadOnlyNoticeManager: "Les créneaux d'entraînement sont une contrainte du planning : rouvrez le planning de saison pour les modifier. Les occupations restent modifiables.",
   placementKindGroup: "Ce que le clic pose",
   placementKindSlot: "Créneau",
   placementKindOccupancy: "Occupation",
@@ -234,7 +254,7 @@ export const WIZARD_TEXTS = {
   occupancyDayLabel: "Jour",
   occupancyStartLabel: "Début",
   occupancyDurationLabel: "Durée",
-  occupancyDeleteTitle: (label: string) => `Supprimer l'occupation « ${label} » ?`,
+  occupancyDeleteTitle: (label: string) => `Supprimer l'occupation «\u00A0${label}\u00A0»\u00A0?`,
   occupancyDeleteDescription: "Elle disparaît de la grille et des exports. Le planning ne change pas.",
   matchAccessHint: "accès match modifiable en bas de l'écran uniquement",
   matchAccessHeading: (name: string) => `Accès match de « ${name} » (créneaux accordés les jours de match)`,
@@ -325,4 +345,16 @@ export const WIZARD_TEXTS = {
   blockNamePlaceholder: "Nom du groupe (facultatif)",
   generationBlocked: "Des conditions bloquent la génération",
   readOnlyIncomplete: "Configuration incomplète : un gestionnaire doit la compléter avant de générer.",
+  seasonInForceNotice:
+    "Le planning de saison reste en vigueur. Après une modification, l'écran du planning vous propose de le retravailler ou non. Les plannings de période déjà créés gardent leurs règles, leur grille et leurs séances ; les équipes, gymnases et coachs restent communs à tous les plannings.",
+  // « Reprendre les règles du planning de saison » : étape Contraintes d'une période.
+  retakeSeasonRules: "Reprendre les règles du planning de saison",
+  retakeSeasonRulesTitle: "Reprendre les règles du planning de saison ?",
+  retakeSeasonRulesBody:
+    "Les règles et les passerelles de ce planning sont remplacées par celles du planning de saison en vigueur. Ce que vous aviez modifié, éteint ou supprimé ici est perdu. Les fermetures et les règles propres à cette période restent.",
+  retakeSeasonRulesConfirm: "Reprendre",
+  retakeSeasonRulesDone: "Règles du planning de saison reprises.",
+  // Lot 6, PR 2 — « Vider » / « Reprendre » la grille d'une période : les séances verrouillées qui partent, lues au serveur.
+  gridLockedSessionsLine: (sessions: readonly LockedSession[]) =>
+    `${sessions.length} ${sessions.length > 1 ? "séances verrouillées seront supprimées" : "séance verrouillée sera supprimée"} : ${DELETE_CONFIRM_TEXTS.lockedSessionList(sessions)}.`,
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
-import type { MatchConstraintCoherence, Team, TeamMatchHabit, Venue } from "./api";
+import type { MatchConstraintCoherence, TeamMatchHabit } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { IdealSlotsEditor } from "./IdealSlotsEditor";
 
 const createHabit = vi.fn();
@@ -30,9 +32,9 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
   useCanManage: () => session.canManage,
 }));
 
-const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0 });
+const team = (id: string, name: string): Team => ({ id, name, sportCategoryId: "cat", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 });
 const TEAMS: Team[] = [team("t1", "SM1"), team("t2", "SM2")];
-const VENUES: Venue[] = [{ id: "v1", name: "Alpha", color: null, externalLabels: [] }];
+const VENUES: Venue[] = [{ id: "v1", name: "Alpha", color: null, externalLabels: [], canSplit: false }];
 
 const habit = (over: Partial<TeamMatchHabit> = {}): TeamMatchHabit => ({ id: "h1", teamId: "t1", dayOfWeek: 6, kickoffTime: "15:30", venueId: "v1", week: "A", ...over });
 

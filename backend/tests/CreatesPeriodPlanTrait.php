@@ -6,6 +6,7 @@ namespace App\Tests;
 
 use App\Entity\SchedulePlan;
 use App\Enum\SchedulePlanType;
+use App\Plans\PlanComposition;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -26,6 +27,8 @@ trait CreatesPeriodPlanTrait
     private function createPeriodPlan(string $clubId, string $seasonId, ?string $calendarEntryId = null): string
     {
         $em = static::getContainer()->get(EntityManagerInterface::class);
+        // Le plan de saison d'abord, avec ses lignes : la naissance du plan de période y lit les équipes du socle.
+        SeasonPlanOf::id(static::getContainer(), $seasonId);
 
         $plan = new SchedulePlan;
         $plan->setClubId($clubId);
@@ -37,6 +40,10 @@ trait CreatesPeriodPlanTrait
         $plan->setCalendarEntryId($calendarEntryId);
 
         $em->persist($plan);
+        $em->flush();
+        // Lot 4, PR 3a : un plan naît avec une ligne par équipe de sa saison (la porte, comme `provisionPeriodPlan`) ;
+        // chantier « bulle », PR 1 : c'est sa naissance, ses lignes sont au défaut de sa nature.
+        static::getContainer()->get(PlanComposition::class)->ensureLines($plan->getSeasonId(), [], $plan->getId());
         $em->flush();
 
         return $plan->getId();

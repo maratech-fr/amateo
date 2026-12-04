@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\AccountFunction;
 use App\Entity\Basketball\FfbbCommittee;
 use App\Entity\Basketball\FfbbLeague;
 use App\Entity\ClubCreationRequest;
@@ -27,6 +28,8 @@ use App\Service\Registration\EmailVerificationService;
 use App\Service\Registration\RegisterService;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
+use App\Service\SeasonTransitionService;
+use App\Structure\QuittedSeasonContacts;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -78,6 +81,7 @@ final class AuthController extends AbstractController
         private readonly RegisterService $registerService,
         private readonly EmailVerificationService $emailVerificationService,
         private readonly ManagerRoleRequestService $managerRoleRequests,
+        private readonly SeasonTransitionService $seasonTransitionService,
     ) {}
 
     #[Route('/api/register', name: 'api_register', methods: ['POST'])]
@@ -134,6 +138,7 @@ final class AuthController extends AbstractController
     }
 
     #[Route('/api/me', name: 'api_me', methods: ['GET'])]
+    #[AccountFunction]
     public function me(Request $request): JsonResponse
     {
         $user = $this->getUser();
@@ -158,6 +163,7 @@ final class AuthController extends AbstractController
         $seasonPlan = null;
         $seasons = [];
         $currentSeasonId = null;
+        $seasonPreparationOpensOn = null;
         if (null !== $clubUser) {
             // P1-1 (PR B) : `isActive=false` recouvre DEUX états distincts —
             // en attente d'approbation (jamais entré) vs désactivé (sorti). Le
@@ -208,7 +214,7 @@ final class AuthController extends AbstractController
                 // principale ne sont PLUS exposés (décision fondateur 2026-08-04) :
                 // l'API FFBB ne les fournit pas, l'app ne les collecte plus, aucun
                 // écran ne les rend — les colonnes restent en base, données intactes.
-                if ($clubUser->getIsActive() && $this->clubUserRepository->isManagementRole($clubUser->getRole())) {
+                if ($clubUser->getIsActive() && $clubUser->getRole()->isManager()) {
                     $committee = null !== $clubEntity->getCommitteeCode()
                         ? $this->ffbbCommittees->findByCode($clubEntity->getCommitteeCode())
                         : null;
@@ -241,6 +247,12 @@ final class AuthController extends AbstractController
                 $now = $this->clock->now();
                 $current = SeasonResolver::currentAmong($allSeasons, $now);
                 $currentSeasonId = $current?->getId();
+                // La date d'ouverture de la préparation de la saison suivante (à l'horloge du
+                // club) ; null sans saison en cours. Aucun verdict : paiement et offre restent
+                // deux refus distincts, dits au moment du geste.
+                $seasonPreparationOpensOn = $current instanceof Season
+                    ? $this->seasonTransitionService->preparationOpensOn(DateTimeImmutable::createFromInterface($now))->format('Y-m-d')
+                    : null;
 
                 // The gates (cockpit/wizard) follow the SELECTED season
                 // (X-Season-Id → _season_id, validated by the listener), not
@@ -274,6 +286,8 @@ final class AuthController extends AbstractController
                         'endDate' => $season->getEndDate()->format('Y-m-d'),
                         'isCurrent' => $season->getId() === $currentSeasonId,
                         'isReadonly' => SeasonResolver::isReadonlyAmong($season, $allSeasons, $now),
+                        // Saison quittée vidée de ses contacts par la tâche de nuit (bandeau de « Structure du club »).
+                        'contactsCleared' => \array_key_exists(QuittedSeasonContacts::CLEARED_AT, $season->getTransitionData()),
                     ];
                 }
             }
@@ -288,7 +302,7 @@ final class AuthController extends AbstractController
             'firstName' => $user->getFirstName(),
             'lastName' => $user->getLastName(),
             'membershipStatus' => $membershipStatus,
-            'role' => null !== $clubUser ? $clubUser->getRole() : null,
+            'role' => $clubUser?->getRole()->value,
             // P3-4 : sans membership, l'utilisateur peut porter une demande de
             // création en cours — le frontend affiche « demande transmise au club »
             // (et son issue) au lieu d'un état « aucun club » mensonger.
@@ -316,19 +330,18 @@ final class AuthController extends AbstractController
             'hasGenerated' => null !== $clubEntity && $clubEntity->getGenerationCountSeason() > 0,
             'seasons' => $seasons,
             'currentSeasonId' => $currentSeasonId,
+            'seasonPreparationOpensOn' => $seasonPreparationOpensOn,
         ]);
     }
 
     /** Update the connected user's own profile (self-only by construction — SEC-02). */
     #[Route('/api/me', name: 'api_me_update', methods: ['PATCH'])]
+    #[AccountFunction(protectedInDemo: true)]
     public function updateMe(Request $request): JsonResponse
     {
         $user = $this->getUser();
         if (!$user instanceof User) {
             return $this->json(['error' => 'Unauthorized'], 401);
-        }
-        if (($demoRefusal = $this->refuseDemoMutation($user)) instanceof JsonResponse) {
-            return $demoRefusal;
         }
 
         $data = json_decode($request->getContent(), true);
@@ -378,14 +391,12 @@ final class AuthController extends AbstractController
 
     /** Change the connected user's password (requires the current one). */
     #[Route('/api/me/password', name: 'api_me_password', methods: ['POST'])]
+    #[AccountFunction(protectedInDemo: true)]
     public function changePassword(Request $request): JsonResponse
     {
         $user = $this->getUser();
         if (!$user instanceof User) {
             return $this->json(['error' => 'Unauthorized'], 401);
-        }
-        if (($demoRefusal = $this->refuseDemoMutation($user)) instanceof JsonResponse) {
-            return $demoRefusal;
         }
 
         $data = json_decode($request->getContent(), true);
@@ -420,14 +431,12 @@ final class AuthController extends AbstractController
      * UserChecker exige emailVerifiedAt, qu'on ne touche pas).
      */
     #[Route('/api/me/email', name: 'api_me_email_request', methods: ['POST'])]
+    #[AccountFunction(protectedInDemo: true)]
     public function requestEmailChange(Request $request): JsonResponse
     {
         $user = $this->getUser();
         if (!$user instanceof User) {
             return $this->json(['error' => 'Unauthorized'], 401);
-        }
-        if (($demoRefusal = $this->refuseDemoMutation($user)) instanceof JsonResponse) {
-            return $demoRefusal;
         }
 
         // Anti-abus : borne PAR UTILISATEUR — la route envoie un mail vers une
@@ -558,6 +567,7 @@ final class AuthController extends AbstractController
 
     /** P4-74 — annuler la demande : efface l'adresse en attente et ses tokens. */
     #[Route('/api/me/email', name: 'api_me_email_cancel', methods: ['DELETE'])]
+    #[AccountFunction]
     public function cancelEmailChange(): JsonResponse
     {
         $user = $this->getUser();
@@ -573,18 +583,6 @@ final class AuthController extends AbstractController
     }
 
     /** P4-74 — l'adresse est-elle déjà revendiquée (active ou en attente) par un AUTRE compte ? */
-    /**
-     * SEC-28 — un compte de DÉMONSTRATION ne peut pas être modifié : changement de
-     * prénom/nom, d'e-mail, de mot de passe et suppression sont refusés (403). Retourne
-     * la réponse de refus, ou null pour un compte ordinaire (geste inchangé).
-     */
-    private function refuseDemoMutation(User $user): ?JsonResponse
-    {
-        return $user->isDemo()
-            ? $this->json(['error' => 'Ce compte de démonstration ne peut pas être modifié.'], 403)
-            : null;
-    }
-
     private function emailIsClaimedByAnother(string $email, string $selfId): bool
     {
         $repo = $this->entityManager->getRepository(User::class);

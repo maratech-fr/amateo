@@ -10,9 +10,10 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /**
- * BCK-05: TeamInput validation was sparse — negative/zero sessionsPerWeek, an
- * out-of-range matchDay (e.g. 99), and a missing (required) sportCategoryId all
- * passed straight through to the solver / a DB 500. These guard the constraints.
+ * BCK-05: TeamInput validation was sparse — negative/zero sessionsPerWeek and a missing
+ * (required) sportCategoryId passed straight through to the solver / a DB 500. These guard
+ * the constraints. Le jour de match ne se valide plus : l'API l'ignore (lot 9, PR 6,
+ * `Api/TeamMatchDayAndForcedVenueTest`).
  */
 #[Group('phase1')]
 final class TeamInputValidationTest extends KernelTestCase
@@ -23,7 +24,6 @@ final class TeamInputValidationTest extends KernelTestCase
         $input->name = 'U13M1';
         $input->sportCategoryId = 'cat-1';
         $input->sessionsPerWeek = 2;
-        $input->matchDay = 6;
 
         self::assertSame([], $this->violations($input, 'create'));
     }
@@ -37,17 +37,6 @@ final class TeamInputValidationTest extends KernelTestCase
 
         $input->sessionsPerWeek = -1;
         self::assertContains('sessionsPerWeek', $this->violations($input));
-    }
-
-    public function testMatchDayOutOfRangeIsRejected(): void
-    {
-        $input = new TeamInput;
-        $input->name = 'x';
-        $input->matchDay = 99;
-        self::assertContains('matchDay', $this->violations($input));
-
-        $input->matchDay = -1;
-        self::assertContains('matchDay', $this->violations($input));
     }
 
     public function testMissingSportCategoryRejectedOnCreateOnly(): void

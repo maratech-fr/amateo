@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\FbiCorrection;
 use App\Entity\Fixture;
 use App\Enum\FbiCorrectionField;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
 use App\Exception\ImportRejectedException;
+use App\Matches\FederalFollowUp;
 use App\Service\FbiCorrectionLedger;
 use App\Service\FbiFixtureImporter;
-use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
-use App\Service\SocleGuard;
 use DateMalformedStringException;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,6 +42,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * Une rencontre d'un autre club est invisible (filtres tenant) → 404 byte-identique.
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER, refusedWhenModuleClosed: true)]
 final class ReviewFixtureDeviationController extends AbstractController
 {
     private const FIELDS = ['date', 'kickoff', 'venue'];
@@ -50,21 +53,18 @@ final class ReviewFixtureDeviationController extends AbstractController
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SeasonAccessGuard $seasonAccessGuard,
-        private readonly SocleGuard $socleGuard,
         private readonly FbiFixtureImporter $importer,
         private readonly FbiCorrectionLedger $ledger,
         private readonly ClockInterface $clock,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     // priority > 0: the static path must win over API Platform's /api/fixtures/{id}.
     #[Route('/api/fixtures/review/deviations', name: 'api_fixtures_review_deviations', methods: ['POST'], priority: 10)]
     public function __invoke(Request $request): JsonResponse
     {
-        $this->managementAccessGuard->assertManager();
         $this->seasonAccessGuard->assertWritable($request);
-        $this->socleGuard->assertSeasonPlanChosen($request->attributes->get('_season_id') ?? $request->headers->get('X-Season-Id'));
 
         $body = json_decode($request->getContent(), true);
         if (!\is_array($body)) {
@@ -94,7 +94,8 @@ final class ReviewFixtureDeviationController extends AbstractController
             return $this->json(['error' => 'Rencontre introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        $entry = $fixture->getPendingDeviation($field);
+        $deviations = $this->followUp->deviations($fixture);
+        $entry = $deviations->get($field);
         if (null === $entry) {
             return $this->json(['error' => 'Aucun écart en attente sur ce champ.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
@@ -132,17 +133,17 @@ final class ReviewFixtureDeviationController extends AbstractController
         } else {
             // « Garder l'appli » : l'appli fait foi, FBI est en retard → une entrée
             // « à corriger dans FBI ». (take_source, lui, n'ouvre jamais d'entrée.)
-            if ('venue' === $field && FixtureStatus::UNPLACED === $fixture->getStatus()) {
+            if ('venue' === $field && FixtureStatus::UNPLACED === $this->followUp->stageOf($fixture)) {
                 // Écart salle d'un NON PLACÉ : on mémorise le libellé source (normalisé)
                 // pour l'idempotence (E) — le gymnase reste.
                 $this->importer->applyVenueKeepApp($fixture, (string) ($entry['sourceValue'] ?? ''));
             }
             $this->ledger->open($fixture, FbiCorrectionField::from($field), $entry['appValue'] ?? null, $entry['sourceValue'] ?? null, $now);
         }
-        $fixture->removePendingDeviation($field);
+        $deviations->remove($field);
 
         // Dernier écart retiré → la rencontre est traitée (D5).
-        if (!$fixture->hasPendingDeviations()) {
+        if (!$deviations->any()) {
             $fixture->markReviewed($now);
         }
 
@@ -152,7 +153,7 @@ final class ReviewFixtureDeviationController extends AbstractController
             'fixtureId' => $fixture->getId(),
             'reviewState' => $fixture->getReviewState()->value,
             'reviewedAt' => $fixture->getReviewedAt()?->format(DateTimeImmutable::ATOM),
-            'pendingDeviations' => $fixture->getPendingDeviations(),
+            'pendingDeviations' => $deviations->all(),
         ]);
     }
 

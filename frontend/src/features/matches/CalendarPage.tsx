@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { usePublicHolidays } from "@/features/cockpit/queries";
-import { useCoachPlayers, useTeamCoaches } from "@/features/planning/queries";
+import { type Coach, useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { Button } from "@/shared/components/ui/button";
 import { EmptyState } from "@/shared/components/ui/empty-hint";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
@@ -18,7 +20,8 @@ import { useCredits } from "@/shared/credits/useCredits";
 import { useMe, useWorkingSeason } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
-import type { Category, Coach, Competition, Conflict, Fixture, PlaceMatchesResult, PlacementRunResult, Team, Venue } from "./api";
+import type { Category, Competition, Conflict, Fixture, PlaceMatchesResult, PlacementRunResult } from "./api";
+import { engagementsOf } from "./api/competitions";
 import { CalendarControls } from "./CalendarControls";
 import { ExportMatchesDialog } from "./ExportMatchesDialog";
 import { FbiEntryList } from "./FbiEntryList";
@@ -27,7 +30,7 @@ import { FixtureFormDialog } from "./FixtureFormDialog";
 import { conflictFixtureIds, findFocusedConflict } from "./lib/conflictFocus";
 import { CONFLICT_FAMILIES } from "./lib/conflictLabels";
 import { dateOf, DEFAULT_KINDS, familiesPresent, KINDS, normalizeKinds, revealPlan } from "./lib/consultFilter";
-import { isInEnvelope, resolveEnvelope } from "./lib/envelope";
+import { isFriendlyFixture, isInEnvelope, resolveEnvelope } from "./lib/envelope";
 import { depositDaysAgo, relativeDepositLabel } from "./lib/fbiFreshness";
 import { defaultExportRange, phaseDateBounds } from "./lib/exportRange";
 import { datelessConflicts } from "./lib/loopSteps";
@@ -50,7 +53,6 @@ import { PhaseTable } from "./PhaseTable";
 import {
   useCategories,
   useCloseFbiCorrection,
-  useCoaches,
   useCompetitions,
   useConflicts,
   useFbiCorrections,
@@ -65,12 +67,11 @@ import {
   useSportCategoryDurations,
   useSubmitFixture,
   useTeamMatchHabits,
-  useTeams,
   useVenueClosures,
   useVenueMatchWindows,
-  useVenues,
 } from "./queries";
 import { useMatchesStore } from "./store";
+import { MATCHES_TEXTS } from "./texts";
 import { MATCHES_EXPORT_TEXTS } from "./texts/export";
 import { HiddenMatchesWeekNotice } from "./UnpairedVenueLabelsBanner";
 import { WeekCounters } from "./WeekCounters";
@@ -261,10 +262,11 @@ export function CalendarPage() {
 
   const allFixtures = useMemo<Fixture[]>(() => fixtures.data ?? [], [fixtures.data]);
   const openCorrections = useMemo(() => fbiCorrections.data ?? [], [fbiCorrections.data]);
-  // « FBI à faire » GLOBAL (toutes semaines) : domiciles PLACED (à saisir) + entrées
-  // ouvertes du registre (à corriger). Calculé ici — la page charge déjà les fixtures.
+  // « FBI à faire » GLOBAL (toutes semaines) : domiciles PLACED suivis par la fédération (à saisir,
+  // même liste que `FbiEntryList`) + entrées ouvertes du registre (à corriger). Calculé ici — la page
+  // charge déjà les fixtures.
   const fbiTodoCount = useMemo(
-    () => allFixtures.filter((f) => "HOME" === f.homeAway && "PLACED" === f.status).length + openCorrections.length,
+    () => allFixtures.filter((f) => "HOME" === f.homeAway && false !== f.fbiTracked && "PLACED" === f.status).length + openCorrections.length,
     [allFixtures, openCorrections],
   );
   const windows = useMemo(() => leagueWindows.data?.items ?? [], [leagueWindows.data]);
@@ -307,11 +309,11 @@ export function CalendarPage() {
   const isMonth = "mois" === consultTemporality;
   const isPhase = "phase" === consultTemporality;
 
-  // Domiciles placés hors enveloppe ligue (surface de travail de la grille).
+  // Domiciles placés hors enveloppe ligue, ou coupes hors horaires (surface de travail de la grille).
   const outOfEnvelope = useMemo<Set<string>>(() => {
     const set = new Set<string>();
     for (const fixture of allFixtures) {
-      if (!isPlacedOnGrid(fixture) || null === fixture.kickoffTime || null === fixture.competitionId) {
+      if (!isPlacedOnGrid(fixture) || null === fixture.kickoffTime || isFriendlyFixture(fixture)) {
         continue;
       }
       const envelope = resolveEnvelope(fixture, resolvedTeamWindows, windows, placementGuards.holidays);
@@ -513,18 +515,19 @@ export function CalendarPage() {
     );
   }
 
-  // FRT-40 — sans la liste des compétitions, le formulaire ne propose que « Amical » : un match
+  // FRT-40 — sans la liste des compétitions, le formulaire ne propose que « Amicaux » : un match
   // créé là serait AMICAL par défaut à l'insu du gestionnaire. On ne vide pas l'écran (les trois
   // lectures fondatrices ont réussi) mais on DÉSACTIVE la création et on le dit. Le serveur reste
   // seul juge du type réel.
   const competitionsFailed = readFailed(competitions);
 
   // La fenêtre d'export s'ouvre sur ce que le gestionnaire regarde.
+  const phaseTeamId = undefined !== activePhaseCompetition ? engagementsOf(activePhaseCompetition)[0]?.teamId : undefined;
   const exportDefaults = defaultExportRange({
     temporality: consultTemporality,
     activeWeekend,
     activeMonth,
-    phase: isPhase && undefined !== activePhaseCompetition ? { teamId: activePhaseCompetition.teamId, ...phaseDateBounds(allFixtures, activePhaseCompetition.id) } : null,
+    phase: isPhase && undefined !== activePhaseCompetition && undefined !== phaseTeamId ? { teamId: phaseTeamId, ...phaseDateBounds(allFixtures, activePhaseCompetition.id) } : null,
     filterTeamId: "equipe" === filterMode && 1 === filterIds.length ? filterIds[0] : null,
     today,
   });
@@ -623,12 +626,12 @@ export function CalendarPage() {
       {/* « Validé ligue » en lot : rattrapage des championnats commencés (gestionnaire seul). */}
       {canManage ? <LeagueValidationBanner /> : null}
 
-      {/* FRT-40 — compétitions illisibles : la création est désactivée (un match serait « Amical »
-          par défaut), on l'explique et on offre de réessayer. */}
+      {/* FRT-40 — compétitions illisibles : la création est désactivée (le formulaire ne
+          proposerait que « Amicaux »), on l'explique et on offre de réessayer. */}
       {competitionsFailed ? (
         <NoticeBanner tone="destructive" role="alert">
           <div className="flex flex-wrap items-center gap-2">
-            <span>Les compétitions n'ont pas pu être chargées — la création d'un match est momentanément indisponible (il serait créé « Amical » par défaut).</span>
+            <span>{MATCHES_TEXTS.competitionsLoadError}</span>
             <Button type="button" variant="ghost" size="sm" onClick={() => void competitions.refetch()}>
               Réessayer
             </Button>

@@ -19,13 +19,17 @@ use App\Entity\TeamCoach;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -43,6 +47,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class TrainingPlacedConflictsApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -104,7 +109,43 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         self::assertSame([], $this->responseData()['absences']);
     }
 
-    /** `scheduleId` donné : les absences sont celles de cette version, les conflits restent ceux du plan en vigueur. */
+    /**
+     * Lot 12 : `scheduleId` donné, les conflits sont ceux de CETTE version. La version de travail a déplacé la séance
+     * d'U11M1 au mercredi : Anna n'y est plus à deux endroits, alors que la version en vigueur garde son conflit. Le
+     * détail par version (travail, période, règles, groupes) : `PlacedSessionPersonConflictDetectorTest`, cas du lot 12.
+     */
+    public function testConflictsAreThoseOfTheRequestedVersion(): void
+    {
+        [$club, $user] = $this->createClubWithConflict('same');
+        $seasonId = (string) $this->em->getRepository(Season::class)->findOneBy(['clubId' => $club->getId()])?->getId();
+        $work = (new Schedule)->setClubId($club->getId())->setSeasonId($seasonId)->setName('Travail')->setStatus(ScheduleStatus::COMPLETED);
+        $this->linkSeededSchedule($work);
+        $this->em->flush();
+        foreach ([2 => ['U13F', 'Gymnase A'], 3 => ['U11M1', 'Gymnase B']] as $day => [$teamName, $venueName]) {
+            $team = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $club->getId(), 'name' => $teamName]);
+            $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $club->getId(), 'name' => $venueName]);
+            self::assertInstanceOf(Team::class, $team);
+            self::assertInstanceOf(Venue::class, $venue);
+            $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($seasonId)->setScheduleId($work->getId())
+                ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        }
+        $this->em->flush();
+
+        $this->client->request('GET', '/api/training/placed-conflicts', [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(200);
+        self::assertCount(1, $this->responseData()['conflicts'], 'témoin : la version en vigueur garde son conflit');
+
+        $this->client->request('GET', '/api/training/placed-conflicts?scheduleId=' . $work->getId(), [], [], $this->authHeaders($user));
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame([], $this->responseData()['conflicts'], 'la version demandée n\'a plus de chevauchement');
+    }
+
+    /**
+     * `scheduleId` donné : les absences sont celles de cette version (les conflits aussi, voir le cas précédent). Une
+     * version de travail du planning de saison lit les règles permanentes de travail du plan (lot 12) : l'indisponibilité
+     * saisie après le choix de la version en vigueur y marque la séance. Le pendant sur la version en vigueur :
+     * `testOnTheVersionInForceAnAbsenceEnteredSinceTheValidationWaitsForIt`.
+     */
     public function testAbsencesAreComputedOnTheRequestedVersion(): void
     {
         [$club, $user, $ctx] = $this->createClubWithConflict('work', withConflict: false);
@@ -115,9 +156,9 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         self::assertInstanceOf(Venue::class, $venue);
 
         $constraint = new Constraint;
-        $constraint->setClubId($club->getId())->setSeasonId($seasonId);
+        $constraint->setClubId($club->getId())->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId));
         $constraint->setName('Indisponibilité')->setScope(ConstraintScope::COACH)->setScopeTargetId($ctx['coach']);
-        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2]]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -147,10 +188,67 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
         self::assertSame([], $this->responseData()['absences']);
     }
 
-    /** Tenant : la version d'un autre club et une version inexistante répondent pareil, 404. */
+    /**
+     * Lot 12 : sur la version EN VIGUEUR, les absences sont celles des règles validées — une indisponibilité saisie
+     * depuis la validation ne marque aucune séance tant qu'elle n'est pas adoptée, puis la marque. Le pendant, sur une
+     * version de travail du planning de saison (ses règles permanentes de travail) :
+     * `testAbsencesAreComputedOnTheRequestedVersion`.
+     */
+    public function testOnTheVersionInForceAnAbsenceEnteredSinceTheValidationWaitsForIt(): void
+    {
+        [$club, $user, $ctx] = $this->createClubWithConflict('force', withConflict: false);
+        $seasonId = (string) $this->em->getRepository(Season::class)->findOneBy(['clubId' => $club->getId()])?->getId();
+        $planId = SeasonPlanOf::id(self::getContainer(), $seasonId);
+        $inForce = $this->em->getRepository(Schedule::class)->findOneBy(['clubId' => $club->getId()]);
+        self::assertInstanceOf(Schedule::class, $inForce);
+        $sessions = [2 => ['U13F', 'Gymnase A'], 3 => ['U11M1', 'Gymnase B']];
+        foreach ($sessions as $day => [$teamName, $venueName]) {
+            $team = $this->em->getRepository(Team::class)->findOneBy(['clubId' => $club->getId(), 'name' => $teamName]);
+            $venue = $this->em->getRepository(Venue::class)->findOneBy(['clubId' => $club->getId(), 'name' => $venueName]);
+            self::assertInstanceOf(Team::class, $team);
+            self::assertInstanceOf(Venue::class, $venue);
+            $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($seasonId)->setScheduleId($inForce->getId())
+                ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
+        }
+        $unavailable = function (int $day) use ($club, $seasonId, $planId, $ctx): void {
+            $constraint = (new Constraint)->setClubId($club->getId())->setSeasonId($seasonId)->setSchedulePlanId($planId)
+                ->setName('Indisponibilité ' . $day)->setScope(ConstraintScope::COACH)->setScopeTargetId($ctx['coach'])
+                ->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD)
+                ->setConfig(['unavailableDays' => [$day]])->setIsActive(true);
+            $this->em->persist($constraint);
+            $this->em->flush();
+        };
+        $validate = function () use ($inForce, $planId): void {
+            $states = self::getContainer()->get(PlanStates::class);
+            $states->store($inForce, $states->capture($planId));
+        };
+        $absentDays = function () use ($user): array {
+            $this->client->request('GET', '/api/training/placed-conflicts', [], [], $this->authHeaders($user));
+            self::assertResponseStatusCodeSame(200);
+
+            return array_map(static fn (array $absence): int => $absence['dayOfWeek'], $this->responseData()['absences']);
+        };
+
+        $unavailable(2);
+        $validate();
+        $unavailable(3);
+
+        self::assertSame([2], $absentDays(), 'l\'indisponibilité validée marque la séance du mardi ; celle du mercredi, saisie depuis, attend la validation');
+
+        $validate();
+
+        self::assertSame([2, 3], $absentDays(), 'adoptée, l\'indisponibilité du mercredi marque sa séance');
+    }
+
+    /**
+     * Tenant, test d'abus : la version d'un autre club et une version inexistante répondent pareil, 404 ; un identifiant
+     * mal formé aussi, jamais 500. Depuis le lot 12 PR 3, les trois listes (conflits, relais, absences) se lisent sur la
+     * version demandée : ce refus est la seule porte, d'où le gate (step `Blocking suite`, méthode seule en `phase1`).
+     */
+    #[Group('phase1')]
     public function testAVersionOfAnotherClubOrUnknownIs404(): void
     {
-        [$clubA] = $this->createClubWithConflict('owner');
+        [$clubA] = $this->createClubWithConflict('admin');
         [, $userB] = $this->createClubWithConflict('other', withConflict: false);
         $this->scopeGucToClub($clubA->getId());
         $foreign = $this->em->getRepository(Schedule::class)->findOneBy(['clubId' => $clubA->getId()]);
@@ -246,19 +344,21 @@ final class TrainingPlacedConflictsApiTest extends WebTestCase
 
         $teamIds = [];
         foreach (['U13F', 'U11M1'] as $name) {
-            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName($name)->setSessionsPerWeek(2);
+            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName($name);
             $this->em->persist($team);
+            $this->em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
             $this->em->flush();
             $teamIds[] = $team->getId();
         }
         $gymIds = [];
         foreach (['Gymnase A', 'Gymnase B'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $this->em->flush();
             $gymIds[] = $venue->getId();
         }
-        $coach = (new Coach)->setClubId($clubId)->setSeasonId($seasonId)->setFirstName('Anna')->setLastName('Dupont');
+        $coach = $this->newCoach($clubId, $seasonId, 'Anna', 'Dupont');
         $this->em->persist($coach);
         $this->em->flush();
 

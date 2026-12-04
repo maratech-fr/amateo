@@ -9,10 +9,14 @@ use App\Entity\Competition;
 use App\Entity\FbiIngestion;
 use App\Entity\Fixture;
 use App\Entity\Team;
+use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
 use App\Enum\FbiIngestionSource;
 use App\Enum\FixtureHomeAway;
-use App\Enum\FixtureStatus;
+use App\Matches\CompetitionClassifier;
+use App\Matches\CompetitionRegistry;
+use App\Matches\FederalFollowUp;
+use App\Matches\FriendlyCompetitions;
 use App\Service\FbiFixtureImporter;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -50,6 +54,9 @@ final class FfbbRencontreReconciler
         private readonly FbiFixtureImporter $importer,
         private readonly EntityManagerInterface $entityManager,
         private readonly ClockInterface $clock,
+        private readonly CompetitionRegistry $competitionRegistry,
+        private readonly FriendlyCompetitions $friendlyCompetitions,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     /**
@@ -99,7 +106,7 @@ final class FfbbRencontreReconciler
                 continue; // matched but no divergence
             }
             foreach ($fields as $field => $vals) {
-                if (null !== $fixture->getPendingDeviation($field)) {
+                if (null !== $this->followUp->deviations($fixture)->get($field)) {
                     $persistingSet[$fixture->getId() . '|' . $field] = true;
                 }
                 $records[] = $this->importer->deviationRecord($fixture, $field, $vals, $row['competitionName'], 'none');
@@ -182,7 +189,9 @@ final class FfbbRencontreReconciler
             // amicale, competitionFfbbId non null), reçoit la compétition résolue-
             // ou-créée POUR SON équipe — et RIEN d'autre : jamais un statut, jamais
             // une date, jamais un re-pointage d'une fixture qui a DÉJÀ une compétition.
-            if (null === $fixture->getCompetitionId()) {
+            // Lot 7, PR 4a : « sans compétition » se lit aussi « dans l'Amicaux d'office » (la
+            // migration y a versé les anciens) ; seule une rencontre NON amicale y est rattachée.
+            if ((null === $fixture->getCompetitionId() || $this->inDefaultFriendlies($fixture)) && !$this->isFriendlyRow($row)) {
                 $competition = $this->resolveOrCreateCompetition($row, $fixture->getTeamId(), $clubId, $seasonId, $context, $createdByKey);
                 if ($competition instanceof Competition) {
                     $fixture->setCompetitionId($competition->getId());
@@ -249,10 +258,10 @@ final class FfbbRencontreReconciler
      * id for this team is skipped; the partial unique index catches a concurrent
      * create (surfaced as a clean 409 by the controller).
      *
-     * @param list<array{rencontreId: string, teamId: string}>                                                                                                                                                                                                                                                     $creations
-     * @param array<string, array<string, mixed>>                                                                                                                                                                                                                                                                  $rowsByRencontreId
-     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, competitionsByTeam: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
-     * @param array<string, Competition>                                                                                                                                                                                                                                                                           $createdByKey
+     * @param list<array{rencontreId: string, teamId: string}>                                                                                                                                                                                               $creations
+     * @param array<string, array<string, mixed>>                                                                                                                                                                                                            $rowsByRencontreId
+     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
+     * @param array<string, Competition>                                                                                                                                                                                                                     $createdByKey
      */
     private function applyCreations(array $creations, array $rowsByRencontreId, array $context, string $clubId, string $seasonId, array &$createdByKey, ?Club $club, DateTimeImmutable $now): int
     {
@@ -288,9 +297,9 @@ final class FfbbRencontreReconciler
     }
 
     /**
-     * @param array<string, mixed>                                                                                                                                                                                                                                                                                 $row
-     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, competitionsByTeam: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
-     * @param array<string, Competition>                                                                                                                                                                                                                                                                           $createdByKey
+     * @param array<string, mixed>                                                                                                                                                                                                                           $row
+     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
+     * @param array<string, Competition>                                                                                                                                                                                                                     $createdByKey
      */
     private function newFixture(array $row, string $teamId, string $clubId, string $seasonId, array $context, array &$createdByKey, ?Club $club, DateTimeImmutable $now): Fixture
     {
@@ -298,14 +307,17 @@ final class FfbbRencontreReconciler
         $matchDate = $row['matchDate'];
         // A paired championship / a resolved-or-created CUP materialises the
         // fixture's competitionId; an amical (label says so, or no competitionFfbbId)
-        // stays null = friendly (Fixture contract).
-        $competition = $this->resolveOrCreateCompetition($row, $teamId, $clubId, $seasonId, $context, $createdByKey);
+        // lands in the friendly competition of its label. Only the pathological
+        // clamped-name collision of resolveOrCreateCompetition leaves it without one:
+        // the season's « Amicaux » then holds it (a fixture always has a competition).
+        $competition = $this->resolveOrCreateCompetition($row, $teamId, $clubId, $seasonId, $context, $createdByKey)
+            ?? $this->friendlyCompetitions->engageInDefault($clubId, $seasonId, $teamId);
 
         $fixture = new Fixture;
         $fixture->setClubId($clubId);
         $fixture->setSeasonId($seasonId);
         $fixture->setTeamId($teamId);
-        $fixture->setCompetitionId($competition instanceof Competition ? $competition->getId() : null);
+        $fixture->setCompetitionId($competition->getId());
         $fixture->setMatchDate($matchDate);
         $fixture->setHomeAway($row['homeAway'] instanceof FixtureHomeAway ? $row['homeAway'] : FixtureHomeAway::HOME);
         // P4-199 — le suffixe FFBB « (n) » est retiré du libellé adverse à la
@@ -316,7 +328,7 @@ final class FfbbRencontreReconciler
         $fixture->setFfbbRencontreId(\is_string($row['rencontreId'] ?? null) ? $row['rencontreId'] : null);
         // Status is always UNPLACED (placing a home match requires a CLUB venue +
         // an explicit manager action — same rule as the FBI import).
-        $fixture->setStatus(FixtureStatus::UNPLACED, $now);
+        $this->followUp->unplace($fixture, $now);
         // P4-187a — un domicile dont le libellé égale un alias confirmé naît AVEC
         // son gymnase (jamais placé pour autant : reste UNPLACED). Moteur partagé.
         $this->importer->attachConfirmedVenue($fixture, \is_string($row['venueLabel'] ?? null) ? $row['venueLabel'] : null);
@@ -334,9 +346,9 @@ final class FfbbRencontreReconciler
      * suggestedTeamId|null] — the suggestion (tier-1 team) pre-fills the creatable
      * select when no fixture matched.
      *
-     * @param array<string, mixed>                                                                                                                                                                                                                                                                                 $row
-     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, competitionsByTeam: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
-     * @param array<string, true>                                                                                                                                                                                                                                                                                  $consumed
+     * @param array<string, mixed>                                                                                                                                                                                                                           $row
+     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
+     * @param array<string, true>                                                                                                                                                                                                                            $consumed
      *
      * @return array{0: Fixture|null, 1: string|null}
      */
@@ -417,10 +429,10 @@ final class FfbbRencontreReconciler
     /**
      * The matching indexes, all tenant+season scoped by the Doctrine filters. The
      * ffbbId indexes are LISTS (« last wins » was a bug when two teams share one
-     * cup, P4-194 R4); `competitionsByTeam` holds ALL of a team's competitions —
-     * the re-adopt fallback (refs cleared by a re-pairing) matches by exact name.
+     * cup, P4-194 R4). The re-adopt fallback (refs cleared by a re-pairing) reads a
+     * team's competitions through {@see CompetitionRegistry::competitionsOf}.
      *
-     * @return array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, competitionsByTeam: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>}
+     * @return array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>}
      */
     private function matchingContext(): array
     {
@@ -441,12 +453,13 @@ final class FfbbRencontreReconciler
 
         $teamByFfbbCompetitionId = [];
         $competitionByFfbbId = [];
-        $competitionsByTeam = [];
+        $engagements = $this->competitionRegistry->engagementsByCompetition();
         foreach ($this->entityManager->getRepository(Competition::class)->findAll() as $competition) {
-            $competitionsByTeam[$competition->getTeamId()][] = $competition;
             $ffbbId = $competition->getFfbbCompetitionId();
             if (null !== $ffbbId) {
-                $teamByFfbbCompetitionId[$ffbbId][] = $competition->getTeamId();
+                foreach ($engagements[$competition->getId()] ?? [] as $engagement) {
+                    $teamByFfbbCompetitionId[$ffbbId][] = $engagement->teamId;
+                }
                 $competitionByFfbbId[$ffbbId][] = $competition;
             }
         }
@@ -456,7 +469,6 @@ final class FfbbRencontreReconciler
             'teamById' => $teamById,
             'teamByFfbbCompetitionId' => $teamByFfbbCompetitionId,
             'competitionByFfbbId' => $competitionByFfbbId,
-            'competitionsByTeam' => $competitionsByTeam,
             'fixturesByTeam' => $fixturesByTeam,
         ];
     }
@@ -467,15 +479,15 @@ final class FfbbRencontreReconciler
      * or no competitionFfbbId) carries NONE (null = friendly, Fixture contract).
      * Otherwise (R2), for the fixture's TEAM: (1) an existing/just-created
      * competition with this (ffbbId, teamId); (2) a competition of the team with the
-     * EXACT name whose refs were cleared by a re-pairing — re-adopted (else
-     * uniq_competition_team_name would explode), its ffbbCompetitionId re-posted;
+     * same normalized name whose refs were cleared by a re-pairing — re-adopted (the
+     * team never gets two competitions of one name), its ffbbCompetitionId re-posted;
      * (3) else a fresh CUP, name clamped to the 180-char column, ffbbCompetitionId
      * posed, expectedMatchdays null. Never poule/opponents/matchdays — the pairing
      * confirm owns those.
      *
-     * @param array<string, mixed>                                                                                                                                                                                                                                                                                 $row
-     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, competitionsByTeam: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
-     * @param array<string, Competition>                                                                                                                                                                                                                                                                           $createdByKey
+     * @param array<string, mixed>                                                                                                                                                                                                                           $row
+     * @param array{fixturesByRencontreId: array<string, Fixture>, teamById: array<string, Team>, teamByFfbbCompetitionId: array<string, list<string>>, competitionByFfbbId: array<string, list<Competition>>, fixturesByTeam: array<string, list<Fixture>>} $context
+     * @param array<string, Competition>                                                                                                                                                                                                                     $createdByKey
      */
     private function resolveOrCreateCompetition(array $row, string $teamId, string $clubId, string $seasonId, array $context, array &$createdByKey): ?Competition
     {
@@ -483,10 +495,12 @@ final class FfbbRencontreReconciler
         $competitionName = \is_string($row['competitionName'] ?? null) ? $row['competitionName'] : '';
         // R1 — amical = le libellé le dit (token exact « amical »), OU aucune réf de
         // compétition fédérale. ⚠ un amical réel PORTE un competitionFfbbId : « non
-        // apparié » ne suffit jamais, c'est le LIBELLÉ qui tranche.
-        if (null === $competitionFfbbId || $this->isFriendlyLabel($competitionName)) {
-            return null;
+        // apparié » ne suffit jamais, c'est le LIBELLÉ qui tranche. Lot 7, PR 4a : il entre
+        // dans la compétition amicale de son libellé (« AMICAL PNM »), jamais dans « Amicaux ».
+        if ($this->isFriendlyRow($row)) {
+            return $this->friendlyCompetitionOf($teamId, $clubId, $seasonId, $competitionName, $createdByKey);
         }
+        \assert(null !== $competitionFfbbId);
 
         // (1) — (ffbbId, teamId) : la carte du run d'abord (deux rencontres de la
         // même coupe → UNE compétition), puis le contexte chargé en base.
@@ -497,18 +511,18 @@ final class FfbbRencontreReconciler
             return $createdByKey[$key];
         }
         foreach ($context['competitionByFfbbId'][$competitionFfbbId] ?? [] as $competition) {
-            if ($competition->getTeamId() === $teamId) {
-                return $createdByKey[$key] = $competition;
+            if ($this->competitionRegistry->isEngaged($competition, $teamId)) {
+                // Lot 7, PR 6b — la fédération y range ses matchs : ils sont suivis dans FBI.
+                return $createdByKey[$key] = $competition->markFromFederation();
             }
         }
 
-        // (2) — repli (teamId, name exact) : ré-adopte une compétition dont un
-        // réappariement a effacé les refs, sinon uniq_competition_team_name saute.
+        // (2) — repli (teamId, nom normalisé, la comparaison unique de la porte) :
+        // ré-adopte une compétition dont un réappariement a effacé les refs, plutôt
+        // qu'une seconde compétition de ce nom pour l'équipe.
         $name = mb_substr($competitionName, 0, 180);
-        foreach ($context['competitionsByTeam'][$teamId] ?? [] as $competition) {
-            if ($competition->getName() !== $name) {
-                continue;
-            }
+        $competition = $this->competitionRegistry->findForTeam($teamId, $name);
+        if ($competition instanceof Competition) {
             // ⚠ Ne ré-adopter QUE si la compétition n'a pas déjà une AUTRE réf fédérale
             // (revue sécurité) : deux compétitions distinctes dont les libellés se
             // clampent au même nom écraseraient sinon la première réf, en silence et
@@ -521,20 +535,58 @@ final class FfbbRencontreReconciler
             }
             $competition->setFfbbCompetitionId($competitionFfbbId);
 
-            return $createdByKey[$key] = $competition;
+            return $createdByKey[$key] = $competition->markFromFederation();
         }
 
-        // (3) — création : coupe, name clampé (colonne 180), réf posée, journées null.
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName($name);
-        $competition->setCompetitionType(CompetitionType::CUP);
+        // (3) — création : nature du libellé, coupe par défaut, name clampé (colonne 180),
+        // réf posée, journées null. Compétition puis engagement, dans l'ordre des persist
+        // (le match suit) : un flush.
+        $competition = $this->competitionRegistry->create($clubId, $seasonId, $name, CompetitionClassifier::classify($name, CompetitionType::CUP), CompetitionSource::FBI);
         $competition->setFfbbCompetitionId($competitionFfbbId);
-        $this->entityManager->persist($competition);
+        $this->competitionRegistry->engage($competition, $teamId);
 
         return $createdByKey[$key] = $competition;
+    }
+
+    /**
+     * R1 — une rencontre amicale : son libellé le dit, ou elle n'a aucune réf de compétition fédérale.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function isFriendlyRow(array $row): bool
+    {
+        return !\is_string($row['competitionFfbbId'] ?? null) || $this->isFriendlyLabel(\is_string($row['competitionName'] ?? null) ? $row['competitionName'] : '');
+    }
+
+    /** Le match est dans « Amicaux », la compétition d'office de sa saison. */
+    private function inDefaultFriendlies(Fixture $fixture): bool
+    {
+        $competitionId = $fixture->getCompetitionId();
+
+        return null !== $competitionId && true === $this->entityManager->find(Competition::class, $competitionId)?->isDefaultFriendly();
+    }
+
+    /**
+     * La compétition amicale d'un amical de la fédération, pour son équipe : celle de l'équipe qui porte déjà ce nom
+     * (comparaison de la porte), sinon une neuve, amicale, sans réf fédérale (un amical n'est jamais apparié).
+     *
+     * @param array<string, Competition> $createdByKey
+     */
+    private function friendlyCompetitionOf(string $teamId, string $clubId, string $seasonId, string $competitionName, array &$createdByKey): Competition
+    {
+        $name = mb_substr('' === trim($competitionName) ? 'Amical' : $competitionName, 0, 180);
+        $key = json_encode([null, $teamId, $name], \JSON_THROW_ON_ERROR);
+        if (isset($createdByKey[$key])) {
+            return $createdByKey[$key];
+        }
+        $competition = $this->competitionRegistry->findForTeam($teamId, $name);
+        // Jamais « Amicaux », la compétition d'office (lot 7, PR 6b) : l'amical de la fédération est suivi.
+        if (!$competition instanceof Competition || $competition->isDefaultFriendly()) {
+            $competition = $this->competitionRegistry->create($clubId, $seasonId, $name, CompetitionType::FRIENDLY, CompetitionSource::FBI);
+            $this->competitionRegistry->engage($competition, $teamId);
+        }
+
+        return $createdByKey[$key] = $competition->markFromFederation();
     }
 
     /**

@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { pickListboxOption } from "@/test/pickListboxOption";
 
-import type { Venue, VenueLabelInventoryRow } from "./api";
+import type { VenueLabelInventoryRow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { VenueLabelsSection } from "./VenueLabelsSection";
 
 // On exerce l'ÉCRAN d'appariement : l'inventaire (prop de la query) et les deux mutations
@@ -29,8 +30,8 @@ vi.mock("@/shared/session/queries", async (importOriginal) => ({
 }));
 
 const venues: Venue[] = [
-  { id: "v-alpha", name: "Gymnase Alpha", color: null, externalLabels: [] },
-  { id: "v-beta", name: "Gymnase Beta", color: null, externalLabels: [] },
+  { id: "v-alpha", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false },
+  { id: "v-beta", name: "Gymnase Beta", color: null, externalLabels: [], canSplit: false },
 ];
 
 const row = (over: Partial<VenueLabelInventoryRow> = {}): VenueLabelInventoryRow => ({

@@ -14,13 +14,18 @@ use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
+use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +47,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class DeadlineOutlookTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -80,7 +88,7 @@ final class DeadlineOutlookTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $afterMember = $this->em->find(Fixture::class, $validatableId);
         self::assertInstanceOf(Fixture::class, $afterMember);
-        self::assertSame(FixtureStatus::UNPLACED, $afterMember->getStatus(), 'un Membre ne fait jamais écrire la base');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($afterMember, $this->em), 'un Membre ne fait jamais écrire la base');
 
         // (2) Le gestionnaire lit : le domicile passe « Déjà dans FBI », plus rien à confirmer,
         // le sans-heure reste seul « à placer ».
@@ -95,7 +103,7 @@ final class DeadlineOutlookTest extends WebTestCase
         $this->scopeGucToClub($clubId);
         $afterManager = $this->em->find(Fixture::class, $validatableId);
         self::assertInstanceOf(Fixture::class, $afterManager);
-        self::assertSame(FixtureStatus::VALIDATED, $afterManager->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($afterManager, $this->em));
         self::assertSame(FixturePlacementSource::MANUAL, $afterManager->getPlacementSource());
     }
 
@@ -113,7 +121,7 @@ final class DeadlineOutlookTest extends WebTestCase
         $this->em->clear();
         $afterMember = $this->em->find(Fixture::class, $memberFixtureId);
         self::assertInstanceOf(Fixture::class, $afterMember);
-        self::assertSame(FixtureStatus::UNPLACED, $afterMember->getStatus(), 'un Membre ne fait jamais écrire la base');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($afterMember, $this->em), 'un Membre ne fait jamais écrire la base');
 
         // (2) Un gestionnaire lit : l'amical passé bascule VALIDATED, et la réponse le compte.
         $this->scopeGucToClub($clubId);
@@ -124,7 +132,7 @@ final class DeadlineOutlookTest extends WebTestCase
         $this->em->clear();
         $afterManager = $this->em->find(Fixture::class, $memberFixtureId);
         self::assertInstanceOf(Fixture::class, $afterManager);
-        self::assertSame(FixtureStatus::VALIDATED, $afterManager->getStatus(), 'un gestionnaire déclenche le balayage des amicaux passés');
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($afterManager, $this->em), 'un gestionnaire déclenche le balayage des amicaux passés');
     }
 
     protected function setUp(): void
@@ -136,17 +144,7 @@ final class DeadlineOutlookTest extends WebTestCase
 
     private function createMaturedCompetition(string $clubId, string $seasonId, string $teamId): Competition
     {
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName('D2-' . uniqid('', true));
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $competition->setEntryDeadline(new DateTimeImmutable('2020-09-10'));
-        $this->em->persist($competition);
-        $this->em->flush();
-
-        return $competition;
+        return $this->competitionFor($teamId, 'D2-' . uniqid('', true), CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setSource(CompetitionSource::FBI)->setEntryDeadline(new DateTimeImmutable('2020-09-10')));
     }
 
     private function homeFixture(string $clubId, string $seasonId, string $teamId, string $competitionId, string $date, ?string $venueId, ?string $kickoff): string
@@ -178,7 +176,7 @@ final class DeadlineOutlookTest extends WebTestCase
         $fixture->setClubId($clubId);
         $fixture->setSeasonId($seasonId);
         $fixture->setTeamId($teamId);
-        $fixture->setCompetitionId(null);
+        $fixture->setCompetitionId($this->fbiFriendlyCompetitionIdFor($teamId));
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Amical Adv');
@@ -286,9 +284,10 @@ final class DeadlineOutlookTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SF3');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -296,11 +295,7 @@ final class DeadlineOutlookTest extends WebTestCase
 
     private function createVenue(string $clubId, string $seasonId): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($clubId);
-        $venue->setSeasonId($seasonId);
-        $venue->setName('Mateo');
-        $venue->setSource('manual');
+        $venue = $this->newVenue($clubId, $seasonId, 'Mateo');
         $this->em->persist($venue);
         $this->em->flush();
 

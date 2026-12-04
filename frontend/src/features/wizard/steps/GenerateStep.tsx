@@ -108,8 +108,8 @@ export function GenerateStep() {
   // « voir » (A le rend inutile — bug fondateur 2026-08-19).
   const inFlightOverlay = periodMode ? (schedules.find((s) => s.schedulePlanId === periodPlanId && IN_FLIGHT.includes(s.status)) ?? null) : null;
 
-  // §2bis warning: the FIRST overlay freezes the socle (editing the baseline
-  // afterwards destroys the overlays after an explicit confirm). Gated on the
+  // §2bis notice: the FIRST overlay starts from a copy of the socle (editing the
+  // baseline afterwards changes none of its rules, grid or sessions). Gated on the
   // loaded list — an empty in-flight default would flash it for a non-first overlay.
   const isFirstOverlay = periodMode && !schedulesLoading && !schedules.some((s) => !isSeasonPlanType(s.planType));
 
@@ -135,6 +135,8 @@ export function GenerateStep() {
     if (periodMode) {
       void queryClient.invalidateQueries({ queryKey: ["calendar-entries"] });
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
+      // Le crédit d'une génération de période se prend aussi quand la version est prête.
+      void queryClient.invalidateQueries({ queryKey: ["me"] });
     } else {
       // Season : on libère le scheduleId LOCAL (l'écran d'échec/attente se dérive désormais de la
       // LISTE, plus de ce state) et on rafraîchit le solde de crédits.
@@ -370,7 +372,7 @@ export function GenerateStep() {
           ) : null}
           {/* Lancer / transcrire : gestes de gestionnaire, absents pour un Membre (il lit l'écran). */}
           <ManagerOnly>
-          <div className="flex flex-col items-center gap-3 sm:flex-row">
+          <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-center">
             <Button
               size="lg"
               onClick={start}

@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/shared/components/ui/button";
@@ -34,7 +34,8 @@ interface ConfirmDialogProps {
  * Minimal accessible confirmation modal (no dependency): portal + overlay,
  * role="dialog"/aria-modal, Escape + overlay-click cancel, and a simple Tab
  * focus-trap. Le focus initial va au PANNEAU (via `useModalA11y`), pas à un
- * bouton — donc Échap annule sans jamais déclencher une action primaire.
+ * bouton — donc Échap annule sans jamais déclencher une action primaire ; avec
+ * `confirmPhrase`, il va au champ de la phrase.
  * Used for destructive actions (delete venue/constraint, reset club).
  */
 export function ConfirmDialog({
@@ -58,6 +59,15 @@ export function ConfirmDialog({
   const [prevOpen, setPrevOpen] = useState(open);
   // Shared focus-trap + initial focus + focus restoration + Escape (WCAG 2.1.2 / 2.4.3).
   useModalA11y({ ref: panelRef, onClose: onCancel, active: open });
+  // Une phrase à écrire : le focus initial va au champ, pas au panneau (déclaré APRÈS `useModalA11y`, son effet passe
+  // après celui qui focalise le panneau ; il rejoue quand la phrase arrive après l'ouverture).
+  const phraseInputRef = useRef<HTMLInputElement>(null);
+  const hasPhrase = undefined !== confirmPhrase;
+  useEffect(() => {
+    if (open && hasPhrase) {
+      phraseInputRef.current?.focus();
+    }
+  }, [open, hasPhrase]);
 
   // Réinitialiser la saisie à chaque bascule ouvert/fermé : une réouverture repart d'un
   // champ vide, jamais de la phrase déjà validée d'une session précédente. Pattern React
@@ -74,6 +84,9 @@ export function ConfirmDialog({
   const phraseSatisfied =
     undefined === confirmPhrase || phraseInput.trim().toLowerCase() === confirmPhrase.trim().toLowerCase();
   const confirmBlocked = confirmDisabled || !phraseSatisfied;
+  // Grisé, le rouge à demi-opacité devenait illisible : le bouton destructif désactivé passe en
+  // surface neutre, texte plein.
+  const blockedDestructive = destructive ? "disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" : undefined;
 
   // ⚠ Hauteur bornée + contenu défilant : MÊME défaut, MÊME correctif que `modal.tsx`, dont
   // le docblock porte le pourquoi complet. Les deux panneaux sont deux copies du même markup
@@ -103,9 +116,10 @@ export function ConfirmDialog({
           {undefined === confirmPhrase ? null : (
             <div className="mt-4">
               <label htmlFor={phraseInputId} className="block text-sm text-muted-foreground">
-                Tapez «&nbsp;{confirmPhrase}&nbsp;» pour confirmer
+                Écrivez «&nbsp;{confirmPhrase}&nbsp;» pour confirmer.
               </label>
               <input
+                ref={phraseInputRef}
                 id={phraseInputId}
                 type="text"
                 autoComplete="off"
@@ -132,7 +146,7 @@ export function ConfirmDialog({
             </Button>
             <Button
               variant={destructive ? "destructive" : "outline"}
-              className="mt-2 w-full sm:mt-0 sm:mr-auto sm:w-auto"
+              className={cn("mt-2 w-full sm:mt-0 sm:mr-auto sm:w-auto", blockedDestructive)}
               disabled={confirmBlocked}
               onClick={onConfirm}
             >
@@ -144,7 +158,7 @@ export function ConfirmDialog({
             <Button variant="ghost" onClick={onCancel}>
               {cancelLabel}
             </Button>
-            <Button variant={destructive ? "destructive" : "default"} disabled={confirmBlocked} onClick={onConfirm}>
+            <Button variant={destructive ? "destructive" : "default"} className={blockedDestructive} disabled={confirmBlocked} onClick={onConfirm}>
               {confirmLabel}
             </Button>
           </div>

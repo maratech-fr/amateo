@@ -9,7 +9,8 @@ import { renderWithProviders } from "@/test/utils";
 
 import { WizardFooterContext } from "../lib/footerSlot";
 import { WIZARD_TEXTS } from "../texts";
-import type { FfbbSalle, Venue, VenuePayload } from "../api";
+import type { FfbbSalle } from "../api";
+import type { Venue, VenuePayload } from "@/shared/structure/venues";
 
 /**
  * Finitions d'interface (essai d'onboarding, 30/10, points 2 et 12) — ROUGE option A. PROMESSES :
@@ -54,11 +55,11 @@ const venueOf = (over: Partial<Venue> = {}): Venue => ({
   name: "Alpha",
   color: "#3498DB",
   canSplit: false,
-  isActive: true,
   externalRef: null,
   address: null,
   latitude: null,
   longitude: null,
+  externalLabels: [],
   ...over,
 });
 
@@ -80,14 +81,41 @@ const h = vi.hoisted(() => ({
 vi.mock("@/shared/lib/travelStream", () => ({ useTravelStream: () => ({ connected: false, latest: null }) }));
 
 vi.mock("../queries", () => ({
-  useWizardVenues: () => ({ data: h.venues.data, isSuccess: true }),
-  useWizardTeams: () => ({ data: [] }),
-  useWizardCoaches: () => ({ data: [] }),
   useVenueSlots: () => ({ data: [] }),
   useVenueOccupancies: () => ({ data: [] }),
   useCreateVenueOccupancy: () => ({ mutate: vi.fn() }),
   useReservations: () => ({ data: [] }),
   useVenueGeoCheck: () => ({ data: [] }),
+  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateSlot: () => ({ mutate: vi.fn() }),
+  useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteSlot: () => ({ mutate: vi.fn() }),
+  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
+  useFfbbSalles: () => ({ data: { salles: [] } }),
+  useFfbbSallesProches: () => ({ data: { radiusKm: 5, salles: h.nearby.salles }, isError: false }),
+  // Comme le vrai hook : sous 3 caractères la requête est DÉSACTIVÉE (`data` undefined, jamais d'erreur).
+  useFfbbSallesByName: (query: string) => {
+    h.nameQueries.push(query);
+    if (query.trim().length < 3 || "loading" === h.nameSearchState.value) {
+      return { data: undefined, isError: false, isPending: true };
+    }
+    if ("failed" === h.nameSearchState.value) {
+      return { data: undefined, isError: true, isPending: false };
+    }
+    return { data: { postalCode: null, salles: h.nameSearch.salles }, isError: false, isPending: false };
+  },
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: h.venues.data, isSuccess: true }),
   useCreateVenue: () => ({
     mutate: (body: VenuePayload, opts?: { onSuccess?: (created: Venue) => void }) => {
       if (!h.createShouldSucceed.value) {
@@ -116,25 +144,7 @@ vi.mock("../queries", () => ({
     },
     isPending: false,
   }),
-  useLocateVenue: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteVenue: () => ({ mutate: vi.fn() }),
-  useCreateSlot: () => ({ mutate: vi.fn() }),
-  useUpdateSlot: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteSlot: () => ({ mutate: vi.fn() }),
-  useDeletionImpact: () => ({ data: undefined, isPending: false, isError: false }),
-  useFfbbSalles: () => ({ data: { salles: [] } }),
-  useFfbbSallesProches: () => ({ data: { radiusKm: 5, salles: h.nearby.salles }, isError: false }),
-  // Comme le vrai hook : sous 3 caractères la requête est DÉSACTIVÉE (`data` undefined, jamais d'erreur).
-  useFfbbSallesByName: (query: string) => {
-    h.nameQueries.push(query);
-    if (query.trim().length < 3 || "loading" === h.nameSearchState.value) {
-      return { data: undefined, isError: false, isPending: true };
-    }
-    if ("failed" === h.nameSearchState.value) {
-      return { data: undefined, isError: true, isPending: false };
-    }
-    return { data: { postalCode: null, salles: h.nameSearch.salles }, isError: false, isPending: false };
-  },
 }));
 
 vi.mock("@/features/matches/queries", () => ({ useVenueMatchWindows: () => ({ data: [] }) }));
@@ -153,13 +163,15 @@ vi.mock("../store", () => ({
   },
 }));
 
-import { VenuesStep } from "./VenuesStep";
+// Lot 11, T16 : ajouter, renommer, associer un gymnase ne se fait plus que dans « Structure du club » ; la promesse
+// se prouve sur l'éditeur tel que l'ouvre la structure (avant : le Wizard de saison, qui montait le même éditeur).
+import { VenueIdentityEditor } from "@/features/structure/VenueIdentityEditor";
 
 function Harness() {
   const [extra, setExtra] = useState<ReactNode>(null);
   return (
     <WizardFooterContext.Provider value={{ setFooterExtra: setExtra, setSuppressScrollJump: () => {} }}>
-      <VenuesStep />
+      <VenueIdentityEditor structure="edit" canDelete />
       <div>{extra}</div>
       <Toaster />
     </WizardFooterContext.Provider>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +22,7 @@ const noop = () => {};
 // par le bloc `capabilities` SERVEUR, plus par un calcul client. Défaut = une version de
 // travail terminée « ordinaire » ; chaque test surcharge le champ qui porte son scénario.
 // `capabilities: null` force l'absence (réponse d'écriture / cache périmé → fail-closed).
-const DEFAULT_CAPS: ScheduleCapabilities = { canDelete: false, canValidate: true, canRegenerateFrom: true, canLoadLocks: false, versionsDeletedOnValidate: 0, overlaysDroppedOnValidate: 0 };
+const DEFAULT_CAPS: ScheduleCapabilities = { canDelete: false, canValidate: true, canLoad: true, versionsDeletedOnValidate: 0 };
 type ScheduleOver = Partial<Omit<Schedule, "capabilities">> & { capabilities?: Partial<ScheduleCapabilities> | null };
 
 const schedule = (status: Schedule["status"], over: ScheduleOver = {}): Schedule => {
@@ -38,12 +38,14 @@ function renderToolbar(
     disableRegenerate = false,
     slots = false,
     outputCredits = null,
+    onDelete = noop,
   }: {
     embedded?: boolean;
     selectedScheduleId?: string;
     disableRegenerate?: boolean;
     slots?: boolean;
     outputCredits?: { count: number; blocked: boolean } | null;
+    onDelete?: () => void;
   } = {},
 ) {
   return render(
@@ -57,10 +59,9 @@ function renderToolbar(
       onViewMode={noop}
       onRegenerate={noop}
       onValidate={noop}
-      onReopen={noop}
-      onDelete={noop}
-      onRegenerateFrom={noop}
-      onLoadLocks={noop}
+      onRework={noop}
+      onDelete={onDelete}
+      onLoad={noop}
       disableRegenerate={disableRegenerate}
       outputCredits={outputCredits}
       isGenerating={false}
@@ -112,10 +113,9 @@ describe("PlanningToolbar — 4e vue « Par jour » (P2-33)", () => {
         onViewMode={onViewMode}
         onRegenerate={noop}
         onValidate={noop}
-        onReopen={noop}
+        onRework={noop}
         onDelete={noop}
-        onRegenerateFrom={noop}
-        onLoadLocks={noop}
+        onLoad={noop}
         isGenerating={false}
         actionBusy={false}
         embedded
@@ -252,10 +252,9 @@ describe("PlanningToolbar — schedule lifecycle (N3)", () => {
         onViewMode={noop}
         onRegenerate={noop}
         onValidate={noop}
-        onReopen={noop}
+        onRework={noop}
         onDelete={noop}
-        onRegenerateFrom={noop}
-        onLoadLocks={noop}
+        onLoad={noop}
         isGenerating={false}
         actionBusy
         embedded
@@ -272,46 +271,45 @@ describe("PlanningToolbar — schedule lifecycle (N3)", () => {
     expect(screen.getByRole("button", { name: "Régénérer" })).toBeDisabled();
   });
 
-  it("hides « Charger cette version » on a pre-D2 version with no structure photo (server: canRegenerateFrom:false)", () => {
-    renderToolbar(schedule("COMPLETED", { hasStructurePhoto: false, capabilities: { canRegenerateFrom: false } }));
+  it("hides « Charger cette version » on a pre-D2 version with no structure photo (server: canLoad:false)", () => {
+    renderToolbar(schedule("COMPLETED", { hasStructurePhoto: false, capabilities: { canLoad: false } }));
     expect(screen.queryByRole("button", { name: /charger cette version/i })).not.toBeInTheDocument();
   });
 
-  it("V1bis — offre « Charger cette version » sur une version de PÉRIODE quand le serveur l'autorise (canLoadLocks)", () => {
+  it("V1bis — offre « Charger cette version » sur une version de PÉRIODE quand le serveur l'autorise (canLoad)", () => {
     // Une version d'overlay (plan de période) terminée, non source, plan non validé : le serveur
-    // dit canLoadLocks:true, et le socle n'a pas lieu d'être (canRegenerateFrom:false, période-only).
-    renderToolbar(schedule("COMPLETED", { planType: "HOLIDAY", schedulePlanId: "period-plan", capabilities: { canRegenerateFrom: false, canLoadLocks: true } }));
+    // dit canLoad:true.
+    renderToolbar(schedule("COMPLETED", { planType: "HOLIDAY", schedulePlanId: "period-plan", capabilities: { canLoad: true } }));
     expect(screen.getByRole("button", { name: /charger cette version/i })).toBeEnabled();
   });
 
-  it("V1bis — cacher « Charger » sur une version de période quand elle est DÉJÀ la source (canLoadLocks:false)", () => {
-    renderToolbar(schedule("COMPLETED", { planType: "HOLIDAY", schedulePlanId: "period-plan", capabilities: { canRegenerateFrom: false, canLoadLocks: false } }));
+  it("V1bis — cacher « Charger » sur une version de période quand elle est DÉJÀ la source (canLoad:false)", () => {
+    renderToolbar(schedule("COMPLETED", { planType: "HOLIDAY", schedulePlanId: "period-plan", capabilities: { canLoad: false } }));
     expect(screen.queryByRole("button", { name: /charger cette version/i })).not.toBeInTheDocument();
   });
 
-  it("V1bis — le clic sur « Charger » (période) déclenche onLoadLocks", async () => {
+  it("V1bis — le clic sur « Charger » (période) déclenche onLoad", async () => {
     const user = userEvent.setup();
-    const onLoadLocks = vi.fn();
+    const onLoad = vi.fn();
     render(
       <PlanningToolbar
-        schedules={[schedule("COMPLETED", { planType: "HOLIDAY", schedulePlanId: "period-plan", capabilities: { canRegenerateFrom: false, canLoadLocks: true } })]}
+        schedules={[schedule("COMPLETED", { planType: "HOLIDAY", schedulePlanId: "period-plan", capabilities: { canLoad: true } })]}
         selectedScheduleId="s1"
         onSelectSchedule={noop}
         viewMode="gymnase"
         onViewMode={noop}
         onRegenerate={noop}
         onValidate={noop}
-        onReopen={noop}
+        onRework={noop}
         onDelete={noop}
-        onRegenerateFrom={noop}
-        onLoadLocks={onLoadLocks}
+        onLoad={onLoad}
         isGenerating={false}
         actionBusy={false}
         embedded
       />,
     );
     await user.click(screen.getByRole("button", { name: /charger cette version/i }));
-    expect(onLoadLocks).toHaveBeenCalledTimes(1);
+    expect(onLoad).toHaveBeenCalledTimes(1);
   });
 
   it("hides Supprimer on the version in force — whether the SEASON plan points at it or its own plan does", () => {
@@ -361,7 +359,7 @@ describe("PlanningToolbar — schedule lifecycle (N3)", () => {
     // La sortie symétrique de Valider : /planning porte Rouvrir, qui mène au wizard étape
     // Génération. Falsification : en embedded, ce même isChosen ne montre PLUS Rouvrir.
     renderToolbar(schedule("COMPLETED", { isChosen: true }), { embedded: false });
-    expect(screen.getByRole("button", { name: /rouvrir/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retravailler" })).toBeInTheDocument();
   });
 
   it("n'affiche le score du solveur NULLE PART, embedded compris (P4-39)", () => {
@@ -399,6 +397,25 @@ describe("PlanningToolbar — version chargée", () => {
   describe("supprimer : la confirmation nomme la version qui prend le relais", () => {
     const deletable = { canDelete: true } as Partial<ScheduleCapabilities>;
     const openDelete = async () => userEvent.setup().click(screen.getByRole("button", { name: "Supprimer cette version" }));
+
+    /** Lot 6 Restes, B2-1 : supprimer une version ne part qu'après la confirmation — ni au clic sur la corbeille, ni à l'annulation. */
+    it("la suppression d'une version ne part qu'après la confirmation", async () => {
+      const onDelete = vi.fn();
+      const user = userEvent.setup();
+      renderToolbar([older({ capabilities: deletable }), loaded()], { onDelete });
+
+      await user.click(screen.getByRole("button", { name: "Supprimer cette version" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(onDelete).not.toHaveBeenCalled();
+
+      await user.click(within(dialog).getByRole("button", { name: "Annuler" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(onDelete).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Supprimer cette version" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Supprimer" }));
+      expect(onDelete).toHaveBeenCalledTimes(1);
+    });
 
     it("la version chargée de saison : la dernière terminée restante est nommée, jamais une version en échec", async () => {
       renderToolbar(
@@ -447,7 +464,7 @@ describe("PlanningToolbar — version chargée", () => {
   });
 
   it.each(["Cette version n'a pas de photo.", "Cette version est antérieure à SM2.", "Cette version a été générée quand SM1 avait un autre niveau."])("« Charger » est grisé et dit le motif du serveur : %s", (reason) => {
-    renderToolbar([older({ capabilities: { canRegenerateFrom: false, regenerateFromBlockedReason: reason } as Partial<ScheduleCapabilities> }), loaded()]);
+    renderToolbar([older({ capabilities: { canLoad: false, loadBlockedReason: reason } as Partial<ScheduleCapabilities> }), loaded()]);
     const load = screen.getByRole("button", { name: /Charger cette version/ });
     expect(load).toHaveAttribute("aria-disabled", "true");
     expect(load).toHaveAttribute("title", reason);
@@ -457,7 +474,7 @@ describe("PlanningToolbar — version chargée", () => {
   // comptent pas (visibleTextOccurrences). Une seule ligne pour toute la barre, pas un texte par bouton.
   describe("le motif en clair", () => {
     const REASON = "Cette version n'a pas de photo.";
-    const unloadable = () => older({ capabilities: { canValidate: false, canEdit: false, editBlockedReason: "not_loaded_version", canRegenerateFrom: false, regenerateFromBlockedReason: REASON } as Partial<ScheduleCapabilities> });
+    const unloadable = () => older({ capabilities: { canValidate: false, canEdit: false, editBlockedReason: "not_loaded_version", canLoad: false, loadBlockedReason: REASON } as Partial<ScheduleCapabilities> });
 
     it("version non chargée : une ligne visible dit pourquoi la barre est grisée", () => {
       renderToolbar([older(), loaded()]);
@@ -468,7 +485,7 @@ describe("PlanningToolbar — version chargée", () => {
       const period = { planType: "HOLIDAY", schedulePlanId: "ete-plan", isLiveContext: false } as const;
       renderToolbar(
         [
-          schedule("COMPLETED", { id: "p1", createdAt: "2026-01-01T09:00:00+00:00", ...period, capabilities: { canValidate: false, canRegenerateFrom: false, canLoadLocks: true, canEdit: false, editBlockedReason: "not_loaded_version" } as Partial<ScheduleCapabilities> }),
+          schedule("COMPLETED", { id: "p1", createdAt: "2026-01-01T09:00:00+00:00", ...period, capabilities: { canValidate: false, canLoad: true, canEdit: false, editBlockedReason: "not_loaded_version" } as Partial<ScheduleCapabilities> }),
           schedule("COMPLETED", { id: "p2", createdAt: "2026-02-01T09:00:00+00:00", ...period, isLockSource: true, capabilities: { canEdit: true, editBlockedReason: null } as Partial<ScheduleCapabilities> }),
         ],
         { selectedScheduleId: "p1" },
@@ -497,7 +514,7 @@ describe("PlanningToolbar — version chargée", () => {
     });
 
     it("version non terminée : aucune ligne, il n'y a rien à charger", () => {
-      renderToolbar([schedule("FAILED", { id: "s3", createdAt: "2026-03-01T09:00:00+00:00", isLiveContext: false, capabilities: { canValidate: false, canRegenerateFrom: false, canEdit: false, editBlockedReason: "not_loaded_version" } as Partial<ScheduleCapabilities> }), loaded()], { selectedScheduleId: "s3" });
+      renderToolbar([schedule("FAILED", { id: "s3", createdAt: "2026-03-01T09:00:00+00:00", isLiveContext: false, capabilities: { canValidate: false, canLoad: false, canEdit: false, editBlockedReason: "not_loaded_version" } as Partial<ScheduleCapabilities> }), loaded()], { selectedScheduleId: "s3" });
       expect(visibleTextOccurrences(PLANNING_TEXTS.notLoadedToolbarLine)).toHaveLength(0);
     });
 
@@ -521,7 +538,7 @@ describe("PlanningToolbar — Membre (consultation)", () => {
 
   it("lit, change de vue et exporte, sans aucun geste de cycle de vie", () => {
     session.canManage = false;
-    renderToolbar(schedule("COMPLETED", { capabilities: { canDelete: true, canValidate: true, canLoadLocks: true } }), { slots: true });
+    renderToolbar(schedule("COMPLETED", { capabilities: { canDelete: true, canValidate: true, canLoad: true } }), { slots: true });
     expect(screen.getByRole("button", { name: "Par gymnase" })).toBeInTheDocument();
     expect(screen.getByText("EXPORT")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Régénérer/ })).not.toBeInTheDocument();

@@ -12,9 +12,14 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\TeamCoach;
 use App\Entity\TeamMatchHabit;
 use App\Entity\VenueMatchWindow;
+use App\Enum\CompetitionType;
 use App\Enum\ConflictPersonRole;
 use App\Enum\FixtureHomeAway;
 use App\Enum\TeamLevel;
+use App\Matches\ConflictType;
+use App\Matches\CupKickoffRule;
+use App\Matches\EngagementView;
+use App\Matches\FederalFollowUp;
 use App\Service\Conflicts\ConflictMoments;
 use App\Service\Conflicts\DayHoldings;
 use App\Service\Conflicts\PersonConflicts;
@@ -113,7 +118,11 @@ use DateTimeImmutable;
  *   day/kickoff sit outside every resolved league window (same
  *   LeagueEnvelopeResolver join as the solver). A team unmapped FOR LACK OF A
  *   LEVEL is no longer silent — it is named by TEAM_LEVEL_MISSING (P4-288); a team
- *   that HAS a level but no declared window still stays silent here.
+ *   that HAS a level but no declared window still stays silent here. A CUP is never
+ *   judged against the league (lot 7 PR 4b).
+ * - CUP_KICKOFF_OUT_OF_HOURS (3, lot 7 PR 4b): a placed HOME cup whose kickoff sits
+ *   outside 08:00–21:00 (bounds included, any day, public holiday included —
+ *   {@see CupKickoffRule}). Manual placement stays PERMITTED.
  * - CLUB_RULE_VIOLATION (3, P4-272 ③): a placed HOME fixture whose kickoff violates
  *   a HARD club match rule covering the match day. HARD rules ONLY (a PREFERRED rule
  *   never makes a violation); friendlies exempt (like the league envelope). Manual
@@ -172,7 +181,8 @@ final class MatchConflictDetector
      * sont PURES/stateless et instanciées ici : la façade {@see detect()} monte les
      * vues/fixtures et leur délègue chaque famille. Instanciées en interne (et non
      * injectées) pour garder le constructeur à 3 arguments — le test unitaire
-     * `MatchConflictDetectorTest` construit le détecteur à la main et ne doit pas changer.
+     * `MatchConflictDetectorTest` construit le détecteur à la main et ne doit pas changer. La porte du suivi
+     * fédéral, facultative, leur est passée : sans elle (ce test), le stade servi d'un match est son placement.
      */
     private readonly VenueConflicts $venueConflicts;
 
@@ -184,9 +194,10 @@ final class MatchConflictDetector
         private readonly MatchFootprint $footprint,
         private readonly EffectiveScheduleResolver $effectiveScheduleResolver,
         private readonly AwayKickoffEstimator $awayKickoffEstimator,
+        private readonly ?FederalFollowUp $followUp = null,
     ) {
-        $this->venueConflicts = new VenueConflicts($this->effectiveScheduleResolver);
-        $this->ruleWindowConflicts = new RuleWindowConflicts;
+        $this->venueConflicts = new VenueConflicts($this->effectiveScheduleResolver, $this->followUp);
+        $this->ruleWindowConflicts = new RuleWindowConflicts($this->followUp);
         $this->personConflicts = new PersonConflicts($this->effectiveScheduleResolver);
     }
 
@@ -392,7 +403,7 @@ final class MatchConflictDetector
      * @param list<TeamMatchHabit>                                                                                   $habits                  scoped habitual windows (estimation source)
      * @param list<VenueMatchWindow>                                                                                 $matchWindows            scoped access windows (ACCESS_WINDOW_LOST)
      * @param array<string, list<LeagueWindowInterface>>                                                             $envelope                teamId → resolved league windows ([] = unmapped)
-     * @param list<Competition>                                                                                      $competitions            scoped competitions (COMPETITION_INCOMPLETE — severity 6 alerte / 7 info)
+     * @param list<array{competition: Competition, engagements: list<EngagementView>}>                               $competitions            scoped competitions and their engagements (COMPETITION_INCOMPLETE — severity 6 alerte / 7 info)
      * @param array<string, MatchDurationProfile>                                                                    $profilesByTeam          teamId → match duration profile (P2-54 RMM-9); a team absent falls back to MatchDurationProfile::fallback()
      * @param array<string, int>                                                                                     $roundTripByFixtureId
      *                                                                                                                                        fixtureId → round-trip car travel minutes (P2-54 RMM-9 PR-3, AWAY only); absent = 0
@@ -465,6 +476,8 @@ final class MatchConflictDetector
         array $groupsBySchedule = [],
         array $closedDatesByVenue = [],
     ): array {
+        // Le stade servi de chaque match (suivi fédéral) se lit en une lecture pour tout le radar.
+        $this->followUp?->prime($fixtures);
         // Two person maps by team. Coaches carry a role (MAIN/ASSISTANT, worst
         // engagement wins, cadrage §8); active players carry PLAYER. Kept apart
         // because the training side reads coaches and players differently (an
@@ -537,13 +550,27 @@ final class MatchConflictDetector
             }
         }
         $personViews = array_values(array_filter($views, static fn (array $view): bool => [] !== $view['personIds']));
+        // Lot 7, PR 4a — un amical est un match d'une compétition AMICALE : exempté de l'enveloppe de ligue, des
+        // règles du club et des interdictions de gymnase, signalé sur un créneau de match.
+        // Lot 7, PR 4b — une coupe n'a pas de fenêtre de ligue : elle obéit à sa seule règle de coup d'envoi.
+        $friendlyIds = [];
+        $cupIds = [];
+        foreach ($competitions as ['competition' => $competition]) {
+            if ($competition->getCompetitionType()->isFriendly()) {
+                $friendlyIds[$competition->getId()] = true;
+            }
+            if (CompetitionType::CUP === $competition->getCompetitionType()) {
+                $cupIds[$competition->getId()] = true;
+            }
+        }
         $holdings = new DayHoldings($personViews, $roleByTeamPerson, $this->effectiveScheduleResolver, $seasonScheduleId, $activePeriods, $slotsBySchedule, $coachUnavailabilities, $publicHolidays, $wizardBlockedBySchedule, $groupsBySchedule, closedDatesByVenue: $closedDatesByVenue);
 
         return [
             ...$this->venueConflicts->venueOverlapConflicts($views),
-            ...$this->ruleWindowConflicts->leagueWindowViolations($activeFixtures, $envelope, $publicHolidays),
-            ...$this->ruleWindowConflicts->clubRuleViolations($activeFixtures, $clubRules),
-            ...$this->venueConflicts->teamVenueForbiddenConflicts($activeFixtures, $forbiddenVenuesByTeam),
+            ...$this->ruleWindowConflicts->leagueWindowViolations($activeFixtures, $envelope, $publicHolidays, $friendlyIds + $cupIds),
+            ...$this->ruleWindowConflicts->cupKickoffViolations($activeFixtures, $cupIds),
+            ...$this->ruleWindowConflicts->clubRuleViolations($activeFixtures, $clubRules, $friendlyIds),
+            ...$this->venueConflicts->teamVenueForbiddenConflicts($activeFixtures, $forbiddenVenuesByTeam, $friendlyIds),
             ...$this->personConflicts->matchMatchConflicts($personViews, $roleByTeamPerson, $coachUnavailabilities, $holdings),
             ...$this->personConflicts->matchTrainingConflicts($personViews, $coachesByTeam, $playersByTeam, $roleByTeamPerson, $seasonScheduleId, $activePeriods, $slotsBySchedule, $coachUnavailabilities, $publicHolidays, $holdings, $closedDatesByVenue),
             // Chantier H volet matchs (amendement b) — coup d'envoi dans l'indispo DÉCLARÉE d'un
@@ -555,7 +582,7 @@ final class MatchConflictDetector
             ...$this->venueConflicts->venueTrainingOverlapConflicts($views, $seasonScheduleId, $activePeriods, $slotsBySchedule, $publicHolidays, $closedDatesByVenue),
             ...$this->competitionIncompleteItems($fixtures, $competitions, $deadlineByCompetition, $clubToday),
             ...$this->awayNoFootprintItems($activeFixtures, $habitByTeamDay, $levelByTeam),
-            ...$this->friendlyOnMatchSlotConflicts($views, $fixtures, $matchWindows, $publicHolidays),
+            ...$this->friendlyOnMatchSlotConflicts($views, $fixtures, $matchWindows, $friendlyIds, $publicHolidays),
             // P4-288 — ajouté EN FIN pour que le $conflicts[0] des familles plus graves
             // reste inchangé : une info repliée (sévérité 7), jamais une alerte en tête.
             ...$this->teamLevelMissingItems($activeFixtures, $levelByTeam),
@@ -660,7 +687,7 @@ final class MatchConflictDetector
             }
             $seen[$teamId] = true;
             $items[] = [
-                'type' => 'TEAM_LEVEL_MISSING',
+                'type' => ConflictType::TEAM_LEVEL_MISSING->value,
                 'severity' => 7,
                 'teamId' => $teamId,
             ];
@@ -670,7 +697,7 @@ final class MatchConflictDetector
     }
 
     /**
-     * Severity 5 (« À surveiller ») — a placed HOME FRIENDLY (competitionId null,
+     * Severity 5 (« À surveiller ») — a placed HOME FRIENDLY (a FRIENDLY competition,
      * venue + kickoff) sitting on a match slot. The solver no longer places
      * friendlies (P4-193) and their manual placement is FREE: this ALERTS, it
      * never blocks (founder decision, 2026-09-10). ONE item per fixture, carrying
@@ -692,17 +719,18 @@ final class MatchConflictDetector
      * @param list<FixtureView>      $views
      * @param list<Fixture>          $fixtures
      * @param list<VenueMatchWindow> $matchWindows
+     * @param array<string, true>    $friendlyIds    les compétitions amicales
      * @param list<string>           $publicHolidays dates fériées (Y-m-d)
      *
      * @return list<array<string, mixed>>
      */
-    private function friendlyOnMatchSlotConflicts(array $views, array $fixtures, array $matchWindows, array $publicHolidays = []): array
+    private function friendlyOnMatchSlotConflicts(array $views, array $fixtures, array $matchWindows, array $friendlyIds, array $publicHolidays = []): array
     {
         // Weekends (key = the Saturday's date) where a NON-friendly match is
         // played, on the Saturday or the Sunday. Friday does not count.
         $matchWeekends = [];
         foreach ($fixtures as $fixture) {
-            if (null === $fixture->getCompetitionId()) {
+            if (isset($friendlyIds[(string) $fixture->getCompetitionId()])) {
                 continue;
             }
             $weekendKey = $this->weekendSaturdayKey($fixture->getMatchDate());
@@ -714,7 +742,7 @@ final class MatchConflictDetector
         $conflicts = [];
         foreach ($views as $view) {
             $fixture = $view['fixture'];
-            if (null !== $fixture->getCompetitionId()
+            if (!isset($friendlyIds[(string) $fixture->getCompetitionId()])
                 || FixtureHomeAway::HOME !== $fixture->getHomeAway()
                 || null === $fixture->getVenueId()
                 || !$fixture->getKickoffTime() instanceof DateTimeImmutable
@@ -748,10 +776,10 @@ final class MatchConflictDetector
             }
 
             $conflict = [
-                'type' => 'FRIENDLY_ON_MATCH_SLOT',
+                'type' => ConflictType::FRIENDLY_ON_MATCH_SLOT->value,
                 'severity' => 5,
                 'reasons' => $reasons,
-                'fixture' => ConflictMoments::bareFixtureView($fixture),
+                'fixture' => ConflictMoments::bareFixtureView($fixture, $this->followUp),
             ];
             if (\in_array('MATCH_SLOT_WINDOW', $reasons, true)) {
                 $conflict['venueId'] = $fixture->getVenueId();
@@ -808,9 +836,9 @@ final class MatchConflictDetector
      *  - 0 < n < 2×adv, n ≠ adv ⇒ échéance de saisie dépassée : ALERTE (6, INCOHERENT) ;
      *    sinon (pas dépassée, ou inconnue) : INFO discrète (severity 7, PENDING, repliée).
      *
-     * @param list<Fixture>                    $fixtures
-     * @param list<Competition>                $competitions
-     * @param array<string, DateTimeImmutable> $deadlineByCompetition competitionId → échéance de saisie effective
+     * @param list<Fixture>                                                            $fixtures
+     * @param list<array{competition: Competition, engagements: list<EngagementView>}> $competitions
+     * @param array<string, DateTimeImmutable>                                         $deadlineByCompetition competitionId → échéance de saisie effective
      *
      * @return list<array<string, mixed>>
      */
@@ -826,49 +854,51 @@ final class MatchConflictDetector
 
         $today = $clubToday?->format('Y-m-d');
         $items = [];
-        foreach ($competitions as $competition) {
-            $expected = $competition->getExpectedMatchdays();
-            if (null === $expected) {
-                continue; // pas d'appariement (ou coupe) → aucune base de cohérence
-            }
-            $exempts = 0;
-            foreach ($competition->getFfbbPouleOpponents() ?? [] as $opponentName) {
-                if (false !== stripos($opponentName, 'exempt')) {
-                    ++$exempts;
+        foreach ($competitions as ['competition' => $competition, 'engagements' => $engagements]) {
+            foreach ($engagements as $engagement) {
+                $expected = $engagement->expectedMatchdays;
+                if (null === $expected) {
+                    continue; // pas d'appariement (ou coupe) → aucune base de cohérence
                 }
-            }
-            $adv = intdiv($expected, 2) - $exempts;
-            if ($adv < 1) {
-                continue;
-            }
-            $n = $countByCompetition[$competition->getId()] ?? 0;
-            if (0 === $n || $n === $adv || $n === 2 * $adv) {
-                continue; // phase pas sortie, aller simple ou aller-retour : cohérent
-            }
+                $exempts = 0;
+                foreach ($engagement->ffbbPouleOpponents ?? [] as $opponentName) {
+                    if (false !== stripos($opponentName, 'exempt')) {
+                        ++$exempts;
+                    }
+                }
+                $adv = intdiv($expected, 2) - $exempts;
+                if ($adv < 1) {
+                    continue;
+                }
+                $n = $countByCompetition[$competition->getId()] ?? 0;
+                if (0 === $n || $n === $adv || $n === 2 * $adv) {
+                    continue; // phase pas sortie, aller simple ou aller-retour : cohérent
+                }
 
-            if ($n > 2 * $adv) {
-                $reason = 'OVER';
-                $severity = 6;
-            } else {
-                $deadline = $deadlineByCompetition[$competition->getId()] ?? null;
-                $passed = $deadline instanceof DateTimeImmutable && null !== $today && $deadline->format('Y-m-d') < $today;
-                $reason = $passed ? 'INCOHERENT' : 'PENDING';
-                $severity = $passed ? 6 : 7;
-            }
+                if ($n > 2 * $adv) {
+                    $reason = 'OVER';
+                    $severity = 6;
+                } else {
+                    $deadline = $deadlineByCompetition[$competition->getId()] ?? null;
+                    $passed = $deadline instanceof DateTimeImmutable && null !== $today && $deadline->format('Y-m-d') < $today;
+                    $reason = $passed ? 'INCOHERENT' : 'PENDING';
+                    $severity = $passed ? 6 : 7;
+                }
 
-            $items[] = [
-                'type' => 'COMPETITION_INCOMPLETE',
-                'severity' => $severity,
-                'reason' => $reason,
-                'competitionId' => $competition->getId(),
-                'competitionName' => $competition->getName(),
-                'teamId' => $competition->getTeamId(),
-                'imported' => $n,
-                // `expected` = la cible ALLER-RETOUR, adversaires réels exclus des exempts
-                // (2×adv) : le front dérive l'aller simple (adv = expected/2) et compose le
-                // message FR par `reason`. Corrige l'ancienne valeur qui comptait les exempts.
-                'expected' => 2 * $adv,
-            ];
+                $items[] = [
+                    'type' => ConflictType::COMPETITION_INCOMPLETE->value,
+                    'severity' => $severity,
+                    'reason' => $reason,
+                    'competitionId' => $competition->getId(),
+                    'competitionName' => $competition->getName(),
+                    'teamId' => $engagement->teamId,
+                    'imported' => $n,
+                    // `expected` = la cible ALLER-RETOUR, adversaires réels exclus des exempts
+                    // (2×adv) : le front dérive l'aller simple (adv = expected/2) et compose le
+                    // message FR par `reason`. Corrige l'ancienne valeur qui comptait les exempts.
+                    'expected' => 2 * $adv,
+                ];
+            }
         }
 
         return $items;
@@ -903,9 +933,9 @@ final class MatchConflictDetector
                 continue;
             }
             $items[] = [
-                'type' => 'AWAY_NO_FOOTPRINT',
+                'type' => ConflictType::AWAY_NO_FOOTPRINT->value,
                 'severity' => 7,
-                'fixture' => ConflictMoments::bareFixtureView($fixture),
+                'fixture' => ConflictMoments::bareFixtureView($fixture, $this->followUp),
             ];
         }
 

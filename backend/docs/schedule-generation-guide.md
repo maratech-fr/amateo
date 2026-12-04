@@ -133,11 +133,11 @@ Remplace `a1b2c3d4-...` par l'UUID retourné à l'étape précédente.
 
 ### Ce qui peut être refusé tout de suite
 
-Plusieurs gardes s'arrêtent **avant** la mise en file : rien n'est créé, aucun diagnostic n'est écrit, tu reçois l'erreur dans la réponse. Les trois du tableau sont les plus fréquents en dev ; s'y ajoutent les **caps métier par club** (offres/quotas/crédits — gardés par `Security/ClubQuotaTest` et `Security/PlanEntitlementsTest`) et, pour une génération de PÉRIODE, `SocleGuard` (pas de solve de période sans socle EN VIGUEUR — ADR-0002).
+Plusieurs gardes s'arrêtent **avant** la mise en file : rien n'est créé, aucun diagnostic n'est écrit, tu reçois l'erreur dans la réponse. Les trois du tableau sont les plus fréquents en dev ; s'y ajoutent les **caps métier par club** (offres/quotas/crédits — gardés par `Security/ClubQuotaTest` et `Security/PlanEntitlementsTest`) ; le refus « crédits épuisés » (403, club Découverte à sec) se juge au contrôle central avant la mise en file, mais le crédit ne se prend qu'à l'obtention de la version, dans la transaction du résultat — une génération qui échoue n'en coûte aucun et, pour une génération de PÉRIODE, `SocleGuard` (pas de solve de période sans socle EN VIGUEUR — ADR-0002).
 
 | Code | Cause | Que faire |
 |------|-------|-----------|
-| **409** | La version est celle que son plan **pointe** — c'est le planning en vigueur | La rouvrir d'abord : `POST /api/schedules/{id}/reopen` |
+| **409** | La version est celle que son plan **pointe** — c'est le planning en vigueur | La retravailler d'abord : `POST /api/schedules/{id}/rework` |
 | **422** | `GenerationComplexityGuard` : le problème dépasse les plafonds anti-DoS (A10) | Réduire le périmètre. Les plafonds valent ~10× un gros club FFBB : les franchir signale une donnée aberrante |
 | **422** | `OrphanPinGuard` : un verrou ou une réservation ne correspond plus à aucun créneau de la grille de période | Le message nomme le gymnase et le jour — redéfinis les créneaux, ou retire l'épinglage |
 
@@ -310,7 +310,7 @@ Le cycle compte **cinq** statuts :
 - `COMPLETED` peut repasser à `PENDING` si tu demandes une nouvelle génération (les anciens créneaux non verrouillés sont remplacés).
 - `FAILED` peut repasser à `PENDING` après correction des contraintes.
 - Seul le worker peut écrire `GENERATING`, `COMPLETED` ou `FAILED`.
-- La version que son plan **pointe** est le planning en vigueur : elle **bloque `POST /generate` en 409** — il faut d'abord la **rouvrir** (dépointer, `POST /api/schedules/{id}/reopen`).
+- La version que son plan **pointe** est le planning en vigueur : elle **bloque `POST /generate` en 409** — il faut d'abord la **retravailler** (`POST /api/schedules/{id}/rework`, copie de travail ; la version validée reste en vigueur).
 
 ---
 
@@ -675,14 +675,14 @@ noms de classes exacts : [`generation-flow.md`](generation-flow.md) §1 « Vue d
 ### Injection du placement précédent (après le hash de snapshot)
 
 Entre la construction du payload et l'appel au moteur (`generation-flow.md` §3b/§3c),
-`GenerateScheduleHandler` greffe un bloc `previousAssignments` (terme de **stabilité** moteur : à score égal, le
+`EngineRequestComposer` greffe un bloc `previousAssignments` (terme de **stabilité** moteur : à score égal, le
 solveur garde une équipe sur son créneau précédent plutôt que d'en tirer un autre au hasard —
 avec en plus une **proximité** de poids 9 dans le placement lui-même : une règle saisie ≥ 10
 prime, le confort interne cède, ADR-0001) —
 **après** avoir figé `snapshotData`/`snapshotHash`, jamais avant :
 
-1. Le payload est construit et **caché** par club+saison (`ScheduleConstraintBuilder::buildForClubSeason`/`buildForPeriodPlan`) et son hash (`snapshotHash`, comparé à l'empreinte de structure servie par `GET /api/schedule_plans/{id}/structure-hash` pour griser « Régénérer » et afficher le bandeau « à régénérer » — P4-266) est calculé.
-2. **Ensuite seulement**, `GenerateScheduleHandler::resolvePreviousAssignmentSlots()` retrouve la source : la version explicitement **regardée** (`GenerateScheduleMessage::sourceScheduleId`, posé par `RegenerateController` — « Régénérer » depuis une version précise) sinon la dernière version `COMPLETED` du **même** plan (`/generate` initial, qui ne connaît pas de source), sinon rien (première génération). La source est toujours de la même lignée que `schedule.schedulePlanId` (ADR-0002 — jamais le socle sous un overlay).
+1. Le payload est construit par `ScheduleConstraintBuilder::buildForPlan` (le plan de saison est **caché** par club+saison, une période jamais) et son hash (`snapshotHash`, comparé à l'empreinte de structure servie par `GET /api/schedule_plans/{id}/structure-hash` pour griser « Régénérer » et afficher le bandeau « à régénérer » — P4-266) est calculé.
+2. **Ensuite seulement**, `EngineRequestComposer::resolvePreviousAssignmentSlots()` retrouve la source : la version explicitement **regardée** (`GenerateScheduleMessage::sourceScheduleId`, posé par `RegenerateController` — « Régénérer » depuis une version précise) sinon la dernière version `COMPLETED` du **même** plan (`/generate` initial, qui ne connaît pas de source), sinon rien (première génération). La source est toujours de la même lignée que `schedule.schedulePlanId` (ADR-0002 — jamais le socle sous un overlay).
 3. `ScheduleConstraintBuilder::withPreviousAssignments()` sérialise les créneaux de la source (`{teamId, venueId, dayOfWeek, startTime}`, HARD compris — un créneau HARD n'a pas de variable côté solveur, le terme de stabilité le saute sans double paiement) et les ajoute au payload **déjà construit**, sans toucher `snapshotData`/`snapshotHash`.
 
 Pourquoi cet ordre est **la seule option correcte** : le précédent est une préférence de
@@ -696,13 +696,13 @@ chaque régénération, dé-grisant le bouton « Régénérer » en permanence e
 
 Le précédent ci-dessus est une préférence SOFT : un verrou HARD (épingle de work-loop) est une
 AUTRE mécanique, qui ne passe PAS par `previousAssignments`. Sur un plan de **SAISON**,
-`ScheduleConstraintBuilder::buildForClubSeason` lit ses `ScheduleSlotTemplate` par club+saison
-(`findBaseSlotTemplates`, pas par version) — les verrous HARD de saison survivent donc à
-« Régénérer » sans mécanisme dédié. Sur un plan de **PÉRIODE**, les `ScheduleSlotTemplate` sont
+`ScheduleConstraintBuilder::buildForPlan` lit les `ScheduleSlotTemplate` d'UNE version (la version
+chargée, ou celle que `versionId` nomme : la source explicite d'une régénération) — pas de greffe dédiée
+au socle. Sur un plan de **PÉRIODE**, les `ScheduleSlotTemplate` sont
 scopés PAR VERSION ; une version créée par « Régénérer » est **NUE** (aucun slotTemplate propre),
 donc sans greffe explicite ses verrous HARD se perdaient.
 
-`ScheduleConstraintBuilder::buildForPeriodPlan` greffe donc les verrous HARD de la version
+`ScheduleConstraintBuilder::buildForPlan` (branche période) greffe donc les verrous HARD de la version
 **SOURCE** du plan (`SchedulePlanProvisioner::lockSourceScheduleIdOfPlan` — maison unique) sur les
 `slotTemplates` déjà sérialisés, en forme **CANONIQUE** : `id` dérivé du placement
 (`team:venue:jour:HH:MM`, jamais l'id de ligne — sinon il diverge d'une version à l'autre et fait
@@ -714,10 +714,10 @@ La version SOURCE d'un plan (SEASON comme PÉRIODE) est le pointeur
 `schedule_plan.lock_source_schedule_id` s'il désigne une version `COMPLETED` existante du même
 plan, sinon sa dernière version `COMPLETED`. Le pointeur se pose de deux façons : automatiquement
 (`GenerateScheduleHandler` re-pointe sur chaque version qui vient de `COMPLETED` — hors plan
-SEASON, qui n'utilise pas ce pointeur) ou par « Charger » (`POST /api/schedules/{id}/load-locks`,
-`LoadLocksController`, réservé à un plan de PÉRIODE non validé). « Régénérer » repart donc
+SEASON, qui n'utilise pas ce pointeur) ou par « Charger » (`POST /api/schedules/{id}/load`,
+`LoadVersionController`, tout plan non validé). « Régénérer » repart donc
 TOUJOURS de cette source ; si le gestionnaire regarde une AUTRE version, le front confirme avant
-(`PlanningPage.tsx`).
+(`frontend/src/features/planning/PlanningDialogs.tsx`).
 
 À l'enregistrement du résultat du moteur, `ScheduleResultImporter` restaure l'origine `MANUAL` d'un
 verrou HARD hérité de la source (il ressortait en `UNKNOWN`, faussant le compteur « verrous posés »
@@ -739,7 +739,7 @@ la grille.
 | Lister les diagnostics | GET | `/api/schedule_diagnostics?scheduleId={id}` | — |
 | Exporter le PDF | POST | `/api/schedules/{id}/export-pdf` | Header `Authorization: Bearer <jwt>` |
 | Exporter le tableur | POST | `/api/schedules/{id}/export-xlsx` | Header `Authorization: Bearer <jwt>` |
-| Rouvrir (dépointer) une version | POST | `/api/schedules/{id}/reopen` | Header `Authorization: Bearer <jwt>` — **obligatoire avant de régénérer une version pointée** |
+| Retravailler une version pointée | POST | `/api/schedules/{id}/rework` | Header `Authorization: Bearer <jwt>` — rend `{id}` de la version de travail ; **à faire avant de régénérer une version pointée** |
 
 ### Conventions
 

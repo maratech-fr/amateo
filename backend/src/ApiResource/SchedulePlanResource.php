@@ -10,6 +10,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\CreatePeriodPlanInput;
 use App\Dto\SchedulePlanInput;
 use App\Entity\SchedulePlan;
@@ -43,6 +46,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Post(input: CreatePeriodPlanInput::class),
     new Put,
 ], input: SchedulePlanInput::class, paginationEnabled: false, provider: SchedulePlanStateProvider::class, processor: SchedulePlanStateProcessor::class)]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class SchedulePlanResource
 {
     #[Groups(['read'])]
@@ -79,15 +83,6 @@ class SchedulePlanResource
 
     #[Groups(['read'])]
     public ?string $chosenScheduleId = null;
-
-    // Publié dans /api/docs (cf. ⚠️ en tête) : le docblock reste factuel, le pourquoi
-    // (garde de seed du wizard, inv. 5) vit dans l'ADR.
-    /**
-     * La sélection d'équipes de ce plan a-t-elle déjà été configurée au moins une fois ?
-     * Toujours faux sur un plan SEASON, qui n'a pas cette étape.
-     */
-    #[Groups(['read'])]
-    public bool $teamSelectionInitialized = false;
 
     // Prolonger une fermeture (axe planning lifecycle) : SERVIS seulement sur un plan CLOSURE —
     // sur un plan SEASON/HOLIDAY ils gardent leurs défauts (fenêtre non éditable par ce rail).
@@ -138,6 +133,13 @@ class SchedulePlanResource
     #[Groups(['read'])]
     public bool $radarDismissed = false;
 
+    /**
+     * La structure du club (équipe, gymnase, coach) a changé pour ce planning : il est à revoir, jusqu'à « J'ai vu » ou
+     * une version réussie née après. Toujours faux pour un planning de période terminé.
+     */
+    #[Groups(['read'])]
+    public bool $structureChanged = false;
+
     public static function fromEntity(SchedulePlan $entity): self
     {
         $dto = new self;
@@ -152,7 +154,6 @@ class SchedulePlanResource
         $dto->endDate = $entity->getEndDate()->format('Y-m-d');
         $dto->calendarEntryId = $entity->getCalendarEntryId();
         $dto->chosenScheduleId = $entity->getChosenScheduleId();
-        $dto->teamSelectionInitialized = $entity->isTeamSelectionInitialized();
 
         return $dto;
     }

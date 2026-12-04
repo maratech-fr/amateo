@@ -7,6 +7,7 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\VenueTrainingSlotResource;
 use App\Entity\VenueTrainingSlot;
+use Doctrine\DBAL\Exception\DriverException;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -27,6 +28,22 @@ class VenueTrainingSlotStateProvider extends AbstractStateProvider
     protected function mapEntityToOutput(object $entity): VenueTrainingSlotResource
     {
         return VenueTrainingSlotResource::fromEntity($entity);
+    }
+
+    /**
+     * Un identifiant de chemin mal formé (non UUID) répond le même 404 qu'un créneau inconnu, jamais le 500 du refus de
+     * Postgres (22P02) : la lecture de l'annonce et le DELETE du créneau disent la même chose. Limité au créneau ; les
+     * autres ressources gardent le comportement commun.
+     *
+     * @param array<string, mixed> $uriVariables
+     */
+    protected function provideItem(array $uriVariables, ?string $clubId): ?VenueTrainingSlotResource
+    {
+        try {
+            return parent::provideItem($uriVariables, $clubId);
+        } catch (DriverException) {
+            return null;
+        }
     }
 
     /**
@@ -56,15 +73,9 @@ class VenueTrainingSlotStateProvider extends AbstractStateProvider
                 $qb->andWhere('e.seasonId = :seasonId')->setParameter('seasonId', $seasonId);
             }
 
-            // Period-editable structure: ?schedulePlanId=<id> lists that period's own
-            // slots; ABSENT ⇒ SEASONAL only (schedulePlanId IS NULL) so the wizard's
-            // seasonal editor never shows a period's borrowed slots.
-            $schedulePlanId = $this->uuidQueryParam($request, 'schedulePlanId');
-            if (null !== $schedulePlanId) {
-                $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $schedulePlanId);
-            } else {
-                $qb->andWhere('e.schedulePlanId IS NULL');
-            }
+            // La grille d'un seul planning, planning de saison compris : l'écran de saison ne montre jamais les copies
+            // d'une période.
+            $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $this->requestedPlanOfRead());
         }
 
         // Deterministic total order: dayOfWeek/startTime are not unique, so add the

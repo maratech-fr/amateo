@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Entity\ImplicitRuleSetting;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
+use App\Plans\SoclePlan;
 use App\Repository\ImplicitRuleSettingRepository;
+use LogicException;
 
 /**
  * RÉSOUT les 4 règles implicites « bien-être » d'un club+saison — stocké OU défaut.
@@ -26,6 +28,7 @@ final class ImplicitRuleResolver
 {
     public function __construct(
         private readonly ImplicitRuleSettingRepository $repository,
+        private readonly SoclePlan $soclePlan,
     ) {}
 
     /**
@@ -73,7 +76,7 @@ final class ImplicitRuleResolver
     /** @return array<string, mixed> */
     private static function defaultEntry(ImplicitRuleKey $ruleKey): array
     {
-        return self::entryFrom($ruleKey, ImplicitRuleIntensity::HARD, null);
+        return self::entryFrom($ruleKey, RuleIntensity::HARD, null);
     }
 
     /**
@@ -81,7 +84,7 @@ final class ImplicitRuleResolver
      *
      * @return array<string, mixed>
      */
-    private static function entryFrom(ImplicitRuleKey $ruleKey, ImplicitRuleIntensity $intensity, ?array $params): array
+    private static function entryFrom(ImplicitRuleKey $ruleKey, RuleIntensity $intensity, ?array $params): array
     {
         $entry = ['intensity' => $intensity->value];
 
@@ -95,22 +98,23 @@ final class ImplicitRuleResolver
     }
 
     /**
-     * Le bloc RÉSOLU des 4 règles pour un club+saison : réglages stockés par-dessus les défauts.
+     * Le bloc RÉSOLU des 4 règles pour un club+saison : réglages stockés sur le plan de saison
+     * par-dessus les défauts.
      *
      * @return array<string, array<string, mixed>>
      */
     public function resolve(string $clubId, string $seasonId): array
     {
-        return $this->resolveFromIndexed($this->repository->findByClubSeasonIndexed($clubId, $seasonId));
+        return $this->resolveFromIndexed($this->repository->findByPlanIndexed($clubId, $seasonId, $this->soclePlan->idOf($seasonId)));
     }
 
     /**
-     * Le bloc RÉSOLU des 4 règles pour un PLAN de période (ADR-0002 inv. 5).
+     * Le bloc RÉSOLU des 4 règles pour un PLAN (ADR-0002 inv. 5) — le plan de saison y vaut la
+     * portée saison.
      *
-     * Un plan né après la fonctionnalité porte ses 4 lignes (copie prise à la naissance) : on
-     * les résout. Un plan LEGACY (aucune ligne) retombe sur la portée SAISON — repli VIVANT,
-     * byte-identique au comportement d'avant la fonctionnalité (décisif : rien ne change sous
-     * les pieds d'une reprise déjà en cours de travail).
+     * Un plan de période porte ses lignes (copie prise à la naissance) : on les résout. Le plan de
+     * saison sans ligne retombe sur ses propres défauts. Bulle, PR 3b (ADR-0008) : un plan de
+     * période sans ligne de bien-être lève — il ne suit plus le planning de saison.
      *
      * @return array<string, array<string, mixed>>
      */
@@ -118,7 +122,11 @@ final class ImplicitRuleResolver
     {
         $stored = $this->repository->findByPlanIndexed($clubId, $seasonId, $schedulePlanId);
         if ([] === $stored) {
-            return $this->resolve($clubId, $seasonId);
+            if ($schedulePlanId === $this->soclePlan->idOf($seasonId)) {
+                return $this->resolve($clubId, $seasonId);
+            }
+
+            throw new LogicException(\sprintf('Le planning de période %s n\'a aucune ligne de règle de bien-être : elles naissent avec lui, il ne suit pas le planning de saison.', $schedulePlanId));
         }
 
         return $this->resolveFromIndexed($stored);
@@ -127,19 +135,18 @@ final class ImplicitRuleResolver
     /**
      * Les règles appliquées par défaut que le club a réglées sur « Ignorée » (OFF), dans l'ordre de
      * l'enum — ce que le Récap annonce. Une opt-in éteinte n'y figure jamais : l'être est son défaut.
-     * Même portée que le payload : un plan de période lit sa copie, à défaut la saison.
+     * Même portée que le payload : un plan de période lit sa copie, à défaut la saison ; le plan de
+     * saison lit la saison.
      *
      * @return list<string>
      */
-    public function ignoredRuleKeys(string $clubId, string $seasonId, ?string $schedulePlanId): array
+    public function ignoredRuleKeys(string $clubId, string $seasonId, string $schedulePlanId): array
     {
-        $resolved = null === $schedulePlanId
-            ? $this->resolve($clubId, $seasonId)
-            : $this->resolveForPlan($clubId, $seasonId, $schedulePlanId);
+        $resolved = $this->resolveForPlan($clubId, $seasonId, $schedulePlanId);
 
         $ignored = [];
         foreach ($resolved as $ruleKey => $entry) {
-            if (ImplicitRuleIntensity::OFF->value === ($entry['intensity'] ?? null)) {
+            if (RuleIntensity::OFF->value === ($entry['intensity'] ?? null)) {
                 $ignored[] = $ruleKey;
             }
         }
@@ -171,7 +178,7 @@ final class ImplicitRuleResolver
             // moteur lit son absence comme « inactive ». Le PUT garde l'affichage inactif via le
             // repli `inactiveEntry()`. Une règle HISTORIQUE OFF, elle, part en `OFF` EXPLICITE
             // (contrat 1.11) : son absence vaudrait HARD au moteur.
-            if ($ruleKey->isOptIn() && ImplicitRuleIntensity::OFF === $setting->getIntensity()) {
+            if ($ruleKey->isOptIn() && RuleIntensity::OFF === $setting->getIntensity()) {
                 continue;
             }
             $resolved[$ruleKey->value] = self::entryFrom($ruleKey, $setting->getIntensity(), $setting->getParams());

@@ -12,7 +12,7 @@ use App\Entity\Fixture;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
-use App\Enum\CompetitionType;
+use App\Enum\CompetitionSource;
 use App\Enum\FbiCorrectionField;
 use App\Enum\FbiIngestionSource;
 use App\Enum\FixtureHomeAway;
@@ -20,6 +20,10 @@ use App\Enum\FixtureReviewState;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
 use App\Exception\ImportRejectedException;
+use App\Matches\CompetitionClassifier;
+use App\Matches\CompetitionRegistry;
+use App\Matches\EngagementView;
+use App\Matches\FederalFollowUp;
 use App\Service\Basketball\FfbbRencontreReconciler;
 use App\Service\Basketball\VenueAliasResolver;
 use App\Service\Basketball\VenueExternalLabelAttacher;
@@ -119,6 +123,8 @@ final class FbiFixtureImporter
         private readonly LeagueValidationOutlook $leagueValidationOutlook,
         private readonly VenueExternalLabelAttacher $venueLabelAttacher,
         private readonly VenueAliasResolver $venueAliasResolver,
+        private readonly CompetitionRegistry $competitionRegistry,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     /**
@@ -161,7 +167,7 @@ final class FbiFixtureImporter
 
         $divisions = [];
         foreach ($groups as $group) {
-            $competition = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
+            [$competition, $engagement] = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']) ?? [null, null];
             // Pre-fill (6.3): an UNMAPPED division whose label matches a paired
             // competition's canonical FFBB name → suggestion, never a resolution.
             // NEVER for a multi-label division: the canonical name cannot say
@@ -174,23 +180,23 @@ final class FbiFixtureImporter
             if ($suggested instanceof Competition && null !== $this->mappingGuards->fbiFilledDivisionConflicting($suggested, $group['divisionKey'])) {
                 $suggested = null;
             }
-            $guard = $competition instanceof Competition ? $this->mappingGuards->pouleGuard($competition, $group['rows'], $group['name']) : null;
+            $guard = $engagement instanceof EngagementView ? $this->mappingGuards->pouleGuard($engagement, $group['rows'], $group['name']) : null;
             $divisions[] = [
                 'name' => $group['name'],
                 'fbiTeamLabel' => $group['multiLabel'] ? $group['label'] : null,
                 'rowCount' => $group['rowCount'],
-                'teamId' => $competition?->getTeamId(),
+                'teamId' => $engagement?->teamId,
                 'competitionId' => $competition?->getId(),
-                'suggestedTeamId' => $suggested?->getTeamId(),
+                'suggestedTeamId' => $suggested instanceof Competition ? ($this->competitionRegistry->engagementsOf($suggested)[0]->teamId ?? null) : null,
                 'suggestedCompetitionId' => $suggested?->getId(),
                 'pouleError' => null !== $guard && $guard['blocking'] ? $guard['message'] : null,
                 'pouleUnknownOpponents' => null !== $guard && !$guard['blocking'] ? $guard['unknown'] : [],
             ];
 
-            if (!$competition instanceof Competition) {
+            if (!$engagement instanceof EngagementView) {
                 continue;
             }
-            $teamId = $competition->getTeamId();
+            $teamId = $engagement->teamId;
             foreach ($group['rows'] as $row) {
                 $existing = $existingByTeamRef[$teamId . '|' . $group['divisionKey'] . '|' . $row['numero']] ?? null;
                 if (!$existing instanceof Fixture || isset($seenFixtures[$existing->getId()])) {
@@ -210,7 +216,7 @@ final class FbiFixtureImporter
                 }
                 $seenFixtures[$existing->getId()] = true;
                 foreach ($fields as $field => $vals) {
-                    if (null !== $existing->getPendingDeviation($field)) {
+                    if (null !== $this->followUp->deviations($existing)->get($field)) {
                         $persistingSet[$existing->getId() . '|' . $field] = true;
                     }
                     $records[] = $this->deviationRecord($existing, $field, $vals, $group['name'], 'none');
@@ -304,8 +310,9 @@ final class FbiFixtureImporter
         // renommé ni absorbé.
         $mappings = $this->mappingGuards->rejectSecondPhaseOntoFilledCompetition($mappings, $groups, $errors, $blockedKeys);
 
-        $this->persistMappings($mappings, $club);
-        $resolver = $this->buildCompetitionResolver();
+        // Une division mise en correspondance par CE dépôt va à l'engagement choisi, jamais à un autre
+        // engagement de même nom (le nom ne fait jamais entrer une équipe dans une compétition existante).
+        $resolver = $this->buildCompetitionResolver($this->persistMappings($mappings, $club));
 
         // Existing FBI refs of the whole club, keyed team|division|ref (D1/M15: the
         // number is unique only within a division → within a (team, division) pair ;
@@ -344,8 +351,8 @@ final class FbiFixtureImporter
 
         $touchedCompetitions = [];
         foreach ($groups as $group) {
-            $competition = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
-            if (!$competition instanceof Competition) {
+            $resolved = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
+            if (null === $resolved) {
                 // A division whose mapping the guard just refused is already
                 // ERRORED — reporting it unmapped too would say « re-map me »
                 // about a mapping deliberately not written.
@@ -359,11 +366,12 @@ final class FbiFixtureImporter
                 ];
                 continue;
             }
+            [$competition, $engagement] = $resolved;
             // Poule guard (P1-4 PR F2, 6.1 — founder decision): a division whose
             // opponents do not belong to the PAIRED poule is a wrong file/team/
             // phase — refused NAMED and SKIPPED, the other divisions go through.
             // Offline by construction: the poule club list was copied at pairing.
-            $guard = $this->mappingGuards->pouleGuard($competition, $group['rows'], $group['name']);
+            $guard = $this->mappingGuards->pouleGuard($engagement, $group['rows'], $group['name']);
             if (null !== $guard) {
                 if ($guard['blocking']) {
                     $errors[] = $guard['message'];
@@ -376,8 +384,8 @@ final class FbiFixtureImporter
                     'message' => $guard['message'],
                 ];
             }
-            $teamId = $competition->getTeamId();
-            $touchedCompetitions[$competition->getId()] = $competition;
+            $teamId = $engagement->teamId;
+            $touchedCompetitions[$competition->getId()] = [$competition, $engagement];
 
             foreach ($group['rows'] as $row) {
                 // D1/D2 (M15) — identité = équipe | DIVISION normalisée | numéro. La dédup
@@ -468,8 +476,8 @@ final class FbiFixtureImporter
         // sortie » — counted on the PERSISTED fixtures (the data that is true),
         // only for competitions carrying a pairing expectation.
         $completeness = [];
-        foreach ($touchedCompetitions as $competition) {
-            $expected = $competition->getExpectedMatchdays();
+        foreach ($touchedCompetitions as [$competition, $engagement]) {
+            $expected = $engagement->expectedMatchdays;
             if (null === $expected) {
                 continue;
             }
@@ -798,11 +806,11 @@ final class FbiFixtureImporter
         $heldBackEcart = false;
         $changed = false;
         // The status the manager SAW — captured before any take_file mutates it.
-        $status = $existing->getStatus()->value;
+        $status = $this->followUp->stageOf($existing)->value;
         foreach ($fields as $field => $vals) {
             // « persisting » = the écart was already open before this deposit —
             // captured BEFORE the entry is rewritten below.
-            if (null !== $existing->getPendingDeviation($field)) {
+            if (null !== $this->followUp->deviations($existing)->get($field)) {
                 $persistingSet[$existing->getId() . '|' . $field] = true;
             }
             $choice = $decisions[$existing->getId() . '|' . $field] ?? null;
@@ -818,14 +826,14 @@ final class FbiFixtureImporter
                 // domicile sans gymnase, on n'applique RIEN et l'écart reste à trancher.
                 if ($this->applyFieldTakeFile($existing, $field, $row, $now, $venueChoice)) {
                     $warnings[] = $this->takeFileWarning($field, $divisionName, $row);
-                    $existing->removePendingDeviation($field);
+                    $this->followUp->deviations($existing)->remove($field);
                     // L'appli s'aligne sur FBI : une entrée « à corriger dans FBI » de ce champ
                     // n'a plus d'objet, elle se ferme (par le dépôt).
                     $this->deviationService->closeOpenCorrection($existing, $field, $now);
                     $changed = true;
                     $effect = 'take_file';
                 } else {
-                    $existing->putPendingDeviation($this->deviationService->pendingEntry($existing, $field, $vals, $channel, $now, false));
+                    $this->followUp->deviations($existing)->put($this->deviationService->pendingEntry($existing, $field, $vals, $channel, $now, false));
                     $heldBackEcart = true;
                 }
             } elseif ('keep_app' === $choice) {
@@ -836,7 +844,7 @@ final class FbiFixtureImporter
                     // libellé source pour l'idempotence (E) — le gymnase courant reste.
                     $this->applyVenueKeepApp($existing, (string) $vals['file']);
                 } else {
-                    $existing->removePendingDeviation($field);
+                    $this->followUp->deviations($existing)->remove($field);
                 }
                 // « Garder l'appli » = FBI est en retard → une entrée « à corriger dans
                 // FBI ». Les DEUX canaux (xlsx + API) passent par ce moteur partagé.
@@ -855,7 +863,7 @@ final class FbiFixtureImporter
                 // ouverte) : il tombe dans la branche `else`, la question y est reposée.
                 // Chantier A PR 4 — l'application d'office est SAUTÉE pour une salle inconnue
                 // (applyFieldTakeFile rend faux) : branche `else` ci-dessous, l'écart reste.
-                $existing->putPendingDeviation($this->deviationService->pendingEntry($existing, $field, $vals, $channel, $now, true));
+                $this->followUp->deviations($existing)->put($this->deviationService->pendingEntry($existing, $field, $vals, $channel, $now, true));
                 // (d) Fenêtre imminente : l'appli s'aligne d'office sur la source — toute
                 // entrée « à corriger dans FBI » de ce champ n'a plus d'objet, elle se ferme.
                 $this->deviationService->closeOpenCorrection($existing, $field, $now);
@@ -878,7 +886,7 @@ final class FbiFixtureImporter
                     // caduque (fermée par le dépôt) ET un écart normal s'ouvre à arbitrer.
                     $this->ledger->closeBySource($openCorrection, $now);
                 }
-                $existing->putPendingDeviation($this->deviationService->pendingEntry($existing, $field, $vals, $channel, $now, false));
+                $this->followUp->deviations($existing)->put($this->deviationService->pendingEntry($existing, $field, $vals, $channel, $now, false));
             }
             $records[] = $this->deviationRecord($existing, $field, $vals, $divisionName, $effect, $status);
         }
@@ -895,8 +903,8 @@ final class FbiFixtureImporter
             // (b) Le champ ne diverge plus : FBI reflète de nouveau l'appli → l'entrée
             // « à corriger dans FBI » est FAITE (fermée par le dépôt).
             $this->deviationService->closeOpenCorrection($existing, $field, $now);
-            if (null !== $existing->getPendingDeviation($field)) {
-                $existing->removePendingDeviation($field);
+            if (null !== $this->followUp->deviations($existing)->get($field)) {
+                $this->followUp->deviations($existing)->remove($field);
             }
         }
 
@@ -927,28 +935,28 @@ final class FbiFixtureImporter
     public function reconcileNoDivergence(Fixture $existing, array $row, array $venueNames, DateTimeImmutable $now): bool
     {
         $changed = false;
-        $hadPending = $existing->hasPendingDeviations();
+        $hadPending = $this->followUp->deviations($existing)->any();
         // Aucun écart : FBI reflète de nouveau l'appli sur TOUS les champs → toute
         // entrée « à corriger dans FBI » de cette rencontre est faite (fermée par dépôt).
         foreach ($this->ledger->findOpenByFixture($existing) as $entry) {
             $this->ledger->closeBySource($entry, $now);
         }
         foreach (self::DEVIATION_FIELDS as $field) {
-            if (null !== $existing->getPendingDeviation($field)) {
-                $existing->removePendingDeviation($field);
+            if (null !== $this->followUp->deviations($existing)->get($field)) {
+                $this->followUp->deviations($existing)->remove($field);
                 $changed = true;
             }
         }
 
-        $status = $existing->getStatus();
+        $status = $this->followUp->stageOf($existing);
         if ((FixtureStatus::PLACED === $status || FixtureStatus::SUBMITTED === $status)
             && $this->sourceAttestsPlacement($existing, $row, $venueNames)) {
             // D9 — the FBI/FFBB source attests the placed match verbatim.
-            $existing->setStatus(FixtureStatus::VALIDATED, $now);
+            $this->followUp->markValidated($existing, $now);
 
             return true;
         }
-        if ($hadPending && !$existing->hasPendingDeviations()) {
+        if ($hadPending && !$this->followUp->deviations($existing)->any()) {
             // The last open écart resolved because the source returned to the app value.
             $existing->markReviewed($now);
             $changed = true;
@@ -1000,7 +1008,7 @@ final class FbiFixtureImporter
         if (!$exportedAt instanceof DateTimeImmutable) {
             return false;
         }
-        $entry = $existing->getPendingDeviation($field);
+        $entry = $this->followUp->deviations($existing)->get($field);
         if (null === $entry || true !== $entry['autoApplied'] || FbiIngestionSource::FFBB_API->value !== $entry['channel']) {
             return false;
         }
@@ -1209,7 +1217,7 @@ final class FbiFixtureImporter
      * non mappée, mapping refusé, poule bloquante). Lecture seule.
      *
      * @param list<array{name: string, divisionKey: string, label: string, labelKey: string, multiLabel: bool, rowCount: int, rows: list<array{numero: string, matchDate: DateTimeImmutable, homeAway: FixtureHomeAway, opponentLabel: string, kickoffTime: DateTimeImmutable|null, venueLabel: string|null}>}> $groups
-     * @param callable(string, string, bool): (Competition|null)                                                                                                                                                                                                                                                $resolver
+     * @param callable(string, string, bool): (array{0: Competition, 1: EngagementView}|null)                                                                                                                                                                                                                   $resolver
      * @param array<string, Fixture>                                                                                                                                                                                                                                                                            $existingByTeamRef
      * @param array<string, true>                                                                                                                                                                                                                                                                               $blockedKeys
      * @param array<string, true>                                                                                                                                                                                                                                                                               $neutralLabels
@@ -1223,18 +1231,19 @@ final class FbiFixtureImporter
         /** @var array<string, true> $seen team|ref dedup */
         $seen = [];
         foreach ($groups as $group) {
-            $competition = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
-            if (!$competition instanceof Competition) {
+            $resolved = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
+            if (null === $resolved) {
                 continue; // non mappée → ni créée ni erreur, rien à couvrir
             }
+            [, $engagement] = $resolved;
             if (isset($blockedKeys[$group['divisionKey'] . '|' . $group['labelKey']])) {
                 continue; // mapping refusé par le garde → division errorée, pas créée
             }
-            $guard = $this->mappingGuards->pouleGuard($competition, $group['rows'], $group['name']);
+            $guard = $this->mappingGuards->pouleGuard($engagement, $group['rows'], $group['name']);
             if (null !== $guard && $guard['blocking']) {
                 continue; // division bloquée → sautée, pas créée
             }
-            $teamId = $competition->getTeamId();
+            $teamId = $engagement->teamId;
             foreach ($group['rows'] as $row) {
                 if (FixtureHomeAway::HOME !== $row['homeAway']) {
                     continue;
@@ -1304,6 +1313,8 @@ final class FbiFixtureImporter
      */
     private function hydrateFromRow(Fixture $fixture, array $row, Competition $competition, string $divisionName, array $neutralLabels, array $neutralDivisions, array $venueChoiceVenues, DateTimeImmutable $now, Club $club): void
     {
+        // Lot 7, PR 6b — la fédération range ce match dans la compétition : ses matchs sont suivis dans FBI.
+        $competition->markFromFederation();
         $fixture->setCompetitionId($competition->getId());
         $fixture->setMatchDate($row['matchDate']);
         $fixture->setHomeAway($row['homeAway']);
@@ -1352,19 +1363,19 @@ final class FbiFixtureImporter
     private function restoreFromRow(Fixture $existing, array $row, Competition $competition, string $divisionName, array $neutralLabels, array $neutralDivisions, array $venueChoiceVenues, DateTimeImmutable $now, Club $club): array
     {
         $oldOpponent = $existing->getOpponentLabel();
-        $wasPlaced = FixtureStatus::UNPLACED !== $existing->getStatus();
+        $wasPlaced = FixtureStatus::UNPLACED !== $this->followUp->stageOf($existing);
         $sideChanged = $existing->getHomeAway() !== $row['homeAway'];
 
         foreach ($this->ledger->findOpenByFixture($existing) as $entry) {
             $this->ledger->closeBySource($entry, $now);
         }
-        $existing->setStatus(FixtureStatus::UNPLACED, $now);
+        $this->followUp->unplace($existing, $now);
         $existing->setPlacementSource(null);
         $existing->setVenueId(null);
         $existing->setUnplacedReason(null);
-        $existing->clearPendingDeviations();
-        $existing->setKeptVenueLabel(null);
-        $existing->setFbiEcho(null);
+        $this->followUp->deviations($existing)->clear();
+        $this->followUp->keepVenueLabel($existing, null);
+        $this->followUp->clearFbiEcho($existing);
         $existing->setOpponentOrganismeCode(null);
         $existing->resetReview();
         $this->hydrateFromRow($existing, $row, $competition, $divisionName, $neutralLabels, $neutralDivisions, $venueChoiceVenues, $now, $club);
@@ -1429,7 +1440,7 @@ final class FbiFixtureImporter
             // championnat a commencé, sur un match DÉJÀ DANS FBI (Saisi / Déjà dans FBI). Un match
             // seulement Placé hors semaine garde ses écarts à trancher. Statut lu AVANT le moteur,
             // qui ne reçoit aucune condition de statut ; le canal API reste « semaine » seule.
-            $alreadyInFbi = FixtureStatus::SUBMITTED === $existing->getStatus() || FixtureStatus::VALIDATED === $existing->getStatus();
+            $alreadyInFbi = $this->followUp->isEntered($existing);
             $competitionId = $existing->getCompetitionId();
             $sourceIsAuthoritative = $this->sourceIsAuthoritativeForWindow($existing, $row, $weekEnd)
                 || ($alreadyInFbi && null !== $competitionId && isset($startedCompetitionIds[$competitionId]));
@@ -1456,7 +1467,7 @@ final class FbiFixtureImporter
 
         // ── NOT the deviation perimeter → pre-RMM-4 behaviour, integral ──────
         $changed = false;
-        $wasPlaced = FixtureStatus::UNPLACED !== $existing->getStatus();
+        $wasPlaced = FixtureStatus::UNPLACED !== $this->followUp->stageOf($existing);
         // The three fields the source auto-applies out of the perimeter, captured
         // old→new to leave an « auto-applied » trace when the match was treated.
         /** @var array<string, array{app: string|null, file: string|null}> $autoApplied */
@@ -1504,7 +1515,7 @@ final class FbiFixtureImporter
             $current = $existing->getKickoffTime();
             if (!$current instanceof DateTimeImmutable || $current->format('H:i') !== $row['kickoffTime']->format('H:i')) {
                 $existing->setKickoffTime($row['kickoffTime']);
-                if ($wasPlaced && FixtureStatus::UNPLACED !== $existing->getStatus()) {
+                if ($wasPlaced && FixtureStatus::UNPLACED !== $this->followUp->stageOf($existing)) {
                     $warnings[] = [
                         'type' => 'RESCHEDULED',
                         'division' => $divisionName,
@@ -1549,12 +1560,12 @@ final class FbiFixtureImporter
             if ($this->processPerimeterFields($existing, $row, ['venue' => $venueDeviation], $decisions, FbiIngestionSource::FBI_XLSX->value, $divisionName, $records, $persistingSet, $warnings, $now, false, ['venue'])) {
                 $changed = true;
             }
-        } elseif (null !== $existing->getPendingDeviation('venue')) {
+        } elseif (null !== $this->followUp->deviations($existing)->get('venue')) {
             // Le libellé est redevenu conforme (le fuzzy/alias matche, ou le gymnase a
             // été rattaché) : l'entrée salle pendante tombe, et si c'était la dernière
             // la rencontre est traitée (miroir du placé).
-            $existing->removePendingDeviation('venue');
-            if (!$existing->hasPendingDeviations()) {
+            $this->followUp->deviations($existing)->remove('venue');
+            if (!$this->followUp->deviations($existing)->any()) {
                 $existing->markReviewed($now);
             }
             $changed = true;
@@ -1566,7 +1577,7 @@ final class FbiFixtureImporter
     /** Still pending ⇒ OUT_OF_SYNC ; all resolved ⇒ REVIEWED + horodaté (D5). */
     private function finalizeReview(Fixture $existing, DateTimeImmutable $now): void
     {
-        if ($existing->hasPendingDeviations()) {
+        if ($this->followUp->deviations($existing)->any()) {
             $existing->setReviewState(FixtureReviewState::OUT_OF_SYNC);
 
             return;
@@ -1625,9 +1636,9 @@ final class FbiFixtureImporter
         // A resolvable division points at a Competition carrying the season.
         $resolver = $this->buildCompetitionResolver();
         foreach ($groups as $group) {
-            $competition = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
-            if ($competition instanceof Competition) {
-                return $competition->getSeasonId();
+            $resolved = $resolver($group['divisionKey'], $group['labelKey'], $group['multiLabel']);
+            if (null !== $resolved) {
+                return $resolved[0]->getSeasonId();
             }
         }
 
@@ -1654,26 +1665,33 @@ final class FbiFixtureImporter
     }
 
     /**
-     * Persists the manager's mapping choices as Competition rows (the durable
-     * Division↔team correspondence, fact F7). Reuses an existing row for the
-     * same (team, division) — or, when the mapping carries the SUGGESTION's
-     * competitionId, the PAIRED competition itself (its name moves to the FBI
-     * division label, the resolver key; the canonical FFBB name stays in
-     * ffbbCompetitionName — refs/expectation/poule are reused, never duplicated).
-     * Type inferred from the name (« Brassage »).
+     * Persists the manager's mapping choices as Competition rows and their
+     * engagement (the durable Division↔team correspondence, fact F7). Reuses the
+     * team's competition of the same name (normalized compare, the registry's
+     * single one) — or, when the mapping carries the SUGGESTION's competitionId,
+     * the PAIRED competition itself (its name moves to the FBI division label,
+     * the resolver key; the canonical FFBB name stays in ffbbCompetitionName —
+     * refs/expectation/poule are reused, never duplicated). The name never brings
+     * a team into another team's competition: a division known for another team
+     * only gives a new competition for this one. Nature written at creation by
+     * {@see CompetitionClassifier} (« Amical … », « Coupe … », « Brassage … »).
      *
      * @param list<array{division: string, fbiTeamLabel: string|null, teamId: string, competitionId: string|null}> $mappings
+     *
+     * @return array<string, EngagementView> divisionKey|labelKey (labelKey '' = the mapping named no label) → the engagement this deposit chose
      */
-    private function persistMappings(array $mappings, Club $club): void
+    private function persistMappings(array $mappings, Club $club): array
     {
         if ([] === $mappings) {
-            return;
+            return [];
         }
         $teamRepository = $this->entityManager->getRepository(Team::class);
         $competitionRepository = $this->entityManager->getRepository(Competition::class);
         $dirty = false;
         /** @var array<string, true> $seenBatch teamId|normalized name — the DB lookup cannot see unflushed siblings */
         $seenBatch = [];
+        /** @var array<string, array{0: Competition, 1: string}> $chosen divisionKey|labelKey → (competition, team) */
+        $chosen = [];
 
         foreach ($mappings as $mapping) {
             $name = mb_substr(trim($mapping['division']), 0, 180);
@@ -1688,7 +1706,7 @@ final class FbiFixtureImporter
             }
 
             // In-batch dedupe: two mappings sharing (team, division) in ONE call
-            // would both miss the findOneBy (nothing flushed yet) and create
+            // would both miss the lookup (nothing flushed yet) and create
             // duplicate rows — the resolver ambiguity P4-67 warns about.
             $batchKey = $team->getId() . '|' . $this->normalizeLabel($name);
             if (isset($seenBatch[$batchKey])) {
@@ -1697,13 +1715,20 @@ final class FbiFixtureImporter
             $seenBatch[$batchKey] = true;
 
             $label = null !== $mapping['fbiTeamLabel'] ? mb_substr(trim($mapping['fbiTeamLabel']), 0, 180) : null;
+            $chosenKey = $this->normalizeLabel($name) . '|' . (null !== $label ? $this->normalizeLabel($label) : '');
             $existing = null;
             $mappingCompetitionId = $mapping['competitionId'] ?? null;
             if (null !== $mappingCompetitionId) {
                 $byId = $competitionRepository->findOneBy(['id' => $mappingCompetitionId]);
                 // Honoured ONLY for the same team the manager chose — a drifted
-                // suggestion must not hijack another team's pairing.
-                if ($byId instanceof Competition && $byId->getTeamId() === $team->getId()) {
+                // suggestion must not hijack another team's pairing. Never across the
+                // friendly boundary (lot 7, PR 4a): an existing competition never becomes
+                // friendly nor stops being one — the division follows its own label. Never « Amicaux », the
+                // season's default friendly (lot 7, PR 6b): a federation match is tracked, it lands in the
+                // friendly competition of its own label.
+                if ($byId instanceof Competition && !$byId->isDefaultFriendly() && $this->competitionRegistry->isEngaged($byId, $team->getId())
+                    && $byId->getCompetitionType()->isFriendly() === CompetitionClassifier::classify($name)->isFriendly()
+                ) {
                     $existing = $byId;
                     if ($existing->getName() !== $name) {
                         $existing->setName($name);
@@ -1711,72 +1736,70 @@ final class FbiFixtureImporter
                     }
                 }
             }
-            $existing ??= $competitionRepository->findOneBy(['teamId' => $team->getId(), 'name' => $name]);
+            $existing ??= $this->competitionRegistry->findForTeam($team->getId(), $name);
+            if ($existing instanceof Competition && $existing->isDefaultFriendly()) {
+                $existing = null; // jamais « Amicaux » : la division a sa propre compétition (lot 7, PR 6b)
+            }
             if ($existing instanceof Competition) {
                 // The manager's LATEST choice wins: only refreshing a null label
                 // would leave a drifted FBI label permanently unresolvable — the
                 // manager re-maps, the import still reports the division
                 // unmapped, forever (label mismatch loop).
-                if (null !== $label && $existing->getFbiTeamLabel() !== $label) {
-                    $existing->setFbiTeamLabel($label);
+                if (null !== $label && $this->competitionRegistry->engagementOf($existing, $team->getId())?->fbiTeamLabel !== $label) {
+                    $this->competitionRegistry->writeFbiTeamLabel($existing, $team->getId(), $label);
                     $dirty = true;
                 }
+                $chosen[$chosenKey] = [$existing, $team->getId()];
                 continue;
             }
 
-            $competition = new Competition;
-            $competition->setClubId($club->getId());
-            $competition->setSeasonId($team->getSeasonId());
-            $competition->setTeamId($team->getId());
-            $competition->setName($name);
-            $competition->setCompetitionType(
-                str_contains($this->normalizeLabel($name), 'brassage') ? CompetitionType::BRASSAGE : CompetitionType::CHAMPIONSHIP,
-            );
-            $competition->setFbiTeamLabel($label);
-            $this->entityManager->persist($competition);
+            $competition = $this->competitionRegistry->create($club->getId(), $team->getSeasonId(), $name, CompetitionClassifier::classify($name), CompetitionSource::FBI);
+            $this->competitionRegistry->engage($competition, $team->getId(), $label);
+            $chosen[$chosenKey] = [$competition, $team->getId()];
             $dirty = true;
         }
 
         if ($dirty) {
             $this->entityManager->flush();
         }
+
+        $engagements = [];
+        foreach ($chosen as $key => [$competition, $teamId]) {
+            $engagement = $this->competitionRegistry->engagementOf($competition, $teamId);
+            if ($engagement instanceof EngagementView) {
+                $engagements[$key] = $engagement;
+            }
+        }
+
+        return $engagements;
     }
 
     /**
-     * The persisted Division↔team resolver. Rules:
-     * - single club label in the division → any Competition whose normalized
-     *   name matches (label ignored: the nominal case stores none);
-     * - several club labels in the division (two club teams, fact F7bis) → the
-     *   Competition whose fbiTeamLabel matches the row's club label; a
-     *   label-less Competition never resolves a multi-label division (it cannot
-     *   say WHICH team it is — the manager re-maps once, per label).
+     * The persisted Division↔team resolver: a division mapped by this deposit
+     * goes to the engagement it chose (a label-less mapping only for a
+     * single-label division); otherwise the registry resolves it among the
+     * engagements of the competitions of that name
+     * ({@see CompetitionRegistry::resolveDivision}): the only engagement when
+     * the file carries a single club label, else the one whose FBI label is the
+     * row's, else nothing (« à faire correspondre ») — never the first
+     * competition of that name.
      *
-     * @return callable(string, string, bool): (Competition|null)
+     * @param array<string, EngagementView> $mapped divisionKey|labelKey → engagement chosen by this deposit ({@see persistMappings})
+     *
+     * @return callable(string, string, bool): (array{0: Competition, 1: EngagementView}|null)
      */
-    private function buildCompetitionResolver(): callable
+    private function buildCompetitionResolver(array $mapped = []): callable
     {
-        /** @var array<string, list<Competition>> $byName tenant+season filters scope findAll() */
-        $byName = [];
-        foreach ($this->entityManager->getRepository(Competition::class)->findAll() as $competition) {
-            $byName[$this->normalizeLabel($competition->getName())][] = $competition;
-        }
-
-        return function (string $divisionKey, string $labelKey, bool $multiLabel) use ($byName): ?Competition {
-            $candidates = $byName[$divisionKey] ?? [];
-            if ([] === $candidates) {
+        return function (string $divisionKey, string $labelKey, bool $multiLabel) use ($mapped): ?array {
+            $engagement = $mapped[$divisionKey . '|' . $labelKey]
+                ?? ($multiLabel ? null : ($mapped[$divisionKey . '|'] ?? null))
+                ?? $this->competitionRegistry->resolveDivision($divisionKey, $labelKey, !$multiLabel);
+            if (!$engagement instanceof EngagementView) {
                 return null;
             }
-            if (!$multiLabel) {
-                return $candidates[0];
-            }
-            foreach ($candidates as $candidate) {
-                $candidateLabel = $candidate->getFbiTeamLabel();
-                if (null !== $candidateLabel && $this->normalizeLabel($candidateLabel) === $labelKey) {
-                    return $candidate;
-                }
-            }
+            $competition = $this->entityManager->find(Competition::class, $engagement->competitionId);
 
-            return null;
+            return $competition instanceof Competition ? [$competition, $engagement] : null;
         };
     }
 

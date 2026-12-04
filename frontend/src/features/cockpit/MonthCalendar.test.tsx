@@ -16,6 +16,7 @@ vi.mock("./queries", () => ({
   useCreateVenueClosure: () => ({ mutate: vi.fn(), isPending: false }),
   useCreateCutoff: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteEntry: () => ({ mutate: vi.fn(), isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   // P2-36 tranche 2 — DayList passe par useWeekAdapt (sélecteur de semaines), qui lit ces hooks.
   useCreateHolidayPeriod: () => ({ mutate: vi.fn(), mutateAsync: vi.fn().mockResolvedValue({}), isPending: false }),
   useCreateWeekChildren: () => ({ mutate: vi.fn(), isPending: false }),
@@ -31,11 +32,14 @@ vi.mock("./queries", () => ({
   usePlannedWindows: () => ({ data: [], isError: false }),
 }));
 vi.mock("@/features/planning/queries", () => ({
-  useVenues: () => ({ data: [] }),
   // DayDialog (ouvert au clic) lit les versions du plan pour la garde de suppression (lot D-b).
   useSchedules: () => ({ data: [], isSuccess: true }),
   // P2-36 tranche 2 — useWeekAdapt (dans DayList) lit useDeleteSchedule pour la découpe destructive.
   useDeleteSchedule: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [] }),
 }));
 // Pin "today" to mid-May 2026 so the past/future split is deterministic
 // (real-clock today would make the whole rendered month past). Only todayISO

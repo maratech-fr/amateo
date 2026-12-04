@@ -8,6 +8,7 @@ use App\Entity\CalendarEntry;
 use App\Entity\PriorityTier;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Team;
+use App\Plans\SoclePlan;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -36,7 +37,7 @@ use Doctrine\ORM\EntityManagerInterface;
  * il apparie dans l'ordre de la semaine. C'est la règle, assumée.
  *
  * ── La RAISON d'une non-replacée vient de la sélection EXISTANTE, jamais d'un second calcul ─────
- * Dérivée de {@see PeriodConstraintSelector::selectForPeriodPlan}, MÊME précédence que le transcriber
+ * Dérivée de {@see PeriodConstraintSelector::selectForPlan}, MÊME précédence que le transcriber
  * ({@see PeriodPlanTranscriber} l. 195-210) : `team_reduced` (les dernières de la semaine, plafonné
  * à count(socle) − sessionOverrides[team]) > `venue_disabled` > `venue_closed` > NULL quand la
  * sélection n'explique pas l'absence (suppression manuelle, solve qui n'a pas replacé). Un NULL
@@ -72,13 +73,14 @@ final readonly class SocleDeviationCalculator
         private EntityManagerInterface $entityManager,
         private PeriodConstraintSelector $periodConstraintSelector,
         private CoachDoubleBookingDetector $coachDoubleBookingDetector,
+        private SoclePlan $soclePlan,
     ) {}
 
     public function calculate(string $clubId, string $seasonId, string $schedulePlanId, CalendarEntry $entry, string $chosenSocleId, string $periodScheduleId): SocleDeviationResult
     {
         // La sélection de période EXISTANTE : le filtre partagé (gate + payload + transcription).
         // On en dérive uniquement la RAISON d'une absence — jamais un second calcul de règle.
-        $selection = $this->periodConstraintSelector->selectForPeriodPlan($clubId, $seasonId, $schedulePlanId, $entry);
+        $selection = $this->periodConstraintSelector->selectForPlan($schedulePlanId);
         $deactivatedTeamIds = $selection->deactivatedTeamIds;
         $disabledVenueIds = $selection->disabledVenueIds;
         $closedWeekdaysByVenue = $selection->effectiveClosedWeekdaysByVenue;
@@ -94,7 +96,7 @@ final readonly class SocleDeviationCalculator
 
         // « Commune avec » : socle = blocs de saison, toutes les séances ; période = blocs du plan,
         // partenaires en pause exclus.
-        $socleSharedWith = $this->sharedPartners($socleSlots, $this->coachDoubleBookingDetector->declaredGroups($clubId, $seasonId, null), []);
+        $socleSharedWith = $this->sharedPartners($socleSlots, $this->coachDoubleBookingDetector->declaredGroups($clubId, $seasonId, $this->soclePlan->idOf($seasonId)), []);
         $periodSharedWith = $this->sharedPartners($periodSlots, $this->coachDoubleBookingDetector->declaredGroups($clubId, $seasonId, $schedulePlanId), $deactivatedTeamIds);
 
         $socleByTeam = $this->groupByTeam($socleSlots, $deactivatedTeamIds);

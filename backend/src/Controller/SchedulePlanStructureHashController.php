@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
+use App\Plans\PendingChanges;
 use App\Service\SchedulePlanProvisioner;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -19,6 +23,8 @@ use Throwable;
  * générée (socle) ou transcrite (période) pose : empreinte identique ⇒ la structure n'a pas bougé
  * depuis la version pointée (bouton « Régénérer » honnêtement grisé) ; différente ⇒ elle a bougé.
  * La dérivation vit en MAISON UNIQUE dans {@see SchedulePlanProvisioner::structureHashOfPlan}.
+ * Elle sert aussi `unsavedSettings` : la fenêtre de « Charger » annonce des réglages perdus sur ce seul signal, jamais
+ * sur l'écart d'empreintes (qui couvre la structure, lue du jour).
  *
  * ── LECTURE, ouverte au Membre ─────────────────────────────────────────────────────────────────
  * PAS de garde management (patron {@see SocleDeviationController}), PAS d'écriture (ni persist ni
@@ -29,6 +35,7 @@ use Throwable;
  * colonne guid) est attrapé et rendu comme le même 404.
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MEMBER)]
 final class SchedulePlanStructureHashController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -36,6 +43,7 @@ final class SchedulePlanStructureHashController extends AbstractController
     public function __construct(
         private readonly RequestStack $requestStack,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
+        private readonly PendingChanges $pendingChanges,
     ) {}
 
     #[Route('/api/schedule_plans/{id}/structure-hash', name: 'api_schedule_plan_structure_hash', methods: ['GET'])]
@@ -52,6 +60,10 @@ final class SchedulePlanStructureHashController extends AbstractController
             return $this->json(['error' => 'Plan introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        return $this->json(['currentStructureHash' => $this->schedulePlanProvisioner->structureHashOfPlan($id)]);
+        return $this->json([
+            'currentStructureHash' => $this->schedulePlanProvisioner->structureHashOfPlan($id),
+            // Ce que « Charger » perdrait.
+            'unsavedSettings' => $this->pendingChanges->unsavedSettings($id),
+        ]);
     }
 }

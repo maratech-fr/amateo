@@ -20,17 +20,18 @@ Fonctionnalité: Le placement des matchs honore les fenêtres d'accès et nomme 
 
   Scénario: Une ouverture datée suffit à poser un match un mercredi, à la main comme en automatique
     Le gestionnaire ne veut pas ouvrir tous les mercredis pour une coupe : il ouvre ce gymnase, ce
-    jour-là, de telle heure à telle heure. Le refus d'avant devient une pose, et le solveur lit la même
-    ouverture pour l'autre match du jour.
+    jour-là, de telle heure à telle heure. Le refus d'avant devient une pose de la coupe à la main (une
+    coupe n'est jamais confiée au solveur), et le solveur lit la même ouverture pour le match de
+    championnat remis ce jour-là.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
     Et deux équipes et un gymnase jetables
     Et une fenêtre d'accès le samedi de 14h00 à 18h00 sur ce gymnase
-    Et deux matchs à domicile le même mercredi, un par équipe, et aucune autre fenêtre d'accès le mercredi
-    Alors poser le premier à la main ce mercredi à 18h00 est refusé, faute d'accès ce jour-là
+    Et une coupe de la première équipe et un match de championnat remis de la seconde, à domicile le même mercredi, et aucune autre fenêtre d'accès le mercredi
+    Alors poser la coupe à la main ce mercredi à 18h00 est refusé, faute d'accès ce jour-là
     Quand j'ouvre ce gymnase ce mercredi de 18h00 à 22h00 pour une coupe
-    Alors poser le premier à la main ce mercredi à 18h00 est accepté
+    Alors poser la coupe à la main ce mercredi à 18h00 est accepté
     Quand je lance le placement des matchs
-    Alors le second match du mercredi est posé par le solveur dans ce gymnase, à 19h45 dans l'ouverture
+    Alors le match de championnat du mercredi est posé par le solveur dans ce gymnase, à 19h45 dans l'ouverture
 
   Scénario: Deux domiciles à deux heures d'écart tiennent dans le même gymnase
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
@@ -198,6 +199,53 @@ Fonctionnalité: Le placement des matchs honore les fenêtres d'accès et nomme 
     Et deux équipes et un gymnase jetables
     Et une fenêtre d'accès le samedi de 14h00 à 18h00 sur ce gymnase
     Et un amical à domicile le samedi sur ce gymnase, sans créneau posé
+    # Lot 7, PR 4a : un match créé sans compétition est rangé dans « Amicaux », la compétition d'office de la saison.
+    Et cet amical est rangé dans « Amicaux », la compétition des amicaux de la saison
     Quand je lance le placement des matchs
     Alors l'amical n'est jamais proposé au solveur et reste sans créneau
     Et je peux le placer à la main hors de la fenêtre d'accès match
+
+  Scénario: Une compétition « Amical PNF » importée naît amicale : jamais proposée au solveur, posée à la main hors créneau
+    Le premier mot « Amical » d'une division fait naître une compétition amicale. Son domicile non
+    placé ne part pas au solveur ; le gestionnaire le pose à la main, hors du créneau de match, en
+    renvoyant la compétition du match comme le fait l'écran.
+    Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
+    Et deux équipes et un gymnase jetables
+    Et une fenêtre d'accès le samedi de 14h00 à 18h00 sur ce gymnase
+    Quand je dépose un fichier FBI où la division « Amical PNF » porte un domicile de la première équipe le samedi dans ce gymnase, sans heure
+    Alors la compétition « Amical PNF » est rangée en amical
+    Quand je lance le placement des matchs
+    Alors le domicile « Amical PNF » n'est jamais proposé au solveur et reste sans créneau
+    Et je peux poser le domicile « Amical PNF » à la main à 20h00, hors de la fenêtre d'accès match, en renvoyant sa compétition
+
+  Scénario: Un match créé à la main passe d'un championnat à « Amicaux » et revient, tant que sa compétition ne vient pas de FBI
+    Un match d'une compétition créée par le club change librement de compétition, vers « Amicaux » comme
+    retour. Quand la fédération reprend la compétition, ses matchs viennent de FBI : le gestionnaire les pose
+    et les marque « saisi », il ne les sort plus de leur compétition.
+    Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
+    Et deux équipes et un gymnase jetables
+    Et une fenêtre d'accès le samedi de 14h00 à 18h00 sur ce gymnase
+    Et un match à domicile de la première équipe le samedi, créé à la main dans son championnat « Championnat jetable »
+    Quand je range ce match dans « Amicaux »
+    Alors ce match est un amical de « Amicaux »
+    Quand je le remets dans « Championnat jetable »
+    Alors ce match est de nouveau un match de championnat
+    Quand la fédération reprend « Championnat jetable »
+    Et je le pose à la main le samedi à 15h00 sur ce gymnase, puis le marque « saisi »
+    Alors le ranger dans « Amicaux » est refusé : « Ce match vient de FBI : son équipe, sa compétition, sa date, son adversaire et son côté ne se modifient pas ici. »
+    Et ce match est toujours un match de championnat
+
+  Scénario: « Placer » ne propose jamais une coupe : la coupe à placer attend la main, celle déjà posée par le système ne bouge pas
+    Une coupe n'a pas de fenêtre de ligue et le solveur ne sait pas choisir son jour : le gestionnaire la
+    place à la main. Le placement automatique ne la reçoit jamais à placer, ni non placée, ni déjà posée
+    par le système, qui reste où elle est. Le championnat du même samedi, lui, est placé.
+    Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
+    Et deux équipes et un gymnase jetables
+    Et une fenêtre d'accès le samedi de 14h00 à 18h00 sur ce gymnase
+    Et une coupe à domicile de la première équipe le samedi, sans créneau posé
+    Et un match de championnat à domicile de la seconde équipe le samedi à placer
+    Et une coupe de la seconde équipe déjà posée par le solveur sur un autre samedi dans ce gymnase, à 20h00
+    Quand je lance le placement des matchs
+    Alors la coupe sans créneau n'est jamais proposée au solveur et reste sans créneau
+    Et la coupe déjà posée par le solveur n'a pas bougé, toujours à 20h00 dans ce gymnase
+    Et le match de championnat du samedi est placé par le solveur

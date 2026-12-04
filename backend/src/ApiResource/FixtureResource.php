@@ -15,9 +15,14 @@ use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
 use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
 use ApiPlatform\OpenApi\Model\RequestBody as OpenApiRequestBody;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\FixtureInput;
+use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Enum\FixtureUnplacedReason;
+use App\Matches\FederalFollowUp;
 use App\State\Processor\FixtureStateProcessor;
 use App\State\Provider\FixtureStateProvider;
 use ArrayObject;
@@ -75,7 +80,8 @@ use Symfony\Component\Serializer\Attribute\Groups;
         name: 'import_fixtures',
     ),
 ], input: FixtureInput::class, paginationEnabled: true, paginationItemsPerPage: 100, provider: FixtureStateProvider::class, processor: FixtureStateProcessor::class)]
-#[ApiFilter(SearchFilter::class, properties: ['seasonId' => 'exact', 'teamId' => 'exact', 'competitionId' => 'exact', 'homeAway' => 'exact', 'status' => 'exact'])]
+#[ApiFilter(SearchFilter::class, properties: ['seasonId' => 'exact', 'teamId' => 'exact', 'competitionId' => 'exact', 'homeAway' => 'exact'])]
+#[ClubResource(module: Module::MATCHES, read: Audience::MEMBER, write: Audience::MANAGER)]
 class FixtureResource
 {
     #[Groups(['read'])]
@@ -99,6 +105,11 @@ class FixtureResource
     #[Groups(['read'])]
     public ?string $competitionId = null;
 
+    /** The nature of the match's competition: CHAMPIONSHIP · CUP · BRASSAGE · FRIENDLY (a friendly). */
+    #[ApiProperty(openapiContext: ['enum' => ['CHAMPIONSHIP', 'CUP', 'BRASSAGE', 'FRIENDLY']])]
+    #[Groups(['read'])]
+    public ?string $competitionType = null;
+
     /** Y-m-d. */
     #[ApiProperty(openapiContext: ['format' => 'date'])]
     #[Groups(['read'])]
@@ -112,6 +123,10 @@ class FixtureResource
 
     #[Groups(['read'])]
     public string $status = '';
+
+    /** Tracked by the federation (its competition comes from FBI): only such a match is entered, then validated, in FBI. */
+    #[Groups(['read'])]
+    public bool $fbiTracked = false;
 
     #[Groups(['read'])]
     public ?string $venueId = null;
@@ -225,7 +240,7 @@ class FixtureResource
     #[Groups(['read'])]
     public ?array $awayTravel = null;
 
-    public static function fromEntity(Fixture $entity): self
+    public static function fromEntity(Fixture $entity, ?Competition $competition, FederalFollowUp $followUp): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
@@ -235,10 +250,12 @@ class FixtureResource
         $dto->teamId = $entity->getTeamId();
         $dto->seasonId = $entity->getSeasonId();
         $dto->competitionId = $entity->getCompetitionId();
+        $dto->competitionType = $competition?->getCompetitionType()->value;
         $dto->matchDate = $entity->getMatchDate()->format('Y-m-d');
         $dto->homeAway = $entity->getHomeAway()->value;
         $dto->opponentLabel = $entity->getOpponentLabel();
-        $dto->status = $entity->getStatus()->value;
+        $dto->status = $followUp->stageOf($entity)->value;
+        $dto->fbiTracked = $followUp->isTracked($entity);
         $dto->venueId = $entity->getVenueId();
         $dto->kickoffTime = $entity->getKickoffTime()?->format('H:i');
         $dto->externalRef = $entity->getExternalRef();
@@ -250,8 +267,8 @@ class FixtureResource
         $dto->neutralGround = FixtureUnplacedReason::NEUTRAL_GROUND === $entity->getUnplacedReason();
         $dto->reviewState = $entity->getReviewState()->value;
         $dto->reviewedAt = $entity->getReviewedAt();
-        $dto->pendingDeviations = $entity->getPendingDeviations();
-        $dto->fbiEcho = $entity->getFbiEcho();
+        $dto->pendingDeviations = $followUp->deviations($entity)->all();
+        $dto->fbiEcho = $followUp->fbiEchoOf($entity);
 
         return $dto;
     }

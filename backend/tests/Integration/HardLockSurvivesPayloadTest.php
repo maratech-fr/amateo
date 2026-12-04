@@ -14,15 +14,18 @@ use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -38,7 +41,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * (re)génération TRANSPORTE le verrou jusqu'au moteur : la relocalisation qu'un observateur avait
  * cru voir ne pouvait venir que d'un payload arrivant SANS le verrou.
  *
- * Ce test garde la composition du payload par `ScheduleConstraintBuilder::buildForClubSeason` (le
+ * Ce test garde la composition du payload par `ScheduleConstraintBuilder::buildForPlan` (le
  * chemin d'une génération de socle) : face à un créneau verrouillé HARD ET une règle de jours HARD
  * qui le CONTREDIT, LES DEUX voyagent — le créneau sort avec `lockLevel: HARD`, la règle sort dans
  * les `constraints`. Le builder n'arbitre pas, ne dégrade pas le verrou, ne retire pas la règle en
@@ -78,7 +81,7 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
         // creux (vert sans jamais reconstruire le payload avec le verrou et la règle).
         self::getContainer()->get('cache.schedule')->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         // (1) Le verrou VOYAGE — le créneau de l'équipe sort avec lockLevel HARD. C'est CE fait qui
         // garantit que le moteur le fixera hors solveur : un lockLevel dégradé en amont, et le
@@ -101,7 +104,7 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
                 && \in_array(self::LOCK_DAY, $this->intList($c['config']['forbiddenDays'] ?? []), true),
         ));
         self::assertCount(1, $dayRulesForTeam, 'la règle de jours contraire doit voyager avec le verrou : le moteur arbitre, elle n’est jamais retirée en amont');
-        self::assertSame(ConstraintRuleType::HARD->value, $dayRulesForTeam[0]['ruleType'] ?? null, 'la règle contraire garde son caractère HARD dans le payload');
+        self::assertSame(RuleIntensity::HARD->value, $dayRulesForTeam[0]['ruleType'] ?? null, 'la règle contraire garde son caractère HARD dans le payload');
     }
 
     /** Deux versions terminées : le verrou de la version chargée voyage, celui de l'autre non. */
@@ -119,11 +122,12 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
         $provisioner->linkSchedule($other);
         $this->hardLockedSlot($loaded, $loadedTeam, self::VENUE_ID, self::LOCK_DAY);
         $this->hardLockedSlot($other, $otherTeam, self::VENUE_ID, self::LOCK_DAY + 1);
-        $season->setLiveContextScheduleId($loaded->getId());
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$loaded->getId(), $season->getId()]);
         $this->em->flush();
         self::getContainer()->get('cache.schedule')->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         $teams = array_map(static fn (array $s): mixed => $s['teamId'] ?? null, $this->rows($payload, 'slotTemplates'));
         self::assertSame([$loadedTeam->getId()], $teams);
@@ -196,11 +200,12 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName('Jour interdit qui contredit le verrou');
         $c->setScope(ConstraintScope::TEAM);
         $c->setScopeTargetId($team->getId());
         $c->setFamily(ConstraintFamily::DAY);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['forbiddenDays' => $forbiddenDays]);
         $this->em->persist($c);
     }
@@ -214,6 +219,8 @@ final class HardLockSurvivesPayloadTest extends KernelTestCase
         $team->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
         $team->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
 
         return $team;
     }

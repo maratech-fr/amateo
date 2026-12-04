@@ -19,7 +19,7 @@ vi.mock("../api", () => ({
 const workingSeason = vi.hoisted(() => ({ value: { isReadonly: false } as { isReadonly: boolean } | null }));
 // Chantier Membre (PR 2) : `useCanManage` piloté par cas (gestionnaire par défaut).
 const session = vi.hoisted(() => ({ canManage: true }));
-vi.mock("@/shared/session/queries", () => ({ useWorkingSeason: () => workingSeason.value, useCanManage: () => session.canManage }));
+vi.mock("@/shared/session/queries", () => ({ useWorkingSeason: () => workingSeason.value, useCanManage: () => session.canManage, useMe: () => ({ data: { seasonPlan: { id: "plan-saison" } } }) }));
 
 const RESOLVED = (over: Partial<Record<ImplicitRuleSetting["ruleKey"], Partial<ImplicitRuleSetting>>> = {}): ImplicitRuleSetting[] =>
   [
@@ -67,7 +67,7 @@ describe("ImplicitRulesPanel — règles de bien-être réglables", () => {
 
     await user.click(screen.getByRole("button", { name: `Souhaitée — ${REST_TITLE}` }));
 
-    await waitFor(() => expect(wizardApi.updateImplicitRuleSetting).toHaveBeenCalledWith("coachRestDay", { intensity: "PREFERRED", minRestDays: 1 }));
+    await waitFor(() => expect(wizardApi.updateImplicitRuleSetting).toHaveBeenCalledWith("coachRestDay", { intensity: "PREFERRED", minRestDays: 1, schedulePlanId: "plan-saison" }));
     // L'effet de l'invalidation : le GET est rappelé (au moins 2 fois).
     await waitFor(() => expect(vi.mocked(wizardApi.listImplicitRuleSettings).mock.calls.length).toBeGreaterThanOrEqual(2));
   });
@@ -79,7 +79,7 @@ describe("ImplicitRulesPanel — règles de bien-être réglables", () => {
 
     await user.selectOptions(screen.getByRole("combobox", { name: `Jours de repos minimum — ${REST_TITLE}` }), "3");
 
-    await waitFor(() => expect(wizardApi.updateImplicitRuleSetting).toHaveBeenCalledWith("coachRestDay", { intensity: "HARD", minRestDays: 3 }));
+    await waitFor(() => expect(wizardApi.updateImplicitRuleSetting).toHaveBeenCalledWith("coachRestDay", { intensity: "HARD", minRestDays: 3, schedulePlanId: "plan-saison" }));
   });
 
   it("le seuil est BORNÉ : repos 1-4, consécutifs 2-6 (le sélecteur n'offre que ça)", async () => {
@@ -104,7 +104,7 @@ describe("ImplicitRulesPanel — règles de bien-être réglables", () => {
     expect(resetButtons).toHaveLength(1);
 
     await user.click(resetButtons[0]);
-    await waitFor(() => expect(wizardApi.resetImplicitRuleSetting).toHaveBeenCalledWith("coachRestDay"));
+    await waitFor(() => expect(wizardApi.resetImplicitRuleSetting).toHaveBeenCalledWith("coachRestDay", "plan-saison"));
     await waitFor(() => expect(vi.mocked(wizardApi.listImplicitRuleSettings).mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
@@ -221,7 +221,7 @@ const PERIOD = (): ImplicitRuleSetting[] => [
 describe("ImplicitRulesPanel — portée par période", () => {
   beforeEach(() => {
     // Le mock HONORE la portée : rows du plan pour un uuid, socle saison pour null (le repère).
-    vi.mocked(wizardApi.listImplicitRuleSettings).mockImplementation((planId?: string | null) => Promise.resolve(planId ? PERIOD() : SEASON()));
+    vi.mocked(wizardApi.listImplicitRuleSettings).mockImplementation((planId?: string | null) => Promise.resolve("plan-1" === planId ? PERIOD() : SEASON()));
     vi.mocked(wizardApi.updateImplicitRuleSetting).mockClear().mockResolvedValue({} as ImplicitRuleSetting);
     vi.mocked(wizardApi.resetImplicitRuleSetting).mockClear().mockResolvedValue(undefined);
     workingSeason.value = { isReadonly: false };

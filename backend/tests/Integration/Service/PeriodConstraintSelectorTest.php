@@ -7,17 +7,19 @@ namespace App\Tests\Integration\Service;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
 use App\Entity\Season;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\PeriodConstraintSelector;
+use App\Tests\ComposesPlanConstraintsTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,7 +34,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * contrainte de CLUB reste héritée. Un override EXPLICITE dévie du défaut dans les deux sens. Une
  * FERMETURE, elle, hérite de TOUT.
  *
- * Niveau : Integration — `selectForPeriodPlan` lit les contraintes, les overrides et l'état
+ * Niveau : Integration — `selectForPlan` lit les contraintes, les overrides et l'état
  * effectif des gymnases via Doctrine (aucune version pure sans base possible).
  *
  * Filet CITÉ — désormais SEUL — du scénario 2 de l'ancienne `la-semaine-de-reprise.feature`
@@ -53,6 +55,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class PeriodConstraintSelectorTest extends KernelTestCase
 {
+    use ComposesPlanConstraintsTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -67,14 +70,14 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     public function testHolidayDropsTeamCoachAndFacilityByDefaultButKeepsClub(): void
     {
         [$club, $season] = $this->makeClubAndSeason();
-        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
-        $holidayPlanId = $this->planIdOf($holiday);
-
         $clubC = $this->permanent($club, $season, ConstraintScope::CLUB, null);
         $teamC = $this->permanent($club, $season, ConstraintScope::TEAM, self::TEAM_TARGET);
         $coachC = $this->permanent($club, $season, ConstraintScope::COACH, self::COACH_TARGET);
         $facilityC = $this->permanent($club, $season, ConstraintScope::FACILITY, self::FACILITY_TARGET);
         $this->em->flush();
+        // La période naît après les règles : ses lignes sont au défaut de sa nature.
+        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
+        $holidayPlanId = $this->planIdOf($holiday);
 
         $kept = $this->keptIdsFor($club, $season, $holidayPlanId, $holiday);
 
@@ -107,11 +110,11 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     public function testAnExplicitOverrideDropsAClubConstraintInHoliday(): void
     {
         [$club, $season] = $this->makeClubAndSeason();
-        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
-        $holidayPlanId = $this->planIdOf($holiday);
-
         $clubC = $this->permanent($club, $season, ConstraintScope::CLUB, null);
         $this->em->flush();
+        // La période naît après les règles : ses lignes sont au défaut de sa nature.
+        $holiday = $this->periodEntry($club, $season, CalendarEntryPeriodType::HOLIDAY);
+        $holidayPlanId = $this->planIdOf($holiday);
 
         self::assertContains($clubC, $this->keptIdsFor($club, $season, $holidayPlanId, $holiday), 'pré-condition : CLUB hérité par défaut');
 
@@ -126,14 +129,14 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     public function testClosureInheritsEveryScope(): void
     {
         [$club, $season] = $this->makeClubAndSeason();
-        $closure = $this->periodEntry($club, $season, CalendarEntryPeriodType::CLOSURE);
-        $closurePlanId = $this->planIdOf($closure);
-
         $clubC = $this->permanent($club, $season, ConstraintScope::CLUB, null);
         $teamC = $this->permanent($club, $season, ConstraintScope::TEAM, self::TEAM_TARGET);
         $coachC = $this->permanent($club, $season, ConstraintScope::COACH, self::COACH_TARGET);
         $facilityC = $this->permanent($club, $season, ConstraintScope::FACILITY, self::FACILITY_TARGET);
         $this->em->flush();
+        // La période naît après les règles : ses lignes sont au défaut de sa nature.
+        $closure = $this->periodEntry($club, $season, CalendarEntryPeriodType::CLOSURE);
+        $closurePlanId = $this->planIdOf($closure);
 
         $kept = $this->keptIdsFor($club, $season, $closurePlanId, $closure);
 
@@ -159,9 +162,9 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
     private function keptIds(Club $club, Season $season, string $planId, CalendarEntry $entry): array
     {
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->selectForPlan($planId);
 
-        return array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+        return array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
     }
 
     private function reload(CalendarEntry $entry): CalendarEntry
@@ -222,28 +225,25 @@ final class PeriodConstraintSelectorTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setScope($scope);
         $c->setScopeTargetId($target);
         $c->setFamily(ConstraintScope::COACH === $scope ? ConstraintFamily::COACH_AVAILABILITY : (ConstraintScope::FACILITY === $scope ? ConstraintFamily::FACILITY : ConstraintFamily::TIME));
-        $c->setRuleType(ConstraintRuleType::PREFERRED);
+        $c->setRuleType(RuleIntensity::PREFERRED);
         $c->setName('Sélection ' . $scope->value . ' ' . uniqid());
         $c->setConfig([]);
         $c->setIsActive(true);
         $c->setSortOrder(0);
         $c->setCalendarEntryId(null);
         $this->em->persist($c);
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
         return $c->getId();
     }
 
     private function override(Club $club, Season $season, string $planId, string $constraintId, bool $isActive): void
     {
-        $override = new ConstraintPeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setConstraintId($constraintId);
-        $override->setIsActive($isActive);
-        $this->em->persist($override);
+        unset($club, $season);
+        $this->setRuleCopy($planId, $constraintId, $isActive);
     }
 }

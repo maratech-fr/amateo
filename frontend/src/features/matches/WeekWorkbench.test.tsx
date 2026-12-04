@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Category, Coach, Fixture, Team, TeamMatchHabit, Venue } from "./api";
+import type { Category, Fixture, TeamMatchHabit } from "./api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import type { HiddenWeekBreakdown } from "./lib/consultFilter";
 import type { PlacementGuards } from "./PlacementPanel";
 import { useMatchesStore } from "./store";
@@ -33,10 +36,10 @@ vi.mock("./api", () => api);
 const ACTIVE_WEEKEND = "2026-10-03"; // un samedi → bucket week-end = lui-même
 
 const teamsMap = new Map<string, Team>([
-  ["team-a", { id: "team-a", name: "Alpha", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["team-b", { id: "team-b", name: "Beta", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 1 }],
+  ["team-a", { id: "team-a", name: "Alpha", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["team-b", { id: "team-b", name: "Beta", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 1, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
 ]);
-const venue: Venue = { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [] };
+const venue: Venue = { id: "venue-1", name: "Gymnase Alpha", color: null, externalLabels: [], canSplit: false };
 const venuesMap = new Map<string, Venue>([["venue-1", venue]]);
 const categoriesMap = new Map<string, Category>([["cat-1", { id: "cat-1", name: "U13" }]]);
 const coachesMap = new Map<string, Coach>();
@@ -170,9 +173,9 @@ describe("WeekWorkbench — échange (swap)", () => {
   });
 });
 
-describe("WeekWorkbench — clic sur un extérieur (correctif 3, lecture seule / édition)", () => {
-  it("extérieur IMPORTÉ (externalRef) → fiche LECTURE SEULE avec les temps, JAMAIS la modale d'édition", async () => {
-    const away = fx({ id: "fx-imp", teamId: "team-a", opponentLabel: "AdvImport", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: "999", placementSource: null });
+describe("WeekWorkbench — clic sur un extérieur (lecture seule / édition : le seul critère est fbiTracked, restes A2)", () => {
+  it("extérieur SUIVI par la fédération (fbiTracked), sans référence d'import → fiche LECTURE SEULE avec les temps, JAMAIS la modale d'édition", async () => {
+    const away = fx({ id: "fx-imp", teamId: "team-a", opponentLabel: "AdvImport", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: null, ffbbRencontreId: null, fbiTracked: true, placementSource: null });
     const onEdit = vi.fn();
     const user = userEvent.setup();
     // On clique la CELLULE de la grille (`data-away`), pas la corbeille/crayon de la bande extérieur.
@@ -184,8 +187,8 @@ describe("WeekWorkbench — clic sur un extérieur (correctif 3, lecture seule /
     expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it("extérieur SAISI À LA MAIN (amical) → la modale d'édition, pas de fiche lecture seule", async () => {
-    const away = fx({ id: "fx-man", teamId: "team-a", opponentLabel: "AdvManuel", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: null, ffbbRencontreId: null, placementSource: null });
+  it("extérieur NON SUIVI, même porteur de références d'import → la modale d'édition, pas de fiche lecture seule", async () => {
+    const away = fx({ id: "fx-man", teamId: "team-a", opponentLabel: "AdvManuel", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: "999", ffbbRencontreId: "r-9", fbiTracked: false, placementSource: null });
     const onEdit = vi.fn();
     const user = userEvent.setup();
     const { container } = renderWorkbench({ weekendFixtures: [away], allFixtures: [away], onEditFixture: onEdit });
@@ -196,8 +199,8 @@ describe("WeekWorkbench — clic sur un extérieur (correctif 3, lecture seule /
 });
 
 describe("WeekWorkbench — crayon de la bande extérieurs (correctif 3b)", () => {
-  it("bande : extérieur IMPORTÉ → « Voir » ouvre la fiche LECTURE SEULE, jamais l'édition", async () => {
-    const away = fx({ id: "fx-imp", teamId: "team-a", opponentLabel: "AdvImport", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: "999", placementSource: null });
+  it("bande : extérieur SUIVI (fbiTracked) → « Voir » ouvre la fiche LECTURE SEULE, jamais l'édition", async () => {
+    const away = fx({ id: "fx-imp", teamId: "team-a", opponentLabel: "AdvImport", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: null, ffbbRencontreId: null, fbiTracked: true, placementSource: null });
     const onEdit = vi.fn();
     const user = userEvent.setup();
     renderWorkbench({ weekendFixtures: [away], allFixtures: [away], onEditFixture: onEdit });
@@ -207,8 +210,8 @@ describe("WeekWorkbench — crayon de la bande extérieurs (correctif 3b)", () =
     expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it("bande : extérieur SAISI À LA MAIN → « Modifier » ouvre l'édition, pas la fiche", async () => {
-    const away = fx({ id: "fx-man", teamId: "team-a", opponentLabel: "AdvManuel", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: null, ffbbRencontreId: null, placementSource: null });
+  it("bande : extérieur NON SUIVI, même importé → « Modifier » ouvre l'édition, pas la fiche", async () => {
+    const away = fx({ id: "fx-man", teamId: "team-a", opponentLabel: "AdvManuel", homeAway: "AWAY", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: "999", ffbbRencontreId: "r-9", fbiTracked: false, placementSource: null });
     const onEdit = vi.fn();
     const user = userEvent.setup();
     renderWorkbench({ weekendFixtures: [away], allFixtures: [away], onEditFixture: onEdit });
@@ -401,7 +404,7 @@ describe("WeekWorkbench — membre non gestionnaire : voit, n'agit pas (2026-10-
   });
 
   it("un gestionnaire, lui, voit « Placer ce week-end » et le panneau de placement", async () => {
-    const sel = fx({ id: "fx-sel", teamId: "team-a", opponentLabel: "AdvSel", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", placementSource: "MANUAL" });
+    const sel = fx({ id: "fx-sel", teamId: "team-a", opponentLabel: "AdvSel", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", placementSource: "MANUAL", fbiTracked: false });
     useMatchesStore.setState({ selectedFixtureId: "fx-sel" });
     renderWorkbench({ weekendFixtures: [sel], allFixtures: [sel], canManage: true });
     expect(await screen.findByRole("button", { name: /Placer ce week-end/ })).toBeInTheDocument();

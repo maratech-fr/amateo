@@ -6,13 +6,13 @@ namespace App\Service;
 
 use App\Entity\CalendarEntry;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintScope;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Repository\ConstraintRepository;
-use App\Repository\TeamRepository;
+use App\Structure\LiveStructure;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Psr\Log\LoggerInterface;
@@ -20,7 +20,7 @@ use Psr\Log\LoggerInterface;
 /**
  * P2-14 — LA source unique de « quelles contraintes partent au solveur pour cette
  * période ». Avant, la réponse vivait en DEUX exemplaires entretenus à la main :
- * `ScheduleConstraintBuilder::buildForPeriodPlan` (le payload) et
+ * `ScheduleConstraintBuilder::buildForPlan` (le payload) et
  * `ValidateConstraintsController::constraintsForPeriod` (le gate pré-solve) — dont les
  * commentaires assumaient l'aveu (« miroir EXACT du filtre gymnases »). Deux endroits
  * qui répondent à la même question, c'est le motif qui a produit 40 défauts en 4 rounds
@@ -48,21 +48,40 @@ final class PeriodConstraintSelector
     private const TAG_DROP_INERT = 'drop_inert';
 
     public function __construct(
-        private readonly EntityManagerInterface $entityManager,
         private readonly ConstraintRepository $constraintRepository,
-        private readonly TeamRepository $teamRepository,
         private readonly TeamTagResolver $tagResolver,
         private readonly PlanVenueClosures $planVenueClosures,
         private readonly LoggerInterface $logger,
+        private readonly ConstraintConfigValidator $configValidator,
+        private readonly PlanComposition $planComposition,
+        private readonly SoclePlan $soclePlan,
+        private readonly EntityManagerInterface $entityManager,
+        private readonly LiveStructure $liveStructure,
     ) {}
 
     /**
+     * La sélection d'un plan de période, lue sur le plan : son club, sa saison et son entrée de calendrier.
+     *
      * @param list<Team>|null $clubSeasonTeams les équipes du club/saison si l'appelant
      *                                         les a DÉJÀ chargées (le builder les charge
      *                                         pour le payload) — évite une requête doublon
      */
-    public function selectForPeriodPlan(string $clubId, string $seasonId, string $schedulePlanId, CalendarEntry $entry, ?array $clubSeasonTeams = null): PeriodConstraintSelection
+    public function selectForPlan(string $schedulePlanId, ?array $clubSeasonTeams = null): PlanSelection
     {
+        $plan = $this->entityManager->getConnection()->fetchAssociative(
+            'SELECT club_id, season_id, calendar_entry_id FROM schedule_plan WHERE id = :pid',
+            ['pid' => $schedulePlanId],
+        );
+        if (false === $plan || null === $plan['calendar_entry_id']) {
+            throw new LogicException(\sprintf('Le plan %s n\'a pas d\'entrée de calendrier.', $schedulePlanId));
+        }
+        $clubId = (string) $plan['club_id'];
+        $seasonId = (string) $plan['season_id'];
+        $entry = $this->entityManager->getRepository(CalendarEntry::class)->find((string) $plan['calendar_entry_id']);
+        if (!$entry instanceof CalendarEntry) {
+            throw new LogicException(\sprintf('L\'entrée de calendrier du plan %s est introuvable.', $schedulePlanId));
+        }
+
         $periodType = $entry->getPeriodType();
         if (!\in_array($periodType, [CalendarEntryPeriodType::CLOSURE, CalendarEntryPeriodType::HOLIDAY], true)) {
             throw new LogicException('Period constraint selection supports only closure and holiday periods.');
@@ -74,23 +93,26 @@ final class PeriodConstraintSelector
         /** @var list<Constraint> $dated */
         $dated = $this->constraintRepository->findBy(['calendarEntryId' => $entry->datedConstraintSourceIds(), 'clubId' => $clubId]);
 
-        $overrides = [];
-        foreach ($this->entityManager->getRepository(ConstraintPeriodOverride::class)->findBy(['schedulePlanId' => $schedulePlanId]) as $override) {
-            $overrides[$override->getConstraintId()] = $override->isActive();
-        }
+        // Bulle, PR 3b — les règles d'une période sont ses copies : un plan qui porte encore des lignes de l'ancienne
+        // forme n'est pas converti, et lève au lieu de se générer sans règles.
+        $this->planComposition->assertRulesCopied($schedulePlanId);
 
+        // Lot 4, PR 3a — les équipes du plan, lues sur ses lignes : écartée = la ligne ne participe pas ; séances et
+        // plafond « propres à la période » = ceux d'une ligne qui diffèrent de la ligne du socle.
         $deactivatedTeamIds = [];
         $sessionOverrides = [];
         $maxPerDayOverrides = [];
-        foreach ($this->entityManager->getRepository(TeamPeriodOverride::class)->findBy(['schedulePlanId' => $schedulePlanId]) as $teamOverride) {
-            if (!$teamOverride->isActive()) {
-                $deactivatedTeamIds[$teamOverride->getTeamId()] = true;
+        $socleLines = $this->planComposition->teamsOf($this->soclePlan->idOf($seasonId));
+        foreach ($this->planComposition->teamsOf($schedulePlanId) as $teamId => $line) {
+            if (!$line->isParticipating()) {
+                $deactivatedTeamIds[$teamId] = true;
             }
-            if (null !== $teamOverride->getSessionsPerWeek()) {
-                $sessionOverrides[$teamOverride->getTeamId()] = $teamOverride->getSessionsPerWeek();
+            $socle = $socleLines[$teamId] ?? null;
+            if (null === $socle || $line->getSessionsPerWeek() !== $socle->getSessionsPerWeek()) {
+                $sessionOverrides[$teamId] = $line->getSessionsPerWeek();
             }
-            if (null !== $teamOverride->getMaxSessionsPerDay()) {
-                $maxPerDayOverrides[$teamOverride->getTeamId()] = $teamOverride->getMaxSessionsPerDay();
+            if (null === $socle || $line->getMaxSessionsPerDay() !== $socle->getMaxSessionsPerDay()) {
+                $maxPerDayOverrides[$teamId] = $line->getMaxSessionsPerDay();
             }
         }
 
@@ -104,28 +126,22 @@ final class PeriodConstraintSelector
 
         $activeTeamIds = [];
         $allSeasonTeamIds = [];
-        foreach ($clubSeasonTeams ?? $this->teamRepository->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $team) {
+        foreach ($clubSeasonTeams ?? $this->liveStructure->rows($clubId, $seasonId, Team::class) as $team) {
             $allSeasonTeamIds[] = $team->getId();
             if (!isset($deactivatedTeamIds[$team->getId()])) {
                 $activeTeamIds[$team->getId()] = true;
             }
         }
 
-        // Fermeture : TOUT hérité par défaut. Vacances (reprise) : les contraintes de saison de
-        // portée ÉQUIPE, COACH et GYMNASE (scope TEAM/COACH/FACILITY) sont OFF par défaut — la
-        // période a sa propre vie (sa grille, les coachs réellement présents) et traîner les
-        // réglages de saison la cassait (décision fondateur 2026-10-10). Seul le scope CLUB reste
-        // hérité. Un override explicite dévie du défaut dans les deux sens. (Les FACILITY étaient
-        // DÉJÀ droppées hors fermeture ; TEAM/COACH les rejoignent.) Les STRUCTURES — blocs de
-        // mutualisation, liens coach↔équipe, coach↔joueur, passerelles — passent hors de ce
-        // sélecteur (elles ne sont pas des `Constraint`) et ne changent donc pas.
-        $permanent = [];
-        foreach ($this->constraintRepository->findPermanentByClubSeason($clubId, $seasonId) as $constraint) {
-            $keepByDefault = CalendarEntryPeriodType::CLOSURE === $periodType || ConstraintScope::CLUB === $constraint->getScope();
-            if (\array_key_exists($constraint->getId(), $overrides) ? $overrides[$constraint->getId()] : $keepByDefault) {
-                $permanent[] = $constraint;
-            }
-        }
+        // Bulle, PR 3b — une règle permanente part si sa copie dans le plan est cochée. La coche naît au défaut de la
+        // nature du plan (`SchedulePlanType::keepsSocleConstraintByDefault`) ET de la case de la règle, à la naissance du
+        // plan ; le gestionnaire la change ensuite pour ce plan seul. Le planning de saison n'est plus relu : une règle
+        // ajoutée, modifiée ou supprimée en saison après la naissance ne touche pas la période (ADR-0008). Les STRUCTURES
+        // — blocs de mutualisation, liens coach↔équipe, coach↔joueur, passerelles — passent hors de ce sélecteur.
+        $permanent = array_values(array_filter(
+            $this->constraintRepository->permanentOfPlan($schedulePlanId),
+            static fn (Constraint $copy): bool => $copy->getIsActive(),
+        ));
 
         $kept = [];
         $droppedForDisabledVenue = [];
@@ -192,7 +208,7 @@ final class PeriodConstraintSelector
             $kept[] = $constraint;
         }
 
-        return new PeriodConstraintSelection(
+        return new PlanSelection(
             schedulePlanId: $schedulePlanId,
             kept: $kept,
             droppedForDisabledVenue: $droppedForDisabledVenue,
@@ -258,7 +274,7 @@ final class PeriodConstraintSelector
     /**
      * L'id du gymnase désactivé que cette contrainte NOMME, ou null. Les deux façons de
      * nommer un gymnase sont celles du builder : le scope FACILITY, et les clés de config
-     * de `ScheduleConstraintBuilder::VENUE_CONFIG_KEYS` (source unique).
+     * du validateur (`ConstraintConfigValidator::uuidKeys()`, liste unique que le builder lit aussi).
      *
      * @param array<string, true> $disabledVenueIds
      */
@@ -270,7 +286,7 @@ final class PeriodConstraintSelector
         }
 
         $config = $constraint->getConfig();
-        foreach (ScheduleConstraintBuilder::VENUE_CONFIG_KEYS as $venueKey) {
+        foreach ($this->configValidator->uuidKeys() as $venueKey) {
             $venueId = $config[$venueKey] ?? null;
             if (\is_string($venueId) && isset($disabledVenueIds[$venueId])) {
                 return $venueId;

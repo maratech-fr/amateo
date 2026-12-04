@@ -7,6 +7,7 @@ import { deriveCredits } from "./useCredits";
 const base: ClubEntitlements = {
   planCode: "decouverte",
   planName: "Découverte",
+  tierCode: null,
   maxTeams: null,
   teamsUsed: 4,
   creditsMax: 10,
@@ -15,6 +16,7 @@ const base: ClubEntitlements = {
   canPlaceMatches: true,
   canExportPdf: true,
   seasonTransition: false,
+  teamCapMessage: null,
 };
 
 describe("deriveCredits", () => {

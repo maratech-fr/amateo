@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\Entity\SchedulePlan;
+use App\Plans\SoclePlan;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
@@ -13,13 +14,14 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * Refuse une ancre `schedulePlanId` qui ne désigne aucun plan (P4-30).
  *
  * Avant la FK, une ancre inventée créait une ligne ORPHELINE en silence :
- * jamais lue (`StructureSnapshotter` filtre `IS NULL`), jamais nettoyée. Depuis
+ * jamais lue, jamais nettoyée. Depuis
  * la FK, la même requête remonterait une
  * `ForeignKeyConstraintViolationException` — donc un **500** sur une saisie
  * simplement invalide. Ni l'un ni l'autre n'est acceptable : c'est un 422.
  *
- * `null` reste licite et signifie « ligne de base, partagée par la saison »
- * (inv. 6) — surtout ne pas le confondre avec une ancre absente.
+ * Le planning visé se nomme toujours, planning de saison compris (lot 6, PR 8c) : {@see requiredPlan} refuse un plan
+ * nul, puis l'ancre se vérifie ici. `findOneBy`, jamais `find` : un plan déjà en mémoire serait rendu sans passer
+ * par le filtre du club.
  *
  * Le filtre tenant scope déjà la lecture au club courant : un plan d'un AUTRE
  * club est donc introuvable ici et se solde par le même 422, sans révéler qu'il
@@ -56,13 +58,22 @@ trait AssertsSchedulePlanExistsTrait
         }
     }
 
-    private function assertSchedulePlanExists(EntityManagerInterface $entityManager, ?string $schedulePlanId): void
+    /**
+     * Le planning qu'une écriture nomme, planning de saison compris (lot 6, PR 8c) : nul ou absent, 422 « Le planning
+     * visé est obligatoire. » ; rien n'est écrit. Son existence dans le club se contrôle ensuite ({@see assertSchedulePlanExists}).
+     */
+    private function requiredPlan(?string $requested): string
     {
-        if (null === $schedulePlanId) {
-            return;
+        if (null === $requested || '' === $requested) {
+            throw new UnprocessableEntityHttpException(SoclePlan::PLAN_REQUIRED);
         }
 
-        // ABSENT (null) ≠ PRÉSENT-MAIS-VIDE. `Assert\Uuid` laisse passer la chaîne
+        return $requested;
+    }
+
+    private function assertSchedulePlanExists(EntityManagerInterface $entityManager, string $schedulePlanId): void
+    {
+        // PRÉSENT-MAIS-VIDE. `Assert\Uuid` laisse passer la chaîne
         // vide (le validateur Symfony sort immédiatement dessus), et `find('')`
         // enverrait `WHERE id = ''` contre une PK `uuid` native → 22P02, soit
         // exactement le 500 que ce garde existe pour supprimer.
@@ -70,7 +81,7 @@ trait AssertsSchedulePlanExistsTrait
             throw new UnprocessableEntityHttpException('Ce planning n\'existe plus — rechargez la page.');
         }
 
-        if (!$entityManager->getRepository(SchedulePlan::class)->find($schedulePlanId) instanceof SchedulePlan) {
+        if (!$entityManager->getRepository(SchedulePlan::class)->findOneBy(['id' => $schedulePlanId]) instanceof SchedulePlan) {
             throw new UnprocessableEntityHttpException('Ce planning n\'existe plus — rechargez la page.');
         }
     }

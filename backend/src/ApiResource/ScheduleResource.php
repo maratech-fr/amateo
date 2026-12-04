@@ -12,6 +12,9 @@ use ApiPlatform\Metadata\Delete;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\ScheduleCapabilities;
 use App\Dto\ScheduleInput;
 use App\Entity\Schedule;
@@ -24,7 +27,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 
 // PUT retiré (nettoyage API) : le front ne renomme plus une version via cette ressource
 // (il passe par PUT /api/schedule_plans/{id}) ; statut et graine passent par les routes
-// dédiées (generate/validate/reopen), jamais un PUT libre.
+// dédiées (generate/validate/rework), jamais un PUT libre.
 #[ApiResource(shortName: 'Schedule', operations: [
     new GetCollection,
     new Get,
@@ -52,6 +55,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 ], mercure: true, input: ScheduleInput::class, paginationEnabled: true, paginationItemsPerPage: 30, provider: ScheduleStateProvider::class, processor: ScheduleStateProcessor::class)]
 #[ApiFilter(BooleanFilter::class, properties: ['isActive'])]
 #[ApiFilter(SearchFilter::class, properties: ['seasonId' => 'exact'])]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class ScheduleResource
 {
     #[Groups(['read'])]
@@ -82,9 +86,9 @@ class ScheduleResource
     #[Groups(['read'])]
     public ?string $planType = null;
 
-    /** The SchedulePlan this schedule is a version of (null pre-backfill). */
+    /** Le planning dont cette version est une version, planning de saison compris. */
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     /** This schedule's version number within its plan (V1, V2…). */
     #[Groups(['read'])]
@@ -147,10 +151,9 @@ class ScheduleResource
     public ?int $generatedTeamCount = null;
 
     /**
-     * planning-versions D3: does this version carry a restorable structure photo
-     * (ScheduleStructureSnapshot, D2)? Only then can "Charger cette version"
-     * succeed — a plan generated before D2 has a solver payload (so
-     * generatedTeamCount is set) but no photo, and must not offer the action.
+     * Does this version carry a copy of its plan's state? Only then can "Charger
+     * cette version" succeed — a version born before versions kept their state
+     * has a solver payload (so generatedTeamCount is set) but no copy.
      * Set by ScheduleStateProvider (batched); false on the bare fromEntity path.
      */
     #[Groups(['read'])]

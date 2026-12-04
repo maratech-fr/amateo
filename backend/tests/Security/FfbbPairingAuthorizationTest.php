@@ -15,9 +15,13 @@ use App\Entity\User;
 use App\Enum\CompetitionType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLevel;
+use App\Matches\CompetitionRegistry;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\Double\FfbbHttpClientStub;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use App\Tests\VerifiesRegistration;
 use DateTimeImmutable;
@@ -46,6 +50,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class FfbbPairingAuthorizationTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
     use TenantGucTrait;
     use VerifiesRegistration;
 
@@ -56,7 +61,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
     public function testListAsNonAdminMemberReturns403(): void
     {
         [, , $clubA] = $this->register('FFPA');
-        $editorToken = $this->addActiveMember($clubA, 'editor');
+        $editorToken = $this->addActiveMember($clubA, 'member');
 
         $this->client->request('GET', '/api/ffbb/engagements', [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $editorToken,
@@ -67,7 +72,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
     public function testConfirmAsNonAdminMemberReturns403(): void
     {
         [, , $clubA] = $this->register('FFPB');
-        $editorToken = $this->addActiveMember($clubA, 'editor');
+        $editorToken = $this->addActiveMember($clubA, 'member');
 
         $this->client->request('POST', '/api/ffbb/engagements/confirm', [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $editorToken, 'CONTENT_TYPE' => 'application/json',
@@ -110,7 +115,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $this->scopeGucToClub($clubB);
         self::assertCount(
             0,
-            $this->em->getRepository(Competition::class)->findBy(['teamId' => $teamB->getId()]),
+            self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($teamB->getId()),
             'a foreign pairing must never write into the other club',
         );
     }
@@ -133,21 +138,19 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
 
         $this->scopeGucToClub($clubA);
         $this->em->clear();
-        $competition = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $team->getId()]);
+        $competition = self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($team->getId())[0] ?? null;
         self::assertNotNull($competition);
         self::assertSame(FfbbHttpClientStub::COMPETITION_ID, $competition->getFfbbCompetitionId());
-        self::assertSame(FfbbHttpClientStub::POULE_ID, $competition->getFfbbPouleId());
+        self::assertSame(FfbbHttpClientStub::POULE_ID, self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->ffbbPouleId);
         self::assertSame('Pré test masculine', $competition->getFfbbCompetitionName());
         // Poule of 4 clubs → 2×(4−1) = 6, from the SERVER re-read, not the client.
-        self::assertSame(6, $competition->getExpectedMatchdays());
-        self::assertSame(FfbbHttpClientStub::POULE_CLUBS, $competition->getFfbbPouleOpponents());
+        self::assertSame(6, self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->expectedMatchdays);
+        self::assertSame(FfbbHttpClientStub::POULE_CLUBS, self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->ffbbPouleOpponents);
 
         // Périmètre engagé (§7.1): pairing creates a Competition, NEVER a
-        // Fixture — the team carries no match and stays deletable.
-        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA,
-        ]);
-        self::assertResponseStatusCodeSame(204, 'pairing must not engage the team (no fixture created)');
+        // Fixture — the team carries no match and is not engaged. Depuis le lot 6 (PR 2), une
+        // suppression confirmée passe même engagée : la preuve est le verdict servi `isEngaged`.
+        $this->assertNotEngaged($team, $tokenA, 'pairing must not engage the team (no fixture created)');
     }
 
     public function testConfirmACupNameInfersCupTypeAndClearsMatchdays(): void
@@ -166,7 +169,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $competition = $this->em->getRepository(Competition::class)->findOneBy(['ffbbCompetitionId' => FfbbHttpClientStub::COMPETITION_ID_CUP]);
         self::assertNotNull($competition);
         self::assertSame(CompetitionType::CUP, $competition->getCompetitionType(), 'a « coupe » name infers CUP');
-        self::assertNull($competition->getExpectedMatchdays(), 'a cup carries no 2×(N−1) completeness');
+        self::assertNull(self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->expectedMatchdays, 'a cup carries no 2×(N−1) completeness');
     }
 
     public function testConfirmAChampionshipKeepsTwoTimesNMinusOne(): void
@@ -184,7 +187,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $competition = $this->em->getRepository(Competition::class)->findOneBy(['ffbbCompetitionId' => FfbbHttpClientStub::COMPETITION_ID]);
         self::assertNotNull($competition);
         self::assertSame(CompetitionType::CHAMPIONSHIP, $competition->getCompetitionType());
-        self::assertSame(6, $competition->getExpectedMatchdays(), 'poule of 4 → 2×(4−1) = 6, untouched');
+        self::assertSame(6, self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->expectedMatchdays, 'poule of 4 → 2×(4−1) = 6, untouched');
     }
 
     public function testConfirmRepostsCupOnAnExistingChampionshipWhoseNameInfersCup(): void
@@ -199,15 +202,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         self::assertInstanceOf(Season::class, $season);
 
         $this->scopeGucToClub($clubA);
-        $existing = new Competition;
-        $existing->setClubId($clubA);
-        $existing->setSeasonId($season->getId());
-        $existing->setTeamId($team->getId());
-        $existing->setName(FfbbHttpClientStub::CUP_ENGAGEMENT_NAME);
-        $existing->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $existing->setExpectedMatchdays(68);
-        $this->em->persist($existing);
-        $this->em->flush();
+        $existing = $this->competitionFor($team->getId(), FfbbHttpClientStub::CUP_ENGAGEMENT_NAME, CompetitionType::CHAMPIONSHIP, static fn (Competition $c, CompetitionRegistry $registry) => $registry->writePoule($c, $team->getId(), null, null, null, 68));
         $existingId = $existing->getId();
 
         $this->confirm($tokenA, FfbbHttpClientStub::COMPETITION_ID_CUP, $team->getId());
@@ -218,9 +213,9 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $reloaded = $this->em->getRepository(Competition::class)->find($existingId);
         self::assertInstanceOf(Competition::class, $reloaded);
         self::assertSame(CompetitionType::CUP, $reloaded->getCompetitionType(), 'a name that infers CUP re-poses CUP on reuse');
-        self::assertNull($reloaded->getExpectedMatchdays(), 'the 2×(N−1) is cleared to null');
+        self::assertNull(self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($reloaded)[0]->expectedMatchdays, 'the 2×(N−1) is cleared to null');
         self::assertSame(FfbbHttpClientStub::COMPETITION_ID_CUP, $reloaded->getFfbbCompetitionId(), 'the SAME row is re-paired, not duplicated');
-        self::assertCount(1, $this->em->getRepository(Competition::class)->findBy(['teamId' => $team->getId()]), 'no duplicate competition');
+        self::assertCount(1, self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($team->getId()), 'no duplicate competition');
     }
 
     public function testEngagementListSuggestsTheFbiMappedTeamBySignature(): void
@@ -265,14 +260,18 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         self::assertSame($team->getId(), $row['suggestedTeamId']);
     }
 
+    /**
+     * Lot 7, PR 4a : une compétition AMICALE n'alimente jamais le pont de suggestion, quel que soit le nom qu'elle
+     * porte — ici « DM2 », que la signature lit comme le championnat (son témoin de nature championnat est
+     * {@see testEngagementListSuggestsTheFbiMappedTeamBySignature}, suggéré).
+     */
     public function testAnAmicalCompetitionIsNeverBridged(): void
     {
-        // « Amical DM2 » would match the championship signature if it were not an
-        // amical — the FRIENDLY type must exclude it from the bridge.
         [$tokenA, , $clubA] = $this->register('FFPM');
         $this->useStubClubCode($clubA);
         $team = $this->createTeam($clubA);
-        $this->createCompetition($clubA, $this->seasonOf($clubA)->getId(), $team->getId(), 'Amical DM2');
+        $this->scopeGucToClub($clubA);
+        $this->competitionFor($team->getId(), 'DM2', CompetitionType::FRIENDLY);
 
         $row = $this->engagementRow($tokenA, FfbbHttpClientStub::COMPETITION_ID);
         self::assertNull($row['suggestionSource'], 'an amical is never a bridge candidate');
@@ -333,13 +332,10 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         self::assertSame(FfbbHttpClientStub::COMPETITION_ID, $reloaded->getFfbbCompetitionId(), 'the refs land on the xlsx competition');
         self::assertSame('Pré test masculine', $reloaded->getFfbbCompetitionName(), 'canonical FFBB name written');
         self::assertSame('PNM', $reloaded->getName(), 'the FBI code (the resolver key) is kept');
-        self::assertCount(1, $this->em->getRepository(Competition::class)->findBy(['teamId' => $team->getId()]), 'no twin competition created');
+        self::assertCount(1, self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($team->getId()), 'no twin competition created');
 
-        // Périmètre engagé (§7.1): still no fixture → the team stays deletable.
-        $this->client->request('DELETE', \sprintf('/api/teams/%s', $team->getId()), [], [], [
-            'HTTP_AUTHORIZATION' => 'Bearer ' . $tokenA,
-        ]);
-        self::assertResponseStatusCodeSame(204, 'writing refs on an xlsx competition never engages the team');
+        // Périmètre engagé (§7.1): still no fixture → the team is not engaged.
+        $this->assertNotEngaged($team, $tokenA, 'writing refs on an xlsx competition never engages the team');
     }
 
     public function testConfirmIgnoresACompetitionIdOfAnotherTeam(): void
@@ -364,7 +360,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $this->scopeGucToClub($clubA);
         $this->em->clear();
         // Team A got a fresh competition (the id was ignored — wrong team).
-        $created = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $teamA->getId()]);
+        $created = self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($teamA->getId())[0] ?? null;
         self::assertInstanceOf(Competition::class, $created);
         self::assertSame(FfbbHttpClientStub::COMPETITION_ID, $created->getFfbbCompetitionId());
         self::assertSame('Pré test masculine', $created->getName(), 'a new competition is named by the canonical name');
@@ -448,6 +444,14 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $this->em = self::getContainer()->get(EntityManagerInterface::class);
     }
 
+    /** Le verdict d'engagement servi au client (`isEngaged`, même porte que la garde du niveau figé). */
+    private function assertNotEngaged(Team $team, string $token, string $why): void
+    {
+        $this->client->request('GET', \sprintf('/api/teams/%s', $team->getId()), [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $token]);
+        self::assertResponseIsSuccessful();
+        self::assertFalse(json_decode((string) $this->client->getResponse()->getContent(), true)['isEngaged'] ?? null, $why);
+    }
+
     private function setTeamLevel(Team $team, TeamLevel $level): void
     {
         $this->scopeGucToClub($team->getClubId());
@@ -500,19 +504,8 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
     private function createCompetition(string $clubId, string $seasonId, string $teamId, string $name, ?string $ffbbCompetitionId = null): Competition
     {
         $this->scopeGucToClub($clubId);
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName($name);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        if (null !== $ffbbCompetitionId) {
-            $competition->setFfbbCompetitionId($ffbbCompetitionId);
-        }
-        $this->em->persist($competition);
-        $this->em->flush();
 
-        return $competition;
+        return $this->competitionFor($teamId, $name, CompetitionType::CHAMPIONSHIP, static fn ($c) => $c->setFfbbCompetitionId($ffbbCompetitionId));
     }
 
     /** Point the club at the stub's FFBB code (the only one it answers). */
@@ -535,6 +528,7 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->settleSeasonPlan($season);
 
         return $season;
@@ -572,9 +566,10 @@ final class FfbbPairingAuthorizationTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName($categoryName . '-Test');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

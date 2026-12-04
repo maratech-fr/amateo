@@ -54,21 +54,15 @@ class VenueOccupancyStateProvider extends AbstractStateProvider
             $qb->andWhere('e.clubId = :clubId')->setParameter('clubId', $clubId);
         }
 
+        // La grille d'un seul planning, planning de saison compris : l'écran de saison ne montre jamais les copies d'une
+        // période.
+        $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $this->requestedPlanOfRead());
         $request = $this->requestStack->getCurrentRequest();
-        $schedulePlanId = null;
         if ($request instanceof Request) {
             $venueId = $this->uuidQueryParam($request, 'venueId');
             if (null !== $venueId) {
                 $qb->andWhere('e.venueId = :venueId')->setParameter('venueId', $venueId);
             }
-            $schedulePlanId = $this->uuidQueryParam($request, 'schedulePlanId');
-        }
-
-        // Absent ⇒ la grille de SAISON seule : l'écran de saison ne montre jamais les copies d'une période.
-        if (null !== $schedulePlanId) {
-            $qb->andWhere('e.schedulePlanId = :schedulePlanId')->setParameter('schedulePlanId', $schedulePlanId);
-        } else {
-            $qb->andWhere('e.schedulePlanId IS NULL');
         }
 
         // Ordre total déterministe (l'identifiant départage) : sans lui, la pagination par décalage est instable.

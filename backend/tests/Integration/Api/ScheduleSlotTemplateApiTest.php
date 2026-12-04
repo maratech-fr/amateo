@@ -16,6 +16,7 @@ use App\Enum\ScheduleDiagnosticSeverity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -33,6 +34,7 @@ use Symfony\Component\Uid\Uuid;
 final class ScheduleSlotTemplateApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -220,6 +222,7 @@ final class ScheduleSlotTemplateApiTest extends WebTestCase
         $slot->setStartTime(new DateTimeImmutable('18:00'));
         $slot->setDurationMinutes(90);
         $slot->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         $this->em->flush();
     }
@@ -233,6 +236,7 @@ final class ScheduleSlotTemplateApiTest extends WebTestCase
         $diag->setType('UNPLACED_TEAM');
         $diag->setSeverity(ScheduleDiagnosticSeverity::WARNING);
         $diag->setMessage('Team could not be placed.');
+        $this->ensureReferencedStructureOf($diag);
         $this->em->persist($diag);
         $this->em->flush();
     }

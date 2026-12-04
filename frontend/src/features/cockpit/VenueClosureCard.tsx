@@ -2,17 +2,19 @@ import { CalendarOff, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { useVenueClosures } from "@/features/matches/queries";
-import { useSchedules, useVenues } from "@/features/planning/queries";
+import { useSchedules } from "@/features/planning/queries";
+import { useVenues } from "@/shared/structure/venues";
 import { Button } from "@/shared/components/ui/button";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { Modal } from "@/shared/components/ui/modal";
+import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { toast } from "@/shared/stores/toastStore";
 
 import type { CalendarEntry } from "./api";
 import { frDateShort, todayISO } from "./lib/date";
-import { useCalendarEntries, useDeleteEntry, useEntryImpact, useSchedulePlans } from "./queries";
+import { useCalendarEntries, useCalendarEntryDeletionImpact, useDeleteEntry, useEntryImpact, useSchedulePlans } from "./queries";
 import { COCKPIT_TEXTS } from "./texts";
 import { VenueClosureForm } from "./VenueClosureForm";
 
@@ -45,6 +47,9 @@ export function VenueClosureCard() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<CalendarEntry | null>(null);
   const impact = useEntryImpact(pendingDelete?.id ?? null).data;
+  // Lot 6, PR 9 — l'annonce du serveur (planning validé effacé) et son jeton, exigé quand la suppression est forte.
+  const deletionImpact = useCalendarEntryDeletionImpact(pendingDelete?.id ?? null);
+  const strongDeletion = true === deletionImpact.data?.strong;
 
   const entries = entriesQuery.data ?? [];
   const roots = entries.filter((e) => "closure" === e.periodType && null === e.parentEntryId && e.endDate >= today);
@@ -77,12 +82,35 @@ export function VenueClosureCard() {
     }
     return lines;
   };
+  const impactLines = (deletionImpact.data?.lines ?? []).map((line) => `${line.count} ${line.count > 1 ? line.many : line.one}`);
+
+  // L'annonce du serveur suit la ligne du planning ; forte, elle se lit comme destructive.
+  const deletionDescription = (entry: CalendarEntry) => {
+    const [head, ...tail] = deletionLines(entry);
+    return (
+      <div className="flex flex-col gap-1">
+        <span>{head}</span>
+        {impactLines.length > 0 && strongDeletion ? (
+          <NoticeBanner tone="destructive">
+            {impactLines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </NoticeBanner>
+        ) : (
+          impactLines.map((line) => <span key={line}>{line}</span>)
+        )}
+        {tail.map((line) => (
+          <span key={line}>{line}</span>
+        ))}
+      </div>
+    );
+  };
 
   const confirmDelete = () => {
     if (null === pendingDelete) return;
     const name = venueNamesOf(pendingDelete.id)[0] ?? "";
     const regenerated = (impact?.governingPlans ?? []).find((p) => p.regeneratedWithout)?.title;
-    deleteEntry.mutate(pendingDelete.id, { onSuccess: () => toast.success(COCKPIT_TEXTS.closureDeletedToast(name, regenerated)) });
+    deleteEntry.mutate({ id: pendingDelete.id, confirm: strongDeletion ? deletionImpact.data?.confirmToken : undefined }, { onSuccess: () => toast.success(COCKPIT_TEXTS.closureDeletedToast(name, regenerated)) });
     setPendingDelete(null);
   };
 
@@ -147,17 +175,11 @@ export function VenueClosureCard() {
       <ConfirmDialog
         open={null !== pendingDelete}
         title={COCKPIT_TEXTS.deleteClosureTitle(pendingDelete?.title ?? "")}
-        description={
-          null !== pendingDelete ? (
-            <span className="flex flex-col gap-1">
-              {deletionLines(pendingDelete).map((line) => (
-                <span key={line}>{line}</span>
-              ))}
-            </span>
-          ) : null
-        }
+        description={null !== pendingDelete ? deletionDescription(pendingDelete) : null}
         confirmLabel={COCKPIT_TEXTS.deleteCta}
         destructive
+        confirmDisabled={deletionImpact.isLoading || deletionImpact.isError}
+        confirmPhrase={strongDeletion ? "supprimer" : undefined}
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />

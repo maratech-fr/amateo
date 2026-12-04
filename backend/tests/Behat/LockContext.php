@@ -32,7 +32,7 @@ use Symfony\Component\Process\Process;
  * Décor et nettoyage par l'API : verrou posé/retiré via `manual-edit/lock`, règle créée/supprimée via
  * `/constraints`, versions nées supprimées via `DELETE /schedules/{id}` (le processeur purge ses
  * séances/diagnostics et relâche le pointeur). SEUL le pointeur du socle est manipulé en SQL brut :
- * la seule voie API pour dépointer (`/reopen`, `/validate`) DÉTRUIT au passage les plans de période
+ * la seule voie API pour dépointer (`/validate`) DÉTRUIT au passage les plans de période
  * FUTURS du club (invariant socle), ce qu'on ne veut pas infliger au seed. Comme cette écriture SQL
  * échappe au listener Doctrine d'invalidation, un `@BeforeScenario` purge le pool `cache.schedule`
  * (payload solveur) avant chaque scénario, pour qu'aucune régénération ne serve un payload périmé.
@@ -139,7 +139,7 @@ final class LockContext extends BaseContext
         // La version d'entrée doit être la version CHARGÉE, seule modifiable. Pointeur posé en SQL pour
         // la même raison que ci-dessus (« Charger » écraserait la structure du club de démonstration).
         $this->dbalExec(
-            \sprintf('UPDATE season SET live_context_schedule_id=\'%s\' WHERE id=(SELECT season_id FROM schedule WHERE id=\'%s\')', $this->socleVersionId, $this->socleVersionId),
+            \sprintf('UPDATE schedule_plan SET lock_source_schedule_id=\'%s\' WHERE id=(SELECT schedule_plan_id FROM schedule WHERE id=\'%s\')', $this->socleVersionId, $this->socleVersionId),
             admin: true,
         );
     }

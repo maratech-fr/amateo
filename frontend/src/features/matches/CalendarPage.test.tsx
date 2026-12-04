@@ -9,6 +9,7 @@ import { setTodayOverride } from "@/shared/lib/clock";
 import { pickListboxOption } from "@/test/pickListboxOption";
 import { renderWithProviders } from "@/test/utils";
 
+import * as structureApi from "@/shared/structure/api";
 import * as matchesApi from "./api";
 import { CalendarPage } from "./CalendarPage";
 import { useMatchesStore } from "./store";
@@ -81,7 +82,7 @@ class FakeEventSource {
 }
 
 const meState = vi.hoisted(() => ({ club: undefined as Record<string, unknown> | undefined, role: undefined as string | undefined }));
-vi.mock("@/shared/session/queries", () => ({ useCanManage: () => "admin" === meState.role || "owner" === meState.role,
+vi.mock("@/shared/session/queries", () => ({ useCanManage: () => "admin" === meState.role,
   useMe: () => ({ data: { seasonPlan: { id: "p1", name: "Planning", chosenScheduleId: "s1", hasFinishedVersion: true }, club: meState.club, role: meState.role } }),
   // PR2 — la pose un jour férié lit les fériés de la saison de travail (fenêtre du feed public-holidays).
   useWorkingSeason: () => ({ id: "season-1", name: "2026-2027", startDate: "2026-09-01", endDate: "2027-06-30", isCurrent: true, isReadonly: false }),
@@ -95,6 +96,9 @@ vi.mock("@/features/cockpit/queries", () => ({
 
 const planningLinks = vi.hoisted(() => ({ teamCoaches: [] as unknown[], coachPlayers: [] as unknown[] }));
 vi.mock("@/features/planning/queries", () => ({
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
   useTeamCoaches: () => ({ data: planningLinks.teamCoaches }),
   useCoachPlayers: () => ({ data: planningLinks.coachPlayers }),
 }));
@@ -104,18 +108,11 @@ vi.mock("./api", () => ({
     Promise.resolve([
       { id: "fx-unplaced", teamId: "team-1", seasonId: "s", competitionId: null, matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "Voisins", status: "UNPLACED", venueId: null, kickoffTime: null, externalRef: null },
       { id: "fx-placed", teamId: "team-2", seasonId: "s", competitionId: null, matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "Rivaux", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", externalRef: "26" },
-      { id: "fx-away", teamId: "team-1", seasonId: "s", competitionId: null, matchDate: "2026-10-04", homeAway: "AWAY", opponentLabel: "Grenoble", status: "UNPLACED", venueId: null, kickoffTime: null, fbiVenueLabel: "Halle Clemenceau", externalRef: null },
+      { id: "fx-away", teamId: "team-1", seasonId: "s", competitionId: null, matchDate: "2026-10-04", homeAway: "AWAY", opponentLabel: "Grenoble", status: "UNPLACED", venueId: null, kickoffTime: null, fbiVenueLabel: "Halle Clemenceau", externalRef: null, fbiTracked: false },
     ]),
   ),
   getCompetitions: vi.fn(() => Promise.resolve([])),
-  getTeams: vi.fn(() =>
-    Promise.resolve([
-      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-    ]),
-  ),
   getPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Fanion", color: null }, { id: 3, label: "B", name: "Moyenne", color: null }])),
-  getVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [] }])),
   getCategories: vi.fn(() => Promise.resolve([{ id: "cat-1", name: "U13" }, { id: "cat-2", name: "Seniors" }])),
   getSportCategoryDurations: vi.fn(() =>
     Promise.resolve([
@@ -123,7 +120,6 @@ vi.mock("./api", () => ({
       { id: "cat-2", sportId: "sp", name: "Seniors", matchMinutes: null, warmupMinutes: null, defaultMatchMinutes: 90, defaultWarmupMinutes: 30 },
     ]),
   ),
-  getCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont" }])),
   getLeagueWindows: vi.fn(() => Promise.resolve({ league: "AURA", items: [], resolvedTeamWindows: {} })),
   getVenueMatchWindows: vi.fn(() => Promise.resolve([])),
   getVenueClosures: vi.fn(() => Promise.resolve([])),
@@ -171,6 +167,16 @@ vi.mock("./api", () => ({
   reopenFbiCorrection: vi.fn(() => Promise.resolve({})),
   getLeagueValidationOutlook: vi.fn(() => Promise.resolve({ matured: [], toTreat: [], missingDeadline: [], totalValidatable: 0, swept: 0 })),
   confirmLeagueValidatedFixtures: vi.fn(() => Promise.resolve({ confirmed: 0 })),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: vi.fn(() =>
+    Promise.resolve([
+      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+    ]),
+  ),
+  listVenues: vi.fn(() => Promise.resolve([{ id: "venue-1", name: "Gymnase Alpha", color: "#00aa00", externalLabels: [], canSplit: false }])),
+  listCoaches: vi.fn(() => Promise.resolve([{ id: "coach-1", firstName: "Jean", lastName: "Dupont", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }])),
 }));
 
 beforeEach(() => {
@@ -285,6 +291,23 @@ describe("CalendarPage — la Semaine (ex-boucle, fusion PR 3b)", () => {
     expect(within(dialog).getByRole("heading", { name: /À saisir/ })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: /Marquer saisi.*Rivaux/ }));
     expect(submitFixture).toHaveBeenCalledWith(expect.objectContaining({ id: "fx-placed" }));
+  });
+
+  // Lot 7, PR 6b : le compteur « FBI à faire » compte ce que la liste montre — un domicile placé que la
+  // fédération ne suit pas (`fbiTracked: false`, un amical posé à la main) n'y est jamais « à saisir ».
+  it("le compteur « FBI à faire » ne compte pas un domicile placé non suivi, comme la liste", async () => {
+    vi.mocked(matchesApi.getFixtures).mockResolvedValueOnce([
+      { id: "fx-tracked", teamId: "team-2", seasonId: "s", competitionId: null, matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "Rivaux", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", externalRef: "26", fbiTracked: true },
+      { id: "fx-by-hand", teamId: "team-1", seasonId: "s", competitionId: null, matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "Amis", status: "PLACED", venueId: "venue-1", kickoffTime: "14:00", externalRef: null, fbiTracked: false },
+    ] as never);
+    const user = userEvent.setup();
+    renderWithProviders(<CalendarPage />, { route: EXPLICIT });
+
+    const counter = await screen.findByRole("button", { name: /1 FBI à faire/ });
+    await user.click(counter);
+    const dialog = await screen.findByRole("dialog", { name: "FBI — à faire" });
+    expect(within(dialog).getByRole("button", { name: /Marquer saisi.*Rivaux/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /Marquer saisi.*Amis/ })).not.toBeInTheDocument();
   });
 
   it("liste le match à placer et pose le domicile", async () => {
@@ -464,7 +487,7 @@ describe("CalendarPage — la Semaine (ex-boucle, fusion PR 3b)", () => {
   });
 
   it("P4-133 — un échec de lecture des gymnases cède aussi la place au message d'échec", async () => {
-    vi.mocked(matchesApi.getVenues).mockRejectedValueOnce(new Error("réseau"));
+    vi.mocked(structureApi.listVenues).mockRejectedValueOnce(new Error("réseau"));
     renderWithProviders(<CalendarPage />, { route: EXPLICIT });
     expect(await screen.findByText("Le chargement a échoué.")).toBeInTheDocument();
   });
@@ -480,14 +503,14 @@ describe("CalendarPage — filtres PR-1 + navigation de semaine", () => {
   });
 
   it("filtre « par coach » : grille, compteurs et radar recadrés sur le périmètre du coach", async () => {
-    vi.mocked(matchesApi.getCoaches).mockResolvedValueOnce([
-      { id: "thomas", firstName: "Thomas", lastName: "Martin", gender: "UNSPECIFIED" },
-      { id: "autre", firstName: "Autre", lastName: "Coach", gender: "UNSPECIFIED" },
+    vi.mocked(structureApi.listCoaches).mockResolvedValueOnce([
+      { id: "thomas", firstName: "Thomas", lastName: "Martin", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false },
+      { id: "autre", firstName: "Autre", lastName: "Coach", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false },
     ]);
-    vi.mocked(matchesApi.getTeams).mockResolvedValueOnce([
-      { id: "sm1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-      { id: "u15m1", name: "U15M1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "hors", name: "HorsPerim", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 1 },
+    vi.mocked(structureApi.listTeams).mockResolvedValueOnce([
+      { id: "sm1", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "u15m1", name: "U15M1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "hors", name: "HorsPerim", sportCategoryId: "c", level: null, gender: null, priorityTierId: 3, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
     ]);
     vi.mocked(matchesApi.getFixtures).mockResolvedValueOnce([
       { id: "fx-sm1", teamId: "sm1", seasonId: "s", competitionId: null, matchDate: "2026-10-04", homeAway: "HOME", opponentLabel: "AlphaOpp", status: "PLACED", venueId: "venue-1", kickoffTime: "14:00", externalRef: null, fbiVenueLabel: null, placementSource: null, unplacedReason: null, neutralGround: false, reviewState: "NEW" as const, reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null },
@@ -506,8 +529,8 @@ describe("CalendarPage — filtres PR-1 + navigation de semaine", () => {
       ],
     });
     planningLinks.teamCoaches = [
-      { id: "tc1", teamId: "sm1", coachId: "thomas", role: "ASSISTANT" },
-      { id: "tc2", teamId: "u15m1", coachId: "thomas", role: "MAIN" },
+      { id: "tc1", teamId: "sm1", coachId: "thomas", role: "ASSISTANT", wishRecipient: false },
+      { id: "tc2", teamId: "u15m1", coachId: "thomas", role: "MAIN", wishRecipient: false },
     ];
 
     const user = userEvent.setup();
@@ -594,8 +617,8 @@ describe("CalendarPage — chips, familles, temporalités (ex-Consulter)", () =>
     { id: "fx-home-w2", teamId: "team-1", seasonId: "s", competitionId: null, matchDate: "2026-10-10", homeAway: "HOME", opponentLabel: "Lointains", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00", externalRef: null, fbiVenueLabel: null, placementSource: "MANUAL", unplacedReason: null, neutralGround: false, reviewState: "NEW" as const, reviewedAt: null, pendingDeviations: [], ffbbRencontreId: null, opponentOrganismeCode: null, opponentTeamKey: null, suggestedVenueId: null },
   ];
   const consultCompetitions = [
-    { id: "comp-coupe", teamId: "team-2", name: "Coupe AURA", competitionType: "CUP", ffbbCompetitionId: "ffbb-1", expectedMatchdays: null },
-    { id: "comp-champ", teamId: "team-1", name: "Nationale 3", competitionType: "CHAMPIONSHIP", ffbbCompetitionId: "ffbb-2", expectedMatchdays: 10 },
+    { id: "comp-coupe", engagements: [{ teamId: "team-2", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: null }], name: "Coupe AURA", competitionType: "CUP", ffbbCompetitionId: "ffbb-1" },
+    { id: "comp-champ", engagements: [{ teamId: "team-1", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: 10 }], name: "Nationale 3", competitionType: "CHAMPIONSHIP", ffbbCompetitionId: "ffbb-2" },
   ];
   const consultConflicts = {
     clubId: "c",
@@ -640,10 +663,10 @@ describe("CalendarPage — chips, familles, temporalités (ex-Consulter)", () =>
   it("la semaine type (interrupteur ON) montre les ghosts d'habitude ; l'éteindre les retire", async () => {
     seedConsult();
     vi.mocked(matchesApi.getTeamMatchHabits).mockResolvedValueOnce([{ id: "h-1", teamId: "team-3", dayOfWeek: 6, kickoffTime: "14:00", venueId: "venue-1" }] as never);
-    vi.mocked(matchesApi.getTeams).mockResolvedValueOnce([
-      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0 },
-      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0 },
-      { id: "team-3", name: "Cadets", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 1 },
+    vi.mocked(structureApi.listTeams).mockResolvedValueOnce([
+      { id: "team-1", name: "U13", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "team-2", name: "Seniors", sportCategoryId: "cat-2", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
+      { id: "team-3", name: "Cadets", sportCategoryId: "cat-1", level: null, gender: null, priorityTierId: 3, tierOrder: 1, sessionsPerWeek: 1, maxSessionsPerDay: 1 },
     ] as never);
     const user = userEvent.setup();
     renderWithProviders(<CalendarPage />, { route: EXPLICIT });
@@ -827,10 +850,10 @@ describe("CalendarPage — défauts (état vierge) + interrupteur Extérieurs", 
       ...over,
     };
   }
-  const champComp = { id: "comp-champ", teamId: "team-1", name: "Nat3", competitionType: "CHAMPIONSHIP", ffbbCompetitionId: "f", expectedMatchdays: 10 };
+  const champComp = { id: "comp-champ", engagements: [{ teamId: "team-1", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: 10 }], name: "Nat3", competitionType: "CHAMPIONSHIP", ffbbCompetitionId: "f" };
   const mix = [
     fx({ id: "fx-champ", teamId: "team-1", competitionId: "comp-champ", matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "ChampHome", status: "PLACED", venueId: "venue-1", kickoffTime: "16:00" }),
-    fx({ id: "fx-amical", teamId: "team-2", competitionId: null, matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "AmicalHome", status: "PLACED", venueId: "venue-1", kickoffTime: "18:00" }),
+    fx({ id: "fx-amical", teamId: "team-2", competitionId: null, competitionType: "FRIENDLY", matchDate: "2026-10-03", homeAway: "HOME", opponentLabel: "AmicalHome", status: "PLACED", venueId: "venue-1", kickoffTime: "18:00" }),
     fx({ id: "fx-away", teamId: "team-1", competitionId: "comp-champ", matchDate: "2026-10-04", homeAway: "AWAY", opponentLabel: "GrenobleChamp", status: "UNPLACED", venueId: null, kickoffTime: null, fbiVenueLabel: "Halle X" }),
   ];
   function seedMix() {

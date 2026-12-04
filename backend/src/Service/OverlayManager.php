@@ -6,23 +6,12 @@ namespace App\Service;
 
 use App\Entity\CalendarEntry;
 use App\Entity\ConstraintConflict;
-use App\Entity\ConstraintPeriodOverride;
-use App\Entity\ImplicitRuleSetting;
-use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\ScheduleSlotTemplate;
-use App\Entity\ScheduleStructureSnapshot;
-use App\Entity\SharedTrainingBlock;
-use App\Entity\SharedTrainingBlockTeam;
-use App\Entity\TeamPeriodOverride;
-use App\Entity\VenueOccupancy;
-use App\Entity\VenuePeriodOverride;
-use App\Entity\VenueTrainingSlot;
 use App\Enum\ScheduleStatus;
-use App\Repository\CalendarEntryRepository;
+use App\Structure\FamilyCatalog;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
@@ -38,33 +27,8 @@ final class OverlayManager
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
-        private readonly CalendarEntryRepository $calendarEntryRepository,
-        private readonly ClockInterface $clock,
+        private readonly FamilyCatalog $familyCatalog,
     ) {}
-
-    /**
-     * Les périodes de la saison dont le planning serait invalidé si le calendrier de
-     * base bougeait — la portée de la destruction, et donc de la confirmation.
-     *
-     * « Le planning de saison est notre base, donc on supprime TOUS les plannings
-     * overlay ou holidays qui sont à venir » (décision fondateur 2026-07-24) :
-     *  - toute période PORTANT UN PLAN, validée ou non. Depuis #8 le plan naît du geste
-     *    « Adapter » et possède déjà sa grille (copie du modèle de saison) : ne compter
-     *    que les périodes validées laissait derrière des grilles copiées d'un socle qui
-     *    n'existe plus, invisibles pour le gestionnaire ;
-     *  - sauf celles DÉJÀ COMMENCÉES : « rien du passé, rien de ce qui est en cours »
-     *    (décision fondateur 2026-07-16, docs/architecture/adr-0002-pattern-plan.md ;
-     *    décision fermée specs/courantes/etat-des-lieux.md §2).
-     *    Une période en cours est déjà annoncée aux coachs et à moitié jouée ; la
-     *    détruire au milieu coûterait plus que de la laisser finir sur l'ancien socle.
-     * Le pivot est donc la date de DÉBUT : seules les périodes ENTIÈREMENT à venir.
-     *
-     * @return list<CalendarEntry>
-     */
-    public function periodPlansInvalidatedBySeasonChange(string $clubId, string $seasonId): array
-    {
-        return $this->calendarEntryRepository->findWithPlanNotStarted($clubId, $seasonId, $this->clock->now());
-    }
 
     /**
      * Détruit le planning d'une période DE BOUT EN BOUT — ses versions, son plan, et
@@ -89,25 +53,24 @@ final class OverlayManager
             return;
         }
 
+        // Lot 4 : tout ce que le plan porte part d'abord par l'ORM — ses événements purgent le cache
+        // des demandes du club —, puis le plan ; la cascade en base n'est plus que le filet.
         $this->entityManager->wrapInTransaction(function () use ($entry, $planId): void {
-            $this->schedulePlanProvisioner->deletePeriodPlan($entry->getId());
             $this->purgePlanAnchoredSettings($planId);
             $this->entityManager->flush();
+            $this->schedulePlanProvisioner->deletePeriodPlan($entry->getId());
         });
     }
 
     /**
-     * Les réglages ancrés à un plan de période (inv. 5, lots C2-C3) : overrides
-     * d'équipes et de contraintes, créneaux du plan, réservations, modes gymnase, copie des
-     * règles implicites bien-être. Partagé par la suppression d'une période, la découpe en
-     * semaines (qui emporte le plan-bloc de la mère) et la reprise du socle. L'appelant flush.
+     * Les réglages ancrés à un plan de période (inv. 5, lots C2-C3) : tout ce que le catalogue des
+     * familles range avec le plan ({@see FamilyCatalog::purgedWithPlan}, les membres d'un groupe
+     * avant le groupe). Partagé par la suppression d'une période, la découpe en semaines (qui
+     * emporte le plan-bloc de la mère) et la reprise du socle. L'appelant flush.
      */
     public function purgePlanAnchoredSettings(string $schedulePlanId): void
     {
-        // P2-51 — SharedTrainingBlockTeam (membres) avant SharedTrainingBlock (parent) : les deux
-        // portent schedulePlanId (dénormalisé côté membre), la déclaration de période part avec le plan.
-        // ImplicitRuleSetting : la copie des 4 règles bien-être matérialisée à la naissance du plan.
-        foreach ([TeamPeriodOverride::class, ConstraintPeriodOverride::class, VenueTrainingSlot::class, Reservation::class, VenuePeriodOverride::class, SharedTrainingBlockTeam::class, SharedTrainingBlock::class, ImplicitRuleSetting::class, VenueOccupancy::class] as $class) {
+        foreach ($this->familyCatalog->purgedWithPlan() as $class) {
             foreach ($this->entityManager->getRepository($class)->findBy(['schedulePlanId' => $schedulePlanId]) as $row) {
                 $this->entityManager->remove($row);
             }
@@ -131,9 +94,9 @@ final class OverlayManager
      * Delete every overlay version of a period entry. Refuses (409) while an overlay
      * is mid-generation — deleting it out from under the worker would orphan the slots
      * it is about to import — and, unless $force, while its plan POINTS at one (en
-     * vigueur = read-only ; the entry-delete path must not bypass the guard DELETE
-     * /api/schedules enforces). The destructive reopen passes $force: the user
-     * explicitly confirmed destruction.
+     * vigueur = read-only). The destructive reopen and the period delete (once its
+     * announcement token is confirmed) pass $force: the user explicitly confirmed
+     * destruction.
      */
     /** @return int the number of overlay versions removed */
     public function deleteOverlayForEntry(CalendarEntry $entry, bool $force = false): int
@@ -153,7 +116,7 @@ final class OverlayManager
         foreach ($overlays as $schedule) {
             $this->assertNotGenerating($schedule);
             if (!$force && $this->schedulePlanProvisioner->isChosen($schedule->getId())) {
-                throw new ConflictHttpException('Le planning de cette période est en vigueur (lecture seule). Rouvrez-le avant de supprimer la période.');
+                throw new ConflictHttpException('Le planning de cette période est en vigueur (lecture seule) : la période ne peut pas être supprimée.');
             }
         }
         // purgeArtifacts (→ releaseSchedule) relâche le pointeur du plan pour la version
@@ -230,9 +193,6 @@ final class OverlayManager
         }
         foreach ($this->entityManager->getRepository(ConstraintConflict::class)->findBy(['scheduleId' => $scheduleId]) as $conflict) {
             $this->entityManager->remove($conflict);
-        }
-        foreach ($this->entityManager->getRepository(ScheduleStructureSnapshot::class)->findBy(['scheduleId' => $scheduleId]) as $snapshot) {
-            $this->entityManager->remove($snapshot);
         }
         // Les métriques du solveur (SolverMetric) ne sont VOLONTAIREMENT pas purgées :
         // télémétrie append-only (décision fondateur 2026-07-18) — l'historique des

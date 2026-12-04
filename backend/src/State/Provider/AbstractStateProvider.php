@@ -10,11 +10,14 @@ use ApiPlatform\State\Pagination\Pagination;
 use ApiPlatform\State\Pagination\TraversablePaginator;
 use ApiPlatform\State\ProviderInterface;
 use App\Entity\TenantOwnedInterface;
+use App\Plans\SoclePlan;
 use ArrayIterator;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\ORM\Tools\Pagination\Paginator as DoctrinePaginator;
+use LogicException;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Contracts\Service\Attribute\Required;
 
 /**
  * @template TEntity of object
@@ -24,11 +27,22 @@ use Symfony\Component\HttpFoundation\RequestStack;
  */
 abstract class AbstractStateProvider implements ProviderInterface
 {
+    use ReadsRequestedPlanTrait;
+
+    /** Le plan de saison qui porte le socle (lot 4) — set via #[Required]. */
+    protected ?SoclePlan $soclePlan = null;
+
     public function __construct(
         protected readonly EntityManagerInterface $entityManager,
         protected readonly RequestStack $requestStack,
         protected readonly Pagination $pagination,
     ) {}
+
+    #[Required]
+    public function setSoclePlan(SoclePlan $soclePlan): void
+    {
+        $this->soclePlan = $soclePlan;
+    }
 
     /**
      * @return TOutput|iterable<int, TOutput>|null
@@ -43,6 +57,17 @@ abstract class AbstractStateProvider implements ProviderInterface
         }
 
         return $this->provideItem($uriVariables, $clubId);
+    }
+
+    /** Le planning que la lecture nomme ({@see ReadsRequestedPlanTrait}). */
+    protected function requestedPlanOfRead(): string
+    {
+        return $this->requestedPlan($this->requestStack->getCurrentRequest(), $this->entityManager);
+    }
+
+    protected function soclePlanService(): SoclePlan
+    {
+        return $this->soclePlan ?? throw new LogicException('SoclePlan non câblé : setSoclePlan() est requis.');
     }
 
     /**

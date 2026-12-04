@@ -9,6 +9,7 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\Competition;
+use App\Entity\Engagement;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
 use App\Entity\PriorityTier;
@@ -17,7 +18,6 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
-use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\TeamLink;
@@ -26,27 +26,37 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueTrainingSlot;
+use App\Enum\ClubRole;
+use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
-use App\Enum\FixtureStatus;
 use App\Enum\Gender;
 use App\Enum\LockLevel;
 use App\Enum\MatchWeek;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Enum\SubscriptionOrigin;
 use App\Enum\TeamCoachRole;
 use App\Enum\TeamLevel;
 use App\Enum\TeamLinkType;
+use App\Matches\CompetitionRegistry;
+use App\Matches\FederalFollowUp;
+use App\Matches\FriendlyCompetitions;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\StructureMark;
 use App\Service\Basketball\CategoryCatalog;
 use App\Service\ClubLeagueWindowSeeder;
+use App\Service\ClubSubscriptionWriter;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use RuntimeException;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 
@@ -110,12 +120,24 @@ final class LoadTestClubSeeder
         private readonly UserPasswordHasherInterface $passwordHasher,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly ClubLeagueWindowSeeder $clubLeagueWindowSeeder,
+        private readonly ClubSubscriptionWriter $subscriptionWriter,
+        private readonly PlanComposition $planComposition,
+        private readonly PlanStates $planStates,
+        private readonly CompetitionRegistry $competitionRegistry,
+        private readonly FederalFollowUp $followUp,
+        private readonly StructureMark $structureMark,
     ) {}
 
     /**
-     * Sème (ou ré-sème, idempotent) le club de charge d'ordinal $index à la taille $size.
+     * Sème (ou ré-sème, idempotent) le club de charge d'ordinal $index à la taille $size. Un seed n'est pas un geste de
+     * gestionnaire : aucun planning n'en sort « à revoir ».
      */
     public function run(EntityManagerInterface $manager, int $index, LoadTestClubSize $size): Club
+    {
+        return $this->structureMark->withoutMarking(fn (): Club => $this->seed($manager, $index, $size));
+    }
+
+    private function seed(EntityManagerInterface $manager, int $index, LoadTestClubSize $size): Club
     {
         if ($index < 1 || $index > 99) {
             throw new RuntimeException(\sprintf('Load-test club index must be 1..99, got %d.', $index));
@@ -139,6 +161,8 @@ final class LoadTestClubSeeder
         $season = $this->seedSeason($manager, $clubId);
         $seasonId = $season->getId();
         $this->schedulePlanProvisioner->ensureSeasonPlan($season);
+        // « Amicaux », la compétition d'office de la saison (lot 7, PR 4a), par la connexion du seeder.
+        new FriendlyCompetitions($manager)->ensureDefault($clubId, $seasonId);
         // Copie club de l'enveloppe ligue (no-op si le catalogue global n'est pas semé
         // dans l'env — le harnais exécute `app:league-windows:seed` en préalable).
         $this->clubLeagueWindowSeeder->seedForSeason($clubId, $seasonId, $club->getLeague());
@@ -155,6 +179,8 @@ final class LoadTestClubSeeder
         $coaches = $this->seedCoaches($manager, $clubId, $seasonId, $size, $teams);
         $trainingSlots = $this->seedTrainingGridAndHabits($manager, $clubId, $seasonId, $teams, $venues);
         $manager->flush();
+        // Lot 11 : la case de chaque passerelle dans chaque planning de la saison.
+        $this->planComposition->ensureLines($seasonId);
 
         $this->seedValidatedSeasonPlan($manager, $club, $season, $trainingSlots);
         $this->seedMatchConstraints($manager, $clubId, $seasonId, $teams, $venues, $coaches);
@@ -188,12 +214,8 @@ final class LoadTestClubSeeder
         $manager->persist($club);
         $manager->flush();
 
-        $beta = $manager->getRepository(SubscriptionPlan::class)->findOneBy(['code' => 'beta']);
-        if ($beta instanceof SubscriptionPlan) {
-            $club->setPlanId($beta->getId());
-            $club->setPaidSeasonYear(SeasonResolver::seasonYear(new DateTimeImmutable));
-        }
-        $manager->flush();
+        // En Bêta, réglée pour la saison en cours, par le seul écrivain de l'abonnement.
+        $this->subscriptionWriter->record($club->getId(), SeasonResolver::seasonYear(new DateTimeImmutable), 'beta', null, SubscriptionOrigin::SEED);
 
         return $club;
     }
@@ -311,7 +333,7 @@ final class LoadTestClubSeeder
             $clubUser = new ClubUser;
             $clubUser->setClubId($club->getId());
             $clubUser->setUserId($user->getId());
-            $clubUser->setRole('admin');
+            $clubUser->setRole(ClubRole::MANAGER);
             $clubUser->setIsActive(true);
             $manager->persist($clubUser);
         }
@@ -319,12 +341,12 @@ final class LoadTestClubSeeder
 
     /**
      * Purge des collections saison-scopées (idempotence d'un reseed) — ordre FK-safe :
-     * matchs avant compétitions, créneaux de planning avant le planning lui-même.
+     * matchs avant engagements, engagements avant compétitions, créneaux de planning avant le planning lui-même.
      */
     private function purgeCollections(EntityManagerInterface $manager, string $clubId, string $seasonId): void
     {
         $scope = ['clubId' => $clubId, 'seasonId' => $seasonId];
-        foreach ([Fixture::class, Competition::class, MatchConstraint::class, TeamMatchHabit::class, VenueMatchWindow::class, VenueTrainingSlot::class, TeamLink::class, CoachPlayerMembership::class, TeamCoach::class] as $class) {
+        foreach ([Fixture::class, Engagement::class, Competition::class, MatchConstraint::class, TeamMatchHabit::class, VenueMatchWindow::class, VenueTrainingSlot::class, TeamLink::class, CoachPlayerMembership::class, TeamCoach::class] as $class) {
             foreach ($manager->getRepository($class)->findBy($scope) as $row) {
                 $manager->remove($row);
             }
@@ -353,7 +375,6 @@ final class LoadTestClubSeeder
                 $venue->setSeasonId($seasonId);
                 $venue->setName($name);
                 $venue->setSource('fixture');
-                $venue->setIsActive(true);
                 $venue->setCanSplit(0 === $k % 2);
                 $manager->persist($venue);
             }
@@ -389,6 +410,7 @@ final class LoadTestClubSeeder
         $tierOrders = [];
         $teams = [];
 
+        $createdSessions = [];
         for ($i = 0; $i < $size->teamCount(); ++$i) {
             [$catName, $isYouth, $level, $tier, $sessions, $code] = self::TEAM_TEMPLATES[$i % $templateCount];
             $gender = 0 === intdiv($i, $templateCount) % 2 ? Gender::M : Gender::F;
@@ -408,10 +430,9 @@ final class LoadTestClubSeeder
                 $team->setPriorityTierId($tier);
                 $team->setLevel($level);
                 $team->setGender($gender);
-                $team->setSessionsPerWeek($sessions);
                 $team->setTierOrder($tierOrders[$tier]);
-                $team->setIsActive(true);
                 $manager->persist($team);
+                $createdSessions[$team->getId()] = ['sessionsPerWeek' => $sessions];
             }
 
             // ~2/3 des équipes reçoivent (habitude de match) ; le reste ne joue qu'à l'extérieur.
@@ -425,6 +446,9 @@ final class LoadTestClubSeeder
                 'idealVenueIndex' => $i % $size->venueCount(),
             ];
         }
+
+        // Lot 4, PR 3a : chaque équipe créée reçoit sa ligne dans chaque plan de la saison, au socle avec ses séances.
+        $this->planComposition->ensureLines($seasonId, $createdSessions);
 
         return $teams;
     }
@@ -454,13 +478,14 @@ final class LoadTestClubSeeder
         for ($k = 0; $k < $coachCount; ++$k) {
             $firstName = self::COACH_FIRST_NAMES[$k % \count(self::COACH_FIRST_NAMES)];
             $lastName = self::COACH_LAST_NAMES[$k % \count(self::COACH_LAST_NAMES)];
-            $coach = $manager->getRepository(Coach::class)->findOneBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'firstName' => $firstName, 'lastName' => $lastName]);
+            $coach = $manager->createQuery('SELECT c FROM App\Entity\Coach c WHERE c.clubId = :club AND c.seasonId = :season AND c.firstName = :first AND c.lastName = :last')
+                ->setParameters(['club' => $clubId, 'season' => $seasonId, 'first' => $firstName, 'last' => $lastName])
+                ->setMaxResults(1)
+                ->getOneOrNullResult();
             if (!$coach instanceof Coach) {
-                $coach = new Coach;
+                $coach = (new Coach)->setFirstName($firstName)->setLastName($lastName);
                 $coach->setClubId($clubId);
                 $coach->setSeasonId($seasonId);
-                $coach->setFirstName($firstName);
-                $coach->setLastName($lastName);
                 $coach->setIsActive(true);
                 $manager->persist($coach);
             }
@@ -509,7 +534,8 @@ final class LoadTestClubSeeder
         }
         $counter = $teamsTotal;
 
-        // Quelques passerelles « pas en même temps » entre équipes consécutives.
+        // Quelques passerelles « pas en même temps » entre équipes consécutives, dans la structure de la saison ; leurs
+        // cases naissent par la porte des lignes.
         for ($i = 0; $i + 1 < $counter; $i += 2) {
             $a = $teams[$i]['entity']->getId();
             $b = $teams[$i + 1]['entity']->getId();
@@ -550,6 +576,9 @@ final class LoadTestClubSeeder
     {
         $starts = ['17:30', '19:00', '20:30'];
         $slots = [];
+        // La grille du socle porte le plan de saison (lot 4), déjà né plus haut.
+        $soclePlanId = $this->schedulePlanProvisioner->ensureSeasonPlanId($seasonId)
+            ?? throw new LogicException('La saison du club de charge n\'a pas de plan de saison.');
         foreach ($teams as $i => $team) {
             $venue = $venues[$i % \count($venues)];
             $day = ($i % 5) + 1; // lundi..vendredi
@@ -563,6 +592,7 @@ final class LoadTestClubSeeder
             $gridSlot->setStartTime(new DateTimeImmutable($start));
             $gridSlot->setDurationMinutes(90);
             $gridSlot->setCapacity(1);
+            $gridSlot->setSchedulePlanId($soclePlanId);
             $manager->persist($gridSlot);
 
             $slots[] = ['teamId' => $team['entity']->getId(), 'venueId' => $venue->getId(), 'day' => $day, 'start' => $start, 'duration' => 90];
@@ -613,9 +643,12 @@ final class LoadTestClubSeeder
 
         $snapshot = ['loadTest' => true, 'slots' => \count($trainingSlots)];
         $schedule->setSnapshotData($snapshot);
-        $schedule->setSnapshotHash(ScheduleConstraintBuilder::structureHash($snapshot));
+        // Lot 5 : toute version terminée porte la copie du froid de son plan ; l'empreinte prend sa règle de trajet.
+        $state = $this->planStates->capture($seasonPlanId);
+        $schedule->setSnapshotHash(ScheduleConstraintBuilder::fingerprint($snapshot, $this->planStates->travelRuleIn($state)));
         $schedule->setStatus(ScheduleStatus::COMPLETED);
         $manager->flush();
+        $this->planStates->store($schedule, $state);
 
         $this->schedulePlanProvisioner->choose($schedule);
 
@@ -648,9 +681,9 @@ final class LoadTestClubSeeder
     private function seedMatchConstraints(EntityManagerInterface $manager, string $clubId, string $seasonId, array $teams, array $venues, array $coaches): void
     {
         // CLUB PREFERRED : le samedi, pas avant 14h00 (pénalité).
-        $manager->persist($this->clubRule($clubId, $seasonId, ConstraintRuleType::PREFERRED, [6], '14:00', null));
+        $manager->persist($this->clubRule($clubId, $seasonId, RuleIntensity::PREFERRED, [6], '14:00', null));
         // CLUB HARD : le dimanche, pas après 19h00 (honorée).
-        $manager->persist($this->clubRule($clubId, $seasonId, ConstraintRuleType::HARD, [7], null, '19:00'));
+        $manager->persist($this->clubRule($clubId, $seasonId, RuleIntensity::HARD, [7], null, '19:00'));
 
         // TEAM : la première équipe s'interdit le DERNIER gymnase (HARD, tous jours/toute heure).
         if (\count($venues) > 1 && [] !== $teams) {
@@ -660,7 +693,7 @@ final class LoadTestClubSeeder
             $ban->setScope(ConstraintScope::TEAM);
             $ban->setScopeTargetId($teams[0]['entity']->getId());
             $ban->setVenueId($venues[\count($venues) - 1]->getId());
-            $ban->setRuleType(ConstraintRuleType::HARD);
+            $ban->setRuleType(RuleIntensity::HARD);
             $ban->setDaysOfWeek([]);
             $manager->persist($ban);
         }
@@ -672,7 +705,7 @@ final class LoadTestClubSeeder
             $unavail->setSeasonId($seasonId);
             $unavail->setScope(ConstraintScope::COACH);
             $unavail->setScopeTargetId($coaches[0]->getId());
-            $unavail->setRuleType(ConstraintRuleType::PREFERRED);
+            $unavail->setRuleType(RuleIntensity::PREFERRED);
             $unavail->setDaysOfWeek([6]);
             $unavail->setKickoffMin(new DateTimeImmutable('18:00'));
             $unavail->setKickoffMax(new DateTimeImmutable('22:00'));
@@ -683,7 +716,7 @@ final class LoadTestClubSeeder
     /**
      * @param list<int> $daysOfWeek
      */
-    private function clubRule(string $clubId, string $seasonId, ConstraintRuleType $ruleType, array $daysOfWeek, ?string $min, ?string $max): MatchConstraint
+    private function clubRule(string $clubId, string $seasonId, RuleIntensity $ruleType, array $daysOfWeek, ?string $min, ?string $max): MatchConstraint
     {
         $rule = new MatchConstraint;
         $rule->setClubId($clubId);
@@ -731,13 +764,10 @@ final class LoadTestClubSeeder
         foreach ($matches as $match) {
             $key = $match['teamId'] . '|' . $match['phase'];
             if (!isset($competitions[$key])) {
-                $competition = new Competition;
-                $competition->setClubId($clubId);
-                $competition->setSeasonId($seasonId);
-                $competition->setTeamId($match['teamId']);
-                $competition->setName(\sprintf('Championnat Phase %d', $match['phase']));
-                $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-                $manager->persist($competition);
+                // Compétition puis engagement, par la porte, persistés avant les matchs (un flush).
+                // Un championnat de la ligue : ses matchs sont suivis dans FBI.
+                $competition = $this->competitionRegistry->create($clubId, $seasonId, \sprintf('Championnat Phase %d', $match['phase']), CompetitionType::CHAMPIONSHIP, CompetitionSource::FBI);
+                $this->competitionRegistry->engage($competition, $match['teamId']);
                 $competitions[$key] = ['competition' => $competition, 'min' => $match['date'], 'max' => $match['date']];
             }
             if ($match['date'] < $competitions[$key]['min']) {
@@ -768,7 +798,7 @@ final class LoadTestClubSeeder
             if ($match['fixed'] && null !== $match['venueId'] && null !== $match['kickoff']) {
                 $fixture->setVenueId($match['venueId']);
                 $fixture->setKickoffTime(new DateTimeImmutable($match['kickoff']));
-                $fixture->setStatus(FixtureStatus::PLACED, $now);
+                $this->followUp->place($fixture, $now);
                 $fixture->setPlacementSource(FixturePlacementSource::MANUAL);
             }
             $manager->persist($fixture);

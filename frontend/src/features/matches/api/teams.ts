@@ -1,24 +1,6 @@
 import { api } from "@/shared/api/client";
 import { collection, collectionAll } from "@/shared/api/collection";
-import type { CoachGender } from "@/shared/lib/coachWording";
-import type { Gender, TeamLevel } from "@/shared/lib/teamIdentity";
-
-/** Team reference row — carries the axes the league envelope maps on. */
-export interface Team {
-  id: string;
-  name: string;
-  sportCategoryId: string;
-  level: TeamLevel | null;
-  gender: Gender | null;
-  // Priority tier (S/A/B/C/D) — used to group teams in selectors, same
-  // découpage as the wizard's teams step.
-  priorityTierId: number;
-  tierOrder: number;
-  /** Équipe « en entente (CTC) » — repère visuel porté devant le nom (exposé par TeamResource). */
-  isCtc?: boolean;
-  /** Le/les partenaire(s) de l'entente, texte libre ; null hors entente. */
-  ctcPartner?: string | null;
-}
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 
 export interface PriorityTier {
   id: number;
@@ -54,29 +36,10 @@ export interface SportCategoryDurationInput {
   warmupMinutes: number | null;
 }
 
-export interface Coach {
-  id: string;
-  firstName: string;
-  lastName: string;
-  /** P4-311 — genre pour l'accord du rôle en vue coach (`coachWording`). */
-  gender: CoachGender;
-}
-
-/** Lien équipe⇄entraîneur avec son rôle — sert à savoir si un coach n'est qu'ADJOINT (ALIGN-19). */
-export interface TeamCoach {
-  id: string;
-  teamId: string;
-  coachId: string;
-  role: "MAIN" | "ASSISTANT";
-}
-
-export const getTeams = (): Promise<Team[]> => collectionAll<Team>("teams");
 // Tiers are a tiny fixed set (S/A/B/C/D) and their id is numeric, so use the
 // unpaginated `collection` (collectionAll constrains T to a string id).
 export const getPriorityTiers = (): Promise<PriorityTier[]> => collection<PriorityTier>("priority_tiers");
 export const getCategories = (): Promise<Category[]> => collectionAll<Category>("sport_categories");
-export const getCoaches = (): Promise<Coach[]> => collectionAll<Coach>("coaches");
-export const getTeamCoaches = (): Promise<TeamCoach[]> => collectionAll<TeamCoach>("team_coaches");
 
 export const getSportCategoryDurations = (): Promise<SportCategoryDuration[]> => collectionAll<SportCategoryDuration>("sport_categories");
 
@@ -108,23 +71,19 @@ export interface TeamMatchHabit {
 
 export type TeamLinkType = "NOT_SIMULTANEOUS" | "BACK_TO_BACK";
 
-/**
- * Intensité d'une passerelle CÔTÉ ENTRAÎNEMENT (lot PASSERELLES, arbitrage fondateur n°1).
- * Miroir de `App\Enum\TeamLinkIntensity`. Ne gouverne QUE le solveur d'entraînement — le rail
- * matchs garde sa pénalité SOFT historique (`linkType`), insensible à ce réglage.
- * `PREFERRED` (défaut) : le solveur préfère éviter le chevauchement des séances. `MANDATORY` :
- * il l'interdit (contrainte dure — peut rendre le planning infaisable si trop contraint).
- */
-export type TeamLinkIntensity = "PREFERRED" | "MANDATORY";
-
 /** A declared team bridge — symmetric (teamAId < teamBId), one per couple. */
 export interface TeamLink {
   id: string;
   teamAId: string;
   teamBId: string;
   linkType: TeamLinkType;
-  /** Training-only intensity (PREFERRED default). Never governs matches. */
-  trainingIntensity: TeamLinkIntensity;
+  /**
+   * Intensité CÔTÉ ENTRAÎNEMENT (lot PASSERELLES, arbitrage fondateur n°1). Ne gouverne QUE le
+   * solveur d'entraînement — le rail matchs garde sa pénalité SOFT historique (`linkType`).
+   * `PREFERRED` (défaut) : le solveur préfère éviter le chevauchement des séances. `HARD` : il
+   * l'interdit (contrainte dure — peut rendre le planning infaisable si trop contraint).
+   */
+  trainingIntensity: ActiveRuleIntensity;
 }
 
 export const getTeamMatchHabits = (): Promise<TeamMatchHabit[]> =>
@@ -149,9 +108,10 @@ export const updateTeamMatchHabit = (id: string, input: TeamMatchHabitInput): Pr
 
 export const deleteTeamMatchHabit = (id: string): Promise<void> => api.delete(`team_match_habits/${id}`).then(() => undefined);
 
+/** Les passerelles du club. */
 export const getTeamLinks = (): Promise<TeamLink[]> => collectionAll<TeamLink>("team_links");
 
-export const createTeamLink = (input: { teamAId: string; teamBId: string; linkType: TeamLinkType; trainingIntensity?: TeamLinkIntensity }): Promise<TeamLink> =>
+export const createTeamLink = (input: { teamAId: string; teamBId: string; linkType: TeamLinkType; trainingIntensity?: ActiveRuleIntensity }): Promise<TeamLink> =>
   api.post("team_links", { json: input }).json<TeamLink>();
 
 /**
@@ -159,7 +119,7 @@ export const createTeamLink = (input: { teamAId: string; teamBId: string; linkTy
  * (teams + matches linkType) is echoed and only the changed axis moves. Today the
  * one editable axis is the training intensity (matches linkType stays as declared).
  */
-export const updateTeamLink = (link: TeamLink, input: { linkType?: TeamLinkType; trainingIntensity?: TeamLinkIntensity }): Promise<TeamLink> =>
+export const updateTeamLink = (link: TeamLink, input: { linkType?: TeamLinkType; trainingIntensity?: ActiveRuleIntensity }): Promise<TeamLink> =>
   api
     .put(`team_links/${link.id}`, {
       json: {
@@ -172,3 +132,18 @@ export const updateTeamLink = (link: TeamLink, input: { linkType?: TeamLinkType;
     .json<TeamLink>();
 
 export const deleteTeamLink = (id: string): Promise<void> => api.delete(`team_links/${id}`).then(() => undefined);
+
+/** La case d'une passerelle dans UN planning : respectée ou non par ce planning, et avec quelle intensité. */
+export interface PlanTeamLink {
+  id: string;
+  schedulePlanId: string;
+  teamLinkId: string;
+  participates: boolean;
+  trainingIntensity: ActiveRuleIntensity;
+}
+
+/** Les cases du planning nommé, une par passerelle du club. */
+export const getPlanTeamLinks = (planId: string): Promise<PlanTeamLink[]> => collectionAll<PlanTeamLink>("plan_team_links", { schedulePlanId: planId });
+
+export const updatePlanTeamLink = (id: string, input: { participates?: boolean; trainingIntensity?: ActiveRuleIntensity }): Promise<PlanTeamLink> =>
+  api.put(`plan_team_links/${id}`, { json: input }).json<PlanTeamLink>();

@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Entity\PlanTeam;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Exception\MutualizationRefusedException;
 use App\Exception\ScheduleGenerationInProgressException;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
@@ -50,7 +52,7 @@ use InvalidArgumentException;
  *    (1 séance, `source = mutualisation`) et une séance NEUVE naît sur la case, verrouillée.
  *
  * Refus 422 NOMMÉS (rien n'est écrit) : équipe à 0 séance activée AU SOCLE (période seulement),
- * équipe inactive, équipe inconnue, ensemble déjà déclaré, case déjà occupée (capacité), Σ des
+ * équipe inconnue, ensemble déjà déclaré, case déjà occupée (capacité), Σ des
  * séances communes dépassant le volume d'une équipe, équipe déjà placée sans séance désignée, équipe
  * rejoignante siégeant déjà à la case d'ancrage par une AUTRE séance (une équipe ne siège jamais
  * deux fois à la même case), équipe qui garderait une autre séance le jour de la case (une seule
@@ -69,6 +71,8 @@ final class MutualizeSlotService
         private readonly ScheduleProgressPublisher $progressPublisher,
         private readonly TeamCaseOccupancyGuard $teamCaseOccupancyGuard,
         private readonly ReservationGroupOccupancy $reservationGroupOccupancy,
+        private readonly PlanComposition $planComposition,
+        private readonly PlanStates $planStates,
     ) {}
 
     /**
@@ -96,20 +100,18 @@ final class MutualizeSlotService
         // « Mutualiser… » est disponible au planning de SAISON comme sur un plan de période — le
         // socle se comporte comme la saison (décision fondateur 2026-10-13). La PORTÉE du geste suit
         // l'écran : au socle, le bloc et tout ce qu'il scope (grille de gymnase, budget Σ, unicité de
-        // l'ensemble d'équipes) vivent à portée NULL — exactement comme les blocs de saison que
-        // `SchedulePlanProvisioner::copySocleSharedBlocks` recopie vers les fermetures. Sur un plan de
-        // période, la portée est ce plan. ⚠ `Schedule::getSchedulePlanId()` d'un socle rend l'id du
-        // plan SEASON (non-null) — c'est précisément ce qu'on NE veut PAS écrire dans le bloc : au
-        // socle on force `null`. Seule l'ACTIVATION d'une équipe à 0 séance reste propre à la période
+        // l'ensemble d'équipes) vivent sur le plan de saison — exactement comme les blocs de saison que
+        // `PlanBirth::copy` recopie vers les fermetures. Sur un plan de
+        // période, la portée est ce plan : dans les deux cas, le plan de la version. Seule l'ACTIVATION d'une équipe à 0 séance reste propre à la période
         // (refus nommé au socle, cf. activateTeamForPeriod).
         $isSocle = $this->schedulePlanProvisioner->isSeasonSchedule($schedule);
 
         $clubId = $anchor->getClubId();
         $seasonId = $anchor->getSeasonId();
-        $planId = $isSocle ? null : $schedule->getSchedulePlanId();
+        $planId = $schedule->getSchedulePlanId();
         $normalizedLabel = null === $label || '' === trim($label) ? null : trim($label);
 
-        return $this->entityManager->wrapInTransaction(function () use ($anchor, $schedule, $clubId, $seasonId, $planId, $teamIds, $replacedSlotIds, $normalizedLabel): array {
+        return $this->entityManager->wrapInTransaction(function () use ($anchor, $schedule, $clubId, $seasonId, $planId, $isSocle, $teamIds, $replacedSlotIds, $normalizedLabel): array {
             $members = $this->normalizeMembers($teamIds, $anchor->getTeamId());
             if (\count($members) < 2) {
                 throw new MutualizationRefusedException('Un bloc de mutualisation compte au moins 2 équipes.');
@@ -118,16 +120,13 @@ final class MutualizeSlotService
                 throw new MutualizationRefusedException('Un bloc de mutualisation compte au plus 10 équipes.');
             }
 
-            // Chaque membre doit être connu du club+saison ET seasonnièrement actif (une équipe qui
-            // ne s'entraîne pas de la saison ne se mutualise pas — parité SharedTrainingBlockStateProcessor).
+            // Chaque membre doit être connu du club+saison (parité SharedTrainingBlockStateProcessor ; la
+            // participation vit sur la ligne d'un plan depuis le lot 6, PR 4).
             $teamRepository = $this->entityManager->getRepository(Team::class);
             foreach ($members as $teamId) {
                 $team = $teamRepository->findOneBy(['id' => $teamId, 'clubId' => $clubId, 'seasonId' => $seasonId]);
                 if (!$team instanceof Team) {
                     throw new MutualizationRefusedException('Une équipe du bloc est inconnue de cette saison.');
-                }
-                if (!$team->getIsActive()) {
-                    throw new MutualizationRefusedException('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
                 }
             }
 
@@ -190,10 +189,11 @@ final class MutualizeSlotService
 
             $this->assertNewBlockFitsItsReservations($members, $planId);
 
-            // Activer les équipes à 0 séance (override de période : 1 séance, marquée « mutualisation »)
+            // Activer les équipes à 0 séance (leur ligne de période : 1 séance, marquée « mutualisation »)
             // AVANT la garde Σ, pour que leur volume effectif reflète le geste.
+            $activatedLineIds = [];
             foreach ($toActivate as $teamId) {
-                $this->activateTeamForPeriod($clubId, $seasonId, $planId, $teamId);
+                $activatedLineIds[] = $this->activateTeamForPeriod($clubId, $seasonId, $planId, $isSocle, $teamId);
             }
             $this->entityManager->flush();
 
@@ -210,6 +210,7 @@ final class MutualizeSlotService
             $block->setCommonSessions(1);
             $block->setLabel($normalizedLabel);
             $this->entityManager->persist($block);
+            $memberIds = [];
             foreach ($members as $teamId) {
                 $member = new SharedTrainingBlockTeam;
                 $member->setClubId($clubId);
@@ -218,6 +219,7 @@ final class MutualizeSlotService
                 $member->setBlockId($block->getId());
                 $member->setTeamId($teamId);
                 $this->entityManager->persist($member);
+                $memberIds[] = $member->getId();
             }
             // Le bloc doit EXISTER en base avant que les séances le référencent : la colonne
             // `shared_training_block_id` porte une FK et Doctrine n'ordonne pas l'INSERT du bloc
@@ -256,6 +258,11 @@ final class MutualizeSlotService
 
             $schedule->setManuallyEditedSinceGeneration(true);
             $this->entityManager->flush();
+
+            // Lot 5 : la copie de la version retouchée (la version chargée) suit les lignes du plan que le geste a écrites.
+            $this->planStates->syncRows($schedule, SharedTrainingBlock::class, [$block->getId()]);
+            $this->planStates->syncRows($schedule, SharedTrainingBlockTeam::class, $memberIds);
+            $this->planStates->syncRows($schedule, PlanTeam::class, $activatedLineIds);
 
             // Les autres gestionnaires voient le planning bouger (best-effort, comme la génération).
             $this->progressPublisher->publishSafely($schedule, []);
@@ -327,11 +334,10 @@ final class MutualizeSlotService
             throw new ScheduleGenerationInProgressException;
         }
 
-        // Portée du bloc = l'écran (NULL au socle, le plan de période sinon — patron mutualize()).
-        $isSocle = $this->schedulePlanProvisioner->isSeasonSchedule($schedule);
+        // Portée du bloc = l'écran : le plan de la version (de saison au socle — patron mutualize()).
         $clubId = $source->getClubId();
         $seasonId = $source->getSeasonId();
-        $planId = $isSocle ? null : $schedule->getSchedulePlanId();
+        $planId = $schedule->getSchedulePlanId();
         $normalizedLabel = null === $label || '' === trim($label) ? null : trim($label);
 
         $sourceBlockId = $source->getSharedTrainingBlockId();
@@ -370,15 +376,12 @@ final class MutualizeSlotService
             throw new MutualizationRefusedException('Un bloc de mutualisation compte au plus 10 équipes.');
         }
 
-        // Chaque membre connu du club+saison ET actif (parité mutualize() / SharedTrainingBlockStateProcessor).
+        // Chaque membre connu du club+saison (parité mutualize() / SharedTrainingBlockStateProcessor).
         $teamRepository = $this->entityManager->getRepository(Team::class);
         foreach ($members as $teamId) {
             $team = $teamRepository->findOneBy(['id' => $teamId, 'clubId' => $clubId, 'seasonId' => $seasonId]);
             if (!$team instanceof Team) {
                 throw new MutualizationRefusedException('Une équipe du bloc est inconnue de cette saison.');
-            }
-            if (!$team->getIsActive()) {
-                throw new MutualizationRefusedException('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
             }
         }
 
@@ -449,6 +452,7 @@ final class MutualizeSlotService
         return $this->entityManager->wrapInTransaction(function () use ($schedule, $clubId, $seasonId, $planId, $members, $normalizedLabel, $sourceSlots, $targetSlots, $sourceBlockId, $targetBlockId, $venueId, $dayOfWeek, $startTime, $durationMinutes, $freedSourceCase): array {
             // D = le bloc existant portant EXACTEMENT C (+1 séance commune) OU un bloc neuf (1 séance).
             $existingBlockId = $this->findBlockIdWithExactTeamSet($clubId, $seasonId, $planId, $members);
+            $touchedMemberIds = [];
             if (null !== $existingBlockId) {
                 $block = $this->entityManager->getRepository(SharedTrainingBlock::class)->find($existingBlockId);
                 if (!$block instanceof SharedTrainingBlock) {
@@ -462,6 +466,7 @@ final class MutualizeSlotService
                 foreach ($members as $teamId) {
                     $member = (new SharedTrainingBlockTeam)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($teamId);
                     $this->entityManager->persist($member);
+                    $touchedMemberIds[] = $member->getId();
                 }
             }
             // Le bloc doit EXISTER en base avant que les séances le référencent (FK, patron mutualize()).
@@ -484,6 +489,7 @@ final class MutualizeSlotService
             // Les anciens blocs perdent 1 séance commune ; tombés à 0, ils meurent (leurs séances de
             // CETTE case sont déjà reliées à D, la cascade ne les emporte pas).
             $removedBlockIds = [];
+            $touchedBlockIds = [$block->getId()];
             foreach ([$sourceBlockId, $targetBlockId] as $oldBlockId) {
                 if (null === $oldBlockId || $oldBlockId === $block->getId()) {
                     continue;
@@ -493,8 +499,10 @@ final class MutualizeSlotService
                     continue;
                 }
                 $old->setCommonSessions($old->getCommonSessions() - 1);
+                $touchedBlockIds[] = $old->getId();
                 if ($old->getCommonSessions() <= 0) {
                     foreach ($this->entityManager->getRepository(SharedTrainingBlockTeam::class)->findBy(['blockId' => $old->getId()]) as $row) {
+                        $touchedMemberIds[] = $row->getId();
                         $this->entityManager->remove($row);
                     }
                     $this->entityManager->remove($old);
@@ -504,6 +512,10 @@ final class MutualizeSlotService
 
             $schedule->setManuallyEditedSinceGeneration(true);
             $this->entityManager->flush();
+
+            // Lot 5 : la copie de la version retouchée suit les groupes créés, modifiés ou dissous, et leurs équipes.
+            $this->planStates->syncRows($schedule, SharedTrainingBlock::class, $touchedBlockIds);
+            $this->planStates->syncRows($schedule, SharedTrainingBlockTeam::class, $touchedMemberIds);
 
             // Les autres gestionnaires voient le planning bouger (best-effort, comme la génération).
             $this->progressPublisher->publishSafely($schedule, []);
@@ -631,7 +643,7 @@ final class MutualizeSlotService
      *
      * @param list<string> $members
      */
-    private function assertCaseHasRoom(Schedule $schedule, array $members, string $venueId, int $dayOfWeek, DateTimeImmutable $startTime, ?string $planId, string $clubId, string $seasonId): void
+    private function assertCaseHasRoom(Schedule $schedule, array $members, string $venueId, int $dayOfWeek, DateTimeImmutable $startTime, string $planId, string $clubId, string $seasonId): void
     {
         $memberSet = array_fill_keys($members, true);
         $slotsAtCase = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy([
@@ -656,7 +668,7 @@ final class MutualizeSlotService
     }
 
     /** La capacité de la fenêtre de gymnase à la case, dans la COUCHE du plan de période (sa grille). */
-    private function caseCapacity(string $clubId, string $seasonId, ?string $planId, string $venueId, int $dayOfWeek, DateTimeImmutable $startTime): int
+    private function caseCapacity(string $clubId, string $seasonId, string $planId, string $venueId, int $dayOfWeek, DateTimeImmutable $startTime): int
     {
         $window = $this->entityManager->getRepository(VenueTrainingSlot::class)->findOneBy([
             'clubId' => $clubId,
@@ -671,29 +683,19 @@ final class MutualizeSlotService
     }
 
     /**
-     * Active une équipe dans le plan de période : override isActive + 1 séance, marqué
-     * « mutualisation ». Crée l'override s'il manque, le relève s'il existe (p.ex. désactivé).
+     * Active une équipe dans le plan de période : sa ligne participe, 1 séance, marquée « mutualisation »
+     * (lot 4, PR 3a : toute équipe a sa ligne dans le plan).
      */
-    private function activateTeamForPeriod(string $clubId, string $seasonId, ?string $planId, string $teamId): void
+    private function activateTeamForPeriod(string $clubId, string $seasonId, string $planId, bool $isSocle, string $teamId): string
     {
-        if (null === $planId) {
-            // Au socle (planId NULL), il n'y a pas d'override de période pour donner une séance à une
+        if ($isSocle) {
+            // Au socle, il n'y a pas d'override de période pour donner une séance à une
             // équipe qui n'en a aucune : on REFUSE (l'UI ne propose déjà pas ces équipes au socle, ce
             // refus est le filet). Activer une équipe à 0 séance reste propre aux plans de période.
             throw new MutualizationRefusedException('Au planning de saison, on ne peut pas mutualiser une équipe qui n\'a aucune séance : donnez-lui d\'abord des séances dans la saisie.');
         }
 
-        $override = $this->entityManager->getRepository(TeamPeriodOverride::class)
-            ->findOneBy(['schedulePlanId' => $planId, 'teamId' => $teamId]);
-        if (!$override instanceof TeamPeriodOverride) {
-            $override = (new TeamPeriodOverride)
-                ->setClubId($clubId)
-                ->setSeasonId($seasonId)
-                ->setSchedulePlanId($planId)
-                ->setTeamId($teamId);
-            $this->entityManager->persist($override);
-        }
-        $override->setIsActive(true)->setSessionsPerWeek(1)->setSource(self::OVERRIDE_SOURCE);
+        return $this->planComposition->lineOf($planId, $teamId)->setParticipating(true)->setSessionsPerWeek(1)->setSource(self::OVERRIDE_SOURCE)->getId();
     }
 
     /**
@@ -701,7 +703,7 @@ final class MutualizeSlotService
      *
      * @param list<string> $members
      */
-    private function assertSumWithinBudget(array $members, string $clubId, string $seasonId, ?string $planId): void
+    private function assertSumWithinBudget(array $members, string $clubId, string $seasonId, string $planId): void
     {
         $budgets = $this->soloReservationBudget->forTeamsWithBlockSubstituted($members, $clubId, $seasonId, $planId, null, 1);
         foreach ($budgets as $budget) {
@@ -731,7 +733,7 @@ final class MutualizeSlotService
      *
      * @param list<string> $teamIds
      */
-    private function sameTeamSetAlreadyDeclared(string $clubId, string $seasonId, ?string $planId, array $teamIds): bool
+    private function sameTeamSetAlreadyDeclared(string $clubId, string $seasonId, string $planId, array $teamIds): bool
     {
         return null !== $this->findBlockIdWithExactTeamSet($clubId, $seasonId, $planId, $teamIds);
     }
@@ -743,7 +745,7 @@ final class MutualizeSlotService
      *
      * @param list<string> $teamIds
      */
-    private function findBlockIdWithExactTeamSet(string $clubId, string $seasonId, ?string $planId, array $teamIds): ?string
+    private function findBlockIdWithExactTeamSet(string $clubId, string $seasonId, string $planId, array $teamIds): ?string
     {
         $wanted = $teamIds;
         sort($wanted);
@@ -755,11 +757,7 @@ final class MutualizeSlotService
             ->setParameter('clubId', $clubId)
             ->setParameter('seasonId', $seasonId);
 
-        if (null === $planId) {
-            $qb->andWhere('t.schedulePlanId IS NULL');
-        } else {
-            $qb->andWhere('t.schedulePlanId = :planId')->setParameter('planId', $planId);
-        }
+        $qb->andWhere('t.schedulePlanId = :planId')->setParameter('planId', $planId);
 
         /** @var list<array{blockId: string, teamId: string}> $rows */
         $rows = $qb->getQuery()->getScalarResult();
@@ -785,7 +783,7 @@ final class MutualizeSlotService
      *
      * @param list<string> $members
      */
-    private function assertNewBlockFitsItsReservations(array $members, ?string $planId): void
+    private function assertNewBlockFitsItsReservations(array $members, string $planId): void
     {
         $reservedSessions = $this->reservationGroupOccupancy->groupCompleteCaseCount(array_fill_keys($members, true), $planId);
         if ($reservedSessions > 1) {

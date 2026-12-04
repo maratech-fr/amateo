@@ -7,15 +7,19 @@ namespace App\Entity;
 use App\Enum\Gender;
 use App\Enum\TeamLevel;
 use App\Repository\TeamRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
+#[Family(Level::SEASON, cold: [], structure: ['sportCategoryId', 'priorityTierId', 'level', 'gender'], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: TeamRepository::class)]
 #[ORM\Table(name: 'team')]
 #[ORM\Index(name: 'idx_team_club_season', columns: ['club_id', 'season_id'])]
 #[ORM\Index(name: 'idx_team_sport_category', columns: ['sport_category_id'])]
 #[ORM\Index(name: 'idx_team_priority_tier', columns: ['priority_tier_id'])]
-#[ORM\Index(name: 'idx_team_forced_venue', columns: ['forced_venue_id'])]
 #[ORM\HasLifecycleCallbacks]
 class Team implements TenantOwnedInterface
 {
@@ -43,6 +47,7 @@ class Team implements TenantOwnedInterface
     private string $seasonId;
 
     #[ORM\Column(type: 'guid')]
+    #[RefersTo(SportCategory::class, OnDelete::KEEP, 'aucune route ne supprime une catégorie : elle part avec le club')]
     private string $sportCategoryId;
 
     #[ORM\Column(type: 'integer')]
@@ -64,26 +69,12 @@ class Team implements TenantOwnedInterface
     #[ORM\Column(type: 'string', length: 20, nullable: true)]
     private ?string $size = null;
 
-    #[ORM\Column(type: 'smallint')]
-    private int $sessionsPerWeek = 2;
-
-    /**
-     * Séances au plus le même jour (1 à 4). Le défaut vit sur la PROPRIÉTÉ, jamais dans le
-     * constructeur : une équipe instanciée sans constructeur (photo de structure antérieure au
-     * champ) garde 1.
-     */
-    #[ORM\Column(type: 'smallint', options: ['default' => 1])]
-    private int $maxSessionsPerDay = 1;
+    // Les séances et le plafond par jour vivent sur la ligne de l'équipe dans chaque plan ({@see PlanTeam}).
 
     #[ORM\Column(type: 'smallint', nullable: true)]
     private ?int $minSessionsOverride = null;
 
-    #[ORM\Column(type: 'smallint', nullable: true)]
-    private ?int $matchDay = null;
-
-    #[ORM\Column(type: 'guid', nullable: true)]
-    private ?string $forcedVenueId = null;
-
+    // Ni lue ni écrite depuis le lot 6, PR 4 : la participation vit sur la ligne du plan ; la colonne part en PR 10.
     #[ORM\Column(type: 'boolean')]
     private bool $isActive = true;
 
@@ -265,30 +256,6 @@ class Team implements TenantOwnedInterface
         return $this;
     }
 
-    public function getSessionsPerWeek(): int
-    {
-        return $this->sessionsPerWeek;
-    }
-
-    public function setSessionsPerWeek(int $sessionsPerWeek): self
-    {
-        $this->sessionsPerWeek = $sessionsPerWeek;
-
-        return $this;
-    }
-
-    public function getMaxSessionsPerDay(): int
-    {
-        return $this->maxSessionsPerDay;
-    }
-
-    public function setMaxSessionsPerDay(int $maxSessionsPerDay): self
-    {
-        $this->maxSessionsPerDay = $maxSessionsPerDay;
-
-        return $this;
-    }
-
     public function getMinSessionsOverride(): ?int
     {
         return $this->minSessionsOverride;
@@ -297,30 +264,6 @@ class Team implements TenantOwnedInterface
     public function setMinSessionsOverride(?int $minSessionsOverride): self
     {
         $this->minSessionsOverride = $minSessionsOverride;
-
-        return $this;
-    }
-
-    public function getMatchDay(): ?int
-    {
-        return $this->matchDay;
-    }
-
-    public function setMatchDay(?int $matchDay): self
-    {
-        $this->matchDay = $matchDay;
-
-        return $this;
-    }
-
-    public function getForcedVenueId(): ?string
-    {
-        return $this->forcedVenueId;
-    }
-
-    public function setForcedVenueId(?string $forcedVenueId): self
-    {
-        $this->forcedVenueId = $forcedVenueId;
 
         return $this;
     }

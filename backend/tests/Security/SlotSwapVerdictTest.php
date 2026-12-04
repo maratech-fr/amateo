@@ -14,7 +14,6 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
@@ -24,6 +23,8 @@ use App\Exception\EvictTargetLockedException;
 use App\Exception\ScheduleGenerationInProgressException;
 use App\Exception\SwapCrossScheduleException;
 use App\Exception\SwapWithSelfException;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\EngineClient;
 use App\Service\MoveSlotService;
@@ -34,6 +35,8 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -69,6 +72,7 @@ use Symfony\Component\Mercure\HubInterface;
 final class SlotSwapVerdictTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -384,6 +388,7 @@ final class SlotSwapVerdictTest extends KernelTestCase
             new NullLogger,
             new TeamCaseOccupancyGuard($this->em),
             $container->get(PeriodConstraintSelector::class),
+            $container->get(SoclePlan::class),
         );
     }
 
@@ -412,7 +417,7 @@ final class SlotSwapVerdictTest extends KernelTestCase
 
         $venueIds = [];
         foreach (['Gymnase Source', 'Gymnase Cible'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $this->em->flush();
             $venueIds[] = $venue->getId();
@@ -422,7 +427,7 @@ final class SlotSwapVerdictTest extends KernelTestCase
         foreach ([[$venueIds[0], 2, '18:00'], [$venueIds[1], 4, '20:00']] as [$venueId, $day, $start]) {
             $window = (new VenueTrainingSlot)
                 ->setClubId($clubId)
-                ->setSeasonId($seasonId)
+                ->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
                 ->setVenueId($venueId)
                 ->setDayOfWeek($day)
                 ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $start))
@@ -470,9 +475,10 @@ final class SlotSwapVerdictTest extends KernelTestCase
             ->setSeasonId((string) $ctx['seasonId'])
             ->setSportCategoryId((string) $ctx['categoryId'])
             ->setPriorityTierId((int) $ctx['tierId'])
-            ->setName($name . ' ' . bin2hex(random_bytes(3)))
-            ->setSessionsPerWeek(1);
+            ->setName($name . ' ' . bin2hex(random_bytes(3)));
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
         $this->em->flush();
 
         return $team;
@@ -515,11 +521,11 @@ final class SlotSwapVerdictTest extends KernelTestCase
     private function makeBlock(array $ctx, array $teamIds): SharedTrainingBlock
     {
         $this->scopeGucToClub((string) $ctx['clubId']);
-        $block = (new SharedTrainingBlock)->setClubId((string) $ctx['clubId'])->setSeasonId((string) $ctx['seasonId'])->setSchedulePlanId(null)->setCommonSessions(1);
+        $block = (new SharedTrainingBlock)->setClubId((string) $ctx['clubId'])->setSeasonId((string) $ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), (string) $ctx['seasonId']))->setCommonSessions(1);
         $this->em->persist($block);
         $this->em->flush();
         foreach ($teamIds as $teamId) {
-            $membership = (new SharedTrainingBlockTeam)->setClubId((string) $ctx['clubId'])->setSeasonId((string) $ctx['seasonId'])->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($teamId);
+            $membership = (new SharedTrainingBlockTeam)->setClubId((string) $ctx['clubId'])->setSeasonId((string) $ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), (string) $ctx['seasonId']))->setBlockId($block->getId())->setTeamId($teamId);
             $this->em->persist($membership);
         }
         $this->em->flush();

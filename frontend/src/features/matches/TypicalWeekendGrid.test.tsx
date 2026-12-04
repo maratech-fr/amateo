@@ -2,17 +2,19 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { Team, TeamMatchHabit, Venue } from "./api";
+import type { TeamMatchHabit } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { TypicalWeekendGrid } from "./TypicalWeekendGrid";
 
 const VENUES = new Map<string, Venue>([
-  ["v1", { id: "v1", name: "Alpha", color: null, externalLabels: [] }],
-  ["v9", { id: "v9", name: "Coubertin", color: null, externalLabels: [] }],
+  ["v1", { id: "v1", name: "Alpha", color: null, externalLabels: [], canSplit: false }],
+  ["v9", { id: "v9", name: "Coubertin", color: null, externalLabels: [], canSplit: false }],
 ]);
 const TEAMS = new Map<string, Team>([
-  ["ta", { id: "ta", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["tb", { id: "tb", name: "SM2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
-  ["tx", { id: "tx", name: "SF1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0 }],
+  ["ta", { id: "ta", name: "SM1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["tb", { id: "tb", name: "SM2", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
+  ["tx", { id: "tx", name: "SF1", sportCategoryId: "c", level: null, gender: null, priorityTierId: 1, tierOrder: 0, sessionsPerWeek: 1, maxSessionsPerDay: 1 }],
 ]);
 
 // Toutes les équipes du fixture sont en catégorie « c », de durée de match SERVIE 75 min.

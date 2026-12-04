@@ -14,12 +14,14 @@ use App\Entity\User;
 use App\Enum\FixtureHomeAway;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\BrandAssets;
 use App\Service\PdfGenerator;
 use App\Service\ProductIdentity;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
 use App\Tests\TenantGucTrait;
 use ArrayObject;
 use DateTimeImmutable;
@@ -71,6 +73,7 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 final class ExportPdfDownloadIsolationTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -282,14 +285,16 @@ final class ExportPdfDownloadIsolationTest extends WebTestCase
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')
             ->setPriorityTierId(1)
             ->setName('U13 M1')
-            ->setSessionsPerWeek(2)
             ->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
         $fixture->setTeamId($team->getId());
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($team->getId(), $club->getId(), $season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable($year . '-11-14'));
         $fixture->setHomeAway(FixtureHomeAway::AWAY);
         $fixture->setOpponentLabel($opponent);

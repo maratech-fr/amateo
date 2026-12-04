@@ -17,6 +17,9 @@ Fonctionnalité: Les entraîneurs expriment leurs vœux par un lien public, sans
     Et le vœu soumis remonte côté gestionnaire
     Et le jour souhaité par l'entraîneur remonte côté gestionnaire
     Et l'absence déclarée pour l'entraîneur remonte côté gestionnaire
+    Et le vœu soumis ne porte aucune mention de modification du planning de saison
+    Quand une modification du froid du planning de saison est validée après la réponse
+    Alors le vœu soumis porte la mention « réponse donnée avant la modification du planning de saison »
 
   Scénario: Un entraîneur déclare une mutualisation sans compte, elle remonte côté gestionnaire
     Étant donné le club de démonstration et son gestionnaire connecté
@@ -44,10 +47,16 @@ Fonctionnalité: Les entraîneurs expriment leurs vœux par un lien public, sans
     Alors la collecte est refusée tant qu'aucun planning n'existe
     Et une fois le planning des vacances créé, la campagne s'ouvre
 
-  Scénario: Charger une version sans Karim efface sa ligne d'absence
-    Étant donné un petit club dont une version de saison précède l'arrivée de Karim
-    Et Karim rejoint après cette version le staff d'une équipe sollicitée pour les vacances
-    Et le coach principal répond sans se connecter en déclarant son absence et celle de Karim
-    Quand le gestionnaire charge la version où Karim n'existe pas
-    Alors la doléance garde la ligne du coach principal et perd celle de Karim
-    Et l'export du club ne porte plus l'identifiant de Karim
+  Plan du scénario: « Garder ses créneaux de saison » garde les créneaux du jour de la demande
+    La règle retient les créneaux du planning de saison en vigueur le jour du transfert ; un changement du planning de
+    saison ensuite ne la touche pas. Transférer de nouveau la doléance prend les créneaux du nouveau jour.
+    Étant donné les U15 le mardi à 18:00 dans le planning de saison en vigueur, et des vacances de février
+    Et la doléance de leur coach, qui demande à garder ses créneaux, transférée au planning des vacances
+    Quand le planning de saison passe les U15 au jeudi à 18:00 et que je le valide
+    Et que <geste>
+    Alors la génération des vacances de février place les U15 le <jour> à 18:00
+
+    Exemples:
+      | geste                                              | jour  |
+      | je génère les vacances                             | mardi |
+      | je transfère de nouveau la doléance puis je génère | jeudi |

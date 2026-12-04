@@ -7,6 +7,7 @@ namespace App\Tests\Integration\Seed;
 use App\Entity\Club;
 use App\Entity\OpponentVenueLink;
 use App\Enum\OpponentVenueLinkSource;
+use App\Plans\PlanStates;
 use App\Repository\SchoolHolidayPeriodRepository;
 use App\Seed\BcclSeeder;
 use App\Seed\BcclSeedIdentities;
@@ -16,6 +17,7 @@ use App\Service\ClosureSegmentation;
 use App\Service\HolidayWorkweekRule;
 use App\Service\PeriodWindowUniquenessGuard;
 use App\Service\SoloReservationBudget;
+use App\Tests\SeasonPlanOf;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -100,6 +102,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         $genesisRefs = $this->repriseGenesisRefs($club);
         $this->assertRepriseGenesisConstraintsHangOnTheirChildWeek($genesisRefs);
         $this->assertMateoIncidentPlansCarryTheReconstructedGrid($club);
+        $this->assertEveryCompletedVersionCarriesItsCopy($club);
 
         $this->seeder->run($this->em, BcclSeedProfile::dev());
         self::assertTrue($this->em->isOpen(), 'le second passage garde l\'EntityManager ouvert');
@@ -114,6 +117,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             [$club->getId(), 'Matéo indisponible (travaux)%'],
         );
         self::assertSame(0, $staleEntries, 'l\'ancien incident ne ressuscite pas au second run');
+        $this->assertEveryCompletedVersionCarriesItsCopy($club);
     }
 
     /**
@@ -248,7 +252,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             $clubId = $club->getId();
 
             $seasonCoachConstraints = array_map('strval', $this->connection->fetchFirstColumn(
-                'SELECT name FROM "constraint" WHERE club_id = ? AND scope = \'COACH\' AND calendar_entry_id IS NULL ORDER BY name',
+                'SELECT name FROM "constraint" WHERE club_id = ? AND scope = \'COACH\' AND calendar_entry_id IS NULL AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') ORDER BY name',
                 [$clubId],
             ));
             self::assertCount(6, $seasonCoachConstraints, \sprintf('%s passage : exactement 6 contraintes coach de saison', $pass));
@@ -258,8 +262,8 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             }
 
             $deactivated17 = array_map('strval', $this->connection->fetchFirstColumn(
-                'SELECT c.name FROM constraint_period_override o '
-                . 'JOIN "constraint" c ON c.id = o.constraint_id '
+                'SELECT c.name FROM "constraint" o '
+                . 'JOIN "constraint" c ON c.id = o.copied_from_id '
                 . 'JOIN schedule_plan sp ON sp.id = o.schedule_plan_id '
                 . 'WHERE sp.club_id = ? AND sp.name = ? AND o.is_active = false',
                 [$clubId, 'Reprise du 17 août'],
@@ -510,6 +514,36 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
     }
 
     /**
+     * Lot 5, PR 2 (ligne 6 du plan) — toute version terminée porte la copie du froid de son plan, graines comprises : le
+     * socle transcrit et chaque version de période terminée du club semé ont leur copie, une seule, et la copie est
+     * l'état du plan au moment du seed (aucun plan « en attente » sur une base fraîche). Jumeau, cité :
+     * `Integration/Plans/PlanStatesTest` (les naissances de l'application) ; la graine de charge :
+     * `Integration/Seed/LoadTestClubSeederCopyTest`.
+     */
+    private function assertEveryCompletedVersionCarriesItsCopy(Club $club): void
+    {
+        $versions = $this->connection->fetchAllAssociative(
+            'SELECT s.id, s.schedule_plan_id, (SELECT COUNT(*) FROM schedule_state c WHERE c.schedule_id = s.id) AS copies'
+            . ' FROM schedule s WHERE s.club_id = ? AND s.status = \'COMPLETED\' ORDER BY s.id',
+            [$club->getId()],
+        );
+        self::assertNotSame([], $versions, 'témoin : le seed dev pose des versions terminées');
+        $without = array_values(array_map(
+            static fn (array $row): string => (string) $row['id'],
+            array_filter($versions, static fn (array $row): bool => 1 !== (int) $row['copies']),
+        ));
+        self::assertSame([], $without, 'chaque version terminée semée porte une copie, une seule');
+
+        $states = self::getContainer()->get(PlanStates::class);
+        foreach ($versions as $row) {
+            self::assertTrue(
+                $states->of((string) $row['id'])->changesTo($states->capture((string) $row['schedule_plan_id']))->isEmpty(),
+                \sprintf('la copie de la version semée %s est l\'état de son plan : rien « en attente » sur une base fraîche', $row['id']),
+            );
+        }
+    }
+
+    /**
      * La transcription de SAISON du seed dev est cohérente — un seul seed suffit à prouver trois
      * facettes read-only (P5-17) :
      *  1. les NOMS des contraintes semées sont ceux que le wizard produirait (décision fondateur
@@ -573,7 +607,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         // drapeau posé par un listener (supprimé), elle se dérive de l'empreinte de structure
         // (le `snapshotHash` de la version pointée ⇄ la structure courante, servie par
         // SchedulePlanStructureHashController). Le seed pose le snapshot de structure sur la
-        // version pointée (`buildForClubSeason`), donc son `snapshot_hash` est renseigné — base
+        // version pointée (`buildForPlan`), donc son `snapshot_hash` est renseigné — base
         // cohérente, « Régénérer » honnêtement grisé.
         $snapshotHash = $this->connection->fetchOne(
             'SELECT s.snapshot_hash FROM schedule_plan sp JOIN schedule s ON s.id = sp.chosen_schedule_id '
@@ -590,7 +624,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         // celles des reprises sont portées par leur plan et vérifiées par leur propre test). ──
         $orphans = $this->connection->fetchAllAssociative(
             'SELECT r.team_id, r.venue_id, r.day_of_week, r.start_time FROM reservation r '
-            . 'WHERE r.club_id = ? AND r.schedule_plan_id IS NULL AND NOT EXISTS ( '
+            . 'WHERE r.club_id = ? AND r.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') AND NOT EXISTS ( '
             . 'SELECT 1 FROM schedule_slot_template t '
             . 'JOIN schedule_plan sp ON sp.chosen_schedule_id = t.schedule_id '
             . 'WHERE sp.type = \'SEASON\' AND sp.club_id = r.club_id '
@@ -626,6 +660,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             'SELECT t.name AS team, s.day_of_week AS day, to_char(s.start_time, \'HH24:MI\') AS start, '
             . 'c.name AS name, c.family AS family, c.config::text AS config '
             . 'FROM "constraint" c '
+            . 'JOIN schedule_plan cp ON cp.id = c.schedule_plan_id AND cp.type = \'SEASON\' '
             . 'JOIN team t ON t.id = c.scope_target_id '
             . 'JOIN schedule_slot_template s ON s.team_id = t.id '
             . 'JOIN schedule sc ON sc.id = s.schedule_id '
@@ -690,7 +725,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             . 'FROM shared_training_block b '
             . 'JOIN shared_training_block_team bt ON bt.block_id = b.id '
             . 'JOIN team t ON t.id = bt.team_id '
-            . 'WHERE b.club_id = ? AND b.schedule_plan_id IS NULL',
+            . 'WHERE b.club_id = ? AND b.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')',
             [$club->getId()],
         );
         $blockSets = [];
@@ -709,7 +744,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             // (a) la case socle est en capacité 1 (plus de palliatif).
             $capacity = $this->connection->fetchOne(
                 'SELECT s.capacity FROM venue_training_slot s JOIN venue v ON v.id = s.venue_id '
-                . 'WHERE s.club_id = ? AND s.schedule_plan_id IS NULL AND v.name = ? '
+                . 'WHERE s.club_id = ? AND s.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') AND v.name = ? '
                 . 'AND s.day_of_week = ? AND to_char(s.start_time, \'HH24:MI\') = ?',
                 [$club->getId(), $venueName, $day, $start],
             );
@@ -718,7 +753,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             // (b) l'ensemble RÉSERVÉ sur la case (plan NULL) est exactement les membres attendus.
             $reserved = $this->connection->fetchFirstColumn(
                 'SELECT t.name FROM reservation r JOIN team t ON t.id = r.team_id JOIN venue v ON v.id = r.venue_id '
-                . 'WHERE r.club_id = ? AND r.schedule_plan_id IS NULL AND v.name = ? '
+                . 'WHERE r.club_id = ? AND r.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') AND v.name = ? '
                 . 'AND r.day_of_week = ? AND to_char(r.start_time, \'HH24:MI\') = ?',
                 [$club->getId(), $venueName, $day, $start],
             );
@@ -853,8 +888,8 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         }
 
         $deactivated = $this->connection->fetchFirstColumn(
-            'SELECT c.name FROM constraint_period_override o '
-            . 'JOIN "constraint" c ON c.id = o.constraint_id '
+            'SELECT c.name FROM "constraint" o '
+            . 'JOIN "constraint" c ON c.id = o.copied_from_id '
             . 'JOIN schedule_plan sp ON sp.id = o.schedule_plan_id '
             . 'WHERE sp.club_id = ? AND sp.name = ? AND o.is_active = false '
             . 'AND c.name IN (\'Coach 11 · indispo jeudi\', \'Coach 06 · indispo vendredi\', \'SM2 · pas vendredi\') '
@@ -1001,9 +1036,9 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             . 'WHERE (c.calendar_entry_id IS NULL OR c.calendar_entry_id = p.calendar_entry_id OR c.calendar_entry_id = pe.parent_entry_id) '
             . 'AND c.scope = \'TEAM\' AND c.rule_type = \'HARD\' '
             . 'AND c.family IN (\'DAY\', \'TIME\') '
-            // Une règle DÉCOCHÉE pour ce plan (isActive=false) n'est pas exigée.
-            . 'AND NOT EXISTS (SELECT 1 FROM constraint_period_override o '
-            . 'WHERE o.schedule_plan_id = p.id AND o.constraint_id = c.id AND o.is_active = false)',
+            // Une règle permanente n'est exigée que si le plan en porte la copie COCHÉE (bulle, PR 3b) ; une datée l'est toujours.
+            . 'AND (c.calendar_entry_id IS NOT NULL OR EXISTS (SELECT 1 FROM "constraint" o '
+            . 'WHERE o.schedule_plan_id = p.id AND o.copied_from_id = c.id AND o.is_active = true))',
         );
         self::assertNotSame([], $rows, 'le seed doit produire des règles dures d\'équipe ET des semaines de reprise transcrites — sinon ce test ne garde rien');
 
@@ -1154,7 +1189,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         $sm1 = (string) $this->connection->fetchOne('SELECT id FROM team WHERE club_id = ? AND name = ?', [$clubId, 'SM1']);
         $sm2 = (string) $this->connection->fetchOne('SELECT id FROM team WHERE club_id = ? AND name = ?', [$clubId, 'SM2']);
         $coach11 = (string) $this->connection->fetchOne(
-            'SELECT id FROM coach WHERE club_id = ? AND first_name = ? AND last_name = ?',
+            'SELECT c.id FROM coach c WHERE c.club_id = ? AND c.first_name = ? AND c.last_name = ?',
             [$clubId, 'Coach 11', ''],
         );
         $jdrId = (string) $this->connection->fetchOne('SELECT id FROM venue WHERE club_id = ? AND name = ?', [$clubId, 'JDR']);
@@ -1176,7 +1211,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
      *    une version COMPLETED (`seed-transcription`) transcrivant le planning d'overlay, 90 créneaux ;
      *  - ses réglages : 50 TeamPeriodOverride (49 équipes actives à leur nombre de séances DÉRIVÉ,
      *    Σ = 90 ; « Training Individuel » seule décochée), 1 ConstraintPeriodOverride (« SM2 · au
-     *    moins 1 à Matéo » décochée), 0 VenuePeriodOverride (la fermeture agit par l'état effectif),
+     *    moins 1 à Matéo » décochée), 0 réglage de gymnase (la fermeture agit par l'état effectif),
      *    0 réservation ;
      *  - l'ANCIEN incident « (travaux) » a DISPARU (pas de coexistence sur base vivante).
      *
@@ -1246,13 +1281,12 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         // 1 CPO (« SM2 · au moins 1 à Matéo »), 0 VPO, 0 réservation. ---
         $assertPlanCarriesOverlay = function (string $planId): void {
             $plan = $this->connection->fetchAssociative(
-                'SELECT type, chosen_schedule_id, team_selection_initialized FROM schedule_plan WHERE id = ?',
+                'SELECT type, chosen_schedule_id FROM schedule_plan WHERE id = ?',
                 [$planId],
             );
             self::assertNotFalse($plan, 'l\'enfant porte son plan');
             self::assertSame('CLOSURE', (string) $plan['type'], 'le plan est de type CLOSURE');
             self::assertNotNull($plan['chosen_schedule_id'], 'le plan EST validé (il pointe une version)');
-            self::assertTrue((bool) $plan['team_selection_initialized'], 'la sélection d\'équipes est initialisée');
 
             $version = $this->connection->fetchAssociative(
                 'SELECT s.status, s.solver_version, '
@@ -1265,22 +1299,22 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             self::assertSame('seed-transcription', (string) $version['solver_version'], 'la provenance est la transcription du seed');
             self::assertSame(90, (int) $version['slot_count'], 'la transcription pose exactement 90 créneaux');
 
-            $totalTpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM team_period_override WHERE schedule_plan_id = ?', [$planId]);
+            $totalTpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM plan_team WHERE schedule_plan_id = ?', [$planId]);
             self::assertSame(50, $totalTpo, '50 lignes d\'équipe (49 actives + 1 décochée)');
-            $activeTpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM team_period_override WHERE schedule_plan_id = ? AND is_active = true', [$planId]);
+            $activeTpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM plan_team WHERE schedule_plan_id = ? AND participates = true', [$planId]);
             self::assertSame(49, $activeTpo, '49 équipes actives (celles qui figurent au planning)');
-            $spwSum = (int) $this->connection->fetchOne('SELECT COALESCE(SUM(sessions_per_week), 0) FROM team_period_override WHERE schedule_plan_id = ? AND is_active = true', [$planId]);
+            $spwSum = (int) $this->connection->fetchOne('SELECT COALESCE(SUM(sessions_per_week), 0) FROM plan_team WHERE schedule_plan_id = ? AND participates = true', [$planId]);
             self::assertSame(90, $spwSum, 'la somme des séances/semaine actives vaut 90');
 
             $inactiveTpo = array_map('strval', $this->connection->fetchFirstColumn(
-                'SELECT t.name FROM team_period_override o JOIN team t ON t.id = o.team_id '
-                . 'WHERE o.schedule_plan_id = ? AND o.is_active = false',
+                'SELECT t.name FROM plan_team o JOIN team t ON t.id = o.team_id '
+                . 'WHERE o.schedule_plan_id = ? AND o.participates = false',
                 [$planId],
             ));
             self::assertSame(['Training Individuel'], $inactiveTpo, '« Training Individuel » est la SEULE équipe décochée');
 
             $spwOf = fn (string $name): int => (int) $this->connection->fetchOne(
-                'SELECT o.sessions_per_week FROM team_period_override o JOIN team t ON t.id = o.team_id '
+                'SELECT o.sessions_per_week FROM plan_team o JOIN team t ON t.id = o.team_id '
                 . 'WHERE o.schedule_plan_id = ? AND t.name = ?',
                 [$planId, $name],
             );
@@ -1288,16 +1322,16 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             self::assertSame(2, $spwOf('Basket Santé'), 'Basket Santé s\'entraîne 2 fois (mer annexe, sam JDR)');
 
             $deactivated = $this->connection->fetchFirstColumn(
-                'SELECT c.name FROM constraint_period_override o JOIN "constraint" c ON c.id = o.constraint_id '
+                'SELECT c.name FROM "constraint" o JOIN "constraint" c ON c.id = o.copied_from_id '
                 . 'WHERE o.schedule_plan_id = ? AND o.is_active = false',
                 [$planId],
             );
             self::assertSame(['SM2 · au moins 1 à Matéo'], array_map('strval', $deactivated), '« SM2 · au moins 1 à Matéo » est la seule contrainte décochée');
-            $totalCpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM constraint_period_override WHERE schedule_plan_id = ?', [$planId]);
+            $totalCpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM "constraint" WHERE schedule_plan_id = ? AND copied_from_id IS NOT NULL AND is_active = false', [$planId]);
             self::assertSame(1, $totalCpo, 'aucun autre override de contrainte');
 
-            $vpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM venue_period_override WHERE schedule_plan_id = ?', [$planId]);
-            self::assertSame(0, $vpo, 'aucun VenuePeriodOverride : la fermeture agit par l\'état effectif');
+            $vpo = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM plan_venue WHERE schedule_plan_id = ? AND (participates = false OR closure_lifted OR day_overrides IS NOT NULL)', [$planId]);
+            self::assertSame(0, $vpo, 'aucun réglage de gymnase (ligne qui diffère du défaut) : la fermeture agit par l\'état effectif');
 
             $reservations = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM reservation WHERE schedule_plan_id = ?', [$planId]);
             self::assertSame(0, $reservations, 'ZÉRO réservation : les fanions viendront d\'un exercice ultérieur');
@@ -1552,7 +1586,7 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
         $violations = [];
         foreach ($planIds as $planId) {
             $scope = null === $planId ? 'socle' : ('plan ' . $planId);
-            foreach ($budgetService->forScope($clubId, $seasonId, $planId) as $budget) {
+            foreach ($budgetService->forScope($clubId, $seasonId, $planId ?? SeasonPlanOf::id(self::getContainer(), $seasonId)) as $budget) {
                 if ($budget->individualUsed > $budget->residual) {
                     $violations[] = \sprintf(
                         '%s — %s : S=%d B=%d R=%d individualUsed=%d',
@@ -1630,9 +1664,9 @@ final class BcclSeederIdempotenceTest extends KernelTestCase
             // P5-23/P2-51 (recalage 2026-09-01) : les 10 passerelles (find-or-create couple
             // normalisé) et les 8 blocs SOCLE (purge+recréation) entrent dans la mesure.
             'teamLinks' => $this->rowsIn('team_link'),
-            'venuePeriodOverrides' => $this->rowsIn('venue_period_override'),
-            'teamPeriodOverrides' => $this->rowsIn('team_period_override'),
-            'constraintPeriodOverrides' => $this->rowsIn('constraint_period_override'),
+            'venuePeriodOverrides' => $this->rowsIn('plan_venue'),
+            'teamPeriodOverrides' => $this->rowsIn('plan_team'),
+            'constraintPeriodOverrides' => $this->rowsIn('plan_constraint'),
             // Répartition WE des matchs (profil dev) : les 32 créneaux idéaux (find-or-create sur
             // (club, saison, équipe), tag de semaine réappliqué) et les 10 fenêtres d'accès
             // (purge+recréation) entrent dans la mesure — deux runs = mêmes comptes.

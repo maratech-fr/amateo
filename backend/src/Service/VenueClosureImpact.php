@@ -7,18 +7,18 @@ namespace App\Service;
 use App\Entity\Club;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
+use App\Entity\PlanVenue;
 use App\Entity\PriorityTier;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\AuditAction;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
 use App\Enum\ScheduleStatus;
-use App\Enum\VenuePeriodMode;
+use App\Matches\FederalFollowUp;
 use DateInterval;
 use DatePeriod;
 use DateTimeImmutable;
@@ -53,6 +53,7 @@ final class VenueClosureImpact
         private readonly PlanVenueClosures $planVenueClosures,
         private readonly ClubPublicHolidays $clubPublicHolidays,
         private readonly ClubDay $clubDay,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     /**
@@ -138,7 +139,7 @@ final class VenueClosureImpact
         foreach ($this->entityManager->getRepository(Fixture::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'homeAway' => FixtureHomeAway::HOME]) as $fixture) {
             $matchDate = $fixture->getMatchDate()->format('Y-m-d');
             if (!\in_array($fixture->getVenueId(), $venueIds, true) || $matchDate < $from || $matchDate > $until
-                || $matchDate < $today || FixtureStatus::UNPLACED === $fixture->getStatus()) {
+                || $matchDate < $today || FixtureStatus::UNPLACED === $this->followUp->stageOf($fixture)) {
                 continue;
             }
             $matches[] = [
@@ -279,7 +280,7 @@ final class VenueClosureImpact
             return null;
         }
         $rows = $this->entityManager->getConnection()->fetchAllAssociative(
-            'SELECT c.id FROM "constraint" c JOIN calendar_entry e ON e.id = c.calendar_entry_id '
+            'SELECT c.id, c.calendar_entry_id FROM "constraint" c JOIN calendar_entry e ON e.id = c.calendar_entry_id '
             . 'WHERE COALESCE(e.parent_entry_id, e.id) = :root ORDER BY c.created_at, c.id',
             ['root' => $root],
         );
@@ -287,7 +288,7 @@ final class VenueClosureImpact
         $createdAt = null;
         $title = '';
         foreach ($rows as $row) {
-            $constraint = $this->entityManager->getRepository(Constraint::class)->find((string) $row['id']);
+            $constraint = $this->entityManager->getRepository(Constraint::class)->findOneBy(['id' => (string) $row['id'], 'calendarEntryId' => (string) $row['calendar_entry_id']]);
             if (!$constraint instanceof Constraint || 'venue_closed' !== ($constraint->getConfig()['type'] ?? null)) {
                 continue;
             }
@@ -356,9 +357,9 @@ final class VenueClosureImpact
 
     private function venueDisabled(string $planId, string $venueId): bool
     {
-        $override = $this->entityManager->getRepository(VenuePeriodOverride::class)->findOneBy(['schedulePlanId' => $planId, 'venueId' => $venueId]);
+        $override = $this->entityManager->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $planId, 'venueId' => $venueId]);
 
-        return $override instanceof VenuePeriodOverride && VenuePeriodMode::DISABLED === $override->getMode();
+        return $override instanceof PlanVenue && !$override->isParticipating();
     }
 
     /**

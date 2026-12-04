@@ -1,13 +1,14 @@
 import { Lock, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { StatusPill } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { DayMultiPicker } from "@/shared/components/ui/day-multi-picker";
 import { EmptyHint } from "@/shared/components/ui/empty-hint";
+import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { NoticeBanner } from "@/shared/components/ui/notice-banner";
-import { PeriodAnchorGate } from "./PeriodAnchorGate";
+import { PeriodPlanOpener } from "./PeriodPlanOpener";
 import { ProductRulesPanel, TravelRuleNotice, WellbeingRulesPanel } from "./ImplicitRulesPanel";
 import { isWellbeingKey } from "../lib/implicitRules";
 import { ConfirmDialog } from "@/shared/components/ui/confirm-dialog";
@@ -22,17 +23,21 @@ import { groupedCoaches } from "../lib/ranking";
 import { constraintPredicateParts, constraintTarget } from "@/features/planning/lib/describeConstraint";
 import { groupTagsByAxis, tagLabel } from "../lib/tagLabels";
 import { WIZARD_TEXTS } from "../texts";
-import { excludeTagNames, targetTagNames } from "@/shared/lib/tagTeamIds";
+import { buildTagTeamIds, excludeTagNames, resolveConstraintTeamIds, targetsTags, targetTagNames } from "@/shared/lib/tagTeamIds";
 import { cn } from "@/shared/lib/utils";
-import { ManagerOnly } from "@/shared/session/ManagerOnly";
+import { ManagerOnly, SeasonWriteOnly } from "@/shared/session/ManagerOnly";
 
-import type { Constraint, ConstraintFamily, ConstraintPayload, ConstraintRuleType } from "../api";
+import type { Constraint, ConstraintFamily, ConstraintPayload } from "../api";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { dayLabelLong } from "@/shared/lib/days";
-import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useUpdateConstraint, useWizardCoachPlayers, useWizardCoaches, useWizardConstraints, useWizardTeamCoaches, useWizardTeamTagAssignments, useWizardTeamTags, useWizardTeams, useActiveTeams, useActiveVenues, useWizardVenues, useReservations } from "../queries";
+import { useCreateConstraint, useDeleteConstraint, usePriorityTiers, useRetakeSeasonRules, useUpdateConstraint, useWizardConstraints, useWizardTeamTagAssignments, useWizardTeamTags, useActiveTeams, useActiveVenues, useReservations } from "../queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { useCalendarEntry, useEntryConflicts, usePeriodAnchor } from "@/features/cockpit/queries";
 import { sortByName } from "@/shared/lib/nameOrder";
+import { useCanManage } from "@/shared/session/queries";
 import { useWizardStore } from "../store";
-import { PeriodConstraints } from "./PeriodConstraints";
 import { ReservationPanel } from "./ReservationPanel";
 
 const FAMILIES: { key: ConstraintFamily; label: string }[] = [
@@ -46,10 +51,10 @@ const FAMILIES: { key: ConstraintFamily; label: string }[] = [
 // sémantique propre nulle part, et LOCK (« on ne verrouille que les créneaux », ALIGN-18)
 // n'était qu'un HARD déguisé. Le backend ne peut plus émettre ni l'un ni l'autre — les
 // valeurs d'enum ont disparu.
-const RULES: ConstraintRuleType[] = ["PREFERRED", "HARD"];
+const RULES: ActiveRuleIntensity[] = ["PREFERRED", "HARD"];
 
 /** Libellés gestionnaire (jamais l'enum brut à l'écran). */
-const RULE_LABEL: Record<ConstraintRuleType, string> = {
+const RULE_LABEL: Record<ActiveRuleIntensity, string> = {
   HARD: "Obligatoire",
   PREFERRED: "Préféré",
 };
@@ -66,43 +71,65 @@ function RuleBadge({ label }: { label: string }) {
 /** Coerce a JSON config value (unknown) into a day-number array. */
 const asNums = (v: unknown): number[] => (Array.isArray(v) ? v.map(Number).filter((n) => !Number.isNaN(n)) : []);
 
+/** « Reprendre les règles du planning de saison » d'une période : le bouton, puis la fenêtre qui dit ce qui est perdu. */
+function RetakeSeasonRulesAction({ planId }: { planId: string }) {
+  const retake = useRetakeSeasonRules(planId);
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="outline" className="mb-3" disabled={retake.isPending} onClick={() => setConfirming(true)}>
+        {WIZARD_TEXTS.retakeSeasonRules}
+      </Button>
+      <ConfirmDialog
+        open={confirming}
+        title={WIZARD_TEXTS.retakeSeasonRulesTitle}
+        description={WIZARD_TEXTS.retakeSeasonRulesBody}
+        confirmLabel={WIZARD_TEXTS.retakeSeasonRulesConfirm}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          retake.mutate();
+        }}
+      />
+    </>
+  );
+}
+
 export function ConstraintsStep() {
   const periodEntryId = useWizardStore((s) => (s.mode === "period" ? s.calendarEntryId : null));
   // Mode période SANS entrée résolue (état rehydraté possible : `mode` et
-  // `calendarEntryId` sont persistés indépendamment) : l'ancre vaudrait `base`, donc
-  // « écrivable » — et la réservation partirait sur le SOCLE du club alors que l'écran
-  // annonce une période. On exige donc `period` en mode période, jamais `base`.
+  // `calendarEntryId` sont persistés indépendamment) : l'écran lirait le planning de saison
+  // alors qu'il annonce une période. On exige donc `period` en mode période.
   const periodMode = useWizardStore((s) => "period" === s.mode);
   const clearDeepLinkOrigin = useWizardStore((s) => s.clearDeepLinkOrigin);
   // Les RÉSERVATIONS pendent au plan (inv. 5, lot C3) ; les contraintes DATÉES restent
   // ancrées à l'entrée — elles décrivent le FAIT, et le radar les lit par elle.
   //
-  // `usePeriodAnchor` porte le pourquoi : `null` est une ancre LÉGITIME (= base), donc un
-  // `?? null` nu poserait la réservation sur le socle pendant le chargement du plan.
+  // `usePeriodAnchor` porte le pourquoi : côté écran `null` désigne le planning de saison, donc un
+  // `?? null` nu poserait la réservation sur le planning de saison pendant le chargement du plan.
   const anchor = usePeriodAnchor(periodEntryId);
-  // P2-59 — MODÈLE FAIT/GENÈSE, MIROIR de `CalendarEntry::datedConstraintSourceIds()` (backend).
-  // Une entrée-ENFANT (semaine) porte deux natures : ses GENÈSES (datées de la semaine, éditables
-  // ici) ∪ les FAITS de sa MÈRE (datés de l'incident, affichés mais réglés à la source). On lit
-  // donc deux fois : la semaine pour ses genèses, la mère pour ses faits. Une entrée RACINE n'a
-  // pas de mère : ses datées SONT ses genèses, aucun fait hérité (l'appel « faits » est coupé).
-  // Les FERMETURES, elles, sont déjà résolues serveur (on interroge l'enfant pour les conflits).
+  // Lot 6, PR 8b — les règles du plan ouvert, celles que sa génération lit, servies par le serveur : en saison, les
+  // règles permanentes ; dans une période (le plan du store, résolu par `PeriodPlanOpener`), ses copies et ses règles
+  // datées. P2-59 — MODÈLE FAIT/GENÈSE : une entrée-ENFANT (semaine) lit ses GENÈSES (datées de la semaine,
+  // éditables ici) et les FAITS de sa MÈRE (datés de l'incident, affichés mais réglés à la source) ; un fait se
+  // reconnaît à son entrée, la mère. Une entrée RACINE n'a pas de mère : aucun fait hérité.
+  const planId = useWizardStore((s) => s.planId);
+  const rulesPlanId = periodMode ? planId : null;
   const { data: currentEntry } = useCalendarEntry(periodEntryId);
   const motherEntryId = currentEntry?.parentEntryId ?? null;
   const { data: motherEntry } = useCalendarEntry(motherEntryId);
-  const { data: genesisConstraints = [] } = useWizardConstraints(periodEntryId);
-  const factQuery = useWizardConstraints(motherEntryId, null !== motherEntryId);
-  const factConstraints = useMemo(() => (null !== motherEntryId ? (factQuery.data ?? []) : []), [motherEntryId, factQuery.data]);
-  const factIds = useMemo(() => new Set(factConstraints.map((c) => c.id)), [factConstraints]);
+  const { data: constraints = [], isError: constraintsFailed, refetch: refetchConstraints } = useWizardConstraints(rulesPlanId, !periodMode || null !== planId);
+  const factIds = useMemo(() => new Set(null === motherEntryId ? [] : constraints.filter((c) => motherEntryId === c.calendarEntryId).map((c) => c.id)), [constraints, motherEntryId]);
   // Titre de la mère pour le badge des faits (« Toutes les semaines de … »).
   const motherTitle = motherEntry?.title ?? "";
-  const constraints = useMemo(() => [...genesisConstraints, ...factConstraints], [genesisConstraints, factConstraints]);
-  const { data: allTeams = [] } = useWizardTeams();
+  const canManage = useCanManage();
+  const { data: allTeams = [] } = useTeams();
   const { data: tiers = [] } = usePriorityTiers();
-  const { data: tags = [] } = useWizardTeamTags();
-  const { data: tagAssignments = [] } = useWizardTeamTagAssignments();
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
+  const { data: tags = [], isLoading: tagsLoading, isError: tagsError } = useWizardTeamTags();
+  const { data: tagAssignments = [], isLoading: tagAssignmentsLoading, isError: tagAssignmentsError } = useWizardTeamTagAssignments();
+  const { data: coaches = [] } = useCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
   // ALIGN-19 — les coachs qui ne sont ADJOINTS sur AUCUNE équipe (jamais principal). Le moteur
   // ne lit pas l'indisponibilité d'un adjoint (parsing.py les exclut) : sa règle est INDICATIVE,
   // pas obligatoire. Un coach principal, même sur une seule équipe, n'y entre pas.
@@ -131,7 +158,25 @@ export function ConstraintsStep() {
   const { data: entryConflicts } = useEntryConflicts(periodEntryId);
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
-  const { data: allVenues = [] } = useWizardVenues();
+  // Lot 6, PR 8b — repris de l'ancien panneau des copies d'une période. ⚠️ MIROIR DÉCLARÉ (régime 2, foyer
+  // `shared/lib/tagTeamIds.ts`, inscrit au registre des miroirs) de ce que la demande de la période écarte :
+  //  - `notApplicable` : une règle d'équipe dont l'équipe ne participe pas au planning ne part pas — listée, non cochée,
+  //    désactivée ; tant que les équipes du planning ne sont pas lues, une règle d'équipe reste verrouillée ;
+  //  - `hiddenInPeriod` : une règle de club qui vise un groupe sans AUCUNE équipe participante n'a aucun effet — non listée.
+  const notApplicable = (c: Constraint): boolean => periodMode && "TEAM" === c.scope && pausedIds.has(c.scopeTargetId ?? "");
+  const teamStateUnknown = (c: Constraint): boolean => periodMode && "TEAM" === c.scope && "ready" !== teamsRead;
+  const activeTagTeamIdsByName = useMemo(() => {
+    const activeIds = new Set(teams.map((t) => t.id));
+    const byTag = new Map<string, Set<string>>();
+    for (const [tagName, teamIds] of buildTagTeamIds(tags, tagAssignments)) {
+      byTag.set(tagName, new Set([...teamIds].filter((teamId) => activeIds.has(teamId))));
+    }
+    return byTag;
+  }, [teams, tags, tagAssignments]);
+  const tagResolutionReady = "ready" === teamsRead && !tagsLoading && !tagAssignmentsLoading && !tagsError && !tagAssignmentsError;
+  const hiddenInPeriod = (c: Constraint): boolean =>
+    periodMode && tagResolutionReady && "CLUB" === c.scope && targetsTags(c.config) && 0 === resolveConstraintTeamIds(c.config, activeTagTeamIdsByName, teams.map((t) => t.id)).length;
+  const { data: allVenues = [] } = useVenues();
   // Mode période dont l'ancre n'est PAS résolue (`loading`, `failed`, `absent`) : la couche
   // vaut null, donc les listes ci-dessus sont celles de la SAISON. `failed` et `absent` sont
   // des états TERMINAUX, pas un flash : sans cet aveu, l'onglet « Gymnases » (hors
@@ -147,13 +192,31 @@ export function ConstraintsStep() {
   const create = useCreateConstraint();
   const update = useUpdateConstraint();
   const del = useDeleteConstraint();
+  // Dans une période, une règle s'éteint ou se rallume par sa case, pour ce planning seul. La coche voulue vaut pendant
+  // l'écriture (la ligne servie n'arrive qu'au rechargement) ; une écriture à la fois : la mutation est un observateur
+  // partagé, une seconde écriture avant la fin de la première perdrait son `onSettled`.
+  const [inflight, setInflight] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const activeOf = (c: Constraint): boolean => !notApplicable(c) && (inflight.get(c.id) ?? c.isActive);
+  const toggleActive = (c: Constraint, isActive: boolean) => {
+    if (inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)) {
+      return;
+    }
+    setInflight(new Map([[c.id, isActive]]));
+    update.mutate(
+      { id: c.id, body: { name: c.name, scope: c.scope, scopeTargetId: c.scopeTargetId, family: c.family, ruleType: c.ruleType, config: c.config, isActive } },
+      { onSettled: () => setInflight(new Map()) },
+    );
+  };
+  // En période, ce qui se règle sur le plan ouvert attend sa résolution : d'ici là, l'état de la résolution.
+  const withPeriodPlan = (render: (schedulePlanId: string) => ReactNode): ReactNode =>
+    null === periodEntryId ? <EmptyHint>{WIZARD_TEXTS.periodNotFound}</EmptyHint> : null === planId ? <PeriodPlanOpener calendarEntryId={periodEntryId} /> : render(planId);
 
   const [family, setFamily] = useState<ConstraintFamily>("TIME");
   // Onglets de PRÉSENTATION (ne créent AUCUNE contrainte) : "base" = règles immuables lecture
   // seule, "wellbeing" = règles réglables (implicit_rule_settings). "constraint"/"reserve"
   // pilotent le formulaire de contraintes / la réservation.
   const [mode, setMode] = useState<"constraint" | "reserve" | "base" | "wellbeing">("constraint");
-  const [ruleType, setRuleType] = useState<ConstraintRuleType>("PREFERRED");
+  const [ruleType, setRuleType] = useState<ActiveRuleIntensity>("PREFERRED");
   // target: "" = toutes les équipes (CLUB) · "tag:NAME" = un groupe · sinon un id d'équipe (TEAM)
   const [target, setTarget] = useState("");
   // Affinage d'un groupe (P2-29) — visible SEULEMENT quand la cible est un tag. « ET AUSSI » =
@@ -355,7 +418,7 @@ export function ConstraintsStep() {
       // maxEndTime (fin de séance) n'existe que dur côté engine : le chemin soft
       // (preferredTime) ne lit que min/maxStartTime → une "Fini avant" préférée
       // serait un placebo. Dès qu'on impose une fin, la règle est obligatoire.
-      const timeRule: ConstraintRuleType = "" !== endTime ? "HARD" : ruleType;
+      const timeRule: ActiveRuleIntensity = "" !== endTime ? "HARD" : ruleType;
       return { name: `${who} · ${parts}`, scope, scopeTargetId, family, ruleType: timeRule, config };
     }
     if ("DAY" === family) {
@@ -396,7 +459,7 @@ export function ConstraintsStep() {
       const verb = "preferred" === effectiveVenueMode ? "préfère" : "évite";
       // D1 — « préfère » est TOUJOURS PREFERRED (épinglé, jamais la valeur d'état, qui peut
       // fuir d'un « évite » HARD posé juste avant) ; « évite » garde son sélecteur.
-      const venueRule: ConstraintRuleType = "preferred" === effectiveVenueMode ? "PREFERRED" : ruleType;
+      const venueRule: ActiveRuleIntensity = "preferred" === effectiveVenueMode ? "PREFERRED" : ruleType;
       return { name: `${who} · ${verb} ${venueName.get(venueId)}`, scope, scopeTargetId, family, ruleType: venueRule, config };
     }
     // COACH_AVAILABILITY
@@ -455,9 +518,11 @@ export function ConstraintsStep() {
       return;
     }
     if (null !== editingId) {
-      // Edit: PUT the existing row, keep it active, then clear the whole form.
+      // Edit: PUT the existing row, keep it active, then clear the whole form. Dans une période, la règle garde sa
+      // coche : la modifier ne la rallume pas.
       // P2-25 — enregistrer la contrainte ciblée = « on a agi » → le retour nommé s'efface.
-      update.mutate({ id: editingId, body: { ...payload, isActive: true } }, { onSuccess: () => (resetForm(), clearDeepLinkOrigin()) });
+      const isActive = periodMode ? (constraints.find((c) => c.id === editingId)?.isActive ?? true) : true;
+      update.mutate({ id: editingId, body: { ...payload, isActive } }, { onSuccess: () => (resetForm(), clearDeepLinkOrigin()) });
       return;
     }
     // Create: keep the target/rule for rapid multi-add, clear only the values.
@@ -593,9 +658,9 @@ export function ConstraintsStep() {
     if (null === editTarget || consumedEditRef.current === editTarget) {
       return;
     }
-    // P2-59 — seules les GENÈSES sont éditables ici ; un fait de la mère ne s'ouvre pas dans
-    // l'éditeur (il se règle à la source), donc on le cherche parmi les genèses uniquement.
-    const target = genesisConstraints.find((c) => c.id === editTarget);
+    // P2-59 — un fait de la mère ne s'ouvre pas dans l'éditeur (il se règle à la source) : on
+    // cherche la cible hors des faits.
+    const target = constraints.find((c) => c.id === editTarget && !factIds.has(c.id));
     if (undefined === target) {
       return;
     }
@@ -608,7 +673,7 @@ export function ConstraintsStep() {
     // (qui a déjà programmé le scroll du formulaire) → il gagne, la ligne finit centrée. Appel de
     // méthode optionnel : `scrollIntoView` n'existe pas en jsdom (même garde que P4-66).
     requestAnimationFrame(() => document.querySelector(`[data-constraint-id="${editTarget}"]`)?.scrollIntoView?.({ block: "center", behavior: "smooth" }));
-  }, [editTarget, genesisConstraints]);
+  }, [editTarget, constraints, factIds]);
 
   const teamPicker = (
     <Select aria-label={WIZARD_TEXTS.targetLabel} title={WIZARD_TEXTS.targetHelp} wrapperClassName="w-48" value={target} onChange={(e) => changeTarget(e.target.value)}>
@@ -684,7 +749,10 @@ export function ConstraintsStep() {
     </div>
   ) : null;
 
-  const list = constraints.filter((c) => c.family === family);
+  const list = constraints.filter((c) => c.family === family && !hiddenInPeriod(c));
+  // Les copies du planning de saison éteintes dans la période, dans l'onglet courant (une règle non applicable ne part
+  // pas, quelle que soit sa case : elle n'est pas comptée).
+  const offCopies = list.filter((c) => null != c.copiedFromId && !notApplicable(c) && !activeOf(c)).length;
 
   // Sections with a header per group. The grouping DIMENSION depends on the
   // family (shared groupConstraints helper — same on the recap) : coaches by
@@ -799,18 +867,11 @@ export function ConstraintsStep() {
         </button>
       </div>
 
-      {/* Mode période : les contraintes HÉRITÉES du planning principal vivent DANS l'onglet
-          de leur famille, juste au-dessus du formulaire d'ajout (fondateur 2026-07-24 —
-          plus d'écran à part au-dessus des onglets).
-          ⚠️ MONTÉ EN PERMANENCE, masqué en CSS sur l'onglet « Réserver » : PeriodConstraints
-          sérialise ses écritures d'override via un état `inflight` interne, qu'un démontage
-          perdrait — basculer d'onglet pendant une écriture en vol laisserait passer un
-          second POST (create dupliqué → 422 muet, case qui semble ignorer les clics).
-          Revue #284 round 1. */}
-      {periodEntryId ? (
-        <div className={cn("constraint" !== mode && "hidden")} aria-hidden={"constraint" !== mode}>
-          <PeriodConstraints calendarEntryId={periodEntryId} family={family} />
-        </div>
+      {/* Une période seulement : le planning de saison n'a rien à reprendre ; absent pour un Membre et en saison archivée. */}
+      {periodMode && null !== planId ? (
+        <SeasonWriteOnly>
+          <RetakeSeasonRulesAction planId={planId} />
+        </SeasonWriteOnly>
       ) : null}
 
       {/* Onglets de présentation : Base (immuables, lecture seule) et Bien-être (réglables). Aucun
@@ -819,36 +880,26 @@ export function ConstraintsStep() {
         <ProductRulesPanel />
       ) : "wellbeing" === mode ? (
         <>
-          {/* P2-53 RMM-8 — encart « Trajet entre gymnases », visible seulement si une matrice existe
-              (opt-in dérivé serveur-side). Réglages club+saison (cran + battement toléré + temps par
-              défaut), NON scindés par plan — d'où un rendu unique, hors du gate de période. */}
-          <TravelRuleNotice />
           {/* Même ancrage que « Réserver » : en période le panneau règle la COPIE du plan
-              (schedulePlanId), jamais le socle du club ; hors période, la saison (null). */}
+              (schedulePlanId), jamais le socle du club ; hors période, la saison (null). L'encart
+              « Trajet entre gymnases » (visible seulement si une matrice existe) règle de même la
+              règle du plan affiché, rendu sous la phrase de période (lot 9). */}
           {periodMode ? (
-            <PeriodAnchorGate
-              anchor={anchor}
-              loadingLabel="Chargement du planning de la période…"
-              errorLabel="Impossible de charger le planning de la période."
-            >
-              {(schedulePlanId) => <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={schedulePlanId} />}
-            </PeriodAnchorGate>
+            withPeriodPlan((schedulePlanId) => (
+              <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={schedulePlanId}>
+                <TravelRuleNotice schedulePlanId={schedulePlanId} />
+              </WellbeingRulesPanel>
+            ))
           ) : (
-            <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={null} />
+            <WellbeingRulesPanel ruleTarget={ruleTarget} schedulePlanId={null}>
+              <TravelRuleNotice schedulePlanId={null} />
+            </WellbeingRulesPanel>
           )}
         </>
       ) : "reserve" === mode ? (
-        // Une seule échelle d'états pour l'ancre — la PORTE. Le premier jet
-        // re-implémentait ses quatre cas en ternaire imbriqué : les libellés
-        // divergeaient déjà entre les deux copies au round suivant.
+        // Une seule échelle d'états pour le plan de la période : `withPeriodPlan`.
         periodMode ? (
-          <PeriodAnchorGate
-            anchor={anchor}
-            loadingLabel="Chargement du planning de la période…"
-            errorLabel="Impossible de charger le planning de la période."
-          >
-            {(schedulePlanId) => <ReservationPanel teams={allTeams} pausedTeamIds={pausedIds} tiers={tiers} venues={reservationVenues} disabledVenueIds={disabledIds} schedulePlanId={schedulePlanId} entryId={periodEntryId} />}
-          </PeriodAnchorGate>
+          withPeriodPlan((schedulePlanId) => <ReservationPanel teams={allTeams} pausedTeamIds={pausedIds} tiers={tiers} venues={reservationVenues} disabledVenueIds={disabledIds} schedulePlanId={schedulePlanId} entryId={periodEntryId} />)
         ) : (
           <ReservationPanel teams={allTeams} pausedTeamIds={pausedIds} tiers={tiers} venues={reservationVenues} disabledVenueIds={disabledIds} schedulePlanId={null} entryId={periodEntryId} />
         )
@@ -942,7 +993,7 @@ export function ConstraintsStep() {
                 // — une pastille figée « Préféré », comme « Obligatoire » l'est pour les règles dures.
                 <RuleBadge label={RULE_LABEL.PREFERRED} />
               ) : (
-                <Select aria-label={WIZARD_TEXTS.ruleLabel} wrapperClassName="w-28" value={ruleType} onChange={(e) => setRuleType(e.target.value as ConstraintRuleType)}>
+                <Select aria-label={WIZARD_TEXTS.ruleLabel} wrapperClassName="w-28" value={ruleType} onChange={(e) => setRuleType(e.target.value as ActiveRuleIntensity)}>
                   {RULES.map((r) => (
                     <option key={r} value={r}>
                       {RULE_LABEL[r]}
@@ -1035,8 +1086,20 @@ export function ConstraintsStep() {
           que le planning de saison n'est pas validé. */}
       {"COACH_AVAILABILITY" === family ? <p className="mb-4 text-xs text-muted-foreground">{WIZARD_TEXTS.coachAvailabilityTrainingOnlyHint}</p> : null}
 
-      {/* List for the active family — grouped by group (tag) then team (ranked). */}
-      {0 === list.length ? (
+      {/* Vacances : les règles du planning de saison éteintes dans cette période (une règle d'équipe y naît éteinte),
+          au compte réel de l'onglet. */}
+      {periodMode && "holiday" === currentEntry?.periodType && offCopies > 0 ? (
+        <NoticeBanner tone="warning" role="status" className="mb-3" message={WIZARD_TEXTS.periodRulesOff(offCopies)} />
+      ) : null}
+
+      {/* List for the active family — grouped by group (tag) then team (ranked). Dans une période, la liste est celle
+          du plan ouvert : elle attend sa résolution. */}
+      {periodMode && null === planId ? (
+        withPeriodPlan(() => null)
+      ) : constraintsFailed ? (
+        // Un échec de lecture n'est jamais une liste vide : le gestionnaire conclurait qu'aucune règle ne s'applique.
+        <LoadErrorHint onRetry={() => void refetchConstraints()}>{WIZARD_TEXTS.planRulesLoadError}</LoadErrorHint>
+      ) : 0 === list.length ? (
         <EmptyHint>{WIZARD_TEXTS.noConstraintsInFamily}</EmptyHint>
       ) : (
         // P4-107 (4ᵉ tranche) — un vrai `<table>` avec `<thead>`/`<tbody>`, pas une grille de
@@ -1084,11 +1147,24 @@ export function ConstraintsStep() {
                   // d'« Obligatoire », + la phrase qui le dit. Un coach principal reste obligatoire.
                   const isAdjointOnlyCoachAvailability =
                     "COACH_AVAILABILITY" === c.family && null !== c.scopeTargetId && adjointOnlyCoachIds.has(c.scopeTargetId);
+                  const active = activeOf(c);
 
                   return (
                     <TableRow key={c.id} data-constraint-id={c.id} className={cn("border-border/60", editingId === c.id ? "bg-accent/10 ring-1 ring-inset ring-accent" : "")}>
                       <TableCell className="align-top">
-                        {target ?? "—"}
+                        {/* Dans une période, la case éteint ou rallume la règle pour ce planning seul (un fait se règle à la source). */}
+                        {periodMode && !isFact ? (
+                          <label className="flex items-start gap-2" title={!notApplicable(c) && teamStateUnknown(c) ? WIZARD_TEXTS.periodRuleTeamsPending : undefined}>
+                            <input type="checkbox" className="mt-0.5" checked={active} disabled={!canManage || inflight.size > 0 || notApplicable(c) || teamStateUnknown(c)} onChange={(e) => toggleActive(c, e.target.checked)} aria-label={WIZARD_TEXTS.periodRuleAppliesAria(c.name)} aria-describedby={notApplicable(c) ? `${c.id}-not-in-plan` : undefined} />
+                            <span className={cn(!active && "text-muted-foreground line-through")}>{target ?? "—"}</span>
+                          </label>
+                        ) : (
+                          (target ?? "—")
+                        )}
+                        {/* La raison de la case grisée, lisible sur la ligne et annoncée avec la case. */}
+                        {!isFact && notApplicable(c) ? (
+                          <div id={`${c.id}-not-in-plan`} className="mt-1 text-xs text-muted-foreground">{WIZARD_TEXTS.periodRuleTeamNotInPlan}</div>
+                        ) : null}
                         {isAdjointOnlyCoachAvailability ? (
                           <div className="mt-1 text-xs text-muted-foreground">{WIZARD_TEXTS.assistantNeverBlocks}</div>
                         ) : null}
@@ -1152,7 +1228,15 @@ export function ConstraintsStep() {
       <ConfirmDialog
         open={pendingDelete !== null}
         title={WIZARD_TEXTS.deleteConstraintTitle}
-        description={pendingDelete ? <>« {pendingDelete.name} » sera définitivement supprimée.</> : null}
+        description={
+          pendingDelete ? (
+            <>
+              « {pendingDelete.name} » sera définitivement supprimée.
+              {/* Supprimer une copie de période est définitif pour ce planning ; l'éteindre la garde. */}
+              {null != pendingDelete.copiedFromId ? <> {WIZARD_TEXTS.deleteCopyHint}</> : null}
+            </>
+          ) : null
+        }
         confirmLabel={WIZARD_TEXTS.deleteLabel}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

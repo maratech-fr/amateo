@@ -5,10 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { Closure } from "@/features/cockpit/api";
 import type { VenueMatchWindow } from "@/features/matches/api";
 
-import type { Venue, VenueTrainingSlot } from "../api";
+import type { VenueTrainingSlot } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { VenueAvailabilityGrid } from "./VenueAvailabilityGrid";
 
-const venue: Venue = { id: "v1", name: "Gymnase A", color: "#00aa00", canSplit: false, isActive: true } as Venue;
+const venue: Venue = { id: "v1", name: "Gymnase A", color: "#00aa00", canSplit: false, isActive: true, externalLabels: [] } as Venue;
 
 const closure = (over: Partial<Closure> = {}): Closure => ({ constraintId: "c1", venueId: "v1", title: "Travaux", startDate: "2026-05-01", endDate: "2026-05-10", weekdays: [5, 6, 7], ...over });
 

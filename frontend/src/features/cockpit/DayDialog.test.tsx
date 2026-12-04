@@ -71,6 +71,7 @@ vi.mock("./queries", () => ({
   useRedateEntry: () => ({ mutateAsync: redateMutateAsync, isPending: false }),
   useRedatePreview: () => ({ mutateAsync: previewMutateAsync, isPending: false }),
   useDeleteEntry: () => ({ mutate: deleteMutate, isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useSchedulePlanForEntry: (id: string | null) => ({ data: null !== id && !queriesNoData ? (plansByEntry[id] ?? null) : undefined }),
   // P2-5 E1 : enfants de semaine — aucun par défaut dans ces tests (mutable pour l'encart).
   useCalendarEntries: () => ({ data: childEntriesData }),
@@ -83,10 +84,13 @@ vi.mock("./queries", () => ({
   usePlannedWindows: () => ({ data: [], isError: false }),
 }));
 vi.mock("@/features/planning/queries", () => ({
-  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true }] }),
   useSchedules: () => ({ data: queriesNoData ? undefined : schedulesData }),
   // P2-36 — la découpe destructive supprime les versions via useDeleteSchedule.
   useDeleteSchedule: () => ({ mutateAsync: deleteScheduleMutateAsync, isPending: false }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true }] }),
 }));
 vi.mock("react-router", async (orig) => ({ ...(await orig<typeof import("react-router")>()), useNavigate: () => navigate }));
 // Toast espionné : un refus de chevauchement s'affiche DANS le dialogue (proposition), jamais en
@@ -159,7 +163,7 @@ describe("DayDialog — deletion is always confirmed", () => {
     expect(screen.getByText(/Supprimer « AG du club » \?/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
-    expect(deleteMutate).toHaveBeenCalledWith("e1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "e1", confirm: undefined }, expect.anything());
   });
 
   it("cancel closes the confirmation without deleting", async () => {
@@ -674,7 +678,7 @@ describe("DayDialog — holiday block chips (3 states) and integrated week delet
     await userEvent.click(await screen.findByRole("button", { name: "Supprimer la semaine du 11 mai 2026" }));
     expect(deleteMutate).not.toHaveBeenCalled(); // jamais sans confirmation
     await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
-    expect(deleteMutate).toHaveBeenCalledWith("wk1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "wk1", confirm: undefined }, expect.anything());
   });
 });
 

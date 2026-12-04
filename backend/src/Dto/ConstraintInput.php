@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Dto;
 
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 
@@ -35,7 +35,7 @@ class ConstraintInput
     public ?string $family = null;
 
     #[Assert\NotBlank]
-    #[Assert\Choice(callback: [ConstraintRuleType::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'withoutOff'])]
     #[Groups(['write'])]
     public ?string $ruleType = null;
 
@@ -57,6 +57,7 @@ class ConstraintInput
 
     /** Set to attach this constraint to a CalendarEntry (period) — excludes it from base generation. */
     #[Groups(['write'])]
+    #[Assert\Uuid(message: 'calendarEntryId must be a valid UUID.')]
     public ?string $calendarEntryId = null;
 
     #[Groups(['write'])]

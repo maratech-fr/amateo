@@ -14,7 +14,8 @@ import { dayLabelLongCap } from "@/shared/lib/days";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { compareTeamsByRank, type TeamLike, type TierLike } from "@/shared/lib/teamTiers";
 
-import type { ClubRuleCoherenceRuleRef, MatchWeek, TeamMatchHabit, Venue } from "./api";
+import type { ClubRuleCoherenceRuleRef, MatchWeek, TeamMatchHabit } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { clubRuleLabel } from "./lib/clubRuleLabel";
 import { useCreateTeamMatchHabit, useDeleteTeamMatchHabit, useMatchConstraintCoherence, useTeamMatchHabits, useUpdateTeamMatchHabit } from "./queries";
 

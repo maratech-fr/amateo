@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Team, TeamPeriodOverride } from "../api";
+import type { TeamPeriodOverride } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { blockCommonSessionOptions } from "./sharedTrainingBlock";
 
 const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
@@ -11,7 +12,6 @@ const team = (over: Partial<Team> & Pick<Team, "id" | "name">): Team => ({
   level: null,
   sessionsPerWeek: 2,
   maxSessionsPerDay: 1,
-  isActive: true,
   ...over,
 });
 

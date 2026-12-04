@@ -10,10 +10,12 @@ use App\Entity\Season;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ScheduleStatus;
+use App\Matches\FriendlyCompetitions;
 use App\Service\PeriodPlanAlertResolver;
 use App\Service\PeriodPlanAutoValidator;
 use App\Service\PeriodPlanSweepReport;
 use App\Service\SchedulePlanProvisioner;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\PeriodPlanAutoValidationDecorTrait;
 use App\Tests\StartsFreshBrowserSession;
 use DateTimeImmutable;
@@ -53,6 +55,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 #[Group('integration')]
 final class PeriodPlanAutoValidationTest extends WebTestCase
 {
+    use CreatesReferencedStructureTrait;
     use PeriodPlanAutoValidationDecorTrait;
     use StartsFreshBrowserSession;
 
@@ -253,25 +256,27 @@ final class PeriodPlanAutoValidationTest extends WebTestCase
         self::assertNull($this->decorChosenOf($club->getId(), $week2Plan), 'la semaine 2 (J0) attend sa propre date');
     }
 
-    /** D3 — un plan déjà validé une fois (même rouvert depuis) n'est jamais revalidé ; un plan déjà auto-validé puis rouvert non plus. */
+    /**
+     * D3 — un plan déjà validé une fois, à la main ou seul, puis dépointé n'est jamais revalidé. « Rouvrir » n'existe
+     * plus (lot 6 PR 9) : ce dépointage est un état hérité des bases d'avant, posé ici en SQL.
+     */
     public function testAPlanValidatedOnceIsNeverValidatedAgain(): void
     {
         ['club' => $club, 'seasons' => [$season]] = $this->seedDecorClub('ONCE');
         ['entryId' => $humanEntry, 'planId' => $humanPlan] = $this->seedDecorPeriod($season, self::NOEL_START, self::NOEL_END);
         $humanVersion = $this->seedDecorVersion($season, $humanEntry);
-        $this->chooseThenReopen($club, $humanVersion);
+        $this->chooseThenUnpoint($club, $humanVersion);
 
         ['entryId' => $autoEntry, 'planId' => $autoPlan] = $this->seedDecorPeriod($season, '2026-12-14', '2026-12-20', CalendarEntryPeriodType::CLOSURE, title: 'Fermeture déjà auto-validée');
         $autoVersion = $this->seedDecorVersion($season, $autoEntry);
         $this->sweep($club, self::THRESHOLD);
         self::assertSame($autoVersion, $this->decorChosenOf($club->getId(), $autoPlan), 'décor : premier passage, la fermeture est auto-validée');
-        $this->scopeGucToClub($club->getId());
-        $this->provisioner()->releaseSchedule($autoVersion);
+        $this->unpoint($club, $autoPlan);
 
         $this->sweep($club, '2026-12-29');
 
-        self::assertNull($this->decorChosenOf($club->getId(), $humanPlan), 'validé à la main puis rouvert : jamais revalidé');
-        self::assertNull($this->decorChosenOf($club->getId(), $autoPlan), 'auto-validé puis rouvert : jamais revalidé');
+        self::assertNull($this->decorChosenOf($club->getId(), $humanPlan), 'validé à la main puis dépointé : jamais revalidé');
+        self::assertNull($this->decorChosenOf($club->getId(), $autoPlan), 'auto-validé puis dépointé : jamais revalidé');
     }
 
     /** D4 — plusieurs versions : la version CHARGÉE est pointée, les autres sont gardées et comptées. */
@@ -408,11 +413,13 @@ final class PeriodPlanAutoValidationTest extends WebTestCase
     }
 
     /**
-     * D7 — cycle de vie : l'auto ne pose jamais `first_chosen_at` et sert `autoValidated` ;
-     * « Rouvrir » fait tomber la marque et l'auto ne revalide plus ; une validation manuelle
-     * ensuite pose `first_chosen_at`, supprime les sœurs, et la marque ne revient pas.
+     * D7 — cycle de vie (lot 6 PR 9, ligne 39 : « Rouvrir » n'existe plus) : l'auto ne pose jamais
+     * `first_chosen_at` et sert `autoValidated` ; « Retravailler » laisse la version auto-validée en
+     * vigueur et le passage suivant ne valide jamais la copie de travail ; valider ensuite cette copie
+     * à la main pose `first_chosen_at`, la met en vigueur, supprime les sœurs, et la marque ne revient pas.
+     * Jumeau de bout en bout : `un-planning-de-periode-commence-se-valide-seul.feature`, scénario 2.
      */
-    public function testReopenThenManualValidationAfterAnAutoValidation(): void
+    public function testReworkThenManualValidationAfterAnAutoValidation(): void
     {
         ['club' => $club, 'seasons' => [$season], 'manager' => $manager] = $this->seedDecorClub('LIFE');
         ['entryId' => $entryId, 'planId' => $planId] = $this->seedDecorPeriod($season, self::NOEL_START, self::NOEL_END);
@@ -427,20 +434,24 @@ final class PeriodPlanAutoValidationTest extends WebTestCase
         self::assertNull($this->decorFirstChosenAtOf($club->getId(), $planId), 'l\'auto ne pose pas first_chosen_at');
         self::assertTrue($this->getPlan($token, $planId)['autoValidated'] ?? null, 'GET sert autoValidated=true');
 
-        $this->apiPost($token, \sprintf('/api/schedules/%s/reopen', $v1));
-        self::assertResponseIsSuccessful('Rouvrir un plan auto-validé');
-        $reopened = $this->getPlan($token, $planId);
-        self::assertFalse($reopened['autoValidated'] ?? null, 'rouvert : plus de marque');
-        self::assertArrayHasKey('alert', $reopened, 'le champ alert est servi');
-        self::assertNull($reopened['alert'], 'rouvert : plus d\'alerte');
+        $this->apiPost($token, \sprintf('/api/schedules/%s/rework', $v1));
+        self::assertResponseStatusCodeSame(201, 'Retravailler un plan auto-validé — ' . $this->client->getResponse()->getContent());
+        $work = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
+        self::assertIsArray($work);
+        $workId = $work['id'] ?? null;
+        self::assertIsString($workId);
+        self::assertNotSame($v1, $workId, 'retravailler crée une copie de travail distincte');
+        self::assertSame($v1, $this->decorChosenOf($club->getId(), $planId), 'retravaillé : la version auto-validée reste en vigueur');
 
         $this->sweep($club, '2026-12-29');
-        self::assertNull($this->decorChosenOf($club->getId(), $planId), 'rouvert : l\'auto ne revalide jamais');
+        self::assertSame($v1, $this->decorChosenOf($club->getId(), $planId), 'retravaillé : l\'auto ne valide jamais la copie de travail');
 
-        $this->apiPost($token, \sprintf('/api/schedules/%s/validate', $v1));
-        self::assertResponseIsSuccessful('Valider à la main après réouverture');
+        $this->apiPost($token, \sprintf('/api/schedules/%s/validate', $workId));
+        self::assertResponseIsSuccessful('Valider à la main la copie de travail — ' . $this->client->getResponse()->getContent());
+        self::assertSame($workId, $this->decorChosenOf($club->getId(), $planId), 'validée à la main, la copie de travail entre en vigueur');
         self::assertNotNull($this->decorFirstChosenAtOf($club->getId(), $planId), 'la validation manuelle pose first_chosen_at');
         self::assertFalse($this->getPlan($token, $planId)['autoValidated'] ?? null, 'validé à la main : « Validé », pas « Validé automatiquement »');
+        self::assertFalse($this->decorVersionExists($club->getId(), $v1), 'la validation manuelle remplace la version auto-validée');
         self::assertFalse($this->decorVersionExists($club->getId(), $v2), 'la validation manuelle supprime les sœurs gardées par l\'auto');
     }
 
@@ -465,10 +476,11 @@ final class PeriodPlanAutoValidationTest extends WebTestCase
 
         $this->scopeGucToClub($club->getId());
         $fixtureId = $this->uuid();
+        $teamId = $this->newTeamRowId($club->getId(), $season->getId());
         $this->em->getConnection()->executeStatement(
-            'INSERT INTO fixture (id, version, created_at, updated_at, club_id, season_id, team_id, match_date, home_away, opponent_label, status, venue_id, kickoff_time) '
-            . 'VALUES (:id, 1, now(), now(), :club, :season, :team, \'2026-12-27\', \'HOME\', \'Adversaire\', \'PLACED\', :venue, \'15:00\')',
-            ['id' => $fixtureId, 'club' => $club->getId(), 'season' => $season->getId(), 'team' => $this->uuid(), 'venue' => $this->uuid()],
+            'INSERT INTO fixture (id, version, created_at, updated_at, club_id, season_id, team_id, competition_id, match_date, home_away, opponent_label, status, venue_id, kickoff_time) '
+            . 'VALUES (:id, 1, now(), now(), :club, :season, :team, :competition, \'2026-12-27\', \'HOME\', \'Adversaire\', \'PLACED\', :venue, \'15:00\')',
+            ['id' => $fixtureId, 'club' => $club->getId(), 'season' => $season->getId(), 'team' => $teamId, 'competition' => self::getContainer()->get(FriendlyCompetitions::class)->engageInDefault($club->getId(), $season->getId(), $teamId)->getId(), 'venue' => $this->uuid()],
         );
 
         $this->sweep($club, self::THRESHOLD);
@@ -526,14 +538,27 @@ final class PeriodPlanAutoValidationTest extends WebTestCase
         return $tester;
     }
 
-    private function chooseThenReopen(Club $club, string $scheduleId): void
+    /** Décor : le plan de la version validé à la main (`first_chosen_at` posé), puis dépointé — l'état hérité d'un ancien « Rouvrir ». */
+    private function chooseThenUnpoint(Club $club, string $scheduleId): void
     {
         $this->scopeGucToClub($club->getId());
         $this->em->getConnection()->executeStatement(
             'UPDATE schedule_plan SET chosen_schedule_id = :sid, first_chosen_at = now() WHERE id = (SELECT schedule_plan_id FROM schedule WHERE id = :sid)',
             ['sid' => $scheduleId],
         );
-        self::assertTrue($this->provisioner()->releaseSchedule($scheduleId), 'décor : le plan validé à la main est rouvert');
+        $planId = $this->em->getConnection()->fetchOne('SELECT schedule_plan_id FROM schedule WHERE id = :sid', ['sid' => $scheduleId]);
+        self::assertIsString($planId);
+        $this->unpoint($club, $planId);
+    }
+
+    /** Décor : vide le pointeur du plan, rien d'autre (marques de validation gardées). */
+    private function unpoint(Club $club, string $planId): void
+    {
+        $this->scopeGucToClub($club->getId());
+        self::assertSame(1, $this->em->getConnection()->executeStatement(
+            'UPDATE schedule_plan SET chosen_schedule_id = NULL WHERE id = :pid AND chosen_schedule_id IS NOT NULL',
+            ['pid' => $planId],
+        ), 'décor : le plan validé est dépointé');
     }
 
     /** Une version COMPLETED du plan de saison, laissée NON pointée (le socle en chantier). */

@@ -16,13 +16,18 @@ use App\Entity\Constraint;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\TeamPeriodOverride;
+use App\Entity\TeamLink;
 use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Enum\TeamLinkType;
+use App\Plans\PlanComposition;
 use App\Service\CoachWishTransferService;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -39,6 +44,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('phase1')]
 final class PublicCoachWishTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -233,7 +239,7 @@ final class PublicCoachWishTest extends WebTestCase
         // coach (Julie) pour (équipe × semaine) est signalée `byAnotherCoach` à Maxime, pour le
         // prévenir que son envoi remplacera celle de Julie. On n'expose JAMAIS le prénom ni l'id
         // de Julie : juste sa saisie déjà pré-remplie + le booléen.
-        $julie = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setFirstName('Julie')->setLastName('Martin');
+        $julie = $this->newCoach($this->club->getId(), $this->season->getId(), 'Julie', 'Martin');
         $this->em->persist($julie);
         $this->em->flush();
         $wish = (new CoachWish)->setCalendarEntryId($this->mother->getId())->setTeamId($this->team->getId())
@@ -349,6 +355,7 @@ final class PublicCoachWishTest extends WebTestCase
         $next = (new Season)->setClubId($this->club->getId())->setName('2026-2027')
             ->setStartDate(new DateTimeImmutable('2026-09-01'))->setEndDate(new DateTimeImmutable('2027-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($next);
+        SeasonPlanOf::id(self::getContainer(), $next->getId());
         $this->em->flush();
         self::assertSame(SeasonStatus::ACTIVE, $this->season->getStatus(), 'la saison de la campagne reste active (statut jamais roulé)');
 
@@ -470,6 +477,35 @@ final class PublicCoachWishTest extends WebTestCase
         self::assertNotContains($outside->getId(), $partnerIds, 'une équipe hors campagne n’y figure jamais');
         // La page ne voit que le périmètre : partnerTeams = exactement les équipes de la campagne.
         self::assertCount(2, $partnerIds);
+    }
+
+    /**
+     * Page publique à jeton (lot 11, T14) : les passerelles montrées au coach sont les cases COCHÉES du planning visé par
+     * la collecte (ici le planning de saison, faute de planning de la période), et seulement leur couple — ni intensité,
+     * ni identifiant de case. Une passerelle décochée dans ce planning n'existe pas pour la page.
+     */
+    public function testOnlyTheCheckedLinksOfTheTargetedPlanReachThePage(): void
+    {
+        $checkedPartner = $this->newTeam('SF1');
+        $uncheckedPartner = $this->newTeam('U15');
+        $this->addTeamToCampaign($checkedPartner->getId());
+        $this->addTeamToCampaign($uncheckedPartner->getId());
+        $checked = $this->structureLink($this->team->getId(), $checkedPartner->getId());
+        $unchecked = $this->structureLink($this->team->getId(), $uncheckedPartner->getId());
+        $this->em->getConnection()->executeStatement(
+            'UPDATE plan_team_link SET participates = false WHERE team_link_id = ? AND schedule_plan_id = ?',
+            [$unchecked->getId(), SeasonPlanOf::id(self::getContainer(), $this->season->getId())],
+        );
+
+        $this->client->request('GET', '/api/coach-wishes/public/' . $this->token);
+        self::assertResponseIsSuccessful();
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
+
+        self::assertSame(
+            [['teamAId' => $checked->getTeamAId(), 'teamBId' => $checked->getTeamBId()]],
+            $body['teamLinks'],
+            'la passerelle cochée du planning visé, son couple seul ; la décochée est absente',
+        );
     }
 
     public function testSubmitUpsertsAMutualizationWithCoachClubAndSeason(): void
@@ -704,6 +740,7 @@ final class PublicCoachWishTest extends WebTestCase
         // §8.4 — le SEUL chemin d'écriture non authentifié (page à jeton) ne crée JAMAIS d'objet de
         // plan : une soumission publique ne pose que des SOUHAITS. Aucun override, aucune contrainte
         // de transfert, même quand elle porte volume + indisponibilités + jours souhaités.
+        $linesBefore = $this->teamLines();
         $this->client->request('POST', '/api/coach-wishes/public/' . $this->token, [], [], ['CONTENT_TYPE' => 'application/json'], json_encode([
             'submissions' => [['teamId' => $this->team->getId(), 'weekStart' => '2026-02-16', 'slotsWanted' => 3, 'unavailableDays' => [4], 'wishedDays' => [1], 'comment' => 'x']],
         ], \JSON_THROW_ON_ERROR));
@@ -711,7 +748,7 @@ final class PublicCoachWishTest extends WebTestCase
 
         $this->em->clear();
         $this->scopeGucToClub($this->club->getId());
-        self::assertSame([], $this->em->getRepository(TeamPeriodOverride::class)->findBy(['teamId' => $this->team->getId()]), 'une soumission publique ne crée aucun override de plan');
+        self::assertSame($linesBefore, $this->teamLines(), 'une soumission publique ne touche aucune ligne de plan de l\'équipe');
         self::assertSame([], $this->em->getRepository(Constraint::class)->findBy(['source' => CoachWishTransferService::SOURCE]), 'une soumission publique ne crée aucune contrainte de plan');
     }
 
@@ -719,7 +756,8 @@ final class PublicCoachWishTest extends WebTestCase
     {
         // §8.4 — inclure une équipe au plan est un geste GESTIONNAIRE (le transfert) : la page
         // publique ne le peut pas. Même pour une équipe de SON périmètre, une soumission n'active
-        // rien au plan (aucun TeamPeriodOverride) — seul « Transférer au planning » le fait.
+        // rien au plan (aucune ligne de plan ne bouge) — seul « Transférer au planning » le fait.
+        $linesBefore = $this->teamLines();
         $this->client->request('POST', '/api/coach-wishes/public/' . $this->token, [], [], ['CONTENT_TYPE' => 'application/json'], json_encode([
             'submissions' => [['teamId' => $this->team->getId(), 'weekStart' => '2026-02-16', 'slotsWanted' => 2, 'unavailableDays' => [], 'comment' => null]],
         ], \JSON_THROW_ON_ERROR));
@@ -727,7 +765,7 @@ final class PublicCoachWishTest extends WebTestCase
 
         $this->em->clear();
         $this->scopeGucToClub($this->club->getId());
-        self::assertNull($this->em->getRepository(TeamPeriodOverride::class)->findOneBy(['teamId' => $this->team->getId()]), 'la page publique n\'inclut jamais une équipe au plan');
+        self::assertSame($linesBefore, $this->teamLines(), 'la page publique n\'inclut jamais une équipe au plan');
     }
 
     protected function setUp(): void
@@ -752,9 +790,10 @@ final class PublicCoachWishTest extends WebTestCase
         $this->season = (new Season)->setClubId($this->club->getId())->setName('2025-2026')
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         $this->team = $this->newTeam('SM1');
-        $this->coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setFirstName('Maxime')->setLastName('Durand');
+        $this->coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
         $this->em->persist($this->coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($this->team->getId())->setCoachId($this->coach->getId())->setRole(TeamCoachRole::MAIN));
@@ -775,6 +814,16 @@ final class PublicCoachWishTest extends WebTestCase
         $this->token = $tokenEntity->getToken();
     }
 
+    /**
+     * Les lignes de l'équipe dans chaque plan (lot 4, PR 3a), colonne par colonne.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function teamLines(): array
+    {
+        return $this->em->getConnection()->fetchAllAssociative('SELECT * FROM plan_team WHERE team_id = ? ORDER BY id', [$this->team->getId()]);
+    }
+
     /** @param list<array<string, mixed>> $lines */
     private function submitStaff(array $lines): void
     {
@@ -786,7 +835,7 @@ final class PublicCoachWishTest extends WebTestCase
     private function unlinkedCoach(string $firstName): Coach
     {
         $this->scopeGucToClub($this->club->getId());
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setFirstName($firstName)->setLastName('Test');
+        $coach = $this->newCoach($this->club->getId(), $this->season->getId(), $firstName, 'Test');
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -795,7 +844,8 @@ final class PublicCoachWishTest extends WebTestCase
 
     private function staffMember(string $firstName, TeamCoachRole $role, ?string $email): Coach
     {
-        $coach = $this->unlinkedCoach($firstName)->setEmail($email);
+        $coach = $this->unlinkedCoach($firstName);
+        $this->managedCoach($coach)->setEmail($email);
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             // Date explicite : la colonne est à la seconde, le lien du setUp et celui-ci tomberaient à égalité.
             ->setTeamId($this->team->getId())->setCoachId($coach->getId())->setRole($role)->setCreatedAt(new DateTimeImmutable('+1 day')));
@@ -825,7 +875,7 @@ final class PublicCoachWishTest extends WebTestCase
         [$clubId, $teamId] = $this->seedIntruderClub();
         $this->scopeGucToClub($clubId);
         $seasonId = $this->em->getConnection()->fetchOne('SELECT season_id FROM team WHERE id = :id', ['id' => $teamId]);
-        $coach = (new Coach)->setClubId($clubId)->setSeasonId((string) $seasonId)->setFirstName('Intrus')->setLastName('Test');
+        $coach = $this->newCoach($clubId, (string) $seasonId, 'Intrus', 'Test');
         $this->em->persist($coach);
         $this->em->flush();
         $this->scopeGucToClub($this->club->getId());
@@ -833,11 +883,32 @@ final class PublicCoachWishTest extends WebTestCase
         return [$clubId, $teamId, $coach->getId()];
     }
 
+    /**
+     * Une passerelle de structure (lot 11 : sans plan) ; ses cases naissent par `ensureLines`, cochées dans un planning
+     * en préparation.
+     */
+    private function structureLink(string $teamX, string $teamY): TeamLink
+    {
+        $this->scopeGucToClub($this->club->getId());
+        $teams = [$teamX, $teamY];
+        sort($teams);
+        $link = (new TeamLink)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setTeamAId($teams[0])->setTeamBId($teams[1])->setLinkType(TeamLinkType::NOT_SIMULTANEOUS)->setTrainingIntensity(RuleIntensity::PREFERRED);
+        $this->em->persist($link);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($this->season->getId());
+        $this->em->flush();
+
+        return $link;
+    }
+
     private function newTeam(string $name): Team
     {
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName($name);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
         $this->em->flush();
 
         return $team;
@@ -910,9 +981,12 @@ final class PublicCoachWishTest extends WebTestCase
         $season = (new Season)->setClubId($club->getId())->setName('2025-2026')
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSportCategoryId('22222222-2222-4222-8222-222222222222')->setPriorityTierId(1)->setName('Intrus');
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
         $this->em->flush();
         $this->scopeGucToClub($this->club->getId());
 

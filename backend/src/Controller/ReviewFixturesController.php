@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Fixture;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureReviewState;
-use App\Service\ManagementAccessGuard;
+use App\Matches\FederalFollowUp;
 use App\Service\SeasonAccessGuard;
-use App\Service\SocleGuard;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -38,6 +40,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * équipe d'un autre club est invisible, donc ignorée (jamais d'écriture cross-club).
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER, refusedWhenModuleClosed: true)]
 final class ReviewFixturesController extends AbstractController
 {
     /** Une saison de club tient en quelques centaines de rencontres : au-delà, geste d'équipe. */
@@ -45,20 +48,16 @@ final class ReviewFixturesController extends AbstractController
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SeasonAccessGuard $seasonAccessGuard,
-        private readonly SocleGuard $socleGuard,
         private readonly ClockInterface $clock,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     // priority > 0: the static path must win over API Platform's /api/fixtures/{id}.
     #[Route('/api/fixtures/review', name: 'api_fixtures_review', methods: ['POST'], priority: 10)]
     public function __invoke(Request $request): JsonResponse
     {
-        // SEC-07 first so 403 wins over the 409s (import idiom).
-        $this->managementAccessGuard->assertManager();
         $this->seasonAccessGuard->assertWritable($request);
-        $this->socleGuard->assertSeasonPlanChosen($request->attributes->get('_season_id') ?? $request->headers->get('X-Season-Id'));
 
         $body = json_decode($request->getContent(), true);
         if (!\is_array($body)) {
@@ -97,7 +96,7 @@ final class ReviewFixturesController extends AbstractController
         if (null !== $fixtureIds) {
             // Geste LIGNE : traiter chaque rencontre, écarts vidés (garder l'app implicite).
             foreach ($repository->findBy(['id' => $fixtureIds]) as $fixture) {
-                $fixture->clearPendingDeviations();
+                $this->followUp->deviations($fixture)->clear();
                 $fixture->markReviewed($now);
                 ++$reviewed;
             }
@@ -105,12 +104,13 @@ final class ReviewFixturesController extends AbstractController
             // Geste MASSE équipe : traiter l'équipe, alertes appliquées d'office acquittées,
             // sauter les rencontres à écart arbitrable.
             foreach ($repository->findBy(['teamId' => $teamId]) as $fixture) {
-                if ($fixture->hasArbitrableDeviations()) {
+                $deviations = $this->followUp->deviations($fixture);
+                if ($deviations->anyArbitrable()) {
                     $skipped[] = ['fixtureId' => $fixture->getId(), 'reason' => 'pending_deviations'];
 
                     continue;
                 }
-                $fixture->clearPendingDeviations();
+                $deviations->clear();
                 $fixture->markReviewed($now);
                 ++$reviewed;
             }
@@ -120,15 +120,16 @@ final class ReviewFixturesController extends AbstractController
             // re-horodaté. Un OUT_OF_SYNC SANS aucune entrée (orphelin) n'est ni acquitté ni
             // nommé : choix conservateur, il reste tel quel à traiter sur sa ligne.
             foreach ($repository->findBy(['homeAway' => FixtureHomeAway::AWAY]) as $fixture) {
-                if ($fixture->hasArbitrableDeviations()) {
+                $deviations = $this->followUp->deviations($fixture);
+                if ($deviations->anyArbitrable()) {
                     $skipped[] = ['fixtureId' => $fixture->getId(), 'reason' => 'pending_deviations'];
 
                     continue;
                 }
-                if (FixtureReviewState::NEW !== $fixture->getReviewState() && !$fixture->hasPendingDeviations()) {
+                if (FixtureReviewState::NEW !== $fixture->getReviewState() && !$deviations->any()) {
                     continue;
                 }
-                $fixture->clearPendingDeviations();
+                $deviations->clear();
                 $fixture->markReviewed($now);
                 ++$reviewed;
             }

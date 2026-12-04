@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Fixture, Venue, VenueLabelInventoryRow } from "./api";
-import { attachVenueLabel, deleteConflictResolution, detachVenueLabel, getConflictMailPreview, getFixtures, getVenueLabelInventory, getVenueSuggestions, getVenues, mailConflictsToCoaches, putConflictResolution, refreshOpponents, resolveOpponents } from "./api";
+import type { Fixture, VenueLabelInventoryRow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
+import { attachVenueLabel, deleteConflictResolution, detachVenueLabel, getConflictMailPreview, getFixtures, getVenueLabelInventory, getVenueSuggestions, mailConflictsToCoaches, putConflictResolution, refreshOpponents, resolveOpponents } from "./api";
+import { listVenues } from "@/shared/structure/api";
 
 // On n'exerce QUE la coercition de `api.ts` : le voisin `@/shared/api/collection` est le
 // SEUL double. L'API Platform OMET les props nulles/vides du JSON — on prouve que les
@@ -11,7 +13,7 @@ const { collectionAll } = vi.hoisted(() => ({ collectionAll: vi.fn() }));
 vi.mock("@/shared/api/collection", () => ({ collectionAll, collection: vi.fn() }));
 
 // Le client ky : on capture le CHEMIN du DELETE sans toucher le réseau (patron
-// submitReopenFixture.test.ts). `getFixtures`/`getVenues` passent par `collectionAll`
+// submitReopenFixture.test.ts). `getFixtures`/`listVenues` passent par `collectionAll`
 // (mocké au-dessus), donc ce double du client ne les gêne pas.
 const { del, post, get, put } = vi.hoisted(() => ({
   del: vi.fn<(url: string) => Promise<unknown>>(() => Promise.resolve()),
@@ -67,16 +69,16 @@ describe("getVenueSuggestions — les gymnases connus d'un adversaire (PR-3)", (
   });
 });
 
-describe("getVenues — coercition de externalLabels (P4-187b)", () => {
+describe("listVenues — coercition de externalLabels (P4-187b)", () => {
   it("ramène externalLabels absent à []", async () => {
     collectionAll.mockResolvedValue([{ id: "v1", name: "Gymnase Alpha", color: null }] as unknown as Venue[]);
-    const [v] = await getVenues();
+    const [v] = await listVenues();
     expect(v.externalLabels).toEqual([]);
   });
 
   it("préserve des alias présents", async () => {
     collectionAll.mockResolvedValue([{ id: "v1", name: "Gymnase Alpha", color: null, externalLabels: ["GYMNASE MATEO"] }] as unknown as Venue[]);
-    const [v] = await getVenues();
+    const [v] = await listVenues();
     expect(v.externalLabels).toEqual(["GYMNASE MATEO"]);
   });
 });

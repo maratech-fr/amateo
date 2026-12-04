@@ -47,17 +47,6 @@ class TeamInput
     #[Groups(['write'])]
     public ?int $maxSessionsPerDay = null;
 
-    // Day-of-week 0..6 (0 = Monday). Rejects the "matchDay = 99" the audit flagged.
-    #[Assert\Range(min: 0, max: 6)]
-    #[Groups(['write'])]
-    public ?int $matchDay = null;
-
-    #[Groups(['write'])]
-    public ?string $forcedVenueId = null;
-
-    #[Groups(['write'])]
-    public ?bool $isActive = null;
-
     #[Assert\Choice(callback: [TeamLevel::class, 'values'])]
     #[Groups(['write'])]
     public ?string $level = null;

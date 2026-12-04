@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
+use App\Access\Output;
 use App\Entity\Schedule;
 use App\Enum\ScheduleStatus;
 use App\Message\GenerateScheduleMessage;
@@ -12,7 +16,6 @@ use App\Service\CoachInTwoPlacesGuard;
 use App\Service\DeploymentGate;
 use App\Service\GenerationBlockersGuard;
 use App\Service\GenerationComplexityGuard;
-use App\Service\ManagementAccessGuard;
 use App\Service\OrphanPinGuard;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SocleGuard;
@@ -51,6 +54,7 @@ use Throwable;
  * (`ClubQuotaSubscriber`, route `api_schedule_fill`).
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER, output: Output::SOLVE)]
 final class FillPeriodPlanController extends AbstractController implements SeasonScopedWriteInterface
 {
     use ResolvesCurrentClubTrait;
@@ -63,7 +67,6 @@ final class FillPeriodPlanController extends AbstractController implements Seaso
         private readonly EntityManagerInterface $entityManager,
         private readonly MessageBusInterface $messageBus,
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly SocleGuard $socleGuard,
         private readonly GenerationComplexityGuard $complexityGuard,
@@ -85,8 +88,6 @@ final class FillPeriodPlanController extends AbstractController implements Seaso
     #[Route('/api/schedules/{id}/fill', name: 'api_schedule_fill', methods: ['POST'])]
     public function __invoke(string $id): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         // P4-350 (axe generation pipeline) : gel des guichets pendant une mise en production
         // imminente — le refus de gel précède la garde « période » et tout le reste.
         if ($this->deploymentGate->isFrozen()) {
@@ -120,10 +121,10 @@ final class FillPeriodPlanController extends AbstractController implements Seaso
             return $this->json(['error' => 'Seule une version terminée peut être comblée.'], Response::HTTP_CONFLICT);
         }
 
-        // ADR-0002 inv. 1 — la version CHOISIE est le planning en vigueur : on la rouvre avant d'en
+        // ADR-0002 inv. 1 — la version CHOISIE est le planning en vigueur : on la retravaille avant d'en
         // dériver une autre (miroir de /regenerate).
         if ($this->schedulePlanProvisioner->isChosen($source->getId())) {
-            return $this->json(['error' => 'La version choisie est le planning en vigueur. Rouvrez-le avant de combler.'], Response::HTTP_CONFLICT);
+            return $this->json(['error' => 'La version choisie est le planning en vigueur. Retravaillez-le avant de combler.'], Response::HTTP_CONFLICT);
         }
 
         // Seule la version chargée se travaille : combler une autre en dériverait une V+1 que le
@@ -194,7 +195,7 @@ final class FillPeriodPlanController extends AbstractController implements Seaso
             // lockPlanScope) : un « Valider » concurrent entre le check d'entrée et ce point
             // ferait dériver une V+1 d'une version devenue EN VIGUEUR.
             if ($this->schedulePlanProvisioner->isChosen($source->getId())) {
-                throw new ConflictHttpException('La version choisie est le planning en vigueur. Rouvrez-le avant de combler.');
+                throw new ConflictHttpException('La version choisie est le planning en vigueur. Retravaillez-le avant de combler.');
             }
             // Même raison : un « Charger » concurrent a pu déplacer la version chargée.
             $refusal = $this->notLoadedRefusal($source);

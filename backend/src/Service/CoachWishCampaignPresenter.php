@@ -76,11 +76,12 @@ final class CoachWishCampaignPresenter
             if (null !== $respondedAt) {
                 ++$responded;
             }
+            $person = $coach->identity();
             $row = [
                 'coachId' => $coachId,
-                'firstName' => $coach->getFirstName(),
-                'lastName' => $coach->getLastName(),
-                'email' => $coach->getEmail(),
+                'firstName' => $person->firstName,
+                'lastName' => $person->lastName,
+                'email' => $person->email,
                 'respondedAt' => $respondedAt?->format(DateTimeInterface::ATOM),
                 'sentAt' => $token->getSentAt()?->format(DateTimeInterface::ATOM),
                 'teamIds' => $token->getTeamIds(),
@@ -124,7 +125,8 @@ final class CoachWishCampaignPresenter
             foreach ($entry['candidateCoachIds'] as $coachId) {
                 $coach = $coachById[$coachId] ?? null;
                 if ($coach instanceof Coach) {
-                    $candidates[] = ['coachId' => $coachId, 'firstName' => $coach->getFirstName(), 'lastName' => $coach->getLastName()];
+                    $person = $coach->identity();
+                    $candidates[] = ['coachId' => $coachId, 'firstName' => $person->firstName, 'lastName' => $person->lastName];
                 }
             }
             $teams[] = ['teamId' => (string) $teamId, 'recipientCoachId' => $entry['recipientCoachId'], 'candidates' => $candidates];

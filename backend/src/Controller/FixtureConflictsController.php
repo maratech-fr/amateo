@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Club;
 use App\Entity\ConflictMailing;
 use App\Entity\ConflictResolution;
@@ -12,13 +15,13 @@ use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\ConflictResolutionStatus;
 use App\Enum\FbiCorrectionField;
+use App\Matches\ConflictType;
 use App\Repository\ConflictMailingRepository;
 use App\Repository\ConflictResolutionRepository;
 use App\Service\ClubDay;
 use App\Service\ConflictCoachMailing;
 use App\Service\ConflictFeedAssembler;
 use App\Service\FbiCorrectionLedger;
-use App\Service\ManagementAccessGuard;
 use App\Service\SeasonResolver;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -43,6 +46,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * Doctrine club+season filters apply automatically — a club only ever sees its
  * own conflicts (guarded by FixtureConflictsApiTest).
  */
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER)]
 final class FixtureConflictsController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -58,7 +62,6 @@ final class FixtureConflictsController extends AbstractController
         private readonly RequestStack $requestStack,
         private readonly SeasonResolver $seasonResolver,
         private readonly ConflictFeedAssembler $feedAssembler,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly ConflictResolutionRepository $resolutionRepository,
         private readonly ConflictMailingRepository $mailingRepository,
         private readonly ConflictCoachMailing $coachMailing,
@@ -70,6 +73,7 @@ final class FixtureConflictsController extends AbstractController
     // priority > 0: this static path must win over API Platform's /api/fixtures/{id}
     // item route, which would otherwise swallow "conflicts" as an (invalid) uuid.
     #[Route('/api/fixtures/conflicts', name: 'api_fixture_conflicts', methods: ['GET'], priority: 10)]
+    #[ClubFunction(module: Module::MATCHES, audience: Audience::MEMBER)]
     public function conflicts(): JsonResponse
     {
         $clubId = $this->resolveCurrentClubId($this->requestStack);
@@ -120,8 +124,6 @@ final class FixtureConflictsController extends AbstractController
     #[Route('/api/fixtures/conflicts/{fingerprint}/resolution', name: 'api_fixture_conflict_resolution_put', requirements: ['fingerprint' => self::FINGERPRINT_REQUIREMENT], methods: ['PUT'], priority: 10)]
     public function putResolution(Request $request, string $fingerprint): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07 first, so 403 wins.
-
         $clubId = $this->resolveCurrentClubId($this->requestStack);
         if (null === $clubId) {
             return $this->json(['error' => 'No club in context.'], Response::HTTP_BAD_REQUEST);
@@ -156,11 +158,11 @@ final class FixtureConflictsController extends AbstractController
             return $this->json(['error' => 'Ce conflit n\'existe plus dans le radar actuel.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $conflictType = \is_string($conflict['type'] ?? null) ? $conflict['type'] : '';
+        $conflictType = ConflictType::tryFrom(\is_string($conflict['type'] ?? null) ? $conflict['type'] : '');
 
         // Chaque famille a sa table de statuts (les 3 de base + les siens). Un statut hors
         // de cette table est refusé — le front masque le geste, mais le serveur est souverain.
-        if (!\in_array($status, ConflictResolutionStatus::casesForFamily($conflictType), true)) {
+        if (!$conflictType instanceof ConflictType || !\in_array($status, ConflictResolutionStatus::casesForFamily($conflictType), true)) {
             return $this->json(['error' => 'Ce statut de traitement ne s\'applique pas à cette famille de conflit.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
@@ -190,7 +192,7 @@ final class FixtureConflictsController extends AbstractController
         }
 
         $user = $this->getUser();
-        \assert($user instanceof User); // assertManager() proved an active management membership.
+        \assert($user instanceof User); // le contrôle central a prouvé une adhésion de gestion active.
 
         $row = $this->resolutionRepository->findOneByFingerprint($season->getId(), $fingerprint)
             ?? (new ConflictResolution)
@@ -243,8 +245,6 @@ final class FixtureConflictsController extends AbstractController
     #[Route('/api/fixtures/conflicts/{fingerprint}/resolution', name: 'api_fixture_conflict_resolution_delete', requirements: ['fingerprint' => self::FINGERPRINT_REQUIREMENT], methods: ['DELETE'], priority: 10)]
     public function deleteResolution(string $fingerprint): Response
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         $clubId = $this->resolveCurrentClubId($this->requestStack);
         if (null === $clubId) {
             return $this->json(['error' => 'No club in context.'], Response::HTTP_BAD_REQUEST);

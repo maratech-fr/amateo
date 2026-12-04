@@ -138,7 +138,7 @@ final class TrainingBlockContext extends BaseContext
         $this->venueId = $this->createdId($this->apiPost('venues', ['name' => 'Gym Jetable Bloc', 'source' => 'manual'], $this->token), 'gymnase');
 
         $this->blockId = $this->createdId(
-            $this->apiPost('shared_training_blocks', ['teamIds' => [$this->teamA, $this->teamB], 'commonSessions' => 1, 'schedulePlanId' => null], $this->token),
+            $this->apiPost('shared_training_blocks', ['teamIds' => [$this->teamA, $this->teamB], 'commonSessions' => 1, 'schedulePlanId' => $this->seasonPlanIdFor($this->token)], $this->token),
             'entraînement mutualisé',
         );
     }
@@ -147,7 +147,7 @@ final class TrainingBlockContext extends BaseContext
     public function jeReserveUneSeuleEquipe(): void
     {
         $result = $this->apiPost('reservations', [
-            'teamId' => $this->teamA,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'teamId' => $this->teamA,
             'venueId' => $this->venueId,
             'dayOfWeek' => self::DAY,
             'startTime' => self::START_TIME,
@@ -365,7 +365,7 @@ final class TrainingBlockContext extends BaseContext
     public function leBlocEstAPorteeSaison(): void
     {
         $atSeasonScope = (int) $this->dbalScalar(
-            \sprintf('SELECT COUNT(*) AS behatval FROM shared_training_block WHERE id=\'%s\' AND schedule_plan_id IS NULL', $this->periodBlockId),
+            \sprintf('SELECT COUNT(*) AS behatval FROM shared_training_block WHERE id=\'%s\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')', $this->periodBlockId),
             admin: true,
         );
         if (1 !== $atSeasonScope) {
@@ -555,11 +555,11 @@ final class TrainingBlockContext extends BaseContext
         }
         foreach ([$this->teamA, $this->teamB] as $teamId) {
             if ('' !== $teamId) {
-                $this->apiDelete(\sprintf('teams/%s', $teamId), $this->token);
+                $this->apiDeleteConfirmed('teams', $teamId, $this->token);
             }
         }
         if ('' !== $this->venueId) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueId), $this->token);
+            $this->apiDeleteConfirmed('venues', $this->venueId, $this->token);
         }
 
         // Décor du scénario « plan de période » : la suppression de la période cascade son plan,
@@ -612,7 +612,7 @@ final class TrainingBlockContext extends BaseContext
             'dayOfWeek' => self::DAY,
             'startTime' => self::START_TIME,
             'durationMinutes' => 90,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->token),
         ], $this->token);
     }
 
@@ -665,7 +665,7 @@ final class TrainingBlockContext extends BaseContext
     {
         return (int) $this->dbalScalar(
             \sprintf(
-                'SELECT COUNT(*) AS behatval FROM reservation WHERE venue_id=\'%s\' AND day_of_week=%d AND start_time=\'%s\' AND schedule_plan_id IS NULL',
+                'SELECT COUNT(*) AS behatval FROM reservation WHERE venue_id=\'%s\' AND day_of_week=%d AND start_time=\'%s\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\')',
                 $this->venueId,
                 self::DAY,
                 self::START_TIME,

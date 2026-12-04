@@ -14,20 +14,19 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
-use App\Enum\VenuePeriodMode;
 use App\Export\ExportReservedWindow;
 use App\Export\ScheduleExportData;
 use App\Export\ScheduleExportDataProvider;
+use App\Plans\PlanComposition;
 use App\Service\BrandAssets;
 use App\Service\PdfGenerator;
 use App\Service\ProductIdentity;
@@ -35,6 +34,9 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\SpreadsheetGenerator;
 use App\Storage\LogoStorage;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -67,13 +69,15 @@ use Symfony\Component\Routing\RouterInterface;
  * ⚠ Seams PROPOSÉS (option A), adaptables mécaniquement par NEO : `ScheduleExportDataProvider::load(
  * Schedule, ?string, bool $showOccupancies)`, `ScheduleExportData::$occupancies`
  * (`list<ExportReservedWindow>`, le libellé de chaque fenêtre étant le MOTIF nu), `PdfGenerator::
- * buildHtml` lu par réflexion (même patron que `PdfGridCoachNameTest`), `PdfGenerator::generate(...,
+ * buildHtml` lu par réflexion (même patron que `PdfGridCoachNameTest`), `PdfGenerator::renderPending(...,
  * $showCoaches, $showOccupancies)`, `SpreadsheetGenerator::generate(Schedule, ?string, bool)`.
  */
 #[Group('integration')]
 final class ScheduleExportOccupanciesTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -122,8 +126,8 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
     public function testOnlyTheExportedVersionsLayerIsRendered(): void
     {
         $seasonVersion = $this->seasonVersion();
+        $venue = $this->makeVenue('Alpha'); // avant la naissance du plan de période : coché
         [$periodVersion, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
-        $venue = $this->makeVenue('Alpha');
         $this->placeSession($seasonVersion, $venue, 4, '18:00');
         $this->placeSession($periodVersion, $venue, 4, '18:00');
         $this->occupancy($venue, 2, '14:00', 135, 'Saison');
@@ -156,7 +160,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $venue = $this->makeVenue('Réservé');
         $this->window($venue, 3, '18:00', null);
         $this->em->persist(
-            (new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            (new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
                 ->setTeamId(null)->setLabel('Loto du club')->setVenueId($venue->getId())
                 ->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90),
         );
@@ -169,19 +173,16 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
     /** D22 — à l'export d'ensemble d'une période, un gymnase désactivé garde sa séance placée mais pas son occupation. */
     public function testADisabledVenueKeepsItsPlacedSessionButNotItsOccupancy(): void
     {
-        [$version, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
         $disabled = $this->makeVenue('Désactivé');
-        $open = $this->makeVenue('Ouvert');
+        $open = $this->makeVenue('Ouvert'); // les deux avant la naissance du plan de période : cochés
+        [$version, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
         $this->placeSession($version, $disabled, 3, '20:00');
         $this->placeSession($version, $open, 3, '20:00');
         $this->occupancy($disabled, 2, '14:00', 135, 'École', $planId);
         $this->occupancy($open, 2, '14:00', 135, 'Mairie', $planId);
-        $this->em->persist(
-            (new VenuePeriodOverride)
-                ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-                ->setSchedulePlanId($planId)->setVenueId($disabled->getId())
-                ->setMode(VenuePeriodMode::DISABLED)->setDayOverrides(null),
-        );
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($this->season->getId());
+        $composition->venuesOf($planId)[$disabled->getId()]->setParticipating(false)->setDayOverrides(null);
         $this->em->flush();
 
         $data = $this->provider->load($version, null, true);
@@ -201,10 +202,10 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $this->occupancy($closed, 3, '14:00', 135, 'École', $planId);
         $this->occupancy($open, 3, '14:00', 135, 'Mairie', $planId);
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId((string) self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($this->season->getId()))
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($closed->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => '2026-05-06', 'endDate' => '2026-05-06']);
         $this->em->persist($constraint);
@@ -222,12 +223,9 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         [$version, $planId] = $this->periodVersion('2026-05-04', '2026-05-10');
         $disabled = $this->makeVenue('Désactivé');
         $this->occupancy($disabled, 2, '14:00', 135, 'École', $planId);
-        $this->em->persist(
-            (new VenuePeriodOverride)
-                ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-                ->setSchedulePlanId($planId)->setVenueId($disabled->getId())
-                ->setMode(VenuePeriodMode::DISABLED)->setDayOverrides(null),
-        );
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($this->season->getId());
+        $composition->venuesOf($planId)[$disabled->getId()]->setParticipating(false)->setDayOverrides(null);
         $this->em->flush();
 
         self::assertSame(['École'], $this->labels($this->provider->load($version, $disabled->getId(), true)));
@@ -270,18 +268,6 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         self::assertStringContainsString('>Lundi<', $with, 'l\'occupation crée la colonne de son jour');
         self::assertStringContainsString('<th class="time">07:00</th>', $with, 'l\'axe des heures englobe l\'occupation');
         self::assertStringContainsString('Ménage', $with, 'la case porte le motif');
-    }
-
-    /** Une occupation dont le gymnase n'existe plus (dormante, version chargée sans lui) est absente de l'export. */
-    public function testADormantOccupancyIsAbsent(): void
-    {
-        $version = $this->seasonVersion();
-        $venue = $this->makeVenue('Alpha');
-        $this->placeSession($version, $venue, 4, '18:00');
-        $this->occupancy($venue, 2, '14:00', 135, 'École');
-        $this->occupancyOnVenueId('00000000-0000-4000-8000-0000000d0e11', 2, '14:00', 135, 'Dormante');
-
-        self::assertSame(['École'], $this->labels($this->provider->load($version, null, true)));
     }
 
     /** Abus : un motif en balise sort échappé dans le PDF, jamais comme balise vivante. */
@@ -329,9 +315,9 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $version = $this->seasonVersion();
         $generator = $this->pdfGenerator();
 
-        $both = $generator->generate($version, null, true, true)['pdf'];
-        $only = $generator->generate($version, null, false, true)['pdf'];
-        $none = $generator->generate($version, null, false, false)['pdf'];
+        $both = $generator->renderPending($version, null, true, true)['url'];
+        $only = $generator->renderPending($version, null, false, true)['url'];
+        $none = $generator->renderPending($version, null, false, false)['url'];
 
         self::assertStringEndsWith('-all-coaches-occupations.pdf', $both, '-occupations vient après -coaches');
         self::assertStringEndsWith('-all-occupations.pdf', $only);
@@ -436,12 +422,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
 
     private function makeVenue(string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($this->club->getId());
-        $venue->setSeasonId($this->season->getId());
-        $venue->setName($name);
-        $venue->setCanSplit(false);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name)->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -453,7 +434,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $slot = new VenueTrainingSlot;
         $slot->setClubId($this->club->getId());
         $slot->setSeasonId($this->season->getId());
-        $slot->setSchedulePlanId($planId);
+        $slot->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $slot->setVenueId($venue->getId());
         $slot->setDayOfWeek($day);
         $slot->setStartTime(new DateTimeImmutable($start));
@@ -469,7 +450,9 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $placed->setClubId($this->club->getId());
         $placed->setSeasonId($this->season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $teamId = $this->uuid();
+        $this->ensureTeamRow($teamId, $this->club->getId(), $this->season->getId());
+        $placed->setTeamId($teamId);
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek($day);
         $placed->setStartTime(new DateTimeImmutable($start));
@@ -491,7 +474,7 @@ final class ScheduleExportOccupanciesTest extends WebTestCase
         $this->em->getConnection()->executeStatement(
             'INSERT INTO venue_occupancy (id, version, created_at, updated_at, club_id, season_id, venue_id, day_of_week, start_time, duration_minutes, label, schedule_plan_id)'
             . ' VALUES (:id, 1, now(), now(), :club, :season, :venue, :day, :start, :duration, :label, :plan)',
-            ['id' => $this->uuid(), 'club' => $this->club->getId(), 'season' => $this->season->getId(), 'venue' => $venueId, 'day' => $day, 'start' => $start . ':00', 'duration' => $duration, 'label' => $label, 'plan' => $planId],
+            ['id' => $this->uuid(), 'club' => $this->club->getId(), 'season' => $this->season->getId(), 'venue' => $venueId, 'day' => $day, 'start' => $start . ':00', 'duration' => $duration, 'label' => $label, 'plan' => $planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId())],
         );
     }
 

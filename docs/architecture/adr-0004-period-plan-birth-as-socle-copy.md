@@ -2,6 +2,8 @@
 
 - **Status**: accepted — Date: 2026-08-19 (besoin fondateur, plan validé en session)
 - Programme **P2-44**.
+- **Remplacé en un point par l'[ADR-0008](adr-0008-planning-bubble.md)** (2026-11-28, réalisation livrée) : revalider le socle ne détruit plus les plans de période non commencés ; la copie à
+  la naissance reste.
 
 ## Contexte
 
@@ -48,7 +50,7 @@ filtre que le gate pré-solve et le payload, jamais un second calcul) :
 C'est l'**industrialisation, côté produit**, d'un patron qui existait déjà comme geste manuel de
 seed (`BcclSeeder::pointPeriodPlanAtReprise`) : version `COMPLETED` sans passer par l'engine,
 numérotée par `SchedulePlanProvisioner::linkSchedule`, snapshot posé par
-`ScheduleConstraintBuilder::buildForPeriodPlan` — le seed n'est pas refactoré pour appeler ce
+`ScheduleConstraintBuilder::buildForPlan` — le seed n'est pas refactoré pour appeler ce
 service, le service copie son patron. Implémentation : `App\Service\PeriodPlanTranscriber`
 (`backend/src/Service/PeriodPlanTranscriber.php`), route
 `POST /api/schedule_plans/{id}/transcribe-from-socle` (`App\Controller\TranscribePeriodPlanController`).
@@ -67,11 +69,11 @@ Invariants qui tiennent le mécanisme :
    réutilisé pour dire « cette version n'est pas née d'un solve ».
 5. **Zéro appel moteur, contrat inchangé** — le service n'émet aucun payload engine.
 
-**Revalider une AUTRE version de saison détruit les plans de période non commencés** —
-`ValidateScheduleController::__invoke` calcule `OverlayManager::periodPlansInvalidatedBySeasonChange`
-puis appelle `deletePeriodPlanForEntry(force: true)` sur le **plan entier** de chaque période non
-commencée (grille copiée comprise), pas seulement ses versions : une copie transcrite ne survit
-donc jamais à un socle qui a changé sous elle, sans mécanisme de détection de dérive dédié.
+**Revalider une AUTRE version de saison ne détruit aucun plan de période** (ADR-0008) : une copie transcrite garde ce
+qu'elle était, et la période ne suit pas le socle après sa naissance. Ce qu'elle reprend à sa naissance comprend les règles
+permanentes en vigueur, copiées dans son plan, et la case de chaque passerelle de structure (ADR-0008). En comblement, la référence émise au moteur est encore
+lue sur la version pointée du socle, au moment du geste (`EngineRequestComposer::socleReferenceSlots`) ; la photo de
+« garder ses créneaux de saison » ne la relit pas.
 
 ### Comblement partiel (`POST /api/schedules/{id}/fill`)
 
@@ -86,8 +88,8 @@ déjà-épinglé) et le remplace par une **référence socle** : les placements
 `{teamId, dayOfWeek, startTime}` — sans `venueId` — de la version pointée du plan SEASON sont émis
 au moteur (`socleReferenceAssignments`) comme bonus de placement par tier, sans jamais entrer dans
 le hash de snapshot. Verrou de génération, Mercure, import : réutilisés tels quels. Zéro changement
-moteur, contrat backend⇄engine intact. Quotas : `ClubQuotaSubscriber` couvre 4 routes de solve
-(`generate`/`regenerate`/`regenerate-from`/`fill`). Écran : bouton « Combler automatiquement »
+moteur, contrat backend⇄engine intact. Quotas : `ClubQuotaSubscriber` lit la sortie déclarée `Output::SOLVE`
+(`generate`/`regenerate`/`fill` ; « Charger une version » n'en déclare pas) ; le comblement prend un crédit Découverte comme une génération. Écran : bouton « Combler automatiquement »
 (`PlanningPage`, visible dès qu'une dérive porte des séances « à replacer »).
 
 NR sémantique (groupe `contract`, job `engine-semantics`) :
@@ -119,7 +121,7 @@ transcription. Les trois issues restent atteignables : déplacer à la main, com
    (`0 === periodPlanVersions.length`) le fait disparaître de lui-même dès qu'une V1 existe.
 
 Une V1 transcrite `COMPLETED` est une version du plan comme une autre : elle est déjà éligible au
-repli générique de `GenerateScheduleHandler::resolvePreviousAssignmentSlots` (un solve complet
+repli générique de `EngineRequestComposer::resolvePreviousAssignmentSlots` (un solve complet
 volontaire ultérieur émet ses placements en `previousAssignments`), sans mécanisme dédié. NR :
 `CrossStack/PreviousAssignmentsPayloadParityTest` (step de `blocking-tests`) falsifie ce cas dans
 les deux sens : ni la séance « à replacer » filtrée à la transcription ni un créneau du socle ne
@@ -169,7 +171,7 @@ plan de fermeture ouvert depuis le radar ou le calendrier), Membre compris.
 8. **FERMETURES seulement** — une vacance réécrit sa grille de reprise, comparer dirait « tout a
    bougé ». Refus **422** nommé sur tout autre type de période et sur un plan SEASON ; **409** sur
    une version non `COMPLETED` ou un socle non pointé (route atteignable même là : une période déjà
-   commencée peut se retrouver face à un socle rouvert, qui ne détruit que les plans futurs).
+   commencée peut se retrouver face à un socle rouvert).
 9. **Lecture ouverte au Membre** — pas de gate management, aucune écriture.
 
 Le panneau front (`SocleDeviationPanel`, titré « Bilan par rang ») **s'ajoute** au panneau « à

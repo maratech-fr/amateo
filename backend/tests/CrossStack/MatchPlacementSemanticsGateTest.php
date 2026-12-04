@@ -339,7 +339,7 @@ final class MatchPlacementSemanticsGateTest extends KernelTestCase
      * de lien hors énumération n'est plus avalé en silence (la règle / le rôle / le lien
      * s'évaporait sans trace), le moteur répond 422.
      *
-     * C'est le MIROIR strict des énums backend (`ConstraintRuleType`, `TeamCoachRole`,
+     * C'est le MIROIR strict des énums backend (`RuleIntensity`, `TeamCoachRole`,
      * `TeamLinkType`) : le builder n'émet jamais hors liste (ses getters renvoient l'énum), donc
      * une valeur inconnue ne peut venir que d'une dérive de contrat — qu'on veut bruyante, jamais
      * muette. On POSTe une valeur que le backend ne saurait pas produire, directement au moteur,

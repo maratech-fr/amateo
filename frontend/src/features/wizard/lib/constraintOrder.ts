@@ -1,4 +1,7 @@
-import type { Coach, Constraint, PriorityTier, Team, TeamTag, Venue } from "@/features/wizard/api";
+import type { Constraint, PriorityTier, TeamTag } from "@/features/wizard/api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { retiredWord } from "@/shared/lib/coachWording";
 import { groupTeamsByTier, tierGroupLabel } from "@/shared/lib/teamTiers";
 import { targetTagNames } from "@/shared/lib/tagTeamIds";

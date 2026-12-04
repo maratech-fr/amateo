@@ -12,10 +12,13 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +45,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 #[Group('integration')]
 final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -62,7 +66,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $clubRule->setClubId($club->getId());
         $clubRule->setSeasonId($season->getId());
         $clubRule->setScope(ConstraintScope::CLUB);
-        $clubRule->setRuleType(ConstraintRuleType::HARD);
+        $clubRule->setRuleType(RuleIntensity::HARD);
         $clubRule->setDaysOfWeek([6]);
         $clubRule->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($clubRule);
@@ -110,7 +114,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $ban->setScope(ConstraintScope::TEAM);
         $ban->setScopeTargetId($team->getId());
         $ban->setVenueId($venue->getId());
-        $ban->setRuleType(ConstraintRuleType::HARD);
+        $ban->setRuleType(RuleIntensity::HARD);
         $ban->setDaysOfWeek([]);
         $this->em->persist($ban);
         $this->em->flush();
@@ -166,7 +170,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $unavailability->setSeasonId($season->getId());
         $unavailability->setScope(ConstraintScope::COACH);
         $unavailability->setScopeTargetId($coach->getId());
-        $unavailability->setRuleType(ConstraintRuleType::PREFERRED);
+        $unavailability->setRuleType(RuleIntensity::PREFERRED);
         $unavailability->setDaysOfWeek($daysOfWeek);
         $unavailability->setKickoffMin(null !== $min ? new DateTimeImmutable($min) : null);
         $unavailability->setKickoffMax(null !== $max ? new DateTimeImmutable($max) : null);
@@ -177,8 +181,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
 
     private function coach(Club $club, Season $season, string $firstName, string $lastName): Coach
     {
-        $coach = (new Coach)->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setFirstName($firstName)->setLastName($lastName)->setIsActive(true);
+        $coach = $this->newCoach($club->getId(), $season->getId(), $firstName, $lastName)->setIsActive(true);
         $this->em->persist($coach);
 
         return $coach;
@@ -187,15 +190,17 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
 
         return $team;
     }
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
 
         return $venue;
@@ -242,6 +247,7 @@ final class CoachUnavailabilityPayloadParityTest extends KernelTestCase
         $season->setEndDate(new DateTimeImmutable('2026-06-30'));
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->em->flush();
 
         return [$club, $season];

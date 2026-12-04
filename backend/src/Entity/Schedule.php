@@ -6,9 +6,14 @@ namespace App\Entity;
 
 use App\Enum\ScheduleStatus;
 use App\Repository\ScheduleRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
+#[Family(Level::PLAN, copiedAtPlanBirth: false, cold: [], copiedToNextSeason: false)]
 #[ORM\Entity(repositoryClass: ScheduleRepository::class)]
 #[ORM\Table(name: 'schedule')]
 #[ORM\Index(name: 'idx_schedule_club_season', columns: ['club_id', 'season_id'])]
@@ -52,6 +57,7 @@ class Schedule implements TenantOwnedInterface
      * colonne qui scelle l'invariant, et les gardes défensives sur null restent utiles.
      */
     #[ORM\Column(type: 'guid', nullable: false)]
+    #[RefersTo(SchedulePlan::class, OnDelete::DELETE)]
     private string $schedulePlanId;
 
     /**
@@ -153,6 +159,14 @@ class Schedule implements TenantOwnedInterface
 
     #[ORM\Column(type: 'string', length: 2048, nullable: true)]
     private ?string $pdfExportUrl = null;
+
+    /**
+     * Identifiant de la demande PDF dont le fichier a été livré en dernier (posé avec l'URL, dans
+     * la transaction du crédit) : un message Messenger relu qui porte cet identifiant n'est ni
+     * rendu ni décompté une seconde fois. Null : rien de livré depuis la colonne.
+     */
+    #[ORM\Column(type: 'string', length: 32, nullable: true)]
+    private ?string $pdfExportRequestId = null;
 
     public function __construct()
     {
@@ -516,6 +530,18 @@ class Schedule implements TenantOwnedInterface
     public function setPdfExportUrl(?string $pdfExportUrl): self
     {
         $this->pdfExportUrl = $pdfExportUrl;
+
+        return $this;
+    }
+
+    public function getPdfExportRequestId(): ?string
+    {
+        return $this->pdfExportRequestId;
+    }
+
+    public function setPdfExportRequestId(?string $pdfExportRequestId): self
+    {
+        $this->pdfExportRequestId = $pdfExportRequestId;
 
         return $this;
     }

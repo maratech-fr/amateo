@@ -45,8 +45,6 @@ function serve(key: string): Promise<unknown> {
 }
 
 vi.mock("./api", () => ({
-  getTeams: () => serve("teams"),
-  getVenues: () => serve("venues"),
   getCompetitions: () => serve("competitions"),
   getSportCategoryDurations: () => serve("durations"),
   getFixtures: () => serve("fixtures"),
@@ -63,6 +61,10 @@ vi.mock("./api", () => ({
   resolveOpponentTravel: vi.fn(),
   setOpponentTravelAuto: vi.fn(),
   setOpponentTravelManual: vi.fn(),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listTeams: () => serve("teams"),
+  listVenues: () => serve("venues"),
 }));
 // Chantier Membre (PR 2) : `useCanManage` piloté par cas (gestionnaire par défaut) ; le reste de la session reste réel.
 const session = vi.hoisted(() => ({ canManage: true }));
@@ -174,8 +176,8 @@ describe("ConfigurationPage (PR 2a — défaut tout replié, gabarit/créneaux p
 
   it("les en-têtes portent un résumé calculé des données servies", async () => {
     state.competitions = [
-      { id: "c1", teamId: "team-1", name: "PNM", competitionType: "championnat", effectiveEntryDeadline: "2026-10-01" },
-      { id: "c2", teamId: "team-1", name: "RM2", competitionType: "championnat", effectiveEntryDeadline: null },
+      { id: "c1", engagements: [{ teamId: "team-1", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: null }], name: "PNM", competitionType: "championnat", effectiveEntryDeadline: "2026-10-01" },
+      { id: "c2", engagements: [{ teamId: "team-1", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: null }], name: "RM2", competitionType: "championnat", effectiveEntryDeadline: null },
     ];
     state.matchWindows = [matchWindow("venue-1")];
     renderWithProviders(<Harness />);
@@ -366,7 +368,7 @@ describe("ConfigurationPage — les autres sections (rappel)", () => {
 
 describe("ConfigurationPage — UXS-08 : un échec de lecture fondatrice ne se rend pas comme vide", () => {
   it("useVenues en ÉCHEC → une alerte avec réessai, jamais un « Aucun … » crédible", async () => {
-    // On mute la PROD (`getVenues` rejette), pas le composant : la page est gatée sur ses deux
+    // On mute la PROD (`listVenues` rejette), pas le composant : la page est gatée sur ses deux
     // lectures fondatrices (teams + venues). Un échec doit céder à `LoadErrorHint` (role=alert),
     // jamais fabriquer un écran vide (« aucune section », « Aucun gymnase ») qui pousse à re-saisir.
     state.venues = "error";

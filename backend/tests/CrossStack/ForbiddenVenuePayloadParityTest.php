@@ -11,14 +11,18 @@ use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionProperty;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 /**
@@ -36,12 +40,15 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  *    échouerait) ;
  *  - le payload N'INVENTE RIEN : une équipe SANS interdiction porte `[]`, et une règle
  *    de scope CLUB (③, sans gymnase) NE FUIT PAS dans `forbiddenVenueIds` ;
- *  - un AUTRE club ne fuit pas (RLS : le GUC scope le club courant).
+ *  - un AUTRE club ne fuit pas (RLS : le GUC scope le club courant) ;
+ *  - plusieurs interdictions sur une équipe partent dédoublonnées et triées par gymnase,
+ *    quel que soit l'ordre des règles stockées.
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class ForbiddenVenuePayloadParityTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -68,6 +75,34 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
     }
 
     /**
+     * Une équipe interdite de plusieurs gymnases reçoit chaque gymnase UNE fois, triés par
+     * identifiant — jamais dans l'ordre des règles stockées : les identifiants de règle
+     * croissent quand ceux des gymnases décroissent, et une interdiction est saisie deux fois
+     * (aucune unicité en base). La demande ne dépend ni de l'ordre de saisie ni d'un doublon.
+     */
+    public function testSeveralBansOnOneTeamTravelOnceEachSortedByVenue(): void
+    {
+        [$club, $season] = $this->seed();
+        $team = $this->team($club, $season, 'U15M1');
+        $venues = [
+            $this->venue($club, $season, 'Gymnase A'),
+            $this->venue($club, $season, 'Gymnase B'),
+            $this->venue($club, $season, 'Gymnase C'),
+        ];
+        usort($venues, static fn (Venue $a, Venue $b): int => strcmp($b->getId(), $a->getId()));
+        $banIds = [$this->uuid(), $this->uuid(), $this->uuid(), $this->uuid()];
+        sort($banIds);
+        foreach ([$venues[0], $venues[0], $venues[1], $venues[2]] as $i => $venue) {
+            $this->ban($club, $season, $team, $venue, $banIds[$i]);
+        }
+        $this->em->flush();
+
+        $expected = array_map(static fn (Venue $venue): string => $venue->getId(), array_reverse($venues));
+
+        self::assertSame($expected, $this->forbiddenVenuesByTeam($club, $season->getId())[$team->getId()] ?? null, 'chaque gymnase interdit une fois, triés par identifiant');
+    }
+
+    /**
      * Sens 2 — une règle de scope CLUB (③, sans gymnase) NE FUIT PAS dans les
      * `forbiddenVenueIds` : seule une interdiction TEAM les remplit.
      */
@@ -80,7 +115,7 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         $rule->setClubId($club->getId());
         $rule->setSeasonId($season->getId());
         $rule->setScope(ConstraintScope::CLUB);
-        $rule->setRuleType(ConstraintRuleType::HARD);
+        $rule->setRuleType(RuleIntensity::HARD);
         $rule->setDaysOfWeek([6]);
         $rule->setKickoffMax(new DateTimeImmutable('21:00'));
         $this->em->persist($rule);
@@ -137,33 +172,47 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         return $out;
     }
 
-    private function ban(Club $club, Season $season, Team $team, Venue $venue): MatchConstraint
+    private function ban(Club $club, Season $season, Team $team, Venue $venue, ?string $id = null): MatchConstraint
     {
         $ban = new MatchConstraint;
+        if (null !== $id) {
+            new ReflectionProperty(MatchConstraint::class, 'id')->setValue($ban, $id);
+        }
         $ban->setClubId($club->getId());
         $ban->setSeasonId($season->getId());
         $ban->setScope(ConstraintScope::TEAM);
         $ban->setScopeTargetId($team->getId());
         $ban->setVenueId($venue->getId());
-        $ban->setRuleType(ConstraintRuleType::HARD);
+        $ban->setRuleType(RuleIntensity::HARD);
         $ban->setDaysOfWeek([]);
         $this->em->persist($ban);
 
         return $ban;
     }
 
+    private function uuid(): string
+    {
+        $bytes = random_bytes(16);
+        $bytes[6] = \chr((\ord($bytes[6]) & 0x0F) | 0x40);
+        $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
+
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+    }
+
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId('99999999-9999-4999-8999-999999999999')->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
 
         return $team;
     }
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
 
         return $venue;
@@ -210,6 +259,7 @@ final class ForbiddenVenuePayloadParityTest extends KernelTestCase
         $season->setEndDate(new DateTimeImmutable('2026-06-30'));
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->em->flush();
 
         return [$club, $season];

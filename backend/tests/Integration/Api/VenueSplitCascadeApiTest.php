@@ -16,7 +16,10 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\State\Processor\VenueStateProcessor;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,7 +43,9 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class VenueSplitCascadeApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -173,8 +178,9 @@ final class VenueSplitCascadeApiTest extends WebTestCase
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90)
             ->setCapacity($capacity)
-            ->setSchedulePlanId($schedulePlanId);
+            ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $slot->setGroupLabel($groupLabel);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
         $this->em->flush();
 
@@ -191,7 +197,8 @@ final class VenueSplitCascadeApiTest extends WebTestCase
             ->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90)
-            ->setSchedulePlanId($schedulePlanId);
+            ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
         $this->em->flush();
     }
@@ -212,13 +219,7 @@ final class VenueSplitCascadeApiTest extends WebTestCase
 
     private function createVenue(bool $canSplit): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($this->club->getId());
-        $venue->setSeasonId($this->season->getId());
-        $venue->setName('Gymnase');
-        $venue->setSource('manual');
-        $venue->setIsActive(true);
-        $venue->setCanSplit($canSplit);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Gymnase')->setIsActive(true)->setCanSplit($canSplit);
 
         $this->em->persist($venue);
         $this->em->flush();
@@ -264,6 +265,8 @@ final class VenueSplitCascadeApiTest extends WebTestCase
         $clubUser->setUserId($user->getId());
         $clubUser->setRole('admin');
         $clubUser->setIsActive(true);
+
+        $this->ensureReferencedStructureOf($clubUser);
 
         $this->em->persist($clubUser);
         $this->em->flush();

@@ -13,9 +13,14 @@ use App\Entity\TeamMatchHabit;
 use App\Entity\Venue;
 use App\Enum\MatchWeek;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\Api\TeamMatchDayAndForcedVenueTest;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -35,13 +40,14 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * Falsifié dans les DEUX sens :
  * - une habitude stockée DOIT apparaître (mêmes jour/heure/gymnase, jamais le tag `week`) ;
  * - une habitude d'un AUTRE club NE doit PAS fuir (RLS — un builder aveugle au tenant échoue) ;
- * - le `matchDay` émis au `/generate` == le jour ISO de l'habitude, repli champ déclaré
- *   `Team.matchDay` converti 0-based→ISO, sans habitude ni champ déclaré = null inchangé.
+ * - le `matchDay` émis au `/generate` == le jour ISO de l'habitude ; sans habitude = null (lot 9, PR 6 : le champ
+ *   déclaré `Team.matchDay` et son repli ont disparu).
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class HabitPayloadParityTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -127,24 +133,8 @@ final class HabitPayloadParityTest extends KernelTestCase
     }
 
     /**
-     * Sans image : repli sur le champ déclaré `Team.matchDay`, 0-based (0 = lundi) CONVERTI en
-     * ISO (+1). Un builder qui émettrait la valeur brute (5) au lieu de 6 échoue — c'est le bug
-     * dormant (formule moteur `match_day % 7 + 1` juste en ISO seulement).
-     */
-    public function testDeclaredFieldFallbackIsConvertedZeroBasedToIso(): void
-    {
-        [$club, $season] = $this->seedClub();
-        $team = $this->team($club, $season);
-        $team->setMatchDay(5); // 0-based : 5 = samedi.
-        $this->em->flush();
-
-        $payload = $this->generatePayload($club, $season);
-
-        self::assertSame(6, $this->emittedMatchDay($payload, $team->getId()), 'champ déclaré 5 (0-based samedi) → ISO 6');
-    }
-
-    /**
-     * Ni habitude ni champ déclaré → null : le payload reste byte-identique au monde d'avant.
+     * Sans habitude, aucun jour de match ne part : l'habitude est son seul porteur (lot 9, PR 6 ; un `matchDay` envoyé
+     * à l'API des équipes est ignoré, {@see TeamMatchDayAndForcedVenueTest}).
      */
     public function testNoImageNoDeclaredFieldEmitsNullUnchanged(): void
     {
@@ -156,7 +146,7 @@ final class HabitPayloadParityTest extends KernelTestCase
 
         self::assertNull(
             $this->emittedMatchDay($payload, $team->getId()),
-            'aucune habitude ni champ déclaré ⇒ matchDay null (identique à avant)',
+            'aucune habitude ⇒ matchDay null',
         );
     }
 
@@ -192,7 +182,7 @@ final class HabitPayloadParityTest extends KernelTestCase
      */
     private function generatePayload(Club $club, Season $season): array
     {
-        return $this->generateBuilder->buildForClubSeason($club->getId(), $season->getId());
+        return $this->generateBuilder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
     }
 
     /**
@@ -218,20 +208,17 @@ final class HabitPayloadParityTest extends KernelTestCase
         $team->setSportCategoryId($this->uuid());
         $team->setPriorityTierId(3);
         $team->setName('T' . substr($this->uuid(), 0, 6));
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         return $team;
     }
 
     private function venue(Club $club, Season $season): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('V' . substr($this->uuid(), 0, 6));
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'V' . substr($this->uuid(), 0, 6));
         $this->em->persist($venue);
 
         return $venue;
@@ -306,6 +293,7 @@ final class HabitPayloadParityTest extends KernelTestCase
         $category->setName('U13-' . $uid);
         $this->em->persist($category);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season];
     }

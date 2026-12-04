@@ -6,7 +6,7 @@ namespace App\Service;
 
 use App\Entity\Fixture;
 use App\Entity\Venue;
-use App\Enum\FixtureStatus;
+use App\Matches\FederalFollowUp;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -25,7 +25,10 @@ use Doctrine\ORM\EntityManagerInterface;
  */
 final class OrphanedFixtureFinder
 {
-    public function __construct(private readonly EntityManagerInterface $entityManager) {}
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        private readonly FederalFollowUp $followUp,
+    ) {}
 
     /**
      * @return list<Fixture>
@@ -63,7 +66,7 @@ final class OrphanedFixtureFinder
         $orphaned = $this->orphanedFixtures($clubId, $seasonId);
         $declared = 0;
         foreach ($orphaned as $fixture) {
-            if (\in_array($fixture->getStatus(), [FixtureStatus::SUBMITTED, FixtureStatus::VALIDATED], true)) {
+            if ($this->followUp->isEntered($fixture)) {
                 ++$declared;
             }
         }

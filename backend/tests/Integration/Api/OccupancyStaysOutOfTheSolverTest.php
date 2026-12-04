@@ -23,10 +23,13 @@ use App\Enum\CalendarEntryStatus;
 use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -58,6 +61,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -134,9 +138,7 @@ final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
     private function postOccupancy(User $user, Season $season, Venue $venue, ?string $planId): void
     {
         $body = ['venueId' => $venue->getId(), 'dayOfWeek' => 2, 'startTime' => '14:00', 'durationMinutes' => 135, 'label' => 'École'];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->client->request('POST', '/api/venue_occupancies', [], [], $this->headers($user, $season) + ['CONTENT_TYPE' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'la pose de l\'occupation doit réussir : ' . $this->client->getResponse()->getContent());
     }
@@ -145,9 +147,7 @@ final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
     private function postTrainingSlot(User $user, Season $season, Venue $venue, ?string $planId): void
     {
         $body = ['venueId' => $venue->getId(), 'dayOfWeek' => 4, 'startTime' => '20:00', 'durationMinutes' => 90, 'capacity' => 1];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId());
         $this->client->request('POST', '/api/venue_training_slots', [], [], $this->headers($user, $season) + ['CONTENT_TYPE' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
         self::assertSame(201, $this->client->getResponse()->getStatusCode(), 'la pose du créneau témoin doit réussir : ' . $this->client->getResponse()->getContent());
     }
@@ -300,16 +300,12 @@ final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
         $team->setSportCategoryId($this->category->getId());
         $team->setPriorityTierId(1);
         $team->setName('U13-' . uniqid());
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Gymnase-' . uniqid());
-        $venue->setSource('manual');
-        $venue->setCanSplit(false);
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase-' . uniqid())->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -317,7 +313,7 @@ final class OccupancyStaysOutOfTheSolverTest extends WebTestCase
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setVenueId($venue->getId())->setDayOfWeek(1)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)
-            ->setCapacity(1)->setSchedulePlanId(null));
+            ->setCapacity(1)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId())));
         $this->em->flush();
 
         return [$user, $club, $season, $venue, $team];

@@ -17,11 +17,14 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\SoclePlan;
 use App\Service\ManualEditService;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\ScheduleResultImporter;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -47,6 +50,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class LockOriginProvenanceTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -215,7 +219,7 @@ final class LockOriginProvenanceTest extends KernelTestCase
         if ('season' === $versionPlan && $loadedVersionCarriesManual) {
             // Le HARD que le moteur renvoie est bien l'épingle de la version chargée, partie au moteur.
             $pins = array_filter(
-                self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($club->getId(), $season->getId())['slotTemplates'] ?? [],
+                self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()))['slotTemplates'] ?? [],
                 static fn (mixed $pin): bool => \is_array($pin) && self::TEAM === ($pin['teamId'] ?? null) && 'HARD' === ($pin['lockLevel'] ?? null),
             );
             self::assertCount(1, $pins, 'décor : la séance verrouillée de la version chargée part au moteur en épingle HARD');
@@ -255,6 +259,9 @@ final class LockOriginProvenanceTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        // L'équipe et le gymnase que les réservations et les séances du décor désignent.
+        $this->ensureTeamRow(self::TEAM, $club->getId(), $season->getId());
+        $this->ensureVenueRow(self::VENUE, $club->getId(), $season->getId());
 
         return [$club, $season];
     }
@@ -292,7 +299,7 @@ final class LockOriginProvenanceTest extends KernelTestCase
         $reservation = (new Reservation)
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())
-            ->setSchedulePlanId($schedulePlanId)
+            ->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setTeamId($teamId)
             ->setVenueId(self::VENUE)
             ->setDayOfWeek(2)

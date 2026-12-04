@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Club;
 use App\Entity\Coach;
 use App\Entity\ConflictMailing;
@@ -18,9 +21,7 @@ use App\Service\ConflictCoachMailBuilder;
 use App\Service\ConflictCoachMailing;
 use App\Service\ConflictFeedAssembler;
 use App\Service\ConflictMailingLock;
-use App\Service\ManagementAccessGuard;
 use App\Service\SeasonResolver;
-use App\Service\SocleGuard;
 use App\Support\FrenchNameOrder;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -33,7 +34,6 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\Routing\Attribute\Route;
@@ -49,9 +49,10 @@ use Throwable;
  * `GET …/mail-coaches/preview` ({@see preview}) dit AVANT l'envoi, coach par coach, ce que le POST
  * fera — même calcul ({@see prepare}).
  *
- * Ordre des refus : 409 saison archivée (noyau, {@see SeasonScopedWriteInterface}, AVANT
- * l'action, GET compris) → 409 saison gelée à la main → 403 gestionnaire → 403 démo → 409 socle
- * non choisi → (POST) 409 envoi déjà en cours (verrou club, relâché en `finally` sur tout chemin) →
+ * Ordre des refus : contrôle central (`ClubAccessListener` : 403 gestionnaire → 403 démo, envoi à
+ * un tiers → 409 socle non choisi, module Matchs fermé) → 409 saison archivée (noyau,
+ * {@see SeasonScopedWriteInterface}, AVANT l'action, GET compris) → 409 saison gelée à la main →
+ * (POST) 409 envoi déjà en cours (verrou club, relâché en `finally` sur tout chemin) →
  * 422 saison introuvable → (POST) 422 option invalide → 422 rien à envoyer → 422 rien de nouveau →
  * 429 plafond (consommé pour le nombre EXACT de mails à enfiler, lot refusé en bloc) → envois
  * best-effort → reçus par conflit + mémoire + ligne « Envoyé le … », en UNE transaction,
@@ -60,6 +61,7 @@ use Throwable;
  * Limites déclarées : le verrou ne protège que les envois SIMULTANÉS ; mails enfilés puis échec
  * de l'écriture → 500, ni reçu ni mémoire écrits, un nouveau clic renvoie les listes.
  */
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER, thirdParty: true, refusedWhenModuleClosed: true)]
 final class ConflictCoachMailController extends AbstractController implements SeasonScopedWriteInterface
 {
     use ResolvesCurrentClubTrait;
@@ -69,9 +71,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
     public function __construct(
         private readonly RequestStack $requestStack,
         private readonly EntityManagerInterface $entityManager,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SeasonResolver $seasonResolver,
-        private readonly SocleGuard $socleGuard,
         private readonly ConflictMailingLock $lock,
         private readonly ConflictFeedAssembler $feedAssembler,
         private readonly ConflictCoachMailing $coachMailing,
@@ -177,9 +177,8 @@ final class ConflictCoachMailController extends AbstractController implements Se
     }
 
     /**
-     * Les refus communs à l'aperçu et à l'envoi, dans leur ordre : 409 saison gelée à la main →
-     * 403 gestionnaire → 400 sans club → 403 démo → 409 socle (le 409 du calendrier est passé avant,
-     * au noyau).
+     * Les refus communs à l'aperçu et à l'envoi, après ceux du contrôle central : 409 saison gelée
+     * à la main → 400 sans club (le 409 du calendrier est passé avant, au noyau).
      *
      * @return JsonResponse|array{0: Club, 1: Season|null}
      */
@@ -192,22 +191,9 @@ final class ConflictCoachMailController extends AbstractController implements Se
             return $frozen;
         }
 
-        $this->managementAccessGuard->assertManager();
-
         $club = null !== $clubId ? $this->entityManager->getRepository(Club::class)->find($clubId) : null;
         if (!$club instanceof Club) {
             return $this->json(['error' => 'No club in context.'], Response::HTTP_BAD_REQUEST);
-        }
-        // Anti-hameçonnage : un compte de démonstration n'e-maille jamais un tiers.
-        if ($club->isDemo()) {
-            return $this->json(['error' => 'Envoi d\'e-mails indisponible en démonstration.'], Response::HTTP_FORBIDDEN);
-        }
-
-        // 409 du garde du socle, rendu en `{detail}` quel que soit l'Accept (l'écran lit `detail`).
-        try {
-            $this->socleGuard->assertSeasonPlanChosen($season?->getId());
-        } catch (ConflictHttpException $refusal) {
-            return $this->json(['detail' => $refusal->getMessage()], Response::HTTP_CONFLICT);
         }
 
         return [$club, $season];
@@ -328,7 +314,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
         /** @var array<string, array<string, string>> $sentLists coach → empreinte → digest de ce qui lui est parti */
         $sentLists = [];
         foreach ($toSend as ['coach' => $coach, 'kind' => $kind]) {
-            $to = (string) $coach->getEmail();
+            $to = (string) $coach->identity()->email;
             try {
                 if ('conflicts' === $kind) {
                     $list = $plan['byCoach'][$coach->getId()];
@@ -411,10 +397,11 @@ final class ConflictCoachMailController extends AbstractController implements Se
      */
     private function previewRow(Coach $coach, string $kind, int $conflictCount, bool $receiptKnown, int $newCount, int $changedCount, int $alreadySentCount, ?DateTimeImmutable $lastSentAt): array
     {
-        $valid = ConflictCoachMailing::hasValidAddress($coach);
+        $person = $coach->identity();
+        $valid = ConflictCoachMailing::hasValidAddress($person);
 
         return $this->person($coach) + [
-            'email' => $coach->getEmail(),
+            'email' => $person->email,
             'hasValidAddress' => $valid,
             'kind' => $kind,
             'receiptKnown' => $receiptKnown,
@@ -436,7 +423,7 @@ final class ConflictCoachMailController extends AbstractController implements Se
      */
     private function route(Coach $coach, string $kind, array &$toSend, array &$skipped): void
     {
-        if (ConflictCoachMailing::hasValidAddress($coach)) {
+        if (ConflictCoachMailing::hasValidAddress($coach->identity())) {
             $toSend[] = ['coach' => $coach, 'kind' => $kind];
 
             return;
@@ -473,6 +460,8 @@ final class ConflictCoachMailController extends AbstractController implements Se
     /** @return array{coachId: string, firstName: string, lastName: string} */
     private function person(Coach $coach): array
     {
-        return ['coachId' => $coach->getId(), 'firstName' => $coach->getFirstName(), 'lastName' => $coach->getLastName()];
+        $person = $coach->identity();
+
+        return ['coachId' => $coach->getId(), 'firstName' => $person->firstName, 'lastName' => $person->lastName];
     }
 }

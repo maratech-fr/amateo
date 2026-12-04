@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Repository\ClubRepository;
-use App\Service\ManagementAccessGuard;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -20,6 +22,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * "club management" screen can save the accent without the generic Club
  * resource's NotBlank fields (name/slug/timezone…). Logo upload lands here later.
  */
+#[ClubFunction(module: Module::CLUB, audience: Audience::MANAGER)]
 final class ClubAppearanceController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -30,14 +33,11 @@ final class ClubAppearanceController extends AbstractController
         private readonly ClubRepository $clubRepository,
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
     ) {}
 
     #[Route('/api/club/appearance', name: 'club_appearance', methods: ['PATCH'])]
     public function __invoke(): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         $request = $this->requestStack->getCurrentRequest();
         $clubId = $this->resolveCurrentClubId($this->requestStack);
         if (!$request instanceof Request || null === $clubId) {

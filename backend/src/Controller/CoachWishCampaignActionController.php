@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\Coach;
@@ -14,7 +17,7 @@ use App\Repository\CoachWishTokenRepository;
 use App\Service\CoachWishCampaignPresenter;
 use App\Service\CoachWishMailBuilder;
 use App\Service\CoachWishSeasonGuard;
-use App\Service\ManagementAccessGuard;
+use App\Structure\PersonIdentity;
 use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
@@ -44,15 +47,18 @@ use Throwable;
  *
  * Les adresses passent un dernier filtre de forme (D8) — la validation de saisie
  * (Assert\Email sur CoachInput) fait foi, ceci n'est que le filet.
+ *
+ * Envoi à un tiers (`thirdParty`) : refusé à un club de démonstration par le contrôle central
+ * (`ClubAccessListener`), avant la collecte et la saison (anti-hameçonnage).
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER, thirdParty: true)]
 final class CoachWishCampaignActionController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
 
     public function __construct(
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly EntityManagerInterface $entityManager,
         private readonly CoachWishTokenRepository $tokenRepository,
         private readonly CoachWishMailBuilder $mailBuilder,
@@ -65,8 +71,6 @@ final class CoachWishCampaignActionController extends AbstractController
 
     public function __invoke(string $id): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         // Un identifiant malformé rend le même 404 qu'une collecte d'un autre club, jamais un 500.
         $campaign = Uuid::isValid($id) ? $this->entityManager->getRepository(CoachWishCampaign::class)->find($id) : null;
         // Le club vient de la LIGNE, jamais du corps — un id d'un autre club est déjà
@@ -83,14 +87,6 @@ final class CoachWishCampaignActionController extends AbstractController
         // publique (le read-only n'est PAS posé sur le statut au roulement du 15-juillet).
         if ($this->seasonGuard->isReadonly($campaign)) {
             return $this->json(['error' => 'Cette saison est archivée — elle est en lecture seule.'], Response::HTTP_CONFLICT);
-        }
-
-        // Anti-hameçonnage (P4-316) : un compte de DÉMONSTRATION ne doit jamais e-mailer un tiers
-        // (geste de compte interdit aux démos, patron ClubInvitationController). L'envoi réel de
-        // liens/relances est refusé — aucune adresse de coach n'est démarchée sous un club démo.
-        $club = $this->entityManager->getRepository(Club::class)->find((string) $campaign->getClubId());
-        if ($club instanceof Club && $club->isDemo()) {
-            return $this->json(['error' => 'Envoi d\'e-mails indisponible en démonstration.'], Response::HTTP_FORBIDDEN);
         }
 
         if ('remind_coach_wish_campaign' === $request?->attributes->get('_route')) {
@@ -184,7 +180,7 @@ final class CoachWishCampaignActionController extends AbstractController
      *
      * @param list<string>|null $onlyCoachIds
      *
-     * @return list<array{token: CoachWishToken, coach: Coach, email: string}>
+     * @return list<array{token: CoachWishToken, person: PersonIdentity, email: string}>
      */
     private function eligibleRecipients(CoachWishCampaign $campaign, bool $isReminder, ?array $onlyCoachIds): array
     {
@@ -207,12 +203,16 @@ final class CoachWishCampaignActionController extends AbstractController
             }
 
             $coach = $this->entityManagerCoach($token->getCoachId());
-            $email = $coach?->getEmail();
-            if (!$coach instanceof Coach || null === $email || false === filter_var($email, \FILTER_VALIDATE_EMAIL)) {
+            if (!$coach instanceof Coach) {
+                continue;
+            }
+            $person = $coach->identity();
+            $email = $person->email;
+            if (null === $email || false === filter_var($email, \FILTER_VALIDATE_EMAIL)) {
                 continue; // pas d'email exploitable → badge « pas d'email » côté écran.
             }
 
-            $recipients[] = ['token' => $token, 'coach' => $coach, 'email' => $email];
+            $recipients[] = ['token' => $token, 'person' => $person, 'email' => $email];
         }
 
         return $recipients;
@@ -223,7 +223,7 @@ final class CoachWishCampaignActionController extends AbstractController
      * d'envois réussis. Best-effort : un échec SMTP n'empêche pas les autres (le coach en échec
      * garde `sentAt` null — sa ligne reste « à envoyer »).
      *
-     * @param list<array{token: CoachWishToken, coach: Coach, email: string}> $recipients
+     * @param list<array{token: CoachWishToken, person: PersonIdentity, email: string}> $recipients
      */
     private function sendToRecipients(CoachWishCampaign $campaign, array $recipients, bool $isReminder): int
     {
@@ -233,16 +233,15 @@ final class CoachWishCampaignActionController extends AbstractController
         $periodTitle = $entry?->getTitle() ?? 'la période';
 
         // Formule A (D1) : le corps et l'expéditeur portent le PRÉNOM du gestionnaire qui
-        // déclenche CET envoi/relance — le `getUser()` courant, après assertManager (SEC-07).
+        // déclenche CET envoi/relance — le `getUser()` courant, gestionnaire prouvé par le contrôle central.
         $user = $this->getUser();
         $senderFirstName = $user instanceof User ? $user->getFirstName() : '';
 
         $sent = 0;
         foreach ($recipients as $recipient) {
             $token = $recipient['token'];
-            $coach = $recipient['coach'];
             try {
-                $this->mailer->send($this->mailBuilder->buildCoachLink($recipient['email'], $coach->getFirstName(), $clubName, $campaign, $periodTitle, $token->getToken(), $senderFirstName, $isReminder, $club, \count($token->getTeamIds())));
+                $this->mailer->send($this->mailBuilder->buildCoachLink($recipient['email'], $recipient['person']->firstName, $clubName, $campaign, $periodTitle, $token->getToken(), $senderFirstName, $isReminder, $club, \count($token->getTeamIds())));
                 $token->markSent($this->clock->now());
                 ++$sent;
             } catch (Throwable) {

@@ -7,11 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { download } from "@/shared/lib/download";
 import { toast } from "@/shared/stores/toastStore";
 
+import * as structureApi from "@/shared/structure/api";
 import * as planningApi from "./api";
-import { OverlaysExistError } from "./api";
 import {
   useCategories,
-  useCoaches,
   useDeleteSchedule,
   useDeleteSlot,
   useDeleteSlotGroup,
@@ -26,18 +25,18 @@ import {
   usePlacedConflicts,
   usePlaceSlot,
   useRegenerate,
-  useRegenerateFromVersion,
+  useLoadVersion,
   useRegenerateOverlay,
-  useReopenSchedule,
   useScheduleExport,
   useSchedules,
   useSlots,
   useSocleDeviation,
-  useTeams,
   useValidateImpact,
   useValidateSchedule,
-  useVenues,
 } from "./queries";
+import { useCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 
 // FRT-20 (3ᵉ tranche) — on n'exerce QUE `queries.ts` : le module voisin `./api` est le SEUL double
 // (patron VIVANT du dépôt, cf. matches/queries.test.tsx & wizard/queries.test.tsx). Les VRAIS hooks
@@ -54,7 +53,7 @@ import {
 // scheduleId (`['slots']`, `['diagnostics']`, `['socle-deviation']`), donc elles atteignent bien le
 // lecteur scopé — c'est ce sens-là qu'on PROUVE en montant le vrai lecteur.
 //
-// `importOriginal` + spread : on garde les VRAIES classes d'erreur (`OverlaysExistError`,
+// `importOriginal` + spread : on garde les VRAIES classes d'erreur (`ChangesToConfirmError`,
 // `VerdictAbandonedError`…, consommées en `instanceof` par les onError de queries.ts) et on ne
 // remplace QUE les fonctions réseau. Sinon `error instanceof undefined` casserait au premier onError.
 vi.mock("./api", async (importOriginal) => {
@@ -66,14 +65,9 @@ vi.mock("./api", async (importOriginal) => {
     getSlots: vi.fn().mockResolvedValue([]),
     getDiagnostics: vi.fn().mockResolvedValue([]),
     getSocleDeviation: vi.fn().mockResolvedValue({}),
-    getValidateImpact: vi.fn().mockResolvedValue({ orphanedFixtures: 0, declaredOrphanedFixtures: 0 }),
-    getTeams: vi.fn().mockResolvedValue([]),
-    getVenues: vi.fn().mockResolvedValue([]),
-    getCoaches: vi.fn().mockResolvedValue([]),
+    getValidateImpact: vi.fn().mockResolvedValue({ orphanedFixtures: 0, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] }),
     getCategories: vi.fn().mockResolvedValue([]),
     getConstraints: vi.fn().mockResolvedValue([]),
-    getTeamCoaches: vi.fn().mockResolvedValue([]),
-    getCoachPlayers: vi.fn().mockResolvedValue([]),
     getTrainingSlots: vi.fn().mockResolvedValue([]),
     getSchedule: vi.fn().mockResolvedValue({}),
     // écritures
@@ -86,9 +80,8 @@ vi.mock("./api", async (importOriginal) => {
     removeSlotGroup: vi.fn().mockResolvedValue({ removedSlotIds: ["s1", "s2"], removed: [], unmetPresence: [] }),
     generateSchedule: vi.fn().mockResolvedValue({}),
     validateSchedule: vi.fn().mockResolvedValue({}),
-    reopenSchedule: vi.fn().mockResolvedValue({}),
     deleteSchedule: vi.fn().mockResolvedValue(undefined),
-    regenerateFromVersion: vi.fn().mockResolvedValue({ id: "sched-loaded" }),
+    loadVersion: vi.fn().mockResolvedValue({ id: "sched-loaded", status: "COMPLETED" }),
     regenerate: vi.fn().mockResolvedValue({ id: "sched-v2" }),
     createOverlayVersion: vi.fn().mockResolvedValue({ id: "overlay-1" }),
     fillSchedule: vi.fn().mockResolvedValue({ id: "sched-fill" }),
@@ -96,6 +89,14 @@ vi.mock("./api", async (importOriginal) => {
     exportSchedulePdf: vi.fn().mockResolvedValue({}),
   };
 });
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listTeams: vi.fn().mockResolvedValue([]),
+  listVenues: vi.fn().mockResolvedValue([]),
+  listCoaches: vi.fn().mockResolvedValue([]),
+  listTeamCoaches: vi.fn().mockResolvedValue([]),
+  listCoachPlayers: vi.fn().mockResolvedValue([]),
+}));
 
 // `useScheduleExport` télécharge via ce foyer ; on le double pour observer l'URL retenue sans
 // toucher le DOM. `slugFilename` → identité pour que le nom de fichier soit lisible dans l'assertion.
@@ -477,44 +478,6 @@ describe("planning queries — valider/rouvrir : le jeu d'invalidation du cycle 
     expect(planningApi.getSlots).toHaveBeenCalledTimes(1);
     expect(planningApi.getDiagnostics).toHaveBeenCalledTimes(1);
   });
-
-  it("useReopenSchedule → MÊME jeu que valider (symétrie) : schedules refetche + calendar-entries/entry-conflicts/me espionnés", async () => {
-    const client = makeClient();
-    const spy = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(
-      () => ({ schedules: useSchedules(), reopen: useReopenSchedule() }),
-      { wrapper: wrapperFor(client) },
-    );
-
-    await waitFor(() => expect(result.current.schedules.isSuccess).toBe(true));
-
-    result.current.reopen.mutate({ id: SID });
-
-    await waitFor(() => expect(result.current.reopen.isSuccess).toBe(true));
-    await waitFor(() => expect(planningApi.listSchedules).toHaveBeenCalledTimes(2));
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["calendar-entries"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["entry-conflicts"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["me"] });
-  });
-
-  it("useReopenSchedule : OverlaysExistError est un état d'UI (dialogue d'escalade) → PAS de toast ; un échec générique EN toaste un", async () => {
-    const errorSpy = vi.spyOn(toast, "error");
-    // Cas 1 : OverlaysExistError → le hook se tait (le mutate-level de l'appelant ouvre le dialogue).
-    vi.mocked(planningApi.reopenSchedule).mockRejectedValueOnce(new OverlaysExistError(3, []));
-    const client = makeClient();
-    const { result } = renderHook(() => useReopenSchedule(), { wrapper: wrapperFor(client) });
-
-    result.current.mutate({ id: SID });
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(errorSpy).not.toHaveBeenCalled();
-
-    // Cas 2 : une erreur nue → un échec ne doit JAMAIS être silencieux.
-    vi.mocked(planningApi.reopenSchedule).mockRejectedValueOnce(new Error("boom"));
-    const { result: r2 } = renderHook(() => useReopenSchedule(), { wrapper: wrapperFor(client) });
-    r2.current.mutate({ id: SID });
-    await waitFor(() => expect(r2.current.isError).toBe(true));
-    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Réouverture impossible"));
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -522,7 +485,7 @@ describe("planning queries — valider/rouvrir : le jeu d'invalidation du cycle 
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("planning queries — régénérations", () => {
-  it("useRegenerateFromVersion → schedules + teams/venues/coaches/categories refetchent (clés dynamiques, effet réel) ; wizard/priority_tiers espionnés", async () => {
+  it("useLoadVersion → schedules + teams/venues/coaches/categories refetchent (clés dynamiques, effet réel) ; wizard/priority_tiers espionnés", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(
@@ -532,7 +495,7 @@ describe("planning queries — régénérations", () => {
         venues: useVenues(),
         coaches: useCoaches(),
         categories: useCategories(),
-        reload: useRegenerateFromVersion(),
+        reload: useLoadVersion(),
       }),
       { wrapper: wrapperFor(client) },
     );
@@ -549,9 +512,9 @@ describe("planning queries — régénérations", () => {
     // La boucle sur des clés CONSTRUITES à l'exécution (l.421-423) atteint chaque lecteur vivant :
     // le terrain classique de la clé fantôme, prouvé par un refetch, pas par un espion.
     await waitFor(() => expect(planningApi.listSchedules).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(planningApi.getTeams).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(planningApi.getVenues).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(planningApi.getCoaches).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listTeams).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listVenues).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listCoaches).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(planningApi.getCategories).toHaveBeenCalledTimes(2));
     // Les deux familles sans lecteur monté ici → l'espion.
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard"] });
@@ -647,7 +610,7 @@ describe("planning queries — les mutations de version rafraîchissent la liste
 describe("planning queries — useValidateImpact : clé scopée par scheduleId, désarmée sur null", () => {
   it("scheduleId null → idle (aucun fetch) ; deux ids distincts → deux fetches distincts", async () => {
     vi.mocked(planningApi.getValidateImpact).mockImplementation((id: string) =>
-      Promise.resolve({ orphanedFixtures: id === "s-a" ? 1 : 2, declaredOrphanedFixtures: 0 }),
+      Promise.resolve({ orphanedFixtures: id === "s-a" ? 1 : 2, declaredOrphanedFixtures: 0, changes: [], changesToken: "jeton", coachChanges: [] }),
     );
     const client = makeClient();
     const wrapper = wrapperFor(client);
@@ -705,6 +668,35 @@ describe("planning queries — useScheduleExport : le polling ne retient que l'U
 
       expect(download).toHaveBeenCalledTimes(1);
       expect(download).toHaveBeenCalledWith(cochee, "mon-planning.pdf");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * Lot 2 PR 4 — le crédit du PDF se prend quand le fichier est LIVRÉ (dans le worker), plus à la
+   * demande : une fois le fichier téléchargé, l'écran relit le solde (`["me"]`) — sinon la pastille
+   * resterait sur le solde d'avant l'export.
+   */
+  it("PDF livré → le solde de crédits se relit", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = makeClient();
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      vi.mocked(planningApi.exportSchedulePdf).mockResolvedValue({});
+      vi.mocked(planningApi.getSchedule).mockResolvedValueOnce(completed("/api/schedules/sched-1/export-pdf/schedule-sched-1-all.pdf"));
+
+      const { result } = renderHook(() => useScheduleExport("sched-1", "mon-planning"), { wrapper: wrapperFor(client) });
+
+      let finished!: Promise<void>;
+      await act(async () => {
+        finished = result.current.run("pdf", null);
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      await finished;
+
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["me"] });
     } finally {
       vi.useRealTimers();
     }

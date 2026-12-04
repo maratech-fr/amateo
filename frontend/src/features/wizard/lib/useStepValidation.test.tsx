@@ -1,7 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Reservation, Team, Venue, VenueTrainingSlot } from "../api";
+import type { Reservation, VenueTrainingSlot } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { computeReservationWarnings, useStepValidation } from "./useStepValidation";
 import { useWizardStore } from "../store";
 
@@ -24,27 +26,36 @@ vi.mock("@/features/cockpit/queries", () => ({
   // non résolu (planId null), comme dans le vrai code.
   usePeriodAnchor: (entryId: string | null) =>
     null === entryId
-      ? { state: "base", planId: null }
+      ? { state: "absent", planId: null }
       : anchorState.failed
         ? { state: "failed", planId: null, retry: () => {} }
         : anchorState.absent
           ? { state: "absent", planId: null }
           : { state: "period", planId: "plan-1" },
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
 }));
 vi.mock("../queries", () => ({
-  useWizardTeams: () => ({ data: [{ id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 1, isActive: true }], isLoading: false }),
-  useWizardVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true }], isLoading: false }),
   useVenueSlots: () => ({ data: [], isLoading: false }),
-  useWizardCoaches: () => ({ data: [{ id: "co1", firstName: "Ana", lastName: "A", email: null, isEmployee: true, isActive: true }], isLoading: false }),
-  useWizardTeamCoaches: () => ({ data: [] }),
-  useWizardCoachPlayers: () => ({ data: [] }),
   useConstraintValidation: () => ({ data: undefined, isLoading: false }),
   useReservations: () => ({ data: [] }),
   useSharedTrainingBlocks: () => ({ data: [] }),
   usePeriodSlots: () => ({ data: periodSlotsState.data, isLoading: periodSlotsState.isLoading, isError: periodSlotsState.isError }),
   useVenuePeriodOverrides: () => ({ data: [], isError: false }),
   useTeamPeriodOverrides: () => ({ data: [], isError: teamOverridesState.isError }),
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoaches: () => ({ data: [{ id: "co1", firstName: "Ana", lastName: "A", email: null, isEmployee: true, isActive: true }], isLoading: false }),
+  useTeamCoaches: () => ({ data: [] }),
+  useCoachPlayers: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({ data: [{ id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 1, isActive: true }], isLoading: false }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v1", name: "Gymnase A", color: null, canSplit: false, isActive: true, externalLabels: [] }], isLoading: false }),
 }));
 
 const periodSlotsState: { data: unknown[] | undefined; isLoading: boolean; isError: boolean } = { data: [], isLoading: false, isError: false };
@@ -59,11 +70,10 @@ const team = (id: string, name: string, sessionsPerWeek: number): Team => ({
   gender: null,
   level: null,
   sessionsPerWeek,
-  isActive: true,
   maxSessionsPerDay: 1,
 });
 
-const venue = (id: string, name: string, canSplit: boolean): Venue => ({ id, name, color: null, canSplit, isActive: true });
+const venue = (id: string, name: string, canSplit: boolean): Venue => ({ id, name, color: null, canSplit, externalLabels: [] });
 
 const slot = (venueId: string, dayOfWeek: number, startTime: string, capacity: number): VenueTrainingSlot => ({
   id: `${venueId}-${dayOfWeek}-${startTime}`,

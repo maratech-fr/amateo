@@ -5,20 +5,87 @@ import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirm } from "./delete-confirm";
 
 describe("DeleteConfirm", () => {
-  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], slotsInForce: 0, placedFixtures: 0, declaredFixtures: 0, ...over });
+  const impact = (over = {}) => ({ blocked: false, reason: null, lines: [], plans: [], placedFixtures: 0, declaredFixtures: 0, playedFixtures: 0, strong: false, confirmToken: "", lockedSessions: [], ...over });
+
+  /**
+   * Lot 6, PR 2 (ligne 9 du plan) — une suppression FORTE (le serveur dit `strong`) ne se confirme qu'après avoir écrit
+   * « supprimer » ; la confirmation renvoie le jeton de l'annonce affichée, que le serveur exige
+   * (jumeau serveur : `backend/tests/Api/StrongDeletionTest.php`).
+   */
+  it("une suppression forte n'est confirmable qu'une fois « supprimer » écrit, et confirme avec le jeton de l'annonce", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    render(
+      <DeleteConfirm
+        open
+        entityName="SM1"
+        impact={impact({ strong: true, confirmToken: "jeton-sm1", lines: [{ key: "team_fixture", count: 3, one: "match", many: "matchs" }] })}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const confirm = screen.getByRole("button", { name: "Supprimer" });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByRole("textbox"), "supprime");
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByRole("textbox"), "r");
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith("jeton-sm1");
+  });
+
+  /** Lot 6, PR 2 (détail tranché 2) — une suppression qui n'emporte rien se confirme d'un clic, sans mot à écrire. */
+  it("une suppression simple n'a pas de mot à écrire : confirmer est permis d'emblée", async () => {
+    const onConfirm = vi.fn();
+    render(<DeleteConfirm open entityName="Lou" impact={impact({ strong: false, confirmToken: "jeton-lou" })} onConfirm={onConfirm} onCancel={vi.fn()} />);
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
+  /**
+   * Bulle, PR 2 (ligne 9 du plan, ADR-0008 décision 4) — avant une suppression, la fenêtre liste CHAQUE planning touché
+   * servi par le serveur (`plans`), période terminée comprise et dite terminée ; elle ne parle plus du seul planning
+   * « en vigueur ». La liste vient du serveur (jumeau : `backend/tests/Integration/Service/DeletionImpactParityTest.php`).
+   */
+  it("liste chaque planning touché servi par le serveur, une période terminée dite terminée", () => {
+    render(
+      <DeleteConfirm
+        open
+        entityName="Gymnase Nord"
+        impact={impact({
+          plans: [
+            { planId: "p-season", name: "Planning de la saison", finished: false, sessions: 6, settings: 1, rules: 0 },
+            { planId: "p-feb", name: "Vacances de février", finished: false, sessions: 2, settings: 0, rules: 0 },
+            { planId: "p-xmas", name: "Vacances de Noël", finished: true, sessions: 3, settings: 0, rules: 0 },
+          ],
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const christmas = screen.getByText(/Vacances de Noël/);
+    const february = screen.getByText(/Vacances de février/);
+    expect(screen.getByText(/Planning de la saison/).closest("li")).not.toBeNull();
+    expect(christmas.closest("li")?.textContent).toMatch(/terminé/);
+    expect(february.closest("li")?.textContent).not.toMatch(/terminé/);
+    expect(screen.queryByText(/en vigueur/)).not.toBeInTheDocument();
+  });
 
   /**
    * P3-16 — les comptes ET les libellés viennent du serveur : une famille ajoutée à la
    * cascade s'affiche d'office, au lieu de disparaître faute de traduction côté écran.
    */
-  it("affiche l'impact SERVEUR, la casse du planning en vigueur et l'alerte fédération", () => {
+  it("affiche l'impact SERVEUR et l'alerte fédération", () => {
     render(
       <DeleteConfirm
         open
         entityName="Matéo"
         impact={impact({
           lines: [{ key: "venue_slot", count: 12, one: "créneau de disponibilité", many: "créneaux de disponibilité" }],
-          slotsInForce: 6,
           placedFixtures: 5,
           declaredFixtures: 2,
         })}
@@ -28,9 +95,8 @@ describe("DeleteConfirm", () => {
     );
 
     expect(screen.getByText(/12 créneaux de disponibilité/)).toBeInTheDocument();
-    expect(screen.getByText(/planning/i)).toBeInTheDocument();
     // P4-270 — les matchs placés redeviennent « à placer », dont le sous-ensemble déclaré.
-    expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
+    expect(screen.getByText(/5 matchs prévus dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();
   });
 
@@ -44,7 +110,7 @@ describe("DeleteConfirm", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText(/1 match placé dans ce gymnase redeviendra/)).toBeInTheDocument();
+    expect(screen.getByText(/1 match prévu dans ce gymnase redeviendra/)).toBeInTheDocument();
     expect(screen.getByText(/Dont 1 déjà déclaré,/)).toBeInTheDocument();
   });
 
@@ -58,7 +124,7 @@ describe("DeleteConfirm", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText(/3 matchs placés dans ce gymnase redeviendront/)).toBeInTheDocument();
+    expect(screen.getByText(/3 matchs prévus dans ce gymnase redeviendront/)).toBeInTheDocument();
     expect(screen.queryByText(/déclaré/)).not.toBeInTheDocument();
   });
 
@@ -80,7 +146,7 @@ describe("DeleteConfirm", () => {
       />,
     );
     // La phrase dédiée est là…
-    expect(screen.getByText(/5 matchs placés dans ce gymnase/)).toBeInTheDocument();
+    expect(screen.getByText(/5 matchs prévus dans ce gymnase/)).toBeInTheDocument();
     expect(screen.getByText(/déjà déclarés/)).toBeInTheDocument();
     // …et la puce cascade des mêmes matchs a DISPARU (pas de redite).
     expect(screen.queryByText(/qui perdront leur salle/)).not.toBeInTheDocument();

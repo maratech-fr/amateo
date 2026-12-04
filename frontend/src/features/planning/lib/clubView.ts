@@ -3,7 +3,8 @@ import { compareNamesFr } from "@/shared/lib/nameOrder";
 import { compareTeamsByRank, groupTeamsByTier, type TeamLike, tierGroupLabel, type TierLike } from "@/shared/lib/teamTiers";
 import { formatMinutes } from "@/shared/lib/time";
 
-import type { LockOrigin, Slot, Team } from "../api";
+import type { LockOrigin, Slot } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { type Lookups, parseTimeToMinutes } from "./grid";
 
 /**

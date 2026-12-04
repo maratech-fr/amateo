@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 import type { Page } from "./fixtures";
-import { isoLocal, loginSeededClub, schoolHolidayWindows, settleVeil, sweepCalendarEntriesTitled, watchFailedApiCalls } from "./support";
+import { deleteCalendarEntryConfirmed, isoLocal, loginSeededClub, schoolHolidayWindows, settleVeil, sweepCalendarEntriesTitled, watchFailedApiCalls } from "./support";
 
 /**
  * **Prolonger une fermeture À TRAVERS les vacances depuis « Tous les plannings » (PR2).**
@@ -16,9 +16,8 @@ import { isoLocal, loginSeededClub, schoolHolidayWindows, settleVeil, sweepCalen
  * à date P4-353) : la fenêtre d'origine finit JUSTE AVANT une vacance future, et on la prolonge
  * APRÈS cette vacance → le serveur insère la pause de vacances et fait NAÎTRE des copies de part et
  * d'autre. Le décor (entrée + plan transcrit du socle + version VALIDÉE) est monté par l'API, puis
- * NETTOYÉ en `finally` — leçon Behat PR1 : une fermeture aux plans VALIDÉS ne se supprime pas sans
- * DÉPOINTER d'abord (reopen de la version pointée), sinon la cascade refuse. Idempotent, aucun
- * résidu dans amateo_dev.
+ * NETTOYÉ en `finally` — une fermeture aux plans VALIDÉS ne se supprime qu'avec le jeton de son
+ * annonce (lot 6, PR 9), sinon la cascade refuse. Idempotent, aucun résidu dans amateo_dev.
  */
 
 const TITLE = "Fermeture e2e à prolonger";
@@ -117,9 +116,8 @@ async function createValidatedClosure(page: Page, win: ExtendWindow): Promise<st
 }
 
 /**
- * Nettoyage idempotent (leçon Behat PR1) : chaque plan de la fermeture (racine + segments NÉS) peut
- * pointer une version VALIDÉE. On DÉPOINTE d'abord (reopen de `chosenScheduleId`), puis on supprime
- * chaque entrée de calendrier — sinon la cascade refuse de retirer une fermeture aux plans validés.
+ * Nettoyage idempotent : chaque plan de la fermeture (racine + segments NÉS) peut pointer une version
+ * VALIDÉE — chaque entrée de calendrier se supprime donc avec le jeton de son annonce (lot 6, PR 9).
  */
 async function cleanupClosure(page: Page): Promise<void> {
   const res = await page.request.get("/api/schedule_plans");
@@ -127,16 +125,11 @@ async function cleanupClosure(page: Page): Promise<void> {
     return;
   }
   const body = await res.json();
-  const plans = (Array.isArray(body) ? body : (body.member ?? body["hydra:member"] ?? [])) as { calendarEntryId?: string | null; chosenScheduleId?: string | null; closureTitle?: string; name?: string }[];
+  const plans = (Array.isArray(body) ? body : (body.member ?? body["hydra:member"] ?? [])) as { calendarEntryId?: string | null; closureTitle?: string; name?: string }[];
   const mine = plans.filter((p) => TITLE === p.closureTitle || (p.name ?? "").includes(TITLE));
   for (const p of mine) {
-    if ("string" === typeof p.chosenScheduleId && "" !== p.chosenScheduleId) {
-      await page.request.post(`/api/schedules/${p.chosenScheduleId}/reopen`, { headers: { "Content-Type": "application/json" }, data: { confirmDeleteOverlays: true } }).catch(() => undefined);
-    }
-  }
-  for (const p of mine) {
     if ("string" === typeof p.calendarEntryId && "" !== p.calendarEntryId) {
-      await page.request.delete(`/api/calendar_entries/${p.calendarEntryId}`).catch(() => undefined);
+      await deleteCalendarEntryConfirmed(page, p.calendarEntryId).catch(() => undefined);
     }
   }
   // La racine devenue MÈRE DÉCOUPÉE par l'élargissement n'a plus de plan : le balayage par plans la

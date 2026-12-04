@@ -9,16 +9,18 @@ use App\Entity\PriorityTier;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
-use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Enum\Gender;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\Basketball\FfbbApiClient;
 use App\Service\Basketball\FfbbEngagementReader;
 use App\Service\Basketball\FfbbTeamImporter;
 use App\Service\Basketball\TeamCreationSuggester;
 use App\Service\PlanEntitlements;
 use App\Service\SeasonResolver;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -50,6 +52,7 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 #[Group('integration')]
 final class FfbbTeamImporterTest extends KernelTestCase
 {
+    use SubscribesClub;
     use TenantGucTrait;
 
     private const CLUB_CODE = 'ARA0069036';
@@ -75,7 +78,7 @@ final class FfbbTeamImporterTest extends KernelTestCase
         self::assertSame($this->tierIdForLabel('S'), $sm1->getPriorityTierId(), 'senior n°1 → rang S (règle FBI, jamais le niveau PN d\'office)');
         self::assertSame('NATIONAL', $sm1->getLevel()?->value, 'le level décodé est stocké');
         self::assertSame(Gender::M, $sm1->getGender(), 'genre structuré « Masculin » → M');
-        self::assertSame(2, $sm1->getSessionsPerWeek(), 'décision fondateur : 2 séances par défaut');
+        self::assertSame(2, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$sm1->getId()])[$sm1->getId()]->getSessionsPerWeek(), 'décision fondateur : 2 séances par défaut');
 
         // U13M1 — jeune « RMU13 Brassage », structuré VIDE : tout vient du code (R/M/U13). Jeune n°1 → A.
         $u13 = $this->teamNamed('U13M1');
@@ -120,6 +123,8 @@ final class FfbbTeamImporterTest extends KernelTestCase
             ->setSportCategoryId($this->categoryId('Senior'))->setName('Ma saisie')->setPriorityTierId(1);
         $this->em->persist($existing);
         $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($existing->getSeasonId());
+        $this->em->flush();
 
         self::assertSame(0, $this->buildImporter()->importEngagedTeams($this->club));
         self::assertCount(1, $this->em->getRepository(Team::class)->findBy(['clubId' => $this->club->getId()]));
@@ -127,16 +132,13 @@ final class FfbbTeamImporterTest extends KernelTestCase
     }
 
     /**
-     * Grille 20 / 34 / 35+ : un club VIDE en offre Club qui importe 36 engagements n'en crée que 34
-     * (le cap Club) — le reste est sauté en silence (décision fondateur : comportement inchangé).
+     * Un club VIDE au palier 2 de l'offre complète qui importe 36 engagements n'en crée que 34 (le
+     * plafond du palier) — le reste est sauté en silence (décision fondateur : comportement inchangé).
      */
-    public function testAClubOfferImportsUpToItsCapOf34(): void
+    public function testAPalier2ClubImportsUpToItsCapOf34(): void
     {
         $this->seedPriorityTiers();
-        $plan = $this->em->getRepository(SubscriptionPlan::class)->findOneBy(['code' => 'club']);
-        self::assertInstanceOf(SubscriptionPlan::class, $plan);
-        $this->club->setPlanId($plan->getId())->setPaidSeasonYear(SeasonResolver::seasonYear(new DateTimeImmutable));
-        $this->em->flush();
+        $this->subscribeClub($this->club->getId(), SeasonResolver::seasonYear(new DateTimeImmutable), 'complete', 'palier-2');
 
         $engagements = [];
         for ($i = 1; $i <= 36; ++$i) {
@@ -144,7 +146,7 @@ final class FfbbTeamImporterTest extends KernelTestCase
                 'idCompetition' => ['id' => 'C-DMS', 'code' => 'DMS', 'nom' => 'Départementale masculine seniors'], 'idPoule' => ['id' => 'P-DMS', 'nom' => 'Poule A']];
         }
 
-        self::assertSame(34, $this->buildImporter($engagements)->importEngagedTeams($this->club), 'l\'offre Club importe jusqu\'à 34 équipes');
+        self::assertSame(34, $this->buildImporter($engagements)->importEngagedTeams($this->club), 'le palier 2 importe jusqu\'à 34 équipes');
         self::assertCount(34, $this->em->getRepository(Team::class)->findBy(['clubId' => $this->club->getId()]));
     }
 
@@ -167,6 +169,7 @@ final class FfbbTeamImporterTest extends KernelTestCase
             ->setStatus(SeasonStatus::ACTIVE)->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $sport = (new Sport)->setName('Basket ' . $uid)->setSlug('basket-' . $uid)->setIsActive(true);
         $this->em->persist($sport);
@@ -239,7 +242,7 @@ final class FfbbTeamImporterTest extends KernelTestCase
         $api = new FfbbApiClient($http);
         $reader = new FfbbEngagementReader($api);
 
-        return new FfbbTeamImporter($this->em, $reader, self::getContainer()->get(SeasonResolver::class), new NullLogger, self::getContainer()->get(PlanEntitlements::class), self::getContainer()->get(TeamCreationSuggester::class));
+        return new FfbbTeamImporter($this->em, $reader, self::getContainer()->get(SeasonResolver::class), new NullLogger, self::getContainer()->get(PlanEntitlements::class), self::getContainer()->get(TeamCreationSuggester::class), self::getContainer()->get(PlanComposition::class));
     }
 
     private function teamNamed(string $name): Team

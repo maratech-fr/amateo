@@ -17,29 +17,30 @@ import { TeamSelect } from "@/shared/components/ui/team-select";
 import { VenueSelect } from "@/shared/components/ui/venue-select";
 import { DAYS, dayLabelLong } from "@/shared/lib/days";
 import { readFailed } from "@/shared/lib/readState";
+import type { ActiveRuleIntensity } from "@/shared/lib/ruleIntensity";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
-import { useMe } from "@/shared/session/queries";
+import { useMe, useWorkingSeason } from "@/shared/session/queries";
 import { ReadOnlyNotice } from "@/shared/session/ReadOnlyNotice";
 
-import type { ClubLeagueWindow, ClubLeagueWindowInput, Coach, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, MatchRuleType, PriorityTier, Team, Venue } from "./api";
+import type { ClubLeagueWindow, ClubLeagueWindowInput, LeagueWindowLevel, MatchConstraint, MatchConstraintInput, PriorityTier } from "./api";
+import { type Coach, useCoaches, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
 import { clockLabel, clubRuleLabel } from "./lib/clubRuleLabel";
 import { LeagueSuggestions } from "./LeagueSuggestions";
 import { MATCHES_TEXTS } from "./texts";
 import {
   useClubLeagueWindows,
-  useCoaches,
   useCreateClubLeagueWindow,
   useCreateMatchConstraint,
   useDeleteClubLeagueWindow,
   useDeleteMatchConstraint,
+  useLeagueWindows,
   useMatchConstraintCoherence,
   useMatchConstraints,
   usePriorityTiers,
-  useTeamCoaches,
-  useTeams,
   useUpdateClubLeagueWindow,
   useUpdateMatchConstraint,
-  useVenues,
 } from "./queries";
 
 /**
@@ -134,6 +135,23 @@ const GENDER_LABEL = new Map(GENDERS.map((g) => [g.value, g.label]));
  */
 function LeagueSection() {
   const windows = useClubLeagueWindows();
+  // Le repli de ligue est décidé par le SERVEUR (`leagueFallback`) : l'écran l'affiche, il ne le
+  // redérive pas. Lecture annexe : son échec ne masque pas la copie club.
+  const leagueFallback = useLeagueWindows().data?.leagueFallback ?? null;
+  // « J'ai vérifié » : retenu dans CE navigateur, par club, saison et ligue de référence (un autre
+  // poste revoit le bandeau ; une autre saison ou une autre ligue de référence aussi).
+  const clubId = useMe().data?.club?.id;
+  const seasonId = useWorkingSeason()?.id;
+  const fallbackKey =
+    null === leagueFallback || undefined === clubId || undefined === seasonId ? null : `league-fallback-checked-${clubId}-${seasonId}-${leagueFallback.referenceLeagueLabel}`;
+  const [checkedKey, setCheckedKey] = useState<string | null>(null);
+  const fallbackChecked = null !== fallbackKey && (checkedKey === fallbackKey || null !== window.localStorage.getItem(fallbackKey));
+  const markFallbackChecked = () => {
+    if (null !== fallbackKey) {
+      window.localStorage.setItem(fallbackKey, "1");
+      setCheckedKey(fallbackKey);
+    }
+  };
 
   if (readFailed(windows)) {
     return <LoadErrorHint onRetry={() => void windows.refetch()} />;
@@ -146,6 +164,16 @@ function LeagueSection() {
 
   return (
     <div className="flex flex-col gap-3">
+      {null !== leagueFallback && !fallbackChecked ? (
+        <NoticeBanner tone="accent" role="status" message={MATCHES_TEXTS.leagueFallbackNotice(leagueFallback.referenceLeagueLabel)}>
+          <div className="flex justify-end">
+            <Button size="sm" variant="outline" onClick={markFallbackChecked}>
+              {MATCHES_TEXTS.leagueFallbackChecked}
+            </Button>
+          </div>
+        </NoticeBanner>
+      ) : null}
+
       <p className="text-sm text-muted-foreground">
         Les fenêtres de coup d'envoi imposées par la ligue, copiées pour votre club — vous pouvez les corriger, en ajouter ou en retirer. Le
         placement des matchs et le radar suivent cette copie.
@@ -332,7 +360,7 @@ function AddLeagueWindowRow() {
 
 // ── Section Club (P4-272 ③) ──────────────────────────────────────────────────
 
-const RULE_TYPES: { value: MatchRuleType; label: string }[] = [
+const RULE_TYPES: { value: ActiveRuleIntensity; label: string }[] = [
   { value: "HARD", label: "Obligatoire" },
   { value: "PREFERRED", label: "Préférée" },
 ];
@@ -340,7 +368,7 @@ const RULE_TYPES: { value: MatchRuleType; label: string }[] = [
 const RULE_TYPE_LABEL = new Map(RULE_TYPES.map((t) => [t.value, t.label]));
 
 interface ClubRuleDraft {
-  ruleType: MatchRuleType;
+  ruleType: ActiveRuleIntensity;
   daysOfWeek: number[];
   /** "" = borne ouverte de ce côté. */
   kickoffMin: string;
@@ -428,7 +456,7 @@ function RuleFields({ draft, set, idLabel, actions }: { draft: ClubRuleDraft; se
     <div className="flex w-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <DayMultiPicker legend={`Jours (${idLabel})`} value={draft.daysOfWeek} onChange={(daysOfWeek) => set({ daysOfWeek })} />
-        <Select aria-label="Type" value={draft.ruleType} onChange={(e) => set({ ruleType: e.target.value as MatchRuleType })}>
+        <Select aria-label="Type" value={draft.ruleType} onChange={(e) => set({ ruleType: e.target.value as ActiveRuleIntensity })}>
           {RULE_TYPES.map((t) => (
             <option key={t.value} value={t.value}>
               {t.label}

@@ -6,30 +6,32 @@ namespace App\Entity;
 
 use App\Enum\VenueTravelTimeSource;
 use App\Repository\VenueTravelTimeRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
 /**
- * Un barème de trajet ENTRE DEUX GYMNASES du club (P2-53 RMM-8 — « la matrice de
- * temps de trajet »). Deux minutes par paire : le temps ACCEPTABLE en VOITURE
- * (`drivingMinutes`) et en mode NON VÉHICULÉ (`walkingMinutes`) — c'est la réalité
- * terrain que le gestionnaire connaît, appliquée par le solveur selon que le coach
- * est véhiculé ou non. ⚠ Le mode non véhiculé est désormais le VÉLO / la TROTTINETTE
- * (décision fondateur 2026-09-30) : le champ garde son nom technique `walkingMinutes`,
- * seul son SENS change (barème « à vélo », plus « à pied »).
+ * Le temps de trajet entre deux GYMNASES d'une saison. Deux minutes par couple : le temps ACCEPTABLE en
+ * voiture (`drivingMinutes`) et en mode non véhiculé (`walkingMinutes` — vélo ou trottinette, le nom
+ * technique reste), appliqués par le solveur selon que le coach est véhiculé ou non.
  *
- * STRUCTURE de club+saison (patron `TeamLink` — pas de `schedulePlanId`, la
- * matrice nourrit tous les plans du club+saison).
+ * Il vit dans sa saison : « Préparer la saison suivante » le recopie entre les gymnases copiés, puis chaque
+ * saison corrige le sien sans toucher l'autre. Il nourrit tous les plans de la saison (pas de plan).
  *
- * SYMÉTRIQUE : le processor normalise venueAId < venueBId (ordre lexical uuid)
- * pour que A–B ≡ B–A, et l'unique en base fait d'un couple UNE ligne. Guids nus,
- * aucune association ORM ni clé étrangère (comme le reste du domaine).
+ * Couple non ordonné, rangé « plus petit identifiant de gymnase d'abord » (`venueAId < venueBId`, contrôle
+ * en base) : A–B ≡ B–A, une ligne par couple, par saison et par club. Deux clés étrangères COMPOSÉES
+ * `(venue_a_id, club_id)` et `(venue_b_id, club_id)` → `venue (id, club_id)`, posées à la main en
+ * migration (invisibles de Doctrine) : un temps ne relie jamais les gymnases de deux clubs. Il part avec
+ * l'un de ses gymnases (cascade de suppression, annoncée).
  *
- * `drivingMinutes`/`walkingMinutes` sont NULLABLES : null = paire jamais
- * renseignée pour ce mode. `drivingSource`/`walkingSource` (AUTO|MANUAL) ne
- * portent une valeur que quand la minute correspondante est renseignée. Une
- * valeur MANUAL n'est JAMAIS écrasée par l'autofill.
+ * Minutes NULLABLES : null = mode jamais renseigné. `drivingSource`/`walkingSource` (AUTO|MANUAL) ne
+ * portent une valeur que quand la minute correspondante est renseignée. Une valeur MANUAL n'est JAMAIS
+ * écrasée par le calcul automatique.
  */
+#[Family(Level::SEASON, cold: [], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: VenueTravelTimeRepository::class)]
 #[ORM\Table(name: 'venue_travel_time')]
 #[ORM\UniqueConstraint(name: 'uniq_venue_travel_time_couple', columns: ['club_id', 'season_id', 'venue_a_id', 'venue_b_id'])]
@@ -60,14 +62,15 @@ class VenueTravelTime implements TenantOwnedInterface
     private string $seasonId;
 
     /**
-     * Invariant: venueAId < venueBId (normalized by the processor).
-     * Explicit column names: Doctrine's underscore strategy would render
-     * `venueAId` as `venue_aid`, not the `venue_a_id` the migration creates.
+     * Invariant : venueAId < venueBId ({@see setVenues}). Noms de colonne explicites : la stratégie
+     * underscore de Doctrine rendrait `venue_aid`.
      */
     #[ORM\Column(name: 'venue_a_id', type: 'guid')]
+    #[RefersTo(Venue::class, OnDelete::DELETE)]
     private string $venueAId;
 
     #[ORM\Column(name: 'venue_b_id', type: 'guid')]
+    #[RefersTo(Venue::class, OnDelete::DELETE)]
     private string $venueBId;
 
     #[ORM\Column(name: 'driving_minutes', type: 'smallint', nullable: true)]
@@ -84,22 +87,24 @@ class VenueTravelTime implements TenantOwnedInterface
 
     public function __construct()
     {
-        $this->id = $this->newUuid();
+        $bytes = random_bytes(16);
+        $bytes[6] = \chr((\ord($bytes[6]) & 0x0F) | 0x40);
+        $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
+        $this->id = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
         $now = new DateTimeImmutable;
         $this->createdAt = $now;
         $this->updatedAt = $now;
     }
 
+    /** Le couple de deux gymnases d'une saison, rangé plus petit identifiant d'abord. */
+    public static function between(string $clubId, string $seasonId, string $venueX, string $venueY): self
+    {
+        return (new self)->setClubId($clubId)->setSeasonId($seasonId)->setVenues($venueX, $venueY);
+    }
+
     public function getId(): string
     {
         return $this->id;
-    }
-
-    public function setId(string $id): self
-    {
-        $this->id = $id;
-
-        return $this;
     }
 
     public function getVersion(): int
@@ -112,23 +117,9 @@ class VenueTravelTime implements TenantOwnedInterface
         return $this->createdAt;
     }
 
-    public function setCreatedAt(DateTimeImmutable $createdAt): self
-    {
-        $this->createdAt = $createdAt;
-
-        return $this;
-    }
-
     public function getUpdatedAt(): DateTimeImmutable
     {
         return $this->updatedAt;
-    }
-
-    public function setUpdatedAt(DateTimeImmutable $updatedAt): self
-    {
-        $this->updatedAt = $updatedAt;
-
-        return $this;
     }
 
     #[ORM\PreUpdate]
@@ -166,21 +157,15 @@ class VenueTravelTime implements TenantOwnedInterface
         return $this->venueAId;
     }
 
-    public function setVenueAId(string $venueAId): self
-    {
-        $this->venueAId = $venueAId;
-
-        return $this;
-    }
-
     public function getVenueBId(): string
     {
         return $this->venueBId;
     }
 
-    public function setVenueBId(string $venueBId): self
+    /** Pose le couple, rangé plus petit identifiant de gymnase d'abord (A–B ≡ B–A). */
+    public function setVenues(string $venueX, string $venueY): self
     {
-        $this->venueBId = $venueBId;
+        [$this->venueAId, $this->venueBId] = strcmp($venueX, $venueY) > 0 ? [$venueY, $venueX] : [$venueX, $venueY];
 
         return $this;
     }
@@ -231,14 +216,5 @@ class VenueTravelTime implements TenantOwnedInterface
         $this->walkingSource = $walkingSource;
 
         return $this;
-    }
-
-    private function newUuid(): string
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = \chr((\ord($bytes[6]) & 0x0F) | 0x40);
-        $bytes[8] = \chr((\ord($bytes[8]) & 0x3F) | 0x80);
-
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 }

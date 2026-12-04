@@ -10,10 +10,13 @@ import { Input } from "@/shared/components/ui/input";
 import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { Spinner } from "@/shared/components/ui/spinner";
 import { frDateShortNoYear, frDateWeekdayNoYear } from "@/shared/lib/date";
+import { dayLabelLong } from "@/shared/lib/days";
+import { formatMinutes } from "@/shared/lib/time";
 import type { ReadState } from "@/shared/lib/readState";
 
-import type { Conflict, Fixture, PlaceFixtureInput, TeamMatchHabit, Venue, VenueClosure, VenueMatchWindow } from "./api";
-import { isInEnvelope, isoWeekday } from "./lib/envelope";
+import type { Conflict, Fixture, PlaceFixtureInput, TeamMatchHabit, VenueClosure, VenueMatchWindow } from "./api";
+import type { Venue } from "@/shared/structure/venues";
+import { CUP_KICKOFF_MAX, CUP_KICKOFF_MIN, cupKickoffInside, isFriendlyFixture, isInEnvelope, isoWeekday, timeToMinutes } from "./lib/envelope";
 import type { EnvelopeResult } from "./lib/envelope";
 import { FIXTURE_STATUS_LABEL } from "./lib/fixtureStatusLabel";
 import { applicableWindows, dateInsideClosure, hasWeeklyAccess, matchVenueIds, proposedOpeningRange, venueAccessError } from "./lib/matchAccess";
@@ -82,8 +85,32 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** La règle d'une coupe (lot 7, PR 4b) : samedi ou dimanche au choix le week-end, date imposée en semaine, coup d'envoi 08:00–21:00. */
+function CupHint({ matchDate, kickoff }: { matchDate: string; kickoff: string }) {
+  const min = formatMinutes(timeToMinutes(CUP_KICKOFF_MIN));
+  const max = formatMinutes(timeToMinutes(CUP_KICKOFF_MAX));
+  if ("" !== kickoff && !cupKickoffInside(kickoff)) {
+    return (
+      <p className="flex items-start gap-1 text-xs text-warning">
+        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        {MATCHES_TEXTS.panelCupOut(min, max)}
+      </p>
+    );
+  }
+  const day = isoWeekday(matchDate);
+  return (
+    <p className="flex items-start gap-1 text-xs text-muted-foreground">
+      <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      {6 === day || 7 === day ? MATCHES_TEXTS.panelCupWeekend(dayLabelLong(6), dayLabelLong(7), min, max) : MATCHES_TEXTS.panelCupWeekday(min, max)}
+    </p>
+  );
+}
+
 /** Envelope guidance line: HARD when the team maps, advisory reference otherwise. */
-function EnvelopeHint({ envelope, kickoff }: { envelope: EnvelopeResult; kickoff: string }) {
+function EnvelopeHint({ envelope, kickoff, matchDate }: { envelope: EnvelopeResult; kickoff: string; matchDate: string }) {
+  if (true === envelope.cup) {
+    return <CupHint matchDate={matchDate} kickoff={kickoff} />;
+  }
   if (envelope.mapped && envelope.holiday) {
     return (
       <p className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -176,7 +203,7 @@ export function PlacementPanel({
   // sur une lecture en cours / en échec).
   // Y restent toujours le gymnase du match (jamais remplacé en silence) et ceux qu'une ouverture
   // accueille ce jour-là.
-  const isFriendly = null === fixture.competitionId;
+  const isFriendly = isFriendlyFixture(fixture);
   const adopted = hasWeeklyAccess(matchWindows);
   const isHoliday = holidays.includes(fixture.matchDate);
   const matchIds = matchVenueIds(matchWindows);
@@ -222,7 +249,7 @@ export function PlacementPanel({
   const validated = "VALIDATED" === fixture.status;
   const locked = placed && "SOLVER" !== fixture.placementSource;
 
-  // Un amical (competitionId null) n'obéit à aucune enveloppe ligue ni à aucun
+  // Un amical (compétition amicale) n'obéit à aucune enveloppe ligue ni à aucun
   // créneau de match (P4-193, fondateur 2026-09-10) : son placement est LIBRE. Le
   // gymnase indisponible reste le seul refus dur — pour tout le monde.
   const hasKickoff = "" !== kickoff;
@@ -301,7 +328,8 @@ export function PlacementPanel({
           </div>
         ) : (
           <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
-            {placed ? (
+            {/* Lot 7, PR 6b : un match que la fédération ne suit pas (`fbiTracked: false`) s'arrête à « Placé ». */}
+            {placed && false !== fixture.fbiTracked ? (
               <Button variant="outline" size="sm" disabled={busy} className="border-success/40 text-success hover:bg-success/10" onClick={onSubmit}>
                 <Check className="size-3.5" />
                 {MATCHES_TEXTS.panelMarkSubmitted}
@@ -336,7 +364,7 @@ export function PlacementPanel({
                 {MATCHES_TEXTS.panelHabit(habit.kickoffTime, null !== habit.venueId ? (venues.find((v) => v.id === habit.venueId)?.name ?? "?") : null)}
               </p>
             ) : null}
-            {hasKickoff ? <EnvelopeHint envelope={envelope} kickoff={kickoff} /> : null}
+            {hasKickoff || true === envelope.cup ?<EnvelopeHint envelope={envelope} kickoff={kickoff} matchDate={fixture.matchDate} /> : null}
             {/* D2 — le geste s'appuie sur quatre lectures du club (accès match,
                 indisponibilités, fermetures du calendrier, enveloppe ligue). Tant qu'elles ne sont pas prêtes,
                 le placement est SUSPENDU : un échec ne doit jamais se lire « aucune
@@ -377,7 +405,8 @@ export function PlacementPanel({
             </Button>
 
             {placed ? (
-              <div className="grid grid-cols-2 gap-1.5">
+              // Une colonne : en demi-largeur, « Rendre au système » débordait de son bouton.
+              <div className="flex flex-col gap-1.5">
                 <Button variant="outline" size="sm" disabled={busy} onClick={onUnplace}>
                   <Undo2 className="size-3.5" />
                   {MATCHES_TEXTS.panelUnplace}
@@ -392,7 +421,7 @@ export function PlacementPanel({
                   {locked ? <LockOpen className="size-3.5" /> : <Lock className="size-3.5" />}
                   {locked ? MATCHES_TEXTS.panelUnlock : MATCHES_TEXTS.panelLock}
                 </Button>
-                <Button variant="outline" size="sm" disabled={busy} className="col-span-2" onClick={onStartSwap}>
+                <Button variant="outline" size="sm" disabled={busy} onClick={onStartSwap}>
                   <ArrowLeftRight className="size-3.5" />
                   {MATCHES_TEXTS.panelSwap}
                 </Button>
@@ -400,11 +429,20 @@ export function PlacementPanel({
             ) : null}
 
             <div className="grid grid-cols-2 gap-1.5 border-t border-border pt-2">
-              <Button variant="outline" size="sm" disabled={busy} onClick={onEdit}>
-                <Pencil className="size-3.5" />
-                {MATCHES_TEXTS.panelEdit}
-              </Button>
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              {/* Un match suivi par la fédération ne se modifie pas à la main (refusé par le serveur) ; il se supprime. */}
+              {false === fixture.fbiTracked ? (
+                <Button variant="outline" size="sm" disabled={busy} onClick={onEdit}>
+                  <Pencil className="size-3.5" />
+                  {MATCHES_TEXTS.panelEdit}
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                className={false === fixture.fbiTracked ? undefined : "col-span-2"}
+                onClick={() => setConfirmDelete(true)}
+              >
                 <Trash2 className="size-3.5" />
                 {MATCHES_TEXTS.panelDelete}
               </Button>

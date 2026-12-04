@@ -26,10 +26,17 @@ use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
 use App\Enum\SeasonStatus;
 use App\Exception\ImportRejectedException;
+use App\Matches\CompetitionClassifier;
+use App\Matches\CompetitionRegistry;
+use App\Matches\FederalFollowUp;
+use App\Plans\PlanComposition;
 use App\Repository\FbiIngestionRepository;
 use App\Service\Basketball\VenueLabelNormalizer;
 use App\Service\FbiFixtureImporter;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
@@ -51,6 +58,9 @@ use Throwable;
 #[Group('integration')]
 final class FbiFixtureImporterTest extends KernelTestCase
 {
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private const CLUB_NAME = 'BC Testville';
@@ -135,7 +145,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertSame('SALLE POLYVALENTE', $df2->getFbiVenueLabel());
         self::assertSame('2027-01-30', $df2->getMatchDate()->format('Y-m-d'));
         self::assertSame('LA PERREONNAISE BASKET', $df2->getOpponentLabel());
-        self::assertSame(FixtureStatus::UNPLACED, $df2->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($df2));
 
         // PNM arrives timed (regional matches carry real hours).
         $pnm = $this->em->getRepository(Fixture::class)->findOneBy(['teamId' => $teamB->getId(), 'externalRef' => '101118']);
@@ -177,7 +187,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         ]);
 
         self::assertSame(1, $result['created']);
-        $competition = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $this->team->getId()]);
+        $competition = self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($this->team->getId())[0] ?? null;
         self::assertSame('RMU18 Brassage', $competition?->getName());
         self::assertSame(CompetitionType::BRASSAGE, $competition?->getCompetitionType());
 
@@ -215,6 +225,228 @@ final class FbiFixtureImporterTest extends KernelTestCase
         foreach ($again['divisions'] as $division) {
             self::assertNotNull($division['teamId']);
         }
+    }
+
+    // ── Un dépôt range chaque match sous la bonne équipe (lot 7, PR 3b, ligne 6 du plan) ──────
+    // Logique à cas nommée par le plan (résolution d'une division par ses engagements) ; le scénario
+    // `une-rencontre-importee-dit-si-elle-est-traitee.feature` (deux équipes dans une division) prouve
+    // la promesse de bout en bout.
+
+    /**
+     * Une division neuve jouée par deux équipes donne deux compétitions de même nom, chacune avec l'engagement de son
+     * équipe et son libellé (Q8) ; le re-dépôt du même fichier, sans correspondance, n'ajoute rien.
+     */
+    public function testANewDivisionPlayedByTwoTeamsGivesOneCompetitionPerTeamAndARedepositAddsNothing(): void
+    {
+        $teamTwo = $this->createTeam('U13-2');
+        $rows = [
+            ['D2', 'A1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', ''],
+            ['D2', 'A2', 'BC TESTVILLE - 2', 'AS Y', '03/10/2026', '', ''],
+        ];
+
+        $first = $this->importMapped($rows, [
+            ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 1', 'teamId' => $this->team->getId()],
+            ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 2', 'teamId' => $teamTwo->getId()],
+        ]);
+
+        self::assertSame(2, $first['created']);
+        $engagements = $this->engagementsNamed('D2');
+        $expected = [[$this->team->getId(), 'BC TESTVILLE - 1'], [$teamTwo->getId(), 'BC TESTVILLE - 2']];
+        $actual = array_values($engagements);
+        usort($expected, static fn (array $a, array $b): int => strcmp((string) $a[0], (string) $b[0]));
+        usort($actual, static fn (array $a, array $b): int => strcmp((string) $a[0], (string) $b[0]));
+        self::assertSame($expected, $actual, 'deux compétitions « D2 », un engagement chacune, celui de son équipe et de son libellé');
+        self::assertSame($this->competitionOfTeamNamed($this->team->getId(), 'D2'), $this->fixtureCompetitionAndTeam('A1'), 'le match du libellé « - 1 » est à sa compétition');
+        self::assertSame($this->competitionOfTeamNamed($teamTwo->getId(), 'D2'), $this->fixtureCompetitionAndTeam('A2'), 'le match du libellé « - 2 » est à sa compétition');
+        $counts = $this->matchesCounts();
+
+        $again = $this->importMapped($rows, []);
+
+        self::assertSame(0, $again['created'], 'le re-dépôt ne crée rien');
+        self::assertSame([], $again['unmappedDivisions'], 'chaque libellé retrouve son engagement sans correspondance');
+        self::assertSame($counts, $this->matchesCounts(), 'ni compétition, ni engagement, ni match de plus');
+    }
+
+    /**
+     * Re-dépôt d'un fichier qui ne porte qu'un des deux libellés d'une division jouée par deux engagements de même
+     * nom : l'étiquette de la ligne décide (fin de C34, jamais « la première compétition de ce nom »).
+     */
+    public function testARedepositCarryingOneLabelOfTwoEngagementsGoesToTheEngagementOfThatLabel(): void
+    {
+        $teamTwo = $this->createTeam('U13-2');
+        $this->importMapped([
+            ['D2', 'A1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', ''],
+            ['D2', 'A2', 'BC TESTVILLE - 2', 'AS Y', '03/10/2026', '', ''],
+        ], [
+            ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 1', 'teamId' => $this->team->getId()],
+            ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 2', 'teamId' => $teamTwo->getId()],
+        ]);
+
+        $result = $this->importMapped([
+            ['D2', 'A2', 'BC TESTVILLE - 2', 'AS Y', '03/10/2026', '', ''],
+            ['D2', 'A3', 'BC TESTVILLE - 2', 'AS Z', '10/10/2026', '', ''],
+        ], []);
+
+        self::assertSame(1, $result['created'], 'seul le match neuf est créé');
+        self::assertSame([], $result['unmappedDivisions']);
+        self::assertSame($this->competitionOfTeamNamed($teamTwo->getId(), 'D2'), $this->fixtureCompetitionAndTeam('A3'), 'le match neuf du libellé « - 2 » va à l\'engagement de ce libellé, jamais à la première compétition « D2 »');
+        self::assertSame($this->competitionOfTeamNamed($this->team->getId(), 'D2'), $this->fixtureCompetitionAndTeam('A1'), 'le match de l\'autre équipe, absent du fichier, est intact');
+    }
+
+    /**
+     * Une division connue d'un seul engagement, re-déposée avec deux étiquettes du club (une seconde équipe y entre) :
+     * la seule compétition de ce nom ne prend que les lignes de son libellé — celles de l'autre étiquette sont « à faire
+     * correspondre », jamais rangées sous l'équipe déjà engagée (le cas (1) de la résolution exige une seule étiquette
+     * dans le fichier).
+     */
+    public function testATwoLabelRedepositOfASingleEngagementDivisionLeavesTheNewLabelToBeMatched(): void
+    {
+        $this->importMapped([['D2', 'A1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', '']], [
+            ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 1', 'teamId' => $this->team->getId()],
+        ]);
+        $mine = $this->competitionOfTeamNamed($this->team->getId(), 'D2');
+
+        $result = $this->importMapped([
+            ['D2', 'A1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', ''],
+            ['D2', 'A2', 'BC TESTVILLE - 2', 'AS Y', '03/10/2026', '', ''],
+        ], []);
+
+        self::assertSame(0, $result['created'], 'le match connu ne se recrée pas, celui de la nouvelle étiquette attend sa correspondance');
+        self::assertSame(['D2'], array_column($result['unmappedDivisions'], 'name'), 'la nouvelle étiquette est « à faire correspondre »');
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM fixture WHERE external_ref = ?', ['A2']), 'aucun match de « - 2 » sous l\'équipe de « - 1 »');
+        self::assertSame($mine, $this->fixtureCompetitionAndTeam('A1'), 'le match de « - 1 » reste à son engagement');
+    }
+
+    /**
+     * La correspondance choisie par le dépôt passe avant la résolution par les engagements : une division que les
+     * engagements rangeraient sous une équipe (son libellé y est stocké) va à l'équipe que le gestionnaire désigne dans
+     * ce dépôt, dans la compétition de cette équipe.
+     */
+    public function testTheDepositsOwnMappingWinsOverTheEngagementResolution(): void
+    {
+        $teamTwo = $this->createTeam('U13-2');
+        $this->importMapped([['D2', 'A1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', '']], [
+            ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 1', 'teamId' => $this->team->getId()],
+        ]);
+
+        $result = $this->importMapped([['D2', 'A9', 'BC TESTVILLE - 1', 'AS Z', '10/10/2026', '', '']], [
+            ['division' => 'D2', 'fbiTeamLabel' => null, 'teamId' => $teamTwo->getId()],
+        ]);
+
+        self::assertSame(1, $result['created']);
+        self::assertSame($this->competitionOfTeamNamed($teamTwo->getId(), 'D2'), $this->fixtureCompetitionAndTeam('A9'), 'le match va à l\'équipe que le dépôt désigne, jamais à celle que le libellé stocké désignerait');
+    }
+
+    /**
+     * Deux engagements de même nom sans libellé stocké (données anciennes) : un fichier à une seule étiquette ne sait
+     * pas dire laquelle des deux équipes il porte — la division revient « à faire correspondre », rien n'est créé.
+     */
+    public function testARedepositCarryingOneLabelOfTwoLabelLessEngagementsIsToBeMatched(): void
+    {
+        $teamTwo = $this->createTeam('U13-2');
+        $this->competitionFor($this->team->getId(), 'D2');
+        $this->competitionFor($teamTwo->getId(), 'D2');
+        $counts = $this->matchesCounts();
+
+        $result = $this->importMapped([['D2', 'A3', 'BC TESTVILLE - 2', 'AS Z', '10/10/2026', '', '']], []);
+
+        self::assertSame(0, $result['created'], 'aucun match n\'est rangé au hasard');
+        self::assertSame(['D2'], array_column($result['unmappedDivisions'], 'name'), 'la division est rendue « à faire correspondre »');
+        self::assertSame($counts, $this->matchesCounts(), 'rien n\'est écrit');
+    }
+
+    /**
+     * Le nom ne fait jamais entrer une équipe dans une compétition existante : une division connue pour une autre
+     * équipe donne, à la correspondance, une compétition neuve pour l'équipe choisie, et le match y va ; la compétition
+     * de l'autre équipe garde son seul engagement.
+     */
+    public function testADivisionKnownForAnotherTeamGivesANewCompetitionForTheMappedTeam(): void
+    {
+        $teamTwo = $this->createTeam('U13-2');
+        $existing = $this->competitionFor($this->team->getId(), 'D3');
+
+        $result = $this->importMapped([['D3', 'B1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', '']], [
+            ['division' => 'D3', 'fbiTeamLabel' => null, 'teamId' => $teamTwo->getId()],
+        ]);
+
+        self::assertSame(1, $result['created']);
+        $mine = $this->competitionOfTeamNamed($teamTwo->getId(), 'D3');
+        self::assertNotSame($existing->getId(), $mine[0], 'une compétition neuve pour l\'équipe choisie');
+        self::assertSame($mine, $this->fixtureCompetitionAndTeam('B1'), 'le match est à l\'équipe choisie, dans sa compétition');
+        self::assertSame([$existing->getId() => [$this->team->getId(), null]], array_intersect_key($this->engagementsNamed('D3'), [$existing->getId() => true]), 'la compétition de l\'autre équipe garde son seul engagement');
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM fixture WHERE competition_id = ?', [$existing->getId()]), 'aucun match n\'entre dans la compétition de l\'autre équipe');
+    }
+
+    /**
+     * Une seule comparaison de noms, normalisée (fin de C33, §12 du plan) : une division « d2 » mise en correspondance
+     * avec une équipe qui a déjà « D2 » réutilise sa compétition, jamais une seconde.
+     */
+    public function testAMappedDivisionWhoseNameDiffersOnlyByCaseReusesTheTeamsCompetition(): void
+    {
+        $existing = $this->competitionFor($this->team->getId(), 'D2');
+
+        $result = $this->importMapped([['d2', 'C1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', '']], [
+            ['division' => 'd2', 'fbiTeamLabel' => null, 'teamId' => $this->team->getId()],
+        ]);
+
+        self::assertSame(1, $result['created']);
+        self::assertSame([$existing->getId(), $this->team->getId()], $this->fixtureCompetitionAndTeam('C1'), 'le match va à la compétition existante de l\'équipe');
+        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM engagement WHERE team_id = ?', [$this->team->getId()]), 'aucune seconde compétition pour l\'équipe');
+    }
+
+    /**
+     * Lot 7, PR 6b : un dépôt qui range ses rencontres dans une compétition créée à la main (MANUAL) la fait FBI — ses
+     * matchs, déposés ou posés à la main, sont désormais suivis. « Amicaux », la compétition d'office, reste MANUAL même
+     * quand une division amicale y est appariée.
+     */
+    public function testADepositIntoAHandMadeCompetitionMakesItFbiButNeverAmicaux(): void
+    {
+        $handMade = $this->competitionFor($this->team->getId(), 'D2');
+        $amicaux = $this->friendlyCompetitionIdFor($this->team->getId(), $this->club->getId(), $this->team->getSeasonId());
+        $sources = fn (): array => array_map(fn (string $id): string => (string) $this->em->getConnection()->fetchOne('SELECT source FROM competition WHERE id = ?', [$id]), [$handMade->getId(), $amicaux]);
+        self::assertSame(['MANUAL', 'MANUAL'], $sources(), 'témoin : les deux naissent hors FBI');
+
+        $result = $this->importMapped([['D2', 'S1', 'BC TESTVILLE - 1', 'AS X', '03/10/2026', '', ''], ['Amical PNF', 'S2', 'BC TESTVILLE - 1', 'AS Y', '10/10/2026', '', '']], [
+            ['division' => 'D2', 'fbiTeamLabel' => null, 'teamId' => $this->team->getId(), 'competitionId' => $handMade->getId()],
+            ['division' => 'Amical PNF', 'fbiTeamLabel' => null, 'teamId' => $this->team->getId(), 'competitionId' => $amicaux],
+        ]);
+
+        self::assertSame(2, $result['created'], 'témoin : les deux rencontres sont déposées');
+        self::assertSame([$handMade->getId(), $this->team->getId()], $this->fixtureCompetitionAndTeam('S1'), 'témoin : la rencontre entre dans la compétition créée à la main');
+        self::assertSame(['FBI', 'MANUAL'], $sources(), 'la compétition créée à la main devient FBI ; « Amicaux » reste MANUAL');
+        // Lot 7, PR 6b — la proposition vers « Amicaux » est ignorée : l'amical fédéral entre dans la compétition de son libellé, suivi.
+        $this->assertTrackedFederalMatchOutsideAmicaux('S2', $amicaux, CompetitionType::FRIENDLY);
+        self::assertSame('Amicaux', $this->em->getConnection()->fetchOne('SELECT name FROM competition WHERE id = ?', [$amicaux]), '« Amicaux » n\'est pas renommée au libellé de la division');
+    }
+
+    /**
+     * Lot 7, PR 6b : une division du fichier qui porte le nom « Amicaux » n'entre jamais dans la compétition d'office
+     * (MANUAL, non suivie) retrouvée par son nom — elle a sa propre compétition, FBI, et ses matchs sont suivis. Sa nature
+     * est celle que le classement donne au libellé (« Amicaux » n'ouvre pas sur « amical » : championnat).
+     */
+    public function testADivisionNamedAmicauxNeverLandsInTheDefaultFriendly(): void
+    {
+        $amicaux = $this->friendlyCompetitionIdFor($this->team->getId(), $this->club->getId(), $this->team->getSeasonId());
+
+        $result = $this->importMapped([['Amicaux', 'S3', 'BC TESTVILLE - 1', 'AS Z', '10/10/2026', '', '']]);
+
+        self::assertSame(1, $result['created'], 'témoin : la rencontre est déposée');
+        $this->assertTrackedFederalMatchOutsideAmicaux('S3', $amicaux, CompetitionClassifier::classify('Amicaux'));
+    }
+
+    /**
+     * Lot 7, PR 6b : au re-dépôt sans correspondance, une division « Amicaux » ne se résout jamais vers l'engagement de
+     * l'équipe dans la compétition d'office — elle reste « à faire correspondre », aucun match n'y entre non suivi.
+     */
+    public function testAnUnmappedDivisionNamedAmicauxIsToBeMatchedNeverResolvedIntoTheDefaultFriendly(): void
+    {
+        $amicaux = $this->friendlyCompetitionIdFor($this->team->getId(), $this->club->getId(), $this->team->getSeasonId());
+
+        $result = $this->importMapped([['Amicaux', 'S4', 'BC TESTVILLE - 1', 'AS Z', '10/10/2026', '', '']], []);
+
+        self::assertSame(0, $result['created'], 'aucun match n\'est rangé d\'office dans « Amicaux »');
+        self::assertSame([['name' => 'Amicaux', 'fbiTeamLabel' => null, 'rowCount' => 1]], $result['unmappedDivisions'], 'la division est à faire correspondre');
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM fixture WHERE competition_id = ?', [$amicaux]), '« Amicaux » ne reçoit aucun match du fichier');
     }
 
     // ── Poule guard + completeness + suggestion (P1-4 PR F2) ─────────────────
@@ -348,8 +580,8 @@ final class FbiFixtureImporterTest extends KernelTestCase
 
         self::assertSame(2, $result['created']);
         self::assertSame([], $result['unmappedDivisions']);
-        $competition = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $this->team->getId(), 'name' => 'D2']);
-        self::assertSame('BC TESTVILLE 1B', $competition?->getFbiTeamLabel());
+        $competition = self::getContainer()->get(CompetitionRegistry::class)->findForTeam($this->team->getId(), 'D2');
+        self::assertSame('BC TESTVILLE 1B', null === $competition ? null : self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competition)[0]->fbiTeamLabel);
     }
 
     public function testForeignTeamInMappingIsRejected(): void
@@ -393,7 +625,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'R3001']);
         self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'));
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus(), 'le match reste Placé');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture), 'le match reste Placé');
         self::assertSame($venueId, $fixture?->getVenueId(), 'il garde son gymnase');
     }
 
@@ -412,7 +644,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
 
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'R3002']);
         self::assertSame(FixtureHomeAway::AWAY, $fixture?->getHomeAway());
-        self::assertSame(FixtureStatus::UNPLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture));
         self::assertNull($fixture?->getVenueId());
     }
 
@@ -437,7 +669,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
 
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'R3003']);
         self::assertSame('17:00', $fixture?->getKickoffTime()?->format('H:i'));
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture));
         self::assertSame($venueId, $fixture?->getVenueId());
     }
 
@@ -513,10 +745,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertNotNull($phase1);
         self::assertSame('2026-10-10', $phase1->getMatchDate()->format('Y-m-d'), 'la phase 1 garde SA date');
         self::assertSame('AS Voisins', $phase1->getOpponentLabel());
-        self::assertSame(FixtureStatus::PLACED, $phase1->getStatus(), 'la phase 1 reste placée');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($phase1), 'la phase 1 reste placée');
         self::assertSame($venueId, $phase1->getVenueId(), 'la phase 1 garde son gymnase');
         self::assertSame(FixtureReviewState::REVIEWED, $phase1->getReviewState(), 'la phase 1 n\'est pas dé-phasée par la phase 2');
-        self::assertSame([], $phase1->getPendingDeviations());
+        self::assertSame([], $this->pendingDeviationsOf($phase1));
 
         $phase2 = $this->fixtureUnderDivision('22', 'RFU18-3');
         self::assertNotNull($phase2, 'la phase 2 existe bien sous SON championnat');
@@ -610,11 +842,11 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertSame('17:00', $fixture->getKickoffTime()?->format('H:i'));
         self::assertSame(FixtureHomeAway::HOME, $fixture->getHomeAway());
         self::assertSame('Gymnase X', $fixture->getFbiVenueLabel());
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus(), 'le placement est annulé');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture), 'le placement est annulé');
         self::assertNull($fixture->getPlacementSource());
         self::assertSame($this->defaultVenueId, $fixture->getVenueId(), 'le gymnase vient de l\'alias confirmé de la salle du fichier, jamais de l\'ancien placement');
         self::assertNull($fixture->getUnplacedReason());
-        self::assertSame([], $fixture->getPendingDeviations());
+        self::assertSame([], $this->pendingDeviationsOf($fixture));
         self::assertSame('D2', $fixture->getExternalDivision(), 'la clé est conservée');
         self::assertSame('5', $fixture->getExternalRef());
         self::assertSame($createdAt, $fixture->getCreatedAt()->format(DateTimeImmutable::ATOM), 'la date de création est conservée');
@@ -659,15 +891,15 @@ final class FbiFixtureImporterTest extends KernelTestCase
             null,
             [['fixtureId' => $id, 'field' => 'kickoff', 'choice' => 'keep_app']],
         );
-        $d2 = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $this->team->getId(), 'name' => 'D2']);
+        $d2 = self::getContainer()->get(CompetitionRegistry::class)->findForTeam($this->team->getId(), 'D2');
         self::assertNotNull($d2);
         $d2Id = $d2->getId();
         $other = $this->rawCompetition('Ancien championnat');
         $fixture = $this->em->find(Fixture::class, $id);
         self::assertNotNull($fixture);
-        $fixture->putPendingDeviation(['field' => 'date', 'appValue' => '2026-10-03', 'sourceValue' => '2026-10-17', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-09-10T00:00:00+00:00', 'autoApplied' => false]);
-        $fixture->setFbiEcho(['field' => 'kickoff', 'value' => '17:00', 'at' => '2026-09-10T00:00:00+00:00']);
-        $fixture->setKeptVenueLabel('ANCIENNE SALLE');
+        $this->putPendingDeviationOn($fixture, ['field' => 'date', 'appValue' => '2026-10-03', 'sourceValue' => '2026-10-17', 'channel' => 'FBI_XLSX', 'seenAt' => '2026-09-10T00:00:00+00:00', 'autoApplied' => false]);
+        $this->followUpOf(null)->trackingFor($fixture)->setFbiEcho(['field' => 'kickoff', 'value' => '17:00', 'at' => '2026-09-10T00:00:00+00:00']);
+        $this->followUpOf(null)->keepVenueLabel($fixture, 'ANCIENNE SALLE');
         $fixture->setOpponentOrganismeCode('ARA0069001');
         $fixture->setCompetitionId($other->getId());
         $this->em->flush();
@@ -681,9 +913,9 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $restored = $this->em->find(Fixture::class, $id);
         self::assertInstanceOf(Fixture::class, $restored);
         self::assertSame('AS Autres', $restored->getOpponentLabel());
-        self::assertSame([], $restored->getPendingDeviations(), 'les écarts de l\'ancienne ligne sont vidés, même arbitrables');
-        self::assertNull($restored->getFbiEcho());
-        self::assertNull($restored->getKeptVenueLabel());
+        self::assertSame([], $this->pendingDeviationsOf($restored), 'les écarts de l\'ancienne ligne sont vidés, même arbitrables');
+        self::assertNull($this->fbiEchoOfFixture($restored));
+        self::assertNull($this->keptVenueLabelOfFixture($restored));
         self::assertNull($restored->getOpponentOrganismeCode(), 'le code de l\'ancien adversaire ne survit pas');
         self::assertSame($d2Id, $restored->getCompetitionId(), 'le championnat est celui de la division du fichier');
         self::assertSame($this->defaultVenueId, $restored->getVenueId(), 'un domicile sans salle prend le gymnase choisi pour sa division');
@@ -736,7 +968,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RN2']);
         self::assertSame('AS Autres', $fixture?->getOpponentLabel());
-        self::assertSame(FixtureStatus::UNPLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture));
         self::assertNull($fixture?->getVenueId(), 'un terrain neutre n\'a pas de gymnase du club');
         self::assertSame(FixtureUnplacedReason::NEUTRAL_GROUND, $fixture?->getUnplacedReason());
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState(), 'un neutre rétabli est traité, même futur');
@@ -767,7 +999,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RP1']);
         self::assertSame('AS Autres', $fixture?->getOpponentLabel());
         self::assertSame(FixtureHomeAway::AWAY, $fixture?->getHomeAway());
-        self::assertSame(FixtureStatus::UNPLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture));
         self::assertNull($fixture?->getVenueId(), 'un extérieur ne garde jamais le gymnase du club');
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState(), 'un extérieur passé rétabli est traité');
     }
@@ -819,7 +1051,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertSame('AS Tierce', $phase2?->getOpponentLabel());
         $phase1 = $this->fixtureUnderDivision('22', 'DFU18-3');
         self::assertSame('AS Voisins', $phase1?->getOpponentLabel(), 'la jumelle de 1ʳᵉ phase garde son adversaire');
-        self::assertSame(FixtureStatus::PLACED, $phase1?->getStatus(), 'et son placement');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($phase1), 'et son placement');
         self::assertSame($venueId, $phase1?->getVenueId());
         self::assertSame('2026-10-10', $phase1?->getMatchDate()->format('Y-m-d'));
     }
@@ -837,7 +1069,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RG1']);
         self::assertSame('AS Voisins', $fixture?->getOpponentLabel(), 'le libellé n\'est pas réécrit');
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture));
         self::assertSame($venueId, $fixture?->getVenueId());
     }
 
@@ -886,7 +1118,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV1']);
         self::assertSame('AS Autres', $fixture?->getOpponentLabel());
         self::assertSame($aliased, $fixture?->getVenueId());
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus(), 'rétablie, elle repasse « Déjà dans FBI » au même dépôt');
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture), 'rétablie, elle repasse « Déjà dans FBI » au même dépôt');
         self::assertSame(FixturePlacementSource::MANUAL, $fixture?->getPlacementSource());
     }
 
@@ -913,7 +1145,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RB1']);
         self::assertSame('AS Voisins', $fixture?->getOpponentLabel(), 'zéro écriture : la ligne garde son faux adversaire');
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture));
         self::assertSame($venueId, $fixture?->getVenueId());
         self::assertSame($ingestions, $this->em->getRepository(FbiIngestion::class)->count([]), 'aucun dépôt enregistré');
     }
@@ -966,7 +1198,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         // d'origine ni renommé ni absorbé. Aujourd'hui le mapping porteur du competitionId
         // RENOMME le championnat (FbiFixtureImporter l.1543-1553) → absorption.
         $this->importMapped([['DFU13-3', '1', 'BC TESTVILLE - 1', 'AS Un', '03/10/2026', '15:30', 'Gymnase X']]);
-        $c1 = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $this->team->getId(), 'name' => 'DFU13-3']);
+        $c1 = self::getContainer()->get(CompetitionRegistry::class)->findForTeam($this->team->getId(), 'DFU13-3');
         self::assertNotNull($c1);
         $c1Id = $c1->getId();
 
@@ -1038,9 +1270,44 @@ final class FbiFixtureImporterTest extends KernelTestCase
         );
 
         self::assertSame(1, $result['created']);
-        $comp = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $this->team->getId(), 'name' => 'DX']);
+        $comp = self::getContainer()->get(CompetitionRegistry::class)->findForTeam($this->team->getId(), 'DX');
         self::assertNotNull($comp, 'l\'import crée le championnat du club courant, jamais sur un id forgé');
         self::assertSame($comp?->getId(), $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => '7'])?->getCompetitionId());
+    }
+
+    /**
+     * Abus par reclassement (lot 7, PR 4a) : une compétition existante ne devient jamais amicale. Une division
+     * « Amical PNF » proposée sur un championnat de l'équipe ne le renomme ni ne le reclasse : la proposition est
+     * ignorée, la division suit son propre libellé et naît dans une compétition amicale à elle ; le championnat
+     * garde son nom, sa nature, et l'équipe reste engagée par lui.
+     */
+    public function testAFriendlyDivisionProposedOnAChampionshipNeitherRenamesNorReclassesIt(): void
+    {
+        $championship = $this->rawCompetition('PNF');
+        $championshipId = $championship->getId();
+
+        $result = $this->importer->import(
+            $this->xlsx([['Amical PNF', '41', 'AS Voisins', 'BC TESTVILLE - 1', '14/11/2026', '15:30', '']]),
+            $this->club,
+            [['division' => 'Amical PNF', 'fbiTeamLabel' => null, 'teamId' => $this->team->getId(), 'competitionId' => $championshipId]],
+            [],
+            null,
+            [],
+            [],
+        );
+
+        self::assertSame(1, $result['created'], 'témoin : la rencontre amicale est importée');
+        $this->em->clear();
+        $reloaded = $this->em->getRepository(Competition::class)->find($championshipId);
+        self::assertInstanceOf(Competition::class, $reloaded);
+        self::assertSame('PNF', $reloaded->getName(), 'le championnat proposé n\'est pas renommé au libellé amical');
+        self::assertSame(CompetitionType::CHAMPIONSHIP, $reloaded->getCompetitionType(), 'ni reclassé en amical');
+        $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['teamId' => $this->team->getId(), 'externalRef' => '41']);
+        self::assertInstanceOf(Fixture::class, $fixture);
+        self::assertNotSame($championshipId, $fixture->getCompetitionId(), 'la rencontre amicale n\'entre pas dans le championnat proposé');
+        $friendly = $this->em->getRepository(Competition::class)->find((string) $fixture->getCompetitionId());
+        self::assertInstanceOf(Competition::class, $friendly);
+        self::assertSame(['Amical PNF', CompetitionType::FRIENDLY], [$friendly->getName(), $friendly->getCompetitionType()], 'elle suit son propre libellé, dans une compétition amicale née amicale');
     }
 
     // ── Reconciliation FBI (RMM-4) ─────────────────────────────────────────
@@ -1064,7 +1331,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
 
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RD01']);
         self::assertSame('2026-10-03', $fixture?->getMatchDate()->format('Y-m-d'));
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture));
     }
 
     public function testUndecidedDivergenceBornsAPersistingTraceThenKeepAppResolvesIt(): void
@@ -1087,7 +1354,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RD02']);
         self::assertSame('2026-10-03', $fixture?->getMatchDate()->format('Y-m-d'), 'app value intact');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
-        $bornSeenAt = $fixture?->getPendingDeviation('date')['seenAt'] ?? null;
+        $bornSeenAt = $this->pendingDeviationOf($fixture, 'date')['seenAt'] ?? null;
         self::assertNotNull($bornSeenAt);
 
         // Deposit 2, still no decision, same divergence: persisting, seenAt conserved.
@@ -1097,7 +1364,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertTrue($r2['unresolvedDeviations'][0]['persisting']);
         $this->em->clear();
         $fixture2 = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RD02']);
-        self::assertSame($bornSeenAt, $fixture2?->getPendingDeviation('date')['seenAt'] ?? null, 'seenAt is preserved across deposits');
+        self::assertSame($bornSeenAt, $this->pendingDeviationOf($fixture2, 'date')['seenAt'] ?? null, 'seenAt is preserved across deposits');
 
         // Deposit 3, keep_app: the écart is RETIRED → REVIEWED, app value kept (D5).
         $r3 = $this->importMapped(
@@ -1109,7 +1376,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture3 = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RD02']);
         self::assertSame(FixtureReviewState::REVIEWED, $fixture3?->getReviewState());
-        self::assertSame([], $fixture3?->getPendingDeviations());
+        self::assertSame([], $this->pendingDeviationsOf($fixture3));
         self::assertSame('2026-10-03', $fixture3?->getMatchDate()->format('Y-m-d'), 'keep_app never writes the file value');
 
         // A conforming re-deposit: no deviation at all.
@@ -1145,7 +1412,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RD03']);
         self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'));
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus(), 'le statut est conservé');
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture), 'le statut est conservé');
         self::assertSame($venueId, $fixture?->getVenueId(), 'le gymnase est conservé');
 
         // Idempotence : le même fichier redéposé ne montre plus d'écart.
@@ -1160,7 +1427,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->importMapped([['D2', 'RA01', 'AS Voisins', 'BC TESTVILLE - 1', '03/10/2026', '15:30', 'Salle Adverse']]);
         $away = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RA01']);
         self::assertSame(FixtureHomeAway::AWAY, $away?->getHomeAway());
-        $away?->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($away, FixtureStatus::PLACED, new DateTimeImmutable);
         $this->em->flush();
 
         $result = $this->importMapped([['D2', 'RA01', 'AS Voisins', 'BC TESTVILLE - 1', '10/10/2026', '15:30', 'Salle Adverse']]);
@@ -1202,7 +1469,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         );
         self::assertSame([], $take['unresolvedDeviations']);
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RS01']);
-        self::assertSame(FixtureStatus::SUBMITTED, $fixture?->getStatus(), 'prendre l\'heure de FBI ne fait pas repasser « Placé »');
+        self::assertSame(FixtureStatus::SUBMITTED, $this->stageOfFixture($fixture), 'prendre l\'heure de FBI ne fait pas repasser « Placé »');
         self::assertSame('17:00', $fixture?->getKickoffTime()?->format('H:i'));
 
         // keep_app sur une nouvelle divergence : statut intact.
@@ -1213,7 +1480,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         );
         self::assertSame([], $keep['unresolvedDeviations']);
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RS01']);
-        self::assertSame(FixtureStatus::SUBMITTED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::SUBMITTED, $this->stageOfFixture($fixture));
         self::assertSame('17:00', $fixture?->getKickoffTime()?->format('H:i'));
     }
 
@@ -1337,8 +1604,8 @@ final class FbiFixtureImporterTest extends KernelTestCase
 
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RK04']);
         self::assertSame('17:00', $fixture?->getKickoffTime()?->format('H:i'));
-        self::assertSame(FixtureStatus::SUBMITTED, $fixture?->getStatus());
-        self::assertNull($fixture?->getFbiEcho(), 'plus aucun mémo « FBI affiche » n\'est écrit');
+        self::assertSame(FixtureStatus::SUBMITTED, $this->stageOfFixture($fixture));
+        self::assertNull($this->fbiEchoOfFixture($fixture), 'plus aucun mémo « FBI affiche » n\'est écrit');
         self::assertCount(0, $this->em->getRepository(FbiCorrection::class)->findBy(['fixtureId' => $id]));
     }
 
@@ -1399,7 +1666,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RF01']);
         self::assertSame('15:30', $fixture?->getKickoffTime()?->format('H:i'), 'rien n\'est appliqué');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState(), 'la rencontre redevient déphasée');
-        $pending = $fixture?->getPendingDeviation('kickoff');
+        $pending = $this->pendingDeviationOf($fixture, 'kickoff');
         self::assertNotNull($pending);
         self::assertFalse($pending['autoApplied'], 'un écart à trancher, pas une application d\'office');
         self::assertSame('2026-09-08', new DateTimeImmutable($pending['seenAt'])->format('Y-m-d'), 'seenAt du dépôt qui repose');
@@ -1433,7 +1700,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RF05']);
         self::assertSame('15:30', $fixture?->getKickoffTime()?->format('H:i'), 'une valeur gardée n\'est jamais appliquée d\'office');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
-        self::assertFalse($fixture?->getPendingDeviation('kickoff')['autoApplied'] ?? true);
+        self::assertFalse($this->pendingDeviationOf($fixture, 'kickoff')['autoApplied'] ?? true);
     }
 
     /**
@@ -1561,9 +1828,9 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertCount(1, $result['unresolvedDeviations'], 'la troisième valeur est un écart normal à trancher');
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RF04']);
         self::assertSame('15:30', $fixture?->getKickoffTime()?->format('H:i'), 'pas d\'application d\'office sur un champ gardé');
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState(), 'déphasée, jamais traitée en silence');
-        self::assertFalse($fixture?->getPendingDeviation('kickoff')['autoApplied'] ?? true);
+        self::assertFalse($this->pendingDeviationOf($fixture, 'kickoff')['autoApplied'] ?? true);
         $entry = $this->em->getRepository(FbiCorrection::class)->findOneBy(['fixtureId' => $id, 'field' => FbiCorrectionField::KICKOFF]);
         self::assertInstanceOf(FbiCorrection::class, $entry);
         self::assertFalse($entry->isOpen(), 'la troisième valeur rend la correction caduque');
@@ -1606,7 +1873,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         self::assertSame(
             FixtureStatus::VALIDATED,
-            $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'PA1'])?->getStatus(),
+            $this->stageOfFixture($this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'PA1'])),
             'attestée sur les trois champs (salle par alias) → validée',
         );
     }
@@ -1632,7 +1899,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         self::assertSame(
             FixtureStatus::PLACED,
-            $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'PA2'])?->getStatus(),
+            $this->stageOfFixture($this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'PA2'])),
             'un alias vers un autre gymnase n\'atteste pas → jamais validée',
         );
     }
@@ -1678,7 +1945,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RN01']);
         self::assertSame(FixtureReviewState::NEW, $fixture?->getReviewState());
         self::assertNull($fixture?->getReviewedAt());
-        self::assertSame([], $fixture?->getPendingDeviations());
+        self::assertSame([], $this->pendingDeviationsOf($fixture));
     }
 
     public function testAttestedPlacedHomeIsValidatedD9(): void
@@ -1692,7 +1959,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertSame([], $result['unresolvedDeviations']);
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV9']);
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
     }
 
@@ -1706,7 +1973,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->importMapped([['D2', 'RV8', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'GYMNASE MATEO']]);
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV8']);
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
     }
 
     public function testNoD9WithoutARealKickoffOrWithoutASalle(): void
@@ -1717,14 +1984,14 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->placeAt('RV7', $venueId);
         $this->importMapped([['D2', 'RV7', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '00:00', 'GYMNASE MATEO']]);
         $this->em->clear();
-        self::assertSame(FixtureStatus::PLACED, $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV7'])?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV7'])));
 
         // No salle attested (empty « Salle ») → no D9.
         $this->importMapped([['D2', 'RV6', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'GYMNASE MATEO']]);
         $this->placeAt('RV6', $venueId);
         $this->importMapped([['D2', 'RV6', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', '']]);
         $this->em->clear();
-        self::assertSame(FixtureStatus::PLACED, $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV6'])?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RV6'])));
     }
 
     public function testAnAwayEcartIsTakenAsAcknowledgedStaysReviewedNeverOutOfSync(): void
@@ -1745,7 +2012,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RA9']);
         self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'), 'la source est appliquée d\'office');
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState(), 'reste traité — jamais OUT_OF_SYNC');
-        $entry = $fixture?->getPendingDeviation('date');
+        $entry = $this->pendingDeviationOf($fixture, 'date');
         self::assertNotNull($entry);
         self::assertTrue($entry['autoApplied'], 'l\'entrée autoApplied allume le bandeau « pris en compte »');
         self::assertSame('2026-10-10', $entry['sourceValue']);
@@ -1765,7 +2032,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RH8']);
         self::assertSame(FixtureReviewState::NEW, $fixture?->getReviewState());
-        self::assertSame([], $fixture?->getPendingDeviations());
+        self::assertSame([], $this->pendingDeviationsOf($fixture));
         self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'), 'hors périmètre, la source gagne directement');
     }
 
@@ -1918,10 +2185,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RW9']);
         self::assertSame('2026-09-19', $fixture?->getMatchDate()->format('Y-m-d'), 'la source est écrite d\'office');
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus(), 'le match reste Placé');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture), 'le match reste Placé');
         self::assertSame($venueId, $fixture?->getVenueId(), 'il garde son gymnase');
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
-        $entry = $fixture?->getPendingDeviation('date');
+        $entry = $this->pendingDeviationOf($fixture, 'date');
         self::assertNotNull($entry);
         self::assertTrue($entry['autoApplied']);
         self::assertSame('2026-09-19', $entry['sourceValue']);
@@ -1950,7 +2217,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RW8']);
         self::assertSame('2026-09-26', $fixture?->getMatchDate()->format('Y-m-d'), 'valeur app gardée, jamais écrasée');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
-        self::assertFalse($fixture?->getPendingDeviation('date')['autoApplied'] ?? true, 'écart à arbitrer, pas auto-appliqué');
+        self::assertFalse($this->pendingDeviationOf($fixture, 'date')['autoApplied'] ?? true, 'écart à arbitrer, pas auto-appliqué');
     }
 
     public function testPlacedHomeDeviationFullyOutsideTheWeekStaysAnArbitration(): void
@@ -1967,7 +2234,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RW7']);
         self::assertSame('2026-09-26', $fixture?->getMatchDate()->format('Y-m-d'), 'valeur app gardée, jamais écrasée');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
-        self::assertFalse($fixture?->getPendingDeviation('date')['autoApplied'] ?? true, 'écart à arbitrer, pas auto-appliqué');
+        self::assertFalse($this->pendingDeviationOf($fixture, 'date')['autoApplied'] ?? true, 'écart à arbitrer, pas auto-appliqué');
     }
 
     public function testPlacedHomeVenueDeviationTowardAnUnknownSalleInTheWindowKeepsItsVenueAndStaysAnEcart(): void
@@ -1980,7 +2247,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $coubertin = $this->createVenue('GYMNASE COUBERTIN');
         // Un domicile PLACÉ au gymnase Coubertin, à une date DANS la fenêtre (19 sept.).
         $fixture = $this->unplacedHomeWithVenue('RWV1', $coubertin, 'GYMNASE COUBERTIN');
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setMatchDate(new DateTimeImmutable('2026-09-19'));
         $this->em->flush();
 
@@ -1991,10 +2258,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'RWV1']);
         self::assertSame($coubertin, $reloaded?->getVenueId(), 'le gymnase actuel est conservé — jamais venueId null');
-        self::assertSame(FixtureStatus::PLACED, $reloaded?->getStatus(), 'le domicile n\'est pas dé-placé par une salle inconnue');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($reloaded), 'le domicile n\'est pas dé-placé par une salle inconnue');
         self::assertCount(1, $result['unresolvedDeviations'], 'la salle inconnue reste un écart à arbitrer, jamais « FBI fait foi »');
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $reloaded?->getReviewState());
-        $entry = $reloaded?->getPendingDeviation('venue');
+        $entry = $this->pendingDeviationOf($reloaded, 'venue');
         self::assertNotNull($entry, 'l\'écart de salle est ouvert');
         self::assertFalse($entry['autoApplied'] ?? true, 'la salle n\'est pas appliquée d\'office — c\'est un écart à trancher');
     }
@@ -2016,10 +2283,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => '22']);
         self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'), 'la date d\'origine est intacte — jamais re-datée d\'office');
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus(), 'le placement est conservé');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture), 'le placement est conservé');
         self::assertSame($venueId, $fixture?->getVenueId());
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
-        self::assertFalse($fixture?->getPendingDeviation('date')['autoApplied'] ?? true, 'un écart à arbitrer, pas une application d\'office');
+        self::assertFalse($this->pendingDeviationOf($fixture, 'date')['autoApplied'] ?? true, 'un écart à arbitrer, pas une application d\'office');
     }
 
     // ── Le fichier FBI fait foi : championnat commencé, match déjà dans FBI ──
@@ -2052,9 +2319,9 @@ final class FbiFixtureImporterTest extends KernelTestCase
             self::assertSame('2026-10-04', $fixture?->getMatchDate()->format('Y-m-d'), $deposit . ' : date de l\'appli intacte');
             self::assertSame('15:30', $fixture?->getKickoffTime()?->format('H:i'), $deposit . ' : heure intacte');
             self::assertSame($gymB, $fixture?->getVenueId(), $deposit . ' : gymnase intact');
-            self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus(), $deposit . ' : toujours Placé, jamais validé');
+            self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture), $deposit . ' : toujours Placé, jamais validé');
             self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState(), $deposit);
-            foreach ($fixture?->getPendingDeviations() ?? [] as $entry) {
+            foreach ($this->pendingDeviationsOf($fixture) ?? [] as $entry) {
                 self::assertFalse($entry['autoApplied'], $deposit . ' : aucune application d\'office (' . $entry['field'] . ')');
                 self::assertArrayHasKey('appliedAt', $entry, 'la clé appliedAt est toujours posée');
                 self::assertNull($entry['appliedAt'], 'un écart à trancher n\'a pas d\'heure d\'application');
@@ -2089,10 +2356,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         foreach ($statuses as $ref => $status) {
             $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $ref]);
             self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'), $ref . ' : date du fichier écrite');
-            self::assertSame($status, $fixture?->getStatus(), $ref . ' : statut conservé');
+            self::assertSame($status, $this->stageOfFixture($fixture), $ref . ' : statut conservé');
             self::assertSame($venues[$ref], $fixture?->getVenueId(), $ref . ' : gymnase conservé');
             self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState(), $ref . ' : traitée');
-            self::assertTrue($fixture?->getPendingDeviation('date')['autoApplied'] ?? false, $ref . ' : bandeau « FBI a déplacé ce match »');
+            self::assertTrue($this->pendingDeviationOf($fixture, 'date')['autoApplied'] ?? false, $ref . ' : bandeau « FBI a déplacé ce match »');
         }
     }
 
@@ -2109,8 +2376,8 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'V2']);
         self::assertSame('20:30', $fixture?->getKickoffTime()?->format('H:i'));
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus(), 'aucun « à saisir » : FBI montre déjà cette heure');
-        self::assertNull($fixture?->getFbiEcho());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture), 'aucun « à saisir » : FBI montre déjà cette heure');
+        self::assertNull($this->fbiEchoOfFixture($fixture));
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
     }
 
@@ -2130,7 +2397,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'V3']);
         self::assertSame($gymB, $fixture?->getVenueId(), 'l\'alias confirmé repointe le gymnase');
         self::assertSame('SALLE B', $fixture?->getFbiVenueLabel());
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
     }
 
@@ -2149,9 +2416,9 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'V4']);
         self::assertSame($gymA, $fixture?->getVenueId(), 'jamais un gymnase perdu');
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
-        self::assertFalse($fixture?->getPendingDeviation('venue')['autoApplied'] ?? true);
+        self::assertFalse($this->pendingDeviationOf($fixture, 'venue')['autoApplied'] ?? true);
     }
 
     /** ◆ R4 — un match déjà JOUÉ et déjà dans FBI s'aligne sur le fichier, statut et gymnase conservés. */
@@ -2168,9 +2435,9 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'V5']);
         self::assertSame('20:30', $fixture?->getKickoffTime()?->format('H:i'));
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
         self::assertSame($venueId, $fixture?->getVenueId());
-        self::assertTrue($fixture?->getPendingDeviation('kickoff')['autoApplied'] ?? false);
+        self::assertTrue($this->pendingDeviationOf($fixture, 'kickoff')['autoApplied'] ?? false);
     }
 
     /** R5 — un amical n'entre jamais dans le régime « championnat commencé » : même joué et déjà dans FBI, l'écart reste à trancher. */
@@ -2205,7 +2472,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'W1']);
         self::assertSame($gymB, $fixture?->getVenueId(), 'le gymnase est repointé d\'office');
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus(), 'le match reste Placé');
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture), 'le match reste Placé');
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
     }
 
@@ -2228,7 +2495,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'G1']);
         self::assertSame('15:30', $fixture?->getKickoffTime()?->format('H:i'), 'la valeur gardée n\'est jamais écrasée d\'office');
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
         $entry = $this->em->getRepository(FbiCorrection::class)->findOneBy(['fixtureId' => $id, 'field' => FbiCorrectionField::KICKOFF]);
         self::assertTrue($entry?->isOpen(), 'la correction reste ouverte');
@@ -2265,7 +2532,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'G3']);
         self::assertSame('18:00', $fixture?->getKickoffTime()?->format('H:i'), 'appliquée d\'office au dépôt suivant');
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
     }
 
@@ -2296,7 +2563,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'T1']);
         self::assertSame($gymB, $fixture?->getVenueId());
-        self::assertSame(FixtureStatus::PLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture));
     }
 
     // ── A2 : un export plus ancien qu'une synchro API ne revient pas dessus ──
@@ -2315,7 +2582,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'A2S']);
         self::assertSame('2026-10-10', $fixture?->getMatchDate()->format('Y-m-d'), 'la valeur appliquée par l\'API reste');
-        $entry = $fixture?->getPendingDeviation('date');
+        $entry = $this->pendingDeviationOf($fixture, 'date');
         self::assertSame('FFBB_API', $entry['channel'] ?? null, 'l\'entrée API reste (bandeau)');
         self::assertSame('2026-11-11T11:00:00+00:00', $entry['appliedAt'] ?? null);
         self::assertNotSame(FixtureReviewState::OUT_OF_SYNC, $fixture?->getReviewState());
@@ -2331,8 +2598,8 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'A2N']);
         self::assertSame('2026-10-03', $fixture?->getMatchDate()->format('Y-m-d'));
-        self::assertSame(FixtureStatus::VALIDATED, $fixture?->getStatus());
-        self::assertSame('FBI_XLSX', $fixture?->getPendingDeviation('date')['channel'] ?? null);
+        self::assertSame(FixtureStatus::VALIDATED, $this->stageOfFixture($fixture));
+        self::assertSame('FBI_XLSX', $this->pendingDeviationOf($fixture, 'date')['channel'] ?? null);
     }
 
     /** ◆ A2 — une entrée API ancienne, sans clé appliedAt, ne fait jamais sauter le champ. */
@@ -2534,7 +2801,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $reloaded = $this->em->getRepository(Competition::class)->findOneBy(['id' => $paired->getId()]);
         self::assertSame('RM2', $reloaded?->getName(), 'le mapping refusé n\'a pas renommé la compétition appariée');
-        self::assertCount(1, $this->em->getRepository(Competition::class)->findBy(['teamId' => $this->team->getId()]), 'et n\'a rien créé');
+        self::assertCount(1, self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($this->team->getId()), 'et n\'a rien créé');
     }
 
     public function testAcceptedSuggestionReusesThePairedCompetition(): void
@@ -2551,11 +2818,11 @@ final class FbiFixtureImporterTest extends KernelTestCase
         ]);
 
         self::assertSame(1, $result['created']);
-        $competitions = $this->em->getRepository(Competition::class)->findBy(['teamId' => $this->team->getId()]);
+        $competitions = self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($this->team->getId());
         self::assertCount(1, $competitions, 'pas de doublon non apparié');
         self::assertSame('PRE REGIONALE MASCULINE', $competitions[0]->getName(), 'le libellé FBI devient la clé du résolveur');
         self::assertSame('Pré régionale masculine', $competitions[0]->getFfbbCompetitionName(), 'le nom canonique reste');
-        self::assertSame(14, $competitions[0]->getExpectedMatchdays(), 'l\'appariement est conservé');
+        self::assertSame(14, self::getContainer()->get(CompetitionRegistry::class)->engagementsOf($competitions[0])[0]->expectedMatchdays, 'l\'appariement est conservé');
         self::assertSame($competitions[0]->getId(), $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'X1'])?->getCompetitionId());
     }
 
@@ -2571,7 +2838,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
             ['division' => 'D2', 'fbiTeamLabel' => 'BC TESTVILLE - 2', 'teamId' => $this->team->getId()],
         ]);
 
-        self::assertCount(1, $this->em->getRepository(Competition::class)->findBy(['teamId' => $this->team->getId(), 'name' => 'D2']));
+        self::assertCount(1, array_filter(self::getContainer()->get(CompetitionRegistry::class)->competitionsOf($this->team->getId()), static fn (Competition $competition): bool => 'D2' === $competition->getName()));
     }
 
     public function testNoSuggestionForAMultiLabelDivision(): void
@@ -2603,7 +2870,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertNotNull($fixture);
         self::assertSame($venueId, $fixture->getVenueId(), 'le gymnase est rattaché depuis l\'alias confirmé');
         // …mais on ne place JAMAIS d'office : la rencontre reste à traiter et à placer.
-        self::assertSame(FixtureStatus::UNPLACED, $fixture->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture));
         self::assertSame(FixtureReviewState::NEW, $fixture->getReviewState());
     }
 
@@ -2637,7 +2904,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         );
         $first = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'AL3']);
         self::assertSame($venue, $first?->getVenueId(), 'le domicile naît avec le gymnase apparié');
-        self::assertSame(FixtureStatus::UNPLACED, $first?->getStatus(), 'apparier ne place jamais');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($first), 'apparier ne place jamais');
 
         // Un AUTRE match au même libellé, sans nouvel appariement (l'alias est confirmé).
         $this->importMapped(
@@ -2773,7 +3040,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV02']);
         self::assertSame($jdr, $fixture?->getVenueId(), 'le gymnase est gardé');
         self::assertSame('SALLE RAPHAEL DE BARROS', $fixture?->getFbiVenueLabel(), 'le libellé BRUT est adopté');
-        self::assertSame('salle raphael de barros', $fixture?->getKeptVenueLabel(), 'le libellé NORMALISÉ est mémorisé');
+        self::assertSame('salle raphael de barros', $this->keptVenueLabelOfFixture($fixture), 'le libellé NORMALISÉ est mémorisé');
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
 
         // Un re-dépôt du MÊME libellé est désormais muet (idempotence).
@@ -2784,6 +3051,42 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $other = $this->importMapped([['D2', 'UV02', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'SALLE AUTRE']]);
         self::assertCount(1, $other['unresolvedDeviations']);
         self::assertSame('SALLE AUTRE', $other['unresolvedDeviations'][0]['fields']['venue']['file']);
+    }
+
+    /**
+     * Le libellé gardé par « Garder l'appli » s'éteint dès qu'une salle est posée sur le match, quel que soit
+     * l'écrivain (ici une écriture directe de l'entité, flushée) ; un dépointage (salle retirée) le laisse. Depuis la
+     * PR 6b du lot 7 le libellé vit dans le suivi fédéral : la règle tient au flush (`KeptVenueLabelListener`). Jumeau
+     * sans base : `FixtureTest::testSettingANonNullVenueClearsTheKeptVenueLabel` (la règle sur la ligne de suivi seule).
+     */
+    public function testPuttingAVenueOnTheMatchClearsTheKeptLabelAndRemovingItKeepsIt(): void
+    {
+        $jdr = $this->createVenue('GYMNASE JDR');
+        $debarros = $this->createVenueWithAliases('Debarros', ['salle raphael de barros']);
+        $fixture = $this->unplacedHomeWithVenue('UV05', $jdr, 'OLD LABEL');
+        $this->importMapped(
+            [['D2', 'UV05', 'BC TESTVILLE - 1', 'AS Voisins', '03/10/2026', '15:30', 'SALLE RAPHAEL DE BARROS']],
+            null,
+            [['fixtureId' => $fixture->getId(), 'field' => 'venue', 'choice' => 'keep_app']],
+        );
+        $this->em->clear();
+        $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV05']);
+        self::assertInstanceOf(Fixture::class, $fixture);
+        self::assertSame('salle raphael de barros', $this->keptVenueLabelOfFixture($fixture), 'témoin : le libellé est gardé');
+
+        $fixture->setVenueId(null);
+        $this->em->flush();
+        $this->em->clear();
+        $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV05']);
+        self::assertInstanceOf(Fixture::class, $fixture);
+        self::assertSame('salle raphael de barros', $this->keptVenueLabelOfFixture($fixture), 'retirer la salle laisse le libellé gardé');
+
+        $fixture->setVenueId($debarros);
+        $this->em->flush();
+        $this->em->clear();
+        $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV05']);
+        self::assertInstanceOf(Fixture::class, $fixture);
+        self::assertNull($this->keptVenueLabelOfFixture($fixture), 'poser une salle éteint le libellé gardé');
     }
 
     public function testTakeFileOnAnUnplacedVenueFollowsAConfirmedAlias(): void
@@ -2803,9 +3106,9 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV03']);
         self::assertSame($debarros, $fixture?->getVenueId(), 'l\'alias confirmé repose le bon gymnase (Debarros)');
-        self::assertSame(FixtureStatus::UNPLACED, $fixture?->getStatus(), 'le statut reste UNPLACED');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture), 'le statut reste UNPLACED');
         self::assertSame('SALLE RAPHAEL DE BARROS', $fixture?->getFbiVenueLabel());
-        self::assertNull($fixture?->getKeptVenueLabel());
+        self::assertNull($this->keptVenueLabelOfFixture($fixture));
     }
 
     public function testTakeFileOnAnUnplacedVenueResolvesToTheMappedVenueNeverNull(): void
@@ -2830,7 +3133,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV04']);
         self::assertSame($repris, $fixture?->getVenueId(), 'take_file résout vers le gymnase apparié, jamais null');
-        self::assertSame(FixtureStatus::UNPLACED, $fixture?->getStatus());
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture));
         self::assertSame('SALLE REPRISE', $fixture?->getFbiVenueLabel());
     }
 
@@ -2872,10 +3175,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertCount(1, $result['unresolvedDeviations'], 'l\'écart salle est rapporté');
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV06']);
-        $kickoff = $fixture?->getPendingDeviation('kickoff');
+        $kickoff = $this->pendingDeviationOf($fixture, 'kickoff');
         self::assertNotNull($kickoff, 'l\'entrée heure du même dépôt survit à la purge scoped venue');
         self::assertTrue($kickoff['autoApplied']);
-        self::assertNotNull($fixture?->getPendingDeviation('venue'));
+        self::assertNotNull($this->pendingDeviationOf($fixture, 'venue'));
     }
 
     public function testAPendingVenueDeviationDropsWhenTheLabelBecomesConformAgain(): void
@@ -2888,7 +3191,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertCount(1, $first['unresolvedDeviations']);
         $this->em->clear();
         $born = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV07']);
-        self::assertNotNull($born?->getPendingDeviation('venue'));
+        self::assertNotNull($this->pendingDeviationOf($born, 'venue'));
         self::assertSame(FixtureReviewState::OUT_OF_SYNC, $born?->getReviewState());
 
         // Deuxième dépôt nommant le gymnase lui-même (conforme au fuzzy) → l'écart tombe.
@@ -2896,7 +3199,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         self::assertSame([], $second['unresolvedDeviations']);
         $this->em->clear();
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => 'UV07']);
-        self::assertNull($fixture?->getPendingDeviation('venue'), 'l\'entrée salle pendante tombe');
+        self::assertNull($this->pendingDeviationOf($fixture, 'venue'), 'l\'entrée salle pendante tombe');
         self::assertSame(FixtureReviewState::REVIEWED, $fixture?->getReviewState());
     }
 
@@ -2932,6 +3235,64 @@ final class FbiFixtureImporterTest extends KernelTestCase
         parent::tearDown();
     }
 
+    /**
+     * Les engagements des compétitions de ce nom exact, par compétition : [équipe, libellé FBI].
+     *
+     * @return array<string, array{0: string, 1: ?string}>
+     */
+    private function engagementsNamed(string $name): array
+    {
+        $rows = [];
+        foreach ($this->em->getConnection()->fetchAllAssociative('SELECT e.competition_id, e.team_id, e.fbi_team_label FROM engagement e JOIN competition c ON c.id = e.competition_id WHERE c.name = ? ORDER BY e.competition_id, e.team_id', [$name]) as $row) {
+            self::assertArrayNotHasKey((string) $row['competition_id'], $rows, 'une compétition de division n\'a qu\'un engagement (Q8)');
+            $rows[(string) $row['competition_id']] = [(string) $row['team_id'], null === $row['fbi_team_label'] ? null : (string) $row['fbi_team_label']];
+        }
+
+        return $rows;
+    }
+
+    /** @return array{0: string, 1: string} la seule compétition de ce nom où l'équipe est engagée, et l'équipe */
+    private function competitionOfTeamNamed(string $teamId, string $name): array
+    {
+        $ids = $this->em->getConnection()->fetchFirstColumn('SELECT c.id FROM competition c JOIN engagement e ON e.competition_id = c.id WHERE e.team_id = ? AND c.name = ?', [$teamId, $name]);
+        self::assertCount(1, $ids, \sprintf('l\'équipe est engagée dans une seule compétition « %s »', $name));
+
+        return [(string) $ids[0], $teamId];
+    }
+
+    /** @return array{0: string, 1: string} la compétition et l'équipe du match de ce numéro */
+    private function fixtureCompetitionAndTeam(string $externalRef): array
+    {
+        $row = $this->em->getConnection()->fetchAssociative('SELECT competition_id, team_id FROM fixture WHERE external_ref = ?', [$externalRef]);
+        self::assertIsArray($row, \sprintf('le match %s existe', $externalRef));
+
+        return [(string) $row['competition_id'], (string) $row['team_id']];
+    }
+
+    /** Le match de ce numéro n'est pas dans « Amicaux » : sa compétition a la nature attendue, la source FBI, et le match est suivi. */
+    private function assertTrackedFederalMatchOutsideAmicaux(string $externalRef, string $amicauxId, CompetitionType $type): void
+    {
+        [$competitionId] = $this->fixtureCompetitionAndTeam($externalRef);
+        self::assertNotSame($amicauxId, $competitionId, \sprintf('le match fédéral %s n\'est pas rangé dans « Amicaux »', $externalRef));
+        $row = $this->em->getConnection()->fetchAssociative('SELECT competition_type, source FROM competition WHERE id = ?', [$competitionId]);
+        self::assertSame(['competition_type' => $type->value, 'source' => 'FBI'], $row, 'sa compétition a la nature de son libellé et la source FBI');
+        $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
+        self::assertInstanceOf(Fixture::class, $fixture);
+        self::assertTrue(self::getContainer()->get(FederalFollowUp::class)->isTracked($fixture), 'le match est suivi par la fédération (fbiTracked)');
+    }
+
+    /** @return array{competitions: int, engagements: int, fixtures: int} */
+    private function matchesCounts(): array
+    {
+        $connection = $this->em->getConnection();
+
+        return [
+            'competitions' => (int) $connection->fetchOne('SELECT COUNT(*) FROM competition'),
+            'engagements' => (int) $connection->fetchOne('SELECT COUNT(*) FROM engagement'),
+            'fixtures' => (int) $connection->fetchOne('SELECT COUNT(*) FROM fixture'),
+        ];
+    }
+
     private function pinClock(DateTimeImmutable $at): void
     {
         self::getContainer()->get(DevClockStore::class)->set($at);
@@ -2940,22 +3301,13 @@ final class FbiFixtureImporterTest extends KernelTestCase
     /** A competition of $this->team paired to a FFBB poule (refs + frozen data). */
     private function pairedCompetition(string $name, array $pouleClubs, int $expectedMatchdays, ?string $canonicalName = null): Competition
     {
-        $competition = new Competition;
-        $competition->setClubId($this->club->getId());
-        $competition->setSeasonId($this->team->getSeasonId());
-        $competition->setTeamId($this->team->getId());
-        $competition->setName($name);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $competition->setFfbbCompetitionId('ffbb-' . md5($name));
-        $competition->setFfbbPouleId('poule-' . md5($name));
-        $competition->setFfbbPouleName('Poule T');
-        $competition->setFfbbCompetitionName($canonicalName ?? $name);
-        $competition->setExpectedMatchdays($expectedMatchdays);
-        $competition->setFfbbPouleOpponents($pouleClubs);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $teamId = $this->team->getId();
 
-        return $competition;
+        return $this->competitionFor($teamId, $name, CompetitionType::CHAMPIONSHIP, static function (Competition $c, CompetitionRegistry $registry) use ($name, $canonicalName, $teamId, $pouleClubs, $expectedMatchdays): void {
+            $c->setFfbbCompetitionId('ffbb-' . md5($name));
+            $c->setFfbbCompetitionName($canonicalName ?? $name);
+            $registry->writePoule($c, $teamId, 'poule-' . md5($name), 'Poule T', $pouleClubs, $expectedMatchdays);
+        });
     }
 
     /**
@@ -3011,9 +3363,10 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $team->setSportCategoryId($this->createCategoryId());
         $team->setPriorityTierId(3);
         $team->setName($name);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -3108,7 +3461,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         if (null !== $appliedAt) {
             $entry['appliedAt'] = $appliedAt;
         }
-        $fixture->putPendingDeviation($entry);
+        $this->putPendingDeviationOn($fixture, $entry);
         $fixture->markReviewed(new DateTimeImmutable('2026-09-16 10:00:00'));
         $this->em->flush();
     }
@@ -3232,7 +3585,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
         self::assertNotNull($fixture);
         $venueId = '11111111-1111-4111-8111-111111111111';
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setVenueId($venueId);
         $this->em->flush();
 
@@ -3244,7 +3597,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
         self::assertNotNull($fixture);
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setVenueId($venueId);
         $this->em->flush();
     }
@@ -3253,7 +3606,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $fixture = $this->em->getRepository(Fixture::class)->findOneBy(['externalRef' => $externalRef]);
         self::assertNotNull($fixture);
-        $fixture->setStatus($status, new DateTimeImmutable);
+        $this->stageFixture($fixture, $status, new DateTimeImmutable);
         $this->em->flush();
     }
 
@@ -3272,7 +3625,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
      */
     private function fixtureUnderDivision(string $externalRef, string $divisionName): ?Fixture
     {
-        $competition = $this->em->getRepository(Competition::class)->findOneBy(['teamId' => $this->team->getId(), 'name' => $divisionName]);
+        $competition = self::getContainer()->get(CompetitionRegistry::class)->findForTeam($this->team->getId(), $divisionName);
         if (!$competition instanceof Competition) {
             return null;
         }
@@ -3283,16 +3636,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     /** Une compétition brute de $this->team, sans appariement de poule. */
     private function rawCompetition(string $name): Competition
     {
-        $competition = new Competition;
-        $competition->setClubId($this->club->getId());
-        $competition->setSeasonId($this->team->getSeasonId());
-        $competition->setTeamId($this->team->getId());
-        $competition->setName($name);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
-        $this->em->flush();
-
-        return $competition;
+        return $this->competitionFor($this->team->getId(), $name, CompetitionType::CHAMPIONSHIP);
     }
 
     /**
@@ -3306,6 +3650,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
         $fixture->setClubId($this->club->getId());
         $fixture->setSeasonId($this->team->getSeasonId());
         $fixture->setTeamId($this->team->getId());
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($this->team->getId(), $this->club->getId(), $this->team->getSeasonId()));
         $fixture->setMatchDate(new DateTimeImmutable($dateYmd));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel($opponent);
@@ -3320,11 +3665,7 @@ final class FbiFixtureImporterTest extends KernelTestCase
     {
         $season = $this->em->getRepository(Season::class)->findOneBy(['clubId' => $this->club->getId()]);
         self::assertNotNull($season);
-        $venue = new Venue;
-        $venue->setClubId($this->club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
 

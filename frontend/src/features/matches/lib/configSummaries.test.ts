@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { Competition, SportCategoryDuration, Venue, VenueLabelInventoryRow, VenueMatchWindow } from "../api";
+import type { Competition, SportCategoryDuration, VenueLabelInventoryRow, VenueMatchWindow } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { accessSummary, deadlinesSummary, durationsSummary, labelsSummary } from "./configSummaries";
 
-const venue = (id: string): Venue => ({ id, name: `Gymnase ${id}`, color: null, externalLabels: [] });
+const venue = (id: string): Venue => ({ id, name: `Gymnase ${id}`, color: null, externalLabels: [], canSplit: false });
 const matchWindow = (venueId: string): VenueMatchWindow => ({ id: `${venueId}-w`, venueId, dayOfWeek: 6, appliesOnPublicHolidays: false, openingDate: null, label: null, startTime: "14:00", endTime: "22:00" });
 
 const invRow = (over: Partial<VenueLabelInventoryRow> = {}): VenueLabelInventoryRow => ({
@@ -17,7 +18,7 @@ const invRow = (over: Partial<VenueLabelInventoryRow> = {}): VenueLabelInventory
   ...over,
 });
 
-const competition = (over: Partial<Competition> = {}): Competition => ({ id: "c1", teamId: "t1", name: "PNM", competitionType: "championnat", ...over });
+const competition = (over: Partial<Competition> = {}): Competition => ({ id: "c1", engagements: [{ teamId: "t1", fbiTeamLabel: null, ffbbPouleId: null, ffbbPouleName: null, expectedMatchdays: null }], name: "PNM", competitionType: "championnat", ...over });
 
 const category = (over: Partial<SportCategoryDuration> = {}): SportCategoryDuration => ({
   id: "cat",
@@ -52,6 +53,19 @@ describe("deadlinesSummary", () => {
 
   it("aucune compétition ⇒ « 0 sur 0 »", () => {
     expect(deadlinesSummary([])).toBe("0 renseignée sur 0 compétition");
+  });
+
+  // « Amicaux » (defaultFriendly) n'a pas de ligne d'échéance : il ne compte ni au total ni aux renseignées,
+  // même s'il portait une échéance effective.
+  it.each([
+    { ordinaryDeadline: null, expected: "0 renseignée sur 1 compétition" },
+    { ordinaryDeadline: "2026-10-01", expected: "1 renseignée sur 1 compétition" },
+  ])("« Amicaux » hors du compte (ordinaire : $ordinaryDeadline) ⇒ « $expected »", ({ ordinaryDeadline, expected }) => {
+    const competitions = [
+      competition({ id: "c1", effectiveEntryDeadline: ordinaryDeadline }),
+      competition({ id: "amicaux", name: "Amicaux", defaultFriendly: true, effectiveEntryDeadline: "2026-09-01" }),
+    ];
+    expect(deadlinesSummary(competitions)).toBe(expected);
   });
 });
 

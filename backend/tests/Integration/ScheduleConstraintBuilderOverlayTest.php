@@ -10,37 +10,40 @@ use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
+use App\Entity\PlanTeam;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\TeamPeriodOverride;
-use App\Entity\TeamTag;
-use App\Entity\TeamTagAssignment;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\Gender;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
 use App\Enum\VenuePeriodMode;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\CoachWishTransferService;
 use App\Service\PeriodConstraintSelector;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\ComposesPlanConstraintsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\CrossStack\CoachWishUnavailabilityGateTest;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -59,6 +62,9 @@ use Symfony\Contracts\Cache\CacheInterface;
 #[Group('integration')]
 final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
 {
+    use ComposesPlanConstraintsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
 
     use TenantGucTrait;
@@ -89,7 +95,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->venueSlot($club, $season, self::VENUE_CLOSED, null, 4); // jeudi
         $this->em->flush();
 
-        $payload = $this->builder->buildForOverlay($schedule, $entry);
+        $payload = $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId());
 
         // Plus AUCUN forbiddenVenueId (mécanisme supprimé).
         $forbidden = array_filter($payload['constraints'], static fn (array $c): bool => isset($c['config']['forbiddenVenueId']));
@@ -161,7 +167,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         // ne charge que les datées de l'entrée du plan) : elle retire des créneaux SANS ajouter
         // le moindre warning au gate. Les trois sources de warning de sélection sont vides.
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $this->planIdOf($entryB), $entryB);
+            ->selectForPlan($this->planIdOf($entryB));
         self::assertSame([], $selection->droppedForDisabledVenue, 'aucun warning « gymnase fermé » (R5)');
         self::assertSame([], $selection->partiallyAppliedForDisabledVenue, 'aucun warning « appliquée partiellement » (R5)');
         self::assertSame([], $selection->droppedForInertTag, 'aucun warning « tag inerte » (R5)');
@@ -207,7 +213,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->venueSlot($club, $season, self::VENUE_CLOSED, null, 2);
         $this->em->flush();
 
-        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertContains('Contrainte permanente', $names, 'a CLUB permanent is inherited in a reprise');
         self::assertSame([], $this->closedVenueWeekdays($schedule, $entry), 'le gym fermé n’a plus de créneau côté reprise');
     }
@@ -224,7 +230,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $pool = self::getContainer()->get('cache.schedule');
         $pool->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
 
-        $this->builder->buildForOverlay($schedule, $entry);
+        $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId());
 
         self::assertFalse(
             $pool->getItem(ScheduleConstraintBuilder::cacheKey($club->getId(), $season->getId(), null))->isHit(),
@@ -247,7 +253,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $base->setStatus(ScheduleStatus::COMPLETED);
         $this->em->flush();
 
-        $payload = $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
 
         $venues = array_map(static fn (array $s): string => $s['venueId'], $payload['slotTemplates']);
         self::assertContains($baseVenue, $venues, 'base slots feed the base build');
@@ -264,7 +270,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $ids = array_map(static fn (array $t): string => $t['id'], $this->builder->buildForOverlay($schedule, $entry)['teams']);
+        $ids = array_map(static fn (array $t): string => $t['id'], $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['teams']);
 
         self::assertContains($teamA->getId(), $ids, 'an active team is placed');
         self::assertNotContains($teamB->getId(), $ids, 'a team deactivated for the period gets no sessions');
@@ -279,7 +285,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $teams = $this->builder->buildForOverlay($schedule, $entry)['teams'];
+        $teams = $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['teams'];
         $serialized = array_values(array_filter($teams, static fn (array $t): bool => $t['id'] === $team->getId()))[0];
 
         self::assertSame(1, $serialized['sessionsPerWeek'], 'the period override replaces the seasonal volume');
@@ -298,12 +304,12 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->em->flush();
 
         // Overlay build: seasonal ∪ period (additive).
-        $overlayVenues = $this->venuesBySlotCount($this->builder->buildForOverlay($schedule, $entry)['venues']);
+        $overlayVenues = $this->venuesBySlotCount($this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['venues']);
         self::assertSame(1, $overlayVenues[$seasonalVenue->getId()], 'seasonal slot kept in the overlay');
         self::assertSame(1, $overlayVenues[$cityVenue->getId()], 'the city-lent period slot is added');
 
         // Base build: the period slot must NOT leak in.
-        $baseVenues = $this->venuesBySlotCount($this->builder->buildForClubSeason($club->getId(), $season->getId())['venues']);
+        $baseVenues = $this->venuesBySlotCount($this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()))['venues']);
         self::assertSame(1, $baseVenues[$seasonalVenue->getId()], 'seasonal slot feeds the base');
         self::assertSame(0, $baseVenues[$cityVenue->getId()], 'period slot never leaks into the base plan');
     }
@@ -318,9 +324,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->em->flush();
 
         // Overlay build sets the session-override map on the shared builder instance…
-        $this->builder->buildForOverlay($schedule, $entry);
+        $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId());
         // …a later base build on the SAME instance must NOT inherit it.
-        $baseTeams = $this->builder->buildForClubSeason($club->getId(), $season->getId())['teams'];
+        $baseTeams = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()))['teams'];
         $serialized = array_values(array_filter($baseTeams, static fn (array $t): bool => $t['id'] === $team->getId()))[0];
 
         self::assertSame(2, $serialized['sessionsPerWeek'], 'the base plan keeps the seasonal volume — no override leak');
@@ -345,11 +351,11 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->venueSlot($club, $season, $venue->getId(), null, 4);
         $this->em->flush();
 
-        $counts = $this->venuesBySlotCount($this->builder->buildForOverlay($schedule, $entry)['venues']);
+        $counts = $this->venuesBySlotCount($this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['venues']);
         self::assertSame(1, $counts[$venue->getId()], 'la période porte la copie prise à sa naissance, et rien d’autre');
 
         // Le planning principal garde ses deux créneaux : la copie ne lui a rien pris.
-        $base = $this->venuesBySlotCount($this->builder->buildForClubSeason($club->getId(), $season->getId())['venues']);
+        $base = $this->venuesBySlotCount($this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()))['venues']);
         self::assertSame(2, $base[$venue->getId()], 'le planning principal n’est jamais modifié');
     }
 
@@ -373,17 +379,19 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $facility = new Constraint;
         $facility->setClubId($club->getId());
         $facility->setSeasonId($season->getId());
+        $facility->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $facility->setName('Gym désactivé interdit');
         $facility->setScope(ConstraintScope::FACILITY);
         $facility->setFamily(ConstraintFamily::FACILITY);
-        $facility->setRuleType(ConstraintRuleType::HARD);
+        $facility->setRuleType(RuleIntensity::HARD);
         $facility->setScopeTargetId($off->getId());
         $facility->setCalendarEntryId($entry->getId());
+        $this->ensureReferencedStructureOf($facility, withPlanLines: true);
         $this->em->persist($facility);
         $this->venueMode($club, $season, $entry, $off->getId(), VenuePeriodMode::DISABLED);
         $this->em->flush();
 
-        $payload = $this->builder->buildForOverlay($schedule, $entry);
+        $payload = $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId());
         $venueIds = array_map(static fn (array $v): string => $v['id'], $payload['venues']);
 
         self::assertContains($kept->getId(), $venueIds, 'un gymnase normal reste dans le payload');
@@ -422,7 +430,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->venueOverride($club, $season, $entry, self::VENUE_CLOSED, VenuePeriodMode::DISABLED, [1 => 'OPEN']);
         $this->em->flush();
 
-        $venueIds = array_map(static fn (array $v): string => $v['id'], $this->builder->buildForOverlay($schedule, $entry)['venues']);
+        $venueIds = array_map(static fn (array $v): string => $v['id'], $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['venues']);
         self::assertNotContains(self::VENUE_CLOSED, $venueIds, 'un gymnase désactivé sort du payload — son masque OPEN ne le ressuscite pas');
     }
 
@@ -468,10 +476,10 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->em->flush();
         $overrideId = $override->getId();
 
-        $this->builder->buildForOverlay($schedule, $entry);
+        $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId());
 
         $this->em->clear();
-        self::assertSame([6 => 'CLOSED'], $this->em->getRepository(VenuePeriodOverride::class)->find($overrideId)?->getDayOverrides(), 'le masque dormant survit intact à un build (lecture seule)');
+        self::assertSame([6 => 'CLOSED'], $this->em->getRepository(PlanVenue::class)->find($overrideId)?->getDayOverrides(), 'le masque dormant survit intact à un build (lecture seule)');
     }
 
     public function testOverlayDropsConstraintDisabledForPeriod(): void
@@ -485,11 +493,11 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->em->flush();
 
         // Base plan still carries the permanent constraint (sparse diff — base untouched)…
-        $baseNames = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForClubSeason($club->getId(), $season->getId())['constraints']);
+        $baseNames = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()))['constraints']);
         self::assertContains('Contrainte permanente', $baseNames, 'the base plan keeps the constraint');
 
         // …but the overlay drops the constraint the manager disabled for the period.
-        $overlayNames = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $overlayNames = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertNotContains('Contrainte permanente', $overlayNames, 'a constraint disabled for the period is not honored in the overlay');
     }
 
@@ -503,7 +511,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $overlayNames = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $overlayNames = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertContains('Contrainte permanente', $overlayNames, 'only isActive=false drops the constraint');
     }
 
@@ -515,17 +523,18 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         [$club, $season] = $this->seed();
         $active = $this->team($club, $season, 'SM1'); // reprend (Fanion, actif)
         $paused = $this->team($club, $season, 'U11'); // en pause pour la période
-        $entry = $this->holidayPeriod($club, $season);
-        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $this->permanentScoped($club, $season, ConstraintScope::CLUB, null, 'Club perm');
         $this->permanentScoped($club, $season, ConstraintScope::TEAM, $active->getId(), 'Team active perm');
         $this->permanentScoped($club, $season, ConstraintScope::TEAM, $paused->getId(), 'Team paused perm');
         $this->permanentScoped($club, $season, ConstraintScope::COACH, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Coach perm');
         $this->permanentScoped($club, $season, ConstraintScope::FACILITY, 'ffffffff-ffff-4fff-8fff-ffffffffffff', 'Facility perm');
+        // Le plan des vacances naît après les règles : leurs lignes sont au défaut de sa nature.
+        $entry = $this->holidayPeriod($club, $season);
+        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertContains('Club perm', $names, 'CLUB reste hérité par défaut en vacances');
         self::assertNotContains('Team active perm', $names, 'une contrainte d\'ÉQUIPE est OFF par défaut en vacances, même si l\'équipe reprend (PR C)');
         self::assertNotContains('Team paused perm', $names, 'une contrainte d\'équipe en pause reste hors payload de toute façon');
@@ -542,7 +551,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $team = $this->team($club, $season, 'U15');
-        $coach = (new Coach)->setClubId($club->getId())->setSeasonId($season->getId())->setFirstName('Karim')->setLastName('Benali');
+        $coach = $this->newCoach($club->getId(), $season->getId(), 'Karim', 'Benali');
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($club->getId())->setSeasonId($season->getId())
@@ -554,12 +563,13 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
             ->setCalendarEntryId($entry->getId())->setWeekStart(new DateTimeImmutable('2026-05-04'))
             ->setTeamId($team->getId())->setCoachId($coach->getId())->setSlotsWanted(1)
             ->setUnavailableDays([5])->setStaffUnavailability([['coachId' => $coach->getId(), 'days' => [4]]]);
+        $this->ensureReferencedStructureOf($wish, withPlanLines: true);
         $this->em->persist($wish);
         $this->em->flush();
 
         self::getContainer()->get(CoachWishTransferService::class)->transfer($club->getId(), $season->getId(), [$wish->getId()]);
 
-        $byName = array_column($this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry)['constraints'], null, 'name');
+        $byName = array_column($this->builder->buildForPlan($planId)['constraints'], null, 'name');
         self::assertSame(['unavailableDays' => [4]], $byName['Indisponibilité de Karim Benali (doléances U15)']['config'] ?? null);
         self::assertSame(['forbiddenDays' => [5]], $byName['Jours interdits U15 (doléances)']['config'] ?? null);
     }
@@ -583,7 +593,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertNotContains('Club perm', $names, 'an explicit isActive=false drops a CLUB kept by default');
         self::assertContains('Team perm', $names, 'an explicit isActive=true brings back a TEAM off by default (PR C)');
         self::assertContains('Coach perm', $names, 'an explicit isActive=true brings back a COACH off by default (PR C)');
@@ -601,94 +611,8 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertNotContains('Paused team perm', $names, 'a TEAM constraint targeting a paused team never ships (no ghost teamId), even if explicitly kept');
-    }
-
-    /**
-     * P2-9ter NR-1 — LE garde du lot : construire un payload ne DOIT rien écrire.
-     *
-     * Le builder appelait `TeamTagService::syncTeamTags` en pleine sérialisation : il
-     * SUPPRIMAIT les `TeamTagAssignment` de l'équipe puis les recréait, avec un `flush()`
-     * intermédiaire qui rendait les suppressions définitives. Ouvrir le récap (qui ne
-     * flushe jamais) effaçait donc les tags de la dernière équipe — la perte de données
-     * qui a fait échouer la 3e tentative du volet capacité.
-     *
-     * ⚠ L'assertion porte sur les **id**, pas sur un décompte : une suppression suivie
-     * d'une recréation laisse le compte à 1 tout en changeant l'UUID. Un `assertCount`
-     * serait donc vert alors que la donnée d'origine a bien été détruite.
-     */
-    public function testBuildNeverWritesTeamTagAssignments(): void
-    {
-        [$club, $season] = $this->seed();
-        $team = $this->team($club, $season, 'SM1');
-        $this->em->flush();
-
-        // Un tag que `determineTagNames` ne dériverait JAMAIS de cette équipe : s'il
-        // survit, c'est que personne ne l'a resynchronisé.
-        // ⚠ Le fixture s'appuie sur le fait que `team()` ne pose ni genre ni niveau et
-        // pointe une SportCategory inexistante — l'équipe ne dérive donc AUCUN tag
-        // système, et l'assertion exacte plus bas est légitime. Ajouter un genre au
-        // helper ferait tomber ce test pour une raison sans rapport avec la règle gardée.
-        // ⚠ On RÉUTILISE le tag U13 que le listener vient de créer, on n'en sème pas un
-        // second. `getOrCreateSystemTags` pose les 22 tags système à CHAQUE écriture d'équipe
-        // — créer un tag n'est pas l'assigner. Ce fixture en créait donc un DOUBLON sans le
-        // savoir ; l'index unique de P4-64 l'a révélé. La règle gardée ici est inchangée :
-        // c'est l'ASSIGNATION ci-dessous que `determineTagNames` ne dériverait jamais.
-        $tag = $this->em->getRepository(TeamTag::class)->findOneBy(['clubId' => $club->getId(), 'name' => 'U13']);
-        // ⚠ Pas de repli `?? new TeamTag` (revue #356) : il serait INATTEIGNABLE, et le jour
-        // où le listener cesserait de semer U13 il créerait le tag à la main — le test
-        // resterait vert en n'exerçant plus un tag semé par le listener, c'est-à-dire le
-        // « fixture qui vérifie ses propres fixtures » que ce fichier dénonce plus bas.
-        self::assertInstanceOf(TeamTag::class, $tag, 'garde du fixture : le listener doit avoir semé U13');
-        // BCK-11 : tenant + RLS, une ligne sans club_id est refusée en base.
-        $this->em->persist((new TeamTagAssignment)->setClubId($team->getClubId())->setTagId($tag->getId())->setTeamId($team->getId())->setSeasonId($season->getId()));
-        $this->em->flush();
-
-        $before = $this->assignmentIdsOf($team->getId(), $season->getId());
-        self::assertCount(1, $before, 'garde du test lui-même : l’assignation semée doit exister');
-
-        // Le cache est servi AVANT tout calcul : sans ce purge, un hit rendrait le test
-        // creux — vert sans avoir jamais exécuté serializeTeam.
-        self::getContainer()->get('cache.schedule')->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
-
-        // Contrat 1.3 (ENG-53) — le champ `tags` a quitté le payload moteur (jamais lu par le
-        // solveur ; les tags servent encore à la résolution `targetTag` → contraintes TEAM, via
-        // TeamTagResolver, gardée ailleurs). Ce test ne garde plus que l'INVARIANT « construire ne
-        // doit RIEN écrire » — l'ancien foyer de la perte de données (serializeTeam resync).
-        $this->builder->buildForClubSeason($club->getId(), $season->getId());
-
-        // Reproduit le flush que fait GenerateScheduleHandler après le build : si le
-        // build avait laissé des remove/persist en attente, ils partiraient ICI.
-        $this->em->flush();
-
-        self::assertSame($before, $this->assignmentIdsOf($team->getId(), $season->getId()), 'construire un payload ne doit RIEN écrire');
-    }
-
-    /**
-     * P2-9ter NR-1bis — le write-path écrit VRAIMENT les tags.
-     *
-     * ⚠ Ce test est le pendant obligatoire de NR-1. Rendre le build en lecture seule
-     * fait de `TeamTagSyncListener` le SEUL writer des `TeamTagAssignment` : si ce
-     * listener n'écrit pas, plus aucune équipe n'a de tags et toute contrainte CLUB
-     * ciblant un tag cesse silencieusement de viser qui que ce soit (axe constraint
-     * semantics). Le défaut existait réellement — `syncTeamTags` ne flushe pas ses
-     * `persist`, et en `postFlush` le flush appelant est déjà terminé : créer une équipe
-     * produisait 21 `team_tag` et 0 `team_tag_assignment`. Il était masqué parce que le
-     * builder rappelait `syncTeamTags` à chaque génération.
-     */
-    public function testCreatingATeamActuallyWritesItsTagAssignments(): void
-    {
-        [$club, $season] = $this->seed();
-        $team = $this->team($club, $season, 'U13F');
-        $team->setGender(Gender::F);
-        $this->em->flush();
-
-        self::assertNotSame(
-            [],
-            $this->assignmentIdsOf($team->getId(), $season->getId()),
-            'créer une équipe doit lui poser ses tags système — sinon le build en lecture seule n’a plus rien à lire',
-        );
     }
 
     /**
@@ -702,9 +626,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $team = $this->team($club, $season, 'SM1');
+        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif'); // avant la naissance du plan : coché
         $entry = $this->closurePeriod($club, $season);
         $planId = $this->planIdOf($entry);
-        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
 
         // Version SOURCE : COMPLETED, un verrou HARD (MANUAL) + un créneau NONE (résultat de solve).
         $source = $this->overlaySchedule($club, $season, $entry);
@@ -715,7 +639,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
 
         // Build PRÉ-GÉNÉRATION (scheduleId null = la version nue n'a rien de propre) : le HARD de la
         // source est hérité, le NONE non.
-        $slots = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry)['slotTemplates'];
+        $slots = $this->builder->buildForPlan($planId)['slotTemplates'];
 
         self::assertCount(1, $slots, 'seul le verrou HARD de la source est hérité (le NONE ne revient pas)');
         self::assertSame(LockLevel::HARD->value, $slots[0]['lockLevel']);
@@ -736,9 +660,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $team = $this->team($club, $season, 'SM1');
+        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif'); // avant la naissance du plan : coché
         $entry = $this->closurePeriod($club, $season);
         $planId = $this->planIdOf($entry);
-        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
 
         $source = $this->overlaySchedule($club, $season, $entry);
         $source->setStatus(ScheduleStatus::COMPLETED);
@@ -746,7 +670,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->planReservation($club, $season, $planId, $team->getId(), self::VENUE_OPEN, 2, '18:00');
         $this->em->flush();
 
-        $slots = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry)['slotTemplates'];
+        $slots = $this->builder->buildForPlan($planId)['slotTemplates'];
 
         $atPlacement = array_values(array_filter(
             $slots,
@@ -756,72 +680,65 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     }
 
     /**
-     * P2-9ter NR-2 — le chemin scalaire et `buildForOverlay` sont UNE SEULE source.
+     * P2-9ter NR-2, réécrit au lot 4 PR 5 — avant toute génération, la demande d'un plan de période est celle de sa
+     * version, verrous de version mis à part : c'est ce qui rend le récap calculable sans version.
      *
-     * C'est la garantie qui manquait : trois tentatives ont recopié à la main ce que le
-     * builder calcule, et ont divergé. Si quelqu'un ajoute un filtre d'un seul côté (ou
-     * en oublie un en déplaçant le corps), l'égalité stricte le dit.
+     * La moitié « le chemin scalaire égale `buildForOverlay` » est retirée : `buildForOverlay` et `buildForPeriodPlan`
+     * n'existent plus, `buildForPlan` est le seul chemin (deux appels identiques ne prouvaient plus rien). Filet de la
+     * promesse « une seule source de la demande » : `Integration/EngineRequestReferenceTest` (références 12 et 13,
+     * périodes, générées par le handler réel et comparées à l'octet).
      */
-    public function testScalarPathMatchesBuildForOverlay(): void
+    public function testBeforeGenerationOnlyTheVersionLocksDistinguishThePeriodRequest(): void
     {
         [$club, $season] = $this->seed();
         $active = $this->team($club, $season, 'SM1');
         $paused = $this->team($club, $season, 'U11');
-        $entry = $this->closurePeriod($club, $season);
-        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $this->permanentConstraint($club, $season);
         $this->venue($club, $season, self::VENUE_CLOSED, 'Gym désactivé');
+        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
+        // Le plan de la fermeture naît après la règle et les gymnases : leurs lignes sont au défaut de sa nature.
+        $entry = $this->closurePeriod($club, $season);
+        $this->teamOverride($club, $season, $entry, $paused, false, null);
         $this->venueMode($club, $season, $entry, self::VENUE_CLOSED, VenuePeriodMode::DISABLED);
         $this->venueSlot($club, $season, self::VENUE_CLOSED, null, 2);
         // Un gymnase ACTIF, pour y poser le verrou de version. ⚠ Le poser sur
         // VENUE_CLOSED (désactivé juste au-dessus) le ferait filtrer par
-        // `disabledVenueIds` : les deux `slotTemplates` seraient vides et l'assertion du
-        // court-circuit `scheduleId null` serait satisfaite POUR UNE AUTRE RAISON.
-        $this->venue($club, $season, self::VENUE_OPEN, 'Gym actif');
+        // `disabledVenueIds` : les deux `slotTemplates` seraient vides et la comparaison
+        // serait satisfaite POUR UNE AUTRE RAISON.
         $this->venueSlot($club, $season, self::VENUE_OPEN, null, 2);
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->slot($schedule, self::VENUE_OPEN);
+        // L'équipe du verrou naît avec lui, après la naissance du plan : sa ligne de période est décochée, et une équipe
+        // décochée ne part pas au moteur (lot 6 PR 8d). On la coche, sinon le verrou tomberait pour une autre raison.
+        $lockTeamLine = $this->em->getRepository(PlanTeam::class)->findOneBy(['schedulePlanId' => $this->planIdOf($entry), 'teamId' => '99999999-9999-4999-8999-999999999999']);
+        self::assertInstanceOf(PlanTeam::class, $lockTeamLine, 'l\'équipe du verrou a sa ligne dans le plan de période');
+        $this->em->persist($lockTeamLine->setParticipating(true));
         $this->em->flush();
 
-        $viaSchedule = $this->builder->buildForOverlay($schedule, $entry);
-        $viaScalars = $this->builder->buildForPeriodPlan(
-            $schedule->getClubId(),
-            $schedule->getSeasonId(),
-            $this->planIdOf($entry),
-            $entry,
-            $schedule->getSolverSeed(),
-            $schedule->getId(),
-        );
-        self::assertSame($viaSchedule, $viaScalars, 'un seul chemin de calcul : l’adaptateur ne doit rien ajouter');
-        self::assertNotSame([], $viaScalars['teams'] ?? [], 'garde : le seed doit produire un payload non vide');
-        self::assertContains($active->getId(), array_map(static fn (array $t): string => $t['id'], $viaScalars['teams']));
+        $withVersion = $this->builder->buildForPlan($this->planIdOf($entry), $schedule->getSolverSeed(), $schedule->getId());
+        self::assertNotSame([], $withVersion['teams'] ?? [], 'garde : le seed doit produire un payload non vide');
+        self::assertContains($active->getId(), array_map(static fn (array $t): string => $t['id'], $withVersion['teams']));
 
         // Avant génération : aucun `Schedule`, donc aucun ScheduleSlotTemplate — et TOUT
         // le reste du payload est identique. C'est ce qui rend le récap calculable.
-        $preGeneration = $this->builder->buildForPeriodPlan(
-            $schedule->getClubId(),
-            $schedule->getSeasonId(),
-            $this->planIdOf($entry),
-            $entry,
-            $schedule->getSolverSeed(),
-        );
+        $preGeneration = $this->builder->buildForPlan($this->planIdOf($entry), $schedule->getSolverSeed());
         // Garde réelle : le verrou DOIT survivre au filtre gymnases quand on passe un
         // scheduleId. C'est CETTE assertion qui a du mordant — la poser sur un gymnase
         // désactivé (première version de ce test) donnait deux tableaux vides et une
         // comparaison satisfaite pour une tout autre raison.
-        self::assertCount(1, $viaScalars['slotTemplates'] ?? [], 'le verrou de version doit survivre au filtre gymnases');
+        self::assertCount(1, $withVersion['slotTemplates'] ?? [], 'le verrou de version doit survivre au filtre gymnases');
         // Celle-ci DOCUMENTE le mode pré-génération sans pouvoir tomber : `scheduleId`
         // étant NOT NULL sur l'entité, la requête rendrait `[]` même sans court-circuit.
         self::assertSame([], $preGeneration['slotTemplates'] ?? null, 'pas de version ⇒ pas de verrou de version');
 
-        unset($viaScalars['slotTemplates'], $preGeneration['slotTemplates']);
-        self::assertSame($viaScalars, $preGeneration, 'seuls les slotTemplates distinguent le mode pré-génération');
+        unset($withVersion['slotTemplates'], $preGeneration['slotTemplates']);
+        self::assertSame($withVersion, $preGeneration, 'seuls les slotTemplates distinguent le mode pré-génération');
     }
 
     /**
      * P2-9ter NR-3 — le cache du payload est scopé PAR SAISON.
      *
-     * La clé ne portait que le `clubId` alors que `buildForClubSeason` reçoit un
+     * La clé ne portait que le `clubId` alors que `buildForPlan` reçoit un
      * `seasonId` : un club à deux saisons se voyait resservir le payload de l'autre.
      */
     public function testCacheIsScopedPerSeason(): void
@@ -836,8 +753,10 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $seasonB->setStartDate(new DateTimeImmutable('2026-09-01'));
         $seasonB->setEndDate(new DateTimeImmutable('2027-06-30'));
         $seasonB->setStatus(SeasonStatus::ACTIVE);
+        $this->ensureReferencedStructureOf($seasonB, withPlanLines: true);
         $this->em->persist($seasonB);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $seasonB->getId());
         $this->team($club, $seasonB, 'U11');
         $this->team($club, $seasonB, 'U13');
         $this->em->flush();
@@ -846,8 +765,8 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $pool->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
         $pool->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
 
-        $payloadA = $this->builder->buildForClubSeason($club->getId(), $seasonA->getId());
-        $payloadB = $this->builder->buildForClubSeason($club->getId(), $seasonB->getId());
+        $payloadA = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($seasonA->getId()));
+        $payloadB = $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($seasonB->getId()));
 
         self::assertSame($seasonA->getId(), $payloadA['seasonId'] ?? null);
         self::assertSame($seasonB->getId(), $payloadB['seasonId'] ?? null, 'la 2e saison ne doit pas resservir le payload de la 1re');
@@ -874,29 +793,29 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         [$club, $season] = $this->seed();
         $active = $this->team($club, $season, 'SM1');
         $paused = $this->team($club, $season, 'U11');
-        $entry = $this->holidayPeriod($club, $season);
-        $this->teamOverride($club, $season, $entry, $paused, false, null); // en pause
-
-        // A club-wide constraint targeting a tag BOTH teams carry → expands per-team.
-        $tag = (new TeamTag)->setClubId($club->getId())->setName('loisir')->setIsSystem(false);
-        $this->em->persist($tag);
-        $this->em->flush();
-        foreach ([$active, $paused] as $t) {
-            $this->em->persist((new TeamTagAssignment)->setClubId($t->getClubId())->setTagId($tag->getId())->setTeamId($t->getId())->setSeasonId($season->getId()));
-        }
+        // A club-wide constraint targeting a tag BOTH teams carry → expands per-team. The tag is
+        // derived from the teams (FEMININE), never written by hand. Created before the plan of the
+        // holidays is born, so its line is at the nature's default (a CLUB rule applies).
+        $active->setGender(Gender::F);
+        $paused->setGender(Gender::F);
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName('Tag rule');
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
-        $c->setConfig(['targetTag' => 'loisir']);
+        $c->setRuleType(RuleIntensity::HARD);
+        $c->setConfig(['targetTag' => 'FEMININE']);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
+        $this->em->flush();
+        $entry = $this->holidayPeriod($club, $season);
+        $this->teamOverride($club, $season, $entry, $paused, false, null); // en pause
         $schedule = $this->overlaySchedule($club, $season, $entry);
         $this->em->flush();
 
-        $rows = $this->builder->buildForOverlay($schedule, $entry)['constraints'];
+        $rows = $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints'];
         $targets = array_map(static fn (array $r): string => $r['scopeTargetId'] ?? '', $rows);
         self::assertContains($active->getId(), $targets, 'the tag rule ships for the active team');
         self::assertNotContains($paused->getId(), $targets, 'the tag-expanded row for a paused team is dropped (no ghost teamId)');
@@ -912,7 +831,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->em->flush();
 
         // Fermeture unchanged: the smart default is reprise-only; closure keeps all permanents.
-        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForOverlay($schedule, $entry)['constraints']);
+        $names = array_map(static fn (array $c): string => $c['name'] ?? '', $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())['constraints']);
         self::assertContains('Facility perm', $names, 'a closure keeps all permanent constraints by default (B3+F2 unchanged)');
     }
 
@@ -946,9 +865,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->datedClubTimeConstraint($club, $season, $mother, 'Fait de la mère');
         $this->em->flush();
 
-        $namesA = $this->payloadConstraintNames($this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $this->planIdOf($entryA), $entryA));
-        $namesB = $this->payloadConstraintNames($this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $this->planIdOf($entryB), $entryB));
-        $namesMother = $this->payloadConstraintNames($this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $this->planIdOf($mother), $mother));
+        $namesA = $this->payloadConstraintNames($this->builder->buildForPlan($this->planIdOf($entryA)));
+        $namesB = $this->payloadConstraintNames($this->builder->buildForPlan($this->planIdOf($entryB)));
+        $namesMother = $this->payloadConstraintNames($this->builder->buildForPlan($this->planIdOf($mother)));
 
         // Plan de A : sa genèse + le fait de la mère.
         self::assertContains('Genèse semaine A', $namesA, 'la genèse pendue à A part dans le payload de A');
@@ -994,12 +913,14 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setCalendarEntryId($entry->getId());
         $c->setName($name);
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig(['minStartTime' => '20:00']);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
     }
 
@@ -1048,14 +969,9 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
 
     private function teamOverride(Club $club, Season $season, CalendarEntry $entry, Team $team, bool $isActive, ?int $sessions): void
     {
-        $o = new TeamPeriodOverride;
-        $o->setClubId($club->getId());
-        $o->setSeasonId($season->getId());
-        $o->setSchedulePlanId($this->planIdOf($entry));
-        $o->setTeamId($team->getId());
-        $o->setIsActive($isActive);
-        $o->setSessionsPerWeek($sessions);
-        $this->em->persist($o);
+        $o = self::getContainer()->get(PlanComposition::class)->lineOf($this->planIdOf($entry), $team->getId());
+        $o->setParticipating($isActive);
+        $o->setSessionsPerWeek($sessions ?? self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getSessionsPerWeek());
     }
 
     private function venue(Club $club, Season $season, string $id, string $name): Venue
@@ -1076,13 +992,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
     /** #8 — mode d'un gymnase POUR la période (sparse : pas de ligne = hériter). */
     private function venueMode(Club $club, Season $season, CalendarEntry $entry, string $venueId, VenuePeriodMode $mode): void
     {
-        $o = new VenuePeriodOverride;
-        $o->setClubId($club->getId());
-        $o->setSeasonId($season->getId());
-        $o->setSchedulePlanId($this->planIdOf($entry));
-        $o->setVenueId($venueId);
-        $o->setMode($mode);
-        $this->em->persist($o);
+        $this->venueOverride($club, $season, $entry, $venueId, $mode, null);
     }
 
     /**
@@ -1090,18 +1000,16 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
      *
      * @param array<int, string>|null $dayOverrides
      */
-    private function venueOverride(Club $club, Season $season, CalendarEntry $entry, string $venueId, ?VenuePeriodMode $mode, ?array $dayOverrides): VenuePeriodOverride
+    private function venueOverride(Club $club, Season $season, CalendarEntry $entry, string $venueId, ?VenuePeriodMode $mode, ?array $dayOverrides): PlanVenue
     {
-        $o = new VenuePeriodOverride;
-        $o->setClubId($club->getId());
-        $o->setSeasonId($season->getId());
-        $o->setSchedulePlanId($this->planIdOf($entry));
-        $o->setVenueId($venueId);
-        $o->setMode($mode);
-        $o->setDayOverrides($dayOverrides);
-        $this->em->persist($o);
+        unset($club);
+        // Lot 4, PR 3b : la ligne du gymnase dans le plan de période, posée par la porte.
+        $planId = $this->planIdOf($entry);
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($season->getId());
 
-        return $o;
+        return $composition->venuesOf($planId)[$venueId]
+            ->setParticipating(VenuePeriodMode::DISABLED !== $mode)->setClosureLifted(VenuePeriodMode::BLANK === $mode)->setDayOverrides($dayOverrides);
     }
 
     private function venueSlot(Club $club, Season $season, string $venueId, ?string $schedulePlanId, int $dayOfWeek = 1): void
@@ -1114,14 +1022,15 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $slot->setStartTime(new DateTimeImmutable('18:00'));
         $slot->setDurationMinutes(90);
         $slot->setCapacity(1);
-        $slot->setSchedulePlanId($schedulePlanId);
+        $slot->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
     }
 
     /** Créneaux (jours ISO) du gymnase VENUE_CLOSED effectivement présents dans le payload overlay. */
     private function closedVenueWeekdays(Schedule $schedule, CalendarEntry $entry): array
     {
-        $payload = $this->builder->buildForOverlay($schedule, $entry);
+        $payload = $this->builder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId());
         foreach ($payload['venues'] as $venue) {
             if (self::VENUE_CLOSED === $venue['id']) {
                 return array_map(static fn (array $s): int => $s['dayOfWeek'], $venue['trainingSlots']);
@@ -1136,13 +1045,15 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE_CLOSED);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Salle fermée');
         $constraint->setConfig(['type' => 'venue_closed']);
+        $this->ensureReferencedStructureOf($constraint, withPlanLines: true);
         $this->em->persist($constraint);
 
         return $constraint;
@@ -1170,13 +1081,15 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE_CLOSED);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setName('Salle fermée');
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
+        $this->ensureReferencedStructureOf($constraint, withPlanLines: true);
         $this->em->persist($constraint);
     }
 
@@ -1191,6 +1104,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $slot->setDayOfWeek(1);
         $slot->setStartTime(new DateTimeImmutable('18:00'));
         $slot->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
     }
 
@@ -1208,6 +1122,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
             ->setDurationMinutes(90)
             ->setLockLevel($lock)
             ->setLockOrigin($origin);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
     }
 
@@ -1223,27 +1138,8 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
             ->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation, withPlanLines: true);
         $this->em->persist($reservation);
-    }
-
-    /**
-     * Les id des assignations de tags d'une équipe, en SQL brut et triés.
-     *
-     * Lecture hors ORM délibérée : l'UnitOfWork rendrait des entités déjà chargées, donc
-     * un test vert alors que la base a bougé. `team_tag_assignment` ne porte pas de
-     * policy RLS, la lecture est directe.
-     *
-     * @return list<string>
-     */
-    private function assignmentIdsOf(string $teamId, string $seasonId): array
-    {
-        /** @var list<string> $ids */
-        $ids = $this->em->getConnection()->executeQuery(
-            'SELECT id FROM team_tag_assignment WHERE team_id = :team AND season_id = :season ORDER BY id',
-            ['team' => $teamId, 'season' => $seasonId],
-        )->fetchFirstColumn();
-
-        return $ids;
     }
 
     private function team(Club $club, Season $season, string $name): Team
@@ -1255,6 +1151,8 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $team->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
         $team->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
 
         return $team;
     }
@@ -1264,24 +1162,25 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName('Contrainte permanente');
         $c->setScope(ConstraintScope::CLUB);
         $c->setFamily(ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
         return $c;
     }
 
     private function constraintOverride(Club $club, Season $season, CalendarEntry $entry, Constraint $constraint, bool $isActive): void
     {
-        $o = new ConstraintPeriodOverride;
-        $o->setClubId($club->getId());
-        $o->setSeasonId($season->getId());
-        $o->setSchedulePlanId($this->planIdOf($entry));
-        $o->setConstraintId($constraint->getId());
-        $o->setIsActive($isActive);
-        $this->em->persist($o);
+        unset($club);
+        $planId = $this->planIdOf($entry);
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($season->getId());
+        $this->setRuleCopy($planId, $constraint->getId(), $isActive);
     }
 
     private function permanentScoped(Club $club, Season $season, ConstraintScope $scope, ?string $targetId, string $name): Constraint
@@ -1289,13 +1188,16 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $c = new Constraint;
         $c->setClubId($club->getId());
         $c->setSeasonId($season->getId());
+        $c->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $c->setName($name);
         $c->setScope($scope);
         $c->setScopeTargetId($targetId);
         $c->setFamily(ConstraintScope::FACILITY === $scope ? ConstraintFamily::FACILITY : ConstraintFamily::TIME);
-        $c->setRuleType(ConstraintRuleType::HARD);
+        $c->setRuleType(RuleIntensity::HARD);
         $c->setConfig([]);
+        $this->ensureReferencedStructureOf($c, withPlanLines: true);
         $this->em->persist($c);
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
         return $c;
     }
@@ -1315,12 +1217,14 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Salle fermée');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId(self::VENUE_CLOSED);
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setCalendarEntryId($entry->getId());
+        $this->ensureReferencedStructureOf($dated, withPlanLines: true);
         $this->em->persist($dated);
 
         return $entry;
@@ -1337,12 +1241,12 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $schedule->setName('Overlay');
         $schedule->setStatus(ScheduleStatus::DRAFT);
         // ⚠ Graine NON DÉFAUT, délibérément. `Schedule::$solverSeed` vaut 42, exactement
-        // la valeur par défaut de `buildForPeriodPlan` : avec elle, un adaptateur qui
+        // la valeur par défaut de `buildForPlan` : avec elle, un adaptateur qui
         // OUBLIERAIT de passer la graine produirait le même payload et le test de parité
         // resterait vert. 4242 rend cet oubli visible.
         $schedule->setSolverSeed(4242);
         // Toute version est liée à son plan en prod (linkSchedule, au POST) : un overlay au
-        // plan de sa période, une version de BASE au plan SEASON (le socle). buildForOverlay
+        // plan de sa période, une version de BASE au plan SEASON (le socle). buildForPlan
         // l'exige (C2) et findBaseSlotTemplates ne prend QUE les versions du plan SEASON (C4).
         $schedule->setSchedulePlanId($entry instanceof CalendarEntry ? $this->planIdOf($entry) : $this->seasonPlanIdOf($season));
         $this->em->persist($schedule);
@@ -1394,6 +1298,7 @@ final class ScheduleConstraintBuilderOverlayTest extends KernelTestCase
         $this->em->persist($season);
 
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season];
     }

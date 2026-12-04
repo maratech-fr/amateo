@@ -3,7 +3,9 @@ import { frDateShortNoYear, frDateWeekdayNoYear } from "@/shared/lib/date";
 import { formatDuration } from "@/shared/lib/duration";
 import { formatMinutes, parseTime } from "@/shared/lib/time";
 
-import type { Conflict, ConflictCore, ConflictFixtureView, ConflictTrainingView, HomeAway, Team, Venue } from "../api";
+import type { Conflict, ConflictCore, ConflictFixtureView, ConflictTrainingView, HomeAway } from "../api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { sideRoleWord } from "./conflictLabels";
 
 /**

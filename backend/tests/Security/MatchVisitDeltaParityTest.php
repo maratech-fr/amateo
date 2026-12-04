@@ -21,7 +21,13 @@ use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Matches\CompetitionRegistry;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
@@ -58,6 +64,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('security')]
 final class MatchVisitDeltaParityTest extends WebTestCase
 {
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -293,7 +303,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
     public function testMemberIsAllowed(): void
     {
         [$club] = $this->createClub('mem');
-        $member = $this->addMember($club, 'coach'); // rôle non-management
+        $member = $this->addMember($club, 'member'); // rôle non-management
 
         $out = $this->stamp($member);
         self::assertTrue($out['firstVisit'], 'le Membre stampe comme un gestionnaire');
@@ -498,6 +508,8 @@ final class MatchVisitDeltaParityTest extends WebTestCase
             'UPDATE schedule_plan SET chosen_schedule_id = :sched, updated_at = NOW() WHERE season_id = :sid AND type = \'SEASON\'',
             ['sched' => $scheduleId, 'sid' => $seasonId],
         );
+        // Lot 5 : une version en vigueur porte la copie de son état (la porte lève sinon).
+        SeasonPlanOf::keepTheSeasonInForce(self::getContainer(), $seasonId);
     }
 
     private function matchMatchFingerprint(string $coachId, string $fixtureA, string $fixtureB): string
@@ -562,6 +574,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season, $user];
     }
@@ -613,6 +626,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return $season;
     }
@@ -653,15 +667,12 @@ final class MatchVisitDeltaParityTest extends WebTestCase
     private function coachOnTeams(string $suffix, Season $season, array $teamIds): string
     {
         $this->scopeGucToClub($season->getClubId());
-        $coach = new Coach;
-        $coach->setClubId($season->getClubId());
-        $coach->setSeasonId($season->getId());
-        $coach->setFirstName('Coach');
-        $coach->setLastName($suffix);
+        $coach = $this->newCoach($season->getClubId(), $season->getId(), 'Coach', $suffix);
         $this->em->persist($coach);
         $this->em->flush();
 
         foreach ($teamIds as $teamId) {
+            $this->ensureTeamRow($teamId, $season->getClubId(), $season->getId());
             $link = new TeamCoach;
             $link->setClubId($season->getClubId());
             $link->setSeasonId($season->getId());
@@ -682,6 +693,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
         $fixture->setClubId($season->getClubId());
         $fixture->setSeasonId($season->getId());
         $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $season->getClubId(), $season->getId()));
         // D1 rule 3 filters matches strictly BEFORE the club's civil today (ClubDay,
         // Europe/Paris) — the radar this test drives now applies it. A near-future,
         // memoised day keeps every seeded match active whatever the wall clock or the
@@ -705,6 +717,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
         $fixture->setClubId($season->getClubId());
         $fixture->setSeasonId($season->getId());
         $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($teamId, $season->getClubId(), $season->getId()));
         $fixture->setMatchDate($this->matchDay());
         $fixture->setHomeAway(FixtureHomeAway::AWAY);
         $fixture->setOpponentLabel('Adv extérieur');
@@ -768,7 +781,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
         $fixture->setMatchDate($this->matchDay());
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel('Adv');
-        $fixture->setStatus(FixtureStatus::UNPLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::UNPLACED, new DateTimeImmutable, $this->em);
         $this->em->persist($fixture);
         $this->em->flush();
     }
@@ -776,15 +789,7 @@ final class MatchVisitDeltaParityTest extends WebTestCase
     private function competition(Club $club, Season $season, string $teamId, int $expected): string
     {
         $this->scopeGucToClub($club->getId());
-        $competition = new Competition;
-        $competition->setClubId($club->getId());
-        $competition->setSeasonId($season->getId());
-        $competition->setTeamId($teamId);
-        $competition->setName('Championnat');
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $competition->setExpectedMatchdays($expected);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $competition = $this->competitionFor($teamId, 'Championnat', CompetitionType::CHAMPIONSHIP, static fn (Competition $c, CompetitionRegistry $registry) => $registry->writePoule($c, $teamId, null, null, null, $expected));
 
         return $competition->getId();
     }
@@ -792,6 +797,11 @@ final class MatchVisitDeltaParityTest extends WebTestCase
     private function seasonPlan(Club $club, Season $season): SchedulePlan
     {
         $this->scopeGucToClub($club->getId());
+        // Lot 4 : une lecture du socle peut avoir déjà fait naître le plan de saison (un seul par saison).
+        $existing = $this->em->getRepository(SchedulePlan::class)->findOneBy(['seasonId' => $season->getId(), 'type' => SchedulePlanType::SEASON]);
+        if ($existing instanceof SchedulePlan) {
+            return $existing;
+        }
         $plan = new SchedulePlan;
         $plan->setClubId($club->getId());
         $plan->setSeasonId($season->getId());

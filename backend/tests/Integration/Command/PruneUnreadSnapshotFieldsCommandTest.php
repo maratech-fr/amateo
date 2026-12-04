@@ -7,8 +7,8 @@ namespace App\Tests\Integration\Command;
 use App\Command\PruneUnreadSnapshotFieldsCommand;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
-use App\Entity\Coach;
 use App\Entity\Constraint;
+use App\Entity\ImplicitRuleSetting;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Entity\Team;
@@ -17,16 +17,22 @@ use App\Entity\Venue;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PendingChanges;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use Closure;
 use DateTimeImmutable;
@@ -65,6 +71,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -153,6 +160,76 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
                 }
             }
         }
+    }
+
+    /**
+     * Lot 5, PR 2 (ligne 9 du plan, étape 4 de la conversion) : l'empreinte ne porte plus les clés libres. Une version
+     * d'avant le lot, dont le seul écart à l'état du jour est un nom (l'équipe renommée depuis), n'est plus périmée
+     * après la commande : l'empreinte recalculée depuis son snapshot, avec la recette du jour, vaut l'empreinte courante.
+     */
+    public function testAVersionWhoseOnlyChangeIsAFreeKeyIsNoLongerStale(): void
+    {
+        $f = $this->seedClub();
+        $snapshot = $this->freshPayload($f);
+        $f['scheduleId'] = $this->version($f, $snapshot, hash('sha256', 'empreinte de la recette d\'avant le lot 5'));
+        $this->scopeGucToClub($f['clubId']);
+        $this->em->getConnection()->executeStatement('UPDATE team SET name = ? WHERE club_id = ? AND name = ?', ['Seniors Alpha', $f['clubId'], 'Seniors A']);
+
+        $this->runCommand()->assertCommandIsSuccessful();
+
+        $version = $this->reload($f);
+        self::assertSame('Seniors A', $version->getSnapshotData()['teams'][0]['name'] ?? null, 'témoin : le snapshot garde le nom d\'avant');
+        self::assertSame($this->currentHash($f), $version->getSnapshotHash(), 'un nom changé depuis ne périme pas la version réalignée');
+    }
+
+    /**
+     * Lot 5, PR 2 — le réalignement garde la règle de trajet que la version a vue (sa copie du froid) : un club à règle
+     * NON par défaut, structure inchangée, n'est pas périmé après la commande. Sinon, rejouer la commande à la livraison
+     * ferait paraître périmé tout planning d'un club qui a réglé sa règle de trajet.
+     */
+    public function testAVersionWithANonDefaultTravelRuleStaysAlignedAfterTheCommand(): void
+    {
+        $f = $this->seedClub();
+        $this->scopeGucToClub($f['clubId']);
+        $this->em->persist((new ImplicitRuleSetting)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])->setSchedulePlanId($f['planId'])
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY)->setIntensity(RuleIntensity::HARD)->setParams(ImplicitRuleSetting::travelParams(35, 20)));
+        $this->em->flush();
+        $f['scheduleId'] = $this->version($f, $this->freshPayload($f), hash('sha256', 'empreinte de la recette d\'avant le lot 5'));
+        $this->storeACopyOf($f);
+
+        $this->runCommand()->assertCommandIsSuccessful();
+
+        self::assertSame($this->currentHash($f), $this->reload($f)->getSnapshotHash(), 'règle de trajet non par défaut, structure inchangée : la version réalignée n\'est pas périmée');
+    }
+
+    /**
+     * Lot 5, PR 6, ligne 46 du plan : « Valider ces modifications » recalcule l'entrée figée et l'empreinte de la version
+     * en vigueur sur l'état qu'elle adopte. Le réalignement, qui recalcule l'empreinte depuis l'entrée figée, ne la périme
+     * donc pas après le geste : il ne ramène jamais l'empreinte d'avant le changement de coach principal.
+     */
+    public function testTheRealignmentAfterApplyingPendingChangesLeavesTheVersionInForceUpToDate(): void
+    {
+        $f = $this->seedClub();
+        $f['scheduleId'] = $this->version($f, $this->freshPayload($f), $this->currentHash($f));
+        $this->scopeGucToClub($f['clubId']);
+        $inForce = $this->reload($f);
+        self::assertTrue(self::getContainer()->get(SchedulePlanProvisioner::class)->choose($inForce), 'témoin : la version se pointe');
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($inForce, $states->capture($f['planId']));
+        $this->em->flush();
+        // Le coach principal de l'équipe confié à un autre, sans valider : du froid attend.
+        $successor = $this->newCoach($f['clubId'], $f['seasonId'], 'Lina', 'Relève');
+        $this->em->persist($successor);
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE team_coach SET coach_id = ? WHERE club_id = ? AND role = \'MAIN\'', [$successor->getId(), $f['clubId']]);
+        self::assertNotSame($this->currentHash($f), $this->reload($f)->getSnapshotHash(), 'témoin : le coach principal changé fait bouger l\'empreinte du plan');
+
+        self::getContainer()->get(PendingChanges::class)->apply($f['planId']);
+        self::assertSame($this->currentHash($f), $this->reload($f)->getSnapshotHash(), 'après le geste, la version en vigueur est à jour');
+
+        $this->runCommand()->assertCommandIsSuccessful();
+
+        self::assertSame($this->currentHash($f), $this->reload($f)->getSnapshotHash(), 'le réalignement après le geste ne périme rien');
     }
 
     /** Une structure vraiment changée depuis la génération reste périmée : on ne recopie jamais l'empreinte courante. */
@@ -504,7 +581,7 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         $this->primedClubs[] = $f['clubId'];
         self::assertTrue($this->cachePool()->hasItem($previousKey), 'témoin : l\'envoi de l\'ancien code est en cache');
 
-        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($f['clubId'], $f['seasonId']);
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($f['seasonId']));
 
         foreach (self::LEGACY_KEYS as $object => $keys) {
             foreach ($payload[$object] as $row) {
@@ -539,6 +616,16 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
             $this->cachePool()->invalidateTags([ScheduleConstraintBuilder::cacheTag($clubId)]);
         }
         parent::tearDown();
+    }
+
+    /** @param array{clubId: string, seasonId: string, planId: string, scheduleId: string} $f la copie du froid de la version, prise sur l'état du plan */
+    private function storeACopyOf(array $f): void
+    {
+        $version = $this->reload($f);
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($version, $states->capture($f['planId']));
+        $this->em->flush();
+        self::assertNotNull($states->travelRuleOfVersion($f['scheduleId']), 'témoin : la copie porte la règle de trajet');
     }
 
     private function lockRead(string $clubId): bool
@@ -645,7 +732,7 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         $this->scopeGucToClub($f['clubId']);
         $this->cachePool()->invalidateTags([ScheduleConstraintBuilder::cacheTag($f['clubId'])]);
         $this->primedClubs[] = $f['clubId'];
-        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($f['clubId'], $f['seasonId']);
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($f['seasonId']));
         $this->cachePool()->invalidateTags([ScheduleConstraintBuilder::cacheTag($f['clubId'])]);
 
         return $payload;
@@ -725,7 +812,7 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2025-12-20'))->setEndDate(new DateTimeImmutable('2026-01-04'));
         $this->em->persist($entry);
         $planId = $this->planIdOf($entry);
-        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPeriodPlan($f['clubId'], $f['seasonId'], $planId, $entry);
+        $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan($planId);
         $snapshot = $this->legacySnapshot($payload);
         $schedule = (new Schedule)->setClubId($f['clubId'])->setSeasonId($f['seasonId'])
             ->setName('Période')->setStatus(ScheduleStatus::COMPLETED)
@@ -780,18 +867,18 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         $this->em->persist($season);
         $this->em->flush();
 
-        $this->em->persist((new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase Nord')
+        $this->em->persist(new Venue()->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase Nord')
             ->setCanSplit(false)->setSource('manual'));
         $team = $this->persistTeam($club->getId(), $season->getId(), 'Seniors A');
-        $coach = (new Coach)->setClubId($club->getId())->setSeasonId($season->getId())->setFirstName('Karim')->setLastName('Benali');
+        $coach = $this->newCoach($club->getId(), $season->getId(), 'Karim', 'Benali');
         $this->em->persist($coach);
         $this->em->flush();
         $this->em->persist((new TeamCoach)->setClubId($club->getId())->setSeasonId($season->getId())
             ->setTeamId($team->getId())->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
         foreach (['Pas le dimanche' => [7], 'Pas le samedi' => [6]] as $name => $days) {
-            $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
+            $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setName($name)
                 ->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
-                ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['forbiddenDays' => $days]));
+                ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['forbiddenDays' => $days]));
         }
         $this->em->flush();
 
@@ -803,6 +890,8 @@ final class PruneUnreadSnapshotFieldsCommandTest extends KernelTestCase
         $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)
             ->setSportCategoryId(self::CATEGORY_ID)->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
 
         return $team;
     }

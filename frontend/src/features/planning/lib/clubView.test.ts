@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { Coach, Slot, Team, Venue } from "../api";
+import type { Slot } from "../api";
+import type { Coach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import type { TierLike } from "@/shared/lib/teamTiers";
 
 import { buildClubView } from "./clubView";
@@ -30,6 +33,7 @@ const team = (id: string, name: string, tier: number, order = 0): Team => ({
   priorityTierId: tier,
   tierOrder: order,
   sessionsPerWeek: 2,
+  gender: null, level: null, maxSessionsPerDay: 1,
 });
 
 const lookups: Lookups = {
@@ -39,10 +43,10 @@ const lookups: Lookups = {
     ["t3", team("t3", "U11 M2", 2, 1)],
   ]),
   venues: new Map<string, Venue>([
-    ["v1", { id: "v1", name: "Matéo", color: "#ff0000" }],
-    ["v2", { id: "v2", name: "Debarros", color: null }],
+    ["v1", { id: "v1", name: "Matéo", color: "#ff0000", canSplit: false, externalLabels: [] }],
+    ["v2", { id: "v2", name: "Debarros", color: null, canSplit: false, externalLabels: [] }],
   ]),
-  coaches: new Map<string, Coach>([["c1", { id: "c1", firstName: "Jean", lastName: "Paul", gender: "UNSPECIFIED" }]]),
+  coaches: new Map<string, Coach>([["c1", { id: "c1", firstName: "Jean", lastName: "Paul", gender: "UNSPECIFIED", email: null, isEmployee: false, isActive: true, maxDaysOverride: null, isVehicled: false }]]),
   teamCoach: new Map<string, string>([["t1", "c1"]]),
   teamPlayerCoaches: new Map<string, string[]>(),
 };

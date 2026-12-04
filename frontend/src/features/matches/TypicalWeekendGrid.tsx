@@ -7,7 +7,9 @@ import { VenueSwatch } from "@/shared/components/ui/venue-swatch";
 import { tint } from "@/shared/lib/color";
 import { formatMinutes } from "@/shared/lib/time";
 
-import type { MatchWeek, Team, TeamMatchHabit, Venue } from "./api";
+import type { MatchWeek, TeamMatchHabit } from "./api";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 import { buildTypicalWeekend } from "./lib/typicalWeekend";
 
 const ROW_HEIGHT = 16; // px per 15-min step — same scale as the dated grid

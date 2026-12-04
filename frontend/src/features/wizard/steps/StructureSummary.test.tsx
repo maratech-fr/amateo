@@ -4,22 +4,31 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../queries", () => ({
   usePriorityTiers: () => ({ data: [{ id: 1, label: "S", name: "Fanion", color: null }, { id: 2, label: "A", name: "Importante", color: null }] }),
   useVenueSlots: () => ({ data: [{ id: "s1", venueId: "v1", dayOfWeek: 1, startTime: "18:00", durationMinutes: 90, capacity: 1 }, { id: "s2", venueId: "v1", dayOfWeek: 3, startTime: "18:00", durationMinutes: 90, capacity: 1 }] }),
-  useWizardCoachPlayers: () => ({ data: [{ id: "cp1", teamId: "t1", coachId: "player-bob", isActive: true }] }),
-  useWizardCoaches: () => ({
+}));
+vi.mock("@/shared/structure/coaches", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/coaches")>()),
+  useCoachPlayers: () => ({ data: [{ id: "cp1", teamId: "t1", coachId: "player-bob", isActive: true }] }),
+  useCoaches: () => ({
     data: [
       { id: "other-zoe", firstName: "Zoe", lastName: "Z", email: null, isEmployee: false, isActive: true, gender: "UNSPECIFIED" },
       { id: "player-bob", firstName: "Bob", lastName: "B", email: null, isEmployee: false, isActive: true, gender: "UNSPECIFIED" },
       { id: "salaried-ana", firstName: "Ana", lastName: "A", email: null, isEmployee: true, isActive: true, gender: "UNSPECIFIED" },
     ],
   }),
-  useWizardTeamCoaches: () => ({ data: [] }),
-  useWizardTeams: () => ({
+  useTeamCoaches: () => ({ data: [] }),
+}));
+vi.mock("@/shared/structure/teams", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/teams")>()),
+  useTeams: () => ({
     data: [
       { id: "t1", name: "SM1", sportCategoryId: "c", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true },
       { id: "t2", name: "U13", sportCategoryId: "c", priorityTierId: 2, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 1, isActive: true },
     ],
   }),
-  useWizardVenues: () => ({
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({
     data: [
       { id: "v1", name: "Gymnase A", color: "#ff0000", canSplit: false, isActive: true },
       { id: "v2", name: "Gymnase B", color: "#00ff00", canSplit: false, isActive: true },

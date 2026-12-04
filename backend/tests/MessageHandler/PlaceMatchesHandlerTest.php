@@ -6,7 +6,6 @@ namespace App\Tests\MessageHandler;
 
 use App\Entity\Club;
 use App\Entity\ClubUser;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\MatchPlacementRun;
 use App\Entity\Season;
@@ -14,7 +13,6 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Enum\CompetitionType;
 use App\Enum\FixtureHomeAway;
@@ -25,6 +23,7 @@ use App\Enum\SeasonStatus;
 use App\Mercure\MercureTopic;
 use App\Message\PlaceMatchesMessage;
 use App\MessageHandler\PlaceMatchesHandler;
+use App\Plans\PlanComposition;
 use App\Service\EngineClient;
 use App\Service\MatchPlacementLock;
 use App\Service\MatchPlacementPayloadBuilder;
@@ -33,10 +32,13 @@ use App\Service\MatchPlacementResultApplier;
 use App\Service\OutputCreditLedger;
 use App\Service\PlacementRunEmailBuilder;
 use App\Service\PlacementRunFailureNotifier;
-use App\Service\PlanEntitlements;
 use App\Service\RequestIdContext;
 use App\Service\SeasonResolver;
 use App\Service\TenantConnectionContext;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
@@ -64,6 +66,9 @@ use Symfony\Component\Mime\RawMessage;
 #[Group('integration')]
 final class PlaceMatchesHandlerTest extends WebTestCase
 {
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -99,7 +104,7 @@ final class PlaceMatchesHandlerTest extends WebTestCase
 
         $fixture = $this->em->getRepository(Fixture::class)->find($fixtureId);
         self::assertInstanceOf(Fixture::class, $fixture);
-        self::assertSame(FixtureStatus::PLACED, $fixture->getStatus());
+        self::assertSame(FixtureStatus::PLACED, $this->stageOfFixture($fixture, $this->em));
         self::assertSame(FixturePlacementSource::SOLVER, $fixture->getPlacementSource());
 
         // Crédit décompté AU SUCCÈS (club non démo → Découverte bridée).
@@ -349,7 +354,6 @@ final class PlaceMatchesHandlerTest extends WebTestCase
             $container->get(MatchPlacementResultApplier::class),
             new MatchPlacementProgressPublisher($spyHub),
             $container->get(OutputCreditLedger::class),
-            $container->get(PlanEntitlements::class),
             $container->get(ClockInterface::class),
             $spyMailer,
             $container->get(PlacementRunEmailBuilder::class),
@@ -422,6 +426,7 @@ final class PlaceMatchesHandlerTest extends WebTestCase
         $season->setTransitionData([]);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $sport = $this->em->getRepository(Sport::class)->findOneBy(['isActive' => true]);
         if (null === $sport) {
@@ -443,15 +448,12 @@ final class PlaceMatchesHandlerTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SF3');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Mateo');
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Mateo');
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -464,14 +466,7 @@ final class PlaceMatchesHandlerTest extends WebTestCase
         $window->setEndTime(new DateTimeImmutable('20:00'));
         $this->em->persist($window);
 
-        $competition = new Competition;
-        $competition->setClubId($club->getId());
-        $competition->setSeasonId($season->getId());
-        $competition->setTeamId($team->getId());
-        $competition->setName('D2-' . $uid);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $this->em->persist($competition);
-        $this->em->flush();
+        $competition = $this->competitionFor($team->getId(), 'D2-' . $uid, CompetitionType::CHAMPIONSHIP);
 
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());

@@ -13,10 +13,12 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Enum\ImplicitRuleIntensity;
 use App\Enum\ImplicitRuleKey;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\SeasonResolver;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -177,6 +179,7 @@ final class TenantIsolationTest extends WebTestCase
         $seasonB->setTransitionData([]);
         $this->em->persist($seasonB);
         $this->em->flush();
+        $planB = SeasonPlanOf::id(self::getContainer(), $seasonB->getId());
 
         // Club A assouplit coachRestDay (écrit directement sous le contexte tenant du club A).
         $this->scopeGucToClub($clubA->getId());
@@ -189,17 +192,19 @@ final class TenantIsolationTest extends WebTestCase
         $seasonA->setTransitionData([]);
         $this->em->persist($seasonA);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $seasonA->getId());
         $setting = new ImplicitRuleSetting;
         $setting->setClubId($clubA->getId());
         $setting->setSeasonId($seasonA->getId());
+        $setting->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonA->getId()));
         $setting->setRuleKey(ImplicitRuleKey::COACH_REST_DAY);
-        $setting->setIntensity(ImplicitRuleIntensity::PREFERRED);
+        $setting->setIntensity(RuleIntensity::PREFERRED);
         $this->em->persist($setting);
         $this->em->flush();
 
         // Le club B ne voit QUE le défaut — la ligne du club A lui est invisible.
         $this->client->loginUser($userB);
-        $this->client->request('GET', '/api/implicit_rule_settings');
+        $this->client->request('GET', '/api/implicit_rule_settings?schedulePlanId=' . $planB);
         self::assertResponseStatusCodeSame(200);
         /** @var array{member?: list<array{ruleKey: string, intensity: string}>} $data */
         $data = json_decode((string) $this->client->getResponse()->getContent(), true, 512, \JSON_THROW_ON_ERROR);
@@ -284,6 +289,7 @@ final class TenantIsolationTest extends WebTestCase
         $sport->setIsActive(true);
         $this->em->persist($sport);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $category = new SportCategory;
         $category->setClubId($club->getId());
@@ -312,9 +318,10 @@ final class TenantIsolationTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId($tier->getId());
         $team->setName($name);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

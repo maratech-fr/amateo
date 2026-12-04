@@ -8,10 +8,11 @@ use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Enum\SeasonStatus;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -39,6 +40,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class VenueOccupancyApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -67,6 +69,8 @@ final class VenueOccupancyApiTest extends WebTestCase
     private Season $season;
 
     private string $token;
+
+    private ?string $seasonPlanId = null;
 
     /** Une occupation posée sur une autre occupation du même gymnase et de la même couche est refusée, en nommant la première. */
     public function testAnOccupancyOnAnotherOccupancyIsRefusedNamingIt(): void
@@ -389,12 +393,16 @@ final class VenueOccupancyApiTest extends WebTestCase
         $this->token = $container->get(JWTTokenManagerInterface::class)->create($user);
     }
 
+    /** Le planning de saison (lot 6, PR 8c : le planning visé se nomme), lu une fois : un refus peut fermer l'unité de travail. */
+    private function seasonPlan(): string
+    {
+        return $this->seasonPlanId ??= SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+    }
+
     private function postOccupancy(string $venueId, int $day, string $start, int $duration, string $label, ?string $planId = null): void
     {
         $body = ['venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => $duration, 'label' => $label];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? $this->seasonPlan();
         $this->request('POST', '/api/venue_occupancies', $body);
     }
 
@@ -406,9 +414,7 @@ final class VenueOccupancyApiTest extends WebTestCase
     private function postSlot(string $venueId, int $day, string $start, int $duration, int $capacity = 1, ?string $planId = null): void
     {
         $body = ['venueId' => $venueId, 'dayOfWeek' => $day, 'startTime' => $start, 'durationMinutes' => $duration, 'capacity' => $capacity];
-        if (null !== $planId) {
-            $body['schedulePlanId'] = $planId;
-        }
+        $body['schedulePlanId'] = $planId ?? $this->seasonPlan();
         $this->request('POST', '/api/venue_training_slots', $body);
     }
 
@@ -460,9 +466,7 @@ final class VenueOccupancyApiTest extends WebTestCase
     private function createVenue(?string $name = null, bool $canSplit = false): string
     {
         $this->scopeGucToClub($this->club->getId());
-        $venue = (new Venue)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName($name ?? 'Gymnase ' . uniqid())->setSource('manual')->setIsActive(true)->setCanSplit($canSplit);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name ?? 'Gymnase ' . uniqid())->setIsActive(true)->setCanSplit($canSplit);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -487,9 +491,7 @@ final class VenueOccupancyApiTest extends WebTestCase
         $this->em->persist($season);
         $this->em->flush();
 
-        $venue = (new Venue)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setName('Gymnase étranger')->setSource('manual')->setIsActive(true)->setCanSplit(false);
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase étranger')->setIsActive(true)->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -506,8 +508,8 @@ final class VenueOccupancyApiTest extends WebTestCase
         $id = \sprintf('%08x-%04x-4%03x-%04x-%012x', random_int(0, 0xFFFFFFFF), random_int(0, 0xFFFF), random_int(0, 0xFFF), random_int(0x8000, 0xBFFF), random_int(0, 0xFFFFFFFFFFFF));
         $this->em->getConnection()->executeStatement(
             'INSERT INTO venue_occupancy (id, version, created_at, updated_at, club_id, season_id, venue_id, day_of_week, start_time, duration_minutes, label, schedule_plan_id)'
-            . ' VALUES (:id, 1, now(), now(), :club, :season, :venue, :day, :start, :duration, :label, NULL)',
-            ['id' => $id, 'club' => $this->club->getId(), 'season' => $this->season->getId(), 'venue' => $venueId, 'day' => $day, 'start' => $start . ':00', 'duration' => $duration, 'label' => $label],
+            . ' VALUES (:id, 1, now(), now(), :club, :season, :venue, :day, :start, :duration, :label, :plan)',
+            ['id' => $id, 'club' => $this->club->getId(), 'season' => $this->season->getId(), 'venue' => $venueId, 'day' => $day, 'start' => $start . ':00', 'duration' => $duration, 'label' => $label, 'plan' => SeasonPlanOf::id(self::getContainer(), $this->season->getId())],
         );
 
         return $id;

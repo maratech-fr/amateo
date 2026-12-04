@@ -27,15 +27,18 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -47,7 +50,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 
 /**
  * Le Récap d'un plan de PÉRIODE ne crie pas à l'échec pour un groupe entièrement réservé (axe constraint
- * semantics), à travers le vrai `POST /api/constraints/validate` et le vrai `buildForPeriodPlan` : le membre
+ * semantics), à travers le vrai `POST /api/constraints/validate` et le vrai `buildForPlan` : le membre
  * A est épinglé par une réservation PROPRE à la période, le membre B par un verrou HÉRITÉ de la version
  * source du plan. Un test au payload écrit à la main ne verrait pas ces deux chemins (patron
  * {@see RecapCapacityWarningTest}). Jumeau de l'algèbre : `Unit/Service/PreSolvePreventionWarningsTest`.
@@ -56,6 +59,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class RecapReservedGroupIsNotAFailureTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -108,7 +112,7 @@ final class RecapReservedGroupIsNotAFailureTest extends WebTestCase
         [$user, $club, $season, $category] = $this->seedClubSeason();
         $teamA = $this->team($club, $season, $category, 'A');
         $teamB = $this->team($club, $season, $category, 'B');
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Nord')->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Nord');
         $this->em->persist($venue);
         $this->em->flush();
         $this->seasonSlot($club, $season, $venue);
@@ -250,9 +254,10 @@ final class RecapReservedGroupIsNotAFailureTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(1);
         $team->setName($name);
-        $team->setSessionsPerWeek(1);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
         $this->em->flush();
 
         return $team;
@@ -269,14 +274,14 @@ final class RecapReservedGroupIsNotAFailureTest extends WebTestCase
         $slot->setStartTime(new DateTimeImmutable('18:00'));
         $slot->setDurationMinutes(90);
         $slot->setCapacity(1);
-        $slot->setSchedulePlanId(null);
+        $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $this->em->persist($slot);
         $this->em->flush();
     }
 
     private function absentCoachOf(Club $club, Season $season, Team $team, string $firstName, string $lastName): void
     {
-        $coach = (new Coach)->setClubId($club->getId())->setSeasonId($season->getId())->setFirstName($firstName)->setLastName($lastName);
+        $coach = $this->newCoach($club->getId(), $season->getId(), $firstName, $lastName);
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -285,11 +290,12 @@ final class RecapReservedGroupIsNotAFailureTest extends WebTestCase
         $off = new Constraint;
         $off->setClubId($club->getId());
         $off->setSeasonId($season->getId());
+        $off->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $off->setName($firstName . ' indisponible');
         $off->setScope(ConstraintScope::COACH);
         $off->setScopeTargetId($coach->getId());
         $off->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $off->setRuleType(ConstraintRuleType::HARD);
+        $off->setRuleType(RuleIntensity::HARD);
         $off->setConfig(['unavailableDays' => [self::MONDAY]]);
         $off->setIsActive(true);
         $this->em->persist($off);

@@ -167,10 +167,7 @@ Les refus, dans l'ordre (`App\Service\ParcImport\ParcImportGate`, patron
    fuiterait l'existence du club) ;
 2. membre non gestionnaire → **403** `{"error":"Forbidden."}` ;
 3. saison archivée → **409** (`SeasonAccessGuard::assertWritable`) ;
-4. socle **EN VIGUEUR** → **409** (`SocleGuard::assertSeasonPlanNotChosen`) — importer un parc
-   est un geste d'**onboarding**, avant qu'un plan de saison pointe une version (rouvrir d'abord).
-   C'est l'inverse de `TeamImportGate`, qui ne porte pas cette garde ;
-5. limiteur `parc_import` **par utilisateur** (JWT) → **429**, consommé après l'auth pour que
+4. limiteur `parc_import` **par utilisateur** (JWT) → **429**, consommé après l'auth pour que
    403/404/409 gagnent d'abord.
 
 Puis, dans le contrôleur (le corps n'est lu qu'une fois l'appelant autorisé et non throttlé) —
@@ -486,8 +483,7 @@ et ligne `docs/testing/blocking-tests.md`.
 
 Bouton « Importer mon parc avec l'IA » (`WIZARD_TEXTS.importParcWithAi`), affiché au-dessus du
 formulaire d'ajout des étapes **Équipes** (`TeamsStep`/`TeamsEditor`) et **Gymnases**
-(`VenuesStep`/`VenuesEditor`) du wizard — **mode saison seulement** (absent de `PeriodTeams`/
-`PeriodVenues`, même porte que l'import FBI des équipes, P3-7). `ParcImportModal`
+(`VenuesStep`/`VenueIdentityEditor`) du wizard — **structure modifiable seulement** (absent d'une période, où la structure est en lecture seule, `structure="read"`, même porte que l'import FBI des équipes, P3-7). `ParcImportModal`
 (`frontend/src/features/wizard/parcImport/ParcImportModal.tsx`) est le MÊME composant depuis les
 deux entrées (prop `origin: "teams" | "venues"`, pas encore consommée pour varier le
 comportement) ; il reçoit les équipes/gymnases déjà saisis (`{id, name}`) pour nourrir le prompt

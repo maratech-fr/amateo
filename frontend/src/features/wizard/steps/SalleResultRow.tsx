@@ -1,6 +1,7 @@
 import { Button } from "@/shared/components/ui/button";
 
-import type { FfbbSalle, Venue } from "../api";
+import type { FfbbSalle } from "../api";
+import type { Venue } from "@/shared/structure/venues";
 import { WIZARD_TEXTS } from "../texts";
 
 /**

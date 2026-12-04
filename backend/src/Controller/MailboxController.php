@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\ClubMailboxMessage;
 use App\Repository\ClubMailboxMessageRepository;
 use DateTimeInterface;
@@ -21,11 +24,12 @@ use Symfony\Component\Routing\Attribute\Route;
  *
  * Tenant pur : le club vient du JWT (`_club_id` posé par TenantFilterListener), jamais d'un
  * input ; la RLS + le filtre explicite par clubId bornent la lecture au tenant courant. Aucune
- * garde « gestionnaire » (ManagementAccessGuard) — tout membre connecté du club lit sa boîte.
+ * garde « gestionnaire » — tout membre connecté du club lit sa boîte.
  * Un club SANS horloge n'a jamais de ligne : l'écran et l'entrée de nav restent vides/masqués
  * côté front, piloté par `me.club.simulatedToday`.
  */
 #[AsController]
+#[ClubFunction(module: Module::CLUB, audience: Audience::MEMBER)]
 final class MailboxController extends AbstractController
 {
     use ResolvesCurrentClubTrait;

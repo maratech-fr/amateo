@@ -7,24 +7,23 @@ namespace App\Deletion;
 use App\Entity\CoachPlayerMembership;
 use App\Entity\CoachWish;
 use App\Entity\CoachWishMutualization;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\MatchConstraint;
+use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\ScheduleSlotTemplate;
-use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\TeamLink;
 use App\Entity\TeamMatchHabit;
-use App\Entity\TeamPeriodOverride;
-use App\Entity\TeamTagAssignment;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueOccupancy;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintScope;
+use App\Plans\PlanComposition;
 
 /**
  * **La** liste de ce qu'emporte la suppression d'une équipe, d'un gymnase ou d'un coach.
@@ -61,22 +60,25 @@ final class CascadePlan
             // scopeTargetId = teamId ; les règles CLUB portent un scopeTargetId nul, jamais
             // touchées ici). Sans elle, l'interdiction pendrait sur une équipe morte.
             new DeleteByFieldStep(MatchConstraint::class, 'scopeTargetId', new ImpactLabel('team_forbidden_venue', 'interdiction de gymnase', 'interdictions de gymnase')),
+            // Lot 11 : la case de chaque planning part avec sa passerelle, annoncée seule (jamais comptée).
+            new DeleteByFieldStep(PlanTeamLink::class, 'teamAId', new ImpactLabel('team_link_case_a', 'case de passerelle', 'cases de passerelle'), countedWhen: '1 = 0'),
+            new DeleteByFieldStep(PlanTeamLink::class, 'teamBId', new ImpactLabel('team_link_case_b', 'case de passerelle', 'cases de passerelle'), countedWhen: '1 = 0'),
             new DeleteByFieldStep(TeamLink::class, 'teamAId', new ImpactLabel('team_link_a', 'lien entre équipes', 'liens entre équipes')),
             new DeleteByFieldStep(TeamLink::class, 'teamBId', new ImpactLabel('team_link_b', 'lien entre équipes', 'liens entre équipes')),
             new DeleteByFieldStep(ScheduleSlotTemplate::class, 'teamId', new ImpactLabel('team_slot', 'séance placée dans vos plannings', 'séances placées dans vos plannings')),
             // Un diagnostic est un constat du solveur sur une génération passée : il ne
             // survit pas à son sujet, et l'annoncer n'aiderait personne à décider.
             new DeleteByFieldStep(ScheduleDiagnostic::class, 'teamId', null),
-            // Module matchs. ⚠ Depuis la garde du périmètre engagé, ces deux étapes ne
-            // suppriment plus rien PAR L'API — un seul match, même UNPLACED, rend l'équipe
-            // indélébile (`TeamStateProcessor::cascadeBeforeDelete` refuse AVANT d'arriver
-            // ici). On les garde en filet : si la règle d'engagement se relâche un jour,
-            // les matchs partiront avec l'équipe au lieu de pendre sur un team_id mort.
+            // Module matchs. Depuis le lot 6 (PR 2), une équipe engagée arrive ici aussi, sa suppression confirmée : ses
+            // matchs partent pour de bon, compétition comprise — leurs entrées « à corriger dans FBI » d'abord.
+            new TeamFixtureCorrectionStep,
             new DeleteByFieldStep(Fixture::class, 'teamId', new ImpactLabel('team_fixture', 'match', 'matchs')),
-            new DeleteByFieldStep(Competition::class, 'teamId', new ImpactLabel('team_competition', 'engagement en compétition', 'engagements en compétition')),
-            // TeamTagAssignment porte un season_id mais AUCUN club_id (scopé par la saison).
-            new DeleteByFieldStep(TeamTagAssignment::class, 'teamId', new ImpactLabel('team_tag', 'étiquette', 'étiquettes'), clubScoped: false),
-            new DeleteByFieldStep(TeamPeriodOverride::class, 'teamId', new ImpactLabel('team_period_override', 'réglage de période', 'réglages de période')),
+            // Lot 7, PR 3b — l'engagement de l'équipe part après ses matchs (la clé du match vers l'engagement les
+            // attend), puis la compétition vidée, sans engagement ni match.
+            new TeamEngagementStep(new ImpactLabel('team_competition', 'engagement en compétition', 'engagements en compétition')),
+            // Lot 4, PR 3a — les lignes de l'équipe dans chaque plan partent toutes, celle du socle comprise ; la fenêtre
+            // n'annonce que ses réglages de période, les lignes qui diffèrent du socle.
+            new DeleteByFieldStep(PlanTeam::class, 'teamId', new ImpactLabel('team_period_override', 'réglage de période', 'réglages de période'), countedWhen: PlanComposition::DIFFERS_FROM_SOCLE_DQL),
             // #10 — sans équipe, une doléance n'a plus de sens : elle part.
             new DeleteByFieldStep(CoachWish::class, 'teamId', new ImpactLabel('team_coach_wish', 'demande de coach', 'demandes de coach')),
             // #10 D2 — la demande de mutualisation DONT CETTE ÉQUIPE EST LE SUJET part avec elle.
@@ -105,22 +107,24 @@ final class CascadePlan
             // venueId = ce gymnase ; les règles CLUB portent un venueId nul, jamais
             // touchées ici). Sans elle, l'interdiction pendrait sur un gymnase mort.
             new DeleteByFieldStep(MatchConstraint::class, 'venueId', new ImpactLabel('venue_forbidden_team', 'interdiction de gymnase', 'interdictions de gymnase')),
-            new DeleteByFieldStep(VenuePeriodOverride::class, 'venueId', new ImpactLabel('venue_period_override', 'réglage de période', 'réglages de période')),
-            // P2-53 RMM-8 — la matrice de trajet du gymnase part avec lui (couple normalisé :
-            // le gymnase peut occuper l'une ou l'autre colonne, comme team_link).
+            // Lot 4, PR 3b — les lignes du gymnase dans chaque plan partent toutes ; la fenêtre n'annonce que ses
+            // réglages de période, les lignes de période qui diffèrent du défaut (la case du planning de saison n'en est pas un).
+            new DeleteByFieldStep(PlanVenue::class, 'venueId', new ImpactLabel('venue_period_override', 'réglage de période', 'réglages de période'), countedWhen: PlanComposition::VENUE_PERIOD_SETTING_DQL),
+            // Les temps de trajet du gymnase, dans sa saison, partent avec lui (couple rangé : le gymnase peut
+            // tenir l'une ou l'autre colonne, comme une passerelle).
             new DeleteByFieldStep(VenueTravelTime::class, 'venueAId', new ImpactLabel('venue_travel_time_a', 'barème de trajet', 'barèmes de trajet')),
             new DeleteByFieldStep(VenueTravelTime::class, 'venueBId', new ImpactLabel('venue_travel_time_b', 'barème de trajet', 'barèmes de trajet')),
             new DeleteByFieldStep(Reservation::class, 'venueId', new ImpactLabel('venue_reservation', 'réservation d\'équipe', 'réservations d\'équipe')),
             new DeleteByFieldStep(ScheduleSlotTemplate::class, 'venueId', new ImpactLabel('venue_slot_template', 'séance placée dans vos plannings', 'séances placées dans vos plannings')),
             new DeleteByFieldStep(ScheduleDiagnostic::class, 'venueId', null),
             new ScopedConstraintStep(ConstraintScope::FACILITY, new ImpactLabel('venue_constraint', 'contrainte visant ce gymnase', 'contraintes visant ce gymnase')),
-            new ClearFieldStep(Team::class, 'forcedVenueId', new ImpactLabel('venue_forced_team', 'équipe qui perdra son gymnase imposé', 'équipes qui perdront leur gymnase imposé')),
-            // PR4 « fermetures à la source » (décision fondateur 2026-10-22) — un match à domicile
-            // sans gymnase est rendu IMPOSSIBLE à la source : supprimer un gymnase porteur de
-            // matchs est désormais REFUSÉ (`VenueStateProcessor::cascadeBeforeDelete`,
-            // `DeletionImpactCounter::forVenue`). La cascade n'a donc plus à dépointer de match —
-            // le pas dédié a quitté le plan. La VALIDATION d'un planning reste la seule gâchette
-            // qui dépointe un match en venue_lost (via `FixtureVenueLossMarker`, conservé).
+            // Les règles dont un réglage NOMME ce gymnase (« impose ce gymnase »…) partent avec lui,
+            // leurs bascules de période avant elles : laissées, elles sortaient l'équipe du planning.
+            new VenueConfigConstraintStep(new ImpactLabel('venue_config_constraint', 'contrainte qui nomme ce gymnase', 'contraintes qui nomment ce gymnase')),
+            // Lot 6, PR 2 — la suppression d'un gymnase qui accueille des matchs est forte, jamais refusée : TOUS les
+            // matchs qui le désignent (joués, saisis, importés non placés compris) redeviennent « à placer », aucun ne
+            // disparaît ni ne garde la salle supprimée.
+            new FixtureVenueLossStep(new ImpactLabel(FixtureVenueLossStep::KEY, 'match qui perdra sa salle', 'matchs qui perdront leur salle')),
         ];
     }
 
@@ -139,7 +143,7 @@ final class CascadePlan
     {
         return [
             new SlotPinStep(Reservation::class, hardOnly: false, label: new ImpactLabel('slot_reservation', 'réservation d\'équipe', 'réservations d\'équipe')),
-            new SlotPinStep(ScheduleSlotTemplate::class, hardOnly: true, label: new ImpactLabel('slot_hard_lock', 'créneau verrouillé dans vos plannings', 'créneaux verrouillés dans vos plannings')),
+            new SlotPinStep(ScheduleSlotTemplate::class, hardOnly: true, label: new ImpactLabel('slot_hard_lock', 'séance verrouillée', 'séances verrouillées')),
         ];
     }
 

@@ -7,8 +7,9 @@ namespace App\Tests\Api;
 use App\Entity\Season;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\Venue;
+use App\Plans\PlanComposition;
 use App\Service\TenantConnectionContext;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\VerifiesRegistration;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -25,6 +26,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('integration')]
 final class CollectionPaginationTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use VerifiesRegistration;
 
     private KernelBrowser $client;
@@ -44,20 +46,19 @@ final class CollectionPaginationTest extends WebTestCase
     }
 
     /**
-     * BCK-05: the ?isActive= wiring must filter only when the param is present.
-     * An absent param must return ALL teams — regression guard for the
-     * filter_var(null) → false trap that silently applied "isActive = false".
+     * Lot 6, PR 4 (contrat §5) : la participation vit sur la ligne du plan, `isActive` n'est plus un filtre de la liste
+     * des équipes — quel que soit le paramètre, la liste rend toutes les équipes de la saison, jamais une liste vidée
+     * par un filtre fantôme (le piège `filter_var(null) → false` que gardait l'ancien cas).
      */
-    public function testTeamIsActiveFilter(): void
+    public function testTeamListIgnoresTheIsActiveParameter(): void
     {
         [$token, $clubId] = $this->register();
-        $this->seedTeam($clubId, 'Active team', true);
-        $this->seedTeam($clubId, 'Inactive team', false);
+        $this->seedTeam($clubId, 'Équipe A', true);
+        $this->seedTeam($clubId, 'Équipe B', false);
 
-        self::assertSame(2, $this->total($this->get('/api/teams', $token)), 'no filter → all teams');
-        self::assertSame(1, $this->total($this->get('/api/teams?isActive=true', $token)), 'only active');
-        self::assertSame(1, $this->total($this->get('/api/teams?isActive=false', $token)), 'only inactive');
-        self::assertSame(2, $this->total($this->get('/api/teams?isActive=notabool', $token)), 'garbage → filter skipped');
+        foreach (['/api/teams', '/api/teams?isActive=true', '/api/teams?isActive=false', '/api/teams?isActive=notabool'] as $path) {
+            self::assertSame(2, $this->total($this->get($path, $token)), $path . ' rend toutes les équipes');
+        }
     }
 
     protected function setUp(): void
@@ -88,9 +89,10 @@ final class CollectionPaginationTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(1);
         $team->setName($name);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive($isActive);
         $em->persist($team);
+        $em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $em->flush();
     }
 
@@ -104,11 +106,7 @@ final class CollectionPaginationTest extends WebTestCase
         self::assertInstanceOf(Season::class, $season, 'register must have created a season');
 
         for ($i = 0; $i < $count; ++$i) {
-            $venue = new Venue;
-            $venue->setClubId($clubId);
-            $venue->setSeasonId($season->getId());
-            $venue->setName(\sprintf('Gymnase %02d', $i));
-            $venue->setSource('manual');
+            $venue = $this->newVenue($clubId, $season->getId(), \sprintf('Gymnase %02d', $i));
             $em->persist($venue);
         }
         $em->flush();

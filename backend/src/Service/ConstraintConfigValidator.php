@@ -96,9 +96,10 @@ final class ConstraintConfigValidator
             'fromTime' => 'time',
             'untilTime' => 'time',
         ],
-        // PR 6 (lot 8) — « Garder ses créneaux de saison » : AUCUNE clé de config (un marqueur
-        // scope TEAM). Son effet n'est pas porté par un config lu au moteur mais par les placements
-        // de socle émis en `socleReferenceAssignments` (keep). Toute clé posée dessus est refusée.
+        // PR 6 (lot 8), bulle PR 3b — « Garder ses créneaux de saison » : AUCUNE clé venue de
+        // l'API. Son réglage est la PHOTO posée par le serveur (`App\Plans\SeasonSlotPhoto`), que le
+        // moteur ne lit jamais : son effet passe par `socleReferenceAssignments` (keep). L'écriture
+        // ignore le réglage reçu ; la photo rangée n'est pas jugée ici (voir `errors`).
         'SEASON_SLOTS' => [],
     ];
 
@@ -112,6 +113,9 @@ final class ConstraintConfigValidator
      */
     public function errors(ConstraintFamily $family, array $config): array
     {
+        if (ConstraintFamily::SEASON_SLOTS === $family) {
+            return []; // la photo du serveur, jamais une saisie : l'API ignore le réglage reçu (ConstraintStateProcessor)
+        }
         $allowed = self::SPEC[$family->value];
         $errors = [];
 

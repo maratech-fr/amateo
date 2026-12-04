@@ -12,7 +12,6 @@ use App\Entity\CoachPlayerMembership;
 use App\Entity\CoachWish;
 use App\Entity\Competition;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
 use App\Entity\Fixture;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -29,17 +28,25 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CompetitionType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleDiagnosticSeverity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ComposesPlanConstraintsTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Security\StructureReferenceTenantIsolationTest;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -61,6 +68,11 @@ use Symfony\Component\Uid\Uuid;
 final class CascadeDeleteApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ComposesPlanConstraintsTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -89,27 +101,27 @@ final class CascadeDeleteApiTest extends WebTestCase
         $reservationId = $this->persistReservation($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
         $templateId = $this->persistHardTemplate($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
         $constraintId = $this->persist((new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName('SM1 le mardi')->setScope(ConstraintScope::TEAM)->setScopeTargetId($team->getId())
-            ->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig([]));
+            ->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig([]));
         // A period had disabled that TEAM-scoped constraint → the override must go
         // with the constraint when the team's cascade bulk-deletes it (else it orphans).
-        $overrideId = $this->persist((new ConstraintPeriodOverride)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($this->periodPlanId())->setConstraintId($constraintId)->setIsActive(false));
+        $periodPlanId = $this->periodPlanId();
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($this->season->getId());
+        $overrideId = $this->setRuleCopy($periodPlanId, $constraintId, false)->getId();
+        $this->em->flush();
         // PAS de Fixture ici : depuis la garde du périmètre engagé, un SEUL match — même
         // UNPLACED — rend l'équipe indélébile (409). Ce test porte sur la cascade d'une
         // équipe ordinaire ; le cas « elle joue » est couvert par EngagedTeamGuardTest.
         // La Competition, elle, n'engage pas : c'est une inscription, pas une rencontre.
-        $competitionId = $this->persist((new Competition)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setTeamId($team->getId())
-            ->setName('D2 Poule A')->setCompetitionType(CompetitionType::CHAMPIONSHIP));
+        $competitionId = $this->competitionFor($team->getId(), 'D2 Poule A', CompetitionType::CHAMPIONSHIP)->getId();
         $diagnosticId = $this->persist((new ScheduleDiagnostic)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setScheduleId($this->season->getId())
             ->setType('unplaced')->setSeverity(ScheduleDiagnosticSeverity::WARNING)->setTeamId($team->getId())
             ->setMessage('SM1 non placée')->setSuggestions([]));
 
-        $this->client->request('DELETE', '/api/teams/' . $team->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/teams/' . $team->getId() . $this->confirmQuery('teams', $team->getId()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -118,7 +130,7 @@ final class CascadeDeleteApiTest extends WebTestCase
         self::assertNull($this->em->getRepository(TeamCoach::class)->find($teamCoachId));
         self::assertNull($this->em->getRepository(CoachPlayerMembership::class)->find($coachPlayerId));
         self::assertNull($this->em->getRepository(Constraint::class)->find($constraintId));
-        self::assertNull($this->em->getRepository(ConstraintPeriodOverride::class)->find($overrideId), 'period override of the deleted scoped constraint orphaned');
+        self::assertNull($this->em->getRepository(Constraint::class)->find($overrideId), 'period override of the deleted scoped constraint orphaned');
         self::assertNull($this->em->getRepository(Competition::class)->find($competitionId), 'competition orphaned');
         self::assertNull($this->em->getRepository(ScheduleDiagnostic::class)->find($diagnosticId), 'diagnostic dangling');
         // The coach itself is a peer, not a child — it survives the team delete.
@@ -171,7 +183,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     {
         $venueId = '22222222-2222-4222-8222-222222222222';
         $slot = $this->persist((new VenueTrainingSlot)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)->setCapacity(1));
         $reservationId = $this->persistReservation('11111111-1111-4111-8111-111111111111', $venueId, 3, '18:00');
@@ -183,7 +195,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setTeamId('55555555-5555-4555-8555-555555555555')->setVenueId($venueId)->setDayOfWeek(3)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::SOFT));
 
-        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot, [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot . $this->confirmQuery('venue_training_slots', $slot), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -200,7 +212,7 @@ final class CascadeDeleteApiTest extends WebTestCase
         // épinglage disparu, sans un mot. La borne de couche va donc dans les deux sens.
         $venueId = '22222222-2222-4222-8222-222222222222';
         $slot = $this->persist((new VenueTrainingSlot)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venueId)->setDayOfWeek(3)->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)->setCapacity(1));
         $seasonPin = $this->persistHardTemplate('11111111-1111-4111-8111-111111111111', $venueId, 3, '18:00');
@@ -227,7 +239,7 @@ final class CascadeDeleteApiTest extends WebTestCase
             ->setTeamId('11111111-1111-4111-8111-111111111111')->setVenueId($venueId)->setDayOfWeek(3)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
 
-        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot, [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venue_training_slots/' . $slot . $this->confirmQuery('venue_training_slots', $slot), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -235,59 +247,67 @@ final class CascadeDeleteApiTest extends WebTestCase
         self::assertNotNull($this->em->getRepository(ScheduleSlotTemplate::class)->find($periodPin), 'celui de la période reste : sa grille, elle, n\'a pas bougé');
     }
 
+    /**
+     * Supprimer une équipe n'efface rien d'un autre club : la réservation d'un autre club, sur la même case, survit.
+     *
+     * Lot 6, PR 3 : l'ancien décor donnait à l'autre club une réservation portant l'identifiant de l'équipe de CE club —
+     * un état que la base refuse désormais (clé composée `(team_id, club_id)`, prouvé par
+     * {@see StructureReferenceTenantIsolationTest::testARowNeverDesignatesTheTeamOfAnotherClub}). Le
+     * cas garde sa promesse sur un état possible : l'autre club a sa propre équipe et sa réservation, même jour, même
+     * heure, et la cascade ne la touche pas.
+     */
     public function testCascadeNeverCrossesClub(): void
     {
-        // Delete a team in THIS club; the other club gets a reservation carrying
-        // the SAME teamId value — so if the cascade scoped by teamId alone (no
-        // clubId / no RLS) it WOULD wrongly delete it. Surviving proves the
-        // club boundary is actually enforced, not incidentally by unique UUIDs.
         $team = $this->persistTeam('Doomed');
-        $this->persistReservation($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
+        $ownReservation = $this->persistReservation($team->getId(), '22222222-2222-4222-8222-222222222222', 2, '20:30');
 
         [$otherClub, $otherSeason] = $this->createOtherClub();
         $this->scopeGucToClub($otherClub->getId());
         $otherReservation = $this->persist((new Reservation)
-            ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
-            ->setTeamId($team->getId()) // same teamId, different club
-            ->setVenueId('22222222-2222-4222-8222-222222222222')
+            ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $otherSeason->getId()))
+            ->setTeamId($this->newTeamRowId($otherClub->getId(), $otherSeason->getId()))
+            ->setVenueId($this->newVenueRowId($otherClub->getId(), $otherSeason->getId()))
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(120));
 
         $this->scopeGucToClub($this->club->getId());
-        $this->client->request('DELETE', '/api/teams/' . $team->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/teams/' . $team->getId() . $this->confirmQuery('teams', $team->getId()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
+        self::assertNull($this->em->getRepository(Reservation::class)->find($ownReservation), 'témoin : la réservation de l\'équipe supprimée part avec elle');
         $this->scopeGucToClub($otherClub->getId());
-        self::assertNotNull($this->em->getRepository(Reservation::class)->find($otherReservation), 'another club reservation with the same teamId must survive');
+        self::assertNotNull($this->em->getRepository(Reservation::class)->find($otherReservation), 'la réservation de l\'autre club, sur la même case, survit');
     }
 
     /**
-     * PR4 « fermetures à la source » (décision fondateur 2026-10-22) — supprimer un gymnase qui
-     * porte au moins une rencontre est INTERDIT : « geste fort, très lourd de sens, aucun cas ne
-     * le justifie ». Le DELETE est refusé (422 nommé) et n'écrit RIEN — le gymnase, le match et
-     * les créneaux restent intacts. Inverse P2-52, où la suppression dépointait le match en
-     * « à placer » (venue_lost) ; le match à domicile sans salle est désormais rendu impossible
-     * à la source.
+     * CE TEST A CHANGÉ DE SENS (lot 6, PR 2 ; ADR-0008, décision 4) : un gymnase qui porte une rencontre se supprime en
+     * confirmant l'annonce (jeton de `deletion-impact`). Par l'API, en une requête : le gymnase et son créneau partent, le
+     * match reste, « à placer », sans salle. Chemin API de
+     * `Integration/Service/DeletionImpactParityTest::testAVenueCarryingMatchesAnnouncesThemAllAndItsDeletionUnplacesThemAll`
+     * (le détail de l'état du match et des comptes y vit) ; le refus sans jeton : `Api/StrongDeletionTest`.
      */
-    public function testDeletingAVenueCarryingAMatchIsRefusedAndWritesNothing(): void
+    public function testDeletingAVenueCarryingAMatchUnplacesItThroughTheApi(): void
     {
         $venue = $this->persistVenue('Gymnase Matéo');
         $slotId = $this->persist((new VenueTrainingSlot)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venue->getId())->setDayOfWeek(1)->setStartTime(new DateTimeImmutable('18:00'))
             ->setDurationMinutes(90)->setCapacity(1));
         $fixtureId = $this->persistHomeFixture($venue->getId(), FixtureStatus::PLACED);
 
-        $this->client->request('DELETE', '/api/venues/' . $venue->getId(), [], [], $this->headers());
-        self::assertResponseStatusCodeSame(422, (string) $this->client->getResponse()->getContent());
+        $this->client->request('GET', '/api/venues/' . $venue->getId() . '/deletion-impact', [], [], $this->headers());
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? null;
+        self::assertIsString($token, 'l\'annonce sert le jeton de sa confirmation');
+        $this->client->request('DELETE', '/api/venues/' . $venue->getId() . '?confirm=' . rawurlencode($token), [], [], $this->headers());
+        self::assertResponseStatusCodeSame(204, (string) $this->client->getResponse()->getContent());
 
         $this->em->clear();
-        self::assertNotNull($this->em->getRepository(Venue::class)->find($venue->getId()), 'le gymnase refusé n\'est pas supprimé');
+        self::assertNull($this->em->getRepository(Venue::class)->find($venue->getId()), 'le gymnase est supprimé');
+        self::assertNull($this->em->getRepository(VenueTrainingSlot::class)->find($slotId), 'son créneau part avec lui');
         $fixture = $this->em->getRepository(Fixture::class)->find($fixtureId);
-        self::assertNotNull($fixture, 'le match survit');
-        self::assertSame($venue->getId(), $fixture->getVenueId(), 'le match garde sa salle : zéro écriture');
-        self::assertSame(FixtureStatus::PLACED, $fixture->getStatus(), 'le match n\'est PAS repassé « à placer »');
-        self::assertNotNull($this->em->getRepository(VenueTrainingSlot::class)->find($slotId), 'le créneau du gymnase est intact');
+        self::assertNotNull($fixture, 'le match survit à son gymnase');
+        self::assertNull($fixture->getVenueId(), 'il ne garde pas la salle supprimée');
+        self::assertSame(FixtureStatus::UNPLACED, $this->stageOfFixture($fixture, $this->em), 'il redevient « à placer »');
     }
 
     /**
@@ -299,12 +319,12 @@ final class CascadeDeleteApiTest extends WebTestCase
     {
         $venue = $this->persistVenue('Gymnase vide');
         $slotId = $this->persist((new VenueTrainingSlot)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('19:00'))
             ->setDurationMinutes(90)->setCapacity(1));
         $reservationId = $this->persistReservation('11111111-1111-4111-8111-111111111111', $venue->getId(), 2, '19:00');
 
-        $this->client->request('DELETE', '/api/venues/' . $venue->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/venues/' . $venue->getId() . $this->confirmQuery('venues', $venue->getId()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
         $this->em->clear();
@@ -322,8 +342,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     {
         [$otherClub, $otherSeason] = $this->createOtherClub();
         $this->scopeGucToClub($otherClub->getId());
-        $venue = (new Venue)->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
-            ->setName('Chez B')->setSource('manual');
+        $venue = $this->newVenue($otherClub->getId(), $otherSeason->getId(), 'Chez B');
         $this->em->persist($venue);
         $this->em->flush();
         $fixtureId = $this->persistHomeFixture($venue->getId(), FixtureStatus::PLACED, $otherClub, $otherSeason);
@@ -399,12 +418,23 @@ final class CascadeDeleteApiTest extends WebTestCase
         ];
     }
 
+    /** Lot 6, PR 2 — le jeton de l'annonce lue (`GET …/deletion-impact`), en `?confirm=` de la suppression. */
+    private function confirmQuery(string $route, string $id): string
+    {
+        $this->client->request('GET', \sprintf('/api/%s/%s/deletion-impact', $route, $id), [], [], $this->headers());
+        $token = json_decode((string) $this->client->getResponse()->getContent(), true)['confirmToken'] ?? '';
+
+        return '?confirm=' . rawurlencode(\is_string($token) ? $token : '');
+    }
+
     private function persistTeam(string $name): Team
     {
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('33333333-3333-3333-3333-333333333333')->setPriorityTierId(1)
-            ->setName($name)->setSessionsPerWeek(2)->setIsActive(true);
+            ->setName($name)->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -412,8 +442,7 @@ final class CascadeDeleteApiTest extends WebTestCase
 
     private function persistCoach(): Coach
     {
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Jean')->setLastName('Coach');
+        $coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Jean', 'Coach');
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -448,15 +477,14 @@ final class CascadeDeleteApiTest extends WebTestCase
     private function persistReservation(string $teamId, string $venueId, int $day, string $start): string
     {
         return $this->persist((new Reservation)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setTeamId($teamId)->setVenueId($venueId)->setDayOfWeek($day)
             ->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(120));
     }
 
     private function persistVenue(string $name): Venue
     {
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName($name)->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -469,12 +497,12 @@ final class CascadeDeleteApiTest extends WebTestCase
         $club ??= $this->club;
         $season ??= $this->season;
 
-        return $this->persist((new Fixture)
+        return $this->persist($this->stageFixture((new Fixture)
             ->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setTeamId('11111111-1111-4111-8111-111111111111')
+            ->setTeamId('11111111-1111-4111-8111-111111111111')->setCompetitionId($this->friendlyCompetitionIdFor('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()))
             ->setMatchDate(new DateTimeImmutable('2026-01-10'))
             ->setHomeAway(FixtureHomeAway::HOME)->setOpponentLabel('Adversaire')
-            ->setStatus($status, new DateTimeImmutable)->setVenueId($venueId));
+            ->setVenueId($venueId), $status, new DateTimeImmutable, $this->em));
     }
 
     /**
@@ -510,6 +538,7 @@ final class CascadeDeleteApiTest extends WebTestCase
     /** @return string the persisted entity id */
     private function persist(object $entity): string
     {
+        $this->ensureReferencedStructureOf($entity);
         $this->em->persist($entity);
         $this->em->flush();
 

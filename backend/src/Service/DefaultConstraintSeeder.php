@@ -6,10 +6,12 @@ namespace App\Service;
 
 use App\Entity\Club;
 use App\Entity\Constraint;
+use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
+use App\Plans\PlanComposition;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -42,9 +44,11 @@ final class DefaultConstraintSeeder
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
+        private readonly PlanComposition $planComposition,
     ) {}
 
-    public function seed(Club $club, Season $season): void
+    /** Les règles semées sont rangées dans le planning de saison de la saison (chantier « bulle », PR 3a). */
+    public function seed(Club $club, Season $season, SchedulePlan $seasonPlan): void
     {
         $rows = [
             // [nom (EXACTEMENT ce que le wizard génère : « <cible> · <prédicat> », cible tag =
@@ -60,14 +64,19 @@ final class DefaultConstraintSeeder
             $constraint = new Constraint;
             $constraint->setClubId($club->getId());
             $constraint->setSeasonId($season->getId());
+            $constraint->setSchedulePlanId($seasonPlan->getId());
             $constraint->setName($name);
             $constraint->setScope(ConstraintScope::CLUB);
             $constraint->setFamily($family);
-            $constraint->setRuleType(ConstraintRuleType::PREFERRED);
+            $constraint->setRuleType(RuleIntensity::PREFERRED);
             $constraint->setConfig($config);
             $constraint->setSource(self::SOURCE);
             $constraint->setSortOrder($order);
             $this->entityManager->persist($constraint);
         }
+
+        // Lot 4, PR 4 — une règle permanente a sa ligne dans chaque plan de période de sa saison (aucun à la naissance
+        // d'un club : la porte écrit ce qui attend, puis ne pose rien). Seule porte, comme pour tout créateur de règle.
+        $this->planComposition->ensureLines($season->getId());
     }
 }

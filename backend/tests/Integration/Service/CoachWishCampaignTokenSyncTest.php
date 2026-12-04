@@ -16,7 +16,9 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Service\CoachWishCampaignTokenSync;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,12 +30,14 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * qui liste ses équipes ; un adjoint n'en a jamais ; une équipe GAGNÉE par un destinataire déjà servi
  * le repasse « à envoyer » ; une équipe perdue ne remet rien à zéro ; une campagne à date passée n'est
  * jamais touchée ; rejouer la règle ne change rien. Les chemins qui l'appellent (lien, coach, sélecteur,
- * « Charger ») sont prouvés côté API : CoachWishCampaignApiTest, CoachWishCampaignActionsTest, StructureRestorerTest.
+ * « Charger ») sont prouvés côté API : CoachWishCampaignApiTest, CoachWishCampaignActionsTest,
+ * Plans/LoadVersionTest::testAMainCoachPutBackByLoadingBecomesTheRecipientOfTheOpenCollection.
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class CoachWishCampaignTokenSyncTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -242,13 +246,15 @@ final class CoachWishCampaignTokenSyncTest extends KernelTestCase
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName($name);
         $this->em->persist($team);
         $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
+        $this->em->flush();
 
         return $team;
     }
 
     private function coach(string $firstName): Coach
     {
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setFirstName($firstName)->setLastName('Test');
+        $coach = $this->newCoach($this->club->getId(), $this->season->getId(), $firstName, 'Test');
         $this->em->persist($coach);
         $this->em->flush();
 

@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Deletion\DeletionImpact;
 use App\Deletion\DeletionImpactCounter;
+use App\Entity\CalendarEntry;
 use App\Entity\Coach;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
+use App\Plans\SoclePlan;
+use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -30,6 +36,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * doit posséder l'entité) EN PLUS de RLS et du filtre Doctrine — même défense en profondeur
  * que les contrôleurs d'export.
  */
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MEMBER)]
 final class DeletionImpactController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -38,6 +45,7 @@ final class DeletionImpactController extends AbstractController
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
         private readonly DeletionImpactCounter $counter,
+        private readonly SoclePlan $soclePlan,
     ) {}
 
     #[Route('/api/venues/{id}/deletion-impact', name: 'api_venue_deletion_impact', methods: ['GET'])]
@@ -85,7 +93,12 @@ final class DeletionImpactController extends AbstractController
     #[Route('/api/venue_training_slots/{id}/deletion-impact', name: 'api_venue_training_slot_deletion_impact', methods: ['GET'])]
     public function slot(string $id): JsonResponse
     {
-        $slot = $this->entityManager->getRepository(VenueTrainingSlot::class)->find($id);
+        // Un identifiant mal formé (non UUID) : le refus de Postgres (22P02) rend le même 404 qu'un créneau inconnu.
+        try {
+            $slot = $this->entityManager->getRepository(VenueTrainingSlot::class)->find($id);
+        } catch (DriverException) {
+            $slot = null;
+        }
         if (!$slot instanceof VenueTrainingSlot) {
             return $this->notFound();
         }
@@ -94,6 +107,51 @@ final class DeletionImpactController extends AbstractController
         }
 
         return $this->serialize($this->counter->forSlot($slot));
+    }
+
+    /** Lot 6, PR 9 — la période : celle d'un autre club ne se voit pas (RLS + filtre), même 404 qu'une période inconnue. */
+    #[Route('/api/calendar_entries/{id}/deletion-impact', name: 'api_calendar_entry_deletion_impact', methods: ['GET'])]
+    public function calendarEntry(string $id): JsonResponse
+    {
+        $entry = $this->entityManager->getRepository(CalendarEntry::class)->find($id);
+        if (!$entry instanceof CalendarEntry) {
+            return $this->notFound();
+        }
+        if (($denied = $this->denyForeignClub($entry->getClubId())) instanceof JsonResponse) {
+            return $denied;
+        }
+
+        return $this->serialize($this->counter->forCalendarEntry($entry));
+    }
+
+    /**
+     * Lot 6, Restes — l'annonce de « Vider » et « Reprendre » la grille d'un gymnase dans une période : les séances
+     * verrouillées qui partiront. La ligne se lit comme le geste l'écrit (`VenuePeriodGridActionController`) : en SQL,
+     * le club en clause explicite et sous la RLS, hors filtre de saison (une période de la saison suivante se vise sans
+     * en-tête de saison). Celle d'un autre club répond le même 404 qu'une ligne inconnue, avant le 422 du planning de saison.
+     */
+    #[Route('/api/plan_venues/{id}/grid-impact', name: 'api_plan_venue_grid_impact', methods: ['GET'])]
+    public function grid(string $id): JsonResponse
+    {
+        $clubId = $this->resolveCurrentClubId($this->requestStack);
+        try {
+            $line = null === $clubId ? false : $this->entityManager->getConnection()->fetchAssociative(
+                'SELECT schedule_plan_id, venue_id FROM plan_venue WHERE id = :id AND club_id = :club',
+                ['id' => $id, 'club' => $clubId],
+            );
+        } catch (DriverException) {
+            // Identifiant mal formé (non UUID, 22P02) : le même 404 qu'une ligne inconnue.
+            $line = false;
+        }
+        if (null === $clubId || false === $line) {
+            return $this->json(['error' => 'Ressource introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $planId = (string) $line['schedule_plan_id'];
+        if ($this->soclePlan->isSeasonPlan($planId)) {
+            return $this->json(['error' => 'La grille se règle sur une période, pas sur le planning de la saison.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $this->json(['lockedSessions' => $this->counter->lockedSessionsOfGrid($clubId, $planId, (string) $line['venue_id'])]);
     }
 
     private function notFound(): JsonResponse
@@ -125,13 +183,6 @@ final class DeletionImpactController extends AbstractController
 
     private function serialize(DeletionImpact $impact): JsonResponse
     {
-        return $this->json([
-            'blocked' => $impact->blocked,
-            'reason' => $impact->reason,
-            'lines' => $impact->lines,
-            'slotsInForce' => $impact->slotsInForce,
-            'placedFixtures' => $impact->placedFixtures,
-            'declaredFixtures' => $impact->declaredFixtures,
-        ]);
+        return $this->json($impact->toArray());
     }
 }

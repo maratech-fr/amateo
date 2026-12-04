@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Api;
 
+use App\Clock\DevClockStore;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Season;
 use App\Entity\User;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -29,6 +32,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 #[Group('integration')]
 final class SeasonTransitionApiTest extends WebTestCase
 {
+    use SubscribesClub;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -43,7 +47,7 @@ final class SeasonTransitionApiTest extends WebTestCase
 
     public function testNonManagementMemberIsForbidden(): void
     {
-        [$user, , $season] = $this->createClubUserSeason('coach');
+        [$user, , $season] = $this->createClubUserSeason('member');
 
         $this->client->request('POST', '/api/seasons/' . $season->getId() . '/transition', [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(403);
@@ -70,24 +74,22 @@ final class SeasonTransitionApiTest extends WebTestCase
         [$user, $club, $season] = $this->createClubUserSeason('admin');
         $auth = $this->authHeaders($user);
 
-        // Club en règle pour SA saison seulement (l'état d'une inscription) :
-        // la suivante n'est pas payée → 409 qui NOMME la saison due.
-        $club->setPaidSeasonYear(SeasonResolver::seasonYear($season->getStartDate()));
-        $this->em->flush();
+        // Club en règle pour SA saison seulement : la suivante n'est pas payée → 409 qui NOMME
+        // la saison due.
+        $this->em->getConnection()->executeStatement('DELETE FROM club_subscription WHERE club_id = ?', [$club->getId()]);
+        $this->subscribeClub($club->getId(), SeasonResolver::seasonYear($season->getStartDate()), 'complete', 'palier-1');
 
         $this->client->request('POST', '/api/seasons/' . $season->getId() . '/transition', [], [], $auth);
         self::assertResponseStatusCodeSame(409);
         self::assertStringContainsString('n\'est pas réglée', (string) $this->responseData()['error']);
 
-        // Le geste support (SA4) : « Marquer la saison suivante payée » ouvre le gate.
-        $tester = new CommandTester(new Application(self::$kernel)->find('app:clubs:mark-next-season-paid'));
-        self::assertSame(Command::SUCCESS, $tester->execute(['--club' => $club->getId()]));
+        // Le geste support « Offre », saison suivante (le geste « Marquer la saison suivante payée »
+        // est retiré, décision du 2026-11-22) : la ligne réglée de la saison suivante ouvre le gate.
+        $tester = new CommandTester(new Application(self::$kernel)->find('app:clubs:set-plan'));
+        self::assertSame(Command::SUCCESS, $tester->execute(['--club' => $club->getId(), '--plan' => 'complete', '--tier' => 'palier-1', '--paid-season' => 'next']), $tester->getDisplay());
 
         $this->client->request('POST', '/api/seasons/' . $season->getId() . '/transition', [], [], $auth);
         self::assertResponseStatusCodeSame(201);
-
-        // Idempotent, et le marqueur ne recule jamais.
-        self::assertSame(Command::SUCCESS, $tester->execute(['--club' => $club->getId()]));
     }
 
     public function testRerunConflictsWithTheExistingSuccessorId(): void
@@ -113,6 +115,8 @@ final class SeasonTransitionApiTest extends WebTestCase
 
         $this->client->request('POST', '/api/seasons/' . $past->getId() . '/transition', [], [], $this->authHeaders($user));
         self::assertResponseStatusCodeSame(409);
+        // La date refuse aussi en 409 : le motif dit que c'est la saison qui est refusée.
+        self::assertSame('Seule la saison en cours peut être basculée.', $this->responseData()['error'] ?? null);
     }
 
     public function testForeignSeasonIsNotFound(): void
@@ -168,10 +172,23 @@ final class SeasonTransitionApiTest extends WebTestCase
         self::assertCount(1, $this->responseData()['member'] ?? []);
     }
 
+    /**
+     * La saison suivante ne se prépare qu'à partir du 1er mai : l'horloge se fige au 15 mai de la
+     * saison en cours (sans elle, ces tests rougiraient de novembre à avril). La date elle-même est
+     * la promesse de `features/la-saison-suivante-se-prepare-a-partir-du-1er-mai.feature`.
+     */
     protected function setUp(): void
     {
         $this->client = self::createClient();
         $this->em = self::getContainer()->get(EntityManagerInterface::class);
+        self::getContainer()->get(DevClockStore::class)->set(new DateTimeImmutable(\sprintf('%d-05-15T09:00:00', SeasonResolver::seasonYear(new DateTimeImmutable('today')) + 1)));
+    }
+
+    protected function tearDown(): void
+    {
+        // Jamais une horloge figée laissée aux tests suivants.
+        self::getContainer()->get(DevClockStore::class)->set(null);
+        parent::tearDown();
     }
 
     /**
@@ -189,10 +206,6 @@ final class SeasonTransitionApiTest extends WebTestCase
         $club->setLocale('fr');
         $club->setOnboardingCompleted(true);
         $club->setFfbbClubCode('TRB' . strtoupper(substr(md5($uid), 0, 10)));
-        // P1-5 : en règle très loin par défaut — le gate de paiement a ses
-        // propres tests (testTransitionIsGatedOnThePaidSeason), les autres
-        // couvrent auth/copie/redatage.
-        $club->setPaidSeasonYear(9999);
         $this->em->persist($club);
 
         $user = new User;
@@ -202,6 +215,10 @@ final class SeasonTransitionApiTest extends WebTestCase
         $user->setPasswordHash($hasher->hashPassword($user, 'pass'));
         $this->em->persist($user);
         $this->em->flush();
+        // P1-5 : la saison que la bascule crée est réglée par défaut — le gate de paiement a ses
+        // propres tests (testTransitionIsGatedOnThePaidSeason), les autres couvrent
+        // auth/copie/redatage.
+        $this->subscribeClub($club->getId(), SeasonResolver::seasonYear(new DateTimeImmutable('today')) + 1, 'beta');
 
         $this->scopeGucToClub($club->getId());
 
@@ -228,6 +245,8 @@ final class SeasonTransitionApiTest extends WebTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $season->setTransitionData([]);
         $this->em->persist($season);
+        $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return $season;
     }

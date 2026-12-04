@@ -7,6 +7,8 @@ namespace App\Service\Fbi;
 use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Enum\FixtureHomeAway;
+use App\Matches\CompetitionRegistry;
+use App\Matches\EngagementView;
 use App\Service\Basketball\FbiDivisionSignature;
 use App\Service\Basketball\VenueLabelNormalizer;
 use DateTimeImmutable;
@@ -26,6 +28,7 @@ final class FbiMappingGuards
         private readonly EntityManagerInterface $entityManager,
         private readonly VenueLabelNormalizer $labelNormalizer,
         private readonly FbiDivisionSignature $divisionSignature,
+        private readonly CompetitionRegistry $competitionRegistry,
     ) {}
 
     /**
@@ -33,7 +36,7 @@ final class FbiMappingGuards
      * guard REFUSES is dropped (named error) instead of persisted — the dialog
      * has no remap gesture, a wrong write would stick. The target competition
      * is resolved WITHOUT writing: the suggestion's competitionId, else the
-     * exact (team, name) lookup persistMappings would use. A target without
+     * (team, normalized name) lookup persistMappings would use. A target without
      * pairing has no poule → never checked, mapping passes.
      *
      * @param list<array{division: string, fbiTeamLabel: string|null, teamId: string, competitionId: string|null}>                                                                                                                                                                                              $mappings
@@ -66,13 +69,14 @@ final class FbiMappingGuards
             $mappingCompetitionId = $mapping['competitionId'] ?? null;
             if (null !== $mappingCompetitionId) {
                 $byId = $competitionRepository->findOneBy(['id' => $mappingCompetitionId]);
-                if ($byId instanceof Competition && $byId->getTeamId() === $mapping['teamId']) {
+                if ($byId instanceof Competition && $this->competitionRegistry->isEngaged($byId, $mapping['teamId'])) {
                     $target = $byId;
                 }
             }
-            $target ??= $competitionRepository->findOneBy(['teamId' => $mapping['teamId'], 'name' => mb_substr(trim($mapping['division']), 0, 180)]);
+            $target ??= $this->competitionRegistry->findForTeam($mapping['teamId'], mb_substr(trim($mapping['division']), 0, 180));
+            $engagement = $target instanceof Competition ? $this->competitionRegistry->engagementOf($target, $mapping['teamId']) : null;
 
-            $guard = null !== $group && $target instanceof Competition ? $this->pouleGuard($target, $group['rows'], $group['name']) : null;
+            $guard = null !== $group && $engagement instanceof EngagementView ? $this->pouleGuard($engagement, $group['rows'], $group['name']) : null;
             if (null !== $guard && $guard['blocking']) {
                 $errors[] = $guard['message'];
                 $blockedKeys[$group['divisionKey'] . '|' . $group['labelKey']] = true;
@@ -118,7 +122,7 @@ final class FbiMappingGuards
                 continue;
             }
             $target = $competitionRepository->findOneBy(['id' => $mappingCompetitionId]);
-            if (!$target instanceof Competition || $target->getTeamId() !== $mapping['teamId']) {
+            if (!$target instanceof Competition || !$this->competitionRegistry->isEngaged($target, $mapping['teamId'])) {
                 // Id forgé/étranger : l'import crée le PROPRE championnat du club courant,
                 // rien à greffer — jamais une porte cross-tenant (isolation prouvée ailleurs).
                 $survivors[] = $mapping;
@@ -182,9 +186,9 @@ final class FbiMappingGuards
      *
      * @return array{blocking: bool, message: string, unknown: list<string>}|null
      */
-    public function pouleGuard(Competition $competition, array $rows, string $divisionName): ?array
+    public function pouleGuard(EngagementView $engagement, array $rows, string $divisionName): ?array
     {
-        $pouleClubs = $competition->getFfbbPouleOpponents();
+        $pouleClubs = $engagement->ffbbPouleOpponents;
         if (null === $pouleClubs || [] === $pouleClubs) {
             return null;
         }
@@ -216,7 +220,7 @@ final class FbiMappingGuards
         }
         $total = \count($seen);
         $blocking = \count($unknown) * 2 > $total;
-        $pouleName = $competition->getFfbbPouleName() ?? '?';
+        $pouleName = $engagement->ffbbPouleName ?? '?';
         $message = $blocking
             ? \sprintf(
                 'Division « %s » ignorée : %d adversaire(s) sur %d hors de la poule « %s » (%s) — mauvais fichier, mauvaise équipe ou mauvaise phase ? Données de la ligue — un écart se corrige auprès d\'elle.',
@@ -258,6 +262,7 @@ final class FbiMappingGuards
     {
         /** @var list<Competition> $competitions */
         $competitions = $this->entityManager->getRepository(Competition::class)->findBy([]);
+        $engagements = $this->competitionRegistry->engagementsByCompetition();
         /** @var array<string, Competition|null> $byCanonical null = ambiguous */
         $byCanonical = [];
         /** @var list<array{competition: Competition, signature: array{level: string|null, division: int|null, gender: string|null, category: string|null, type: string}}> $bridgeCandidates */
@@ -275,7 +280,7 @@ final class FbiMappingGuards
             ];
         }
 
-        return function (string $divisionName) use ($byCanonical, $bridgeCandidates): ?Competition {
+        return function (string $divisionName) use ($byCanonical, $bridgeCandidates, $engagements): ?Competition {
             $byName = $byCanonical[$this->normalizeLabel($divisionName)] ?? null;
             if ($byName instanceof Competition) {
                 return $byName;
@@ -290,7 +295,9 @@ final class FbiMappingGuards
             foreach ($bridgeCandidates as $candidate) {
                 if ($this->divisionSignature->bridges($fileSignature, $candidate['signature'])) {
                     $matches[] = $candidate['competition'];
-                    $teamIds[$candidate['competition']->getTeamId()] = true;
+                    foreach ($engagements[$candidate['competition']->getId()] ?? [] as $engagement) {
+                        $teamIds[$engagement->teamId] = true;
+                    }
                 }
             }
             if (1 !== \count($teamIds)) {

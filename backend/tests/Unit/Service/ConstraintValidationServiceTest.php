@@ -6,8 +6,8 @@ namespace App\Tests\Unit\Service;
 
 use App\Entity\Constraint;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Service\ConstraintConfigValidator;
 use App\Service\ConstraintValidationService;
 use PHPUnit\Framework\Attributes\Group;
@@ -27,7 +27,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId(null);
         $constraint->setFamily(ConstraintFamily::TIME);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['maxStartTime' => '20:00']);
 
         $errors = $this->service->validate($constraint);
@@ -41,7 +41,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId(null);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig([]); // SEC-13 : la cible est le SCOPE, plus une clé du config
 
         $errors = $this->service->validate($constraint);
@@ -64,7 +64,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId('coach-1');
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [5]]);
 
         $errors = $this->service->validate($constraint);
@@ -78,7 +78,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId('coach-1');
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2], 'fromTime' => '20:00']);
 
         self::assertSame([], $this->service->validate($constraint));
@@ -90,7 +90,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::COACH);
         $constraint->setScopeTargetId('coach-1');
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2], 'fromTime' => '25:99', 'untilTime' => '20:00']);
 
         $errors = $this->service->validate($constraint);
@@ -109,7 +109,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(null);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['venueId' => 'venue-1']);
 
         $errors = $this->service->validate($constraint);
@@ -123,7 +123,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setScopeTargetId('team-1');
         $constraint->setFamily(ConstraintFamily::TIME);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['maxStartTime' => '20:00']);
 
         $errors = $this->service->validate($constraint);
@@ -137,7 +137,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId('team-1');
         $constraint->setFamily(ConstraintFamily::TIME);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['maxStartTime' => '20:00']);
 
         $errors = $this->service->validate($constraint);
@@ -151,7 +151,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint = new Constraint;
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setFamily(ConstraintFamily::TIME);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig([]);
 
         $errors = $this->service->validate($constraint);
@@ -164,7 +164,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint = new Constraint;
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setFamily(ConstraintFamily::DAY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig([]);
 
         $errors = $this->service->validate($constraint);
@@ -176,13 +176,13 @@ final class ConstraintValidationServiceTest extends TestCase
     {
         // ALIGN-09 — le moteur n'honore forcedDays que sur HARD (constraints.py) ; un
         // forcedDays PREFERRED serait un placebo muet (objective.py ne lit que preferredDays).
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['forcedDays' => [1]]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['forcedDays' => [1]]);
         self::assertContains('La règle « au moins une séance » n\'existe qu\'en règle obligatoire.', $this->service->validate($constraint));
     }
 
     public function testForcedDaysAtHardIsAccepted(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['forcedDays' => [1]]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['forcedDays' => [1]]);
         self::assertNotContains('La règle « au moins une séance » n\'existe qu\'en règle obligatoire.', $this->service->validate($constraint));
     }
 
@@ -193,13 +193,13 @@ final class ConstraintValidationServiceTest extends TestCase
      */
     public function testAllowedDaysAtPreferredIsRejected(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['allowedDays' => [1, 2]]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['allowedDays' => [1, 2]]);
         self::assertContains('La règle « uniquement certains jours » n\'existe qu\'en règle obligatoire.', $this->service->validate($constraint));
     }
 
     public function testAllowedDaysAtHardIsAccepted(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['allowedDays' => [1, 2]]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['allowedDays' => [1, 2]]);
         self::assertSame([], $this->service->validate($constraint));
     }
 
@@ -210,7 +210,7 @@ final class ConstraintValidationServiceTest extends TestCase
      */
     public function testPreferredDaysAtHardIsRejected(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['preferredDays' => [1]]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::HARD)->setConfig(['preferredDays' => [1]]);
         self::assertContains('Un jour « à privilégier » ne peut pas être une règle obligatoire — repassez-la en préférence.', $this->service->validate($constraint));
     }
 
@@ -218,7 +218,7 @@ final class ConstraintValidationServiceTest extends TestCase
     {
         // preferredDays PREFERRED est la seule intensité honorée (objective/terms.py) — le nouveau
         // refus ne doit PAS tomber ici. (Le contrôle « au moins un jour » reste hors périmètre.)
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['preferredDays' => [1]]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::DAY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['preferredDays' => [1]]);
         self::assertNotContains('Un jour « à privilégier » ne peut pas être une règle obligatoire — repassez-la en préférence.', $this->service->validate($constraint));
     }
 
@@ -228,13 +228,13 @@ final class ConstraintValidationServiceTest extends TestCase
      */
     public function testForcedVenueIdAtPreferredIsRejected(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['forcedVenueId' => self::VENUE]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['forcedVenueId' => self::VENUE]);
         self::assertContains('« Imposer ce gymnase » n\'existe qu\'en règle OBLIGATOIRE — passez la contrainte en obligatoire, sinon elle serait ignorée.', $this->service->validate($constraint));
     }
 
     public function testForcedVenueIdAtHardIsAccepted(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['forcedVenueId' => self::VENUE]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['forcedVenueId' => self::VENUE]);
         self::assertSame([], $this->service->validate($constraint));
     }
 
@@ -243,7 +243,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint = new Constraint;
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig([]);
 
         $errors = $this->service->validate($constraint);
@@ -257,7 +257,7 @@ final class ConstraintValidationServiceTest extends TestCase
             $constraint = new Constraint;
             $constraint->setScope(ConstraintScope::CLUB);
             $constraint->setFamily(ConstraintFamily::FACILITY);
-            $constraint->setRuleType(ConstraintRuleType::HARD);
+            $constraint->setRuleType(RuleIntensity::HARD);
             // SEC-13 : la valeur compte désormais autant que la clé — 42 n'est pas un gymnase.
             $constraint->setConfig([$key => self::VENUE]);
 
@@ -271,7 +271,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::TEAM);
         $constraint->setScopeTargetId('team-1');
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['venueId' => 42]);
 
         self::assertContains('Une contrainte de gymnase doit désigner un gymnase.', $this->service->validate($constraint));
@@ -291,7 +291,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId(self::VENUE);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => '2026-08-18', 'endDate' => '2026-09-30']);
 
         $errors = $this->service->validate($constraint);
@@ -307,7 +307,7 @@ final class ConstraintValidationServiceTest extends TestCase
             ->setScope(ConstraintScope::FACILITY)
             ->setScopeTargetId(self::VENUE)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['type' => 'venue_closed']);
 
         self::assertSame([], $this->service->validate($constraint));
@@ -320,7 +320,7 @@ final class ConstraintValidationServiceTest extends TestCase
             ->setScope(ConstraintScope::FACILITY)
             ->setScopeTargetId(null)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['type' => 'venue_closed', 'startDate' => '2026-08-18', 'endDate' => '2026-09-30']);
 
         $errors = $this->service->validate($constraint);
@@ -336,7 +336,7 @@ final class ConstraintValidationServiceTest extends TestCase
             ->setScope(ConstraintScope::FACILITY)
             ->setScopeTargetId(self::VENUE)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['type' => 'venue_closed', 'startDate' => '2026-09-30', 'endDate' => '2026-08-18']);
 
         self::assertContains('La date de début de la fermeture doit précéder sa date de fin.', $this->service->validate($constraint));
@@ -347,7 +347,7 @@ final class ConstraintValidationServiceTest extends TestCase
         $constraint = new Constraint;
         $constraint->setScope(ConstraintScope::CLUB);
         $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig([]);
 
         $errors = $this->service->validate($constraint);
@@ -357,33 +357,33 @@ final class ConstraintValidationServiceTest extends TestCase
 
     public function testTimeFamilyAcceptsMaxEndTime(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(ConstraintRuleType::HARD)->setConfig(['maxEndTime' => '20:30']);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(RuleIntensity::HARD)->setConfig(['maxEndTime' => '20:30']);
         self::assertSame([], $this->service->validate($constraint));
     }
 
     public function testFacilityFamilyAcceptsMinAtVenueId(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['minAtVenueId' => self::VENUE, 'minAtVenueCount' => 1]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['minAtVenueId' => self::VENUE, 'minAtVenueCount' => 1]);
         self::assertSame([], $this->service->validate($constraint));
     }
 
     public function testMaxEndTimeAtPreferredIsRejected(): void
     {
         // The engine only honors maxEndTime on HARD — a PREFERRED end-bound is a placebo (C4).
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['maxEndTime' => '20:30']);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['maxEndTime' => '20:30']);
         self::assertContains('« Fini avant » n\'existe qu\'en règle OBLIGATOIRE — passez la contrainte en obligatoire, sinon elle serait ignorée.', $this->service->validate($constraint));
     }
 
     public function testMinAtVenueIdAtPreferredIsRejected(): void
     {
-        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::PREFERRED)->setConfig(['minAtVenueId' => self::VENUE]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::TEAM)->setScopeTargetId('t')->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minAtVenueId' => self::VENUE]);
         self::assertContains('« Au moins N séances dans ce gymnase » n\'existe qu\'en règle OBLIGATOIRE — passez la contrainte en obligatoire.', $this->service->validate($constraint));
     }
 
     public function testMinAtVenueIdAtClubScopeIsRejected(): void
     {
         // CLUB-scoped minAtVenueId is dropped by parse_v2_constraints (TEAM-only) — reject it (C3).
-        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)->setConfig(['minAtVenueId' => self::VENUE]);
+        $constraint = (new Constraint)->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setConfig(['minAtVenueId' => self::VENUE]);
         self::assertContains('« Au moins N séances dans ce gymnase » se pose sur une équipe ou un groupe — pas sur « toutes les équipes ».', $this->service->validate($constraint));
     }
 

@@ -16,6 +16,9 @@ use App\Enum\FixtureStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -35,6 +38,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class VenueExternalLabelApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -317,11 +323,7 @@ final class VenueExternalLabelApiTest extends WebTestCase
     private function createVenue(Club $club, Season $season, string $name): Venue
     {
         $this->scopeGucToClub($club->getId());
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -335,6 +337,7 @@ final class VenueExternalLabelApiTest extends WebTestCase
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
         $fixture->setTeamId('11111111-1111-4111-8111-111111111111');
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor('11111111-1111-4111-8111-111111111111', $club->getId(), $season->getId()));
         $fixture->setMatchDate(new DateTimeImmutable('2026-10-04'));
         $fixture->setHomeAway($homeAway);
         $fixture->setOpponentLabel('Adversaire');
@@ -343,7 +346,7 @@ final class VenueExternalLabelApiTest extends WebTestCase
             $fixture->setVenueId($venueId);
         }
         if ($status instanceof FixtureStatus) {
-            $fixture->setStatus($status, new DateTimeImmutable);
+            $this->stageFixture($fixture, $status, new DateTimeImmutable, $this->em);
         }
         $this->em->persist($fixture);
         $this->em->flush();

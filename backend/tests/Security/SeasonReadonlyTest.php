@@ -8,16 +8,22 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Schedule;
+use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
+use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
+use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
+use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -25,7 +31,6 @@ use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
-use Symfony\Component\Uid\Uuid;
 
 /**
  * Read-only season NR (transition-de-saison §3, planning-lifecycle axis): once
@@ -50,6 +55,7 @@ use Symfony\Component\Uid\Uuid;
 #[Group('integration')]
 final class SeasonReadonlyTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -141,7 +147,7 @@ final class SeasonReadonlyTest extends WebTestCase
         $this->client->request('PUT', '/api/venue_travel_rule_settings/travelTime', [], [], $auth + [
             'HTTP_X-Season-Id' => $past->getId(),
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['intensity' => 'MANDATORY'], \JSON_THROW_ON_ERROR));
+        ], json_encode(['intensity' => 'HARD'], \JSON_THROW_ON_ERROR));
         self::assertResponseStatusCodeSame(409);
     }
 
@@ -214,23 +220,24 @@ final class SeasonReadonlyTest extends WebTestCase
     }
 
     /**
-     * SEC-13 — le cas destructif : clear-grid vide la grille d'un gymnase pour un
-     * plan de période dont l'id vit dans le CORPS de la requête (pas dans l'URL).
-     * Sur un plan archivé, sans header, l'écriture doit être refusée 409 « archived » —
-     * avant, RIEN ne gardait cette route côté saison (le contrôleur détruisait les
-     * créneaux et rendait 200).
+     * SEC-13 — le cas destructif : « Vider » la grille d'un gymnase d'une période (lot 6, PR 8c :
+     * `POST /api/plan_venues/{id}/clear-grid`, la cible est la ligne du gymnase dans le plan). Sur un
+     * plan d'une saison archivée, sans header, l'écriture est refusée 409 « archived » et la grille ne
+     * bouge pas — avant SEC-13, rien ne gardait ce geste côté saison (il détruisait les créneaux et
+     * rendait 200). Témoin : sur la saison N+1, le même geste passe (cas suivant de la série).
      */
-    public function testClearGridOnArchivedPeriodPlanInBodyWithoutHeaderIs409Archived(): void
+    public function testClearGridOnArchivedPeriodPlanWithoutHeaderIs409Archived(): void
     {
         [$user, $club, $seasons] = $this->createClubWithThreeSeasons();
         [$past] = $seasons;
-        $planId = $this->createPeriodPlan($club->getId(), $past->getId());
+        [$lineId, $planId] = $this->periodVenueLineWithASlot($club, $past);
 
-        $this->client->request('POST', '/api/venue_period_overrides/clear-grid', [], [], $this->authHeaders($user) + [
+        $this->client->request('POST', '/api/plan_venues/' . $lineId . '/clear-grid', [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['schedulePlanId' => $planId, 'venueId' => $this->uuid()], \JSON_THROW_ON_ERROR));
+        ], '{}');
         self::assertResponseStatusCodeSame(409);
         self::assertStringContainsString('Cette saison est archivée — elle est en lecture seule.', (string) $this->client->getResponse()->getContent());
+        self::assertSame(1, $this->slotCount($club, $planId), 'la grille de la saison archivée ne bouge pas');
     }
 
     /**
@@ -240,27 +247,29 @@ final class SeasonReadonlyTest extends WebTestCase
      * avec accolades, tirets déplacés, majuscules. Une version antérieure du garde pré-filtrait
      * l'id sur une regex d'UUID CANONIQUE — elle rendait donc `null` (« cible introuvable »,
      * repli) là où la base, elle, résolvait parfaitement le plan. Le garde ne mordait plus, et
-     * `clear-grid` rendait 200 sur une saison archivée ; `reset-grid` y écrivait des lignes
-     * neuves, l'appel étant rejouable.
+     * `clear-grid` rendait 200 sur une saison archivée.
      *
-     * C'est LA forme qui a menti : c'est elle qu'on garde. Un futur pré-filtre plus strict que
-     * Postgres — quelle que soit sa bonne intention — rougira ici.
+     * Lot 6, PR 8c : la cible passe dans l'URL (la ligne du gymnase). La même ligne écrite sans
+     * tirets ne vide jamais la grille archivée : 409 « archived » si la route la résout, 404 si elle
+     * la refuse comme inconnue — jamais un succès. Témoin : la forme canonique, elle, atteint la route
+     * (cas précédent, 409).
      */
-    public function testClearGridOnArchivedPlanWithHyphenlessUuidIsAlso409Archived(): void
+    public function testClearGridOnArchivedLineWithHyphenlessUuidNeverEmptiesTheGrid(): void
     {
         [$user, $club, $seasons] = $this->createClubWithThreeSeasons();
         [$past] = $seasons;
-        $planId = $this->createPeriodPlan($club->getId(), $past->getId());
+        [$lineId, $planId] = $this->periodVenueLineWithASlot($club, $past);
 
-        $this->client->request('POST', '/api/venue_period_overrides/clear-grid', [], [], $this->authHeaders($user) + [
+        $this->client->request('POST', '/api/plan_venues/' . $lineId . '/clear-grid', [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode([
-            // La MÊME cible, écrite autrement. Postgres la résout ; le garde doit la voir aussi.
-            'schedulePlanId' => str_replace('-', '', $planId),
-            'venueId' => $this->uuid(),
-        ], \JSON_THROW_ON_ERROR));
-        self::assertResponseStatusCodeSame(409);
-        self::assertStringContainsString('Cette saison est archivée — elle est en lecture seule.', (string) $this->client->getResponse()->getContent());
+        ], '{}');
+        self::assertResponseStatusCodeSame(409, 'témoin : la forme canonique atteint la route et le garde');
+
+        $this->client->request('POST', '/api/plan_venues/' . str_replace('-', '', $lineId) . '/clear-grid', [], [], $this->authHeaders($user) + [
+            'CONTENT_TYPE' => 'application/json',
+        ], '{}');
+        self::assertContains($this->client->getResponse()->getStatusCode(), [404, 409], 'la ligne écrite sans tirets n\'est jamais vidée');
+        self::assertSame(1, $this->slotCount($club, $planId), 'la grille de la saison archivée ne bouge pas');
     }
 
     /**
@@ -283,6 +292,23 @@ final class SeasonReadonlyTest extends WebTestCase
     }
 
     /**
+     * Lot conception 5, PR 3 (ligne 17 du plan) — « Charger » une version d'une saison archivée, sans header : refusé,
+     * 409 « archived » nommé, comme `/fill`. Charger réécrit l'état de travail du plan : jamais sur une saison close.
+     */
+    public function testLoadOnArchivedScheduleWithoutHeaderIs409Archived(): void
+    {
+        [$user, $club, $seasons] = $this->createClubWithThreeSeasons();
+        [$past] = $seasons;
+        $schedule = $this->createScheduleInSeason($club, $past);
+
+        $this->client->request('POST', '/api/schedules/' . $schedule->getId() . '/load', [], [], $this->authHeaders($user) + [
+            'CONTENT_TYPE' => 'application/json',
+        ], '{}');
+        self::assertResponseStatusCodeSame(409);
+        self::assertSame('Cette saison est archivée — elle est en lecture seule.', json_decode((string) $this->client->getResponse()->getContent(), true)['detail'] ?? null);
+    }
+
+    /**
      * SEC-13 — la dérivation ne SUR-verrouille pas le futur : la même action (clear-grid)
      * sur un plan de période d'une saison N+1 (brouillon, writable), sans header, ne rend
      * PAS le 409 « archived ». C'est le flux légitime d'écriture hors saison courante.
@@ -291,20 +317,85 @@ final class SeasonReadonlyTest extends WebTestCase
     {
         [$user, $club, $seasons] = $this->createClubWithThreeSeasons();
         [, , $draft] = $seasons;
-        $planId = $this->createPeriodPlan($club->getId(), $draft->getId());
+        [$lineId, $planId] = $this->periodVenueLineWithASlot($club, $draft);
 
-        $this->client->request('POST', '/api/venue_period_overrides/clear-grid', [], [], $this->authHeaders($user) + [
+        $this->client->request('POST', '/api/plan_venues/' . $lineId . '/clear-grid', [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['schedulePlanId' => $planId, 'venueId' => $this->uuid()], \JSON_THROW_ON_ERROR));
-        // Le garde ne mord pas : l'action s'exécute (grille vide → idempotent → 200).
+        ], '{}');
+        // Le garde ne mord pas : l'action s'exécute et vide la grille du gymnase.
         self::assertResponseStatusCodeSame(200);
         self::assertStringNotContainsString('Cette saison est archivée — elle est en lecture seule.', (string) $this->client->getResponse()->getContent());
+        self::assertSame(0, $this->slotCount($club, $planId), 'la grille de la saison N+1 est vidée');
+    }
+
+    /**
+     * Lot 6, Restes A3b (A3-7) : l'annonce « vider ou reprendre la grille » d'une période de la saison N+1, demandée sans
+     * en-tête de saison, nomme la séance verrouillée que son créneau porte — elle se lit comme le geste qu'elle annonce
+     * (jumeau du geste juste au-dessus) : hors filtre de saison, sinon la ligne serait introuvable (404) ou ses séances
+     * tues (liste vide), et la fenêtre dirait « rien ne part » d'une grille qui emporte une séance verrouillée.
+     */
+    public function testGridImpactOnFuturePeriodPlanWithoutHeaderNamesItsLockedSession(): void
+    {
+        [$user, $club, $seasons] = $this->createClubWithThreeSeasons();
+        [, , $draft] = $seasons;
+        [$lineId, $planId] = $this->periodVenueLineWithASlot($club, $draft);
+        $this->scopeGucToClub($club->getId());
+        $venueId = (string) $this->em->getConnection()->fetchOne('SELECT venue_id FROM plan_venue WHERE id = ?', [$lineId]);
+        $team = (new Team)->setClubId($club->getId())->setSeasonId($draft->getId())->setSportCategoryId('33333333-3333-3333-3333-333333333333')
+            ->setPriorityTierId(1)->setName('U15')->setIsActive(true);
+        $this->em->persist($team);
+        $version = (new Schedule)->setClubId($club->getId())->setSeasonId($draft->getId())->setSchedulePlanId($planId)
+            ->setVersionNumber(1)->setName('V1')->setStatus(ScheduleStatus::COMPLETED);
+        $this->em->persist($version);
+        $this->em->flush();
+        $this->em->persist((new ScheduleSlotTemplate)->setClubId($club->getId())->setSeasonId($draft->getId())
+            ->setScheduleId($version->getId())->setTeamId($team->getId())->setVenueId($venueId)
+            ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setLockLevel(LockLevel::HARD));
+        $this->em->flush();
+        $this->clearGuc();
+
+        $this->client->request('GET', '/api/plan_venues/' . $lineId . '/grid-impact', [], [], $this->authHeaders($user));
+
+        self::assertResponseStatusCodeSame(200, 'la ligne d\'une période de la saison N+1 se lit sans en-tête : ' . $this->client->getResponse()->getContent());
+        self::assertSame(
+            [['teamName' => 'U15', 'dayOfWeek' => 2, 'startTime' => '18:00']],
+            json_decode((string) $this->client->getResponse()->getContent(), true)['lockedSessions'] ?? null,
+            'la séance verrouillée de la saison N+1 est nommée',
+        );
     }
 
     protected function setUp(): void
     {
         $this->client = self::createClient();
         $this->em = self::getContainer()->get(EntityManagerInterface::class);
+    }
+
+    /**
+     * Un gymnase de la saison, sa ligne dans un plan de période de cette saison, et un créneau dans la grille de ce plan.
+     *
+     * @return array{0: string, 1: string} ligne du gymnase, plan de période
+     */
+    private function periodVenueLineWithASlot(Club $club, Season $season): array
+    {
+        $this->scopeGucToClub($club->getId());
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase SEC-13');
+        $this->em->flush();
+        $planId = $this->createPeriodPlan($club->getId(), $season->getId());
+        $this->scopeGucToClub($club->getId());
+        $lineId = $this->em->getConnection()->fetchOne('SELECT id FROM plan_venue WHERE schedule_plan_id = ? AND venue_id = ?', [$planId, $venue->getId()]);
+        self::assertIsString($lineId, 'décor : le gymnase a sa ligne dans le plan de période');
+        $this->em->persist((new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($planId)
+            ->setVenueId($venue->getId())->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(1));
+        $this->em->flush();
+
+        return [$lineId, $planId];
+    }
+
+    private function slotCount(Club $club, string $planId): int
+    {
+        $this->scopeGucToClub($club->getId());
+
+        return (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM venue_training_slot WHERE schedule_plan_id = ?', [$planId]);
     }
 
     /**
@@ -360,6 +451,8 @@ final class SeasonReadonlyTest extends WebTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $season->setTransitionData([]);
         $this->em->persist($season);
+        $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return $season;
     }
@@ -367,11 +460,7 @@ final class SeasonReadonlyTest extends WebTestCase
     private function createVenue(Club $club, Season $season, string $name): Venue
     {
         $this->scopeGucToClub($club->getId());
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -414,12 +503,6 @@ final class SeasonReadonlyTest extends WebTestCase
         $this->em->flush();
 
         return $schedule;
-    }
-
-    /** Un UUID valide arbitraire (venueId de remplissage : la grille visée est vide). */
-    private function uuid(): string
-    {
-        return Uuid::v4()->toRfc4122();
     }
 
     /**

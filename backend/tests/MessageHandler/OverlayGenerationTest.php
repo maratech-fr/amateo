@@ -18,16 +18,19 @@ use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
 use App\Service\ClubGenerationLock;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
+use App\Service\OutputCreditLedger;
 use App\Service\RequestIdContext;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\ScheduleDiagnosticsRecorder;
@@ -35,9 +38,9 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\ScheduleResultImporter;
 use App\Service\SolverMetricsMapper;
-use App\Service\StructureSnapshotter;
 use App\Service\TenantConnectionContext;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -92,7 +95,7 @@ final class OverlayGenerationTest extends KernelTestCase
         $slot->setStartTime(new DateTimeImmutable('18:00'));
         $slot->setDurationMinutes(90);
         $slot->setCapacity(1);
-        $slot->setSchedulePlanId(null);
+        $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $em->persist($slot);
         $em->flush();
 
@@ -102,7 +105,7 @@ final class OverlayGenerationTest extends KernelTestCase
         $schedule->setName('Overlay');
         $schedule->setStatus(ScheduleStatus::PENDING);
         // Une version d'overlay est TOUJOURS liée à son plan en prod (linkSchedule au POST) ;
-        // buildForOverlay l'exige depuis le lot C2 — sans plan il ne sait pas quels réglages
+        // buildForPlan l'exige depuis le lot C2 — sans plan il ne sait pas quels réglages
         // appliquer et refuse de bâtir plutôt que d'en ignorer.
         $schedule->setSchedulePlanId($this->planIdOf($entry));
         $em->persist($schedule);
@@ -188,6 +191,8 @@ final class OverlayGenerationTest extends KernelTestCase
         self::assertInstanceOf(SchedulePlan::class, $seasonPlan);
         $seasonPlan->setChosenScheduleId($socle->getId());
         $em->flush();
+        // Lot 5 : une version en vigueur porte la copie de son état (la porte lève sinon).
+        SeasonPlanOf::keepTheDecorInForce(self::getContainer(), $seasonPlan->getId());
 
         // La version SOURCE (COMPLETED) et SON placement — c'est lui qu'on doit retrouver épinglé.
         $source = new Schedule;
@@ -317,6 +322,8 @@ final class OverlayGenerationTest extends KernelTestCase
         self::assertInstanceOf(SchedulePlan::class, $seasonPlan);
         $seasonPlan->setChosenScheduleId($socle->getId());
         $em->flush();
+        // Lot 5 : une version en vigueur porte la copie de son état (la porte lève sinon).
+        SeasonPlanOf::keepTheDecorInForce(self::getContainer(), $seasonPlan->getId());
 
         $socleSlot = new ScheduleSlotTemplate;
         $socleSlot->setClubId($club->getId());
@@ -394,7 +401,7 @@ final class OverlayGenerationTest extends KernelTestCase
         $schedule->setName('Overlay orphan');
         $schedule->setStatus(ScheduleStatus::PENDING);
         // Une version d'overlay est TOUJOURS liée à son plan en prod (linkSchedule au POST) ;
-        // buildForOverlay l'exige depuis le lot C2 — sans plan il ne sait pas quels réglages
+        // buildForPlan l'exige depuis le lot C2 — sans plan il ne sait pas quels réglages
         // appliquer et refuse de bâtir plutôt que d'en ignorer.
         $schedule->setSchedulePlanId($this->planIdOf($entry));
         $em->persist($schedule);
@@ -456,6 +463,8 @@ final class OverlayGenerationTest extends KernelTestCase
             $team->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
             $team->setPriorityTierId(1);
             $em->persist($team);
+            $em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
         }
 
         $entry = new CalendarEntry;
@@ -471,11 +480,12 @@ final class OverlayGenerationTest extends KernelTestCase
         $dated = new Constraint;
         $dated->setClubId($club->getId());
         $dated->setSeasonId($season->getId());
+        $dated->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $dated->setName('Salle fermée');
         $dated->setScope(ConstraintScope::FACILITY);
         $dated->setScopeTargetId(self::VENUE_CLOSED);
         $dated->setFamily(ConstraintFamily::FACILITY);
-        $dated->setRuleType(ConstraintRuleType::HARD);
+        $dated->setRuleType(RuleIntensity::HARD);
         $dated->setCalendarEntryId($entry->getId());
         $em->persist($dated);
         $em->flush();
@@ -509,8 +519,9 @@ final class OverlayGenerationTest extends KernelTestCase
             new SolverMetricsMapper,
             $container->get(ClubGenerationLock::class),
             $container->get(TenantConnectionContext::class),
-            $container->get(StructureSnapshotter::class),
             $container->get(SchedulePlanProvisioner::class),
+            $container->get(OutputCreditLedger::class),
+            $container->get(PlanStates::class),
         );
 
         $handler(new GenerateScheduleMessage(scheduleId: $scheduleId, clubId: $clubId, fillSourceScheduleId: $fillSourceScheduleId));

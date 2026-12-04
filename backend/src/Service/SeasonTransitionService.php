@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Access\DemoRegime;
 use App\Entity\Club;
 use App\Entity\ClubLeagueWindow;
 use App\Entity\Coach;
@@ -11,6 +12,10 @@ use App\Entity\CoachPlayerMembership;
 use App\Entity\Constraint;
 use App\Entity\ImplicitRuleSetting;
 use App\Entity\MatchConstraint;
+use App\Entity\PlanTeam;
+use App\Entity\PlanTeamLink;
+use App\Entity\PlanVenue;
+use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
@@ -20,12 +25,19 @@ use App\Entity\Venue;
 use App\Entity\VenueMatchWindow;
 use App\Entity\VenueOccupancy;
 use App\Entity\VenueTrainingSlot;
-use App\Entity\VenueTravelRuleSetting;
 use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Matches\FriendlyCompetitions;
+use App\Plans\InForce;
+use App\Plans\PlanComposition;
+use App\Repository\TeamLinkRepository;
+use App\Structure\FamilyCatalog;
+use App\Structure\LiveStructure;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
@@ -34,17 +46,65 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  * of season N into a fresh N+1 — venues, slots, coaches, teams, links and
  * PERMANENT constraints — never a generated plan (no
  * Schedule/SlotTemplate/Diagnostic and no CalendarEntry: events are re-dated
- * by the P2 guided review). System team tags re-derive on their own via
- * TeamTagSyncListener (see the flush note below).
+ * by the P2 guided review). Team tags are computed at read time from the
+ * copied teams (see the note below).
  * The copy is a starting point, fully editable via the existing wizard;
  * no link is kept back to season N.
  *
  * N+1 starts with baseline/socle null → the existing cockpit gate forces the
  * baseline work. Its `status` is 'draft' (display metadata only — resolution
  * is calendar-derived, see SeasonResolver).
+ *
+ * Lot 5, PR 7 — ce qui est repris est la liste du catalogue (`#[Family(…, copiedToNextSeason: true)]`), une routine
+ * par famille ({@see self::ROUTINES}). Les réglages du planning viennent du socle EN VIGUEUR, lu par la porte
+ * {@see InForce} : la copie de la version validée (une modification qui attend la validation ne suit pas), ou l'état
+ * de travail si le planning de saison n'a jamais été validé. La structure (équipes, gymnases, liens équipe-coach,
+ * coachs-joueurs) est celle du jour ({@see LiveStructure}, lot 12). Ni les groupes mutualisés ni l'entente ne suivent.
+ *
+ * @phpstan-type Run array{
+ *     club: string,
+ *     source: string,
+ *     target: string,
+ *     plan: string,
+ *     venues: array<string, string>,
+ *     coaches: array<string, string>,
+ *     teams: array<string, string>,
+ *     counts: array{venueTrainingSlots: int, teamCoaches: int, coachPlayerMemberships: int, constraints: int},
+ *     socleValues: array<string, array{sessionsPerWeek: int, maxSessionsPerDay: int, participates: bool}>,
+ *     socleVenueValues: array<string, bool>,
+ *     links: array<string, string>,
+ *     socleLinkValues: array<string, array{participates: bool, intensity: RuleIntensity}>,
+ * }
  */
 final class SeasonTransitionService
 {
+    /**
+     * La routine de reprise de chaque famille que la saison suivante reprend (famille => méthode), dans l'ordre où
+     * elles s'enchaînent : un gymnase, un coach ou une équipe avant ce qui les désigne. Les familles sont exactement
+     * celles que le catalogue déclare reprises : la reprise lève sinon, et `FamilyDeclarationSweepTest` le garde.
+     */
+    public const array ROUTINES = [
+        Venue::class => 'copyVenues',
+        PlanVenue::class => 'copyVenueLines',
+        VenueTrainingSlot::class => 'copyTrainingSlots',
+        VenueOccupancy::class => 'copyOccupancies',
+        VenueMatchWindow::class => 'copyMatchWindows',
+        VenueTravelTime::class => 'copyTravelTimes',
+        Coach::class => 'copyCoaches',
+        Team::class => 'copyTeams',
+        PlanTeam::class => 'copyTeamLines',
+        TeamCoach::class => 'copyTeamCoaches',
+        CoachPlayerMembership::class => 'copyMemberships',
+        TeamMatchHabit::class => 'copyMatchHabits',
+        TeamLink::class => 'copyTeamLinks',
+        PlanTeamLink::class => 'copyLinkLines',
+        ClubLeagueWindow::class => 'copyLeagueWindows',
+        MatchConstraint::class => 'copyMatchConstraints',
+        Constraint::class => 'copyConstraints',
+        ImplicitRuleSetting::class => 'copyImplicitRuleSettings',
+        Reservation::class => 'copyReservations',
+    ];
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly SeasonResolver $seasonResolver,
@@ -52,6 +112,14 @@ final class SeasonTransitionService
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly ConstraintConfigValidator $constraintConfigValidator,
         private readonly ClubLeagueWindowSeeder $clubLeagueWindowSeeder,
+        private readonly DemoRegime $demoRegime,
+        private readonly PlanEntitlements $planEntitlements,
+        private readonly PlanComposition $planComposition,
+        private readonly FriendlyCompetitions $friendlyCompetitions,
+        private readonly InForce $inForce,
+        private readonly FamilyCatalog $familyCatalog,
+        private readonly TeamLinkRepository $teamLinks,
+        private readonly LiveStructure $liveStructure,
     ) {}
 
     /**
@@ -72,12 +140,18 @@ final class SeasonTransitionService
             throw new ConflictHttpException('Seule la saison en cours peut être basculée.');
         }
 
+        // La saison suivante se prépare à partir du 1er mai (borne BASSE seule : la borne haute du
+        // 15 juillet reste à l'écran). Un club qui n'a rien préparé avant le pivot attend le 1er mai
+        // suivant. « Aujourd'hui » vient de l'horloge du club (simulée pour un club de démonstration).
+        if ($today < $this->preparationOpensOn($today)) {
+            throw new ConflictHttpException('La saison suivante se prépare à partir du 1er mai.');
+        }
+
         // P1-5 (décision fondateur 2026-08-04) — l'abonnement se paie PAR SAISON :
-        // la bascule vers N+1 exige que N+1 soit réglée. Le gate est LA BASCULE,
-        // pas la génération — générer sa saison suivante dès mai puis résilier
-        // était la fuite. Marqueur avancé par l'action support « Marquer la
-        // saison suivante payée » (paiement en ligne : P1-3). Fail-closed : un
-        // marqueur absent (club d'avant le backfill) bloque aussi.
+        // la bascule vers N+1 exige la ligne d'abonnement de N+1, réglée, d'une offre
+        // autre que Découverte (une ligne Découverte n'ouvre jamais la bascule). Le gate
+        // est LA BASCULE, pas la génération — générer sa saison suivante dès mai puis
+        // résilier était la fuite. Ligne écrite par le geste « Offre » du support.
         // MÊME année cible que copy() — un club dormant bascule vers l'année de
         // « demain », pas vers source+1 : le gate doit exiger le paiement de la
         // saison qui sera réellement créée.
@@ -89,8 +163,8 @@ final class SeasonTransitionService
         // P2-4 (fondateur 2026-08-07) — un club de DÉMONSTRATION a un abonnement
         // illimité : la bascule de saison se montre en rendez-vous (souvent sous
         // horloge simulée), jamais bloquée par un paiement qui n'existe pas.
-        $isDemo = $club instanceof Club && $club->isDemo();
-        if (!$club instanceof Club || (!$isDemo && ($club->getPaidSeasonYear() ?? \PHP_INT_MIN) < $targetYear)) {
+        $isDemo = $club instanceof Club && $this->demoRegime->isUnlimited($club);
+        if (!$club instanceof Club || (!$isDemo && !$this->planEntitlements->isSeasonPaid($clubId, $targetYear))) {
             throw new ConflictHttpException(\sprintf('La saison %d-%d n\'est pas réglée — la bascule est réservée aux saisons payées.', $targetYear, $targetYear + 1));
         }
 
@@ -123,6 +197,15 @@ final class SeasonTransitionService
 
             return $this->copy($source, $today);
         });
+    }
+
+    /**
+     * Le jour où la saison suivante s'ouvre à la préparation : le 1er mai qui précède le pivot à
+     * venir, soit `(année de saison d'aujourd'hui + 1)-05-01`. Servi par `/api/me`.
+     */
+    public function preparationOpensOn(DateTimeImmutable $today): DateTimeImmutable
+    {
+        return $today->setTime(0, 0)->setDate(SeasonResolver::seasonYear($today) + 1, 5, 1);
     }
 
     /**
@@ -173,89 +256,186 @@ final class SeasonTransitionService
         $target->setTransitionData([]);
         $this->entityManager->persist($target);
 
-        // ADR-0002 Lot A: the copied season starts with its empty SEASON plan.
-        $this->schedulePlanProvisioner->ensureSeasonPlan($target);
+        // ADR-0002 Lot A: the copied season starts with its empty SEASON plan — lot 4 : il porte la
+        // structure partagée reprise (grille, occupations, règles de bien-être), comme celui de la source.
+        $targetPlanId = $this->schedulePlanProvisioner->ensureSeasonPlan($target)->getId();
+        // Lot 7, PR 4a — « Amicaux », la compétition d'office, naît avec la saison suivante.
+        $this->friendlyCompetitions->ensureDefault($clubId, $target->getId());
 
-        $venueMap = [];
-        foreach ($this->rows(Venue::class, $clubId, $sourceId) as $venue) {
+        // La liste de ce qui est repris est celle du catalogue ; une famille déclarée reprise sans routine, ou une
+        // routine d'une famille qui ne l'est pas, ne passe jamais en silence.
+        $declared = $this->familyCatalog->copiedToNextSeason();
+        $gaps = [...array_diff($declared, array_keys(self::ROUTINES)), ...array_diff(array_keys(self::ROUTINES), $declared)];
+        if ([] !== $gaps) {
+            throw new LogicException(\sprintf('La reprise de la saison suivante ne suit pas la déclaration des familles : %s.', implode(', ', $gaps)));
+        }
+
+        /** @var Run $run */
+        $run = [
+            'club' => $clubId,
+            'source' => $sourceId,
+            'target' => $target->getId(),
+            'plan' => $targetPlanId,
+            'venues' => [],
+            'coaches' => [],
+            'teams' => [],
+            'counts' => ['venueTrainingSlots' => 0, 'teamCoaches' => 0, 'coachPlayerMemberships' => 0, 'constraints' => 0],
+            'socleValues' => [],
+            'socleVenueValues' => [],
+            'links' => [],
+            'socleLinkValues' => [],
+        ];
+        foreach (self::ROUTINES as $routine) {
+            $this->{$routine}($run);
+        }
+
+        $counts = [
+            'venues' => \count($run['venues']),
+            'venueTrainingSlots' => $run['counts']['venueTrainingSlots'],
+            'coaches' => \count($run['coaches']),
+            'teams' => \count($run['teams']),
+            'teamCoaches' => $run['counts']['teamCoaches'],
+            'coachPlayerMemberships' => $run['counts']['coachPlayerMemberships'],
+            'constraints' => $run['counts']['constraints'],
+        ];
+
+        $target->setTransitionData([
+            'sourceSeasonId' => $sourceId,
+            'copiedAt' => (new DateTimeImmutable)->format(\DATE_ATOM),
+            'counts' => $counts,
+        ]);
+        $source->setTransitionData(array_merge($source->getTransitionData(), [
+            'transitionedTo' => $target->getId(),
+        ]));
+
+        // Team tags are NOT copied: they are computed at read time from each
+        // copied team's category, gender and level (TeamTagService::tagNamesOf).
+        // Nothing stores them, and the closed catalogue has no custom tag.
+
+        $this->entityManager->flush();
+        $this->planComposition->ensureLines($target->getId(), $run['socleValues'], socleVenueValues: $run['socleVenueValues'], socleLinkValues: $run['socleLinkValues']);
+
+        return $target;
+    }
+
+    /**
+     * Les lignes en vigueur d'une famille dans la saison source : la copie de la version validée du socle, ou les
+     * lignes de travail si rien n'a été validé ({@see InForce::rows}). Une famille de niveau plan y est lue sur le
+     * plan de saison seul : un créneau PRÊTÉ, une occupation ou un réglage d'un plan de période appartiennent à la
+     * période (« la mairie me prête ce gymnase POUR cet ajustement d'octobre » n'a aucun sens en N+1 : copié sur le
+     * plan de saison, il deviendrait un créneau SAISONNIER PERMANENT du club).
+     *
+     * @template T of object
+     *
+     * @param Run             $run
+     * @param class-string<T> $familyClass
+     *
+     * @return list<T>
+     */
+    private function sourceRows(array $run, string $familyClass): array
+    {
+        return $this->inForce->rows($run['source'], $familyClass);
+    }
+
+    /** @param Run $run */
+    private function copyVenues(array &$run): void
+    {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], Venue::class) as $venue) {
+            // Le lieu appartient à la saison : adresse et position se recopient, puis chaque saison vit seule.
             $copy = new Venue;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setName($venue->getName());
             $copy->setColor($venue->getColor());
-            $copy->setCanSplit($venue->getCanSplit());
+            $copy->setAddress($venue->getAddress());
             $copy->setLatitude($venue->getLatitude());
             $copy->setLongitude($venue->getLongitude());
-            $copy->setAddress($venue->getAddress());
+            $copy->setCanSplit($venue->getCanSplit());
             $copy->setSource($venue->getSource());
             $copy->setExternalRef($venue->getExternalRef());
             // P4-187a — les alias de salle confirmés sont une convention permanente
             // du gymnase (comme son nom) : ils suivent la copie N+1.
             $copy->setExternalLabels($venue->getExternalLabels());
-            $copy->setIsActive($venue->getIsActive());
             $this->entityManager->persist($copy);
-            $venueMap[$venue->getId()] = $copy->getId();
+            $run['venues'][$venue->getId()] = $copy->getId();
         }
+    }
 
-        $slots = 0;
-        foreach ($this->rows(VenueTrainingSlot::class, $clubId, $sourceId) as $slot) {
-            // Seule la structure PARTAGÉE se transmet (ancre nulle, inv. 6). Un créneau
-            // PRÊTÉ appartient à un plan de la saison source — « la mairie me prête ce
-            // gymnase POUR cet ajustement d'octobre » n'a aucun sens en N+1, et la copie
-            // ne posant jamais l'ancre, il deviendrait un créneau SAISONNIER PERMANENT du
-            // club : le socle de la nouvelle saison hériterait d'un gymnase prêté une
-            // semaine. Planning plausible, et faux. (Défaut préexistant : la copie ne
-            // portait pas non plus l'ancien calendarEntryId.)
-            if (null !== $slot->getSchedulePlanId()) {
-                continue;
+    /**
+     * Lot 6, PR 4 — la case de chaque gymnase au planning de saison de la source, reprise sur la ligne du planning de
+     * saison de la nouvelle saison (posée à la fin, par la seule porte).
+     *
+     * @param Run $run
+     */
+    private function copyVenueLines(array &$run): void
+    {
+        foreach ($this->sourceRows($run, PlanVenue::class) as $line) {
+            $venueId = $run['venues'][$line->getVenueId()] ?? null;
+            if (null !== $venueId) {
+                $run['socleVenueValues'][$venueId] = $line->isParticipating();
             }
-            $newVenueId = $venueMap[$slot->getVenueId()] ?? null;
+        }
+    }
+
+    /** @param Run $run */
+    private function copyTrainingSlots(array &$run): void
+    {
+        // Seule la structure PARTAGÉE se transmet (le plan de saison, inv. 6).
+        foreach ($this->sourceRows($run, VenueTrainingSlot::class) as $slot) {
+            $newVenueId = $run['venues'][$slot->getVenueId()] ?? null;
             if (null === $newVenueId) {
                 continue; // dangling venue reference — nothing to attach to.
             }
             $copy = new VenueTrainingSlot;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setVenueId($newVenueId);
             $copy->setDayOfWeek($slot->getDayOfWeek());
             $copy->setStartTime($slot->getStartTime());
             $copy->setDurationMinutes($slot->getDurationMinutes());
             $copy->setCapacity($slot->getCapacity());
+            $copy->setSchedulePlanId($run['plan']);
             $this->entityManager->persist($copy);
-            ++$slots;
+            ++$run['counts']['venueTrainingSlots'];
         }
+    }
 
+    /** @param Run $run */
+    private function copyOccupancies(array &$run): void
+    {
         // Les occupations de SAISON suivent les créneaux vers les gymnases copiés ; celles d'une
         // période restent à leur plan, une dormante (gymnase non copié) est ignorée. Sans contrôle.
-        foreach ($this->rows(VenueOccupancy::class, $clubId, $sourceId) as $occupancy) {
-            if (null !== $occupancy->getSchedulePlanId()) {
-                continue;
-            }
-            $newVenueId = $venueMap[$occupancy->getVenueId()] ?? null;
+        foreach ($this->sourceRows($run, VenueOccupancy::class) as $occupancy) {
+            $newVenueId = $run['venues'][$occupancy->getVenueId()] ?? null;
             if (null === $newVenueId) {
                 continue;
             }
             $this->entityManager->persist(
-                (new VenueOccupancy)->setClubId($clubId)->setSeasonId($target->getId())->setVenueId($newVenueId)
+                (new VenueOccupancy)->setClubId($run['club'])->setSeasonId($run['target'])->setVenueId($newVenueId)
                     ->setDayOfWeek($occupancy->getDayOfWeek())->setStartTime($occupancy->getStartTime())
-                    ->setDurationMinutes($occupancy->getDurationMinutes())->setLabel($occupancy->getLabel()),
+                    ->setDurationMinutes($occupancy->getDurationMinutes())->setLabel($occupancy->getLabel())
+                    ->setSchedulePlanId($run['plan']),
             );
         }
+    }
 
+    /** @param Run $run */
+    private function copyMatchWindows(array &$run): void
+    {
         // P1-4 PR B — les fenêtres d'accès MATCH se recopient comme les créneaux :
         // la convention mairie se renouvelle.
-        foreach ($this->rows(VenueMatchWindow::class, $clubId, $sourceId) as $window) {
+        foreach ($this->sourceRows($run, VenueMatchWindow::class) as $window) {
             // Une ouverture datée est un fait d'un jour, comme une indisponibilité : jamais recopiée.
             if ($window->getOpeningDate() instanceof DateTimeImmutable) {
                 continue;
             }
-            $newVenueId = $venueMap[$window->getVenueId()] ?? null;
+            $newVenueId = $run['venues'][$window->getVenueId()] ?? null;
             if (null === $newVenueId) {
                 continue; // dangling venue reference — nothing to attach to.
             }
             $copy = new VenueMatchWindow;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setVenueId($newVenueId);
             $copy->setDayOfWeek($window->getDayOfWeek());
             // PR2 — la ligne « Jours fériés » (dayOfWeek nul + ce drapeau) se recopie comme les autres.
@@ -264,33 +444,66 @@ final class SeasonTransitionService
             $copy->setEndTime($window->getEndTime());
             $this->entityManager->persist($copy);
         }
+    }
 
-        $coachMap = [];
-        foreach ($this->rows(Coach::class, $clubId, $sourceId) as $coach) {
+    /**
+     * Le temps de trajet suit la saison, entre les gymnases copiés. Un gymnase non recopié casse le couple : non
+     * recopié. Les minutes ET leurs sources (dont le MANUAL, la donnée terrain à préserver) sont transcrites.
+     *
+     * @param Run $run
+     */
+    private function copyTravelTimes(array &$run): void
+    {
+        foreach ($this->sourceRows($run, VenueTravelTime::class) as $travel) {
+            $venueAId = $run['venues'][$travel->getVenueAId()] ?? null;
+            $venueBId = $run['venues'][$travel->getVenueBId()] ?? null;
+            if (null === $venueAId || null === $venueBId) {
+                continue;
+            }
+            // Les gymnases copiés ont des identifiants neufs : le couple se range de nouveau.
+            $this->entityManager->persist(
+                VenueTravelTime::between($run['club'], $run['target'], $venueAId, $venueBId)
+                    ->setDrivingMinutes($travel->getDrivingMinutes())->setDrivingSource($travel->getDrivingSource())
+                    ->setWalkingMinutes($travel->getWalkingMinutes())->setWalkingSource($travel->getWalkingSource()),
+            );
+        }
+    }
+
+    /** @param Run $run */
+    private function copyCoaches(array &$run): void
+    {
+        foreach ($this->sourceRows($run, Coach::class) as $coach) {
+            // La personne appartient à la saison : son identité se recopie, puis chaque saison vit seule.
             $copy = new Coach;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setFirstName($coach->getFirstName());
             $copy->setLastName($coach->getLastName());
             $copy->setEmail($coach->getEmail());
             $copy->setPhone($coach->getPhone());
+            $copy->setGender($coach->getGender());
             $copy->setMaxDaysOverride($coach->getMaxDaysOverride());
             $copy->setIsActive($coach->getIsActive());
             $copy->setIsEmployee($coach->isEmployee());
-            // P4-311 — le genre (accord des libellés désignant la personne) et la case
-            // « véhiculé » (le coach peut transporter) sont des attributs permanents du coach :
-            // ils suivent la copie N+1 comme les autres champs saisis.
-            $copy->setGender($coach->getGender());
+            // La case « véhiculé » (le coach peut transporter) suit la copie N+1 comme les autres
+            // options du rôle.
             $copy->setIsVehicled($coach->isVehicled());
             $this->entityManager->persist($copy);
-            $coachMap[$coach->getId()] = $copy->getId();
+            $run['coaches'][$coach->getId()] = $copy->getId();
         }
+    }
 
-        $teamMap = [];
-        foreach ($this->rows(Team::class, $clubId, $sourceId) as $team) {
+    /**
+     * L'entente (`isCtc`, `ctcPartner`) ne suit pas : la saison suivante la redit, ou non.
+     *
+     * @param Run $run
+     */
+    private function copyTeams(array &$run): void
+    {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], Team::class) as $team) {
             $copy = new Team;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             // Club-scoped referentials (category, tier) are shared across seasons.
             $copy->setSportCategoryId($team->getSportCategoryId());
             $copy->setPriorityTierId($team->getPriorityTierId());
@@ -300,27 +513,40 @@ final class SeasonTransitionService
             $copy->setLevel($team->getLevel());
             $copy->setGender($team->getGender());
             $copy->setSize($team->getSize());
-            $copy->setSessionsPerWeek($team->getSessionsPerWeek());
-            $copy->setMaxSessionsPerDay($team->getMaxSessionsPerDay());
             $copy->setMinSessionsOverride($team->getMinSessionsOverride());
-            $copy->setMatchDay($team->getMatchDay());
-            $forcedVenueId = $team->getForcedVenueId();
-            $copy->setForcedVenueId(null !== $forcedVenueId ? ($venueMap[$forcedVenueId] ?? null) : null);
-            $copy->setIsActive($team->getIsActive());
             $this->entityManager->persist($copy);
-            $teamMap[$team->getId()] = $copy->getId();
+            $run['teams'][$team->getId()] = $copy->getId();
         }
+    }
 
-        $teamCoaches = 0;
-        foreach ($this->rows(TeamCoach::class, $clubId, $sourceId) as $link) {
-            $teamId = $teamMap[$link->getTeamId()] ?? null;
-            $coachId = $coachMap[$link->getCoachId()] ?? null;
+    /**
+     * Lot 4, PR 3a — les séances et le plafond de chaque équipe, et sa case (lot 6, PR 4) : sa ligne au socle de la
+     * source, reprise sur la ligne du socle de la nouvelle saison (posée à la fin, par la seule porte).
+     *
+     * @param Run $run
+     */
+    private function copyTeamLines(array &$run): void
+    {
+        foreach ($this->sourceRows($run, PlanTeam::class) as $line) {
+            $teamId = $run['teams'][$line->getTeamId()] ?? null;
+            if (null !== $teamId) {
+                $run['socleValues'][$teamId] = ['sessionsPerWeek' => $line->getSessionsPerWeek(), 'maxSessionsPerDay' => $line->getMaxSessionsPerDay(), 'participates' => $line->isParticipating()];
+            }
+        }
+    }
+
+    /** @param Run $run */
+    private function copyTeamCoaches(array &$run): void
+    {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], TeamCoach::class) as $link) {
+            $teamId = $run['teams'][$link->getTeamId()] ?? null;
+            $coachId = $run['coaches'][$link->getCoachId()] ?? null;
             if (null === $teamId || null === $coachId) {
                 continue;
             }
             $copy = new TeamCoach;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setTeamId($teamId);
             $copy->setCoachId($coachId);
             $copy->setRole($link->getRole());
@@ -328,52 +554,66 @@ final class SeasonTransitionService
             $copy->setCreatedAt($link->getCreatedAt());
             $copy->setWishRecipient($link->isWishRecipient());
             $this->entityManager->persist($copy);
-            ++$teamCoaches;
+            ++$run['counts']['teamCoaches'];
         }
+    }
 
-        $memberships = 0;
-        foreach ($this->rows(CoachPlayerMembership::class, $clubId, $sourceId) as $membership) {
-            $teamId = $teamMap[$membership->getTeamId()] ?? null;
-            $coachId = $coachMap[$membership->getCoachId()] ?? null;
+    /** @param Run $run */
+    private function copyMemberships(array &$run): void
+    {
+        foreach ($this->liveStructure->rows($run['club'], $run['source'], CoachPlayerMembership::class) as $membership) {
+            $teamId = $run['teams'][$membership->getTeamId()] ?? null;
+            $coachId = $run['coaches'][$membership->getCoachId()] ?? null;
             if (null === $teamId || null === $coachId) {
                 continue;
             }
             $copy = new CoachPlayerMembership;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setCoachId($coachId);
             $copy->setTeamId($teamId);
             $copy->setPosition($membership->getPosition());
             $copy->setIsActive($membership->getIsActive());
             $this->entityManager->persist($copy);
-            ++$memberships;
+            ++$run['counts']['coachPlayerMemberships'];
         }
+    }
 
-        // P1-4 PR C — « nous sommes des êtres d'habitude » : habitudes ET
-        // passerelles suivent la saison (remap équipe + gymnase), même statut
-        // que les fenêtres d'accès mairie.
-        foreach ($this->rows(TeamMatchHabit::class, $clubId, $sourceId) as $habit) {
-            $teamId = $teamMap[$habit->getTeamId()] ?? null;
+    /**
+     * P1-4 PR C — « nous sommes des êtres d'habitude » : habitudes ET passerelles suivent la saison (remap équipe +
+     * gymnase), même statut que les fenêtres d'accès mairie.
+     *
+     * @param Run $run
+     */
+    private function copyMatchHabits(array &$run): void
+    {
+        foreach ($this->sourceRows($run, TeamMatchHabit::class) as $habit) {
+            $teamId = $run['teams'][$habit->getTeamId()] ?? null;
             if (null === $teamId) {
                 continue;
             }
             $copy = new TeamMatchHabit;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setTeamId($teamId);
             $copy->setDayOfWeek($habit->getDayOfWeek());
             $copy->setKickoffTime($habit->getKickoffTime());
             // A dangling venue reference degrades to a day+time habit — the
             // habit survives, its venue anchor does not.
-            $copy->setVenueId(null !== $habit->getVenueId() ? ($venueMap[$habit->getVenueId()] ?? null) : null);
+            $copy->setVenueId(null !== $habit->getVenueId() ? ($run['venues'][$habit->getVenueId()] ?? null) : null);
             // P4-271 — le tag de semaine A/B se renouvelle avec la saison.
             $copy->setWeek($habit->getWeek());
             $this->entityManager->persist($copy);
         }
+    }
 
-        foreach ($this->rows(TeamLink::class, $clubId, $sourceId) as $link) {
-            $teamAId = $teamMap[$link->getTeamAId()] ?? null;
-            $teamBId = $teamMap[$link->getTeamBId()] ?? null;
+    /** @param Run $run */
+    private function copyTeamLinks(array &$run): void
+    {
+        // Lot 11 : la passerelle est de la structure de la saison, sans plan ; sa case vient par copyLinkLines.
+        foreach ($this->teamLinks->ofSeason($run['source']) as $link) {
+            $teamAId = $run['teams'][$link->getTeamAId()] ?? null;
+            $teamBId = $run['teams'][$link->getTeamBId()] ?? null;
             if (null === $teamAId || null === $teamBId) {
                 continue;
             }
@@ -383,8 +623,8 @@ final class SeasonTransitionService
                 [$teamAId, $teamBId] = [$teamBId, $teamAId];
             }
             $copy = new TeamLink;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setTeamAId($teamAId);
             $copy->setTeamBId($teamBId);
             $copy->setLinkType($link->getLinkType());
@@ -392,19 +632,41 @@ final class SeasonTransitionService
             // serait une régression silencieuse — gardé par le test de transition).
             $copy->setTrainingIntensity($link->getTrainingIntensity());
             $this->entityManager->persist($copy);
+            $run['links'][$link->getId()] = $copy->getId();
         }
+    }
 
-        // P4-272 ① — la COPIE club de l'enveloppe ligue suit la saison : les
-        // corrections du gestionnaire (fenêtres éditées/ajoutées/supprimées) se
-        // renouvellent en N+1, comme les fenêtres d'accès mairie. Recopie verbatim
-        // (aucune référence gymnase/équipe à remapper). Si la source n'en a aucune
-        // (club antérieur au backfill), on retombe sur la recopie de la ligue
-        // effective pour ne jamais laisser N+1 sans envelope.
+    /**
+     * Lot 11 — la case de chaque passerelle au planning de saison de la source (en vigueur, sinon de travail), reprise
+     * sur la case du planning de saison de la nouvelle saison (posée à la fin, par la seule porte).
+     *
+     * @param Run $run
+     */
+    private function copyLinkLines(array &$run): void
+    {
+        foreach ($this->sourceRows($run, PlanTeamLink::class) as $case) {
+            $linkId = $run['links'][$case->getTeamLinkId()] ?? null;
+            if (null !== $linkId) {
+                $run['socleLinkValues'][$linkId] = ['participates' => $case->isParticipating(), 'intensity' => $case->getTrainingIntensity()];
+            }
+        }
+    }
+
+    /**
+     * P4-272 ① — la COPIE club de l'enveloppe ligue suit la saison : les corrections du gestionnaire (fenêtres
+     * éditées/ajoutées/supprimées) se renouvellent en N+1, comme les fenêtres d'accès mairie. Recopie verbatim (aucune
+     * référence gymnase/équipe à remapper). Si la source n'en a aucune (club antérieur au backfill), on retombe sur la
+     * recopie de la ligue effective pour ne jamais laisser N+1 sans envelope.
+     *
+     * @param Run $run
+     */
+    private function copyLeagueWindows(array &$run): void
+    {
         $leagueWindowCopies = 0;
-        foreach ($this->rows(ClubLeagueWindow::class, $clubId, $sourceId) as $window) {
+        foreach ($this->sourceRows($run, ClubLeagueWindow::class) as $window) {
             $copy = new ClubLeagueWindow;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setLeague($window->getLeague());
             $copy->setCategory($window->getCategory());
             $copy->setLevel($window->getLevel());
@@ -416,21 +678,26 @@ final class SeasonTransitionService
             ++$leagueWindowCopies;
         }
         if (0 === $leagueWindowCopies) {
-            $club = $this->entityManager->getRepository(Club::class)->find($clubId);
-            $this->clubLeagueWindowSeeder->seedForSeason($clubId, $target->getId(), $club?->getLeague());
+            $club = $this->entityManager->getRepository(Club::class)->find($run['club']);
+            $this->clubLeagueWindowSeeder->seedForSeason($run['club'], $run['target'], $club?->getLeague());
         }
+    }
 
-        // P4-272 ③+④+⑤ — les RÈGLES DE MATCH suivent la saison, comme les corrections du
-        // gestionnaire. CLUB (③) : recopie VERBATIM (ni gymnase ni équipe à remapper —
-        // scopeTargetId/venueId nuls). TEAM (④, interdiction de gymnase) : remap de
-        // l'équipe (teamMap) ET du gymnase (venueMap). COACH (⑤, indisponibilité) : remap
-        // du coach (coachMap), jours + fourchette conservés. Une référence PENDANTE (l'entité
-        // visée n'existe plus en N+1, comme une habitude à gymnase disparu) fait ABANDONNER
-        // la ligne — jamais un pointeur mort en base. FACILITY : pas encore émis.
-        foreach ($this->rows(MatchConstraint::class, $clubId, $sourceId) as $rule) {
+    /**
+     * P4-272 ③+④+⑤ — les RÈGLES DE MATCH suivent la saison, comme les corrections du gestionnaire. CLUB (③) : recopie
+     * VERBATIM (ni gymnase ni équipe à remapper — scopeTargetId/venueId nuls). TEAM (④, interdiction de gymnase) :
+     * remap de l'équipe ET du gymnase. COACH (⑤, indisponibilité) : remap du coach, jours + fourchette conservés. Une
+     * référence PENDANTE (l'entité visée n'existe plus en N+1, comme une habitude à gymnase disparu) fait ABANDONNER la
+     * ligne — jamais un pointeur mort en base. FACILITY : pas encore émis.
+     *
+     * @param Run $run
+     */
+    private function copyMatchConstraints(array &$run): void
+    {
+        foreach ($this->sourceRows($run, MatchConstraint::class) as $rule) {
             $copy = new MatchConstraint;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
             $copy->setRuleType($rule->getRuleType());
             $copy->setDaysOfWeek($rule->getDaysOfWeek());
             $copy->setKickoffMin($rule->getKickoffMin());
@@ -442,8 +709,8 @@ final class SeasonTransitionService
             } elseif (ConstraintScope::TEAM === $rule->getScope()) {
                 $sourceTeamId = $rule->getScopeTargetId();
                 $sourceVenueId = $rule->getVenueId();
-                $teamId = null !== $sourceTeamId ? ($teamMap[$sourceTeamId] ?? null) : null;
-                $venueId = null !== $sourceVenueId ? ($venueMap[$sourceVenueId] ?? null) : null;
+                $teamId = null !== $sourceTeamId ? ($run['teams'][$sourceTeamId] ?? null) : null;
+                $venueId = null !== $sourceVenueId ? ($run['venues'][$sourceVenueId] ?? null) : null;
                 // Référence pendante des deux côtés obligatoires → ligne abandonnée.
                 if (null === $teamId || null === $venueId) {
                     continue;
@@ -453,7 +720,7 @@ final class SeasonTransitionService
                 $copy->setVenueId($venueId);
             } elseif (ConstraintScope::COACH === $rule->getScope()) {
                 $sourceCoachId = $rule->getScopeTargetId();
-                $coachId = null !== $sourceCoachId ? ($coachMap[$sourceCoachId] ?? null) : null;
+                $coachId = null !== $sourceCoachId ? ($run['coaches'][$sourceCoachId] ?? null) : null;
                 // Coach pendant (supprimé en N) → ligne abandonnée.
                 if (null === $coachId) {
                     continue;
@@ -468,37 +735,20 @@ final class SeasonTransitionService
             }
             $this->entityManager->persist($copy);
         }
+    }
 
-        // P2-53 RMM-8 — la matrice de trajet suit la saison (remap gymnase). Un
-        // gymnase non remappé casse le couple → non recopié. Les minutes ET leurs
-        // sources (dont le MANUAL, la donnée terrain à préserver) sont transcrites.
-        foreach ($this->rows(VenueTravelTime::class, $clubId, $sourceId) as $travel) {
-            $venueAId = $venueMap[$travel->getVenueAId()] ?? null;
-            $venueBId = $venueMap[$travel->getVenueBId()] ?? null;
-            if (null === $venueAId || null === $venueBId) {
+    /**
+     * Permanent constraints only: dated ones (calendarEntryId set) belong to season-N periods and die with them.
+     *
+     * @param Run $run
+     */
+    private function copyConstraints(array &$run): void
+    {
+        $maps = ['venues' => $run['venues'], 'coaches' => $run['coaches'], 'teams' => $run['teams']];
+        foreach ($this->sourceRows($run, Constraint::class) as $constraint) {
+            if (null !== $constraint->getCalendarEntryId()) {
                 continue;
             }
-            // The remapped uuids are new → re-normalize the couple invariant.
-            if (strcasecmp($venueAId, $venueBId) > 0) {
-                [$venueAId, $venueBId] = [$venueBId, $venueAId];
-            }
-            $copy = new VenueTravelTime;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
-            $copy->setVenueAId($venueAId);
-            $copy->setVenueBId($venueBId);
-            $copy->setDrivingMinutes($travel->getDrivingMinutes());
-            $copy->setWalkingMinutes($travel->getWalkingMinutes());
-            $copy->setDrivingSource($travel->getDrivingSource());
-            $copy->setWalkingSource($travel->getWalkingSource());
-            $this->entityManager->persist($copy);
-        }
-
-        $maps = ['venues' => $venueMap, 'coaches' => $coachMap, 'teams' => $teamMap];
-        $constraints = 0;
-        // Permanent constraints only: dated ones (calendarEntryId set) belong
-        // to season-N periods and die with them.
-        foreach ($this->entityManager->getRepository(Constraint::class)->findBy(['clubId' => $clubId, 'seasonId' => $sourceId, 'calendarEntryId' => null]) as $constraint) {
             [$scopeTargetId, $scopeDangling] = $this->remapScopeTarget($constraint, $maps);
             // A dangling scope target (referenced entity already gone in N) →
             // the constraint is broken in N already; do NOT propagate an
@@ -511,8 +761,9 @@ final class SeasonTransitionService
                 continue;
             }
             $copy = new Constraint;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
+            $copy->setSchedulePlanId($run['plan']);
             $copy->setName($constraint->getName());
             $copy->setDescription($constraint->getDescription());
             $copy->setScope($constraint->getScope());
@@ -526,89 +777,58 @@ final class SeasonTransitionService
             $copy->setIsActive($constraint->getIsActive());
             $copy->setSortOrder($constraint->getSortOrder());
             $this->entityManager->persist($copy);
-            ++$constraints;
+            ++$run['counts']['constraints'];
         }
+    }
 
-        // Réglages des règles implicites (bien-être) de la portée SAISON UNIQUEMENT (plan NULL) :
-        // recopiés tels quels — aucune référence d'entité à remapper, une règle est un cran
-        // d'intensité + un seuil. Une saison N+1 hérite donc des assouplissements décidés en N
-        // (au lieu de repartir tout HARD). Les COPIES de période (plan non-NULL) sont exclues :
-        // leurs plans N n'existent pas en N+1 (les entrées de calendrier ne sont pas recopiées) —
-        // les copier avec plan NULL en ferait de faux réglages de SAISON. La copie n'ancre donc
-        // jamais de plan (schedulePlanId reste NULL). Pas comptabilisé dans `$counts`.
-        foreach ($this->entityManager->getRepository(ImplicitRuleSetting::class)->findBy(['clubId' => $clubId, 'seasonId' => $sourceId, 'schedulePlanId' => null]) as $setting) {
+    /**
+     * Réglages des règles implicites (bien-être) du plan de saison : recopiés tels quels — aucune référence d'entité à
+     * remapper, une règle est un cran d'intensité + un seuil. Une saison N+1 hérite donc des assouplissements décidés
+     * en N (au lieu de repartir tout HARD). Les COPIES de période ne suivent pas : leurs plans N n'existent pas en N+1.
+     * La règle de trajet du plan de saison (sa ligne `travelTime`) suit de même, en entier : cran, battement et temps
+     * par défaut ; absente, la nouvelle saison n'en a pas non plus (ses défauts). La copie porte le plan de saison de
+     * la nouvelle saison. Pas comptabilisé dans `counts`.
+     *
+     * @param Run $run
+     */
+    private function copyImplicitRuleSettings(array &$run): void
+    {
+        foreach ($this->sourceRows($run, ImplicitRuleSetting::class) as $setting) {
             $copy = new ImplicitRuleSetting;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
-            $copy->setRuleKey($setting->getRuleKey());
+            $copy->setClubId($run['club']);
+            $copy->setSeasonId($run['target']);
+            $copy->setSchedulePlanId($run['plan']);
+            $copy->setRuleKeyValue($setting->ruleKeyValue());
             $copy->setIntensity($setting->getIntensity());
             $copy->setParams($setting->getParams());
             $this->entityManager->persist($copy);
         }
-
-        // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle de trajet (PREFERRED|MANDATORY)
-        // suit la saison, comme la matrice qu'il gouverne : un club qui a mis « Obligatoire » en N
-        // le retrouve en N+1 (sinon la copie de matrice reviendrait silencieusement à Préféré).
-        // Aucune référence à remapper (un cran d'intensité). Absence de ligne = défaut, rien à
-        // copier. Pas comptabilisé dans `$counts`.
-        $travelRule = $this->entityManager->getRepository(VenueTravelRuleSetting::class)->findOneBy(['clubId' => $clubId, 'seasonId' => $sourceId]);
-        if ($travelRule instanceof VenueTravelRuleSetting) {
-            $copy = new VenueTravelRuleSetting;
-            $copy->setClubId($clubId);
-            $copy->setSeasonId($target->getId());
-            $copy->setIntensity($travelRule->getIntensity());
-            $this->entityManager->persist($copy);
-        }
-
-        $counts = [
-            'venues' => \count($venueMap),
-            'venueTrainingSlots' => $slots,
-            'coaches' => \count($coachMap),
-            'teams' => \count($teamMap),
-            'teamCoaches' => $teamCoaches,
-            'coachPlayerMemberships' => $memberships,
-            'constraints' => $constraints,
-        ];
-
-        $target->setTransitionData([
-            'sourceSeasonId' => $sourceId,
-            'copiedAt' => (new DateTimeImmutable)->format(\DATE_ATOM),
-            'counts' => $counts,
-        ]);
-        $source->setTransitionData(array_merge($source->getTransitionData(), [
-            'transitionedTo' => $target->getId(),
-        ]));
-
-        // Team tags are NOT copied: persisting the copied teams fires
-        // TeamTagSyncListener, which re-derives them for N+1 on its own. Tags
-        // are DERIVED data — copying them would duplicate a computation, not
-        // preserve a decision.
-        //
-        // ⚑ P4-50 (a), clos le 2026-08-11: this note used to say custom-tag
-        // assignments were "intentionally left out" pending a roadmap fix. That
-        // framed a blocker for a feature that does not exist. NOTHING in the
-        // product creates a custom tag: TeamTag::setIsSystem() has no caller,
-        // the sole writer (TeamTagService::insertMissingSystemTags) hardcodes
-        // is_system = true, and both TeamTagResource and
-        // TeamTagAssignmentResource expose Get/GetCollection only — no POST to
-        // create a tag, none to assign one. Only a hand-written INSERT could
-        // produce one. Re-open the question the day a screen creates them.
-
-        $this->entityManager->flush();
-
-        return $target;
     }
 
     /**
-     * @template T of object
+     * Lot 5, PR 7 — les réservations du planning de saison suivent : celle d'une équipe vers l'équipe copiée, un créneau
+     * libre avec son libellé, au gymnase copié, sur le plan de saison de la nouvelle saison. Une référence pendante
+     * (équipe ou gymnase non copié) fait abandonner la ligne. Pas comptabilisé dans `counts`.
      *
-     * @param class-string<T> $entityClass
-     *
-     * @return list<T>
+     * @param Run $run
      */
-    private function rows(string $entityClass, string $clubId, string $seasonId): array
+    private function copyReservations(array &$run): void
     {
-        return $this->entityManager->getRepository($entityClass)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]);
+        foreach ($this->sourceRows($run, Reservation::class) as $reservation) {
+            $venueId = $run['venues'][$reservation->getVenueId()] ?? null;
+            $sourceTeamId = $reservation->getTeamId();
+            $teamId = null !== $sourceTeamId ? ($run['teams'][$sourceTeamId] ?? null) : null;
+            if (null === $venueId || (null !== $sourceTeamId && null === $teamId)) {
+                continue;
+            }
+            $this->entityManager->persist(
+                (new Reservation)->setClubId($run['club'])->setSeasonId($run['target'])->setSchedulePlanId($run['plan'])
+                    ->setTeamId($teamId)->setLabel($reservation->getLabel())->setVenueId($venueId)
+                    ->setDayOfWeek($reservation->getDayOfWeek())->setStartTime($reservation->getStartTime())
+                    ->setDurationMinutes($reservation->getDurationMinutes())
+                    ->setCoachLateToleranceMinutes($reservation->getCoachLateToleranceMinutes()),
+            );
+        }
     }
 
     /**

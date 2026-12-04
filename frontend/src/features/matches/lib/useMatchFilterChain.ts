@@ -1,8 +1,10 @@
 import { useMemo } from "react";
 
-import type { CoachPlayerMembership, TeamCoach } from "@/features/planning/api";
+import type { Coach, CoachPlayerMembership, TeamCoach } from "@/shared/structure/coaches";
+import type { Team } from "@/shared/structure/teams";
+import type { Venue } from "@/shared/structure/venues";
 
-import type { Coach, Competition, Conflict, ConflictType, Fixture, Team, Venue } from "../api";
+import type { Competition, Conflict, ConflictType, Fixture } from "../api";
 import { CONFLICT_FAMILIES } from "./conflictLabels";
 import { applyKindFilter, DEFAULT_KINDS } from "./consultFilter";
 import type { Kind } from "./consultFilter";

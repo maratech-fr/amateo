@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use App\Enum\ImplicitRuleIntensity;
+use App\Enum\RuleIntensity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 
@@ -16,16 +16,15 @@ use Symfony\Component\Validator\Constraints as Assert;
 class ImplicitRuleSettingInput
 {
     /**
-     * La portée du réglage : NULL = la saison (base, et repli des plans qui n'ont pas leur propre
-     * copie), un UUID = un plan de période. Le serveur vérifie que le plan existe (422 sinon) et
-     * matérialise ses 4 règles au premier réglage porté.
+     * La portée du réglage : le planning, planning de saison compris ; nul ou absent : 422. Le serveur vérifie que le
+     * plan existe (422 sinon) et matérialise ses 4 règles au premier réglage porté.
      */
     #[Assert\Uuid]
     #[Groups(['write'])]
     public ?string $schedulePlanId = null;
 
     #[Assert\NotBlank]
-    #[Assert\Choice(callback: [ImplicitRuleIntensity::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'values'])]
     #[Groups(['write'])]
     public ?string $intensity = null;
 

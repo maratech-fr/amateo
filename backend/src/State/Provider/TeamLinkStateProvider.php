@@ -7,7 +7,9 @@ namespace App\State\Provider;
 use ApiPlatform\Metadata\Operation;
 use App\ApiResource\TeamLinkResource;
 use App\Entity\TeamLink;
+use App\State\Processor\TeamLinkStateProcessor;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 /**
  * @extends AbstractStateProvider<TeamLink, TeamLinkResource>
@@ -40,11 +42,17 @@ class TeamLinkStateProvider extends AbstractStateProvider
             ->select('e')
             ->from(TeamLink::class, 'e');
 
+        $request = $this->requestStack->getCurrentRequest();
+        // Lot 11 : la passerelle vit dans la structure de la saison ; nommer un plan est refusé, sans le chercher
+        // (un identifiant mal formé reste une erreur d'appel, 400, comme pour tout filtre).
+        if ($request instanceof Request && null !== $this->uuidQueryParam($request, 'schedulePlanId')) {
+            throw new UnprocessableEntityHttpException(TeamLinkStateProcessor::NOT_IN_A_PLAN);
+        }
+
         if (null !== $clubId) {
             $qb->andWhere('e.clubId = :clubId')->setParameter('clubId', $clubId);
         }
 
-        $request = $this->requestStack->getCurrentRequest();
         if ($request instanceof Request) {
             $seasonId = $this->uuidQueryParam($request, 'seasonId');
             if (null !== $seasonId) {

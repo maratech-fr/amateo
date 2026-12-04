@@ -4,22 +4,23 @@ import { HTTPError } from "ky";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as structureApi from "@/shared/structure/api";
 import * as wizardApi from "./api";
 import {
   useActiveTeams,
   useCreateConstraint,
-  useCreateTeam,
-  useDeleteCoach,
-  useDeleteVenue,
   useImplicitRuleSettings,
   useLaunchGeneration,
   useReservations,
   useResetImplicitRuleSetting,
-  useSetVenuePeriodMode,
   useTranscribeFromSocle,
   useUpdateImplicitRuleSetting,
   useUpdatePeriodSlot,
+  useUpdatePeriodVenueLine,
 } from "./queries";
+import { coachesKey, coachPlayersKey, teamCoachesKey, useDeleteCoach } from "@/shared/structure/coaches";
+import { teamsKey, useCreateTeam } from "@/shared/structure/teams";
+import { useDeleteVenue, venuesKey } from "@/shared/structure/venues";
 
 // On mocke le module API voisin (`./api`) — le patron VIVANT du dépôt (cf.
 // cockpit/queries.test.tsx). ⚠ frontend-strategy.md:39 prescrit de mocker `ky` : la doc
@@ -27,12 +28,8 @@ import {
 // clés de cache, les payloads réellement passés à l'API, et les invalidations en onSuccess —
 // c'est-à-dire la classe de bug (invalidation manquante / clé fantôme) qu'aucun test ne couvrait.
 vi.mock("./api", () => ({
-  createTeam: vi.fn().mockResolvedValue({ id: "t1" }),
-  deleteVenue: vi.fn().mockResolvedValue(undefined),
-  deleteCoach: vi.fn().mockResolvedValue(undefined),
   createConstraint: vi.fn().mockResolvedValue({ id: "c1" }),
-  createVenuePeriodOverride: vi.fn().mockResolvedValue({ id: "o1" }),
-  updateVenuePeriodOverride: vi.fn().mockResolvedValue({ id: "o1" }),
+  updatePlanVenue: vi.fn().mockResolvedValue({ id: "o1" }),
   updateSlot: vi.fn().mockResolvedValue({ id: "s1" }),
   transcribeFromSocle: vi.fn().mockResolvedValue({ toReplace: [] }),
   createSchedule: vi.fn().mockResolvedValue({ id: "sched-new" }),
@@ -42,8 +39,18 @@ vi.mock("./api", () => ({
   resetImplicitRuleSetting: vi.fn().mockResolvedValue(undefined),
   listImplicitRuleSettings: vi.fn().mockResolvedValue([]),
   listReservations: vi.fn().mockResolvedValue([]),
+  listPlanTeams: vi.fn().mockResolvedValue([]),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  createTeam: vi.fn().mockResolvedValue({ id: "t1" }),
+  deleteVenue: vi.fn().mockResolvedValue(undefined),
+  deleteCoach: vi.fn().mockResolvedValue(undefined),
   listTeams: vi.fn().mockResolvedValue([]),
-  listTeamPeriodOverrides: vi.fn().mockResolvedValue([]),
+}));
+// Le planning de saison de la saison de travail : le plan que l'API reçoit quand l'écran travaille la saison (lot 6, PR 8c).
+vi.mock("@/shared/session/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/session/queries")>()),
+  useMe: () => ({ data: { seasonPlan: { id: "plan-saison" } } }),
 }));
 
 function makeClient(): QueryClient {
@@ -61,9 +68,10 @@ beforeEach(() => {
 // --- Mutations : payload réellement passé + clés invalidées en onSuccess ---
 
 describe("wizard queries — mutations, payloads & invalidations", () => {
-  it("useCreateTeam invalide LES DEUX maisons (D-25) : ['wizard','teams'] ET ['teams']", async () => {
+  it("useCreateTeam invalide la clé unique des équipes, lue par le Wizard, Planning et Matchs (D-25)", async () => {
     // Le bug historique : le wizard n'invalidait que sa propre clé, Planning/Matchs lisaient
-    // ['teams'] et restaient périmés 5 min. La double invalidation est le correctif — on la garde.
+    // ['teams'] et restaient périmés 5 min. Il n'y a plus qu'une clé (garde :
+    // `src/test/structureSingleReadGuard.test.ts`) ; l'écriture doit l'invalider.
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useCreateTeam(), { wrapper: wrapperFor(client) });
@@ -71,42 +79,39 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
     result.current.mutate({ name: "U11 Filles" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.createTeam).toHaveBeenCalledWith({ name: "U11 Filles" });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "teams"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["teams"] });
+    expect(structureApi.createTeam).toHaveBeenCalledWith({ name: "U11 Filles" });
+    expect(spy).toHaveBeenCalledWith({ queryKey: teamsKey });
   });
 
-  it("useDeleteVenue invalide venues PARTOUT plus la grille de créneaux ['wizard','venue_slots']", async () => {
+  it("useDeleteVenue invalide la clé unique des gymnases plus la grille de créneaux ['wizard','venue_slots']", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useDeleteVenue(), { wrapper: wrapperFor(client) });
 
-    result.current.mutate("v1");
+    result.current.mutate({ id: "v1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.deleteVenue).toHaveBeenCalledWith("v1");
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "venues"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["venues"] });
+    expect(structureApi.deleteVenue).toHaveBeenCalledWith("v1", undefined);
+    expect(spy).toHaveBeenCalledWith({ queryKey: venuesKey });
     // Supprimer un gymnase emporte ses créneaux : sans cette invalidation l'écran garderait
     // des créneaux orphelins d'un gymnase disparu.
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "venue_slots"] });
   });
 
-  it("useDeleteCoach invalide coaches PARTOUT plus team_coaches et coach_players", async () => {
+  it("useDeleteCoach invalide la clé unique des coachs plus celles des liens d'équipe et de joueur", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useDeleteCoach(), { wrapper: wrapperFor(client) });
 
-    result.current.mutate("co1");
+    result.current.mutate({ id: "co1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.deleteCoach).toHaveBeenCalledWith("co1");
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "coaches"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["coaches"] });
+    expect(structureApi.deleteCoach).toHaveBeenCalledWith("co1", undefined);
+    expect(spy).toHaveBeenCalledWith({ queryKey: coachesKey });
     // Les liens qui référencent le coach supprimé (rôles d'équipe, mémberships joueur) doivent
     // aussi être rafraîchis, sinon ils pointent vers un coach fantôme.
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "team_coaches"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "coach_players"] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: teamCoachesKey });
+    expect(spy).toHaveBeenCalledWith({ queryKey: coachPlayersKey });
   });
 
   it("useCreateConstraint invalide ['wizard','constraints'] ET ['entry-conflicts']", async () => {
@@ -138,42 +143,22 @@ describe("wizard queries — mutations, payloads & invalidations", () => {
   });
 });
 
-// --- useSetVenuePeriodMode : branche POST/PUT + le paquet d'invalidation de la grille ---
+// --- useUpdatePeriodVenueLine : la ligne du gymnase écrite en place + le paquet d'invalidation de la grille ---
+// (Lot 6, PR 8c : la ligne existe toujours, plus de branche création/édition ; le corps PARTIEL part tel quel.)
 
-describe("wizard queries — useSetVenuePeriodMode", () => {
-  it("sans existingId : POST createVenuePeriodOverride avec l'état complet (défauts mode/masque null)", async () => {
-    const client = makeClient();
-    const { result } = renderHook(() => useSetVenuePeriodMode("plan-1"), { wrapper: wrapperFor(client) });
-
-    result.current.mutate({ venueId: "v9" });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.createVenuePeriodOverride).toHaveBeenCalledWith({ schedulePlanId: "plan-1", venueId: "v9", mode: null, dayOverrides: null });
-    expect(wizardApi.updateVenuePeriodOverride).not.toHaveBeenCalled();
-  });
-
-  it("avec existingId : PUT updateVenuePeriodOverride(id, …) — pas de POST", async () => {
-    const client = makeClient();
-    const { result } = renderHook(() => useSetVenuePeriodMode("plan-1"), { wrapper: wrapperFor(client) });
-
-    result.current.mutate({ venueId: "v9", mode: "DISABLED", existingId: "o42" });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(wizardApi.updateVenuePeriodOverride).toHaveBeenCalledWith("o42", { schedulePlanId: "plan-1", venueId: "v9", mode: "DISABLED", dayOverrides: null });
-    expect(wizardApi.createVenuePeriodOverride).not.toHaveBeenCalled();
-  });
-
-  it("onSuccess invalide les 4 clés de la grille SCOPÉES par le plan (overrides, slots, conflicts, réservations)", async () => {
-    // Une écriture de mode peut refaire la grille côté serveur ET purger les réservations en
+describe("wizard queries — useUpdatePeriodVenueLine", () => {
+  it("écrit la ligne en place avec le seul champ changé, puis invalide les 4 clés de la grille SCOPÉES par le plan", async () => {
+    // Une écriture de ligne peut refaire la grille côté serveur ET purger les réservations en
     // cascade : les 4 caches doivent tomber, tous portés par le MÊME schedulePlanId (sauf
     // entry-conflicts, invalidé par préfixe).
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
-    const { result } = renderHook(() => useSetVenuePeriodMode("plan-1"), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useUpdatePeriodVenueLine("plan-1"), { wrapper: wrapperFor(client) });
 
-    result.current.mutate({ venueId: "v9", mode: "BLANK", existingId: "o42" });
+    result.current.mutate({ id: "o42", body: { closureLifted: true } });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(wizardApi.updatePlanVenue).toHaveBeenCalledWith("o42", { closureLifted: true });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "venue_period_overrides", "plan-1"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "period_slots", "plan-1"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["entry-conflicts"] });
@@ -296,7 +281,7 @@ describe("wizard queries — scoping saison/période", () => {
     // rejouerait le cache du premier — et afficherait les valeurs de l'autre portée.
     // Marqueur porté par un vrai champ (minRestDays) : saison=11, période=22.
     vi.mocked(wizardApi.listImplicitRuleSettings).mockImplementation((planId?: string | null) =>
-      Promise.resolve([{ ruleKey: "coachRestDay", minRestDays: null === planId || undefined === planId ? 11 : 22 }] as never),
+      Promise.resolve([{ ruleKey: "coachRestDay", minRestDays: "plan-saison" === planId ? 11 : 22 }] as never),
     );
     const client = makeClient();
     const wrapper = wrapperFor(client);
@@ -307,19 +292,19 @@ describe("wizard queries — scoping saison/période", () => {
     await waitFor(() => expect(season.result.current.data).toBeDefined());
     await waitFor(() => expect(period.result.current.data).toBeDefined());
 
-    expect(wizardApi.listImplicitRuleSettings).toHaveBeenCalledWith(null);
+    expect(wizardApi.listImplicitRuleSettings).toHaveBeenCalledWith("plan-saison");
     expect(wizardApi.listImplicitRuleSettings).toHaveBeenCalledWith("plan-1");
     expect(season.result.current.data?.[0].minRestDays).toBe(11);
     expect(period.result.current.data?.[0].minRestDays).toBe(22);
   });
 
-  it("useUpdateImplicitRuleSetting : portée saison → corps NU ; portée période → corps + schedulePlanId ; invalide la clé scopée", async () => {
+  it("useUpdateImplicitRuleSetting : portée saison → corps + plan de saison ; portée période → corps + schedulePlanId ; invalide la clé scopée", async () => {
     const seasonClient = makeClient();
     const seasonSpy = vi.spyOn(seasonClient, "invalidateQueries");
     const season = renderHook(() => useUpdateImplicitRuleSetting(null), { wrapper: wrapperFor(seasonClient) });
     season.result.current.mutate({ ruleKey: "rest", body: { value: 3 } as never });
     await waitFor(() => expect(season.result.current.isSuccess).toBe(true));
-    expect(wizardApi.updateImplicitRuleSetting).toHaveBeenCalledWith("rest", { value: 3 });
+    expect(wizardApi.updateImplicitRuleSetting).toHaveBeenCalledWith("rest", { value: 3, schedulePlanId: "plan-saison" });
     expect(seasonSpy).toHaveBeenCalledWith({ queryKey: ["wizard", "implicit_rule_settings", "season"] });
 
     vi.mocked(wizardApi.updateImplicitRuleSetting).mockClear();
@@ -333,12 +318,12 @@ describe("wizard queries — scoping saison/période", () => {
     expect(periodSpy).toHaveBeenCalledWith({ queryKey: ["wizard", "implicit_rule_settings", "plan-1"] });
   });
 
-  it("useResetImplicitRuleSetting : saison appelle resetImplicitRuleSetting(ruleKey) ; période ajoute le schedulePlanId", async () => {
+  it("useResetImplicitRuleSetting : saison nomme le plan de saison ; période nomme son plan", async () => {
     const seasonClient = makeClient();
     const season = renderHook(() => useResetImplicitRuleSetting(null), { wrapper: wrapperFor(seasonClient) });
     season.result.current.mutate("rest");
     await waitFor(() => expect(season.result.current.isSuccess).toBe(true));
-    expect(wizardApi.resetImplicitRuleSetting).toHaveBeenCalledWith("rest");
+    expect(wizardApi.resetImplicitRuleSetting).toHaveBeenCalledWith("rest", "plan-saison");
 
     vi.mocked(wizardApi.resetImplicitRuleSetting).mockClear();
 
@@ -374,22 +359,22 @@ describe("wizard queries — useActiveTeams (fail-closed)", () => {
   ];
 
   it("mode socle (plan null) : toutes les équipes, layerRead 'ready', aucun fetch d'override", async () => {
-    vi.mocked(wizardApi.listTeams).mockResolvedValue(teams as never);
+    vi.mocked(structureApi.listTeams).mockResolvedValue(teams as never);
     const client = makeClient();
     const { result } = renderHook(() => useActiveTeams(null), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.teams).toHaveLength(2));
     expect(result.current.layerRead).toBe("ready");
     expect(result.current.pausedIds.size).toBe(0);
-    expect(wizardApi.listTeamPeriodOverrides).not.toHaveBeenCalled();
+    expect(wizardApi.listPlanTeams).not.toHaveBeenCalled();
   });
 
   it("overrides EN VOL : ne masque RIEN et rapporte 'loading' — surtout PAS 'failed' (régression revue #342)", async () => {
     // Le premier jet repliait loading sur failed : l'écran criait « n'a pas pu être lu » à
     // chaque ouverture de période sur une lecture simplement en cours. Fail-closed = on montre
     // TOUT tant qu'on ne sait pas, et on dit 'loading', pas 'failed'.
-    vi.mocked(wizardApi.listTeams).mockResolvedValue(teams as never);
-    vi.mocked(wizardApi.listTeamPeriodOverrides).mockReturnValue(new Promise(() => {})); // ne résout jamais
+    vi.mocked(structureApi.listTeams).mockResolvedValue(teams as never);
+    vi.mocked(wizardApi.listPlanTeams).mockReturnValue(new Promise(() => {})); // ne résout jamais
     const client = makeClient();
     const { result } = renderHook(() => useActiveTeams("plan-1"), { wrapper: wrapperFor(client) });
 
@@ -398,9 +383,9 @@ describe("wizard queries — useActiveTeams (fail-closed)", () => {
   });
 
   it("overrides LUS : filtre les équipes en pause (isActive=false) et les expose dans pausedIds", async () => {
-    vi.mocked(wizardApi.listTeams).mockResolvedValue(teams as never);
-    vi.mocked(wizardApi.listTeamPeriodOverrides).mockResolvedValue([
-      { id: "ov1", schedulePlanId: "plan-1", teamId: "b", isActive: false, sessionsPerWeek: null },
+    vi.mocked(structureApi.listTeams).mockResolvedValue(teams as never);
+    vi.mocked(wizardApi.listPlanTeams).mockResolvedValue([
+      { id: "ov1", schedulePlanId: "plan-1", teamId: "b", participates: false, sessionsPerWeek: 2 },
     ] as never);
     const client = makeClient();
     const { result } = renderHook(() => useActiveTeams("plan-1"), { wrapper: wrapperFor(client) });

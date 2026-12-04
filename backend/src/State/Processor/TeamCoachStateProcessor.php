@@ -6,6 +6,8 @@ namespace App\State\Processor;
 
 use App\ApiResource\TeamCoachResource;
 use App\Dto\TeamCoachInput;
+use App\Entity\Coach;
+use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Enum\TeamCoachRole;
 use App\Service\CoachWishCampaignTokenSync;
@@ -54,6 +56,15 @@ class TeamCoachStateProcessor extends AbstractStateProcessor
             if (null !== $role) {
                 $entity->setRole($role);
             }
+        }
+
+        // Une équipe ou un coach inconnu, ou d'un autre club, se résout à null sous les filtres du club : 422, avant la
+        // clé `(…, club_id)` qui refuserait la ligne en erreur serveur (`findOneBy`, jamais `find()`, patron TeamLink).
+        if (null !== $input->teamId && !$this->entityManager->getRepository(Team::class)->findOneBy(['id' => $input->teamId]) instanceof Team) {
+            $this->refuse('Équipe inconnue pour ce club.');
+        }
+        if (null !== $input->coachId && !$this->entityManager->getRepository(Coach::class)->findOneBy(['id' => $input->coachId]) instanceof Coach) {
+            $this->refuse('Coach inconnu pour ce club.');
         }
 
         return $entity;

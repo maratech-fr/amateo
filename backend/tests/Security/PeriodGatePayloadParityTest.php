@@ -8,31 +8,32 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
-use App\Entity\ConstraintPeriodOverride;
+use App\Entity\PlanVenue;
 use App\Entity\PriorityTier;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
-use App\Entity\TeamTag;
-use App\Entity\TeamTagAssignment;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\Gender;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
-use App\Enum\VenuePeriodMode;
-use App\Service\PeriodConstraintSelection;
+use App\Enum\TeamLevel;
+use App\Plans\PlanComposition;
 use App\Service\PeriodConstraintSelector;
+use App\Service\PlanSelection;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\ComposesPlanConstraintsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -63,6 +64,8 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 #[Group('security')]
 final class PeriodGatePayloadParityTest extends WebTestCase
 {
+    use ComposesPlanConstraintsTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -84,13 +87,13 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         //    de lignes « interdit hors tag » — sans ligne par équipe non plus, elle sort ; comme
         //    sa clé secondaire nomme le gymnase désactivé, elle sort AVEC cette raison.
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
-        $keptIds = array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+            ->selectForPlan($planId);
+        $keptIds = array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
         sort($keptIds);
         $expectedKept = [$ids['teamOk'], $ids['datedOk']];
         sort($expectedKept);
         self::assertSame($expectedKept, $keptIds, 'la sélection retient le jeu attendu');
-        $droppedVenueIds = array_map(static fn (array $d): string => $d['constraint']->getId(), $selection->droppedForDisabledVenue);
+        $droppedVenueIds = array_map(static fn (array $d): string => $d['constraint']->engineId(), $selection->droppedForDisabledVenue);
         sort($droppedVenueIds);
         $expectedDroppedVenue = [$ids['prefDisabledVenue'], $ids['tagAllActive'], $ids['tagHardVenue']];
         sort($expectedDroppedVenue);
@@ -99,7 +102,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         // est vide (le mécanisme « interdit hors tag » qui la nourrissait a disparu).
         self::assertSame(
             [],
-            array_map(static fn (array $d): string => $d['constraint']->getId(), $selection->partiallyAppliedForDisabledVenue),
+            array_map(static fn (array $d): string => $d['constraint']->engineId(), $selection->partiallyAppliedForDisabledVenue),
             'plus de CLUB+tag « partielle » : l\'exclusivité implicite n\'existe plus (D1)',
         );
 
@@ -107,7 +110,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         //    retenue produit au moins une ligne. C'est l'invariant que les deux copies
         //    manuelles ne pouvaient que promettre.
         $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)
-            ->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->buildForPlan($planId);
         $payloadRootIds = [];
         foreach ($payload['constraints'] as $row) {
             self::assertIsArray($row);
@@ -165,7 +168,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
      * Cibler PLUSIEURS tags (INTERSECTION) ou en EXCLURE (UNION soustraite) : le gate
      * (sélecteur) et le payload (builder) résolvent désormais via `TeamTagResolver::
      * resolveConstraintTeamIds`, une seule maison. Ce test le PROUVE de bout en bout —
-     * `targetTags: [G1,G2] excludeTags: [EXCL]` ne retient QUE l'équipe des deux tags de
+     * `targetTags: [U11,FEMININE] excludeTags: [COMPETITION]` ne retient QUE l'équipe des deux tags de
      * cible et hors du tag exclu, à l'identique des deux côtés, et sans qu'aucune clé de tag
      * ne parte au moteur (contrat 2.7 inchangé, D11).
      */
@@ -175,22 +178,22 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
         // 1) Le gate (sélecteur) retient la contrainte : elle vise encore une équipe.
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->selectForPlan($planId);
         self::assertSame(
             [$constraintId],
-            array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept),
+            array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept),
             'la CLUB multi-cible est retenue par le gate',
         );
 
         // 2) Le payload (builder) sérialise EXACTEMENT l'équipe de l'intersection moins
         //    l'exclusion — et AUCUNE clé de tag ne part au moteur.
         $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)
-            ->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->buildForPlan($planId);
         $teamRows = array_values(array_filter(
             $payload['constraints'],
             static fn (mixed $row): bool => \is_array($row) && str_starts_with((string) $row['id'], $constraintId . ':'),
         ));
-        self::assertCount(1, $teamRows, 'une seule équipe : (G1 ∩ G2) − EXCL');
+        self::assertCount(1, $teamRows, 'une seule équipe : (U11 ∩ FEMININE) − COMPETITION');
         self::assertSame($teamAId, $teamRows[0]['scopeTargetId'], 'l\'équipe des deux tags de cible, hors du tag exclu');
         foreach (['targetTag', 'targetTags', 'excludeTags'] as $tagKey) {
             self::assertArrayNotHasKey($tagKey, $teamRows[0]['config'], 'aucune clé de tag ne part au moteur (D11)');
@@ -216,7 +219,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
         // 1) La SÉLECTION (source unique gate ↔ payload) porte l'état effectif : mer + sam.
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->selectForPlan($planId);
         $effective = array_keys($selection->effectiveClosedWeekdaysByVenue[$venue->getId()] ?? []);
         sort($effective);
         self::assertSame([3, 6], $effective, 'la sélection retire mer (incident) + sam (masque) et EUX SEULS');
@@ -226,13 +229,13 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
         // 3) FALSIFICATION : masque {mercredi: OPEN} → les créneaux du mercredi reviennent des
         //    deux côtés ; seul le lundi et le mercredi restent (le samedi n'est plus masqué).
-        $override = $this->em->getRepository(VenuePeriodOverride::class)->findOneBy(['schedulePlanId' => $planId, 'venueId' => $venue->getId()]);
-        self::assertInstanceOf(VenuePeriodOverride::class, $override);
+        $override = $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $planId, 'venueId' => $venue->getId()]);
+        self::assertInstanceOf(PlanVenue::class, $override);
         $override->setDayOverrides([3 => 'OPEN']);
         $this->em->flush();
 
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->selectForPlan($planId);
         self::assertSame([], array_keys($selection->effectiveClosedWeekdaysByVenue[$venue->getId()] ?? []), 'mercredi rouvert OPEN annule l’incident, plus aucun jour fermé');
         self::assertSame([1, 3, 6], $this->payloadWeekdaysOf($club, $season, $planId, $entry, $venue->getId()), 'les trois créneaux reviennent au payload');
     }
@@ -288,15 +291,15 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         [$club, $season, $child, $planId, $genesisId, $factId] = $this->seedGenesisUnionScenario();
 
         $selection = self::getContainer()->get(PeriodConstraintSelector::class)
-            ->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $child);
-        $keptIds = array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+            ->selectForPlan($planId);
+        $keptIds = array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
         sort($keptIds);
         $expected = [$genesisId, $factId];
         sort($expected);
         self::assertSame($expected, $keptIds, 'la sélection retient l\'union genèse (enfant) + fait (mère)');
 
         $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)
-            ->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $child);
+            ->buildForPlan($planId);
         $payloadRootIds = [];
         foreach ($payload['constraints'] as $row) {
             self::assertIsArray($row);
@@ -325,7 +328,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
         self::assertSame(
             [$ids['club']],
-            $this->keptIds($selector->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry)),
+            $this->keptIds($selector->selectForPlan($planId)),
             'en vacances, seul le scope CLUB est hérité par défaut — TEAM et COACH sont désactivées',
         );
 
@@ -338,7 +341,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         sort($expected);
         self::assertSame(
             $expected,
-            $this->keptIds($selector->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry)),
+            $this->keptIds($selector->selectForPlan($planId)),
             'un override isActive=true ramène une TEAM/COACH désactivée par défaut',
         );
     }
@@ -355,7 +358,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         sort($expected);
         self::assertSame(
             $expected,
-            $this->keptIds(self::getContainer()->get(PeriodConstraintSelector::class)->selectForPeriodPlan($club->getId(), $season->getId(), $planId, $entry)),
+            $this->keptIds(self::getContainer()->get(PeriodConstraintSelector::class)->selectForPlan($planId)),
             'une fermeture hérite TOUTES les permanentes par défaut (CLOSURE inchangée)',
         );
     }
@@ -475,7 +478,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
     private function payloadWeekdaysOf(Club $club, Season $season, string $planId, CalendarEntry $entry, string $venueId): array
     {
         $payload = self::getContainer()->get(ScheduleConstraintBuilder::class)
-            ->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+            ->buildForPlan($planId);
         $days = [];
         foreach ($payload['venues'] as $venue) {
             if ($venue['id'] === $venueId) {
@@ -525,6 +528,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             $slot = new VenueTrainingSlot;
             $slot->setClubId($club->getId());
             $slot->setSeasonId($season->getId());
+            $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $slot->setVenueId($venue->getId());
             $slot->setDayOfWeek($day);
             $slot->setStartTime(new DateTimeImmutable('18:00'));
@@ -548,13 +552,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
         $planId = $this->planIdOf($entry); // copie la grille de saison sur le plan
 
-        $override = new VenuePeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setVenueId($venue->getId());
-        $override->setDayOverrides($dayOverrides);
-        $this->em->persist($override);
+        self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venue->getId()]->setDayOverrides($dayOverrides);
         $this->em->flush();
 
         return [$club, $season, $venue, $entry, $planId];
@@ -612,6 +610,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             $slot = new VenueTrainingSlot;
             $slot->setClubId($club->getId());
             $slot->setSeasonId($season->getId());
+            $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $slot->setVenueId($venue->getId());
             $slot->setDayOfWeek($day);
             $slot->setStartTime(new DateTimeImmutable('18:00'));
@@ -647,20 +646,20 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName('Gym en travaux');
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setCalendarEntryId($carrier->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);
     }
 
     /**
-     * Une scène minimale à tags MANUELS (noms neutres G1/G2/EXCL) : l'intersection et
-     * l'exclusion se prouvent sans dépendre de la dérivation d'âge/niveau. Équipe A porte
-     * G1+G2 ; B porte G1 seul ; C porte G1+G2+EXCL.
+     * Une scène minimale à trois groupes du catalogue, dérivés des équipes : A porte
+     * U11+FEMININE ; B porte U11 seul ; C porte U11+FEMININE+COMPETITION.
      *
      * @return array{0: Club, 1: Season, 2: CalendarEntry, 3: string, 4: string, 5: string}
      */
@@ -717,35 +716,16 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         }
         $this->em->flush();
 
+        // Les trois groupes se dérivent des équipes (les étiquettes se calculent à la lecture) :
+        // U11 = toutes ; FEMININE = A et C ; COMPETITION = C seule (niveau non loisir).
         $teamA = $this->team($club, $season, $category, 'Équipe A');
         $teamB = $this->team($club, $season, $category, 'Équipe B');
         $teamC = $this->team($club, $season, $category, 'Équipe C');
-
-        // Tags manuels et leurs assignations. Les tags dérivés du listener existent aussi
-        // (U11…) mais on ne les vise pas : la résolution ne touche que G1/G2/EXCL.
-        $assign = function (Team $team, TeamTag $tag) use ($club, $season): void {
-            $a = new TeamTagAssignment;
-            $a->setClubId($club->getId());
-            $a->setTeamId($team->getId());
-            $a->setTagId($tag->getId());
-            $a->setSeasonId($season->getId());
-            $this->em->persist($a);
-        };
-        $tags = [];
-        foreach (['G1', 'G2', 'EXCL'] as $name) {
-            $tag = new TeamTag;
-            $tag->setClubId($club->getId());
-            $tag->setName($name);
-            $this->em->persist($tag);
-            $tags[$name] = $tag;
-        }
+        $teamA->setGender(Gender::F);
+        $teamB->setGender(Gender::M);
+        $teamC->setGender(Gender::F);
+        $teamC->setLevel(TeamLevel::REGIONAL);
         $this->em->flush();
-        $assign($teamA, $tags['G1']);
-        $assign($teamA, $tags['G2']);
-        $assign($teamB, $tags['G1']);
-        $assign($teamC, $tags['G1']);
-        $assign($teamC, $tags['G2']);
-        $assign($teamC, $tags['EXCL']);
 
         $entry = new CalendarEntry;
         $entry->setClubId($club->getId());
@@ -760,20 +740,20 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
 
-        $planId = $this->planIdOf($entry);
-
-        // (G1 ∩ G2) − EXCL = A seule (B manque G2, C est exclue).
+        // (U11 ∩ FEMININE) − COMPETITION = A seule (B n'est pas féminine, C est exclue).
         $constraint = $this->constraint(
             $club,
             $season,
             ConstraintScope::CLUB,
             null,
             ConstraintFamily::DAY,
-            ['targetTags' => ['G1', 'G2'], 'excludeTags' => ['EXCL'], 'forbiddenDays' => [3]],
+            ['targetTags' => ['U11', 'FEMININE'], 'excludeTags' => ['COMPETITION'], 'forbiddenDays' => [3]],
             null,
-            ConstraintRuleType::PREFERRED,
+            RuleIntensity::PREFERRED,
         );
         $this->em->flush();
+        // Le plan de la période naît après la règle : sa ligne est au défaut de sa nature.
+        $planId = $this->planIdOf($entry);
 
         return [$club, $season, $entry, $planId, $constraint->getId(), $teamA->getId()];
     }
@@ -854,36 +834,15 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $venueOpen = $this->venue($club, $season, 'Gymnase ouvert');
         $venueDisabled = $this->venue($club, $season, 'Gymnase fermé pour période');
 
-        // Le tag et son assignation : SEULE l'équipe en pause est taguée — le cas exact de
-        // la divergence n° 2 (CLUB+tag HARD à gymnase dédié, toutes taguées en pause).
-        $tag = new TeamTag;
-        $tag->setClubId($club->getId());
-        $tag->setName('PARITE');
-        $this->em->persist($tag);
+        // Deux groupes du catalogue, dérivés des équipes (les étiquettes se calculent à la
+        // lecture). FEMININE : SEULE l'équipe en pause — le cas exact de la divergence n° 2
+        // (CLUB+tag HARD à gymnase dédié, toutes taguées en pause). MASCULINE : TOUTES les
+        // équipes actives (la seule active du club) — le cas revue #340 round 2 : sans équipe
+        // active HORS du tag, les lignes « interdit hors tag » n'existent pas, l'entité ne doit
+        // PAS être gardée.
+        $teamPaused->setGender(Gender::F);
+        $teamActive->setGender(Gender::M);
         $this->em->flush();
-        $assignment = new TeamTagAssignment;
-        // BCK-11 : la table est tenant + RLS — une ligne sans club_id est refusée
-        // par PostgreSQL, plus seulement invisible.
-        $assignment->setClubId($club->getId());
-        $assignment->setTeamId($teamPaused->getId());
-        $assignment->setTagId($tag->getId());
-        $assignment->setSeasonId($season->getId());
-        $this->em->persist($assignment);
-
-        // Second tag : il couvre TOUTES les équipes actives (la seule active du club).
-        // Le cas revue #340 round 2 : sans équipe active HORS du tag, les lignes
-        // « interdit hors tag » n'existent pas — l'entité ne doit PAS être gardée.
-        $allTag = new TeamTag;
-        $allTag->setClubId($club->getId());
-        $allTag->setName('TOUTES');
-        $this->em->persist($allTag);
-        $this->em->flush();
-        $allAssignment = new TeamTagAssignment;
-        $allAssignment->setClubId($club->getId());
-        $allAssignment->setTeamId($teamActive->getId());
-        $allAssignment->setTagId($allTag->getId());
-        $allAssignment->setSeasonId($season->getId());
-        $this->em->persist($allAssignment);
 
         $entry = new CalendarEntry;
         $entry->setClubId($club->getId());
@@ -898,26 +857,6 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
 
-        $planId = $this->planIdOf($entry);
-
-        // Réglages de période : l'équipe en pause, le gymnase désactivé.
-        $teamOverride = new TeamPeriodOverride;
-        $teamOverride->setClubId($club->getId());
-        $teamOverride->setSeasonId($season->getId());
-        $teamOverride->setSchedulePlanId($planId);
-        $teamOverride->setTeamId($teamPaused->getId());
-        $teamOverride->setIsActive(false);
-        $this->em->persist($teamOverride);
-
-        $venueOverride = new VenuePeriodOverride;
-        $venueOverride->setClubId($club->getId());
-        $venueOverride->setSeasonId($season->getId());
-        $venueOverride->setSchedulePlanId($planId);
-        $venueOverride->setVenueId($venueDisabled->getId());
-        $venueOverride->setMode(VenuePeriodMode::DISABLED);
-        $this->em->persist($venueOverride);
-        $this->em->flush();
-
         $ids = [
             // Gardée : TEAM valide sur l'équipe active.
             'teamOk' => $this->constraint($club, $season, ConstraintScope::TEAM, $teamActive->getId(), ConstraintFamily::TIME, ['maxStartTime' => '20:00'], null)->getId(),
@@ -930,22 +869,32 @@ final class PeriodGatePayloadParityTest extends WebTestCase
             // par équipe (aucune taguée active), l'entité ne produit plus rien. Sa clé
             // secondaire nommant le gymnase désactivé (preferredVenueId), elle sort AVEC cette
             // raison. (Avant D1 elle était GARDÉE pour cette seule exclusivité implicite.)
-            'tagHardVenue' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ['targetTag' => 'PARITE', 'forcedVenueId' => $venueOpen->getId(), 'preferredVenueId' => $venueDisabled->getId()], null)->getId(),
+            'tagHardVenue' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ['targetTag' => 'FEMININE', 'forcedVenueId' => $venueOpen->getId(), 'preferredVenueId' => $venueDisabled->getId()], null)->getId(),
             // Gardée : datée valide de l'équipe active.
             'datedOk' => $this->constraint($club, $season, ConstraintScope::TEAM, $teamActive->getId(), ConstraintFamily::TIME, ['maxStartTime' => '21:00'], $entry->getId())->getId(),
             // Sortie AVEC warning gymnase : tag couvrant TOUTES les actives, mais sa clé
             // secondaire (minAtVenueId) nomme le gymnase désactivé → les lignes par équipe
             // meurent → ZÉRO ligne, drop annoncé.
-            'tagAllActive' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ['targetTag' => 'TOUTES', 'forcedVenueId' => $venueOpen->getId(), 'minAtVenueId' => $venueDisabled->getId()], null)->getId(),
+            'tagAllActive' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::FACILITY, ['targetTag' => 'MASCULINE', 'forcedVenueId' => $venueOpen->getId(), 'minAtVenueId' => $venueDisabled->getId()], null)->getId(),
             // Sortie AVEC warning (revue #340 round 1) : DATÉE CLUB+tag dont le tag ne vise
             // plus aucune équipe active, sans gymnase dédié (PREFERRED) — un geste explicite
             // du gestionnaire pour la période ne s'évapore jamais en silence (#8).
-            'datedInertTag' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ['targetTag' => 'PARITE', 'maxStartTime' => '18:00'], $entry->getId(), ConstraintRuleType::PREFERRED)->getId(),
+            'datedInertTag' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ['targetTag' => 'FEMININE', 'maxStartTime' => '18:00'], $entry->getId(), RuleIntensity::PREFERRED)->getId(),
             // Sortie (divergence n° 1 alignée) : datée de l'équipe EN PAUSE, config invalide
             // À DESSEIN (famille TIME sans clé) — si le gate la validait encore, son erreur
             // ferait échouer le récap sur une règle que le solveur ne verra jamais.
             'datedDeactivated' => $this->constraint($club, $season, ConstraintScope::TEAM, $teamPaused->getId(), ConstraintFamily::TIME, [], $entry->getId())->getId(),
         ];
+        $this->em->flush();
+
+        // Le plan de la période naît après les règles de saison : leurs lignes sont au défaut de sa nature.
+        $planId = $this->planIdOf($entry);
+
+        // Réglages de période : l'équipe en pause, le gymnase désactivé.
+        $teamOverride = self::getContainer()->get(PlanComposition::class)->lineOf($planId, $teamPaused->getId());
+        $teamOverride->setParticipating(false);
+
+        self::getContainer()->get(PlanComposition::class)->venuesOf($planId)[$venueDisabled->getId()]->setParticipating(false);
         $this->em->flush();
 
         // PR C (vacances) — une PERMANENTE de portée ÉQUIPE est désormais OFF par défaut dans un
@@ -969,9 +918,10 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(1);
         $team->setName($name);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -979,11 +929,7 @@ final class PeriodGatePayloadParityTest extends WebTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -993,11 +939,12 @@ final class PeriodGatePayloadParityTest extends WebTestCase
     /**
      * @param array<string, mixed> $config
      */
-    private function constraint(Club $club, Season $season, ConstraintScope $scope, ?string $target, ConstraintFamily $family, array $config, ?string $calendarEntryId, ConstraintRuleType $ruleType = ConstraintRuleType::HARD): Constraint
+    private function constraint(Club $club, Season $season, ConstraintScope $scope, ?string $target, ConstraintFamily $family, array $config, ?string $calendarEntryId, RuleIntensity $ruleType = RuleIntensity::HARD): Constraint
     {
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setScope($scope);
         $constraint->setScopeTargetId($target);
         $constraint->setFamily($family);
@@ -1008,6 +955,9 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $constraint->setSortOrder(0);
         $constraint->setCalendarEntryId($calendarEntryId);
         $this->em->persist($constraint);
+        if (null === $calendarEntryId) {
+            self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
+        }
 
         return $constraint;
     }
@@ -1015,13 +965,8 @@ final class PeriodGatePayloadParityTest extends WebTestCase
     /** Pose un override « gardée » (isActive=true) sur un plan pour une contrainte donnée. */
     private function keepOverride(Club $club, Season $season, string $planId, string $constraintId): void
     {
-        $override = new ConstraintPeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setConstraintId($constraintId);
-        $override->setIsActive(true);
-        $this->em->persist($override);
+        unset($club, $season);
+        $this->setRuleCopy($planId, $constraintId, true);
     }
 
     /**
@@ -1029,9 +974,9 @@ final class PeriodGatePayloadParityTest extends WebTestCase
      *
      * @return list<string>
      */
-    private function keptIds(PeriodConstraintSelection $selection): array
+    private function keptIds(PlanSelection $selection): array
     {
-        $ids = array_map(static fn (Constraint $c): string => $c->getId(), $selection->kept);
+        $ids = array_map(static fn (Constraint $c): string => $c->engineId(), $selection->kept);
         sort($ids);
 
         return $ids;
@@ -1082,14 +1027,14 @@ final class PeriodGatePayloadParityTest extends WebTestCase
         $this->em->persist($entry);
         $this->em->flush();
 
-        $planId = $this->planIdOf($entry);
-
         $ids = [
             'club' => $this->constraint($club, $season, ConstraintScope::CLUB, null, ConstraintFamily::TIME, ['maxStartTime' => '21:00'], null)->getId(),
             'team' => $this->constraint($club, $season, ConstraintScope::TEAM, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ConstraintFamily::TIME, ['maxStartTime' => '20:00'], null)->getId(),
             'coach' => $this->constraint($club, $season, ConstraintScope::COACH, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', ConstraintFamily::COACH_AVAILABILITY, ['unavailableDays' => [3]], null)->getId(),
         ];
         $this->em->flush();
+        // Le plan de la période naît après les règles : leurs lignes sont au défaut de sa nature.
+        $planId = $this->planIdOf($entry);
 
         return [$club, $season, $entry, $planId, $ids];
     }

@@ -14,16 +14,19 @@ use App\Entity\SchedulePlan;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
 use App\Enum\SchedulePlanType;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ManagementAccessGuard;
 use App\Service\ReservationGroupOccupancy;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use App\Service\SoloReservationBudget;
 use App\State\Processor\SharedTrainingBlockStateProcessor;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -39,12 +42,13 @@ use Symfony\Component\HttpFoundation\RequestStack;
  *    ses séances EFFECTIVES — y compris le cas qui piège, un override de période qui RÉDUIT ;
  *  - la multi-appartenance ENTRE blocs est permise tant que Σ tient ;
  *  - un bloc au MÊME ensemble d'équipes dans la même portée est refusé ;
- *  - une équipe inconnue / inactive est refusée.
+ *  - une équipe inconnue est refusée (lot 6, PR 4 : `isActive` n'est plus lu, la participation vit sur la ligne du plan).
  * Plus le chemin heureux (le bloc + ses membres sont écrits, teamIds triés en sortie).
  */
 #[Group('integration')]
 final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -143,19 +147,6 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
         $this->post($this->input([$t1->getId(), $this->uuid()], 1, null), $club, $season);
     }
 
-    public function testAnInactiveTeamIsRejected(): void
-    {
-        [$club, $season] = $this->seed();
-        $t1 = $this->team($club, $season, 2);
-        $t2 = $this->team($club, $season, 2);
-        $t2->setIsActive(false);
-        $this->em->flush();
-
-        $this->expectException(ValidationException::class);
-        $this->expectExceptionMessage('Une équipe du bloc est inactive et ne peut pas être mutualisée.');
-        $this->post($this->input([$t1->getId(), $t2->getId()], 1, null), $club, $season);
-    }
-
     // ── P2-60 : porte 2 — un bloc ne fait pas déborder des réservations INDIVIDUELLES existantes ──
 
     public function testACreationThatWouldOverflowExistingIndividualReservationsIsRefused(): void
@@ -225,10 +216,13 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
         // Dépendance #[Required] : câblée à la main puisque le processor est instancié hors conteneur.
         $this->processor->setSoloReservationBudget($container->get(SoloReservationBudget::class));
         $this->processor->setReservationGroupOccupancy($container->get(ReservationGroupOccupancy::class));
+        $this->processor->setSoclePlan($container->get(SoclePlan::class));
     }
 
     private function post(SharedTrainingBlockInput $input, Club $club, Season $season): SharedTrainingBlockResource
     {
+        // Lot 6, PR 8c : le planning visé se nomme ; `null` dans ces cas veut dire le planning de saison.
+        $input->schedulePlanId ??= SeasonPlanOf::id(self::getContainer(), $season->getId());
         $method = new ReflectionMethod($this->processor, 'processPost');
         $result = $method->invoke($this->processor, $input, $club->getId(), $season->getId());
         self::assertInstanceOf(SharedTrainingBlockResource::class, $result);
@@ -256,12 +250,13 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
         $reservation = (new Reservation)
             ->setClubId($club->getId())
             ->setSeasonId($season->getId())
-            ->setSchedulePlanId($planId)
+            ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setTeamId($team->getId())
             ->setVenueId($this->uuid())
             ->setDayOfWeek($dayOfWeek)
             ->setStartTime(new DateTimeImmutable($startTime))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
     }
 
@@ -286,9 +281,10 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
             ->setSportCategoryId($this->uuid())
             ->setPriorityTierId(3)
             ->setName('T' . substr($this->uuid(), 0, 6))
-            ->setSessionsPerWeek($sessionsPerWeek)
             ->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
 
         return $team;
     }
@@ -303,20 +299,18 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
             ->setStartDate(new DateTimeImmutable('2025-10-20'))
             ->setEndDate(new DateTimeImmutable('2025-10-26'));
         $this->em->persist($plan);
+        $this->em->flush();
+        // Lot 4, PR 3a : un plan naît avec une ligne par équipe de sa saison (la porte, comme `provisionPeriodPlan`).
+        SeasonPlanOf::id(self::getContainer(), $plan->getSeasonId());
 
         return $plan;
     }
 
     private function overrideSessions(Club $club, Season $season, SchedulePlan $plan, Team $team, int $sessions): void
     {
-        $override = (new TeamPeriodOverride)
-            ->setClubId($club->getId())
-            ->setSeasonId($season->getId())
-            ->setSchedulePlanId($plan->getId())
-            ->setTeamId($team->getId())
-            ->setIsActive(true)
-            ->setSessionsPerWeek($sessions);
-        $this->em->persist($override);
+        $override = self::getContainer()->get(PlanComposition::class)->lineOf($plan->getId(), $team->getId());
+        $override->setParticipating(true);
+        $override->setSessionsPerWeek($sessions ?? self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getSessionsPerWeek());
     }
 
     /**
@@ -367,6 +361,7 @@ final class SharedTrainingBlockStateProcessorTest extends KernelTestCase
             ->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return [$club, $season];
     }

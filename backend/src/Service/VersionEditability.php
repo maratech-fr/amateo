@@ -12,7 +12,7 @@ use App\Entity\Schedule;
  *
  * Seule la version CHARGÉE se modifie ({@see SchedulePlanProvisioner::lockSourceScheduleIdOfPlan},
  * plan de saison comme plan de période) ; les autres se consultent. La version en vigueur a son
- * propre motif : le geste qui en sort est « Rouvrir », pas « Charger ».
+ * propre motif : le geste qui en sort est « Retravailler », planning de saison comme période.
  */
 final class VersionEditability
 {
@@ -24,7 +24,7 @@ final class VersionEditability
 
     public const string NOT_LOADED_VALIDATE_MESSAGE = 'Chargez cette version pour la valider.';
 
-    public const string CHOSEN_EDIT_MESSAGE = 'Ce planning est validé (lecture seule) — rouvrez-le avant de le modifier.';
+    public const string CHOSEN_EDIT_MESSAGE = 'Ce planning est en vigueur (lecture seule) : retravaillez-le pour le modifier.';
 
     public function __construct(
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,

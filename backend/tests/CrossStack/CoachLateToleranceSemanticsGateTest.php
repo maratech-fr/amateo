@@ -17,7 +17,11 @@ use App\Entity\VenueTrainingSlot;
 use App\Entity\VenueTravelTime;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -59,6 +63,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('contract')]
 final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const string ENGINE_URL = 'http://engine:8000/generate';
@@ -128,7 +133,7 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
     {
         $this->scheduleCache?->clear();
 
-        return $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        return $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
     }
 
     /**
@@ -233,7 +238,7 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
 
         // Réservation HARD de l'équipe B (mardi 20:00-21:30 au gymnase 2), porteuse de la tolérance.
         $reservation = (new Reservation)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setTeamId($teamB->getId())->setVenueId($gym2->getId())
             ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:00'))->setDurationMinutes(90)
             ->setCoachLateToleranceMinutes($tolerance);
@@ -245,7 +250,7 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name);
         $this->em->persist($venue);
 
         return $venue;
@@ -254,7 +259,7 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
     private function trainingSlot(Club $club, Season $season, Venue $venue, int $day, string $start): void
     {
         $slot = (new VenueTrainingSlot)
-            ->setClubId($club->getId())->setSeasonId($season->getId())->setVenueId($venue->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setVenueId($venue->getId())
             ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(1);
         $this->em->persist($slot);
     }
@@ -262,17 +267,17 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
 
         return $team;
     }
 
     private function coach(Club $club, Season $season, string $firstName, bool $vehicled): Coach
     {
-        $coach = (new Coach)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setFirstName($firstName)->setLastName('Test')->setIsActive(true)->setIsVehicled($vehicled);
+        $coach = $this->newCoach($club->getId(), $season->getId(), $firstName, 'Test')->setIsActive(true)->setIsVehicled($vehicled);
         $this->em->persist($coach);
 
         return $coach;
@@ -288,10 +293,11 @@ final class CoachLateToleranceSemanticsGateTest extends KernelTestCase
 
     private function travelTime(Club $club, Season $season, string $venueIdA, string $venueIdB, int $walkingMinutes): void
     {
-        [$a, $b] = $venueIdA < $venueIdB ? [$venueIdA, $venueIdB] : [$venueIdB, $venueIdA];
-        $row = (new VenueTravelTime)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
-            ->setVenueAId($a)->setVenueBId($b)->setWalkingMinutes($walkingMinutes);
+        $venueA = $this->em->find(Venue::class, $venueIdA);
+        $venueB = $this->em->find(Venue::class, $venueIdB);
+        self::assertInstanceOf(Venue::class, $venueA);
+        self::assertInstanceOf(Venue::class, $venueB);
+        $row = VenueTravelTime::between($club->getId(), $venueA->getSeasonId(), $venueA->getId(), $venueB->getId())->setWalkingMinutes($walkingMinutes);
         $this->em->persist($row);
     }
 

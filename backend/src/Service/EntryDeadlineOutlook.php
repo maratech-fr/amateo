@@ -11,6 +11,7 @@ use App\Entity\MatchModuleVisit;
 use App\Entity\SharedCompetitionDeadline;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
+use App\Matches\FederalFollowUp;
 use App\Repository\ClubUserRepository;
 use App\Repository\FbiCorrectionRepository;
 use App\Repository\MatchModuleVisitRepository;
@@ -55,6 +56,7 @@ final class EntryDeadlineOutlook
         private readonly ClubUserRepository $clubUserRepository,
         private readonly SocleGuard $socleGuard,
         private readonly ClockInterface $clock,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     /**
@@ -115,6 +117,9 @@ final class EntryDeadlineOutlook
         // deadline are distinct windows; two competitions sharing a date+source merge.
         $groups = [];
         foreach ($competitions as $competition) {
+            if ($competition->getCompetitionType()->isFriendly()) {
+                continue; // un amical ne doit rien à une échéance (lot 7, PR 4a)
+            }
             [$effective, $source] = $this->effectiveDeadline($competition, $sharedByFfbbId);
             if (!$effective instanceof DateTimeImmutable) {
                 continue; // no deadline for this competition
@@ -157,7 +162,8 @@ final class EntryDeadlineOutlook
         // à corriger = entrées OUVERTES du registre (filtres tenant+saison Doctrine).
         $toEnter = 0;
         foreach ($fixtures as $fixture) {
-            if (FixtureHomeAway::HOME === $fixture->getHomeAway() && FixtureStatus::PLACED === $fixture->getStatus()) {
+            // Un match que la fédération ne suit pas s'arrête à « Placé » : jamais « à saisir » (lot 7, PR 6b).
+            if (FixtureHomeAway::HOME === $fixture->getHomeAway() && $this->followUp->isToEnter($fixture)) {
                 ++$toEnter;
             }
         }
@@ -199,7 +205,7 @@ final class EntryDeadlineOutlook
     {
         $membership = $this->clubUserRepository->findActiveMembership($userId, $clubId);
 
-        return $membership instanceof ClubUser && $this->clubUserRepository->isManagementRole($membership->getRole());
+        return $membership instanceof ClubUser && $membership->getRole()->isManager();
     }
 
     /**
@@ -222,12 +228,12 @@ final class EntryDeadlineOutlook
             }
             $competitionId = $fixture->getCompetitionId();
             if (null === $competitionId) {
-                continue; // a friendly carries no competition → no deadline
+                continue; // défensif : un match a toujours une compétition
             }
-            $status = $fixture->getStatus();
+            $status = $this->followUp->stageOf($fixture);
             if (FixtureStatus::UNPLACED === $status) {
                 $toPlace[$competitionId] = ($toPlace[$competitionId] ?? 0) + 1;
-            } elseif (FixtureStatus::PLACED === $status) {
+            } elseif (FixtureStatus::PLACED === $status && $this->followUp->isTracked($fixture)) {
                 $toEnter[$competitionId] = ($toEnter[$competitionId] ?? 0) + 1;
             }
         }

@@ -6,6 +6,8 @@
  * marque (→ product), identifiant interne (noms d'équipe/gymnase/adversaire restent des données).
  */
 
+import { PRODUCT_NAME } from "@/shared/lib/product";
+
 // Le libellé de la bascule d'alignement — partagé par la pastille ET l'annonce de la région live.
 const LEVEL_WILL_ALIGN = "Sera aligné à la confirmation";
 
@@ -32,6 +34,16 @@ export const MATCHES_TEXTS = {
   teamVenueForbiddenTitle: "Gymnase interdit à l'équipe",
   awayNoFootprintTitle: "Extérieur sans heure ni habitude",
   friendlyOnMatchSlotTitle: "Amical sur un créneau de match",
+  /** Lot 7, PR 4b — la règle des coupes : les heures viennent de `CUP_KICKOFF_MIN`/`CUP_KICKOFF_MAX`, les jours de `days.ts`. */
+  cupKickoffOutOfHoursTitle: "Coupe hors horaires",
+  cupKickoffOutOfHoursSummary: (team: string, date: string, kickoff: string, min: string, max: string) => `Match ${team} du ${date} à ${kickoff} : une coupe se joue entre ${min} et ${max}. Pose libre, à surveiller.`,
+  panelCupWeekend: (saturday: string, sunday: string, min: string, max: string) => `Coupe : ${saturday} ou ${sunday} au choix, coup d'envoi entre ${min} et ${max}.`,
+  panelCupWeekday: (min: string, max: string) => `Coupe : date imposée, coup d'envoi entre ${min} et ${max}.`,
+  panelCupOut: (min: string, max: string) => `Coupe : coup d'envoi hors ${min}–${max}.`,
+  /** Formulaire de match : la compétition d'office des amicaux, première option du sélecteur. */
+  friendlyCompetitionOption: "Amicaux",
+  fixtureCompetitionLabel: "Compétition",
+  competitionsLoadError: "Les compétitions n'ont pas pu être chargées — la création d'un match est momentanément indisponible.",
   teamLevelMissingTitle: "Niveau non renseigné",
   newChip: "Nouveau",
   homeSide: "domicile",
@@ -378,9 +390,13 @@ export const MATCHES_TEXTS = {
   panelSwap: "Échanger avec…",
   panelEdit: "Modifier",
   panelDelete: "Supprimer",
-  panelDeleteTitle: (opponent: string) => `Supprimer le match contre « ${opponent} » ?`,
+  panelDeleteTitle: (opponent: string) => `Supprimer le match contre «\u00A0${opponent}\u00A0»\u00A0?`,
   panelDeleteDescription: "Le match disparaît du calendrier. S'il vient d'un import FBI, le prochain import le recréera.",
   panelEnvelopeHintIndicative: (windows: string) => `Fenêtres ligue (indicatif) : ${windows}`,
   panelEnvelopeOk: "Dans la fenêtre autorisée par la ligue",
   panelEnvelopeOut: "Hors fenêtre autorisée (jour ou heure)",
+  /** Le nom de la ligue de référence est servi par le serveur (`leagueFallback.referenceLeagueLabel`). */
+  leagueFallbackNotice: (referenceLeagueLabel: string) =>
+    `${PRODUCT_NAME} ne connaît pas les règles de votre ligue ; celles affichées sont celles de la ligue ${referenceLeagueLabel}, merci de les vérifier.`,
+  leagueFallbackChecked: "J'ai vérifié",
 } as const satisfies Record<string, string | ((...args: never[]) => string)>;

@@ -13,10 +13,9 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
-use App\Entity\TeamCoach;
+use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
 use App\Enum\LockLevel;
-use App\Enum\TeamCoachRole;
 use App\Exception\DurationMismatchException;
 use App\Exception\EngineTimeoutException;
 use App\Exception\EvictTargetIsGroupException;
@@ -29,10 +28,14 @@ use App\Exception\SwapCrossScheduleException;
 use App\Exception\SwapWithSelfException;
 use App\Exception\TeamAlreadyAtCaseException;
 use App\Exception\TeamAlreadyTrainsThatDayException;
+use App\Plans\SessionCoaches;
+use App\Plans\SoclePlan;
+use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use Psr\Log\LoggerInterface;
+use RuntimeException;
 use Symfony\Contracts\HttpClient\Exception\TimeoutExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 
@@ -59,6 +62,8 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
  */
 final class MoveSlotService
 {
+    /** Le verdict admet au plus 50 séances candidates par demande (borne du moteur, `MAX_CANDIDATES`). */
+    public const int MAX_VERDICT_CANDIDATES = 50;
     /** Contrat backend⇄engine du endpoint de validation (F2a). Un seul contrat, 3 endpoints. */
     private const string CONTRACT_VERSION = '1.12';
 
@@ -93,6 +98,7 @@ final class MoveSlotService
         private readonly LoggerInterface $logger,
         private readonly TeamCaseOccupancyGuard $teamCaseOccupancyGuard,
         private readonly PeriodConstraintSelector $periodConstraintSelector,
+        private readonly SoclePlan $soclePlan,
     ) {}
 
     /**
@@ -147,7 +153,7 @@ final class MoveSlotService
         //        La durée d'une séance ne VOYAGE donc JAMAIS avec l'équipe déplacée — elle est celle
         //        de la FENÊTRE de destination (venueId + dayOfWeek + startTime), lue dans le payload
         //        du moteur. Aucune fenêtre à ce triplet — cible inexistante OU jour fermé, la grille
-        //        de `buildForOverlay`/`buildForClubSeason` excluant DÉJÀ les deux (jour fermé, gymnase
+        //        de `buildForPlan` excluant DÉJÀ les deux (jour fermé, gymnase
         //        désactivé), saison comme période — le créneau n'existe pas : on tranche AVANT le
         //        moteur, y compris en dryRun (un essai doit refuser vite).
         $durationMinutes = $this->resolveWindowDurationMinutes($payload, $venueId, $dayOfWeek, $startTime);
@@ -947,29 +953,95 @@ final class MoveSlotService
     }
 
     /**
+     * Le VERDICT sur des séances d'une version, à leur place actuelle, sans rien écrire (lot 5, contrôle d'incohérences
+     * avant « Valider ces modifications ») : la demande de {@see buildBasePayloadExcluding} (l'état de travail du plan,
+     * les séances de CETTE version figées), les candidates retirées de la baseline et posées à leur place. Une épingle
+     * de la même équipe à la même case (la réservation qui tient la séance) sort aussi de la baseline : la séance s'y
+     * heurterait à elle-même. Au plus {@see self::MAX_VERDICT_CANDIDATES} séances ; aucune référence (pas de compromis).
+     *
+     * @param list<string> $candidateSlotIds
+     *
+     * @throws EngineTimeoutException      le moteur a été trop lent
+     * @throws TransportExceptionInterface le moteur est injoignable
+     * @throws RuntimeException            le moteur refuse la demande ou répond sans verdict
+     * @throws InvalidArgumentException    plus de séances que le verdict n'en admet, ou une séance d'une autre version
+     *
+     * @return array{valid: bool, indeterminate: bool, violations: list<array{rule: string, message: string, teamId: ?string, coachId: ?string, venueId: ?string, dayOfWeek: ?int, startTime: ?string, conflictingTeamId: ?string}>}
+     */
+    public function verdictFor(Schedule $version, array $candidateSlotIds): array
+    {
+        if ([] === $candidateSlotIds || \count($candidateSlotIds) > self::MAX_VERDICT_CANDIDATES) {
+            throw new InvalidArgumentException(\sprintf('A verdict judges 1 to %d sessions.', self::MAX_VERDICT_CANDIDATES));
+        }
+        /** @var list<ScheduleSlotTemplate> $slots */
+        $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['id' => $candidateSlotIds, 'scheduleId' => $version->getId()], ['id' => 'ASC']);
+        if (\count($slots) !== \count(array_unique($candidateSlotIds))) {
+            throw new InvalidArgumentException('Every candidate must be a session of the judged version.');
+        }
+
+        $payload = $this->buildBasePayloadExcluding($version, $candidateSlotIds, $version->getId());
+        $placementOf = static fn (string $teamId, string $venueId, int $day, string $start): string => $teamId . '|' . $venueId . '|' . $day . '|' . substr($start, 0, 5);
+        $candidates = [];
+        $placements = [];
+        foreach ($slots as $slot) {
+            $start = $slot->getStartTime()->format('H:i');
+            $candidates[] = [
+                'teamId' => $slot->getTeamId(),
+                'venueId' => $slot->getVenueId(),
+                'dayOfWeek' => $slot->getDayOfWeek(),
+                'startTime' => $start,
+                'durationMinutes' => $slot->getDurationMinutes(),
+            ];
+            $placements[$placementOf($slot->getTeamId(), $slot->getVenueId(), $slot->getDayOfWeek(), $start)] = true;
+        }
+        $baseline = \is_array($payload['slotTemplates'] ?? null) ? $payload['slotTemplates'] : [];
+        $payload['slotTemplates'] = array_values(array_filter(
+            $baseline,
+            static fn (mixed $pin): bool => !\is_array($pin) || !isset($placements[$placementOf((string) ($pin['teamId'] ?? ''), (string) ($pin['venueId'] ?? ''), (int) ($pin['dayOfWeek'] ?? 0), (string) ($pin['startTime'] ?? ''))]),
+        ));
+        $payload['candidates'] = $candidates;
+
+        $result = $this->validateUnderTimeout($payload);
+        if (!\is_bool($result['valid'] ?? null)) {
+            // Un refus de la demande (422) ou une erreur du moteur rend un corps sans verdict : ce n'est pas un « non ».
+            throw new RuntimeException('The engine answered the verdict request without a verdict.');
+        }
+        $valid = $result['valid'];
+
+        return [
+            'valid' => $valid,
+            'indeterminate' => true === ($result['indeterminate'] ?? false),
+            'violations' => $valid ? [] : $this->namedViolations($result),
+        ];
+    }
+
+    /**
      * Après un déplacement, plus de nom périmé : le coach stocké redevient le premier de l'équipe, ou
-     * celui qu'imposent les autres séances à l'arrivée (« tant qu'un coach tient la séance »). Une
-     * équipe sans coach principal garde ce qu'elle a. Une séance sans coach stocké occupe le premier
-     * de son équipe, comme à l'affichage.
+     * celui qu'imposent les autres séances à l'arrivée (« tant qu'un coach tient la séance »). Les
+     * coachs de l'équipe sont ceux que le planning connaît ({@see SessionCoaches::referenceOf}), jamais
+     * un changement de coach principal pas encore validé. Une séance sans coach, une équipe sans coach
+     * principal connu ou une version sans référence gardent ce qu'elles ont.
      *
      * @param list<ScheduleSlotTemplate> $moved
      */
     private function recomputeStoredCoaches(Schedule $schedule, array $moved): void
     {
-        $scope = ['clubId' => $schedule->getClubId(), 'seasonId' => $schedule->getSeasonId()];
-        $coachesByTeam = [];
-        foreach ($this->entityManager->getRepository(TeamCoach::class)->findBy($scope) as $link) {
-            if (TeamCoachRole::MAIN === $link->getRole()) {
-                $coachesByTeam[$link->getTeamId()][] = $link->getCoachId();
-            }
+        $coachesByTeam = SessionCoaches::referenceOf($schedule);
+        if (null === $coachesByTeam) {
+            return;
         }
+        $scope = ['clubId' => $schedule->getClubId(), 'seasonId' => $schedule->getSeasonId()];
         $playersByTeam = [];
         foreach ($this->entityManager->getRepository(CoachPlayerMembership::class)->findBy($scope) as $membership) {
             if ($membership->getIsActive()) {
                 $playersByTeam[$membership->getTeamId()][] = $membership->getCoachId();
             }
         }
-        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach($this->entityManager->getRepository(Constraint::class)->findBy($scope));
+        // Bulle, PR 3b — la même source que la lecture des conflits de personnes (`PlanHoldingInputs`) : une période juge
+        // sur ses règles (ses copies actives et les datées de son entrée), le planning de saison sur les siennes.
+        $blocked = CoachDoubleBookingDetector::blockedIntervalsByCoach($this->isPeriodVersion($schedule)
+            ? $this->periodConstraintSelector->selectForPlan($schedule->getSchedulePlanId())->kept
+            : $this->entityManager->getRepository(Constraint::class)->findByClubSeason($schedule->getClubId(), $schedule->getSeasonId()));
         /** @var list<ScheduleSlotTemplate> $slots */
         $slots = $this->entityManager->getRepository(ScheduleSlotTemplate::class)->findBy(['scheduleId' => $schedule->getId()]);
 
@@ -977,7 +1049,7 @@ final class MoveSlotService
             'teamId' => $slot->getTeamId(),
             'venueId' => $slot->getVenueId(),
             'dayOfWeek' => $slot->getDayOfWeek(),
-            'startMinutes' => (int) $slot->getStartTime()->format('H') * 60 + (int) $slot->getStartTime()->format('i'),
+            'startMinutes' => WeeklySlot::minutesOf($slot->getStartTime()),
             'durationMinutes' => $slot->getDurationMinutes(),
         ];
         $playing = [];
@@ -988,7 +1060,7 @@ final class MoveSlotService
         }
         foreach ($moved as $slot) {
             $coachIds = $coachesByTeam[$slot->getTeamId()] ?? [];
-            if ([] === $coachIds) {
+            if (null === $slot->getCoachId() || [] === $coachIds) {
                 continue;
             }
             $others = [];
@@ -1050,10 +1122,11 @@ final class MoveSlotService
         }
 
         $period = !$this->schedulePlanProvisioner->isSeasonSchedule($schedule);
+        // Les réservations du plan de la version : de saison au socle, de la période sinon.
         $reservations = $this->entityManager->getRepository(Reservation::class)->findBy([
             'clubId' => $schedule->getClubId(),
             'seasonId' => $schedule->getSeasonId(),
-            'schedulePlanId' => $period ? $schedule->getSchedulePlanId() : null,
+            'schedulePlanId' => $schedule->getSchedulePlanId(),
         ]);
 
         $held = [];
@@ -1077,6 +1150,18 @@ final class MoveSlotService
 
             throw SourceReservedException::forTeam($team instanceof Team ? $team->getName() : 'Cette équipe', $period);
         }
+    }
+
+    /** Une version d'un plan de fermeture ou de vacances (ses règles sont celles de la période) ? */
+    private function isPeriodVersion(Schedule $schedule): bool
+    {
+        if ($this->schedulePlanProvisioner->isSeasonSchedule($schedule)) {
+            return false;
+        }
+        $entryId = $this->schedulePlanProvisioner->periodEntryIdOf($schedule);
+        $entry = null === $entryId ? null : $this->entityManager->getRepository(CalendarEntry::class)->find($entryId);
+
+        return $entry instanceof CalendarEntry && \in_array($entry->getPeriodType(), [CalendarEntryPeriodType::CLOSURE, CalendarEntryPeriodType::HOLIDAY], true);
     }
 
     /**
@@ -1104,12 +1189,7 @@ final class MoveSlotService
             return [];
         }
 
-        $selection = $this->periodConstraintSelector->selectForPeriodPlan(
-            $schedule->getClubId(),
-            $schedule->getSeasonId(),
-            $schedule->getSchedulePlanId(),
-            $overlayEntry,
-        );
+        $selection = $this->periodConstraintSelector->selectForPlan($schedule->getSchedulePlanId());
 
         $removedSet = array_fill_keys($removedTeamIds, true);
         $teamRepository = $this->entityManager->getRepository(Team::class);
@@ -1351,10 +1431,10 @@ final class MoveSlotService
     /** Deux fenêtres [start, start+durée[ (minutes depuis minuit) se chevauchent-elles ? */
     private function overlaps(DateTimeImmutable $startA, int $durationA, DateTimeImmutable $startB, int $durationB): bool
     {
-        $aStart = (int) $startA->format('G') * 60 + (int) $startA->format('i');
-        $bStart = (int) $startB->format('G') * 60 + (int) $startB->format('i');
+        $aStart = WeeklySlot::minutesOf($startA);
+        $bStart = WeeklySlot::minutesOf($startB);
 
-        return $aStart < $bStart + $durationB && $bStart < $aStart + $durationA;
+        return WeeklySlot::intervalsOverlap($aStart, $aStart + $durationA, $bStart, $bStart + $durationB);
     }
 
     /**
@@ -1400,11 +1480,14 @@ final class MoveSlotService
      * le rail `move-group`). C'est la maison unique de l'assemblage — le rail de groupe ne réécrit
      * pas la construction, il ne fait que fournir SES ids exclus.
      *
+     * `$seasonVersionId` : pour une version de saison, la version dont les séances forment la baseline (null : la
+     * version chargée, comme la retouche).
+     *
      * @param list<string> $excludedIds
      *
      * @return array<string, mixed>
      */
-    private function buildBasePayloadExcluding(Schedule $schedule, array $excludedIds): array
+    private function buildBasePayloadExcluding(Schedule $schedule, array $excludedIds, ?string $seasonVersionId = null): array
     {
         $overlayEntryId = $this->schedulePlanProvisioner->periodEntryIdOf($schedule);
         $overlayEntry = null === $overlayEntryId
@@ -1412,8 +1495,8 @@ final class MoveSlotService
             : $this->entityManager->getRepository(CalendarEntry::class)->find($overlayEntryId);
 
         $payload = $overlayEntry instanceof CalendarEntry
-            ? $this->constraintBuilder->buildForOverlay($schedule, $overlayEntry)
-            : $this->constraintBuilder->buildForClubSeason($schedule->getClubId(), $schedule->getSeasonId());
+            ? $this->constraintBuilder->buildForPlan($schedule->getSchedulePlanId(), $schedule->getSolverSeed(), $schedule->getId())
+            : $this->constraintBuilder->buildForPlan($this->soclePlan->idOf($schedule->getSeasonId()), versionId: $seasonVersionId);
 
         $currentSlotTemplates = \is_array($payload['slotTemplates'] ?? null) ? $payload['slotTemplates'] : [];
         $payload['slotTemplates'] = $this->baselineWithoutSiblings($currentSlotTemplates, $schedule, $excludedIds);

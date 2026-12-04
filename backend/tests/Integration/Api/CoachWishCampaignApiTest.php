@@ -21,6 +21,10 @@ use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SchedulePlanType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
+use App\Tests\ConfirmsStrongDeletionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -38,6 +42,10 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('phase1')]
 final class CoachWishCampaignApiTest extends WebTestCase
 {
+    use ConfirmsStrongDeletionTrait;
+    use CreatesPeopleAndPlacesTrait {
+        newCoach as private newPersonCoach;
+    }
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -143,10 +151,13 @@ final class CoachWishCampaignApiTest extends WebTestCase
         $this->addLink($this->teamA, $julie, TeamCoachRole::MAIN, '+1 day');
         $this->backdateLinkOf($this->coachA);
         $body = $this->post($this->payload(['teamIds' => [$this->teamA->getId()]]));
+        $tokensOf = fn (): int => (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM coach_wish_token WHERE coach_id = ?', [$this->coachA->getId()]);
+        self::assertSame(1, $tokensOf(), 'témoin : le coach destinataire a son jeton de doléance');
 
-        $this->client->request('DELETE', '/api/coaches/' . $this->coachA->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/coaches/' . $this->coachA->getId() . $this->confirmQueryFor($this->client, 'coaches', $this->coachA->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
 
+        self::assertSame(0, $tokensOf(), 'lot 6, PR 3 : le jeton du coach supprimé part avec lui (clé composée en cascade)');
         self::assertSame([$this->teamA->getId()], $this->coachRow($body['id'], $julie)['teamIds'] ?? null);
     }
 
@@ -464,6 +475,7 @@ final class CoachWishCampaignApiTest extends WebTestCase
         $this->coachA = $this->newCoach('Maxime', 'Durand');
         $this->coachB = $this->newCoach('Mara', 'Petit');
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
 
         // coachA → teamA (MAIN) · coachB → teamB (MAIN).
         $this->em->persist((new TeamCoach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
@@ -518,7 +530,7 @@ final class CoachWishCampaignApiTest extends WebTestCase
     /** Le geste réel du gestionnaire : la suppression par l'API, cascade comprise. */
     private function deleteTeam(Team $team): void
     {
-        $this->client->request('DELETE', '/api/teams/' . $team->getId(), [], [], $this->headers());
+        $this->client->request('DELETE', '/api/teams/' . $team->getId() . $this->confirmQueryFor($this->client, 'teams', $team->getId(), $this->headers()), [], [], $this->headers());
         self::assertResponseStatusCodeSame(204);
     }
 
@@ -622,14 +634,15 @@ final class CoachWishCampaignApiTest extends WebTestCase
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName($name);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
 
         return $team;
     }
 
     private function newCoach(string $first, string $last): Coach
     {
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName($first)->setLastName($last);
+        $coach = $this->newPersonCoach($this->club->getId(), $this->season->getId(), $first, $last);
         $this->em->persist($coach);
 
         return $coach;

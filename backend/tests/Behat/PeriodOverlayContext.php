@@ -42,6 +42,9 @@ final class PeriodOverlayContext extends BaseContext
 
     private const int TIMEOUT_SECONDS = 120;
 
+    /** Les crans du trajet entre gymnases, libellés de l'écran → valeur de l'API. */
+    private const array TRAVEL_CRANS = ['Obligatoire' => 'HARD', 'Souhaitée' => 'PREFERRED', 'Ignorée' => 'OFF'];
+
     private string $token = '';
 
     private string $clubId = '';
@@ -93,10 +96,24 @@ final class PeriodOverlayContext extends BaseContext
     /** @var array{id: string, dayOfWeek: int, startTime: string, durationMinutes: int, label: string}|null */
     private ?array $seasonOccupancy = null;
 
+    /** La règle de saison « pas le vendredi » posée après la naissance du plan de fermeture, et son équipe. */
+    private string $fridayRuleId = '';
+
+    private string $fridayRuleTeamId = '';
+
+    /** Vrai si la règle « pas le vendredi » vise tout le club (lot 4, PR 4). */
+    private bool $fridayRuleForTheClub = false;
+
     /** Jour et début où la copie de la période a été déplacée. */
     private int $movedDay = 0;
 
     private string $movedStart = '';
+
+    /** @var array<string, mixed>|null le réglage du trajet du club avant le scénario, rendu à la fin */
+    private ?array $travelRuleBefore = null;
+
+    /** Le temps de trajet posé par le scénario (aucun n'existait), retiré à la fin. */
+    private string $travelTimeId = '';
 
     #[Given('le club de démonstration, connecté, dont le planning de saison est en vigueur')]
     public function leClubConnecteAvecSocleEnVigueur(): void
@@ -177,6 +194,170 @@ final class PeriodOverlayContext extends BaseContext
         if ($statut !== $this->overlayStatus) {
             throw new RuntimeException(\sprintf('statut attendu « %s », obtenu « %s »', $statut, $this->overlayStatus));
         }
+    }
+
+    /** La fermeture et son plan, nés par les gestes du gestionnaire (créer la période, puis l'adapter). */
+    #[Given('une fermeture déjà créée')]
+    public function uneFermetureDejaCreee(): void
+    {
+        $this->entryId = $this->createClosurePeriod($this->holidayFreeMonday(49, 7), 'Fermeture née avant la règle');
+        $plan = $this->apiPost('schedule_plans', ['calendarEntryId' => $this->entryId], $this->token);
+        $this->redatePlanId = $this->idOf($plan, 'plan de période');
+    }
+
+    /** Des vacances et leur plan, nés par les gestes du gestionnaire (créer la période, puis l'adapter). */
+    #[Given('des vacances déjà créées')]
+    public function desVacancesDejaCreees(): void
+    {
+        $start = date('Y-m-d', (int) strtotime($this->holidayFreeMonday(77, 7)));
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period',
+            'periodType' => 'holiday',
+            'title' => 'Vacances nées avant la règle',
+            'startDate' => $start,
+            'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->token);
+        $this->entryId = $this->idOf($entry, 'période de vacances');
+        $plan = $this->apiPost('schedule_plans', ['calendarEntryId' => $this->entryId], $this->token);
+        $this->redatePlanId = $this->idOf($plan, 'plan de période');
+    }
+
+    /**
+     * Lot 9, PR 3 : un temps de trajet saisi au club (l'écran ne montre l'encart du trajet qu'avec lui), entre deux
+     * gymnases du planning de saison. Le réglage du trajet du planning de saison est relevé, pour être rendu tel quel à
+     * la fin du scénario.
+     */
+    #[Given('un temps de trajet saisi entre deux gymnases du club')]
+    public function unTempsDeTrajetSaisi(): void
+    {
+        $this->travelRuleBefore = $this->travelRuleOf(null);
+
+        $season = \sprintf('(SELECT season_id FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\' LIMIT 1)', $this->clubId);
+        if ('0' !== $this->dbalScalar(\sprintf('SELECT count(*) AS behatval FROM venue_travel_time WHERE club_id=\'%s\' AND season_id = %s', $this->clubId, $season), admin: true)) {
+            return; // la saison a déjà un temps de trajet saisi
+        }
+        $venues = explode(',', $this->dbalScalar(
+            \sprintf(
+                'SELECT string_agg(id::text, \',\' ORDER BY id) AS behatval FROM venue WHERE season_id = %s AND parent_venue_id IS NULL',
+                $season,
+            ),
+            admin: true,
+        ));
+        if (\count($venues) < 2) {
+            throw new RuntimeException('le club de démonstration n\'a pas deux gymnases — la base est-elle seedée ?');
+        }
+        $created = $this->apiPost('venue_travel_times', ['venueAId' => $venues[0], 'venueBId' => $venues[1], 'drivingMinutes' => 12], $this->token);
+        $this->travelTimeId = $this->idOf($created, 'temps de trajet');
+    }
+
+    /** Des vacances et leur plan, nés par les gestes du gestionnaire (créer la période, puis l'adapter). */
+    #[When('je crée les vacances de Noël')]
+    public function jeCreeLesVacancesDeNoel(): void
+    {
+        $start = date('Y-m-d', (int) strtotime($this->holidayFreeMonday(77, 7)));
+        $entry = $this->apiPost('calendar_entries', [
+            'kind' => 'period',
+            'periodType' => 'holiday',
+            'title' => 'Vacances de Noël',
+            'startDate' => $start,
+            'endDate' => date('Y-m-d', (int) strtotime($start . ' +4 days')),
+        ], $this->token);
+        $this->entryId = $this->idOf($entry, 'vacances de Noël');
+        $plan = $this->apiPost('schedule_plans', ['calendarEntryId' => $this->entryId], $this->token);
+        $this->redatePlanId = $this->idOf($plan, 'plan des vacances de Noël');
+    }
+
+    /**
+     * Le geste de l'encart « Trajet entre gymnases », dans le Wizard du plan affiché : celui des vacances envoie leur
+     * plan (`schedulePlanId`), celui du planning de saison n'en envoie aucun.
+     */
+    #[When('/^je règle le trajet entre gymnases sur « (?P<cran>Obligatoire|Souhaitée|Ignorée) » depuis (?P<plan>les vacances de Noël|le planning de saison)$/u')]
+    public function jeRegleLeTrajetDepuis(string $cran, string $plan): void
+    {
+        $body = ['intensity' => self::TRAVEL_CRANS[$cran], 'schedulePlanId' => $this->seasonPlanIdFor($this->token)];
+        if ('les vacances de Noël' === $plan) {
+            $body['schedulePlanId'] = $this->christmasPlanId();
+        }
+        $set = $this->apiPut('venue_travel_rule_settings/travelTime', $body, $this->token);
+        if (200 !== $set['status']) {
+            throw new RuntimeException(\sprintf('régler le trajet sur « %s » depuis %s a répondu %d (200 attendu) : %s', $cran, $plan, $set['status'], json_encode($set['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    /** Ce que l'encart du Wizard de ce plan lit. */
+    #[Then('/^(?:le trajet|il) est « (?P<cran>Obligatoire|Souhaitée|Ignorée) » pour (?P<plan>les vacances de Noël|le planning de saison)$/u')]
+    public function leTrajetEstPour(string $cran, string $plan): void
+    {
+        $rule = $this->travelRuleOf('les vacances de Noël' === $plan ? $this->christmasPlanId() : null);
+        if (self::TRAVEL_CRANS[$cran] !== ($rule['intensity'] ?? null)) {
+            throw new RuntimeException(\sprintf('%s lit le trajet %s, « %s » attendu', $plan, json_encode($rule, \JSON_UNESCAPED_UNICODE), $cran));
+        }
+    }
+
+    /**
+     * Lot 4, PR 4 : une règle de SAISON « pas le vendredi », posée après la naissance du plan de période — pour une équipe
+     * qui joue la période et s'entraîne dans le socle (le vendredi de préférence), ou pour tout le club.
+     */
+    #[When('/^j\'ajoute la règle de saison « pas le vendredi » (?P<portee>pour une équipe de la période|pour tout le club)$/u')]
+    public function jAjouteLaRegleDeSaisonPasLeVendrediAvecSaPortee(string $portee): void
+    {
+        $forTheClub = 'pour tout le club' === $portee;
+        $this->fridayRuleTeamId = $this->dbalScalar(
+            \sprintf(
+                'SELECT t.team_id AS behatval FROM schedule_slot_template t JOIN schedule_plan p ON p.chosen_schedule_id = t.schedule_id'
+                . ' JOIN plan_team l ON l.team_id = t.team_id AND l.schedule_plan_id = \'%s\' AND l.participates'
+                . ' WHERE p.club_id=\'%s\' AND p.type=\'SEASON\' AND t.team_id IS NOT NULL ORDER BY (t.day_of_week = 5) DESC, t.id LIMIT 1',
+                $this->redatePlanId,
+                $this->clubId,
+            ),
+            admin: true,
+        );
+        if ('' === $this->fridayRuleTeamId) {
+            throw new RuntimeException('aucune équipe de la période ne s\'entraîne dans le planning de saison en vigueur — la base est-elle seedée ?');
+        }
+
+        $created = $this->apiPost('constraints', [
+            'name' => 'Pas le vendredi (règle de saison posée après la période)',
+            'scope' => $forTheClub ? 'CLUB' : 'TEAM',
+            'scopeTargetId' => $forTheClub ? null : $this->fridayRuleTeamId,
+            'family' => 'DAY',
+            'ruleType' => 'HARD',
+            'config' => ['forbiddenDays' => [5]],
+            'isActive' => true,
+        ], $this->token);
+        $this->fridayRuleId = $this->idOf($created, 'règle « pas le vendredi »');
+        $this->fridayRuleForTheClub = $forTheClub;
+    }
+
+    /**
+     * Bulle, PR 3b (ligne 23 du plan) : la liste des règles de la période (`GET /api/constraints?schedulePlanId=`, les
+     * copies du plan et ses règles datées) ne porte pas la règle ajoutée au planning de saison après sa naissance. Témoin :
+     * la liste porte les copies des règles du planning de saison nées avec la période, elle n'est pas vide.
+     */
+    #[Then('« pas le vendredi » n\'est pas dans les règles de la période')]
+    public function pasLeVendrediNEstPasDansLesReglesDeLaPeriode(): void
+    {
+        $listed = $this->apiGet(\sprintf('constraints?schedulePlanId=%s&itemsPerPage=1000', $this->redatePlanId), $this->token);
+        if (200 !== $listed['status']) {
+            throw new RuntimeException(\sprintf('la liste des règles de la période a été refusée (HTTP %d)', $listed['status']));
+        }
+        $members = array_values(array_filter(\is_array($listed['json']['member'] ?? null) ? $listed['json']['member'] : [], 'is_array'));
+        if ([] === $members) {
+            throw new RuntimeException('la liste des règles de la période est vide : elle devrait porter les copies des règles du planning de saison nées avec elle, et le verdict ne prouverait rien');
+        }
+        foreach ($members as $member) {
+            if ($this->fridayRuleIdOrFail() === ($member['copiedFromId'] ?? $member['id'] ?? null)) {
+                throw new RuntimeException(\sprintf('la règle ajoutée au planning de saison après la naissance de la période figure dans ses règles : %s', json_encode($member, \JSON_UNESCAPED_UNICODE)));
+            }
+        }
+    }
+
+    /** Bulle, PR 3b (ligne 23 du plan) : une version de la période, générée maintenant ; la règle ne part pas avec sa demande. */
+    #[Then('sa génération l\'ignore')]
+    public function saGenerationLIgnore(): void
+    {
+        $this->jeGenereUneVersionDeLaFermeture();
+        $this->laGenerationDeLaPeriodeRespecteOuIgnore('ignore');
     }
 
     #[Given('une nouvelle période de fermeture dont le plan recopie les blocs partagés du socle')]
@@ -389,8 +570,8 @@ final class PeriodOverlayContext extends BaseContext
         }
 
         // P4-266 — un re-datage qui ne fait PAS entrer/sortir de contrainte datée ne change rien au
-        // payload /generate (buildForPeriodPlan ne dépend des dates de l'entrée QUE via
-        // PeriodConstraintSelection : contraintes datées retenues, fermetures effectives, équipes
+        // payload /generate (buildForPlan ne dépend des dates de l'entrée QUE via
+        // PlanSelection : contraintes datées retenues, fermetures effectives, équipes
         // désactivées). L'empreinte servie reste donc égale au snapshotHash FIGÉ de la version, et au
         // hash relevé AVANT le re-datage : le planning n'est PAS signalé à régénérer (règle fondateur
         // « si ça ne change rien au planning, pas de bandeau »).
@@ -503,7 +684,7 @@ final class PeriodOverlayContext extends BaseContext
             \sprintf(
                 'SELECT s.venue_id AS behatval FROM venue_training_slot s'
                 . ' JOIN schedule_plan p ON p.club_id = s.club_id AND p.season_id = s.season_id AND p.type = \'SEASON\''
-                . ' WHERE s.club_id = \'%s\' AND s.schedule_plan_id IS NULL ORDER BY s.venue_id LIMIT 1',
+                . ' WHERE s.club_id = \'%s\' AND s.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') ORDER BY s.venue_id LIMIT 1',
                 $this->clubId,
             ),
             admin: true,
@@ -575,7 +756,8 @@ final class PeriodOverlayContext extends BaseContext
     #[When('je reprends la grille du planning de saison pour ce gymnase')]
     public function jeReprendsLaGrilleDuPlanningDeSaison(): void
     {
-        $reset = $this->apiPost('venue_period_overrides/reset-grid', ['schedulePlanId' => $this->redatePlanId, 'venueId' => $this->occupancyVenueId], $this->token);
+        $line = $this->planLine('plan_venues', $this->redatePlanId, $this->occupancyVenueId, $this->token);
+        $reset = $this->apiPost(\sprintf('plan_venues/%s/reset-grid', (string) $line['id']), [], $this->token);
         if (200 !== $reset['status']) {
             throw new RuntimeException(\sprintf('« Reprendre la grille » a répondu %d (200 attendu)', $reset['status']));
         }
@@ -610,6 +792,12 @@ final class PeriodOverlayContext extends BaseContext
             $this->apiDelete(\sprintf('constraints/%s', $this->forcedConstraintId), $this->token);
         }
 
+        if ('' !== $this->fridayRuleId) {
+            $this->apiDelete(\sprintf('constraints/%s', $this->fridayRuleId), $this->token);
+        }
+
+        $this->rendLeTrajet();
+
         if ('' !== $this->entryId) {
             $this->apiDelete(\sprintf('calendar_entries/%s', $this->entryId), $this->token);
         }
@@ -620,6 +808,116 @@ final class PeriodOverlayContext extends BaseContext
                 admin: true,
             );
         }
+    }
+
+    /**
+     * Lot 4, PR 4 : la version de la période, générée maintenant. « respecte » : la règle part au moteur avec la demande
+     * (lue dans la demande enregistrée de la version) et aucune séance visée n'a lieu le vendredi, l'équipe (ou le club)
+     * en ayant au moins une. « ignore » : la règle ne part pas au moteur ; témoin : la version n'est pas vide.
+     */
+    private function laGenerationDeLaPeriodeRespecteOuIgnore(string $verdict): void
+    {
+        if ('COMPLETED' !== $this->overlayStatus) {
+            throw new RuntimeException(\sprintf('la génération de la période n\'a pas abouti (statut « %s »)', $this->overlayStatus));
+        }
+        $sent = '1' === $this->dbalScalar(
+            \sprintf('SELECT count(*) AS behatval FROM schedule WHERE id=\'%s\' AND snapshot_data::text LIKE \'%%%s%%\'', $this->redateVersionId, $this->fridayRuleIdOrFail()),
+            admin: true,
+        );
+        $sessions = $this->dbalScalar(
+            \sprintf(
+                'SELECT count(*) || \'|\' || count(*) FILTER (WHERE day_of_week = 5) AS behatval FROM schedule_slot_template WHERE schedule_id=\'%s\'%s',
+                $this->redateVersionId,
+                $this->fridayRuleForTheClub ? ' AND team_id IS NOT NULL' : \sprintf(' AND team_id=\'%s\'', $this->fridayRuleTeamId),
+            ),
+            admin: true,
+        );
+        [$total, $friday] = array_map(intval(...), explode('|', $sessions) + [1 => '0']);
+        if (0 === $total) {
+            throw new RuntimeException('les équipes visées n\'ont aucune séance dans la période : le témoin ne prouve rien');
+        }
+        if ('ignore' === $verdict) {
+            if ($sent) {
+                throw new RuntimeException('la règle « pas le vendredi » est partie au moteur avec la demande de la période');
+            }
+
+            return;
+        }
+        if (!$sent) {
+            throw new RuntimeException('la règle « pas le vendredi » n\'est pas partie au moteur avec la demande de la période');
+        }
+        if (0 !== $friday) {
+            throw new RuntimeException(\sprintf('%d séance(s) visée(s) le vendredi dans la période', $friday));
+        }
+    }
+
+    /** Une version de la période, générée maintenant (créer puis générer, le rail de « Régénérer »). */
+    private function jeGenereUneVersionDeLaFermeture(): void
+    {
+        $version = $this->apiPost('schedules', ['schedulePlanId' => $this->redatePlanId, 'status' => 'DRAFT'], $this->token);
+        $this->redateVersionId = $this->idOf($version, 'version de la fermeture');
+
+        $launched = $this->apiPost(\sprintf('schedules/%s/generate', $this->redateVersionId), [], $this->token);
+        if (202 !== $launched['status']) {
+            throw new RuntimeException(\sprintf('le déclenchement de la génération de la fermeture a répondu %d (202 attendu)', $launched['status']));
+        }
+        $this->overlayStatus = $this->pollUntilTerminal($this->redateVersionId);
+    }
+
+    private function christmasPlanId(): string
+    {
+        if ('' === $this->redatePlanId) {
+            throw new RuntimeException('les vacances de Noël ne sont pas créées — décor non tenu');
+        }
+
+        return $this->redatePlanId;
+    }
+
+    /**
+     * Le réglage du trajet d'un plan, tel que l'encart de son Wizard le lit : `?schedulePlanId=` pour un plan de
+     * période comme pour le planning de saison (lot 6, PR 8c).
+     *
+     * @return array<string, mixed>
+     */
+    private function travelRuleOf(?string $planId): array
+    {
+        $read = $this->apiGet('venue_travel_rule_settings/travelTime?schedulePlanId=' . ($planId ?? $this->seasonPlanIdFor($this->token)), $this->token);
+        if (200 !== $read['status']) {
+            throw new RuntimeException(\sprintf('lire le réglage du trajet a répondu %d (200 attendu)', $read['status']));
+        }
+
+        return $read['json'];
+    }
+
+    /**
+     * Rend au planning de saison le réglage du trajet d'avant le scénario, et retire le temps de trajet qu'il a posé.
+     * Le plan des vacances part avec leur période, sa ligne de trajet avec lui. Le club de démonstration n'a qu'un
+     * planning de saison (même hypothèse que l'étape qui pointe sa version) et la graine ne règle aucun trajet.
+     */
+    private function rendLeTrajet(): void
+    {
+        if (null === $this->travelRuleBefore) {
+            return;
+        }
+        if ('' !== $this->travelTimeId) {
+            $this->dbalExec(\sprintf('DELETE FROM venue_travel_time WHERE id=\'%s\'', $this->travelTimeId), admin: true);
+        }
+        if (true === ($this->travelRuleBefore['isDefault'] ?? null)) {
+            $this->dbalExec(
+                \sprintf('DELETE FROM implicit_rule_setting WHERE club_id=\'%s\' AND rule_key=\'travelTime\' AND schedule_plan_id IN (SELECT id FROM schedule_plan WHERE club_id=\'%s\' AND type=\'SEASON\')', $this->clubId, $this->clubId),
+                admin: true,
+            );
+        } else {
+            $this->apiPut('venue_travel_rule_settings/travelTime', [
+                'schedulePlanId' => $this->seasonPlanIdFor($this->token), 'intensity' => $this->travelRuleBefore['intensity'] ?? null,
+                'toleranceMinutes' => $this->travelRuleBefore['toleranceMinutes'] ?? null,
+                'defaultMinutes' => $this->travelRuleBefore['defaultMinutes'] ?? null,
+            ], $this->token);
+        }
+        // Une écriture SQL n'invalide pas les demandes mises en cache : le scénario suivant lirait ce trajet.
+        $this->runConsole(['php', 'bin/console', 'cache:pool:clear', 'cache.schedule']);
+        $this->travelRuleBefore = null;
+        $this->travelTimeId = '';
     }
 
     /**
@@ -716,6 +1014,15 @@ final class PeriodOverlayContext extends BaseContext
         } while (time() < $deadline);
 
         throw new RuntimeException(\sprintf('la génération n\'a pas abouti dans le délai imparti (dernier statut « %s »)', \is_string($status) ? $status : 'inconnu'));
+    }
+
+    private function fridayRuleIdOrFail(): string
+    {
+        if ('' === $this->fridayRuleId) {
+            throw new RuntimeException('aucune règle « pas le vendredi » : le scénario l\'ajoute d\'abord');
+        }
+
+        return $this->fridayRuleId;
     }
 
     /**

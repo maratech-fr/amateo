@@ -6,7 +6,9 @@ import { periodAdjustWeeks } from "@/features/cockpit/lib/date";
 import { ManagerOnly } from "@/shared/session/ManagerOnly";
 import { useCanManage, useWorkingSeason } from "@/shared/session/queries";
 import { ResourceFilter } from "@/features/planning/ResourceFilter";
-import { usePriorityTiers, useWizardCoachPlayers, useWizardCoaches, useWizardTeamCoaches, useWizardTeams } from "@/features/wizard/queries";
+import { usePriorityTiers } from "@/features/wizard/queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
 import { groupedCoaches } from "@/features/wizard/lib/ranking";
 import { groupTeamsByTier, tierGroupLabel } from "@/shared/lib/teamTiers";
 import { StatusPill } from "@/shared/components/ui/badge";
@@ -97,7 +99,7 @@ export function WishesTab({
   // Un Membre lit les doléances : ni ajout, ni modification, ni suppression, ni transfert.
   const canManage = useCanManage();
   const { data: wishes = [] } = useCoachWishes(mother.id);
-  const teamsQuery = useWizardTeams();
+  const teamsQuery = useTeams();
   // Mémorisé sur `teamsQuery.data` : stable d'un rendu à l'autre (sinon le `?? []` fabriquerait un
   // nouveau tableau à chaque rendu et ferait « bouger » les useMemo qui en dépendent).
   const teams = useMemo(() => teamsQuery.data ?? [], [teamsQuery.data]);
@@ -105,9 +107,9 @@ export function WishesTab({
   // chargement (sinon un vide crédible : le bandeau s'affichait À TORT alors qu'une doléance existait,
   // retour fondateur 2026-10-11). `undefined` = pas encore lu (règle readState).
   const teamsReady = undefined !== teamsQuery.data;
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
+  const { data: coaches = [] } = useCoaches();
+  const { data: teamCoaches = [] } = useTeamCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
   const { data: tiers = [] } = usePriorityTiers();
   const createWish = useCreateCoachWish();
   const updateWish = useUpdateCoachWish();
@@ -425,6 +427,12 @@ export function WishesTab({
                         {w.keepSeasonSlots ? (
                           <StatusPill variant="accent" className="mt-1">
                             {TEXTS.keepsSlots}
+                          </StatusPill>
+                        ) : null}
+                        {/* Lot 5 — la doléance répondait au planning de saison d'avant sa dernière modification validée. */}
+                        {true === w.answeredBeforeSocleChange ? (
+                          <StatusPill variant="warning" className="mt-1">
+                            {TEXTS.answeredBeforeSocleChange}
                           </StatusPill>
                         ) : null}
                       </div>

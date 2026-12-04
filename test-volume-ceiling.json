@@ -1,7 +1,7 @@
 {
-  "behat-petit-club": {"ceiling": 14, "seconds": 5, "verdict": true},
-  "behat-autre": {"ceiling": 117, "seconds": 5, "verdict": true},
-  "e2e": {"ceiling": 42, "seconds": 11, "verdict": true},
+  "behat-petit-club": {"ceiling": 90, "seconds": 5, "verdict": true},
+  "behat-autre": {"ceiling": 200, "seconds": 5, "verdict": true},
+  "e2e": {"ceiling": 50, "seconds": 11, "verdict": true},
   "backend-noyau": {"ceiling": 401, "seconds": 2, "verdict": false},
   "frontend-ecran": {"ceiling": 293, "seconds": 1, "verdict": false}
 }

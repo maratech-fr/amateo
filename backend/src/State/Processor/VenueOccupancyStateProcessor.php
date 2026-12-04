@@ -13,6 +13,7 @@ use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use App\Service\VenueGridConflict;
 use App\Service\VenueGridOverlap;
+use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -74,10 +75,11 @@ class VenueOccupancyStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): VenueOccupancy
     {
         $entity = new VenueOccupancy;
-        // Saison (null) ou grille d'un plan de période — posé à la création seulement : une
-        // occupation ne migre jamais d'une couche à l'autre.
-        $this->assertSchedulePlanExists($this->entityManager, $input->schedulePlanId);
-        $entity->setSchedulePlanId($input->schedulePlanId);
+        // La grille du planning nommé, planning de saison compris — posé à la
+        // création seulement : une occupation ne migre jamais d'une couche à l'autre.
+        $planId = $this->requiredPlan($input->schedulePlanId);
+        $this->assertSchedulePlanExists($this->entityManager, $planId);
+        $entity->setSchedulePlanId($planId);
         $this->applyInput($entity, $input);
 
         return $entity;
@@ -117,8 +119,8 @@ class VenueOccupancyStateProcessor extends AbstractStateProcessor
         }
         $entity->setLabel($this->validLabel($input->label));
 
-        $start = (int) $entity->getStartTime()->format('G') * 60 + (int) $entity->getStartTime()->format('i');
-        if ($start + $entity->getDurationMinutes() > 24 * 60) {
+        $start = WeeklySlot::minutesOf($entity->getStartTime());
+        if ($start + $entity->getDurationMinutes() > WeeklySlot::MINUTES_PER_DAY) {
             $this->refuse('Une occupation doit se terminer dans sa journée : celle-ci déborderait après minuit.');
         }
 

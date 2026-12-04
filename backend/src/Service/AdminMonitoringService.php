@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace App\Service;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Clock\ClockInterface;
 
-/** Read-only cross-tenant aggregates, deliberately executed through the admin connection. */
+/**
+ * Read-only cross-tenant aggregates, deliberately executed through the admin connection.
+ *
+ * @phpstan-type SubscriptionLine array{code: string, name: string, paid: bool, paidAt: ?string, origin: string, tierCode: ?string, maxTeams: ?int}
+ */
 final readonly class AdminMonitoringService
 {
     private const METRICS_WINDOW_DAYS = 30;
@@ -120,8 +125,8 @@ final readonly class AdminMonitoringService
             WITH club_sizes AS (
                 SELECT
                     c.id,
-                    COALESCE((SELECT COUNT(*) FROM team t WHERE t.season_id = cs.id AND t.is_active = TRUE), 0) AS teams,
-                    COALESCE((SELECT COUNT(*) FROM venue v WHERE v.season_id = cs.id AND v.is_active = TRUE), 0) AS venues
+                    COALESCE((SELECT COUNT(*) FROM team t WHERE t.season_id = cs.id), 0) AS teams,
+                    COALESCE((SELECT COUNT(*) FROM venue v WHERE v.season_id = cs.id), 0) AS venues
                 FROM club c
                 LEFT JOIN LATERAL (
                     -- Creux d'été : aucune saison ne contient CURRENT_DATE. Préférer alors la
@@ -239,7 +244,6 @@ final readonly class AdminMonitoringService
                 c.slug,
                 c.ffbb_club_code,
                 c.is_demo::int AS is_demo,
-                c.paid_season_year,
                 c.billing_cycle,
                 c.generation_count_season,
                 c.created_at,
@@ -248,13 +252,12 @@ final readonly class AdminMonitoringService
                 c.onboarding_completed::int AS onboarding_completed,
                 c.ffbb_teams_imported_at,
                 c.output_credits_used,
-                stored_plan.code AS plan_code,
-                stored_plan.name AS plan_name,
                 current_season.id AS season_id,
                 current_season.name AS season_name,
                 current_season.status AS season_status,
                 current_season.start_date AS season_start_date,
                 COALESCE(volumes.teams, 0) AS teams,
+                COALESCE(volumes.teams_counted, 0) AS teams_counted,
                 COALESCE(volumes.venues, 0) AS venues,
                 COALESCE(volumes.coaches, 0) AS coaches,
                 COALESCE(volumes.constraints, 0) AS constraints,
@@ -270,7 +273,6 @@ final readonly class AdminMonitoringService
                 (season_plan.chosen_schedule_id IS NOT NULL)::int AS socle_chosen,
                 season_plan.first_chosen_at AS season_first_chosen_at
             FROM selected_clubs c
-            LEFT JOIN subscription_plan stored_plan ON stored_plan.id = c.plan_id
             LEFT JOIN LATERAL (
                 -- Même règle que clubSizes : dans le creux d'été, la saison déjà commencée
                 -- (peuplée) plutôt que la future vide.
@@ -282,10 +284,13 @@ final readonly class AdminMonitoringService
             ) current_season ON TRUE
             LEFT JOIN LATERAL (
                 SELECT
-                    (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id AND t.is_active = TRUE) AS teams,
-                    (SELECT COUNT(*) FROM venue v WHERE v.season_id = current_season.id AND v.is_active = TRUE) AS venues,
+                    (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id) AS teams,
+                    -- Ce que le plafond du palier compte : toutes les équipes, désactivées comprises.
+                    (SELECT COUNT(*) FROM team t WHERE t.season_id = current_season.id) AS teams_counted,
+                    (SELECT COUNT(*) FROM venue v WHERE v.season_id = current_season.id) AS venues,
                     (SELECT COUNT(*) FROM coach co WHERE co.season_id = current_season.id AND co.is_active = TRUE) AS coaches,
-                    (SELECT COUNT(*) FROM "constraint" cn WHERE cn.season_id = current_season.id AND cn.is_active = TRUE) AS constraints
+                    -- Les règles du planning de saison (bulle, PR 3a), datées comprises.
+                    (SELECT COUNT(*) FROM "constraint" cn JOIN schedule_plan cp ON cp.id = cn.schedule_plan_id AND cp.type = 'SEASON' WHERE cn.season_id = current_season.id AND cn.is_active = TRUE) AS constraints
             ) volumes ON current_season.id IS NOT NULL
             LEFT JOIN LATERAL (
                 SELECT
@@ -334,8 +339,10 @@ final readonly class AdminMonitoringService
             ? ['code' => 'decouverte', 'name' => 'Découverte']
             : ['code' => (string) $decouverteRow['code'], 'name' => (string) $decouverteRow['name']];
 
+        $lines = $this->subscriptionLines(array_map(static fn (array $row): string => (string) $row['id'], $rows));
+
         return [
-            'items' => array_map(fn (array $row): array => $this->club($row, $decouverte), $rows),
+            'items' => array_map(fn (array $row): array => $this->club($row, $lines[(string) $row['id']] ?? [], $decouverte), $rows),
             'pagination' => [
                 'page' => $page,
                 'limit' => $limit,
@@ -347,17 +354,58 @@ final readonly class AdminMonitoringService
     }
 
     /**
+     * Les lignes d'abonnement des clubs de la page, en UNE requête : club => année => ligne.
+     *
+     * @param list<string> $clubIds
+     *
+     * @return array<string, array<int, SubscriptionLine>>
+     */
+    private function subscriptionLines(array $clubIds): array
+    {
+        if ([] === $clubIds) {
+            return [];
+        }
+        $rows = $this->connection()->fetchAllAssociative(
+            'SELECT cs.club_id, cs.season_year, (cs.paid_at IS NOT NULL)::int AS paid, cs.paid_at, cs.origin, p.code, p.name, t.code AS tier_code,'
+            // Plafond du palier, lu comme `PlanEntitlements::readLine` : un palier d'une autre offre ne
+            // compte pas, 0 en base = illimité.
+            . ' CASE WHEN t.plan_id = cs.plan_id THEN NULLIF(t.max_teams, 0) END AS max_teams'
+            . ' FROM club_subscription cs JOIN subscription_plan p ON p.id = cs.plan_id LEFT JOIN subscription_plan_tier t ON t.id = cs.tier_id'
+            . ' WHERE cs.club_id IN (:clubIds)',
+            ['clubIds' => $clubIds],
+            ['clubIds' => ArrayParameterType::STRING],
+        );
+        $lines = [];
+        foreach ($rows as $row) {
+            $lines[(string) $row['club_id']][$this->integer($row, 'season_year')] = [
+                'code' => (string) $row['code'],
+                'name' => (string) $row['name'],
+                'paid' => 1 === $this->integer($row, 'paid'),
+                'paidAt' => $this->nullableRfc3339($row, 'paid_at'),
+                'origin' => (string) $row['origin'],
+                'tierCode' => $this->nullableString($row, 'tier_code'),
+                'maxTeams' => $this->nullableInteger($row, 'max_teams'),
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
      * @param array<string, mixed>              $row
+     * @param array<int, SubscriptionLine>      $lines      les lignes d'abonnement du club, par année de saison
      * @param array{code: string, name: string} $decouverte socle Découverte (nom affiché en repli)
      *
      * @return array<string, mixed>
      */
-    private function club(array $row, array $decouverte): array
+    private function club(array $row, array $lines, array $decouverte): array
     {
         $generations = $this->integer($row, 'generations');
         $infeasible = $this->integer($row, 'infeasible');
-        $storedCode = $this->nullableString($row, 'plan_code');
-        $storedName = $this->nullableString($row, 'plan_name');
+        $year = $this->pivotYear($row);
+        // « Suivante » = l'année que la bascule créera (règle de l'écrivain de l'abonnement).
+        $nextYear = max($year + 1, SeasonResolver::seasonYear($this->clock->now()) + 1);
+        $line = $lines[$year] ?? null;
 
         return [
             'id' => (string) $row['id'],
@@ -365,11 +413,17 @@ final readonly class AdminMonitoringService
             'slug' => (string) $row['slug'],
             'ffbbClubCode' => $this->nullableString($row, 'ffbb_club_code'),
             'isDemo' => (bool) ($row['is_demo'] ?? false),
-            // Offre STOCKÉE (plan_id résolu) vs paidSeasonYear vs offre EFFECTIVE calculée
-            // ci-dessous — la console affiche l'effective, jamais un binaire sur le stocké.
-            'plan' => null === $storedCode ? null : ['code' => $storedCode, 'name' => (string) $storedName],
-            'paidSeasonYear' => $this->nullableInteger($row, 'paid_season_year'),
-            'effectivePlan' => $this->effectivePlan($row, $storedCode, $storedName, $decouverte),
+            // La ligne d'abonnement de la saison en cours et celle de la suivante (null sans ligne),
+            // puis l'offre EFFECTIVE de la saison en cours — la console affiche l'effective, jamais
+            // un binaire sur la ligne.
+            'subscription' => $this->subscription($year, $line),
+            'nextSubscription' => $this->subscription($nextYear, $lines[$nextYear] ?? null),
+            'effectivePlan' => $this->effectivePlan($line, $decouverte),
+            // Ce que le plafond du palier compte : toutes les équipes de la saison en cours.
+            'teamsCounted' => $this->integer($row, 'teams_counted'),
+            // Le plafond d'équipes de l'offre effective (null = sans plafond : Découverte, Bêta,
+            // palier illimité, démonstration) — même règle que `PlanEntitlements::teamCap`.
+            'maxTeams' => $this->maxTeams($row, $line),
             'billingCycle' => $this->nullableString($row, 'billing_cycle'),
             'generationCountSeason' => $this->integer($row, 'generation_count_season'),
             // RFC 3339, comme l'annonce l'OpenAPI (`date-time`) — jamais la forme brute PostgreSQL.
@@ -472,28 +526,66 @@ final readonly class AdminMonitoringService
     }
 
     /**
-     * L'offre EFFECTIVE d'une ligne, via la MAISON UNIQUE `PlanEntitlements::effectivePlanCode`
-     * (miroir SQL interdit — la règle pivot vit en un seul endroit ; `AdminMonitoringClubsPlanTest`
-     * casse si les deux divergent). Année-pivot depuis la saison courante ; club SANS saison → pivot
-     * sur l'horloge réelle (D1). AUCUN cas démo (D2) : le badge dit la vérité comptable, le chip
-     * « Démo » voisin porte déjà « droits pleins ».
+     * L'année de la saison en cours d'un club : celle de sa saison courante ; club SANS saison →
+     * l'horloge réelle (D1).
      *
-     * @param array<string, mixed>              $row
+     * @param array<string, mixed> $row
+     */
+    private function pivotYear(array $row): int
+    {
+        $seasonStart = $this->nullableString($row, 'season_start_date');
+
+        return SeasonResolver::seasonYear(null === $seasonStart ? $this->clock->now() : new DateTimeImmutable($seasonStart));
+    }
+
+    /**
+     * L'offre EFFECTIVE de la ligne de la saison en cours, via la MAISON UNIQUE
+     * `PlanEntitlements::effectivePlanCode` (miroir SQL interdit — la règle vit en un seul endroit ;
+     * `AdminMonitoringClubsPlanTest` casse si les deux divergent). AUCUN cas démo (D2) : le badge
+     * dit la vérité comptable, le chip « Démo » voisin porte déjà « droits pleins ».
+     *
+     * @param SubscriptionLine|null             $line
      * @param array{code: string, name: string} $decouverte
      *
      * @return array{code: string, name: string}
      */
-    private function effectivePlan(array $row, ?string $storedCode, ?string $storedName, array $decouverte): array
+    private function effectivePlan(?array $line, array $decouverte): array
     {
-        $seasonStart = $this->nullableString($row, 'season_start_date');
-        $pivotDate = null === $seasonStart ? $this->clock->now() : new DateTimeImmutable($seasonStart);
-        $pivotYear = SeasonResolver::seasonYear($pivotDate);
-
-        $effectiveCode = PlanEntitlements::effectivePlanCode($storedCode, $this->nullableInteger($row, 'paid_season_year'), $pivotYear);
-
-        return null !== $storedCode && $effectiveCode === $storedCode
-            ? ['code' => $storedCode, 'name' => (string) $storedName]
+        return null !== $line && PlanEntitlements::effectivePlanCode($line['code'], $line['paid']) === $line['code']
+            ? ['code' => $line['code'], 'name' => $line['name']]
             : $decouverte;
+    }
+
+    /**
+     * @param array<string, mixed>  $row
+     * @param SubscriptionLine|null $line
+     */
+    private function maxTeams(array $row, ?array $line): ?int
+    {
+        if (1 === $this->integer($row, 'is_demo') || null === $line || PlanEntitlements::effectivePlanCode($line['code'], $line['paid']) !== $line['code']) {
+            return null;
+        }
+
+        return $line['maxTeams'];
+    }
+
+    /**
+     * La ligne d'abonnement d'une saison telle que la console l'affiche ; null sans ligne.
+     *
+     * @param SubscriptionLine|null $line
+     *
+     * @return array{seasonYear: int, planCode: string, planName: string, tierCode: ?string, paidAt: ?string, origin: string}|null
+     */
+    private function subscription(int $seasonYear, ?array $line): ?array
+    {
+        return null === $line ? null : [
+            'seasonYear' => $seasonYear,
+            'planCode' => $line['code'],
+            'planName' => $line['name'],
+            'tierCode' => $line['tierCode'],
+            'paidAt' => $line['paidAt'],
+            'origin' => $line['origin'],
+        ];
     }
 
     private function connection(): Connection

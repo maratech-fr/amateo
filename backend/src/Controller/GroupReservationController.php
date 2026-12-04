@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Reservation;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
-use App\Service\ManagementAccessGuard;
+use App\Plans\SoclePlan;
 use App\Service\PlanVenueClosures;
 use App\Service\ReservationGroupOccupancy;
 use App\State\Processor\AssertsSchedulePlanExistsTrait;
+use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -34,7 +38,7 @@ use Symfony\Component\Routing\Attribute\Route;
  *
  * Gardes RÉUTILISÉES (jamais réécrites) : `AssertsSchedulePlanExistsTrait` (ancre de plan +
  * filet de la course FK), `PlanVenueClosures::assertVenueOpenForPlan` (gymnase fermé), le défaut
- * de rôle d'`AbstractStateProcessor` (SEC-07, via `ManagementAccessGuard`) et le garde de saison
+ * de rôle (déclaration « gestionnaire », contrôle central) et le garde de saison
  * archivée (`SeasonScopedWriteInterface`) — parité stricte avec `POST /reservations`.
  *
  * P2-51 PR-7 — le rail vise le {@see SharedTrainingBlock}, SEULE notion de mutualisation (le modèle
@@ -42,13 +46,13 @@ use Symfony\Component\Routing\Attribute\Route;
  * `sharedTrainingBlockId` ; garde `assertBlockReservationAllowed` + atomicité N-réservations/1-flush.
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
 final class GroupReservationController extends AbstractController implements SeasonScopedWriteInterface
 {
     use AssertsSchedulePlanExistsTrait;
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly PlanVenueClosures $planVenueClosures,
         private readonly ReservationGroupOccupancy $reservationGroupOccupancy,
     ) {}
@@ -66,10 +70,6 @@ final class GroupReservationController extends AbstractController implements Sea
     #[Route('/api/reservations/group', name: 'api_reservations_group', methods: ['POST'])]
     public function __invoke(Request $request): JsonResponse
     {
-        // SEC-07 — parité stricte avec POST /reservations : le processor unitaire passe par le
-        // défaut management d'AbstractStateProcessor. On réplique CE seul gate, rien de plus.
-        $this->managementAccessGuard->assertManager();
-
         $data = json_decode($request->getContent(), true);
         if (!\is_array($data)) {
             return $this->json(['error' => 'Invalid JSON body.'], Response::HTTP_BAD_REQUEST);
@@ -96,7 +96,10 @@ final class GroupReservationController extends AbstractController implements Sea
         if (!$this->isUuid($targetId) || !$this->isUuid($venueId)) {
             return $this->json(['error' => 'Identifiant invalide.'], Response::HTTP_BAD_REQUEST);
         }
-        if (null !== $schedulePlanId && (!\is_string($schedulePlanId) || !$this->isUuid($schedulePlanId))) {
+        if (null === $schedulePlanId || '' === $schedulePlanId) {
+            return $this->json(['error' => SoclePlan::PLAN_REQUIRED], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        if (!\is_string($schedulePlanId) || !$this->isUuid($schedulePlanId)) {
             return $this->json(['error' => 'Identifiant de planning invalide.'], Response::HTTP_BAD_REQUEST);
         }
         // PARITÉ des bornes avec `ReservationInput` (#[Assert\Range]) : sans elles, `dayOfWeek: 8`
@@ -119,7 +122,7 @@ final class GroupReservationController extends AbstractController implements Sea
         }
         // Borne haute = la journée : début + durée ≤ minuit (24:00 pile autorisé), en parité avec
         // `ReservationStateProcessor::assertEndsWithinDay` et la saisie « Autre… » du front.
-        if (((int) $startTime->format('H')) * 60 + ((int) $startTime->format('i')) + $durationMinutes > 24 * 60) {
+        if (WeeklySlot::minutesOf($startTime) + $durationMinutes > WeeklySlot::MINUTES_PER_DAY) {
             return $this->json(['error' => \sprintf('Un créneau qui commence à %s ne peut pas durer %d minutes : il finirait après minuit.', $startTime->format('H:i'), $durationMinutes)], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
@@ -160,7 +163,7 @@ final class GroupReservationController extends AbstractController implements Sea
         int $dayOfWeek,
         DateTimeImmutable $startTime,
         int $durationMinutes,
-        ?string $schedulePlanId,
+        string $schedulePlanId,
     ): array {
         try {
             return $this->rejectingConcurrentPlanDeletion(fn (): array => $this->entityManager->wrapInTransaction(
@@ -193,7 +196,7 @@ final class GroupReservationController extends AbstractController implements Sea
         int $dayOfWeek,
         DateTimeImmutable $startTime,
         int $durationMinutes,
-        ?string $schedulePlanId,
+        string $schedulePlanId,
     ): array {
         $created = [];
         foreach ($members as $teamId) {
@@ -219,9 +222,9 @@ final class GroupReservationController extends AbstractController implements Sea
      * ({@see ReservationGroupOccupancy::assertBlockReservationAllowed}), puis écriture ATOMIQUE
      * N-réservations/1-flush.
      */
-    private function reserveBlock(SharedTrainingBlock $block, string $venueId, int $dayOfWeek, DateTimeImmutable $startTime, int $durationMinutes, ?string $schedulePlanId): JsonResponse
+    private function reserveBlock(SharedTrainingBlock $block, string $venueId, int $dayOfWeek, DateTimeImmutable $startTime, int $durationMinutes, string $schedulePlanId): JsonResponse
     {
-        // PORTÉE : le bloc doit être celui de CE planning (socle null ↔ null, période ↔ même plan) —
+        // PORTÉE : le bloc doit être celui de CE planning (même plan, socle comme période) —
         // un bloc socle réservé en période produirait N verrous SANS son bloc `sharedBlocks` dans le
         // payload de période (faux diagnostic de sur-capacité).
         if ($block->getSchedulePlanId() !== $schedulePlanId) {

@@ -16,12 +16,13 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Service\ClubGenerationLock;
 use App\Tests\ClosurePinDecorTrait;
+use App\Tests\SeasonPlanOf;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\OnFlushEventArgs;
@@ -342,9 +343,9 @@ final class ClosureRemovesPinsAtomicallyTest extends WebTestCase
             ->setStartDate(new DateTimeImmutable($this->decorMonday(12)))->setEndDate(new DateTimeImmutable($this->decorDay(12, 7)))
             ->setIsDisruptive(true)->setStatus(CalendarEntryStatus::ACTIVE);
         $this->em->persist($entry);
-        $constraint = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Mistral en travaux')
+        $constraint = (new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setName('Mistral en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId((string) $d['mistral'])
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $this->decorMonday(12), 'endDate' => $this->decorDay(12, 7)]);
         $this->em->persist($constraint);

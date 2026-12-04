@@ -61,6 +61,31 @@ final class RgpdExportCompletenessTest extends KernelTestCase
         ));
     }
 
+    /**
+     * Lot 6, PR 7a (annexe 2, réponse 1 : l'export de portabilité garde les contacts) — nom, mail et téléphone d'un
+     * coach vivent sur sa ligne de saison : la table des coachs sort dans l'export, jamais traitée à part ni exclue
+     * (l'exclure ferait disparaître l'identité de l'export), et la fiche de personne n'existe plus.
+     */
+    public function testTheCoachIdentityIsExportedWithItsLine(): void
+    {
+        $tables = $this->exportService()->clubScopedTables();
+        self::assertContains('coach', $tables, 'la ligne du coach, identité comprise, sort dans l\'export des données du club');
+        self::assertNotContains('person', $tables, 'plus de fiche de personne à exporter');
+    }
+
+    /**
+     * Lot 6, PR 7b — l'adresse et la position d'un gymnase vivent sur sa ligne de saison, et ses temps de trajet dans
+     * `venue_travel_time` : les deux tables sortent dans l'export (exclure l'une ferait disparaître l'adresse ou les
+     * trajets de l'export), et le lieu au club n'existe plus.
+     */
+    public function testTheVenueAndItsTravelTimesAreExported(): void
+    {
+        $tables = $this->exportService()->clubScopedTables();
+        self::assertContains('venue', $tables, 'la ligne du gymnase, adresse comprise, sort dans l\'export des données du club');
+        self::assertContains('venue_travel_time', $tables, 'ses temps de trajet aussi');
+        self::assertNotContains('place', $tables, 'plus de lieu au club à exporter');
+    }
+
     /** Une exclusion sans raison écrite n'est pas une décision — c'est un oubli déguisé. */
     public function testEveryExclusionCarriesAReason(): void
     {

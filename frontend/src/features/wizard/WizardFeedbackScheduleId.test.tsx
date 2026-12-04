@@ -30,8 +30,8 @@ vi.mock("@/shared/session/queries", () => ({ useCanManage: () => true,
 vi.mock("@/features/cockpit/queries", async (orig) => ({
   ...(await orig<typeof import("@/features/cockpit/queries")>()),
   useCalendarEntry: () => ({ data: undefined, error: null }),
-  usePeriodAnchor: () => ({ state: "base", planId: null }),
-  anchorIsWritable: (a: { state: string }) => "period" === a.state || "base" === a.state,
+  usePeriodAnchor: () => ({ state: "absent", planId: null }),
+  anchorIsWritable: (a: { state: string }) => "period" === a.state,
   useDeleteEntry: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(() => Promise.resolve({})), isPending: false }),
 }));
 vi.mock("@/features/planning/queries", async (orig) => ({
@@ -48,17 +48,20 @@ import { WizardPage } from "./WizardLayout";
 
 vi.mock("./api", async (orig) => ({
   ...(await orig<typeof import("./api")>()),
-  listTeams: vi.fn(() => Promise.resolve([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true }])),
   listSportCategories: vi.fn(() => Promise.resolve([{ id: "cat1", name: "U11", sortOrder: 0 }])),
   listPriorityTiers: vi.fn(() => Promise.resolve([{ id: 1, label: "S", name: "Elite", color: null }])),
-  listVenues: vi.fn(() => Promise.resolve([])),
   listVenueSlots: vi.fn(() => Promise.resolve([])),
-  listCoaches: vi.fn(() => Promise.resolve([])),
-  listTeamCoaches: vi.fn(() => Promise.resolve([])),
-  listCoachPlayers: vi.fn(() => Promise.resolve([])),
   listConstraints: vi.fn(() => Promise.resolve([])),
   listImplicitRuleSettings: vi.fn(() => Promise.resolve([])),
   validateConstraints: vi.fn(() => Promise.resolve({ valid: true, errors: {}, conflicts: [] })),
+}));
+vi.mock("@/shared/structure/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/api")>()),
+  listTeams: vi.fn(() => Promise.resolve([{ id: "t1", name: "SF1", sportCategoryId: "cat1", priorityTierId: 1, tierOrder: 0, gender: null, level: null, sessionsPerWeek: 2, isActive: true }])),
+  listVenues: vi.fn(() => Promise.resolve([])),
+  listCoaches: vi.fn(() => Promise.resolve([])),
+  listTeamCoaches: vi.fn(() => Promise.resolve([])),
+  listCoachPlayers: vi.fn(() => Promise.resolve([])),
 }));
 
 beforeEach(() => {

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Schedule;
 use App\Entity\Season;
 use App\Service\PlacedSessionPersonConflictDetector;
@@ -23,14 +26,15 @@ use Symfony\Component\Uid\Uuid;
  * rien n'est persisté. Feed d'affichage en lecture seule, consommé par l'étape Coachs
  * du wizard, le bandeau de `/planning` et la pastille du plan de saison du cockpit.
  *
- * `scheduleId` (optionnel) : la version AFFICHÉE, sur laquelle se calculent les `absences` (séances
- * sans coach disponible à leur début). `conflicts` et `relays` restent ceux de la version en vigueur.
+ * `scheduleId` (optionnel) : la version AFFICHÉE, sur laquelle se calculent `conflicts`, `relays` et `absences`
+ * (séances sans coach disponible à leur début), avec ses règles et ses groupes. Sans, la version en vigueur.
  *
  * Tenant : tout est chargé via les repositories mappés, donc les filtres Doctrine
  * club+saison s'appliquent (+ RLS) — un club ne voit jamais que ses propres conflits
  * (gardé par TrainingPlacedConflictsApiTest). Lecture pure, ouverte à tout membre actif du club :
  * un Membre consulte le radar (MemberReadsAreSideEffectFreeTest).
  */
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MEMBER)]
 final class TrainingPlacedConflictsController extends AbstractController
 {
     use ResolvesCurrentClubTrait;

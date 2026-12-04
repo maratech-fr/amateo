@@ -6,11 +6,12 @@ namespace App\Tests\CrossStack;
 
 use App\Entity\Coach;
 use App\Entity\Constraint;
+use App\Entity\PlanTeam;
 use App\Entity\Team;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Service\EngineClient;
 use App\Service\ScheduleConstraintBuilder;
 use PHPUnit\Framework\Attributes\Group;
@@ -117,7 +118,7 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
      */
     private function buildPayload(): array
     {
-        $venue = (new Venue)
+        $venue = new Venue()
             ->setId('venue-1')
             ->setClubId(self::CLUB_ID)
             ->setSeasonId(self::SEASON_ID)
@@ -125,12 +126,10 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
             ->setSource('manual')
             ->setIsActive(true);
 
-        $coach = (new Coach)
+        $coach = new Coach()->setFirstName('Coach')->setLastName('One')
             ->setId('coach-1')
             ->setClubId(self::CLUB_ID)
             ->setSeasonId(self::SEASON_ID)
-            ->setFirstName('Coach')
-            ->setLastName('One')
             ->setIsActive(true);
 
         $team = (new Team)
@@ -140,7 +139,6 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
             ->setSportCategoryId('sport-category-1')
             ->setPriorityTierId(1)
             ->setName('Team 1')
-            ->setSessionsPerWeek(2)
             ->setIsActive(true);
 
         $constraint = (new Constraint)
@@ -151,7 +149,7 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['type' => 'preferred']);
 
         // Le CONTEXTE vient du vrai builder (« même vocabulaire que /generate »).
@@ -162,6 +160,8 @@ final class ValidateAssignmentsContractSchemaTest extends TestCase
             teams: [$team],
             coaches: [$coach],
             constraints: [$constraint],
+            // Les séances de l'équipe : sa ligne dans le plan construit (lot 4, PR 3a).
+            teamLines: ['team-1' => (new PlanTeam)->setTeamId('team-1')->setSessionsPerWeek(2)],
         );
 
         // Le bloc `implicitRules` (P2-28) fait partie du contrat de verdict : parité

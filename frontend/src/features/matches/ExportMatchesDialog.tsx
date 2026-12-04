@@ -9,7 +9,8 @@ import { TeamSelect } from "@/shared/components/ui/team-select";
 import { useCredits } from "@/shared/credits/useCredits";
 import { slugFilename } from "@/shared/lib/download";
 
-import type { PriorityTier, Team } from "./api";
+import type { PriorityTier } from "./api";
+import type { Team } from "@/shared/structure/teams";
 import { useExportFixturesPdf } from "./queries";
 import { MATCHES_EXPORT_TEXTS as TEXTS } from "./texts/export";
 

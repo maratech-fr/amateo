@@ -7,20 +7,23 @@ namespace App\ApiResource;
 use ApiPlatform\Metadata\ApiProperty;
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\GetCollection;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Service\SoloBudget;
 use App\State\Provider\TeamSoloBudgetStateProvider;
 use Symfony\Component\Serializer\Attribute\Groups;
 
 /**
  * Le budget de réservation INDIVIDUELLE d'une équipe, par portée. Lecture seule, scopée club+saison
- * et filtrée par ``schedulePlanId`` (absent/NULL = socle saison ; un UUID = plan de période, deux
- * mondes distincts). Le front s'en sert pour n'offrir en réservation individuelle que ce qui reste
+ * et lue par ``schedulePlanId`` (le planning, planning de saison compris ; obligatoire). Le front s'en sert pour n'offrir en réservation individuelle que ce qui reste
  * réservable : une équipe dont toutes les séances viennent de ses blocs (``residual`` 0 et
  * ``inBlock``) n'apparaît que via ses blocs ; sinon elle porte son ``residual`` en étiquette.
  */
 #[ApiResource(shortName: 'TeamSoloBudget', operations: [
     new GetCollection,
 ], paginationEnabled: false, provider: TeamSoloBudgetStateProvider::class)]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class TeamSoloBudgetResource
 {
     /** L'équipe — identifiant de la ligne dans la portée demandée. */
@@ -29,7 +32,7 @@ class TeamSoloBudgetResource
     public string $teamId = '';
 
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     /** S(T) — séances hebdomadaires effectives (override de période inclus). */
     #[Groups(['read'])]
@@ -51,7 +54,7 @@ class TeamSoloBudgetResource
     #[Groups(['read'])]
     public bool $inBlock = false;
 
-    public static function from(SoloBudget $budget, ?string $schedulePlanId): self
+    public static function from(SoloBudget $budget, string $schedulePlanId): self
     {
         $dto = new self;
         $dto->teamId = $budget->teamId;

@@ -8,6 +8,9 @@ use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource as ClubResourceDeclaration;
+use App\Access\Module;
 use App\Dto\ClubInput;
 use App\Entity\Club;
 use App\State\Processor\ClubStateProcessor;
@@ -60,6 +63,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
         name: 'parc_import',
     ),
 ], input: ClubInput::class, provider: ClubStateProvider::class, processor: ClubStateProcessor::class)]
+#[ClubResourceDeclaration(module: Module::CLUB, read: Audience::MEMBER, write: Audience::MANAGER)]
 class ClubResource
 {
     #[Groups(['read'])]
@@ -83,9 +87,6 @@ class ClubResource
 
     #[Groups(['read'])]
     public string $slug = '';
-
-    #[Groups(['read'])]
-    public ?string $planId = null;
 
     #[Groups(['read'])]
     public ?string $billingCycle = null;
@@ -138,7 +139,6 @@ class ClubResource
         $dto->name = $entity->getName();
         $dto->shortName = $entity->getShortName();
         $dto->slug = $entity->getSlug();
-        $dto->planId = $entity->getPlanId();
         $dto->billingCycle = $entity->getBillingCycle();
         $dto->planExpiresAt = $entity->getPlanExpiresAt();
         $dto->generationCountSeason = $entity->getGenerationCountSeason();

@@ -4,20 +4,29 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use App\Enum\VenueTravelRuleIntensity;
+use App\Enum\RuleIntensity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 
 /**
  * Corps d'un upsert du levier de trajet (PUT). Trois réglages : l'intensité — OFF (Inactive),
- * PREFERRED (préférence souple) ou MANDATORY (obligatoire) — validée sur
- * {@see VenueTravelRuleIntensity::values()} (aucune liste en dur, `EnumChoicesAreDerivedTest`) ; le
- * battement toléré (0-60 min) et le temps par défaut d'un couple sans temps (1-120 min).
+ * PREFERRED (préférence souple) ou HARD (obligatoire) — validée sur
+ * {@see RuleIntensity::values()} (aucune liste en dur, `EnumChoicesAreDerivedTest`) ; le
+ * battement toléré (0-60 min) et le temps par défaut d'un couple sans temps (1-120 min). La règle visée est celle du
+ * planning nommé (`schedulePlanId`, planning de saison compris ; absent : 422).
  */
 class VenueTravelRuleSettingInput
 {
+    /**
+     * Le planning dont on règle la règle de trajet, planning de saison compris ; nul ou absent : 422. Un plan inconnu ou
+     * d'un autre club est refusé en 422, même réponse.
+     */
+    #[Assert\Uuid]
+    #[Groups(['write'])]
+    public ?string $schedulePlanId = null;
+
     #[Assert\NotBlank]
-    #[Assert\Choice(callback: [VenueTravelRuleIntensity::class, 'values'])]
+    #[Assert\Choice(callback: [RuleIntensity::class, 'values'])]
     #[Groups(['write'])]
     public ?string $intensity = null;
 

@@ -17,7 +17,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 
 /**
  * SEC-07 non-regression: the cockpit write endpoints
- * (validate/reopen/generate/reorder/appearance/manual-edit) require
+ * (validate/rework/generate/reorder/appearance/manual-edit) require
  * a management membership (owner/admin), not merely an authenticated active
  * member. Benign today (every member is admin) but the boundary that keeps the
  * cockpit closed to the forthcoming non-management `coach` role.
@@ -43,7 +43,8 @@ final class ManagementRoleTest extends WebTestCase
     {
         return [
             ['POST', '/api/schedules/' . self::DUMMY_ID . '/validate'],
-            ['POST', '/api/schedules/' . self::DUMMY_ID . '/reopen'],
+            // Lot 6, PR 9 (revue de sécurité, F3) — « Retravailler » remplace « Rouvrir » : même surface que valider.
+            ['POST', '/api/schedules/' . self::DUMMY_ID . '/rework'],
             ['POST', '/api/schedules/' . self::DUMMY_ID . '/regenerate'],
             ['POST', '/api/schedules/' . self::DUMMY_ID . '/generate'],
             ['POST', '/api/teams/reorder'],
@@ -103,7 +104,7 @@ final class ManagementRoleTest extends WebTestCase
             // P2-53 RMM-8 PR-4 — le levier d'intensité de la règle de trajet est management-only : le
             // provider rend le résolu du défaut (jamais 404 sur la clé fixe), la requête atteint le
             // processor, qui 403 un membre non-management.
-            ['PUT', '/api/venue_travel_rule_settings/travelTime', '{"intensity":"MANDATORY"}'],
+            ['PUT', '/api/venue_travel_rule_settings/travelTime', '{"intensity":"HARD"}'],
         ];
     }
 
@@ -135,8 +136,6 @@ final class ManagementRoleTest extends WebTestCase
             ['POST', '/api/venues', '{"name":"NR Gym","source":"manual"}'],
             ['POST', '/api/constraints', '{"name":"NR","scope":"CLUB","family":"DAY","ruleType":"HARD","config":{"forbiddenDays":[6]},"isActive":true,"sortOrder":1}'],
             ['POST', '/api/calendar_entries', '{"kind":"event","title":"NR","startDate":"2027-01-10","endDate":"2027-01-10"}'],
-            ['POST', '/api/seasons', '{"name":"NR Saison","startDate":"2030-07-15","endDate":"2031-07-14"}'],
-            ['POST', '/api/team_period_overrides', '{"schedulePlanId":"' . $uuid . '","teamId":"' . $uuid . '"}'],
             // P2-53 RMM-8 — le CRUD de la matrice de trajet passe au data-provider géré (deux
             // uuids valides-en-forme atteignent le processor, qui 403 un non-management).
             ['POST', '/api/venue_travel_times', '{"venueAId":"' . $uuid . '","venueBId":"22222222-2222-4222-8222-222222222222","drivingMinutes":15}'],
@@ -204,7 +203,7 @@ final class ManagementRoleTest extends WebTestCase
         $scheduleId = json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? '';
         self::assertNotSame('', $scheduleId);
 
-        $editorToken = $this->addActiveMember($clubA, 'editor');
+        $editorToken = $this->addActiveMember($clubA, 'member');
         $this->client->request('DELETE', '/api/schedules/' . $scheduleId, [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $editorToken,
         ]);
@@ -215,7 +214,7 @@ final class ManagementRoleTest extends WebTestCase
     public function testNonManagementMemberIsForbiddenOnApiPlatformWrites(string $method, string $url, string $body): void
     {
         [, , $clubA] = $this->register('MGC');
-        $editorToken = $this->addActiveMember($clubA, 'editor');
+        $editorToken = $this->addActiveMember($clubA, 'member');
 
         $this->client->request($method, $url, [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $editorToken,
@@ -345,7 +344,7 @@ final class ManagementRoleTest extends WebTestCase
     public function testRenamingTheSeasonPlanIsManagementOnly(): void
     {
         [$adminToken, , $clubA] = $this->register('MGE');
-        $editorToken = $this->addActiveMember($clubA, 'editor');
+        $editorToken = $this->addActiveMember($clubA, 'member');
 
         // Le plan de la saison, tel que le frontend le lit.
         $this->client->request('GET', '/api/me', [], [], ['HTTP_AUTHORIZATION' => 'Bearer ' . $adminToken]);
@@ -390,7 +389,7 @@ final class ManagementRoleTest extends WebTestCase
     public function testNonManagementMemberIsForbidden(string $method, string $url): void
     {
         [, , $clubA] = $this->register('MGA');
-        $editorToken = $this->addActiveMember($clubA, 'editor');
+        $editorToken = $this->addActiveMember($clubA, 'member');
 
         $this->client->request($method, $url, [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $editorToken,

@@ -17,8 +17,12 @@ use App\Entity\User;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamLevel;
+use App\Plans\PlanComposition;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\ConfirmsStrongDeletionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -33,6 +37,8 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class TeamApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use ConfirmsStrongDeletionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -83,7 +89,8 @@ final class TeamApiTest extends WebTestCase
         self::assertSame('U11 Boys', $data['name']);
         self::assertSame('M', $data['gender']);
         self::assertSame(2, $data['sessionsPerWeek']);
-        self::assertTrue($data['isActive']);
+        // Lot 6, PR 4 (contrat §5) : la participation vit sur la ligne du plan, `isActive` n'est plus servi.
+        self::assertArrayNotHasKey('isActive', $data);
     }
 
     public function testTierOrderIsWritableOnCreate(): void
@@ -238,19 +245,25 @@ final class TeamApiTest extends WebTestCase
         self::assertSame('Updated Name', $data['name']);
         self::assertSame('F', $data['gender']);
         self::assertSame(3, $data['sessionsPerWeek']);
-        self::assertFalse($data['isActive']);
+        // Lot 6, PR 4 (contrat §5) : `isActive` envoyé est ignoré — ni servi, ni écrit ; l'équipe participe toujours au
+        // planning de saison (sa case est la ligne du plan, `PlanLinesApiTest`).
+        self::assertArrayNotHasKey('isActive', $data);
+        self::assertTrue((bool) $this->em->getConnection()->fetchOne(
+            'SELECT l.participates FROM plan_team l JOIN schedule_plan p ON p.id = l.schedule_plan_id WHERE l.team_id = ? AND p.type = \'SEASON\'',
+            [$team->getId()],
+        ), 'isActive envoyé ne décoche pas l\'équipe du planning de saison');
     }
 
     public function testDeleteTeam(): void
     {
         $client = $this->client;
-        $client->loginUser($this->user);
 
         $team = $this->createTeam('To Delete');
         $teamId = $team->getId();
 
-        $client->request('DELETE', \sprintf('/api/teams/%s', $teamId), [], [], [
-        ]);
+        // Lot 6, PR 2 — deux requêtes (l'annonce, puis la suppression confirmée) : un vrai JWT, pas `loginUser`.
+        $server = ['HTTP_AUTHORIZATION' => 'Bearer ' . self::getContainer()->get(JWTTokenManagerInterface::class)->create($this->user)];
+        $client->request('DELETE', \sprintf('/api/teams/%s', $teamId) . $this->confirmQueryFor($client, 'teams', $teamId, $server), [], [], $server);
 
         self::assertResponseStatusCodeSame(204);
 
@@ -272,9 +285,11 @@ final class TeamApiTest extends WebTestCase
         $otherTeam->setSportCategoryId($otherSportCategory->getId());
         $otherTeam->setPriorityTierId($this->priorityTier->getId());
         $otherTeam->setName('Other Club Team');
-        $otherTeam->setSessionsPerWeek(2);
         $otherTeam->setIsActive(true);
+        $this->ensureReferencedStructureOf($otherTeam);
         $this->em->persist($otherTeam);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($otherTeam->getSeasonId(), [$otherTeam->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         $ownTeam = $this->createTeam('Own Team');
@@ -414,7 +429,7 @@ final class TeamApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
         self::assertStringContainsString('Le nombre de séances par jour doit être compris entre 1 et 4.', $this->responseText());
         $this->em->clear();
-        self::assertSame(1, $this->em->getRepository(Team::class)->find($team->getId())?->getMaxSessionsPerDay());
+        self::assertSame(1, self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getMaxSessionsPerDay());
     }
 
     /** Une équipe créée sans le champ s'entraîne au plus une fois par jour ; avec le champ, la valeur est écrite et relue. */
@@ -487,12 +502,13 @@ final class TeamApiTest extends WebTestCase
         $schedule = (new Schedule)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName('Chargée')->setStatus(ScheduleStatus::COMPLETED);
         $this->linkSeededSchedule($schedule);
         $this->em->flush();
+        $this->ensureVenueRow($this->club->getId(), $this->club->getId(), $this->season->getId());
         foreach (['10:00', '18:00'] as $start) {
             $this->em->persist((new ScheduleSlotTemplate)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setScheduleId($schedule->getId())
                 ->setTeamId($team->getId())->setVenueId($this->club->getId())->setDayOfWeek(1)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90));
         }
         $this->em->flush();
-        $this->em->getConnection()->executeStatement('UPDATE season SET live_context_schedule_id = ? WHERE id = ?', [$schedule->getId(), $this->season->getId()]);
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$schedule->getId(), $this->season->getId()]);
 
         $this->putTeam($team, ['maxSessionsPerDay' => 1]);
 
@@ -573,6 +589,7 @@ final class TeamApiTest extends WebTestCase
         }
 
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $this->season->getId());
     }
 
     private function createClub(string $name = 'Test Club'): Club
@@ -613,6 +630,8 @@ final class TeamApiTest extends WebTestCase
         $clubUser->setRole('admin');
         $clubUser->setIsActive(true);
 
+        $this->ensureReferencedStructureOf($clubUser);
+
         $this->em->persist($clubUser);
         $this->em->flush();
     }
@@ -630,6 +649,7 @@ final class TeamApiTest extends WebTestCase
 
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return $season;
     }
@@ -640,6 +660,8 @@ final class TeamApiTest extends WebTestCase
         $sport->setName('Basketball');
         $sport->setSlug('basketball-' . uniqid());
         $sport->setIsActive(true);
+
+        $this->ensureReferencedStructureOf($sport);
 
         $this->em->persist($sport);
         $this->em->flush();
@@ -656,6 +678,8 @@ final class TeamApiTest extends WebTestCase
         $category->setName('U11');
         $category->setIsCustom(false);
         $category->setSortOrder(0);
+
+        $this->ensureReferencedStructureOf($category);
 
         $this->em->persist($category);
         $this->em->flush();
@@ -677,6 +701,8 @@ final class TeamApiTest extends WebTestCase
         $tier->setColor('#FF0000');
         $tier->setOrToolsWeight(100);
         $tier->setDefaultMinSessions(2);
+
+        $this->ensureReferencedStructureOf($tier);
 
         $this->em->persist($tier);
         $this->em->flush();
@@ -727,10 +753,11 @@ final class TeamApiTest extends WebTestCase
         $team->setSportCategoryId($this->sportCategory->getId());
         $team->setPriorityTierId($this->priorityTier->getId());
         $team->setName($name);
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
 
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;

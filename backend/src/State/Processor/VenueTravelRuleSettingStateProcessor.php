@@ -8,10 +8,10 @@ use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProcessorInterface;
 use App\ApiResource\VenueTravelRuleSettingResource;
 use App\Dto\VenueTravelRuleSettingInput;
-use App\Entity\VenueTravelRuleSetting;
-use App\Enum\VenueTravelRuleIntensity;
-use App\Repository\VenueTravelRuleSettingRepository;
-use App\Service\ManagementAccessGuard;
+use App\Entity\ImplicitRuleSetting;
+use App\Enum\RuleIntensity;
+use App\Repository\ImplicitRuleSettingRepository;
+use App\Service\ScheduleConstraintBuilder;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use Doctrine\ORM\EntityManagerInterface;
@@ -20,23 +20,29 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 /**
- * Upsert (PUT) du levier de trajet — SINGLETON par club+saison (P2-53 RMM-8 PR-4).
+ * Upsert (PUT) du levier de trajet d'un plan (lot 9) : la ligne `travelTime` des réglages de règles du plan nommé par
+ * `schedulePlanId`, sinon du planning de saison. Régler un plan ne touche aucun autre plan.
  *
- * Écriture = management (403 AVANT le 409 de saison archivée, idiome AbstractStateProcessor).
- * L'intensité n'accepte que OFF|PREFERRED|MANDATORY ({@see VenueTravelRuleIntensity}) ; toute autre
- * valeur rend 422. Battement toléré (0-60) et temps par défaut (1-120) bornés par le DTO.
+ * Écriture = management, refusée au Membre par le contrôle central (`ClubAccessListener`) avant
+ * le 409 de saison archivée (la saison de la requête, puis celle du plan nommé).
+ * L'intensité n'accepte que OFF|PREFERRED|HARD ({@see RuleIntensity}) ; toute autre
+ * valeur rend 422. Battement toléré (0-60) et temps par défaut (1-120) bornés par le DTO. Un plan inconnu, d'un autre
+ * club ou d'une autre saison que celle de la requête rend le même 422 : son existence ne se devine pas.
  *
  * @implements ProcessorInterface<mixed, VenueTravelRuleSettingResource>
  */
 final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
 {
+    use AssertsSchedulePlanExistsTrait;
+
+    private const string UNKNOWN_PLAN = 'Ce planning n\'existe plus — rechargez la page.';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
-        private readonly VenueTravelRuleSettingRepository $repository,
+        private readonly ImplicitRuleSettingRepository $repository,
         private readonly SeasonResolver $seasonResolver,
         private readonly SeasonAccessGuard $seasonAccessGuard,
-        private readonly ManagementAccessGuard $managementAccessGuard,
     ) {}
 
     public function process(mixed $data, Operation $operation, array $uriVariables = [], array $context = []): VenueTravelRuleSettingResource
@@ -48,8 +54,6 @@ final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
         }
         $request = $this->requestStack->getCurrentRequest();
 
-        // SEC-07 — management (403) AVANT saison archivée (409) : l'autorisation gagne.
-        $this->managementAccessGuard->assertManager();
         $this->seasonAccessGuard->assertWritable($request);
 
         [$clubId, $seasonId] = $this->resolveScope();
@@ -59,27 +63,42 @@ final class VenueTravelRuleSettingStateProcessor implements ProcessorInterface
 
         \assert($data instanceof VenueTravelRuleSettingInput);
 
-        $intensity = VenueTravelRuleIntensity::tryFrom($data->intensity ?? '')
-            ?? throw new UnprocessableEntityHttpException(\sprintf('« %s » n\'est pas une intensité connue. Valeurs acceptées : %s.', $data->intensity ?? '(absente)', implode(', ', VenueTravelRuleIntensity::values())));
+        $planId = $this->requiredPlan($data->schedulePlanId);
+        $this->assertSchedulePlanExists($this->entityManager, $planId);
+        $planSeasonId = $this->entityManager->getConnection()->fetchOne(
+            'SELECT season_id FROM schedule_plan WHERE id = :pid AND club_id = :club',
+            ['pid' => $planId, 'club' => $clubId],
+        );
+        if (!\is_string($planSeasonId)) {
+            throw new UnprocessableEntityHttpException(self::UNKNOWN_PLAN);
+        }
+        $this->seasonAccessGuard->assertWritable($request, $planSeasonId);
+        if ($planSeasonId !== $seasonId) {
+            throw new UnprocessableEntityHttpException(self::UNKNOWN_PLAN);
+        }
 
-        $entity = $this->repository->findOneByClubSeason($clubId, $seasonId)
-            ?? (new VenueTravelRuleSetting)
-                ->setClubId($clubId)
-                ->setSeasonId($seasonId);
+        $intensity = RuleIntensity::tryFrom($data->intensity ?? '')
+            ?? throw new UnprocessableEntityHttpException(\sprintf('« %s » n\'est pas une intensité connue. Valeurs acceptées : %s.', $data->intensity ?? '(absente)', implode(', ', RuleIntensity::values())));
+
+        $entity = $this->repository->travelRuleOfPlan($clubId, $seasonId, $planId);
+        // Un champ omis garde la valeur rangée (les défauts à la création).
+        $current = $entity instanceof ImplicitRuleSetting ? $entity->travelRuleValues() : ScheduleConstraintBuilder::TRAVEL_DEFAULTS;
+        $tolerance = $data->toleranceMinutes ?? $current['toleranceMinutes'];
+        $default = $data->defaultMinutes ?? $current['defaultMinutes'];
+        $entity ??= (new ImplicitRuleSetting)
+            ->setClubId($clubId)
+            ->setSeasonId($seasonId)
+            ->setSchedulePlanId($planId)
+            ->setRuleKeyValue(ImplicitRuleSetting::TRAVEL_KEY);
         $entity->setIntensity($intensity);
-        // Battement toléré (0-60) et temps par défaut (1-120) : bornes déjà validées par le DTO ;
-        // un champ omis retombe sur le défaut existant de l'entité (20 à la création).
-        if (null !== $data->toleranceMinutes) {
-            $entity->setToleranceMinutes($data->toleranceMinutes);
-        }
-        if (null !== $data->defaultMinutes) {
-            $entity->setDefaultMinutes($data->defaultMinutes);
-        }
+        $entity->setParams(ImplicitRuleSetting::travelParams($tolerance, $default));
 
-        $this->entityManager->persist($entity);
-        $this->entityManager->flush();
+        $this->rejectingConcurrentPlanDeletion(function () use ($entity): void {
+            $this->entityManager->persist($entity);
+            $this->entityManager->flush();
+        });
 
-        return VenueTravelRuleSettingResource::from($intensity, $entity->getToleranceMinutes(), $entity->getDefaultMinutes(), false);
+        return VenueTravelRuleSettingResource::from($intensity, $tolerance, $default, false);
     }
 
     /**

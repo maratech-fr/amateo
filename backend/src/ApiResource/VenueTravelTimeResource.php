@@ -11,6 +11,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\VenueTravelTimeInput;
 use App\Entity\VenueTravelTime;
 use App\State\Processor\VenueTravelTimeStateProcessor;
@@ -27,6 +30,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Put,
 ], input: VenueTravelTimeInput::class, paginationEnabled: true, paginationItemsPerPage: 50, provider: VenueTravelTimeStateProvider::class, processor: VenueTravelTimeStateProcessor::class)]
 #[ApiFilter(SearchFilter::class, properties: ['seasonId' => 'exact'])]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class VenueTravelTimeResource
 {
     #[Groups(['read'])]
@@ -61,15 +65,18 @@ class VenueTravelTimeResource
     #[Groups(['read'])]
     public ?string $walkingSource = null;
 
-    public static function fromEntity(VenueTravelTime $entity): self
+    /**
+     * Le temps de la saison entre deux gymnases, nommés par l'appelant (rangés plus petit identifiant d'abord).
+     */
+    public static function fromEntity(VenueTravelTime $entity, string $venueAId, string $venueBId): self
     {
         $dto = new self;
         $dto->id = $entity->getId();
         $dto->version = $entity->getVersion();
         $dto->createdAt = $entity->getCreatedAt();
         $dto->updatedAt = $entity->getUpdatedAt();
-        $dto->venueAId = $entity->getVenueAId();
-        $dto->venueBId = $entity->getVenueBId();
+        $dto->venueAId = $venueAId;
+        $dto->venueBId = $venueBId;
         $dto->drivingMinutes = $entity->getDrivingMinutes();
         $dto->walkingMinutes = $entity->getWalkingMinutes();
         $dto->drivingSource = $entity->getDrivingSource()?->value;

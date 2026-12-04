@@ -9,10 +9,12 @@ import { generateCreatedVersion } from "./lib/generateCreatedVersion";
 import { registerLongAction, unregisterLongAction } from "@/shared/lib/longActionAbort";
 import { exportScopeToken } from "./lib/exportScopeToken";
 import { isScheduleStreamConnected, useScheduleStream } from "./lib/scheduleStream";
+import { useMe } from "@/shared/session/queries";
 import { toast } from "@/shared/stores/toastStore";
 
 import type { LockLevel, MutualizeAtCaseBody, MutualizeBody, PlaceSlotBody, SlotMovePatch, SwapBody } from "./api";
-import { EngineTimeoutError, GenerationInProgressError, MoveRejectedError, MutualizationRefusedError, OverlaysExistError, SlotEditError, TargetLockedError, VerdictAbandonedError } from "./api";
+import { ChangesToConfirmError, EngineTimeoutError, GenerationInProgressError, MoveRejectedError, MutualizationRefusedError, SlotEditError, TargetLockedError, VerdictAbandonedError } from "./api";
+import { PLANNING_TEXTS } from "./texts";
 import * as planningApi from "./api";
 
 /**
@@ -161,6 +163,20 @@ export function useStructureHash(planId: string | null) {
   });
 }
 
+/**
+ * Lot 5 — ce qui attend la validation du planning de saison (`GET /schedule_plans/{id}/pending-changes`). `planId` nul
+ * désarme la query. Rafraîchie après « Retravailler », « Charger » et « Valider » (invalidation `pending-changes`) ;
+ * une saisie du Wizard se voit au retour sur l'écran (`staleTime` court).
+ */
+export function usePendingChanges(planId: string | null) {
+  return useQuery({
+    queryKey: ["pending-changes", planId],
+    queryFn: () => planningApi.getPendingChanges(planId as string),
+    enabled: null !== planId,
+    staleTime: 5_000,
+  });
+}
+
 export function useDiagnostics(scheduleId: string | null) {
   return useQuery({
     queryKey: ["diagnostics", scheduleId],
@@ -204,20 +220,14 @@ export function useValidateImpact(scheduleId: string | null) {
   });
 }
 
-// Reference data (names + grouping). Long-lived — rarely changes within a session.
-export function useTeams() {
-  return useQuery({ queryKey: ["teams"], queryFn: planningApi.getTeams, staleTime: 300_000 });
-}
-
-export function useVenues() {
-  return useQuery({ queryKey: ["venues"], queryFn: planningApi.getVenues, staleTime: 300_000 });
-}
-
-/** Cf. `getTrainingSlots` : la couche de la version affichée, jamais celle de la saison par défaut. */
+/** Cf. `getTrainingSlots` : la couche de la version affichée ; `null` = le planning de saison de la saison de travail. */
 export function useTrainingSlots(schedulePlanId: string | null) {
+  const seasonPlanId = useMe().data?.seasonPlan?.id;
+  const planId = schedulePlanId ?? seasonPlanId;
   return useQuery({
-    queryKey: ["training-slots", schedulePlanId],
-    queryFn: () => planningApi.getTrainingSlots(schedulePlanId),
+    queryKey: ["training-slots", schedulePlanId, planId],
+    queryFn: () => planningApi.getTrainingSlots(planId as string),
+    enabled: undefined !== planId,
     staleTime: 300_000,
   });
 }
@@ -228,14 +238,13 @@ export function useTrainingSlots(schedulePlanId: string | null) {
  * écritures invalident aussi ; fraîcheur par défaut.
  */
 export function useVenueOccupancies(schedulePlanId: string | null) {
+  const seasonPlanId = useMe().data?.seasonPlan?.id;
+  const planId = schedulePlanId ?? seasonPlanId;
   return useQuery({
-    queryKey: ["venue-occupancies", schedulePlanId ?? "season"],
-    queryFn: () => planningApi.getVenueOccupancies(schedulePlanId),
+    queryKey: ["venue-occupancies", schedulePlanId ?? "season", planId],
+    queryFn: () => planningApi.getVenueOccupancies(planId as string),
+    enabled: undefined !== planId,
   });
-}
-
-export function useCoaches() {
-  return useQuery({ queryKey: ["coaches"], queryFn: planningApi.getCoaches, staleTime: 300_000 });
 }
 
 /** Club constraints — the slot wrap (F1) composes the applicable ones client-side. */
@@ -245,14 +254,6 @@ export function useConstraints() {
 
 export function useCategories() {
   return useQuery({ queryKey: ["categories"], queryFn: planningApi.getCategories, staleTime: 300_000 });
-}
-
-export function useTeamCoaches() {
-  return useQuery({ queryKey: ["team_coaches"], queryFn: planningApi.getTeamCoaches, staleTime: 300_000 });
-}
-
-export function useCoachPlayers() {
-  return useQuery({ queryKey: ["coach_player_memberships"], queryFn: planningApi.getCoachPlayers, staleTime: 300_000 });
 }
 
 /**
@@ -283,7 +284,7 @@ export function useLockSlot() {
       void queryClient.invalidateQueries({ queryKey: ["socle-deviation"] });
     },
     // Un verrouillage qui échoue (moteur/réseau) restait MUET : le cadenas ne bougeait pas
-    // sans un mot. On remonte le motif du serveur (patron useReopenSchedule/useRegenerate), et la liste
+    // sans un mot. On remonte le motif du serveur (patron useRegenerate), et la liste
     // des versions est relue : un refus « version plus chargée » regrise l'écran (deux onglets).
     onError: (error) => {
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
@@ -547,6 +548,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * generic "planning" (founder feedback 2026-07-18).
  */
 export function useScheduleExport(scheduleId: string | null, exportName: string | null = null) {
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState<ExportFormat | null>(null);
 
   const run = useCallback(
@@ -568,7 +570,7 @@ export function useScheduleExport(scheduleId: string | null, exportName: string 
         // a single, shared export URL, so only download once it matches THIS request's scope +
         // coach choice — guards against another in-flight export (other tab/scope/choice) whose
         // 'completed' + URL we'd otherwise grab. Le jeton DOIT refléter EXACTEMENT le nom de
-        // fichier que le back écrit (`PdfGenerator::generate`), sinon le polling expire.
+        // fichier que le back écrit (`PdfGenerator::renderPending`), sinon le polling expire.
         const scopeToken = exportScopeToken(venueId, showCoaches, showOccupancies);
         const deadline = Date.now() + EXPORT_TIMEOUT_MS;
         for (;;) {
@@ -580,6 +582,8 @@ export function useScheduleExport(scheduleId: string | null, exportName: string 
           const url = schedule.pdfExportUrl;
           if ("completed" === schedule.pdfExportStatus && null != url && url.endsWith(scopeToken)) {
             download(url, `${fileBase}.${format}`);
+            // Le crédit du PDF se prend à la livraison (worker) : le solde se relit.
+            void queryClient.invalidateQueries({ queryKey: ["me"] });
             return;
           }
         }
@@ -589,22 +593,35 @@ export function useScheduleExport(scheduleId: string | null, exportName: string 
         setBusy(null);
       }
     },
-    [scheduleId, busy, exportName],
+    [scheduleId, busy, exportName, queryClient],
   );
 
   return { run, busy };
 }
 
-/** Lock a COMPLETED schedule → VALIDATED (read-only). */
+/**
+ * Lot 5 — la liste de ce qui change a bougé depuis l'annonce : l'annonce se relit (le dialogue reste ouvert), le toast
+ * le dit. Tout autre échec garde le message du serveur.
+ */
+function changesToConfirmFeedback(queryClient: QueryClient, error: unknown): void {
+  if (error instanceof ChangesToConfirmError) {
+    void queryClient.invalidateQueries({ queryKey: ["validate-impact"] });
+    void queryClient.invalidateQueries({ queryKey: ["pending-impact"] });
+    toast.error(PLANNING_TEXTS.changesToConfirmAgain);
+    return;
+  }
+  void errorMessage(error).then((message) => toast.error(message));
+}
+
+/** Lock a COMPLETED schedule → VALIDATED (read-only). No token, no period plan deleted (ADR-0008). */
 export function useValidateSchedule() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, confirmDeleteOverlays }: { id: string; confirmDeleteOverlays?: boolean }) => planningApi.validateSchedule(id, { confirmDeleteOverlays }),
+    mutationFn: ({ id }: { id: string }) => planningApi.validateSchedule(id),
+    onError: (error) => changesToConfirmFeedback(queryClient, error),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
-      // Valider peut SUPPRIMER les plans secondaires (confirmDeleteOverlays) — même
-      // destruction serveur que rouvrir, qui l'invalide déjà. Sans ça le cockpit
-      // continue d'afficher des périodes dont l'overlay n'existe plus.
+      // Le cockpit relit le calendrier : l'état des périodes suit la version en vigueur.
       void queryClient.invalidateQueries({ queryKey: ["calendar-entries"] });
       // Le radar dérive désormais du POINTEUR, que ce geste déplace : ses conflits ET
       // son `seasonPlanChosen` changent. L'ancienne baseline était auto-posée et
@@ -614,36 +631,68 @@ export function useValidateSchedule() {
       // Validating moves the plan's pointer (surfaced on /me.seasonPlan), which
       // unlocks matches + secondary plans — refresh it so the home screen follows.
       void queryClient.invalidateQueries({ queryKey: ["me"] });
+      // Lot 5 : la version validée devient la référence de ce qui attend la validation.
+      void queryClient.invalidateQueries({ queryKey: ["pending-changes"] });
+      // Une doléance reçue avant un froid validé porte la mention.
+      void queryClient.invalidateQueries({ queryKey: ["coach-wishes"] });
     },
   });
 }
 
-/** Reopen the version the plan points at → editable again. Accepts the overlay-delete confirm flag. */
-export function useReopenSchedule() {
+/**
+ * Lot 5 — ce que change « Ne pas retravailler le planning » (`GET /schedule_plans/{id}/pending-impact`), contrôle
+ * d'incohérences compris. Armé (planId non nul) seulement quand le dialogue est ouvert ; `staleTime: 0` : la liste
+ * confirmée doit être celle du moment.
+ */
+export function usePendingImpact(planId: string | null) {
+  return useQuery({
+    queryKey: ["pending-impact", planId],
+    queryFn: () => planningApi.getPendingImpact(planId as string),
+    enabled: null !== planId,
+    staleTime: 0,
+  });
+}
+
+/** Lot 5 — « Ne pas retravailler le planning » : la version en vigueur adopte ce qui attend, sans régénérer. */
+export function useApplyPendingChanges() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, confirmDeleteOverlays }: { id: string; confirmDeleteOverlays?: boolean }) =>
-      planningApi.reopenSchedule(id, { confirmDeleteOverlays }),
-    // Hook-level = unmount-safe. OverlaysExistError is UI state (escalation
-    // dialog, handled by the caller's mutate-level onError); everything else
-    // toasts here so a failure is never silent.
+    mutationFn: ({ planId, confirmChanges }: { planId: string; confirmChanges: string }) => planningApi.applyPendingChanges(planId, confirmChanges),
     onError: (error) => {
-      if (!(error instanceof OverlaysExistError)) {
-        toast.error("Réouverture impossible");
+      changesToConfirmFeedback(queryClient, error);
+      // Tout autre refus (dont `work_version_open`, ouverte dans un autre onglet) : l'écran relit ce qui attend et les
+      // versions, pour que le bandeau suive l'état du serveur.
+      if (!(error instanceof ChangesToConfirmError)) {
+        void queryClient.invalidateQueries({ queryKey: ["pending-changes"] });
+        void queryClient.invalidateQueries({ queryKey: ["schedules"] });
       }
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["schedules"] });
-      void queryClient.invalidateQueries({ queryKey: ["calendar-entries"] });
-      // Rouvrir DÉPOINTE le plan (inv. 2), donc /me.seasonPlan.chosenScheduleId
-      // passe à null — et c'est lui qui verrouille le module matchs côté client.
-      // Sans ça, useMe (staleTime 60 s) laisse l'onglet Matchs ouvert pendant une
-      // minute alors que le serveur refuse déjà les écritures (SocleGuard, 409).
-      void queryClient.invalidateQueries({ queryKey: ["me"] });
-      // Même raison que pour la validation : le radar dérive du pointeur, qui vient
-      // de tomber — ses conflits deviennent « impact non évalué ».
-      void queryClient.invalidateQueries({ queryKey: ["entry-conflicts"] });
+      // Le coach des séances en vigueur change : le planning, le
+      // cockpit, les conflits et ce qui attend se relisent.
+      for (const key of ["schedules", "slots", "calendar-entries", "entry-conflicts", "training", "me", "pending-changes", "coach-wishes"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
+  });
+}
+
+/**
+ * « Retravailler » le planning en vigueur, de saison (lot 5) ou de période (lot 6) : une version de travail naît de la version en vigueur et devient la
+ * chargée ; le pointeur ne bouge pas. Le refus du serveur est dit tel quel.
+ */
+export function useReworkSchedule() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => planningApi.reworkSchedule(id),
+    // La liste des versions est RELUE avant de rendre la main : l'appelant sélectionne la version de travail née du
+    // geste, et une liste périmée (sans elle) ferait retomber l'atterrissage sur la version en vigueur. TanStack attend
+    // la promesse de ce `onSuccess` avant les rappels du `mutate`.
+    onSuccess: async () => {
+      void queryClient.invalidateQueries({ queryKey: ["pending-changes"] });
+      await queryClient.invalidateQueries({ queryKey: ["schedules"] });
+    },
+    onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
   });
 }
 
@@ -657,41 +706,26 @@ export function useDeleteSchedule() {
 }
 
 /**
- * planning-versions "Charger cette version": reload a version's context (restore
- * its structure, re-point the ★) WITHOUT solving — no new version is created, the
- * source version's plan is shown as-is. Returns the loaded version's id so the
- * caller selects it.
+ * « Charger cette version », tout plan : les réglages du plan reviennent à ceux de la version, qui
+ * devient la version chargée (★), SANS générer. Les réglages des équipes et des gymnases ont pu bouger
+ * (rang, catégorie, niveau, gymnase imposé, « divisible ») : on rafraîchit la liste des versions et
+ * chaque famille de référence en cache (Wizard compris, staleTime 300 s). Le motif d'un refus serveur
+ * (409/404) est toasté plutôt qu'un échec anonyme.
  */
-export function useRegenerateFromVersion() {
+export function useLoadVersion() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => planningApi.regenerateFromVersion(id),
+    mutationFn: (id: string) => planningApi.loadVersion(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
-      // The restore replaced the WHOLE structure — refresh every cached family
-      // (wizard + the planning reference lists, all staleTime 300 s).
       void queryClient.invalidateQueries({ queryKey: ["wizard"] });
-      for (const key of ["teams", "venues", "coaches", "categories", "priority_tiers"]) {
+      void queryClient.invalidateQueries({ queryKey: ["pending-changes"] });
+      // Équipes, gymnases, coachs et leurs liens : la même clé pour tous les écrans (`shared/structure/`).
+      void queryClient.invalidateQueries({ queryKey: ["structure"] });
+      for (const key of ["categories", "priority_tiers"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     },
-    // Surface the backend's reason (409: "pas de photo de structure", or a
-    // generation in flight) instead of a generic flash.
-    onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
-  });
-}
-
-/**
- * V1bis — « Charger » pour une version de PÉRIODE : pose ses verrous comme les données EN COURS
- * de son plan (le serveur pose le pointeur), SANS générer. `isLockSource` bascule sur la version
- * chargée → on rafraîchit la liste des versions. Le motif d'un refus serveur (409/404) est toasté
- * plutôt qu'un échec anonyme, comme ses sœurs de régénération.
- */
-export function useLoadLocks() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => planningApi.loadLocks(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["schedules"] }),
     onError: (error) => void errorMessage(error).then((message) => toast.error(message)),
   });
 }

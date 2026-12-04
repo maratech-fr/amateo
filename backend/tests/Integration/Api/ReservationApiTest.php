@@ -8,6 +8,7 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
@@ -15,15 +16,17 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -36,6 +39,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ReservationApiTest extends WebTestCase
 {
     use CreatesPeriodPlanTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const VENUE = '22222222-2222-4222-8222-222222222222';
@@ -52,12 +56,15 @@ final class ReservationApiTest extends WebTestCase
 
     private string $token;
 
+    /** Le planning de saison : le planning visé se nomme, planning de saison compris (lot 6, PR 8c). */
+    private string $seasonPlanId = '';
+
     public function testCreateListAndDeleteBaseReservation(): void
     {
         $id = $this->post(null);
         self::assertResponseStatusCodeSame(201);
 
-        // Base listing (no schedulePlanId) returns the base reservation.
+        // The season plan listing returns the base reservation.
         $this->get(null);
         self::assertResponseIsSuccessful();
         self::assertCount(1, $this->members());
@@ -80,7 +87,7 @@ final class ReservationApiTest extends WebTestCase
         // pin — else findBaseSlotTemplates re-injects it forever.
         $start = new DateTimeImmutable('20:30');
         $reservation = (new Reservation)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setTeamId('11111111-1111-4111-8111-111111111111')
             ->setVenueId('22222222-2222-4222-8222-222222222222')
             ->setDayOfWeek(2)->setStartTime($start)->setDurationMinutes(120);
@@ -112,7 +119,7 @@ final class ReservationApiTest extends WebTestCase
         $this->get($planId);
         self::assertCount(1, $this->members());
 
-        // Not visible on the base plan (schedulePlanId IS NULL).
+        // Not visible on the season plan.
         $this->get(null);
         self::assertCount(0, $this->members());
     }
@@ -248,6 +255,10 @@ final class ReservationApiTest extends WebTestCase
         self::assertSame(422, $this->postTeam($t1->getId(), 3, '18:00', null), 'socle : R=0, refusé');
 
         $planId = $this->createPeriodPlan($this->club->getId(), $this->season->getId());
+        // Une période de vacances ne coche d'office que le Fanion et les équipes importantes : on coche t1, sinon sa
+        // réservation serait refusée pour une autre raison (équipe décochée, lot 6 PR 8d).
+        self::getContainer()->get(PlanComposition::class)->lineOf($planId, $t1->getId())->setParticipating(true);
+        $this->em->flush();
         self::assertSame(201, $this->postTeam($t1->getId(), 3, '18:00', $planId), 'période sans bloc : R=1, passé');
     }
 
@@ -396,7 +407,7 @@ final class ReservationApiTest extends WebTestCase
     {
         // Un créneau LIBRE (teamId null) n'a pas de coach à faire arriver en retard : 422.
         $free = (new Reservation)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setTeamId(null)->setLabel('Loto du club')
             ->setVenueId(self::VENUE)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(90);
         $this->em->persist($free);
@@ -473,6 +484,11 @@ final class ReservationApiTest extends WebTestCase
         $this->season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($this->season);
         $this->em->flush();
+        $this->seasonPlanId = SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+        // L'équipe et le gymnase que les réservations du décor désignent.
+        $this->ensureTeamRow('11111111-1111-4111-8111-111111111111', $this->club->getId(), $this->season->getId());
+        $this->ensureVenueRow(self::VENUE, $this->club->getId(), $this->season->getId());
+        $container->get(PlanComposition::class)->ensureLines($this->season->getId());
 
         $this->token = $container->get(JWTTokenManagerInterface::class)->create($this->user);
     }
@@ -480,7 +496,7 @@ final class ReservationApiTest extends WebTestCase
     private function makeTeamReservation(): Reservation
     {
         $reservation = (new Reservation)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setTeamId('11111111-1111-4111-8111-111111111111')
             ->setVenueId(self::VENUE)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(90);
         $this->em->persist($reservation);
@@ -501,12 +517,18 @@ final class ReservationApiTest extends WebTestCase
         $season->setClubId($other->getId())->setName('2025-2026');
         $season->setStartDate(new DateTimeImmutable('2025-09-01'))->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
+        // L'équipe et le gymnase de l'autre club, les siens (une ligne ne désigne jamais l'objet d'un autre club).
+        $otherTeamId = $this->makeUuid();
+        $otherVenueId = $this->makeUuid();
+        $this->ensureTeamRow($otherTeamId, $other->getId(), $season->getId());
+        $this->ensureVenueRow($otherVenueId, $other->getId(), $season->getId());
         $reservation = (new Reservation)
-            ->setClubId($other->getId())->setSeasonId($season->getId())
-            ->setTeamId('11111111-1111-4111-8111-111111111111')
-            ->setVenueId(self::VENUE)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(90);
+            ->setClubId($other->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
+            ->setTeamId($otherTeamId)
+            ->setVenueId($otherVenueId)->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:30'))->setDurationMinutes(90);
         $this->em->persist($reservation);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
         // Restaure la portée tenant du test (le client rejoue le JWT de ce club).
         $this->scopeGucToClub($this->club->getId());
 
@@ -539,10 +561,10 @@ final class ReservationApiTest extends WebTestCase
             ->setStartDate(new DateTimeImmutable($entryStart))->setEndDate(new DateTimeImmutable($entryEnd));
         $this->em->persist($entry);
         $constraint = (new Constraint)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
             ->setName($title)
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId(self::VENUE)
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $closureStart, 'endDate' => $closureEnd]);
         $this->em->persist($constraint);
@@ -570,10 +592,12 @@ final class ReservationApiTest extends WebTestCase
      */
     private function mask(string $schedulePlanId, array $dayOverrides): void
     {
-        $override = (new VenuePeriodOverride)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($schedulePlanId)->setVenueId(self::VENUE)
-            ->setDayOverrides($dayOverrides);
+        // Le gymnase existe : le plan né a déjà sa ligne, le masque s'y pose.
+        $override = $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $schedulePlanId, 'venueId' => self::VENUE])
+            ?? (new PlanVenue)
+                ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+                ->setSchedulePlanId($schedulePlanId)->setVenueId(self::VENUE);
+        $override->setDayOverrides($dayOverrides);
         $this->em->persist($override);
         $this->em->flush();
     }
@@ -594,6 +618,9 @@ final class ReservationApiTest extends WebTestCase
      */
     private function postBody(array $body, ?string $token = null): int
     {
+        if (\array_key_exists('schedulePlanId', $body)) {
+            $body['schedulePlanId'] ??= $this->seasonPlanId;
+        }
         $this->client->request('POST', '/api/reservations', [], [], $this->headers($token), json_encode($body, \JSON_THROW_ON_ERROR));
 
         return $this->client->getResponse()->getStatusCode();
@@ -618,7 +645,7 @@ final class ReservationApiTest extends WebTestCase
         $cu = new ClubUser;
         $cu->setClubId($this->club->getId());
         $cu->setUserId($viewer->getId());
-        $cu->setRole('viewer');
+        $cu->setRole('member');
         $cu->setIsActive(true);
         $this->em->persist($cu);
         $this->em->flush();
@@ -626,7 +653,7 @@ final class ReservationApiTest extends WebTestCase
         return $container->get(JWTTokenManagerInterface::class)->create($viewer);
     }
 
-    /** $schedulePlanId : null = réservation de BASE ; set = propre à ce plan (lot C3). */
+    /** $schedulePlanId : null = réservation du planning de saison ; set = propre à ce plan (lot C3). */
     private function post(?string $schedulePlanId): string
     {
         $this->client->request('POST', '/api/reservations', [], [], $this->headers(), json_encode([
@@ -635,7 +662,7 @@ final class ReservationApiTest extends WebTestCase
             'dayOfWeek' => 2,
             'startTime' => '20:30',
             'durationMinutes' => 120,
-            'schedulePlanId' => $schedulePlanId,
+            'schedulePlanId' => $schedulePlanId ?? $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
 
         return (string) (json_decode((string) $this->client->getResponse()->getContent(), true)['id'] ?? '');
@@ -643,7 +670,7 @@ final class ReservationApiTest extends WebTestCase
 
     private function get(?string $schedulePlanId): void
     {
-        $query = null !== $schedulePlanId ? '?schedulePlanId=' . $schedulePlanId : '';
+        $query = '?schedulePlanId=' . ($schedulePlanId ?? $this->seasonPlanId);
         $this->client->request('GET', '/api/reservations' . $query, [], [], $this->headers());
     }
 
@@ -652,9 +679,10 @@ final class ReservationApiTest extends WebTestCase
         $team = (new Team)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId($this->makeUuid())->setPriorityTierId(3)
-            ->setName('T' . substr($this->makeUuid(), 0, 6))
-            ->setSessionsPerWeek($sessionsPerWeek)->setIsActive(true);
+            ->setName('T' . substr($this->makeUuid(), 0, 6))->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => $sessionsPerWeek]]);
         $this->em->flush();
 
         return $team;
@@ -667,12 +695,12 @@ final class ReservationApiTest extends WebTestCase
     {
         $block = (new SharedTrainingBlock)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId($planId)->setCommonSessions($commonSessions);
+            ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setCommonSessions($commonSessions);
         $this->em->persist($block);
         foreach ($teams as $team) {
             $member = (new SharedTrainingBlockTeam)
                 ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-                ->setSchedulePlanId($planId)->setBlockId($block->getId())->setTeamId($team->getId());
+                ->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setBlockId($block->getId())->setTeamId($team->getId());
             $this->em->persist($member);
         }
         $this->em->flush();
@@ -684,7 +712,7 @@ final class ReservationApiTest extends WebTestCase
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setTeamId($teamId)->setVenueId(self::VENUE)
             ->setDayOfWeek($dayOfWeek)->setStartTime(new DateTimeImmutable($startTime))
-            ->setDurationMinutes(90)->setSchedulePlanId($schedulePlanId);
+            ->setDurationMinutes(90)->setSchedulePlanId($schedulePlanId ?? SeasonPlanOf::id(self::getContainer(), $this->season->getId()));
         $this->em->persist($reservation);
         $this->em->flush();
 
@@ -713,7 +741,7 @@ final class ReservationApiTest extends WebTestCase
             'dayOfWeek' => $dayOfWeek,
             'startTime' => $startTime,
             'durationMinutes' => 90,
-            'schedulePlanId' => $schedulePlanId,
+            'schedulePlanId' => $schedulePlanId ?? $this->seasonPlanId,
         ], \JSON_THROW_ON_ERROR));
 
         return $this->client->getResponse()->getStatusCode();

@@ -1,4 +1,4 @@
-import type { Team, TeamPayload } from "../api";
+import type { Team, TeamPayload } from "@/shared/structure/teams";
 
 /**
  * Construit le PUT COMPLET d'une équipe à partir de son état serveur + un patch (jamais un patch
@@ -15,7 +15,6 @@ export function payload(team: Team, patch: Partial<TeamPayload>): TeamPayload {
     level: team.level,
     sessionsPerWeek: team.sessionsPerWeek,
     maxSessionsPerDay: team.maxSessionsPerDay,
-    isActive: team.isActive,
     isCtc: team.isCtc,
     ctcPartner: team.ctcPartner,
     ...patch,

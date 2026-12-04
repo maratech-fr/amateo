@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Service\Geo\VenueGeoCheck;
-use App\Service\ManagementAccessGuard;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -24,13 +26,13 @@ use Symfony\Component\Routing\Attribute\Route;
  * côté serveur, le front l'AFFICHE sans rien recalculer.
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
 final class VenueGeoCheckController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
 
     public function __construct(
         private readonly VenueGeoCheck $venueGeoCheck,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly RequestStack $requestStack,
     ) {}
 
@@ -39,8 +41,6 @@ final class VenueGeoCheckController extends AbstractController
     #[Route('/api/venues/geo-check', name: 'api_venues_geo_check', methods: ['GET'], priority: 10)]
     public function __invoke(Request $request): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         $clubId = $this->resolveCurrentClubId($this->requestStack);
         $seasonId = $request->attributes->get('_season_id') ?? $request->headers->get('X-Season-Id');
         if (null === $clubId || !\is_string($seasonId) || '' === $seasonId) {

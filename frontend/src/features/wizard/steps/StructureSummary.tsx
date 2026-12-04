@@ -6,10 +6,12 @@ import { EmptyHint } from "@/shared/components/ui/empty-hint";
 import { groupTeamsByTier, tierGroupLabel } from "@/shared/lib/teamTiers";
 import { cn } from "@/shared/lib/utils";
 
-import type { Team } from "../api";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
 import { coachMeta, orderedCoaches } from "../lib/ranking";
 import { coachTeamNames } from "../lib/summary";
-import { usePriorityTiers, useWizardCoachPlayers, useWizardCoaches, useWizardTeamCoaches, useWizardTeams } from "../queries";
+import { usePriorityTiers } from "../queries";
+import { WIZARD_TEXTS } from "../texts";
 
 /** One item per row — shared by the recap and the period read-only views. */
 export function SummaryRow({ label, meta, action, className }: { label: ReactNode; meta?: ReactNode; action?: ReactNode; className?: string }) {
@@ -61,32 +63,32 @@ export function TeamTierAccordion({ teams, renderRow, defaultOpen = true }: { te
   );
 }
 
-/** The "inherited, read-only for this period" banner shown atop each readonly view. */
-function LockedBanner({ title }: { title: string }) {
+/** The read-only banner shown atop each readonly view. */
+function LockedBanner({ text }: { text: string }) {
   return (
     <p className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
       <Lock className="size-4 shrink-0" />
-      {title} — hérité du planning de saison, en lecture seule pour cette période.
+      {text}
     </p>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Period read-only views (wizard "period" mode): inherited from the base plan.
+// Read-only views: a period inherits from the base plan ; the season plan reads « Structure du club » (lot 11).
 // ---------------------------------------------------------------------------
 
-export function ReadonlyCoaches() {
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
-  const { data: teams = [] } = useWizardTeams();
+export function ReadonlyCoaches({ season = false }: { season?: boolean }) {
+  const { data: coaches = [] } = useCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
+  const { data: teams = [] } = useTeams();
 
   const coachPlayerIds = new Set(coachPlayers.filter((cp) => cp.isActive).map((cp) => cp.coachId));
   const teamName = new Map(teams.map((t) => [t.id, t.name]));
 
   return (
     <div className="space-y-3">
-      <LockedBanner title="Coachs" />
+      <LockedBanner text={season ? WIZARD_TEXTS.seasonCoachesReadonly : "Coachs — hérité du planning de saison, en lecture seule pour cette période."} />
       {0 === coaches.length ? (
         <EmptyHint>Aucun coach.</EmptyHint>
       ) : (

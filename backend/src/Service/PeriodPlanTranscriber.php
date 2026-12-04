@@ -12,6 +12,9 @@ use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
+use App\Plans\InForce;
+use App\Plans\PlanStates;
+use App\Plans\SessionCoaches;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
@@ -23,7 +26,7 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * SEASON — le planning de saison à l'identique, MOINS ce qui ne passe plus pour cette période —
  * au lieu d'un solve complet qui redistribuerait tout. C'est l'industrialisation, côté produit,
  * du patron de transcription du seed (`BcclSeeder::pointPeriodPlanAtReprise`) : version COMPLETED
- * sans solveur, `linkSchedule` pour la numéroter, snapshot par `buildForPeriodPlan`, 3 marqueurs
+ * sans solveur, `linkSchedule` pour la numéroter, snapshot par `buildForPlan`, 3 marqueurs
  * de péremption à false. Le seed n'est PAS refactoré : ce service copie son patron, il ne l'appelle
  * pas.
  *
@@ -50,13 +53,8 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * distinct du marqueur du seed — aucune migration, aucune colonne neuve. Il DIT « cette version
  * n'est pas née d'un solve » sans détourner un champ métier.
  *
- * ── Q6 (affirmation fondateur, VÉRIFIÉE dans le code) ──────────────────────────────────────────
- * « Revalider une AUTRE version de saison détruit tous les plans futurs (périodes) » est VRAI :
- * `ValidateScheduleController::__invoke` (l. 155-180) calcule
- * `OverlayManager::periodPlansInvalidatedBySeasonChange` puis `deletePeriodPlanForEntry(force: true)`
- * — le PLAN ENTIER de chaque période non commencée (grille copiée comprise), pas seulement ses
- * versions. Aucun traitement de dérive socle↔copie n'est donc nécessaire ici : déplacer le socle
- * détruit d'abord les copies de période, elles ne peuvent pas survivre périmées.
+ * Revalider une autre version de saison ne touche aucun plan de période (ADR-0008) : la copie de
+ * période garde ce qu'elle avait à sa naissance ; la transcription ne la recale pas.
  */
 final class PeriodPlanTranscriber
 {
@@ -80,6 +78,8 @@ final class PeriodPlanTranscriber
         private readonly ScheduleConstraintBuilder $constraintBuilder,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly PeriodConstraintSelector $periodConstraintSelector,
+        private readonly PlanStates $planStates,
+        private readonly InForce $inForce,
     ) {}
 
     /**
@@ -120,7 +120,7 @@ final class PeriodPlanTranscriber
 
             // Le socle DOIT être pointé (on en copie la version choisie). Le contrôleur l'exige déjà
             // via SocleGuard ; défense en profondeur ici sous le verrou.
-            $chosenSocleId = $this->schedulePlanProvisioner->chosenOfSeasonPlan($seasonId);
+            $chosenSocleId = $this->inForce->socleVersionId($seasonId);
             if (null === $chosenSocleId) {
                 throw new ConflictHttpException('Validez le planning de la saison avant de transcrire une période depuis le socle.');
             }
@@ -138,7 +138,7 @@ final class PeriodPlanTranscriber
     {
         // La sélection de période EXISTANTE : le filtre partagé (gate + payload). Calculée UNE fois,
         // passée au builder pour le snapshot (cohérence + économie).
-        $selection = $this->periodConstraintSelector->selectForPeriodPlan($clubId, $seasonId, $schedulePlanId, $entry);
+        $selection = $this->periodConstraintSelector->selectForPlan($schedulePlanId);
         $deactivatedTeamIds = $selection->deactivatedTeamIds;
         $disabledVenueIds = $selection->disabledVenueIds;
         $closedWeekdaysByVenue = $selection->effectiveClosedWeekdaysByVenue;
@@ -230,15 +230,25 @@ final class PeriodPlanTranscriber
 
         // Snapshot APRÈS la pose des verrous (V1 « les verrous survivent à Régénérer ») : cette
         // version COMPLETED est désormais la SOURCE des verrous de son plan ({@see
-        // SchedulePlanProvisioner::lockSourceScheduleIdOfPlan}), donc `buildForPeriodPlan` greffe
+        // SchedulePlanProvisioner::lockSourceScheduleIdOfPlan}), donc `buildForPlan` greffe
         // SES propres HARD en forme canonique — exactement ce que `structureHashOfPlan` recalculera.
         // Hacher AVANT les aurait exclus, et « Régénérer » se serait allumé dès la transcription.
-        $payload = $this->constraintBuilder->buildForPeriodPlan($clubId, $seasonId, $schedulePlanId, $entry, selection: $selection);
-        $schedule->setSnapshotData($payload);
-        $schedule->setSnapshotHash(ScheduleConstraintBuilder::structureHash($payload));
+        $payload = $this->constraintBuilder->buildForPlan($schedulePlanId, selection: $selection);
+        // Lot 5 : la version née porte la copie du froid de son plan, dans la même transaction ; l'empreinte prend
+        // la règle de trajet de cette copie.
+        $state = $this->planStates->capture($schedulePlanId);
+        // Lot 12 : les séances copiées nomment les coachs du socle — la référence est la sienne, sinon un changement de
+        // coach principal antérieur à la transcription ne s'annoncerait ni ne s'alignerait jamais.
+        $socle = $this->entityManager->find(Schedule::class, $chosenSocleId);
+        $schedule->setSnapshotData($socle instanceof Schedule ? SessionCoaches::withReferenceOf($payload, $socle) : $payload);
+        $schedule->setSnapshotHash(ScheduleConstraintBuilder::fingerprint($payload, $this->planStates->travelRuleIn($state)));
         // Miroir de ScheduleResultImporter : une version fraîchement transcrite n'est pas périmée.
         $schedule->setManuallyEditedSinceGeneration(false);
         $this->entityManager->flush();
+        $this->planStates->store($schedule, $state);
+        // Chantier « bulle », PR 2 : la version transcrite est une version réussie, née maintenant ; elle éteint « la
+        // structure du club a changé » posée avant elle.
+        $this->schedulePlanProvisioner->clearStructureChange($schedulePlanId, $schedule->getCreatedAt());
 
         return new PeriodTranscriptionResult($schedule->getId(), $schedule->getVersionNumber(), $copied, $toReplace);
     }

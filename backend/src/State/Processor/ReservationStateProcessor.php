@@ -9,11 +9,15 @@ use App\Controller\GroupReservationController;
 use App\Dto\ReservationInput;
 use App\Dto\ReservationToleranceInput;
 use App\Entity\Reservation;
+use App\Entity\Schedule;
 use App\Entity\User;
 use App\Enum\AuditAction;
+use App\Plans\PlanStates;
 use App\Service\PlanVenueClosures;
 use App\Service\ReservationGroupOccupancy;
 use App\Service\ReservationRemoval;
+use App\Service\SchedulePlanProvisioner;
+use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -31,6 +35,17 @@ class ReservationStateProcessor extends AbstractStateProcessor
     private ReservationGroupOccupancy $reservationGroupOccupancy;
 
     private ReservationRemoval $reservationRemoval;
+
+    private PlanStates $planStates;
+
+    private SchedulePlanProvisioner $schedulePlanProvisioner;
+
+    #[Required]
+    public function setPlanStates(PlanStates $planStates, SchedulePlanProvisioner $schedulePlanProvisioner): void
+    {
+        $this->planStates = $planStates;
+        $this->schedulePlanProvisioner = $schedulePlanProvisioner;
+    }
 
     #[Required]
     public function setPlanVenueClosures(PlanVenueClosures $planVenueClosures): void
@@ -82,8 +97,17 @@ class ReservationStateProcessor extends AbstractStateProcessor
         // tolèrent.
         // Case bloc-complète + purge des verrous matérialisés (bornée au plan de la réservation) :
         // MAISON UNIQUE partagée avec le retrait d'une fermeture ({@see ReservationRemoval}).
+        $planId = $reservation->getSchedulePlanId();
         $toRemove = $this->reservationRemoval->remove($reservation);
         $this->entityManager->flush();
+
+        // Lot 5 : retirer une réservation défait son épinglage dans les versions de son plan ; la copie de la version
+        // chargée en perd la ligne (une réservation SAISIE, elle, n'entre dans la copie qu'à la génération).
+        $loadedId = $this->schedulePlanProvisioner->lockSourceScheduleIdOfPlan($planId);
+        $loaded = null === $loadedId ? null : $this->entityManager->find(Schedule::class, $loadedId);
+        if ($loaded instanceof Schedule) {
+            $this->planStates->syncRows($loaded, Reservation::class, array_map(static fn (Reservation $gone): string => $gone->getId(), $toRemove));
+        }
 
         // Ce override court-circuite parent::processDelete → il doit émettre lui-même la trace RGPD
         // (revue PR-4 : angle mort du choke point) — une par réservation effectivement supprimée.
@@ -129,13 +153,8 @@ class ReservationStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): Reservation
     {
         // clubId + seasonId are set by AbstractStateProcessor from the tenant/season
-        // context. ⚠ Le gate management S'APPLIQUE bien ici : aucune surcharge de
-        // `requiresManagementRole()` ⇒ le défaut `true` d'AbstractStateProcessor:127
-        // gate l'écriture. L'ancien commentaire disait « No SEC-07 management gate »,
-        // ce qui se lisait « route ouverte » alors qu'il voulait dire « pas de
-        // surcharge EXPLICITE » — sur un sujet d'autorisation, la nuance décidait mal
-        // (relevé en livrant le rail de groupe, P2-46 PR-2 : c'est la parité avec
-        // cette route qui a imposé d'y poser `assertManager()`).
+        // context. L'écriture est « gestionnaire » par la déclaration `#[ClubResource]` de la
+        // ressource, refusée au Membre par le contrôle central (`ClubAccessListener`).
         // Lot 4bis — XOR team_id/label : une réservation cible SOIT une équipe, SOIT un créneau
         // LIBRE nommé, jamais les deux ni aucun. Tranché ICI (422 nommé via refuse), là où le
         // gestionnaire comprend son geste — le DTO ne porte que Length(max) sur le libellé.
@@ -173,15 +192,16 @@ class ReservationStateProcessor extends AbstractStateProcessor
             $entity->setCoachLateToleranceMinutes($input->coachLateToleranceMinutes);
         }
         $this->assertEndsWithinDay($input->startTime, $input->durationMinutes ?? 90);
-        $this->assertSchedulePlanExists($this->entityManager, $input->schedulePlanId);
-        $this->assertVenueOpen($input->schedulePlanId, $input->venueId, $input->dayOfWeek);
+        $planId = $this->requiredPlan($input->schedulePlanId);
+        $this->assertSchedulePlanExists($this->entityManager, $planId);
+        $this->assertVenueOpen($planId, $input->venueId, $input->dayOfWeek);
 
         // P2-46 PR-2 — la garde symétrique de l'occupation exclusive : une réservation INDIVIDUELLE
         // est refusée si la case porte déjà un groupe COMPLET (règle b) ou si sa capacité est
         // dépassée (règle e).
-        $this->assertOccupancy($input);
+        $this->assertOccupancy($input, $planId);
 
-        $entity->setSchedulePlanId($input->schedulePlanId);
+        $entity->setSchedulePlanId($planId);
 
         return $entity;
     }
@@ -226,8 +246,8 @@ class ReservationStateProcessor extends AbstractStateProcessor
         if (!$startTime instanceof DateTimeImmutable) {
             return;
         }
-        $startMinutes = (int) $startTime->format('H') * 60 + (int) $startTime->format('i');
-        if ($startMinutes + $durationMinutes > 24 * 60) {
+        $startMinutes = WeeklySlot::minutesOf($startTime);
+        if ($startMinutes + $durationMinutes > WeeklySlot::MINUTES_PER_DAY) {
             $this->refuse(\sprintf(
                 'Un créneau qui commence à %s ne peut pas durer %d minutes : il finirait après minuit.',
                 $startTime->format('H:i'),
@@ -243,7 +263,7 @@ class ReservationStateProcessor extends AbstractStateProcessor
      * `unservedReservationIds`). La logique et la copie sont la MAISON UNIQUE
      * {@see PlanVenueClosures::assertVenueOpenForPlan} — partagée avec le rail batch de mutualisation.
      */
-    private function assertVenueOpen(?string $schedulePlanId, ?string $venueId, ?int $dayOfWeek): void
+    private function assertVenueOpen(string $schedulePlanId, ?string $venueId, ?int $dayOfWeek): void
     {
         $this->planVenueClosures->assertVenueOpenForPlan($schedulePlanId, $venueId, $dayOfWeek);
     }
@@ -258,7 +278,7 @@ class ReservationStateProcessor extends AbstractStateProcessor
      * P2-60 — la règle (f) budget solo a besoin de la portée club+saison : on la relit de la requête
      * (le tenant/season résolus côté serveur), comme {@see AbstractStateProcessor::process}.
      */
-    private function assertOccupancy(ReservationInput $input): void
+    private function assertOccupancy(ReservationInput $input, string $planId): void
     {
         if (null === $input->venueId) {
             return;
@@ -283,7 +303,7 @@ class ReservationStateProcessor extends AbstractStateProcessor
                 $input->venueId,
                 $input->dayOfWeek,
                 $input->startTime,
-                $input->schedulePlanId,
+                $planId,
             );
 
             return;
@@ -294,7 +314,7 @@ class ReservationStateProcessor extends AbstractStateProcessor
             $input->venueId,
             $input->dayOfWeek,
             $input->startTime,
-            $input->schedulePlanId,
+            $planId,
             $clubId,
             $seasonId,
         );

@@ -51,8 +51,10 @@ export function useTransferCoachWishes() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["coach-wishes"] });
       // Les objets de plan que le transfert écrit vivent sous la clé "wizard"
-      // (team_period_overrides + constraints d'une période) : on invalide le sous-arbre.
+      // (lignes du plan d'une période + constraints) : on invalide le sous-arbre.
       void queryClient.invalidateQueries({ queryKey: ["wizard"] });
+      // Équipes, gymnases et coachs ont leur propre clé (`shared/structure/`) : rafraîchis aussi.
+      void queryClient.invalidateQueries({ queryKey: ["structure"] });
     },
   });
 }

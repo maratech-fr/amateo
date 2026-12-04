@@ -24,18 +24,22 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleResultImporter;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -62,15 +66,16 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
  *
  * Références de recette (citées, pas devinées) :
  *  - SEASON : `GenerateScheduleHandler` hache l'entrée du solveur AVANT les greffes de convergence
- *    (`buildFrozenSnapshot` = `ScheduleConstraintBuilder::buildForClubSeason`) ;
+ *    (`buildFrozenSnapshot` = `ScheduleConstraintBuilder::buildForPlan`) ;
  *  - PÉRIODE : `PeriodPlanTranscriber::copyFromSocle` pose
- *    `snapshotHash = sha256(json_encode(buildForPeriodPlan(...)))`.
+ *    `snapshotHash = sha256(json_encode(buildForPlan(...)))`.
  */
 #[Group('phase1')]
 #[Group('integration')]
 final class SchedulePlanStructureHashTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -91,7 +96,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
         $this->team($club, $season, 'U11');
         $this->venue($club, $season, 'Gym');
 
-        // Le rail de génération pose `snapshotHash = sha256(json_encode(buildForClubSeason(...)))`
+        // Le rail de génération pose `snapshotHash = sha256(json_encode(buildForPlan(...)))`
         // (hash AVANT les greffes de convergence) — on reproduit CETTE recette sur une version.
         $version = $this->seasonVersionWithRailSnapshot($club, $season);
 
@@ -138,7 +143,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
      * (a bis) V1 — LE test du lot « les verrous d'une période survivent à Régénérer » : APRÈS une
      * régénération qui fait survivre les verrous, le hash servi == le snapshotHash de la NOUVELLE
      * version. On rejoue le mécanisme réel : le snapshot de la V+1 NUE est haché comme le fait
-     * `GenerateScheduleHandler` (`buildForOverlay` sur la version nue, qui GREFFE les HARD de la
+     * `GenerateScheduleHandler` (`buildForPlan` sur la version nue, qui GREFFE les HARD de la
      * version SOURCE), puis le moteur RÉÉMET ces HARD à l'identique (round-trip gardé par le contrat
      * moteur) → `import` → la V+1 porte les mêmes HARD et devient la nouvelle source. Si la forme
      * canonique ne tenait pas, le hash servi (source = V+1) divergerait du snapshot figé (source = V)
@@ -159,7 +164,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
         $this->socleSlot($socle, $team, $venue, 1, '18:00')
             ->setLockLevel(LockLevel::HARD)->setLockOrigin(LockOrigin::RESERVATION)->setCoachLateToleranceMinutes(10);
         $this->em->persist((new Reservation)
-            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(null)
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setTeamId($team->getId())->setVenueId($venue->getId())
             ->setDayOfWeek(1)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)
             ->setCoachLateToleranceMinutes(10));
@@ -202,11 +207,11 @@ final class SchedulePlanStructureHashTest extends WebTestCase
         self::assertNotSame([], $engineSlots, 'garde : la V1 transcrite doit porter au moins un verrou HARD');
 
         // V+1 NUE (comme « Régénérer » la crée) : son snapshot est haché comme le handler le fait —
-        // `buildForOverlay` sur la version nue, qui hérite les HARD de la source (V1).
+        // `buildForPlan` sur la version nue, qui hérite les HARD de la source (V1).
         $v2 = (new Schedule)->setClubId($club->getId())->setSeasonId($season->getId())->setName('V2')->setStatus(ScheduleStatus::GENERATING);
         $this->linkSeededSchedule($v2, $entry->getId());
         $this->em->flush();
-        $payload = $builder->buildForOverlay($v2, $entryFresh);
+        $payload = $builder->buildForPlan($v2->getSchedulePlanId(), $v2->getSolverSeed(), $v2->getId());
         $v2->setSnapshotData($payload);
         $v2->setSnapshotHash(ScheduleConstraintBuilder::structureHash($payload));
         self::assertNotSame([], $payload['slotTemplates'] ?? [], 'garde : les HARD de V1 doivent être hérités dans l’entrée du solve de V2');
@@ -249,10 +254,10 @@ final class SchedulePlanStructureHashTest extends WebTestCase
 
         // Contrainte : une contrainte permanente de plus.
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Pas le lundi')
             ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::HARD)->setCalendarEntryId(null);
+            ->setRuleType(RuleIntensity::HARD)->setCalendarEntryId(null);
         $this->em->persist($constraint);
         $this->em->flush();
         $this->invalidateSeasonCache($club, $season);
@@ -292,7 +297,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setVenueId($venue->getId())->setDayOfWeek(4)
             ->setStartTime(new DateTimeImmutable('20:00'))->setDurationMinutes(90)
-            ->setCapacity(1)->setSchedulePlanId(null);
+            ->setCapacity(1)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $this->em->persist($slot);
         $this->em->flush();
         $this->invalidateSeasonCache($club, $season);
@@ -385,7 +390,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
     private function seasonVersionWithRailSnapshot(Club $club, Season $season): Schedule
     {
         $builder = self::getContainer()->get(ScheduleConstraintBuilder::class);
-        $payload = $builder->buildForClubSeason($club->getId(), $season->getId());
+        $payload = $builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
         $hash = ScheduleConstraintBuilder::structureHash($payload);
 
         $schedule = (new Schedule)
@@ -468,9 +473,10 @@ final class SchedulePlanStructureHashTest extends WebTestCase
         $team->setSportCategoryId($this->category->getId());
         $team->setPriorityTierId(1);
         $team->setName($name . '-' . uniqid());
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -478,12 +484,7 @@ final class SchedulePlanStructureHashTest extends WebTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name . '-' . uniqid());
-        $venue->setSource('manual');
-        $venue->setCanSplit(false);
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name . '-' . uniqid())->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 

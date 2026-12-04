@@ -15,6 +15,7 @@ use App\Entity\Venue;
 use App\Entity\VenueTravelTime;
 use App\Enum\ConstraintFamily;
 use App\Enum\TeamCoachRole;
+use App\Support\WeeklySlot;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -89,8 +90,7 @@ final class CoachDoubleBookingDetector
             && $a['teamId'] !== $b['teamId']
             && $a['venueId'] !== $b['venueId']
             && $a['dayOfWeek'] === $b['dayOfWeek']
-            && $a['startMinutes'] < $b['startMinutes'] + $b['durationMinutes']
-            && $b['startMinutes'] < $a['startMinutes'] + $a['durationMinutes'];
+            && WeeklySlot::intervalsOverlap($a['startMinutes'], $a['startMinutes'] + $a['durationMinutes'], $b['startMinutes'], $b['startMinutes'] + $b['durationMinutes']);
     }
 
     /**
@@ -338,8 +338,7 @@ final class CoachDoubleBookingDetector
                     continue; // même gymnase = la séance qu'il ouvre, pas un empêchement
                 }
                 $start = $booking['startMinutes'];
-                $end = $start + $booking['durationMinutes'];
-                if ($start < $windowEnd && $windowStart < $end) {
+                if (WeeklySlot::intervalsOverlap($start, $start + $booking['durationMinutes'], $windowStart, $windowEnd)) {
                     $busyElsewhere = true;
                     break;
                 }
@@ -473,8 +472,7 @@ final class CoachDoubleBookingDetector
     private static function overlaps(array $a, array $b): bool
     {
         return $a['dayOfWeek'] === $b['dayOfWeek']
-            && $a['startMinutes'] < $b['startMinutes'] + $b['durationMinutes']
-            && $b['startMinutes'] < $a['startMinutes'] + $a['durationMinutes'];
+            && WeeklySlot::intervalsOverlap($a['startMinutes'], $a['startMinutes'] + $a['durationMinutes'], $b['startMinutes'], $b['startMinutes'] + $b['durationMinutes']);
     }
 
     /**
@@ -545,7 +543,7 @@ final class CoachDoubleBookingDetector
      *
      * @return list<list<string>>
      */
-    public function declaredGroups(string $clubId, string $seasonId, ?string $schedulePlanId): array
+    public function declaredGroups(string $clubId, string $seasonId, string $schedulePlanId): array
     {
         $groups = [];
         foreach ($this->entityManager->getRepository(SharedTrainingBlockTeam::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $schedulePlanId]) as $member) {
@@ -557,7 +555,7 @@ final class CoachDoubleBookingDetector
 
     /**
      * @param list<Reservation> $reservations le périmètre EXACT qui partira au solveur
-     *                                        (socle : `schedulePlanId IS NULL` ; période :
+     *                                        (socle : le plan de saison ; période :
      *                                        son plan, gymnases désactivés déjà retirés)
      * @param list<Constraint>  $constraints  le jeu de contraintes du récap (indispos coach) — sert
      *                                        à vérifier la disponibilité de l'adjoint (chantier H)
@@ -844,7 +842,7 @@ final class CoachDoubleBookingDetector
     }
 
     /**
-     * Le groupe déclaré du périmètre des réservations (socle si aucune).
+     * Le groupe déclaré du périmètre des réservations (leur plan).
      *
      * @param list<Reservation> $reservations
      *
@@ -852,7 +850,8 @@ final class CoachDoubleBookingDetector
      */
     private function groupsOf(array $reservations, string $clubId, string $seasonId): array
     {
-        return $this->declaredGroups($clubId, $seasonId, [] === $reservations ? null : $reservations[0]->getSchedulePlanId());
+        // Sans réservation, aucune paire à juger : aucun groupe à lire.
+        return [] === $reservations ? [] : $this->declaredGroups($clubId, $seasonId, $reservations[0]->getSchedulePlanId());
     }
 
     /**
@@ -1008,7 +1007,7 @@ final class CoachDoubleBookingDetector
     /** La case (gymnase, jour, minute de début) d'une réservation — clé de co-localisation. */
     private function caseKey(Reservation $reservation): string
     {
-        $start = (int) $reservation->getStartTime()->format('H') * 60 + (int) $reservation->getStartTime()->format('i');
+        $start = WeeklySlot::minutesOf($reservation->getStartTime());
 
         return $reservation->getVenueId() . '|' . $reservation->getDayOfWeek() . '|' . $start;
     }
@@ -1022,7 +1021,7 @@ final class CoachDoubleBookingDetector
      */
     private function coachBlockedDuring(string $coachId, Reservation $reservation, array $blocked): bool
     {
-        $start = (int) $reservation->getStartTime()->format('H') * 60 + (int) $reservation->getStartTime()->format('i');
+        $start = WeeklySlot::minutesOf($reservation->getStartTime());
         $end = $start + $reservation->getDurationMinutes();
         foreach ($blocked[$coachId] ?? [] as [$day, $fromMinutes, $untilMinutes]) {
             if ($day !== $reservation->getDayOfWeek() || $start >= $untilMinutes || $fromMinutes >= $end) {
@@ -1048,8 +1047,7 @@ final class CoachDoubleBookingDetector
         return $a['teamId'] !== $b['teamId']
             && $a['venueId'] !== $b['venueId']
             && $a['dayOfWeek'] === $b['dayOfWeek']
-            && $a['startMinutes'] < $b['startMinutes'] + $b['durationMinutes']
-            && $b['startMinutes'] < $a['startMinutes'] + $a['durationMinutes'];
+            && WeeklySlot::intervalsOverlap($a['startMinutes'], $a['startMinutes'] + $a['durationMinutes'], $b['startMinutes'], $b['startMinutes'] + $b['durationMinutes']);
     }
 
     /**
@@ -1063,7 +1061,7 @@ final class CoachDoubleBookingDetector
             'teamId' => $reservation->getTeamId() ?? '',
             'venueId' => $reservation->getVenueId(),
             'dayOfWeek' => $reservation->getDayOfWeek(),
-            'startMinutes' => (int) $reservation->getStartTime()->format('H') * 60 + (int) $reservation->getStartTime()->format('i'),
+            'startMinutes' => WeeklySlot::minutesOf($reservation->getStartTime()),
             'durationMinutes' => $reservation->getDurationMinutes(),
         ];
     }
@@ -1082,7 +1080,7 @@ final class CoachDoubleBookingDetector
 
         $coach = [];
         foreach ([] === $coachIds ? [] : $this->entityManager->getRepository(Coach::class)->findBy(['id' => $coachIds]) as $entity) {
-            $coach[$entity->getId()] = trim($entity->getFirstName() . ' ' . $entity->getLastName());
+            $coach[$entity->getId()] = $entity->identity()->fullName();
         }
         $team = [];
         foreach ([] === $teamIds ? [] : $this->entityManager->getRepository(Team::class)->findBy(['id' => $teamIds]) as $entity) {
@@ -1152,10 +1150,10 @@ final class CoachDoubleBookingDetector
      */
     private function travelMatrix(string $clubId, string $seasonId): array
     {
+        $repository = $this->entityManager->getRepository(VenueTravelTime::class);
         $matrix = [];
-        foreach ($this->entityManager->getRepository(VenueTravelTime::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $row) {
-            [$a, $b] = $row->getVenueAId() < $row->getVenueBId() ? [$row->getVenueAId(), $row->getVenueBId()] : [$row->getVenueBId(), $row->getVenueAId()];
-            $matrix[$a . '|' . $b] = ['driving' => $row->getDrivingMinutes(), 'walking' => $row->getWalkingMinutes()];
+        foreach ($repository->forSeason($clubId, $seasonId) as $served) {
+            $matrix[$served['venueAId'] . '|' . $served['venueBId']] = ['driving' => $served['row']->getDrivingMinutes(), 'walking' => $served['row']->getWalkingMinutes()];
         }
 
         return $matrix;
@@ -1171,7 +1169,7 @@ final class CoachDoubleBookingDetector
         $names = [];
         $vehicled = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy(['clubId' => $clubId, 'seasonId' => $seasonId]) as $coach) {
-            $names[$coach->getId()] = trim($coach->getFirstName() . ' ' . $coach->getLastName());
+            $names[$coach->getId()] = $coach->identity()->fullName();
             $vehicled[$coach->getId()] = $coach->isVehicled();
         }
 
@@ -1207,7 +1205,7 @@ final class CoachDoubleBookingDetector
 
     private function startMinutesOf(Reservation $reservation): int
     {
-        return (int) $reservation->getStartTime()->format('H') * 60 + (int) $reservation->getStartTime()->format('i');
+        return WeeklySlot::minutesOf($reservation->getStartTime());
     }
 
     /**

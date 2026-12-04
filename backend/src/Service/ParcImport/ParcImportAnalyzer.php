@@ -11,6 +11,8 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\Venue;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\Basketball\TeamCreationSuggester;
 use App\Service\Basketball\VenueAliasResolver;
 use App\Service\Basketball\VenueLabelNormalizer;
@@ -18,6 +20,7 @@ use App\Service\PlanEntitlements;
 use App\Service\ReservationGroupOccupancy;
 use App\Service\SoloBudget;
 use App\Service\SoloReservationBudget;
+use App\Support\WeeklySlot;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -60,6 +63,8 @@ final class ParcImportAnalyzer
         private readonly TeamLabelMatcher $matcher,
         private readonly TeamCreationSuggester $suggester,
         private readonly ReservationGroupOccupancy $reservationGroupOccupancy,
+        private readonly SoclePlan $soclePlan,
+        private readonly PlanComposition $planComposition,
     ) {}
 
     /**
@@ -391,7 +396,8 @@ final class ParcImportAnalyzer
             if ('apparie' === $statut && null !== $cibleId && isset($byId[$cibleId])) {
                 // P4-366 — le champ « Séances » éditable + `seancesActuelles` suffisent à l'écran : le
                 // champ `miseAJour` (ancienne case « 2 → 1 ») est retiré.
-                $extra['seancesActuelles'] = $byId[$cibleId]->getSessionsPerWeek();
+                // Lot 4, PR 3a : les séances actuelles sont celles de sa ligne au socle.
+                $extra['seancesActuelles'] = $this->planComposition->socleLinesOf([$cibleId])[$cibleId]->getSessionsPerWeek();
             }
             // Refonte PR2 (D9) — CHAQUE ligne équipe (quel que soit son statut d'appariement : apparié /
             // suggéré / ambigu / à créer) porte les SUGGESTIONS de la règle FBI unique
@@ -595,7 +601,8 @@ final class ParcImportAnalyzer
             // moins de séances communes que de cases réservées pour lui. `alerteCode` : c'est ce que la
             // grille lit pour bloquer l'import si la ligne est recochée.
             if ($allResolved && [] !== $teamIds) {
-                $reservedSessions = $this->reservationGroupOccupancy->groupCompleteCaseCount(array_fill_keys($teamIds, true), null);
+                // Sans saison, aucun socle : aucune case réservée.
+                $reservedSessions = '' !== $seasonId ? $this->reservationGroupOccupancy->groupCompleteCaseCount(array_fill_keys($teamIds, true), $this->soclePlan->idOf($seasonId)) : 0;
                 if ($reservedSessions > $commonSessions) {
                     $out[] = $this->line($i, $libelle, 'alerte', null, ReservationGroupOccupancy::belowReservedSessionsMessage($reservedSessions), $extra + ['alerteCode' => 'groupe_sous_reservations']);
 
@@ -643,7 +650,7 @@ final class ParcImportAnalyzer
     private function socleBlocks(string $clubId, string $seasonId): array
     {
         $blocks = $this->entityManager->getRepository(SharedTrainingBlock::class)
-            ->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => null]);
+            ->findBy(['clubId' => $clubId, 'seasonId' => $seasonId, 'schedulePlanId' => $this->soclePlan->idOf($seasonId)]);
         $memberRepository = $this->entityManager->getRepository(SharedTrainingBlockTeam::class);
 
         $out = [];
@@ -667,7 +674,7 @@ final class ParcImportAnalyzer
             $teamIds,
             $clubId,
             $seasonId,
-            null,
+            $this->soclePlan->idOf($seasonId),
             $matchedBlockId,
             $commonSessions,
         );
@@ -736,7 +743,7 @@ final class ParcImportAnalyzer
             if ('' !== $seasonId) {
                 $teamId = $this->resolveTeamId($equipeName);
                 if (null !== $teamId) {
-                    $budget = $this->soloReservationBudget->forTeam($teamId, $clubId, $seasonId, null);
+                    $budget = $this->soloReservationBudget->forTeam($teamId, $clubId, $seasonId, $this->soclePlan->idOf($seasonId));
                     if ($budget instanceof SoloBudget && $budget->inBlock && 0 === $budget->residual) {
                         $out[] = $this->line(
                             $i,
@@ -769,7 +776,7 @@ final class ParcImportAnalyzer
                 continue;
             }
 
-            if ($this->reservationAlreadyExists($ctx)) {
+            if ($this->reservationAlreadyExists($ctx, $seasonId)) {
                 $out[] = $this->line($i, $libelle, 'decoche', null, 'Réservation déjà présente dans le planning.', $extra);
 
                 continue;
@@ -845,8 +852,7 @@ final class ParcImportAnalyzer
             }
             if ($other['venueKey'] === $window['venueKey']
                 && $other['day'] === $window['day']
-                && $window['start'] < $other['end']
-                && $other['start'] < $window['end']) {
+                && WeeklySlot::intervalsOverlap($window['start'], $window['end'], $other['start'], $other['end'])) {
                 return true;
             }
         }
@@ -926,9 +932,9 @@ final class ParcImportAnalyzer
     /**
      * @param array{teamId: string|null, venueId: string|null, day: int|null, startTime: string, caseKey: string|null} $ctx
      */
-    private function reservationAlreadyExists(array $ctx): bool
+    private function reservationAlreadyExists(array $ctx, string $seasonId): bool
     {
-        if (null === $ctx['teamId'] || null === $ctx['venueId'] || null === $ctx['day'] || '' === $ctx['startTime']) {
+        if ('' === $seasonId || null === $ctx['teamId'] || null === $ctx['venueId'] || null === $ctx['day'] || '' === $ctx['startTime']) {
             return false;
         }
 
@@ -937,7 +943,7 @@ final class ParcImportAnalyzer
             'teamId' => $ctx['teamId'],
             'venueId' => $ctx['venueId'],
             'dayOfWeek' => $ctx['day'],
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->soclePlan->idOf($seasonId),
         ]);
 
         foreach ($existing as $reservation) {
@@ -1137,10 +1143,8 @@ final class ParcImportAnalyzer
     private function activeTeams(): array
     {
         if (null === $this->teams) {
-            $this->teams = array_values(array_filter(
-                $this->entityManager->getRepository(Team::class)->findAll(),
-                static fn (Team $team): bool => $team->getIsActive(),
-            ));
+            // Toutes les équipes de la saison : la participation vit sur la ligne d'un plan (lot 6, PR 4).
+            $this->teams = $this->entityManager->getRepository(Team::class)->findAll();
         }
 
         return $this->teams;

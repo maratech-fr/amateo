@@ -7,20 +7,22 @@ namespace App\Tests\Integration\Service;
 use App\Entity\CalendarEntry;
 use App\Entity\Constraint;
 use App\Entity\Fixture;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\FixtureHomeAway;
 use App\Enum\FixtureStatus;
-use App\Enum\VenuePeriodMode;
+use App\Enum\RuleIntensity;
+use App\Plans\PlanComposition;
 use App\Service\ClosurePinRemover;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\VenueClosureImpact;
 use App\Tests\ClosurePinDecorTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -42,6 +44,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class VenueClosureImpactTest extends WebTestCase
 {
     use ClosurePinDecorTrait;
+    use CreatesCompetitionsTrait;
+    use StagesFixturesTrait;
 
     private EntityManagerInterface $em;
 
@@ -139,8 +143,9 @@ final class VenueClosureImpactTest extends WebTestCase
         $d = $this->seedClosurePinDecor('VCF');
         $closureEntryId = $this->savedClosure($d);
         $this->regenerateHolidayWithoutMistralTuesday($d, versionBornAfterClosure: true);
-        $this->em->persist((new VenuePeriodOverride)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())
-            ->setSchedulePlanId($d['holidayPlanId'])->setVenueId($d['mistral'])->setMode(VenuePeriodMode::DISABLED));
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($d['season']->getId());
+        $composition->venuesOf($d['holidayPlanId'])[$d['mistral']]->setParticipating(false);
         $this->em->flush();
 
         self::assertFalse($this->holidayLine($d, $closureEntryId)['regeneratedWithout']);
@@ -171,10 +176,11 @@ final class VenueClosureImpactTest extends WebTestCase
         $fixture->setClubId($d['club']->getId());
         $fixture->setSeasonId($d['season']->getId());
         $fixture->setTeamId((string) $d[$team]);
+        $fixture->setCompetitionId($this->fbiFriendlyCompetitionIdFor((string) $d[$team]));
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway($homeAway);
         $fixture->setOpponentLabel($opponent);
-        $fixture->setStatus($status, new DateTimeImmutable(self::$decorToday));
+        $this->stageFixture($fixture, $status, new DateTimeImmutable(self::$decorToday), $this->em);
         $fixture->setVenueId((string) $d[$venue]);
         $fixture->setKickoffTime(null === $kickoff ? null : (DateTimeImmutable::createFromFormat('!H:i', $kickoff) ?: null));
         $this->em->persist($fixture);
@@ -194,9 +200,9 @@ final class VenueClosureImpactTest extends WebTestCase
             ->setStartDate(new DateTimeImmutable($d['closedTuesday']))->setEndDate(new DateTimeImmutable($d['closedTuesday']))
             ->setIsDisruptive(true)->setStatus(CalendarEntryStatus::ACTIVE);
         $this->em->persist($entry);
-        $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setName('Mistral indisponible')
+        $constraint = (new Constraint)->setClubId($d['club']->getId())->setSeasonId($d['season']->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $d['season']->getId()))->setName('Mistral indisponible')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId((string) $d['mistral'])
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)->setCalendarEntryId($entry->getId());
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $d['closedTuesday'], 'endDate' => $d['closedTuesday']]);
         $constraint->setCreatedAt(new DateTimeImmutable('-1 hour'));
         $this->em->persist($constraint);

@@ -12,6 +12,7 @@ use App\Entity\Team;
 use App\Entity\Venue;
 use App\Enum\ScheduleDiagnosticSeverity;
 use Doctrine\ORM\EntityManagerInterface;
+use Error;
 
 /**
  * Builds and persists ScheduleDiagnostic rows from an engine result (BCK-04:
@@ -75,6 +76,8 @@ final class ScheduleDiagnosticsRecorder
         $constraintOrigins = $this->hasSharedBlockDiagnostic($diagnostics)
             ? $this->buildConstraintOrigins($schedule)
             : [];
+        // Les copies de règle du plan de la version, lues au premier diagnostic qui cite une règle.
+        $copyOf = null;
 
         foreach ($diagnostics as $diagnostic) {
             if (!\is_array($diagnostic)) {
@@ -125,7 +128,7 @@ final class ScheduleDiagnosticsRecorder
             // openCandidates is dual-cased; `isset` deliberately treats a null value as absent,
             // preserving null (not measured) vs 0 (nothing stayed open).
             if (isset($diagnostic['causes'])) {
-                $entity->setCauses($this->normalizeCauses($diagnostic['causes']));
+                $entity->setCauses($this->normalizeCauses($diagnostic['causes'], $copyOf ??= $this->copiesOfPlan($schedule)));
             }
             if (isset($diagnostic['open_candidates']) || isset($diagnostic['openCandidates'])) {
                 $entity->setOpenCandidates((int) ($diagnostic['open_candidates'] ?? $diagnostic['openCandidates']));
@@ -148,9 +151,15 @@ final class ScheduleDiagnosticsRecorder
      * it ever to, this would truncate it to `priority-tier` — a non-resolvable id, i.e. a
      * visible no-match, not a wrong match (flagged in the plan, not worked around here).
      *
+     * Bulle, PR 3b : une version de période a reçu les règles sous l'identifiant de leur origine
+     * ({@see Constraint::engineId}) ; la cause nomme la copie que la période porte, retrouvée par
+     * (plan, origine), même si la règle de saison a été renommée ou supprimée depuis.
+     *
+     * @param array<string, string> $copyOf origine => copie, dans le plan de la version
+     *
      * @return list<array<string, mixed>>
      */
-    private function normalizeCauses(mixed $causes): array
+    private function normalizeCauses(mixed $causes, array $copyOf = []): array
     {
         if (!\is_array($causes)) {
             return [];
@@ -170,13 +179,38 @@ final class ScheduleDiagnosticsRecorder
             if (null !== $rawId) {
                 $id = (string) $rawId;
                 $colon = strpos($id, ':');
-                $cause['constraintId'] = false === $colon ? $id : substr($id, 0, $colon);
+                $id = false === $colon ? $id : substr($id, 0, $colon);
+                $cause['constraintId'] = $copyOf[$id] ?? $id;
             }
 
             $normalized[] = $cause;
         }
 
         return $normalized;
+    }
+
+    /**
+     * Les copies de règle que porte le plan de la version, par origine ; vide pour le planning de saison (ses règles
+     * n'ont pas d'origine).
+     *
+     * @return array<string, string>
+     */
+    private function copiesOfPlan(Schedule $schedule): array
+    {
+        try {
+            $planId = $schedule->getSchedulePlanId();
+        } catch (Error) {
+            return []; // une version construite en mémoire, sans plan : aucune copie à retrouver
+        }
+        $copyOf = [];
+        foreach ($this->entityManager->getRepository(Constraint::class)->permanentOfPlan($planId) as $rule) {
+            $origin = $rule->getCopiedFromId();
+            if (null !== $origin) {
+                $copyOf[$origin] = $rule->getId();
+            }
+        }
+
+        return $copyOf;
     }
 
     /**
@@ -245,10 +279,7 @@ final class ScheduleDiagnosticsRecorder
     private function buildConstraintOrigins(Schedule $schedule): array
     {
         $origins = [];
-        $constraints = $this->entityManager->getRepository(Constraint::class)->findBy([
-            'clubId' => $schedule->getClubId(),
-            'seasonId' => $schedule->getSeasonId(),
-        ]);
+        $constraints = $this->entityManager->getRepository(Constraint::class)->findByClubSeason($schedule->getClubId(), $schedule->getSeasonId());
         foreach ($constraints as $constraint) {
             $origins[$constraint->getId()] = null === $constraint->getCalendarEntryId();
         }
@@ -273,7 +304,7 @@ final class ScheduleDiagnosticsRecorder
 
         $coachNames = [];
         foreach ($this->entityManager->getRepository(Coach::class)->findBy($criteria) as $coach) {
-            $coachNames[$coach->getId()] = trim($coach->getFirstName() . ' ' . $coach->getLastName());
+            $coachNames[$coach->getId()] = $coach->identity()->fullName();
         }
 
         $venueNames = [];

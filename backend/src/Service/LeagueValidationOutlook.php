@@ -12,8 +12,8 @@ use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\FixtureUnplacedReason;
+use App\Matches\FederalFollowUp;
 use App\Repository\SharedCompetitionDeadlineRepository;
-use App\Service\Basketball\FbiDivisionSignature;
 use App\State\Processor\FixtureStateProcessor;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -36,10 +36,8 @@ use Symfony\Component\Clock\ClockInterface;
  * Tant qu'aucune des deux conditions n'est remplie (échéance future, dates provisoires
  * d'une nouvelle vague), on ne propose RIEN pour ce championnat.
  *
- * Les amicaux sont HORS du lot : un domicile sans compétition ne mûrit sous aucune
- * échéance, et un championnat dont le LIBELLÉ est un amical (« Amical PNF » typé
- * CHAMPIONSHIP côté import) l'est tout autant — reconnu par la maison unique
- * {@see FbiDivisionSignature::isFriendlyCode}. Ces amicaux passés se valident seuls
+ * Les amicaux sont HORS du lot : un match d'une compétition AMICALE (« Amicaux », « Amical
+ * PNF », lot 7 PR 4a) ne mûrit sous aucune échéance. Ces amicaux passés se valident seuls
  * ({@see FriendlyAutoValidator}), jamais par ce lot.
  */
 final class LeagueValidationOutlook
@@ -47,10 +45,10 @@ final class LeagueValidationOutlook
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly SharedCompetitionDeadlineRepository $sharedDeadlineRepository,
-        private readonly FbiDivisionSignature $divisionSignature,
         private readonly ClockInterface $clock,
         private readonly TenantDoctrineScope $tenantDoctrineScope,
         private readonly LoggerInterface $logger,
+        private readonly FederalFollowUp $followUp,
     ) {}
 
     /**
@@ -217,7 +215,7 @@ final class LeagueValidationOutlook
 
     /**
      * Applique « validé ligue » à un domicile validable : l'ancre MANUAL d'abord,
-     * puis le statut — setStatus(VALIDATED) TRAITE la rencontre (REVIEWED + horodaté,
+     * puis le statut — « validé » TRAITE la rencontre (REVIEWED + horodaté,
      * aucun écart pendant par construction, le prédicat l'exige). Le MANUAL n'est PAS
      * cosmétique : l'ancre FIXED du solveur ({@see MatchPlacementPayloadBuilder::matchRow})
      * et le cadenas de la grille l'exigent.
@@ -229,7 +227,7 @@ final class LeagueValidationOutlook
     public function markLeagueValidated(Fixture $fixture, DateTimeImmutable $now): void
     {
         $fixture->setPlacementSource(FixturePlacementSource::MANUAL);
-        $fixture->setStatus(FixtureStatus::VALIDATED, $now);
+        $this->followUp->markValidated($fixture, $now);
     }
 
     /**
@@ -289,7 +287,7 @@ final class LeagueValidationOutlook
             $shared = null !== $ffbbCompetitionId ? ($sharedByFfbbId[$ffbbCompetitionId] ?? null) : null;
             [$effective, $source] = CompetitionDeadlineResolver::resolve($competition, $shared);
 
-            $friendly = $this->divisionSignature->isFriendlyCode($competition->getName());
+            $friendly = $competition->getCompetitionType()->isFriendly();
             $first = $minMatchDate[$competition->getId()] ?? null;
 
             $matured = false;
@@ -359,7 +357,7 @@ final class LeagueValidationOutlook
         if (FixtureHomeAway::HOME !== $fixture->getHomeAway()) {
             return false;
         }
-        if (FixtureStatus::UNPLACED !== $fixture->getStatus()) {
+        if (FixtureStatus::UNPLACED !== $this->followUp->stageOf($fixture)) {
             return false;
         }
         // Un terrain neutre (« pas chez nous ») est un domicile sans gymnase du club PAR
@@ -369,7 +367,8 @@ final class LeagueValidationOutlook
             return false;
         }
         $competitionId = $fixture->getCompetitionId();
-        if (null === $competitionId) {
+        // Lot 7, PR 6b — un match que la fédération ne suit pas s'arrête à « Placé » : jamais « validé ligue ».
+        if (null === $competitionId || !$this->followUp->isTracked($fixture)) {
             return false;
         }
 
@@ -392,13 +391,13 @@ final class LeagueValidationOutlook
         return $this->isCandidate($fixture, $meta)
             && $fixture->getKickoffTime() instanceof DateTimeImmutable
             && null !== $fixture->getVenueId()
-            && !$fixture->hasPendingDeviations();
+            && !$this->followUp->deviations($fixture)->any();
     }
 
     /** Pourquoi un candidat d'un championnat commencé n'est pas validable — nommé, jamais tu. */
     private function reasonToTreat(Fixture $fixture): string
     {
-        if ($fixture->hasPendingDeviations()) {
+        if ($this->followUp->deviations($fixture)->any()) {
             return 'PENDING_DEVIATION';
         }
         if (!$fixture->getKickoffTime() instanceof DateTimeImmutable) {

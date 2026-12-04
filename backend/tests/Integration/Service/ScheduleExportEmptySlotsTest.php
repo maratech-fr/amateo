@@ -8,6 +8,7 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
+use App\Entity\PlanVenue;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
@@ -15,20 +16,23 @@ use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
-use App\Enum\VenuePeriodMode;
 use App\Export\ExportEmptyWindow;
 use App\Export\ScheduleExportDataProvider;
+use App\Plans\PlanComposition;
+use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -48,6 +52,8 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class ScheduleExportEmptySlotsTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -57,18 +63,14 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
     public function testEachLayerExportsItsOwnEmptySlotsOnly(): void
     {
         [$club, $season] = $this->seed();
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Barros');
-        $venue->setCanSplit(false);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Barros')->setCanSplit(false);
         $this->em->persist($venue);
 
         // Un créneau de saison, vide (aucune séance placée dessus).
         $slot = new VenueTrainingSlot;
         $slot->setClubId($club->getId());
         $slot->setSeasonId($season->getId());
+        $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $slot->setVenueId($venue->getId());
         $slot->setDayOfWeek(3);
         $slot->setStartTime(new DateTimeImmutable('18:00'));
@@ -118,7 +120,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
             $placed->setClubId($club->getId());
             $placed->setSeasonId($season->getId());
             $placed->setScheduleId($version->getId());
-            $placed->setTeamId($this->uuid());
+            $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
             $placed->setVenueId($venue->getId());
             $placed->setDayOfWeek(4);
             $placed->setStartTime(new DateTimeImmutable('20:00'));
@@ -165,7 +167,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $placed->setClubId($club->getId());
         $placed->setSeasonId($season->getId());
         $placed->setScheduleId($seasonVersion->getId());
-        $placed->setTeamId($this->uuid());
+        $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
         $placed->setVenueId($venueA->getId());
         $placed->setDayOfWeek(3);
         $placed->setStartTime(new DateTimeImmutable('18:00'));
@@ -199,6 +201,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $window = new VenueTrainingSlot;
         $window->setClubId($club->getId());
         $window->setSeasonId($season->getId());
+        $window->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $window->setVenueId($venue->getId());
         $window->setDayOfWeek(3);
         $window->setStartTime(new DateTimeImmutable('18:00'));
@@ -217,12 +220,12 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $this->em->flush();
 
         // Un bloc NOMMÉ + deux séances de groupe LIÉES, co-localisées sur la case.
-        $t1 = $this->uuid();
-        $t2 = $this->uuid();
+        $t1 = $this->newTeamRowId($club->getId(), $season->getId());
+        $t2 = $this->newTeamRowId($club->getId(), $season->getId());
         $block = new SharedTrainingBlock;
         $block->setClubId($club->getId());
         $block->setSeasonId($season->getId());
-        $block->setSchedulePlanId(null);
+        $block->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $block->setCommonSessions(1);
         $block->setLabel('Baby U7-U9');
         $this->em->persist($block);
@@ -230,7 +233,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
             $member = new SharedTrainingBlockTeam;
             $member->setClubId($club->getId());
             $member->setSeasonId($season->getId());
-            $member->setSchedulePlanId(null);
+            $member->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
             $member->setBlockId($block->getId());
             $member->setTeamId($teamId);
             $this->em->persist($member);
@@ -274,6 +277,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $retailored = new VenueTrainingSlot;
         $retailored->setClubId($club->getId());
         $retailored->setSeasonId($season->getId());
+        $retailored->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $retailored->setVenueId($venue->getId());
         $retailored->setDayOfWeek(3);
         $retailored->setStartTime(new DateTimeImmutable('17:30'));
@@ -298,7 +302,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $placed->setClubId($club->getId());
         $placed->setSeasonId($season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek(3);
         $placed->setStartTime(new DateTimeImmutable('17:15'));
@@ -334,6 +338,9 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         // (sinon le filtre #1142 les escamoterait déjà, et (a) passerait pour la mauvaise raison).
         $this->placeSession($club, $season, $version, $disabled, 3, '20:00');
         $this->placeSession($club, $season, $version, $control, 3, '20:00');
+        // Créés après la naissance du plan, les deux gymnases y arrivent décochés (ADR-0008) : le gestionnaire coche
+        // le gymnase ouvert ; le désactivé reste hors service.
+        $this->tickVenue($season, $planId, $control);
         $this->disableVenue($club, $season, $planId, $disabled);
         $this->em->flush();
 
@@ -437,6 +444,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $this->layerWindow($club, $season, $venue, 3, '18:00', $planId); // fenêtre vide le mercredi
         $this->em->flush();
         $this->placeSession($club, $season, $version, $venue, 3, '20:00'); // utilisé
+        $this->tickVenue($season, $planId, $venue); // créé après la naissance du plan : le gestionnaire le coche
         // Un incident ferme le mercredi, MAIS le gestionnaire le ROUVRE à la main (masque OPEN).
         $this->closeVenue($club, $season, $entry, $venue, '2026-05-06', '2026-05-06');
         $this->reopenDay($club, $season, $planId, $venue, 3);
@@ -492,12 +500,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
 
     private function makeVenue(Club $club, Season $season, string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setCanSplit(false);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name)->setCanSplit(false);
         $this->em->persist($venue);
 
         return $venue;
@@ -508,6 +511,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $slot = new VenueTrainingSlot;
         $slot->setClubId($club->getId());
         $slot->setSeasonId($season->getId());
+        $slot->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $slot->setVenueId($venue->getId());
         $slot->setDayOfWeek($day);
         $slot->setStartTime(new DateTimeImmutable($start));
@@ -557,7 +561,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $slot = new VenueTrainingSlot;
         $slot->setClubId($club->getId());
         $slot->setSeasonId($season->getId());
-        $slot->setSchedulePlanId($planId);
+        $slot->setSchedulePlanId($planId ?? SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $slot->setVenueId($venue->getId());
         $slot->setDayOfWeek($day);
         $slot->setStartTime(new DateTimeImmutable($start));
@@ -573,7 +577,7 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $placed->setClubId($club->getId());
         $placed->setSeasonId($season->getId());
         $placed->setScheduleId($version->getId());
-        $placed->setTeamId($this->uuid());
+        $placed->setTeamId($this->newTeamRowId($club->getId(), $season->getId()));
         $placed->setVenueId($venue->getId());
         $placed->setDayOfWeek($day);
         $placed->setStartTime(new DateTimeImmutable($start));
@@ -585,33 +589,40 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
     /** Désactive un gymnase pour le plan (mode DISABLED). */
     private function disableVenue(Club $club, Season $season, string $planId, Venue $venue): void
     {
-        $this->em->persist(
-            (new VenuePeriodOverride)
-                ->setClubId($club->getId())->setSeasonId($season->getId())
-                ->setSchedulePlanId($planId)->setVenueId($venue->getId())
-                ->setMode(VenuePeriodMode::DISABLED)->setDayOverrides(null),
-        );
+        unset($club);
+        $this->venueLineOf($season, $planId, $venue)->setParticipating(false)->setDayOverrides(null);
     }
 
     /** Rouvre un jour à la main (masque OPEN), sans mode — l'incident redevient informatif ce jour-là. */
     private function reopenDay(Club $club, Season $season, string $planId, Venue $venue, int $day): void
     {
-        $this->em->persist(
-            (new VenuePeriodOverride)
-                ->setClubId($club->getId())->setSeasonId($season->getId())
-                ->setSchedulePlanId($planId)->setVenueId($venue->getId())
-                ->setMode(null)->setDayOverrides([$day => 'OPEN']),
-        );
+        unset($club);
+        $this->venueLineOf($season, $planId, $venue)->setDayOverrides([$day => 'OPEN']);
+    }
+
+    /** Le gestionnaire coche un gymnase créé après la naissance du plan de période, où il arrive décoché. */
+    private function tickVenue(Season $season, string $planId, Venue $venue): void
+    {
+        $this->venueLineOf($season, $planId, $venue)->setParticipating(true);
+    }
+
+    /** La ligne du gymnase dans le plan de période (lot 4, PR 3b), posée par la porte. */
+    private function venueLineOf(Season $season, string $planId, Venue $venue): PlanVenue
+    {
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($season->getId());
+
+        return $composition->venuesOf($planId)[$venue->getId()];
     }
 
     /** Une fermeture datée `venue_closed` portée par l'entrée, pour un gymnase. */
     private function closeVenue(Club $club, Season $season, CalendarEntry $carrier, Venue $venue, string $start, string $end): void
     {
         $constraint = (new Constraint)
-            ->setClubId($club->getId())->setSeasonId($season->getId())
+            ->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId((string) self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($season->getId()))
             ->setName('Gym en travaux')
             ->setScope(ConstraintScope::FACILITY)->setScopeTargetId($venue->getId())
-            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(ConstraintRuleType::HARD)
+            ->setFamily(ConstraintFamily::FACILITY)->setRuleType(RuleIntensity::HARD)
             ->setCalendarEntryId($carrier->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $this->em->persist($constraint);
@@ -657,6 +668,8 @@ final class ScheduleExportEmptySlotsTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
         $this->em->flush();
+        // Une saison naît avec son planning de saison : les lignes des équipes du décor s'y posent.
+        self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($season->getId());
 
         return [$club, $season];
     }

@@ -29,11 +29,17 @@ export interface PendingDeviation {
   appliedAt?: string | null;
 }
 
+/** La nature d'une compétition, écrite une fois par le serveur ; `FRIENDLY` = un amical. */
+export type CompetitionNature = "CHAMPIONSHIP" | "CUP" | "BRASSAGE" | "FRIENDLY";
+
 export interface Fixture {
   id: string;
   teamId: string;
   seasonId: string;
+  /** Jamais nul côté serveur (lot 7 PR 4a) : un amical est rangé dans une compétition amicale. */
   competitionId: string | null;
+  /** La nature de la compétition du match, servie par le serveur — la seule lecture de « amical ? ». */
+  competitionType?: CompetitionNature;
   /** Y-m-d */
   matchDate: string;
   homeAway: HomeAway;
@@ -96,6 +102,12 @@ export interface Fixture {
    * matérialise TOUJOURS à `null` quand la source ne l'envoie pas.
    */
   fbiEcho?: FbiEcho | null;
+  /**
+   * Lot 7, PR 6b — la fédération suit ce match (sa compétition vient de FBI) : seul un match suivi est « à saisir »
+   * puis saisi et validé dans FBI ; un match non suivi (un amical posé à la main) s'arrête à « Placé ». Servi, jamais
+   * recalculé. Optionnel côté TS (patron `competitionType`) : absent, le match est lu suivi.
+   */
+  fbiTracked?: boolean;
   /**
    * Le trajet d'une rencontre EXTÉRIEURE, DÉRIVÉ de la rencontre (jamais du club), calculé
    * SERVEUR : le lieu de l'adversaire + l'aller simple depuis le siège. null pour un domicile

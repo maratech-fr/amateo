@@ -9,16 +9,17 @@ use App\Entity\PriorityTier;
 use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
-use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Enum\Gender;
 use App\Enum\SeasonStatus;
 use App\Exception\ImportRejectedException;
+use App\Plans\PlanComposition;
 use App\Service\Basketball\FfbbExcelImporter;
 use App\Service\Basketball\TeamCreationSuggester;
 use App\Service\PlanEntitlements;
 use App\Service\SeasonResolver;
 use App\Service\SportCategoryResolver;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -48,6 +49,7 @@ use Throwable;
 #[Group('integration')]
 final class FfbbExcelImporterTest extends KernelTestCase
 {
+    use SubscribesClub;
     use TenantGucTrait;
 
     private const CLUB_CODE = 'ARA0069036';
@@ -88,6 +90,8 @@ final class FfbbExcelImporterTest extends KernelTestCase
         $existing = (new Team)->setClubId($this->club->getId())->setSeasonId($this->seasonId)
             ->setSportCategoryId($this->categoryId('Seniors'))->setName('SM1')->setPriorityTierId(1);
         $this->em->persist($existing);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($existing->getSeasonId());
         $this->em->flush();
 
         $result = $this->importer()->import($this->xlsx([
@@ -170,6 +174,8 @@ final class FfbbExcelImporterTest extends KernelTestCase
             ->setSportCategoryId($this->categoryId('Seniors'))->setName('SF1')->setPriorityTierId(1);
         $this->em->persist($existing);
         $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($existing->getSeasonId());
+        $this->em->flush();
 
         $result = $this->importer()->analyze($this->xlsx([
             ['SF1', 'Seniors', '6', self::CLUB_CODE . ' - MON CLUB'],   // ligne 2 : déjà en base
@@ -229,29 +235,27 @@ final class FfbbExcelImporterTest extends KernelTestCase
 
     public function testOfferCapCountsOnlyTheSelectedNewRows(): void
     {
-        // Offre à cap = 1 équipe : cocher 2 lignes neuves franchit le cap (refus
-        // tout-ou-rien), en cocher 1 passe — le cap se compte sur la SÉLECTION neuve.
-        $plan = (new SubscriptionPlan)->setCode('cap1-' . uniqid('', true))->setName('Cap 1')
-            ->setMaxTeams(1)->setMaxVenues(0)->setMaxGenerations(0);
-        $this->em->persist($plan);
-        $pivot = SeasonResolver::seasonYear(new DateTimeImmutable);
-        $this->club->setPlanId($plan->getId())->setPaidSeasonYear($pivot);
-        $this->em->flush();
+        // Palier 1 de l'offre complète, plafond 20 : cocher les 21 lignes neuves franchit le plafond
+        // (refus tout-ou-rien), en cocher 20 passe — le plafond se compte sur la SÉLECTION neuve.
+        // Le palier est celui du catalogue : le rôle applicatif n'écrit pas les paliers (lot 8, PR 2,
+        // `RlsIsolationTest::testTheApplicationRoleNeverWritesAPlatformReferenceTable`).
+        $this->subscribeClub($this->club->getId(), SeasonResolver::seasonYear(new DateTimeImmutable), 'complete', 'palier-1');
 
-        $file = $this->xlsx([
-            ['SM1', 'Seniors', '1', self::CLUB_CODE . ' - MON CLUB'],   // ligne 2
-            ['SM2', 'Seniors', '2', self::CLUB_CODE . ' - MON CLUB'],   // ligne 3
-        ]);
+        $rows = [];
+        foreach (range(1, 21) as $number) {
+            $rows[] = ['SM' . $number, 'Seniors', (string) $number, self::CLUB_CODE . ' - MON CLUB'];   // lignes 2 à 22
+        }
+        $file = $this->xlsx($rows);
 
         try {
-            $this->importer()->import($file, $this->club->getId(), $this->seasonId, [2, 3]);
-            self::fail('deux équipes cochées pour un cap de 1 doivent être refusées');
+            $this->importer()->import($file, $this->club->getId(), $this->seasonId, range(2, 22));
+            self::fail('21 équipes cochées pour un plafond de 20 doivent être refusées');
         } catch (ImportRejectedException) {
         }
         self::assertCount(0, $this->em->getRepository(Team::class)->findBy(['clubId' => $this->club->getId()]), 'tout-ou-rien : rien créé');
 
-        $result = $this->importer()->import($file, $this->club->getId(), $this->seasonId, [3]);
-        self::assertSame(['created' => 1, 'skipped' => 0, 'errors' => []], $result);
+        $result = $this->importer()->import($file, $this->club->getId(), $this->seasonId, range(3, 22));
+        self::assertSame(['created' => 20, 'skipped' => 0, 'errors' => []], $result);
     }
 
     public function testAnalyzeSuggestsRankFromCategoryAndNumberAndGenderFromName(): void
@@ -505,6 +509,7 @@ final class FfbbExcelImporterTest extends KernelTestCase
             self::getContainer()->get(PlanEntitlements::class),
             self::getContainer()->get(SportCategoryResolver::class),
             self::getContainer()->get(TeamCreationSuggester::class),
+            self::getContainer()->get(PlanComposition::class),
         );
     }
 

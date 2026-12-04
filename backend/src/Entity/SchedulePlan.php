@@ -6,6 +6,10 @@ namespace App\Entity;
 
 use App\Enum\SchedulePlanType;
 use App\Service\SchedulePlanProvisioner;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -34,10 +38,13 @@ use Doctrine\ORM\Mapping as ORM;
  * same question (Season.baselineScheduleId, VALIDATED/ARCHIVED statuses) are
  * gone — two truths is what made them diverge.
  */
+#[Family(Level::SEASON, cold: [], copiedToNextSeason: false)]
 #[ORM\Entity]
 #[ORM\Table(name: 'schedule_plan')]
 #[ORM\Index(name: 'idx_schedule_plan_club_season', columns: ['club_id', 'season_id'])]
 #[ORM\Index(name: 'idx_schedule_plan_lock_source', columns: ['lock_source_schedule_id'])]
+// Cible des clés composées (plan, club) des tables du plan à venir : un plan ne se désigne que dans son club.
+#[ORM\UniqueConstraint(name: 'uniq_schedule_plan_id_club', columns: ['id', 'club_id'])]
 // At most one SEASON plan per season (the base plan is unique).
 #[ORM\UniqueConstraint(name: 'uniq_schedule_plan_season_base', columns: ['season_id'], options: ['where' => '(type = \'SEASON\')'])]
 // At most one plan per period entry (a period has one plan, many versions).
@@ -79,22 +86,26 @@ class SchedulePlan implements TenantOwnedInterface
 
     /** Set on CLOSURE/HOLIDAY plans — the period this plan adjusts. null on SEASON. */
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(CalendarEntry::class, OnDelete::DELETE)]
     private ?string $calendarEntryId = null;
 
     /** The validated version ("le pointeur"). null = espace de travail. */
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(Schedule::class, OnDelete::CLEAR)]
     private ?string $chosenScheduleId = null;
 
     /**
      * V1bis — le POINTEUR de la version dont les verrous HARD sont la SOURCE des données
-     * « en cours » du plan (ce dont « Régénérer » repart). Posé par « Charger » (endpoint
-     * load-locks) et re-pointé à chaque nouvelle version COMPLETED (générer devient la
-     * source). null = aucun pointeur → repli sur la dernière version COMPLETED. Lu UNIQUEMENT
+     * « en cours » du plan (ce dont « Régénérer » repart). Posé par « Charger » (`POST
+     * /api/schedules/{id}/load`, tout plan) et re-pointé à chaque nouvelle
+     * version COMPLETED (générer devient la source). Seul pointeur de version chargée depuis le
+     * lot 4 : socle comme période (l'étoile). null = aucun pointeur → repli sur la dernière version COMPLETED. Lu UNIQUEMENT
      * par la maison unique {@see SchedulePlanProvisioner::lockSourceScheduleIdOfPlan}
      * (SEASON comme PÉRIODE). FK ON DELETE SET NULL : supprimer la version pointée relâche le
      * pointeur, le repli reprend la main.
      */
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(Schedule::class, OnDelete::CLEAR)]
     private ?string $lockSourceScheduleId = null;
 
     /**
@@ -123,6 +134,22 @@ class SchedulePlan implements TenantOwnedInterface
     private ?string $alertSeenKind = null;
 
     /**
+     * Lot 5 — l'instant de la dernière validation du planning de saison qui a changé du froid (une version au froid
+     * différent, ou « Valider ces modifications »). Posé en SQL par la validation ; une doléance reçue avant porte la
+     * mention « réponse donnée avant la modification ». null = aucun froid changé depuis la première validation.
+     */
+    #[ORM\Column(type: 'datetimetz_immutable', nullable: true)]
+    private ?DateTimeImmutable $coldChangedAt = null;
+
+    /**
+     * Chantier « bulle », PR 2 (ADR-0008) — l'instant où la structure du club a changé pour ce planning : « La structure
+     * du club a changé : ce planning est à revoir. ». Posé et éteint en SQL par {@see SchedulePlanProvisioner}
+     * (suppression, ligne posée décochée, validation ; « J'ai vu », version réussie née après). null = rien à revoir.
+     */
+    #[ORM\Column(type: 'datetimetz_immutable', nullable: true)]
+    private ?DateTimeImmutable $structureChangedAt = null;
+
+    /**
      * Monotonic version counter (ADR-0002 lot B1). Never derived from
      * MAX(versionNumber): validating a plan DELETES the non-chosen versions, so a
      * MAX-based number would be reused (a deleted V3 then regenerated as V3
@@ -130,20 +157,6 @@ class SchedulePlan implements TenantOwnedInterface
      */
     #[ORM\Column(type: 'integer', options: ['default' => 0])]
     private int $lastVersionNumber = 0;
-
-    /**
-     * Period-editable structure (ADR-0002 inv. 5): has the manager configured this
-     * plan's team selection at least once? Distinguishes a FRESH plan (seed the
-     * Fanion-only default) from one set back to all-active (0 sparse overrides, NOT
-     * to be re-seeded). Set true on the first TeamPeriodOverride write; survives
-     * reload (unlike a client-side guard).
-     *
-     * Lot C: moved off CalendarEntry — it is a property of the RESPONSE (the plan),
-     * not of the FACT (the calendar event). Meaningless on SEASON plans, which have
-     * no period team-selection step; only CLOSURE/HOLIDAY ever flip it.
-     */
-    #[ORM\Column(type: 'boolean', options: ['default' => false])]
-    private bool $teamSelectionInitialized = false;
 
     public function __construct()
     {
@@ -270,18 +283,6 @@ class SchedulePlan implements TenantOwnedInterface
         return $this;
     }
 
-    public function isTeamSelectionInitialized(): bool
-    {
-        return $this->teamSelectionInitialized;
-    }
-
-    public function setTeamSelectionInitialized(bool $teamSelectionInitialized): self
-    {
-        $this->teamSelectionInitialized = $teamSelectionInitialized;
-
-        return $this;
-    }
-
     public function getChosenScheduleId(): ?string
     {
         return $this->chosenScheduleId;
@@ -297,6 +298,16 @@ class SchedulePlan implements TenantOwnedInterface
     public function getFirstChosenAt(): ?DateTimeImmutable
     {
         return $this->firstChosenAt;
+    }
+
+    public function getColdChangedAt(): ?DateTimeImmutable
+    {
+        return $this->coldChangedAt;
+    }
+
+    public function getStructureChangedAt(): ?DateTimeImmutable
+    {
+        return $this->structureChangedAt;
     }
 
     public function getAutoValidatedDate(): ?DateTimeImmutable

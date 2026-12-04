@@ -11,15 +11,18 @@ use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
 use App\Entity\SharedTrainingBlockTeam;
-use App\Entity\SubscriptionPlan;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Entity\Venue;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
 use App\Service\ParcImport\ParcImportGate;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\Integration\Service\FfbbExcelImporterTest;
+use App\Tests\SeasonPlanOf;
+use App\Tests\Support\SubscribesClub;
 use App\Tests\TenantGucTrait;
 use App\Tests\Unit\ParcImport\ParcPayloadValidatorTest;
 use App\Tests\Unit\ParcImport\TeamLabelMatcherTest;
@@ -68,6 +71,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ParcImportAnalyzeTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use SubscribesClub;
     use TenantGucTrait;
 
     private const string FIXTURES = __DIR__ . '/../../Fixtures/parc/';
@@ -100,16 +105,20 @@ final class ParcImportAnalyzeTest extends WebTestCase
         [$status, $body] = $this->analyze($this->validParc(), token: $this->viewerToken());
 
         self::assertSame(403, $status);
-        self::assertSame(['error' => 'Forbidden.'], $body);
+        self::assertSame('Cette action est réservée aux gestionnaires.', $body['detail'] ?? null);
     }
 
-    public function testSocleEnVigueurIsRefusedWith409(): void
+    /**
+     * Socle en vigueur, l'analyse du parc est permise (lot 5, ligne 31 : plus de refus « socle pointé »). Le parcours
+     * complet, import compris, est joué par `l-import-du-parc-en-un-geste.feature:26`.
+     */
+    public function testSocleEnVigueurDoesNotRefuseTheAnalysis(): void
     {
         $this->settleSeasonPlan($this->season);
 
-        [$status] = $this->analyze($this->validParc());
+        [$status, $body] = $this->analyze($this->validParc());
 
-        self::assertSame(409, $status);
+        self::assertSame(200, $status, (string) json_encode($body));
     }
 
     public function testArchivedSeasonIsRefusedWith409(): void
@@ -315,8 +324,8 @@ final class ParcImportAnalyzeTest extends WebTestCase
     {
         $a = $this->makeTeam('U9M1');
         $b = $this->makeTeam('U11F2');
-        $a->setSessionsPerWeek(3);
-        $b->setSessionsPerWeek(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$a->getId()])[$a->getId()]->setSessionsPerWeek(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$b->getId()])[$b->getId()]->setSessionsPerWeek(3);
         $this->makeBlock([$a, $b], 1)->setLabel('Loisirs');
         $this->em->flush();
 
@@ -336,8 +345,8 @@ final class ParcImportAnalyzeTest extends WebTestCase
     {
         $a = $this->makeTeam('U9M1');
         $b = $this->makeTeam('U11F2');
-        $a->setSessionsPerWeek(3);
-        $b->setSessionsPerWeek(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$a->getId()])[$a->getId()]->setSessionsPerWeek(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$b->getId()])[$b->getId()]->setSessionsPerWeek(3);
         $this->makeBlock([$a, $b], 1)->setLabel(null);
         $this->em->flush();
 
@@ -984,15 +993,15 @@ final class ParcImportAnalyzeTest extends WebTestCase
     {
         $a = $this->makeTeam('U9M1');
         $b = $this->makeTeam('U11F2');
-        $a->setSessionsPerWeek(3);
-        $b->setSessionsPerWeek(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$a->getId()])[$a->getId()]->setSessionsPerWeek(3);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$b->getId()])[$b->getId()]->setSessionsPerWeek(3);
         $venue = $this->makeVenue('Gymnase Platane');
         $this->scopeGucToClub($this->club->getId());
         $reservation = null;
         foreach ([$a, $b] as $team) {
             foreach ([3, 4] as $day) {
                 $reservation = (new Reservation)
-                    ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+                    ->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
                     ->setTeamId($team->getId())->setVenueId($venue->getId())->setDayOfWeek($day)
                     ->setStartTime(new DateTimeImmutable('1970-01-01 16:00:00'))->setDurationMinutes(90);
                 $this->em->persist($reservation);
@@ -1027,8 +1036,8 @@ final class ParcImportAnalyzeTest extends WebTestCase
         // la garde de budget → la réservation est `aCreer`.
         $sm1 = $this->makeTeam('SM1');
         $sm2 = $this->makeTeam('SM2');
-        $sm1->setSessionsPerWeek(1);
-        $sm2->setSessionsPerWeek(1);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$sm1->getId()])[$sm1->getId()]->setSessionsPerWeek(1);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$sm2->getId()])[$sm2->getId()]->setSessionsPerWeek(1);
         $this->em->flush();
         $this->makeBlock([$sm1, $sm2], 1); // le bloc socle consomme l'unique séance de SM1
 
@@ -1076,8 +1085,7 @@ final class ParcImportAnalyzeTest extends WebTestCase
 
         foreach ($body['sections']['equipes'] as $line) {
             if ('decoche' === $line['statut']) {
-                self::assertStringContainsString('Votre offre Club permet 34 équipes', (string) $line['raison'], 'la raison nomme le cap Club');
-                self::assertStringContainsString('Grand club retire la limite', (string) $line['raison'], 'la raison nomme le palier supérieur');
+                self::assertStringContainsString('Votre palier permet 34 équipes — le palier suivant retire la limite.', (string) $line['raison'], 'la raison dit le plafond du palier 2 et que le suivant n\'a pas de limite');
             }
         }
     }
@@ -1130,12 +1138,12 @@ final class ParcImportAnalyzeTest extends WebTestCase
         $this->scopeGucToClub($this->club->getId());
         $block = (new SharedTrainingBlock)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId(null)->setCommonSessions($commonSessions)->setLabel('Groupe');
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setCommonSessions($commonSessions)->setLabel('Groupe');
         $this->em->persist($block);
         foreach ($teams as $team) {
             $member = (new SharedTrainingBlockTeam)
                 ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-                ->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($team->getId());
+                ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setBlockId($block->getId())->setTeamId($team->getId());
             $this->em->persist($member);
         }
         $this->em->flush();
@@ -1227,21 +1235,16 @@ final class ParcImportAnalyzeTest extends WebTestCase
         return [$response->getStatusCode(), \is_array($decoded) ? $decoded : []];
     }
 
-    /** Pose l'offre Club, réglée pour la saison du test (offre effective = Club). */
+    /** Pose l'offre complète au palier 2 (34 équipes), réglée pour la saison du test. */
     private function giveClubOffer(): void
     {
-        $plan = $this->em->getRepository(SubscriptionPlan::class)->findOneBy(['code' => 'club']);
-        self::assertInstanceOf(SubscriptionPlan::class, $plan);
-        $this->club->setPlanId($plan->getId())->setPaidSeasonYear(SeasonResolver::seasonYear($this->season->getStartDate()));
-        $this->em->flush();
+        $this->subscribeClub($this->club->getId(), SeasonResolver::seasonYear($this->season->getStartDate()), 'complete', 'palier-2');
     }
 
     private function makeVenue(string $name): Venue
     {
         $this->scopeGucToClub($this->club->getId());
-        $venue = (new Venue)
-            ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setName($name)->setSource('manual')->setIsActive(true)->setCanSplit(false);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name)->setIsActive(true)->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -1254,8 +1257,10 @@ final class ParcImportAnalyzeTest extends WebTestCase
         $team = (new Team)
             ->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId($this->uuid())->setPriorityTierId(3)
-            ->setName($name)->setSessionsPerWeek(2)->setIsActive(true);
+            ->setName($name)->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -1321,15 +1326,15 @@ final class ParcImportAnalyzeTest extends WebTestCase
         $this->em->persist($otherSeason);
         $this->em->flush();
 
-        $venue = (new Venue)
-            ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
-            ->setName($venueName)->setSource('manual')->setIsActive(true);
+        $venue = $this->newVenue($otherClub->getId(), $otherSeason->getId(), $venueName)->setIsActive(true);
         $this->em->persist($venue);
         $team = (new Team)
             ->setClubId($otherClub->getId())->setSeasonId($otherSeason->getId())
             ->setSportCategoryId($this->uuid())->setPriorityTierId(3)
-            ->setName($teamName)->setSessionsPerWeek(3)->setIsActive(true);
+            ->setName($teamName)->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 3]]);
         $this->em->flush();
 
         $this->scopeGucToClub($this->club->getId());
@@ -1353,7 +1358,7 @@ final class ParcImportAnalyzeTest extends WebTestCase
 
         $this->scopeGucToClub($this->club->getId());
         $cu = new ClubUser;
-        $cu->setClubId($this->club->getId())->setUserId($viewer->getId())->setRole('viewer')->setIsActive(true);
+        $cu->setClubId($this->club->getId())->setUserId($viewer->getId())->setRole('member')->setIsActive(true);
         $this->em->persist($cu);
         $this->em->flush();
 

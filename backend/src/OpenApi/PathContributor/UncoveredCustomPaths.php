@@ -27,6 +27,36 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
     }
 
     /**
+     * Ce qu'une validation du planning de saison change (lot 5), commun à `validate-impact` et `pending-impact`.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function validationImpactProperties(): array
+    {
+        return [
+            'changes' => ['type' => 'array', 'items' => [
+                'type' => 'object',
+                'properties' => [
+                    'family' => ['type' => 'string', 'description' => 'Short name of the changed family (e.g. TeamCoach ; ScheduleSlotTemplate = moved sessions)'],
+                    'count' => ['type' => 'integer', 'description' => 'Rows added, removed or changed'],
+                    'cold' => ['type' => 'boolean', 'description' => 'A cold change (always false for moved sessions); no period plan is ever deleted'],
+                ],
+            ]],
+            'changesToken' => ['type' => 'string', 'description' => 'Token of what is announced (the changed families and the coach changes), to send back as confirmChanges to apply-pending-changes'],
+            'coachChanges' => ['type' => 'array', 'items' => [
+                'type' => 'object',
+                'properties' => [
+                    'teamId' => ['type' => 'string'],
+                    'teamName' => ['type' => 'string'],
+                    'coachId' => ['type' => ['string', 'null'], 'description' => 'The main coach who will hold the team sessions; null when the team has no main coach any more'],
+                    'coachName' => ['type' => ['string', 'null']],
+                    'sessions' => ['type' => 'integer', 'description' => 'Sessions of the team whose coach will change'],
+                ],
+            ]],
+        ];
+    }
+
+    /**
      * P4-47 — les routes `#[Route]` custom qui n'apparaissaient nulle part dans le contrat.
      *
      * ⚑ Une route absente d'OpenAPI n'existe pour personne : le frontend écrit ses types à
@@ -56,21 +86,22 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'postApiScheduleValidate',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived'),
+                    '200' => new Response('Version pointed as the plan in force; COMPLETED siblings are archived; a season version validated while another one is in force adopts what waits, without moving a session'),
                     '401' => $unauthorized,
-                    '409' => new Response('A version is already in force for this plan, or the schedule is not COMPLETED'),
+                    '409' => new Response('The schedule is not COMPLETED, not the loaded version, or a sibling is generating'),
                 ],
-                summary: 'Point this version as the plan in force',
+                summary: 'Point this version as the plan in force (no body; no period plan is deleted)',
             )),
             '/api/schedules/{id}/validate-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiScheduleValidateImpact',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => $this->schemas->jsonResponse('What validating this version will make lose its venue: home matches pointing at a venue no longer affiliated to the club (deleted venue, or a dangling pointer left by exploration). Same predicate as the validation trigger — read-only, open to any member.', [
+                    '200' => $this->schemas->jsonResponse('What validating this version changes: the matches that lose their venue, the cold settings of the working state of the day that differ from the version in force, family by family (moved sessions for information), the main coach who will hold the sessions of a team whose main coach changes, and the token of the list. No period plan is deleted. Same houses as the validation trigger — read-only, open to any member.', [
                         'type' => 'object',
                         'properties' => [
                             'orphanedFixtures' => ['type' => 'integer', 'description' => 'Home matches that will go back to « à placer » on validation'],
                             'declaredOrphanedFixtures' => ['type' => 'integer', 'description' => 'Subset already declared to the federation (SUBMITTED/VALIDATED) — to re-submit'],
+                            ...$this->validationImpactProperties(),
                         ],
                     ]),
                     '401' => $unauthorized,
@@ -79,15 +110,123 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 ],
                 summary: 'Venue-loss impact of validating this version (read-only, open to any member)',
             )),
-            '/api/schedules/{id}/reopen' => new PathItem(post: new Operation(
-                operationId: 'postApiScheduleReopen',
+            '/api/schedules/{id}/rework' => new PathItem(post: new Operation(
+                operationId: 'postApiScheduleRework',
                 tags: ['Schedules'],
                 responses: [
-                    '200' => new Response('Plan un-pointed: the season has no version in force again'),
+                    '201' => $this->schemas->jsonResponse('A work copy of the version in force, season or period (its sessions, frozen input and settings copy) is now the loaded version of the plan. The version in force stays in force until the copy is validated; pending changes are kept.', [
+                        'type' => 'object',
+                        'properties' => [
+                            'id' => ['type' => 'string', 'description' => 'The work copy id'],
+                        ],
+                    ]),
                     '401' => $unauthorized,
-                    '409' => new Response('This version is not the one in force'),
+                    '404' => $notFound,
+                    '409' => new Response('Not the version in force of its plan, or a generation is running (code=generation_in_progress)'),
                 ],
-                summary: 'Un-point the plan so it can be regenerated',
+                summary: 'Rework a validated plan: copy its version in force into a loaded work version',
+            )),
+            '/api/schedule_plans/{id}/pending-changes' => new PathItem(get: new Operation(
+                operationId: 'getApiSchedulePlanPendingChanges',
+                tags: ['Schedules'],
+                responses: [
+                    '200' => $this->schemas->jsonResponse('The review banner of any plan, season or period: what is to review (the club structure changed, or a setting of the validated season plan differs from the copy of its version in force), which gestures are open, and whether a work version is loaded. The changed families concern the validated season plan only. Read-only, open to members.', [
+                        'type' => 'object',
+                        'properties' => [
+                            'pending' => ['type' => 'boolean', 'description' => 'Something waits for the validation of the season plan'],
+                            'hasWorkVersion' => ['type' => 'boolean', 'description' => 'A version is in force and another one is loaded'],
+                            'changes' => ['type' => 'array', 'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'family' => ['type' => 'string', 'description' => 'Short name of the changed family (e.g. TeamCoach)'],
+                                    'count' => ['type' => 'integer', 'description' => 'Rows added, removed or changed'],
+                                    'cold' => ['type' => 'boolean', 'description' => 'A cold change'],
+                                ],
+                            ]],
+                            'review' => ['type' => ['string', 'null'], 'enum' => ['structure', 'settings', null], 'description' => 'What is to review: structure when the club structure changed since the plan was generated; settings when a setting of the validated season plan waits, no work version open; null otherwise'],
+                            'canApply' => ['type' => 'boolean', 'description' => 'Something is to review and no work version is open: apply-pending-changes is open'],
+                            'canRework' => ['type' => 'boolean', 'description' => 'A version is in force and no work version is open: rework is open'],
+                        ],
+                    ]),
+                    '401' => $unauthorized,
+                    '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
+                ],
+                summary: 'The review banner of a plan: what is to review and which gestures are open',
+            )),
+            '/api/schedule_plans/{id}/pending-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiSchedulePlanPendingImpact',
+                tags: ['Schedules'],
+                responses: [
+                    '200' => $this->schemas->jsonResponse('What keeping the plan without regenerating changes, for any plan: the shape of validate-impact on the version in force (the loaded version when none is in force), plus the coherence check of its touched sessions (broken rules named with their session, missing sessions, inconclusive check). The changed families concern the validated season plan only. Read-only, open to members.', [
+                        'type' => 'object',
+                        'properties' => [
+                            'orphanedFixtures' => ['type' => 'integer', 'description' => 'Home matches that will go back to « à placer »'],
+                            'declaredOrphanedFixtures' => ['type' => 'integer', 'description' => 'Subset already declared to the federation'],
+                            ...$this->validationImpactProperties(),
+                            'incoherences' => ['type' => 'array', 'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'slotId' => ['type' => 'string', 'description' => 'The session of the version in force'],
+                                    'teamId' => ['type' => 'string'],
+                                    'teamName' => ['type' => 'string'],
+                                    'dayOfWeek' => ['type' => 'integer', 'description' => 'ISO weekday, 1 = Monday'],
+                                    'startTime' => ['type' => 'string', 'description' => 'HH:MM'],
+                                    'rule' => ['type' => 'string', 'description' => 'The broken rule, as the engine names it'],
+                                    'label' => ['type' => 'string', 'description' => 'The broken rule, in words'],
+                                ],
+                            ]],
+                            'missingSessions' => ['type' => 'array', 'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'teamId' => ['type' => 'string'],
+                                    'teamName' => ['type' => 'string'],
+                                    'count' => ['type' => 'integer'],
+                                ],
+                            ]],
+                            'checkInconclusive' => ['type' => 'boolean', 'description' => 'The check could not conclude (too many touched sessions, engine refusal, error or timeout)'],
+                            'checkPerformed' => ['type' => 'boolean', 'description' => 'The coherence check ran (managers only, and only when something is to review: it calls the engine); otherwise false and the check lists are empty'],
+                        ],
+                    ]),
+                    '401' => $unauthorized,
+                    '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
+                ],
+                summary: 'What keeping the plan without regenerating changes',
+            )),
+            '/api/schedule_plans/{id}/apply-pending-changes' => new PathItem(post: new Operation(
+                operationId: 'postApiSchedulePlanApplyPendingChanges',
+                tags: ['Schedules'],
+                responses: [
+                    '200' => $this->schemas->jsonResponse('Any plan kept without regenerating: its version in force (the loaded version when none is in force) adopts what waits. The coach of the sessions of the teams whose main coach changed follows; its frozen input and fingerprint are recomputed (only the coach lines of the frozen input when a setting of the plan is not saved, the fingerprint then stays); the validated season plan also adopts its settings copy. The plan is no longer to review. No session moves, no version is born.', [
+                        'type' => 'object',
+                        'properties' => [
+                            'id' => ['type' => 'string', 'description' => 'The version that adopted what waits'],
+                        ],
+                    ]),
+                    '401' => $unauthorized,
+                    '403' => new Response('Not a manager of the club'),
+                    '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
+                    '409' => new Response('The season is read-only, the plan has no version, a work version is open (code=work_version_open), nothing is to review, a generation is running (code=generation_in_progress), or the body lacks the token of what is announced (code=changes_to_confirm, with the announcement of the day)'),
+                ],
+                summary: 'Keep the plan without regenerating: its version adopts what waits (body: confirmChanges)',
+            )),
+            '/api/schedule_plans/{id}/retake-season-rules' => new PathItem(post: new Operation(
+                operationId: 'postApiSchedulePlanRetakeSeasonRules',
+                tags: ['Schedules'],
+                responses: [
+                    '200' => $this->schemas->jsonResponse('The period plan rules and team links are replaced by those of the season plan in force (its validated version, never pending changes), each with the season rule on/off state. Its dated rules stay; no other plan changes.', [
+                        'type' => 'object',
+                        'properties' => [
+                            'rules' => ['type' => 'integer', 'description' => 'Rules retaken'],
+                            'links' => ['type' => 'integer', 'description' => 'Team links retaken'],
+                        ],
+                    ]),
+                    '401' => $unauthorized,
+                    '403' => new Response('Not a manager of the club'),
+                    '404' => new Response('Unknown plan, or another club\'s (never an existence oracle)'),
+                    '409' => new Response('The season is archived, or a generation or a match placement is running for the club (code=generation_in_progress)'),
+                    '422' => new Response('The season plan itself: only a period plan retakes the season plan rules'),
+                ],
+                summary: 'Retake the rules and team links of the season plan in force into a period plan (body: {})',
             )),
             '/api/schedule_plans/{id}/transcribe-from-socle' => new PathItem(post: new Operation(
                 operationId: 'postApiSchedulePlanTranscribeFromSocle',
@@ -111,6 +250,7 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                         'type' => 'object',
                         'properties' => [
                             'currentStructureHash' => ['type' => ['string', 'null'], 'description' => 'SHA-256 of the current structure payload, or null if it cannot be built'],
+                            'unsavedSettings' => ['type' => 'boolean', 'description' => 'True when a plan setting has changed since the loaded version was generated: loading another version would lose it'],
                         ],
                     ]),
                     '401' => $unauthorized,
@@ -129,27 +269,16 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 ],
                 summary: 'Regenerate this version in place',
             )),
-            '/api/schedules/{id}/regenerate-from' => new PathItem(post: new Operation(
-                operationId: 'postApiScheduleRegenerateFrom',
+            '/api/schedules/{id}/load' => new PathItem(post: new Operation(
+                operationId: 'postApiScheduleLoad',
                 tags: ['Schedules'],
                 responses: [
-                    '202' => new Response('New version queued from the source version structure'),
-                    '401' => $unauthorized,
-                    '409' => new Response('Version in force, or a generation is already running'),
-                    '429' => new Response('Club generation quota reached'),
-                ],
-                summary: 'Create a new version from an existing one and regenerate it',
-            )),
-            '/api/schedules/{id}/load-locks' => new PathItem(post: new Operation(
-                operationId: 'postApiScheduleLoadLocks',
-                tags: ['Schedules'],
-                responses: [
-                    '200' => new Response('This period version is now the source of its plan locks — the next regeneration restarts from them. Does NOT generate.'),
+                    '200' => new Response('The plan settings are back to those of this version, which is now the loaded version of its plan (body: id, status). Does NOT generate.'),
                     '401' => $unauthorized,
                     '404' => $notFound,
-                    '409' => new Response('Not a period version, version not completed, the period plan is validated (reopen first), or a generation is running for the club (body carries code=generation_in_progress)'),
+                    '409' => new Response('Version not completed, a generation is running (code=generation_in_progress), or the version cannot be loaded (code=load_blocked, error names the reason)'),
                 ],
-                summary: 'Load a period version locks as the plan current data (sets the pointer, no solve)',
+                summary: 'Load a version: put the plan settings back to those of this version (no solve)',
             )),
             '/api/schedules/{id}/fill' => new PathItem(post: new Operation(
                 operationId: 'postApiScheduleFill',
@@ -249,18 +378,29 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiVenueTrainingSlotDeletionImpact',
                 tags: ['Deletion'],
                 responses: [
-                    '200' => new Response('What deleting this availability slot would destroy — announced BEFORE confirmation. Its children never cite the slot id: reservations and the HARD locks they materialised attach by (venue, weekday, start time) AND by LAYER, so the counts are bounded to the slot own layer (season grid vs a period copy). Solver-chosen SOFT/NONE placements are results, never touched. Read-only.'),
+                    '200' => new Response('What deleting this availability slot would destroy — announced BEFORE confirmation. Its children never cite the slot id: reservations and the HARD locks they materialised attach by (venue, weekday, start time) AND by LAYER, so the counts are bounded to the slot own layer (season grid vs a period copy). Solver-chosen SOFT/NONE placements are results, never touched. `lockedSessions` = the locked sessions the slot carries, `{teamName, dayOfWeek, startTime: "HH:MM"}`, once each whatever the number of versions of its plan carrying them (they leave every version, the one in force included), sorted. `strong` = that list is not empty: `DELETE /api/venue_training_slots/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement and nothing written. `confirmToken` = signed fingerprint of the lines and of the reservations and locked sessions themselves. Read-only.'),
                     '401' => $unauthorized,
                     '403' => new Response('Slot belongs to another club'),
                     '404' => $notFound,
                 ],
                 summary: 'Impact of deleting this availability slot, computed server-side',
             )),
+            '/api/plan_venues/{id}/grid-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiPlanVenueGridImpact',
+                tags: ['Deletion'],
+                responses: [
+                    '200' => new Response('What emptying or resetting the grid of this venue in this period takes away — announced BEFORE confirmation: `lockedSessions`, the locked sessions of the venue in every version of the plan, `{teamName, dayOfWeek, startTime: "HH:MM"}`, once each, sorted. Read outside the season scope (a period of the next season is read without a season header). Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => new Response('Unknown line, or a line of another club (same status, same body)'),
+                    '422' => new Response('The line belongs to the season plan: the grid is set on a period'),
+                ],
+                summary: 'Locked sessions taken away by emptying or resetting a period venue grid',
+            )),
             '/api/venues/{id}/deletion-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiVenueDeletionImpact',
                 tags: ['Deletion'],
                 responses: [
-                    '200' => new Response('What deleting this entity would destroy — announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `slotsInForce` = touched sessions living in a version the plan POINTS AT. `placedFixtures` = matches currently placed in this venue (PLACED/SUBMITTED/VALIDATED) that will revert to "to be placed" when it is removed; `declaredFixtures` is the subset already SUBMITTED/VALIDATED to the federation that must be re-submitted — announced, never blocking. Read-only.'),
+                    '200' => new Response('What deleting this entity would destroy — announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked` is always false and `reason` null: no deletion is refused outright. `strong` = the deletion takes something with it (a line, a touched plan or a match): `DELETE …?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `confirmToken` = signed fingerprint of this announcement for this entity, served even when not strong; it changes as soon as the announcement does. `plans` = every plan the deletion touches (a line of the entity other than an unchecked participation), finished period plans included, season plan first then by start date, each with its sessions of the entity in its validated (else loaded, else latest finished) version, its other lines (`settings`) and `finished`; after the deletion the unfinished ones read "the club structure changed: this plan needs a review". `placedFixtures` = every match designating this venue, whatever its stage (an imported unplaced one included), all reverting to "to be placed" when it is removed (same count as the `venue_fixture` line); `declaredFixtures` is the subset already entered or validated with the federation, to re-submit; `playedFixtures` the subset whose date is past for the club. Read-only.'),
                     '401' => $unauthorized,
                     '403' => new Response('Entity belongs to another club'),
                     '404' => $notFound,
@@ -271,23 +411,43 @@ final readonly class UncoveredCustomPaths implements CustomPathContributor
                 operationId: 'getApiTeamDeletionImpact',
                 tags: ['Deletion'],
                 responses: [
-                    '200' => new Response('What deleting this entity would destroy — announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `slotsInForce` = touched sessions living in a version the plan POINTS AT. `declaredFixtures` = matches already SUBMITTED/VALIDATED to the federation that will lose their venue — announced, never blocking. Read-only.'),
+                    '200' => new Response('What deleting this entity would destroy — announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked` is always false and `reason` null: no deletion is refused outright. `strong` = the deletion takes something with it (a line, a touched plan or a match): `DELETE …?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `confirmToken` = signed fingerprint of this announcement for this entity, served even when not strong; it changes as soon as the announcement does. `plans` = every plan the deletion touches (a line of the entity other than an unchecked participation), finished period plans included, season plan first then by start date, each with its sessions of the entity in its validated (else loaded, else latest finished) version, its other lines (`settings`) and `finished`; after the deletion the unfinished ones read "the club structure changed: this plan needs a review". `placedFixtures`, `declaredFixtures` and `playedFixtures` are zero (venue only). Read-only.'),
                     '401' => $unauthorized,
                     '403' => new Response('Entity belongs to another club'),
                     '404' => $notFound,
                 ],
                 summary: 'Impact of deleting this team, computed server-side',
             )),
+            '/api/plan_teams/{id}/uncheck-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiPlanTeamUncheckImpact',
+                tags: ['PlanTeam'],
+                responses: [
+                    '200' => new Response('What unchecking this team from this plan does, in this plan only — announced BEFORE confirmation. `lines` = `{key, count, one, many, effect}`, zero counts left out: `effect: removed` (its reserved slots, its own share of a group reservation — the other members keep theirs —, its locked sessions of the loaded version) or `dormant` (its rules, links and groups: kept, not sent to the solver, back as they were once re-checked; a group that keeps at least two other checked members goes on without it, `plan_team_group_left`). `confirmToken` = signed fingerprint of this announcement, always served: as soon as a line is `removed`, `PUT /api/plan_teams/{id}?confirm=<confirmToken>` with `participates: false` is required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => $notFound,
+                ],
+                summary: 'Impact of unchecking this team from this plan, computed server-side',
+            )),
             '/api/coaches/{id}/deletion-impact' => new PathItem(get: new Operation(
                 operationId: 'getApiCoachDeletionImpact',
                 tags: ['Deletion'],
                 responses: [
-                    '200' => new Response('What deleting this entity would destroy — announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked`/`reason` carry the engaged-perimeter refusal (the UI must not offer a gesture the server will 409). `slotsInForce` = touched sessions living in a version the plan POINTS AT. `declaredFixtures` = matches already SUBMITTED/VALIDATED to the federation that will lose their venue — announced, never blocking. Read-only.'),
+                    '200' => new Response('What deleting this entity would destroy — announced BEFORE confirmation. `lines` are counted by walking the SAME cascade plan the delete executes (App\\Deletion\\CascadePlan), labels included, so a destruction can never be added without its announcement. `blocked` is always false and `reason` null: no deletion is refused outright. `strong` = the deletion takes something with it (a line, a touched plan or a match): `DELETE …?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `confirmToken` = signed fingerprint of this announcement for this entity, served even when not strong; it changes as soon as the announcement does. `plans` = every plan the deletion touches (a line of the entity other than an unchecked participation), finished period plans included, season plan first then by start date, each with its sessions of the entity in its validated (else loaded, else latest finished) version, its other lines (`settings`) and `finished`; after the deletion the unfinished ones read "the club structure changed: this plan needs a review". `placedFixtures`, `declaredFixtures` and `playedFixtures` are zero (venue only). Read-only.'),
                     '401' => $unauthorized,
                     '403' => new Response('Entity belongs to another club'),
                     '404' => $notFound,
                 ],
                 summary: 'Impact of deleting this coach, computed server-side',
+            )),
+            '/api/calendar_entries/{id}/deletion-impact' => new PathItem(get: new Operation(
+                operationId: 'getApiCalendarEntryDeletionImpact',
+                tags: ['Deletion'],
+                responses: [
+                    '200' => new Response('What deleting this period would destroy — announced BEFORE confirmation. One line at most, `validated_period_plan`: the validated plannings the deletion erases (the period own plan and those of its weeks), absent when there is none. `strong` = at least one validated planning goes: `DELETE /api/calendar_entries/{id}?confirm=<confirmToken>` is then required, otherwise 409 `impact_to_confirm` with the up-to-date announcement (`impact`) and nothing written. `blocked` false, `reason` null, `plans` empty, fixture counts zero. Read-only.'),
+                    '401' => $unauthorized,
+                    '404' => $notFound,
+                ],
+                summary: 'Impact of deleting this period, computed server-side',
             )),
             '/api/calendar-entries/{id}/conflicts' => new PathItem(get: new Operation(
                 operationId: 'getApiCalendarEntryConflicts',

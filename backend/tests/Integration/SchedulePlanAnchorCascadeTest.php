@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration;
 
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -17,21 +18,21 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * `Reservation.schedulePlanId` et `VenueTrainingSlot.schedulePlanId` étaient des
  * colonnes `guid` nues, sans FK : `deletePeriodPlan` fait un `DELETE FROM
  * schedule_plan` sec, donc chaque suppression laissait des lignes à l'ancre
- * pendante. Invisibles (`StructureSnapshotter` filtre `IS NULL`) mais éternelles.
+ * pendante, invisibles mais éternelles.
  *
- * Ce test tient les quatre bords qui comptent :
- *  1. la contrainte EXISTE et casse bien en CASCADE — Doctrine ignore ces FK
- *     (colonne nue), donc `migration-diff` propose de les DROPper ; sans cette
- *     assertion, un `migration-diff` committé sans relecture les ferait
- *     disparaître en silence et la dette reviendrait ;
+ * Ce test tient les bords qui comptent :
+ *  1. la contrainte EXISTE et casse bien en CASCADE, sur chaque table qui porte un plan (lot 4, PR 2 :
+ *     les six familles du socle et les trois réglages de période) — Doctrine ignore ces FK (colonne
+ *     nue), donc `migration-diff` propose de les DROPper ; sans cette assertion, un `migration-diff`
+ *     committé sans relecture les ferait disparaître en silence et la dette reviendrait ;
  *  2. la cascade emporte les lignes du plan supprimé ;
- *  3. les lignes de BASE (ancre NULL) survivent — c'est l'inverse du piège
- *     `ON DELETE SET NULL`, qui les aurait au contraire fabriquées ;
- *  4. les lignes d'un AUTRE plan survivent.
+ *  3. les lignes d'un AUTRE plan survivent — dont celles du socle, qui depuis le lot 4 portent le plan
+ *     de saison (le survivant ci-dessous) : c'est l'inverse du piège `ON DELETE SET NULL`.
  */
 #[Group('phase1')]
 final class SchedulePlanAnchorCascadeTest extends KernelTestCase
 {
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private Connection $connection;
@@ -46,9 +47,24 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
         // P4-34 — les trois jumeaux. Leur ancre est NOT NULL : le cas « ligne de
         // base » (ancre nulle, partagée par la saison) n'existe pas pour eux, et
         // l'insérer échouerait — d'où le drapeau porté par le provider.
-        yield 'venue_period_override' => ['venue_period_override'];
-        yield 'team_period_override' => ['team_period_override'];
-        yield 'constraint_period_override' => ['constraint_period_override'];
+        yield 'plan_venue' => ['plan_venue'];
+        yield 'plan_team' => ['plan_team'];
+        yield 'plan_constraint' => ['plan_constraint'];
+    }
+
+    /**
+     * Toutes les tables qui portent un plan : celles du cas de suppression, plus les quatre familles du
+     * socle qui reçoivent leur clé au lot 4 (PR 2).
+     *
+     * @return iterable<string, array{0: string}>
+     */
+    public static function plannedTableProvider(): iterable
+    {
+        yield from self::anchoredTableProvider();
+        yield 'venue_occupancy' => ['venue_occupancy'];
+        yield 'shared_training_block' => ['shared_training_block'];
+        yield 'shared_training_block_team' => ['shared_training_block_team'];
+        yield 'implicit_rule_setting' => ['implicit_rule_setting'];
     }
 
     /**
@@ -58,7 +74,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
      * ferait ÉCHOUER la suppression d'un plan au lieu de nettoyer — une panne
      * fonctionnelle, pas une fuite de lignes.
      */
-    #[DataProvider('anchoredTableProvider')]
+    #[DataProvider('plannedTableProvider')]
     public function testTheForeignKeyExistsAndCascades(string $table): void
     {
         $deleteAction = $this->connection->fetchOne(
@@ -91,21 +107,14 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
         $this->insertPlan($survivingPlanId, $clubId, $seasonId, 'SEASON');
 
         $doomedRow = $this->insertAnchoredRow($table, $clubId, $seasonId, $doomedPlanId);
+        // Le survivant est le plan de saison : pour la grille et les réservations, c'est la ligne du socle.
         $survivingRow = $this->insertAnchoredRow($table, $clubId, $seasonId, $survivingPlanId);
-        // Ancre NOT NULL sur les trois `*PeriodOverride` : pas de ligne de base à tenir.
-        $baseRow = $this->anchorIsNullable($table) ? $this->insertAnchoredRow($table, $clubId, $seasonId, null) : null;
 
         // Le geste réel : `deletePeriodPlan` supprime le plan en SQL brut.
         $this->connection->executeStatement('DELETE FROM schedule_plan WHERE id = ?', [$doomedPlanId]);
 
         self::assertFalse($this->rowExists($table, $doomedRow), 'La ligne du plan supprimé doit être emportée par la cascade.');
-        self::assertTrue($this->rowExists($table, $survivingRow), 'La ligne d’un AUTRE plan ne doit pas être touchée.');
-        if (null !== $baseRow) {
-            self::assertTrue(
-                $this->rowExists($table, $baseRow),
-                'La ligne de BASE (ancre NULL) doit survivre : NULL signifie « partagée par la saison », pas « orpheline ».',
-            );
-        }
+        self::assertTrue($this->rowExists($table, $survivingRow), 'La ligne d’un AUTRE plan — le socle compris — ne doit pas être touchée.');
     }
 
     protected function setUp(): void
@@ -118,49 +127,43 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
     {
         $this->connection->executeStatement(
             'INSERT INTO schedule_plan (id, version, created_at, updated_at, club_id, season_id, type, name,
-                start_date, end_date, last_version_number, team_selection_initialized)
-             VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, NOW(), NOW(), 0, false)',
+                start_date, end_date, last_version_number)
+             VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, NOW(), NOW(), 0)',
             [$id, $clubId, $seasonId, $type, 'Plan ' . substr($id, 0, 8)],
         );
     }
 
-    /** Les deux tables de P4-30 acceptent une ancre NULLE (« ligne de base ») ; les trois de P4-34, non. */
-    private function anchorIsNullable(string $table): bool
-    {
-        return \in_array($table, ['reservation', 'venue_training_slot'], true);
-    }
-
     /** @return string l'identifiant de la ligne insérée */
-    private function insertAnchoredRow(string $table, string $clubId, string $seasonId, ?string $planId): string
+    private function insertAnchoredRow(string $table, string $clubId, string $seasonId, string $planId): string
     {
         $id = $this->uuid();
 
-        if ('venue_period_override' === $table) {
+        if ('plan_venue' === $table) {
             $this->connection->executeStatement(
-                'INSERT INTO venue_period_override (id, version, created_at, updated_at, club_id, season_id,
-                    schedule_plan_id, venue_id, mode)
-                 VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, ?)',
-                [$id, $clubId, $seasonId, $planId, $this->uuid(), 'DISABLED'],
+                'INSERT INTO plan_venue (id, version, created_at, updated_at, club_id, season_id,
+                    schedule_plan_id, venue_id, participates)
+                 VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, false)',
+                [$id, $clubId, $seasonId, $planId, $this->newVenueRowId($clubId, $seasonId)],
             );
 
             return $id;
         }
 
-        if ('team_period_override' === $table) {
+        if ('plan_team' === $table) {
             $this->connection->executeStatement(
-                'INSERT INTO team_period_override (id, version, created_at, updated_at, club_id, season_id,
-                    team_id, is_active, schedule_plan_id)
-                 VALUES (?, 1, NOW(), NOW(), ?, ?, ?, true, ?)',
-                [$id, $clubId, $seasonId, $this->uuid(), $planId],
+                'INSERT INTO plan_team (id, version, created_at, updated_at, club_id, season_id,
+                    team_id, participates, sessions_per_week, max_sessions_per_day, schedule_plan_id)
+                 VALUES (?, 1, NOW(), NOW(), ?, ?, ?, true, 2, 1, ?)',
+                [$id, $clubId, $seasonId, $this->newTeamRowId($clubId, $seasonId), $planId],
             );
 
             return $id;
         }
 
-        if ('constraint_period_override' === $table) {
+        if ('plan_constraint' === $table) {
             $this->connection->executeStatement(
-                'INSERT INTO constraint_period_override (id, version, created_at, updated_at, club_id, season_id,
-                    constraint_id, is_active, schedule_plan_id)
+                'INSERT INTO plan_constraint (id, version, created_at, updated_at, club_id, season_id,
+                    constraint_id, applies, schedule_plan_id)
                  VALUES (?, 1, NOW(), NOW(), ?, ?, ?, true, ?)',
                 [$id, $clubId, $seasonId, $this->uuid(), $planId],
             );
@@ -173,7 +176,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
                 'INSERT INTO reservation (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id,
                     team_id, venue_id, day_of_week, start_time, duration_minutes)
                  VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, ?, 1, ?, 90)',
-                [$id, $clubId, $seasonId, $planId, $this->uuid(), $this->uuid(), '18:00:00'],
+                [$id, $clubId, $seasonId, $planId, $this->newTeamRowId($clubId, $seasonId), $this->newVenueRowId($clubId, $seasonId), '18:00:00'],
             );
 
             return $id;
@@ -183,7 +186,7 @@ final class SchedulePlanAnchorCascadeTest extends KernelTestCase
             'INSERT INTO venue_training_slot (id, version, created_at, updated_at, club_id, season_id, schedule_plan_id,
                 venue_id, day_of_week, start_time, duration_minutes, capacity)
              VALUES (?, 1, NOW(), NOW(), ?, ?, ?, ?, 1, ?, 120, 1)',
-            [$id, $clubId, $seasonId, $planId, $this->uuid(), '18:00:00'],
+            [$id, $clubId, $seasonId, $planId, $this->newVenueRowId($clubId, $seasonId), '18:00:00'],
         );
 
         return $id;

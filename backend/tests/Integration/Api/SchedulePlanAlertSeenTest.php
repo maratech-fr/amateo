@@ -8,6 +8,7 @@ use App\Entity\Club;
 use App\Entity\Season;
 use App\Enum\CalendarEntryPeriodType;
 use App\Service\PeriodPlanAutoValidator;
+use App\Service\SeasonResolver;
 use App\Tests\PeriodPlanAutoValidationDecorTrait;
 use App\Tests\StartsFreshBrowserSession;
 use DateTimeImmutable;
@@ -165,6 +166,76 @@ final class SchedulePlanAlertSeenTest extends WebTestCase
         self::assertSame('started_without_plan', $this->getPlan($token, $planId)['alert']['kind'] ?? null);
     }
 
+    /**
+     * Lot 12 — « J'ai vu » ne sert plus « la structure du club a changé » : le `kind` `structure_changed` est refusé comme
+     * un genre inconnu (422), `structureChanged` reste vrai, et le « J'ai vu » déjà posé sur « commencée sans planning »
+     * reste, colonne par colonne (`alert_seen_kind`, `alert_seen_date`).
+     */
+    public function testStructureChangedKindIsRefusedAndTheMarkStays(): void
+    {
+        ['club' => $club, 'season' => $season, 'token' => $token] = $this->demoClub('STRUCT');
+        $planId = $this->seedDecorPeriod($season, '2026-12-21', '2027-01-03')['planId'];
+        $this->postSeen($token, $planId, 'started_without_plan');
+        self::assertResponseStatusCodeSame(200);
+        $this->markStructure($club->getId(), $planId);
+        self::assertTrue($this->getPlan($token, $planId)['structureChanged'] ?? null, 'témoin : le plan affiche « la structure du club a changé »');
+        $seenBefore = $this->periodSeenColumns($club->getId(), $planId);
+
+        $body = $this->postSeen($token, $planId, 'structure_changed');
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertContains('Type d\'alerte inconnu.', $this->strings($body));
+        $plan = $this->getPlan($token, $planId);
+        self::assertTrue($plan['structureChanged'] ?? null, 'le message de structure reste');
+        self::assertNull($plan['alert'], 'l\'alerte « commencée sans planning », déjà vue, ne revient pas');
+        self::assertSame($seenBefore, $this->periodSeenColumns($club->getId(), $planId), 'le « J\'ai vu » de l\'alerte de période est intact');
+    }
+
+    /** Abus (ligne 13) — un Membre est refusé 403 sur « J'ai vu » de la structure, et le message reste. */
+    public function testMemberCannotMarkTheStructureSeen(): void
+    {
+        ['club' => $club, 'season' => $season] = $this->demoClub('STRUCTMBR');
+        $planId = $this->seedDecorPeriod($season, '2026-12-21', '2027-01-03')['planId'];
+        $this->markStructure($club->getId(), $planId);
+        $memberToken = $this->decorToken($this->seedDecorMember($club, 'member'));
+
+        $this->postSeen($memberToken, $planId, 'structure_changed');
+
+        self::assertResponseStatusCodeSame(403);
+        self::assertTrue($this->structureMarked($club->getId(), $planId), 'rien écrit : le message de structure reste');
+    }
+
+    /** Abus (ligne 13) — le gestionnaire d'un autre club reçoit 404, et le message du plan du propriétaire reste. */
+    public function testAnotherClubManagerCannotMarkTheStructureSeen(): void
+    {
+        ['club' => $owner, 'season' => $season] = $this->demoClub('STRUCTOWN');
+        $planId = $this->seedDecorPeriod($season, '2026-12-21', '2027-01-03')['planId'];
+        $this->markStructure($owner->getId(), $planId);
+        ['token' => $intruderToken] = $this->demoClub('STRUCTINT');
+
+        $this->postSeen($intruderToken, $planId, 'structure_changed');
+
+        self::assertResponseStatusCodeSame(404);
+        self::assertTrue($this->structureMarked($owner->getId(), $planId), 'rien écrit : le message de structure du propriétaire reste');
+    }
+
+    /** Abus (ligne 13) — sur un plan d'une saison archivée, « J'ai vu » de la structure est refusé 409, et le message reste. */
+    public function testStructureSeenIsRefusedOnAnArchivedSeason(): void
+    {
+        $year = SeasonResolver::seasonYear(new DateTimeImmutable('today'));
+        ['club' => $club, 'seasons' => [$past], 'manager' => $manager] = $this->seedDecorClub('STRUCTARCH', seasons: [
+            [($year - 1) . '-08-01', $year . '-07-15'],
+            [$year . '-08-01', ($year + 1) . '-07-15'],
+        ]);
+        $planId = $this->seedDecorPeriod($past, ($year - 1) . '-12-21', $year . '-01-03')['planId'];
+        $this->markStructure($club->getId(), $planId);
+
+        $this->postSeen($this->decorToken($manager), $planId, 'structure_changed');
+
+        self::assertResponseStatusCodeSame(409);
+        self::assertTrue($this->structureMarked($club->getId(), $planId), 'rien écrit : le message de structure reste');
+    }
+
     /** Un plan inconnu : 404 « Planning introuvable. ». */
     public function testUnknownPlanIs404(): void
     {
@@ -259,6 +330,41 @@ final class SchedulePlanAlertSeenTest extends WebTestCase
         $body = json_decode((string) $this->client->getResponse()->getContent(), true);
 
         return \is_array($body) ? $body : [];
+    }
+
+    /** Pointage : la structure du club a changé pour ce plan (la marque que posent la suppression, la naissance d'une ligne, la validation). */
+    private function markStructure(string $clubId, string $planId): void
+    {
+        $this->scopeGucToClub($clubId);
+        self::getContainer()->get(EntityManagerInterface::class)->getConnection()->executeStatement(
+            'UPDATE schedule_plan SET structure_changed_at = now() WHERE id = :id',
+            ['id' => $planId],
+        );
+    }
+
+    /** La marque lue en base, sous le contexte du club propriétaire. */
+    private function structureMarked(string $clubId, string $planId): bool
+    {
+        $this->scopeGucToClub($clubId);
+
+        return (bool) self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchOne(
+            'SELECT structure_changed_at IS NOT NULL FROM schedule_plan WHERE id = :id',
+            ['id' => $planId],
+        );
+    }
+
+    /** @return array<string, mixed> les deux colonnes du « J'ai vu » d'une alerte de période */
+    private function periodSeenColumns(string $clubId, string $planId): array
+    {
+        $this->scopeGucToClub($clubId);
+        $row = self::getContainer()->get(EntityManagerInterface::class)->getConnection()->fetchAssociative(
+            'SELECT alert_seen_kind, alert_seen_date FROM schedule_plan WHERE id = :id',
+            ['id' => $planId],
+        );
+        self::assertIsArray($row);
+        self::assertNotNull($row['alert_seen_kind'], 'témoin : un « J\'ai vu » de période est posé');
+
+        return $row;
     }
 
     /** @return array<string, string> */

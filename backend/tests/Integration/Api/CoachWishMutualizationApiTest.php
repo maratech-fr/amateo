@@ -15,6 +15,8 @@ use App\Entity\User;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,6 +34,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[Group('phase1')]
 final class CoachWishMutualizationApiTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private KernelBrowser $client;
@@ -145,7 +148,7 @@ final class CoachWishMutualizationApiTest extends WebTestCase
         $viewer->setPasswordHash($hasher->hashPassword($viewer, 'Password123!'));
         $this->em->persist($viewer);
         $this->em->flush();
-        $this->em->persist((new ClubUser)->setClubId($this->club->getId())->setUserId($viewer->getId())->setRole('editor')->setIsActive(true));
+        $this->em->persist((new ClubUser)->setClubId($this->club->getId())->setUserId($viewer->getId())->setRole('member')->setIsActive(true));
         $this->em->flush();
         $jwt = self::getContainer()->get(JWTTokenManagerInterface::class)->create($viewer);
 
@@ -180,8 +183,7 @@ final class CoachWishMutualizationApiTest extends WebTestCase
 
         $this->team = $this->newTeam('SM1');
         $this->partner = $this->newTeam('SF1');
-        $this->coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Maxime')->setLastName('Durand');
+        $this->coach = $this->newCoach($this->club->getId(), $this->season->getId(), 'Maxime', 'Durand');
         $this->em->persist($this->coach);
         $this->em->flush();
 
@@ -195,6 +197,8 @@ final class CoachWishMutualizationApiTest extends WebTestCase
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
             ->setSportCategoryId('11111111-1111-4111-8111-111111111111')->setPriorityTierId(1)->setName($name);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
         $this->em->flush();
 
         return $team;

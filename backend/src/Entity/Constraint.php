@@ -5,18 +5,34 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
+use App\Plans\PlanBirth;
 use App\Repository\ConstraintRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
+/**
+ * Une règle est rangée dans son plan (chantier « bulle », PR 3a) : le planning de saison de sa saison, règle datée
+ * comprise. Seules les règles permanentes sont du froid ; une règle datée, jamais copiée, se lit par son entrée de
+ * calendrier. Toute lecture passe par {@see ConstraintRepository} ou nomme le plan (`PlanRulesDoorTest`).
+ *
+ * PR 3b : un plan de période porte sa COPIE de chaque règle permanente en vigueur à sa naissance
+ * ({@see PlanBirth}) ; `copiedFromId` nomme l'origine, et la demande au moteur émet {@see self::engineId}.
+ */
+#[Family(Level::PLAN, copiedAtPlanBirth: true, cold: ['scope', 'scopeTargetId', 'family', 'ruleType', 'config', 'isActive'], coldRows: ['calendarEntryId' => null], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: ConstraintRepository::class)]
 #[ORM\Table(name: '`constraint`')]
 #[ORM\Index(name: 'idx_constraint_club_season', columns: ['club_id', 'season_id'])]
 #[ORM\Index(name: 'idx_constraint_scope_family', columns: ['scope', 'family'])]
 #[ORM\Index(name: 'idx_constraint_rule_type', columns: ['rule_type'])]
 #[ORM\Index(name: 'idx_constraint_calendar_entry', columns: ['calendar_entry_id'])]
+#[ORM\Index(name: 'idx_constraint_schedule_plan', columns: ['schedule_plan_id'])]
+#[ORM\UniqueConstraint(name: 'uniq_constraint_plan_copied_from', columns: ['schedule_plan_id', 'copied_from_id'])]
 #[ORM\HasLifecycleCallbacks]
 class Constraint implements TenantOwnedInterface
 {
@@ -40,6 +56,15 @@ class Constraint implements TenantOwnedInterface
     #[ORM\Column(type: 'guid')]
     private string $seasonId;
 
+    #[ORM\Column(type: 'guid')]
+    #[RefersTo(SchedulePlan::class, OnDelete::DELETE)]
+    private string $schedulePlanId;
+
+    /** L'origine d'une copie de période (la règle du planning de saison, ou la règle propre recopiée) ; null pour une origine. */
+    #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(self::class, OnDelete::KEEP, 'une copie de période survit à son origine supprimée dans le planning de saison (ADR-0008)')]
+    private ?string $copiedFromId = null;
+
     #[ORM\Column(type: 'string', length: 180)]
     private string $name;
 
@@ -50,13 +75,16 @@ class Constraint implements TenantOwnedInterface
     private ConstraintScope $scope;
 
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(Team::class, OnDelete::DELETE)]
+    #[RefersTo(Coach::class, OnDelete::DELETE)]
+    #[RefersTo(Venue::class, OnDelete::DELETE)]
     private ?string $scopeTargetId = null;
 
     #[ORM\Column(length: 20, enumType: ConstraintFamily::class)]
     private ConstraintFamily $family;
 
-    #[ORM\Column(length: 20, enumType: ConstraintRuleType::class)]
-    private ConstraintRuleType $ruleType;
+    #[ORM\Column(length: 20, enumType: RuleIntensity::class)]
+    private RuleIntensity $ruleType;
 
     /** @var array<string, mixed> */
     #[ORM\Column(type: 'json')]
@@ -77,6 +105,7 @@ class Constraint implements TenantOwnedInterface
      * ConstraintRepository::findPermanentByClubSeason). null = permanent constraint.
      */
     #[ORM\Column(type: 'guid', nullable: true)]
+    #[RefersTo(CalendarEntry::class, OnDelete::DELETE)]
     private ?string $calendarEntryId = null;
 
     #[ORM\Column(type: 'boolean', options: ['default' => true])]
@@ -91,6 +120,14 @@ class Constraint implements TenantOwnedInterface
         $now = new DateTimeImmutable;
         $this->createdAt = $now;
         $this->updatedAt = $now;
+    }
+
+    /** L'identifiant de la copie d'une origine dans un plan : stable, une seule copie par (plan, origine). */
+    public static function copyId(string $planId, string $sourceId): string
+    {
+        $hash = md5('constraint|' . $planId . '|' . $sourceId);
+
+        return \sprintf('%s-%s-%s-%s-%s', substr($hash, 0, 8), substr($hash, 8, 4), substr($hash, 12, 4), substr($hash, 16, 4), substr($hash, 20, 12));
     }
 
     public function getId(): string
@@ -164,6 +201,36 @@ class Constraint implements TenantOwnedInterface
         return $this;
     }
 
+    public function getSchedulePlanId(): string
+    {
+        return $this->schedulePlanId;
+    }
+
+    public function setSchedulePlanId(string $schedulePlanId): self
+    {
+        $this->schedulePlanId = $schedulePlanId;
+
+        return $this;
+    }
+
+    public function getCopiedFromId(): ?string
+    {
+        return $this->copiedFromId;
+    }
+
+    public function setCopiedFromId(?string $copiedFromId): self
+    {
+        $this->copiedFromId = $copiedFromId;
+
+        return $this;
+    }
+
+    /** L'identifiant que la demande au moteur émet : celui de l'origine pour une copie, le sien sinon. */
+    public function engineId(): string
+    {
+        return $this->copiedFromId ?? $this->id;
+    }
+
     public function getName(): string
     {
         return $this->name;
@@ -224,12 +291,12 @@ class Constraint implements TenantOwnedInterface
         return $this;
     }
 
-    public function getRuleType(): ConstraintRuleType
+    public function getRuleType(): RuleIntensity
     {
         return $this->ruleType;
     }
 
-    public function setRuleType(ConstraintRuleType $ruleType): self
+    public function setRuleType(RuleIntensity $ruleType): self
     {
         $this->ruleType = $ruleType;
 

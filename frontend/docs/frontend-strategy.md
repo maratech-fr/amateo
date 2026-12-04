@@ -173,7 +173,7 @@ pas spontanément à la charge de la machine. Les échecs mesurés sous contenti
 **1,3 s**, très loin des 5 s qu'on croyait en cause.
 
 ⚑ **Pourquoi 15 s et pas 5 s.** Le cas le plus lourd du dépôt met **5,2 s sans aucune charge
-concurrente** (`PeriodSteps.test.tsx` › « déplacer un créneau réservé » : une grille hebdo
+concurrente** (le rendu d'une grille hebdo
 entière, des centaines de cellules, re-rendue à chacun de ses quatre gestes). C'est du travail
 réel. Un plafond qui rougit là-dessus ne mesure plus rien — il produit du bruit selon qui
 tourne à côté. ⚠ **Le corollaire à ne pas perdre** : `slowTestThreshold` est posé à **3 s** pour

@@ -10,7 +10,6 @@ use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\Team;
-use App\Entity\Venue;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\LockLevel;
@@ -18,9 +17,13 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
+use App\Service\OutputCreditLedger;
 use App\Service\PeriodPlanTranscriber;
 use App\Service\RequestIdContext;
 use App\Service\ScheduleConstraintBuilder;
@@ -29,8 +32,8 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\ScheduleResultImporter;
 use App\Service\SolverMetricsMapper;
-use App\Service\StructureSnapshotter;
 use App\Service\TenantConnectionContext;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -63,6 +66,7 @@ use Symfony\Component\Mercure\HubInterface;
 #[Group('integration')]
 final class PreviousAssignmentsPayloadParityTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -122,7 +126,7 @@ final class PreviousAssignmentsPayloadParityTest extends KernelTestCase
         // structure recalculée est identique à celle gelée.
         self::getContainer()->get('cache.schedule')->invalidateTags([ScheduleConstraintBuilder::cacheTag($club->getId())]);
         // Le moteur simulé n'a rien réimporté : on compare à la version de départ, celle d'où vient le verrou.
-        $currentStructureHash = ScheduleConstraintBuilder::structureHash($this->builder->buildForClubSeason($club->getId(), $season->getId(), lockVersionId: $source->getId()));
+        $currentStructureHash = ScheduleConstraintBuilder::structureHash($this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()), versionId: $source->getId()));
         self::assertSame(
             $currentStructureHash,
             $reloaded->getSnapshotHash(),
@@ -313,8 +317,9 @@ final class PreviousAssignmentsPayloadParityTest extends KernelTestCase
             new SolverMetricsMapper,
             $container->get(ClubGenerationLock::class),
             $container->get(TenantConnectionContext::class),
-            $container->get(StructureSnapshotter::class),
             $container->get(SchedulePlanProvisioner::class),
+            $container->get(OutputCreditLedger::class),
+            $container->get(PlanStates::class),
         );
 
         $handler(new GenerateScheduleMessage(scheduleId: $scheduleId, clubId: $clubId, sourceScheduleId: $sourceScheduleId));
@@ -415,12 +420,7 @@ final class PreviousAssignmentsPayloadParityTest extends KernelTestCase
         $season->setStatus(SeasonStatus::ACTIVE);
         $this->em->persist($season);
 
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Gymnase');
-        $venue->setCanSplit(false);
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase')->setCanSplit(false);
         $this->em->persist($venue);
 
         $teamIds = [];
@@ -432,6 +432,8 @@ final class PreviousAssignmentsPayloadParityTest extends KernelTestCase
             $team->setSportCategoryId(self::SPORT_CATEGORY_ID);
             $team->setPriorityTierId(1);
             $this->em->persist($team);
+            $this->em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId());
             $teamIds[] = $team->getId();
         }
         $this->em->flush();

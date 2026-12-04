@@ -11,8 +11,11 @@ use App\Entity\User;
 use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\SeasonStatus;
+use App\Service\SchedulePlanProvisioner;
 use App\Service\TenantConnectionContext;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\CreatesPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -26,6 +29,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 #[Group('phase1')]
 final class VenueTrainingSlotApiTest extends WebTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use CreatesPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -42,6 +46,8 @@ final class VenueTrainingSlotApiTest extends WebTestCase
     private Season $season;
 
     private string $token;
+
+    private ?string $seasonPlanId = null;
 
     /** @return array<string, array{0: int, 1: bool, 2: int}> */
     public static function capacityCases(): array
@@ -64,6 +70,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ], json_encode([
+            'schedulePlanId' => $this->seasonPlan(),
             'venueId' => $venue->getId(),
             'dayOfWeek' => 1,
             'startTime' => '18:00',
@@ -197,10 +204,11 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         $guc = self::getContainer()->get(TenantConnectionContext::class);
         $guc->setClubId($this->club->getId());
         try {
+            $this->seasonPlan();
             for ($i = 0; $i < 35; ++$i) {
                 $slot = (new VenueTrainingSlot)
                     ->setClubId($this->club->getId())
-                    ->setSeasonId($this->season->getId())
+                    ->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
                     ->setVenueId($venue->getId())
                     ->setDayOfWeek(1)
                     ->setStartTime(new DateTimeImmutable('18:00'))
@@ -215,7 +223,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
 
         $ids = [];
         foreach ([1, 2] as $page) {
-            $this->client->request('GET', '/api/venue_training_slots?page=' . $page, [], [], [
+            $this->client->request('GET', '/api/venue_training_slots?schedulePlanId=' . $this->seasonPlan() . '&page=' . $page, [], [], [
                 'HTTP_X-Season-Id' => $this->season->getId(),
                 'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             ]);
@@ -240,8 +248,8 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         $this->postPeriodSlot($venue->getId(), 1, '20:00', 90, $period);
         self::assertResponseStatusCodeSame(201);
 
-        // Default listing = SEASONAL only (the wizard's seasonal editor).
-        self::assertSame([null], $this->listPlanIds(''), 'default listing excludes period slots');
+        // Season plan listing = SEASONAL only (the wizard's seasonal editor).
+        self::assertSame([$this->seasonPlan()], $this->listPlanIds('?schedulePlanId=' . $this->seasonPlan()), 'default listing excludes period slots');
         // Period listing = that period's slots only.
         self::assertSame([$period], $this->listPlanIds('?schedulePlanId=' . $period), 'period listing returns only period slots');
     }
@@ -307,11 +315,12 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
         self::assertStringContainsString('Le libellé de groupe appartient au planning de saison.', (string) $this->client->getResponse()->getContent());
 
-        // Contrôle : la SAISON (schedulePlanId absent) accepte toujours le même libellé.
+        // Contrôle : la SAISON (son plan nommé) accepte toujours le même libellé.
         $this->client->request('POST', '/api/venue_training_slots', [], [], [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ], json_encode([
+            'schedulePlanId' => $this->seasonPlan(),
             'venueId' => $venue->getId(),
             'dayOfWeek' => 2,
             'startTime' => '20:00',
@@ -362,6 +371,39 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         self::assertStringContainsString('Le libellé de groupe appartient au planning de saison.', (string) $this->client->getResponse()->getContent());
     }
 
+    /**
+     * Lot 4, PR 2 : un créneau du socle porte le plan de saison, et c'est la nature du plan — pas « un plan est
+     * posé » — qui décide du libellé de groupe. Éditer un créneau du socle pour lui poser un libellé reste permis ;
+     * le refus sur un créneau de période est gardé juste au-dessus.
+     */
+    public function testASocleSlotCarryingTheSeasonPlanAcceptsAGroupLabel(): void
+    {
+        $venue = $this->createVenue(true);
+        $seasonPlan = self::getContainer()->get(SchedulePlanProvisioner::class)->ensureSeasonPlanId($this->season->getId());
+        self::assertIsString($seasonPlan);
+        $slot = (new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setVenueId($venue->getId())
+            ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('20:00'))->setDurationMinutes(90)->setCapacity(2)
+            ->setSchedulePlanId($seasonPlan);
+        $this->em->persist($slot);
+        $this->em->flush();
+
+        $this->client->request('PUT', '/api/venue_training_slots/' . $slot->getId(), [], [], [
+            'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
+            'CONTENT_TYPE' => 'application/ld+json',
+        ], json_encode([
+            'venueId' => $venue->getId(),
+            'dayOfWeek' => 2,
+            'startTime' => '20:00',
+            'durationMinutes' => 90,
+            'capacity' => 2,
+            'groupLabel' => 'CEC3',
+        ], \JSON_THROW_ON_ERROR));
+
+        self::assertResponseStatusCodeSame(200, (string) $this->client->getResponse()->getContent());
+        $this->em->clear();
+        self::assertSame('CEC3', $this->em->getRepository(VenueTrainingSlot::class)->find($slot->getId())?->getGroupLabel(), 'le créneau du socle porte son libellé');
+    }
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -379,6 +421,12 @@ final class VenueTrainingSlotApiTest extends WebTestCase
         $this->token = self::getContainer()->get(JWTTokenManagerInterface::class)->create($this->user);
     }
 
+    /** Le planning de saison (lot 6, PR 8c : le planning visé se nomme), lu une fois : un refus peut fermer l'unité de travail. */
+    private function seasonPlan(): string
+    {
+        return $this->seasonPlanId ??= SeasonPlanOf::id(self::getContainer(), $this->season->getId());
+    }
+
     private function postPeriodSlot(string $venueId, int $day, string $start, int $duration, string $schedulePlanId): void
     {
         $this->client->request('POST', '/api/venue_training_slots', [], [], [
@@ -388,7 +436,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
     }
 
     /**
-     * @return list<string|null> the schedulePlanId of every listed slot (null = créneau saisonnier)
+     * @return list<string|null> the schedulePlanId of every listed slot
      */
     private function listPlanIds(string $query): array
     {
@@ -409,6 +457,7 @@ final class VenueTrainingSlotApiTest extends WebTestCase
             'HTTP_AUTHORIZATION' => 'Bearer ' . $this->token,
             'CONTENT_TYPE' => 'application/ld+json',
         ], json_encode([
+            'schedulePlanId' => $this->seasonPlan(),
             'venueId' => $venueId,
             'dayOfWeek' => $day,
             'startTime' => $start,
@@ -472,19 +521,14 @@ final class VenueTrainingSlotApiTest extends WebTestCase
 
         $this->em->persist($season);
         $this->em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         return $season;
     }
 
     private function createVenue(bool $canSplit): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($this->club->getId());
-        $venue->setSeasonId($this->season->getId());
-        $venue->setName('Venue ' . uniqid());
-        $venue->setSource('manual');
-        $venue->setIsActive(true);
-        $venue->setCanSplit($canSplit);
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), 'Venue ' . uniqid())->setIsActive(true)->setCanSplit($canSplit);
 
         $this->em->persist($venue);
         $this->em->flush();

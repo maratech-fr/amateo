@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Club;
 use App\Exception\ImportRejectedException;
 use App\Service\Fbi\FbiExportFreshnessGuard;
@@ -28,8 +31,12 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * dialog renders the mapping table from this, pre-filled where the mapping is
  * known, then posts the SAME file to /api/fixtures/import with the completed
  * mappings. Same gate as the import (byte-identical refusals).
+ *
+ * Pas de `refusedWhenModuleClosed` : le 409 du socle de l'import de rencontres reste dans
+ * {@see FixtureImportGate} (lot 2, PR 5 — contrôle de socle hors périmètre, assumé).
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER)]
 final class ImportFixturesAnalyzeController extends AbstractController
 {
     /** Même règle que `ImportController` : aucun détail d'origine dans la réponse (P4-5). */

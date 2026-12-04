@@ -3,6 +3,7 @@
 // DiagnosticsPanel). Convention : clé camelCase par intention ; interpolation par fonctions typées.
 // Pas de lib i18n. JAMAIS en valeur : jour (→ shared/lib/days), heure/durée (→ time/duration),
 // marque (→ product), identifiant interne.
+import { COCKPIT_TEXTS } from "@/features/cockpit/texts";
 import { dayLabelLong } from "@/shared/lib/days";
 
 import type { PlacedAbsence, SocleDeviationRank, SocleDeviationTeam } from "./api";
@@ -35,7 +36,11 @@ export const PLANNING_TEXTS = {
   renamePlanning: "Renommer le planning",
   earlierVersionNotice: "Vous regardez une version antérieure du planning.",
   openLatestVersion: "Ouvrir la dernière version",
+  // Lot 5 — le planning de saison en vigueur, regardé pendant qu'une version de travail existe.
+  inForceWithWorkVersionNotice: "Vous regardez le planning en vigueur — vos modifications sont dans la version de travail.",
+  openWorkVersion: "Ouvrir la version de travail",
   fillAutomatically: "Combler automatiquement",
+  fillNoCreditLeft: "Vos crédits gratuits sont épuisés.",
   fillHint: "Place les séances à replacer sans toucher au reste du planning.",
   ignore: "Ignorer",
   diagnosticsSystemTitle: "Diagnostics du système",
@@ -45,7 +50,9 @@ export const PLANNING_TEXTS = {
   unlockReservedDescription:
     "Ce créneau vient d'une réservation de gymnase. En le déverrouillant, la prochaine génération pourra le déplacer ou le libérer — vérifiez auprès du gymnase avant de continuer.",
   loadVersionTitle: "Charger cette version ?",
-  loadVersionDescriptionGeneric: "La structure actuelle sera remplacée par celle de cette version et son planning s'affichera. Vous pourrez ensuite « Régénérer » pour créer une nouvelle version.",
+  loadVersionDescription:
+    "Les séances et les réglages du planning reviennent à ceux de cette version. La structure du club ne change pas : équipes, gymnases et coachs restent ceux d'aujourd'hui, coach principal compris.",
+  loadVersionUnsavedLost: "Les réglages modifiés depuis la génération seront perdus.",
   // Version chargée : une version non chargée se consulte, ne se modifie pas.
   notLoadedBanner: (viewed: string, loaded: string, canLoad: boolean, reason?: string | null): string =>
     canLoad
@@ -82,13 +89,8 @@ export const PLANNING_TEXTS = {
   regenerateEditedConfirm: "Régénérer quand même",
   regenerateLoadedEditedNote: (label: string): string => `La version ${label} a été modifiée à la main : seules ses séances verrouillées et les réservations gardent leur place.`,
   // Dialogues Rouvrir / Déverrouiller / Valider / Charger de PlanningPage.
-  reopenTitle: (plan: string) => `Rouvrir « ${plan} » ?`,
   thisPlanningFallback: "ce planning",
-  reopenDeletesPeriodPlans: (plan: string, n: number) => `Rouvrir « ${plan} » supprimera ${n} planning${n > 1 ? "s" : ""} de période (à refaire ensuite).`,
-  reopenAndDelete: "Rouvrir et supprimer",
-  reopenConfirmPhrase: "modifier mon planning de saison",
   unlock: "Déverrouiller",
-  validateAndReplace: "Valider et remplacer",
   load: "Charger",
   // PlanningToolbar
   viewByVenue: "Par gymnase",
@@ -102,20 +104,83 @@ export const PLANNING_TEXTS = {
   deleteVersion: "Supprimer cette version",
   periodBadge: "Période",
   validate: "Valider",
-  reopen: "Rouvrir",
+  // Le planning en vigueur, de saison (lot 5) comme de période (lot 6), se retravaille : la version validée reste en vigueur.
+  rework: "Retravailler",
+  reworkTitle: (plan: string) => `Retravailler « ${plan} » ?`,
+  reworkDescription: "Une copie de travail est créée. Le planning validé reste en vigueur, et rien ne change tant que vous ne validez pas cette copie.",
+  reworkKeepsPending: "Vos modifications en attente sont gardées.",
+  pendingChangesBanner: "Des modifications ont été faites depuis la validation de ce planning.",
+  // « Ne pas retravailler le planning » : la version en vigueur adopte les modifications, sans régénérer.
+  applyPendingChanges: "Ne pas retravailler le planning",
+  applyPendingChangesTitle: "Ne pas retravailler le planning ?",
+  applyPendingChangesDescription: "Aucune séance ne change de place : rien n'est régénéré. Les plannings de période gardent leurs règles, leur grille et leurs séances.",
+  noIncoherence: "Aucune incohérence avec le planning en vigueur.",
+  incoherencesHeader: (n: number): string => (1 === n ? "1 incohérence avec le planning en vigueur :" : `${n} incohérences avec le planning en vigueur :`),
+  incoherenceLine: (team: string, day: string, time: string, rule: string): string => `${team}, ${day} ${time} : ${rule}`,
+  incoherencesFollowUp: "Vous pouvez continuer quand même, ou retravailler le planning pour replacer ces séances.",
+  checkInconclusive: "Le contrôle n'a pas pu conclure. Vous pouvez continuer, ou retravailler le planning pour vérifier.",
+  checkingCoherence: "Contrôle du planning en vigueur…",
+  checkFailed: "Lecture impossible pour l'instant —",
+  retry: "Réessayer",
+  cancel: "Annuler",
+  // La phrase de lecture seule du dialogue de validation : tout planning validé se retravaille (lot 6).
+  validateReadOnlyNote: "Le planning passera en lecture seule (« Validé »). Vous pourrez le retravailler pour le modifier.",
+  validateChangesHeader: "Ce qui change par rapport au planning en vigueur :",
+  validateChangeLine: (changed: string, n: number): string => {
+    const one = 1 === n;
+    switch (changed) {
+      case "PlanTeam":
+        return one ? "1 équipe dont la participation ou les séances changent" : `${n} équipes dont la participation ou les séances changent`;
+      case "VenueTrainingSlot":
+        return one ? "1 créneau de gymnase ajouté, retiré ou modifié" : `${n} créneaux de gymnase ajoutés, retirés ou modifiés`;
+      case "Constraint":
+      case "PlanConstraint":
+        return one ? "1 règle ajoutée, retirée ou modifiée" : `${n} règles ajoutées, retirées ou modifiées`;
+      case "Reservation":
+        return one ? "1 réservation ajoutée, retirée ou modifiée" : `${n} réservations ajoutées, retirées ou modifiées`;
+      case "SharedTrainingBlock":
+      case "SharedTrainingBlockTeam":
+        return one ? "1 mutualisation ajoutée, retirée ou modifiée" : `${n} mutualisations ajoutées, retirées ou modifiées`;
+      case "PlanTeamLink":
+        return one ? "1 passerelle cochée, décochée, retirée ou dont l'intensité change" : `${n} passerelles cochées, décochées, retirées ou dont l'intensité change`;
+      case "TeamCoach":
+        return one ? "1 équipe change de coach principal" : `${n} équipes changent de coach principal`;
+      case "CoachPlayerMembership":
+        return one ? "1 coach-joueur ajouté ou retiré" : `${n} coach-joueurs ajoutés ou retirés`;
+      case "Team":
+        return one ? "1 équipe change de catégorie, de niveau, de rang ou de gymnase imposé" : `${n} équipes changent de catégorie, de niveau, de rang ou de gymnase imposé`;
+      case "VenueTravelRuleSetting":
+        return "La règle de trajet change";
+      case "ScheduleSlotTemplate":
+        return one ? "1 séance déplacée" : `${n} séances déplacées`;
+      case "Venue":
+        return one ? "1 gymnase ajouté, retiré ou modifié" : `${n} gymnases ajoutés, retirés ou modifiés`;
+      case "PlanVenue":
+        return one ? "1 gymnase dont la participation change" : `${n} gymnases dont la participation change`;
+      default:
+        return one ? "1 réglage de bien-être modifié" : `${n} réglages de bien-être modifiés`;
+    }
+  },
+  validateKeepsPeriodPlans: "Vos plannings de période gardent leurs règles, leur grille et leurs séances.",
+  // Bandeau de /planning d'un planning marqué par le serveur (même phrase que la carte de l'accueil).
+  structureChangedNotice: COCKPIT_TEXTS.structureChangedNotice,
+  coachTakesOver: (team: string, coach: string, sessions: number): string =>
+    (1 === sessions ? `1 séance de ${team} est désormais tenue par ${coach}.` : `${sessions} séances de ${team} sont désormais tenues par ${coach}.`),
+  noMainCoachAnyMore: (team: string, sessions: number): string =>
+    (1 === sessions ? `1 séance de ${team} n'a plus de coach.` : `${sessions} séances de ${team} n'ont plus de coach.`),
+  changesToConfirmAgain: "Ce qui change a bougé depuis l'annonce : relisez la liste avant de confirmer.",
   planningViewLabel: "Vue du planning",
   generating: "Génération…",
   regenerate: "Régénérer",
   regenerateKeepsLocks: "Vos créneaux verrouillés sont conservés à la régénération.",
   loadVersion: "Charger cette version",
-  loadVersionAlreadyCurrent: "Déjà le contexte courant — rien à recharger (utilisez « Régénérer »)",
-  loadVersionHint: "Recharge la structure de cette version (sans régénérer) et affiche son planning",
-  loadLocksHint: "Fait des verrous de cette version les données en cours : la prochaine régénération repartira d'eux",
+  loadVersionAlreadyCurrent: "Version déjà chargée : rien à recharger.",
+  loadVersionHint: "Remet les réglages du planning comme à la génération de cette version, sans régénérer",
   // SlotDetail
   closeLabel: "Fermer",
   fixConstraintLink: "Corriger cette contrainte",
   noSlotConstraints: "Aucune contrainte spécifique à ce créneau.",
-  readOnlyPlanningSlot: "Planning validé (lecture seule). Rouvrez-le pour modifier ce créneau.",
+  readOnlyPlanningSlot: "Planning validé (lecture seule). Retravaillez-le pour modifier ce créneau.",
   escKey: "Échap",
   moveRejected: "Déplacement refusé — le créneau n’a pas bougé.",
   // Même chemin que le refus serveur `source_reserved` : le Wizard de la période pour une version de période.
@@ -188,7 +253,7 @@ export const PLANNING_TEXTS = {
   staleByClosure: (venue: string, from: string, to: string, teams: string[], sessions: number) =>
     `Ce planning est périmé : ${venue} est fermé ${from === to ? `le ${from}` : `du ${from} au ${to}`} (${
       teams.length <= 2 ? `${frenchList(teams)} y ${1 === teams.length ? "a" : "ont"} une séance` : `${sessions} séances`
-    }). Rouvrez-le, puis régénérez.`,
+    }). Retravaillez-le, puis régénérez.`,
   // Fermetures de gymnase (PR A) — le BILAN PAR RANG d'une version de fermeture vs le planning de
   // saison : comptes SERVIS (`teams[]`, `ranks[]`), le texte ne recompte rien.
   rankReportTitleWeek: (start: string) => `Bilan par rang — semaine du ${start}`,

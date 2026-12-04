@@ -2,9 +2,13 @@ import { anchorIsWritable, usePeriodAnchor } from "@/features/cockpit/queries";
 import { matchVenueIds } from "@/features/matches/lib/matchAccess";
 import { useVenueMatchWindows } from "@/features/matches/queries";
 import { readFailed, readLoading } from "@/shared/lib/readState";
-import type { Reservation, Team, Venue, VenueTrainingSlot } from "../api";
-import { useConstraintValidation, usePeriodSlots, useReservations, useSharedTrainingBlocks, useTeamPeriodOverrides, useVenuePeriodOverrides, useVenueSlots, useWizardCoachPlayers, useWizardCoaches, useWizardTeamCoaches, useWizardTeams, useWizardVenues } from "../queries";
+import type { Reservation, VenueTrainingSlot } from "../api";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { type Team, useTeams } from "@/shared/structure/teams";
+import { useVenues, type Venue } from "@/shared/structure/venues";
+import { useConstraintValidation, usePeriodSlots, useReservations, useSharedTrainingBlocks, useTeamPeriodOverrides, useVenuePeriodOverrides, useVenueSlots } from "../queries";
 import { useWizardStore } from "../store";
+import { WIZARD_TEXTS } from "../texts";
 import { DAY_LABEL_LONG } from "@/shared/lib/days";
 
 import { activeTeams, activeVenues, pausedTeamIds } from "./activeLayer";
@@ -125,10 +129,10 @@ export function venuesWithoutSlot(venues: Venue[], slots: VenueTrainingSlot[], m
  * step only produces non-blocking reservation warnings (see above).
  */
 export function useStepValidation(stepId: WizardStepId): StepValidation {
-  const teamsQuery = useWizardTeams();
-  const venuesQuery = useWizardVenues();
+  const teamsQuery = useTeams();
+  const venuesQuery = useVenues();
   const slotsQuery = useVenueSlots();
-  const coachesQuery = useWizardCoaches();
+  const coachesQuery = useCoaches();
   // P1-4 PR B — l'exemption « fenêtre match » de la règle gymnase-sans-créneau.
   // En échec de lecture : AUCUNE exemption (plus strict, jamais moins) — le
   // bandeau de l'étape porte l'explication, le gate ne ment pas en vert.
@@ -137,8 +141,8 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   const { data: venues = [] } = venuesQuery;
   const { data: slots = [] } = slotsQuery;
   const { data: coaches = [] } = coachesQuery;
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
   // Period (secondary planning) mode — keyed on the mode itself, NOT the entry id:
   // a period with a not-yet-resolved calendarEntryId is still period mode, and the
   // slots there are inherited & read-only regardless.
@@ -149,15 +153,13 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   // résout l'ancre.
   // Hors ancre certaine, ne PAS lire : on servirait le socle.
   const periodAnchor = usePeriodAnchor(periodEntryId);
-  // En mode période, seul l'état `period` autorise la lecture : `base` (mode période
-  // rehydraté sans entrée) lirait le SOCLE et le présenterait comme la période.
-  const { data: reservations = [] } = useReservations(periodAnchor.planId, periodMode ? "period" === periodAnchor.state : anchorIsWritable(periodAnchor));
+  // En mode période, seul l'état `period` autorise la lecture : sans lui, on lirait le planning de saison et on le
+  // présenterait comme la période. Hors mode période, le planning de saison est lu.
+  const { data: reservations = [] } = useReservations(periodAnchor.planId, periodMode ? anchorIsWritable(periodAnchor) : true);
   // #12 — les blocs de mutualisation de la portée courante : une case dont l'ensemble réservé est
   // EXACTEMENT un bloc compte pour UN occupant (le groupe), pas « partielle » (le serveur, règle b,
-  // ferme déjà la case). Même portée que les réservations ; en socle on écarte les blocs de période.
-  const scopePlanId = periodMode ? periodAnchor.planId : null;
-  const { data: allSharedBlocks = [] } = useSharedTrainingBlocks(scopePlanId);
-  const scopedBlocks = null === scopePlanId ? allSharedBlocks.filter((b) => null === b.schedulePlanId) : allSharedBlocks;
+  // ferme déjà la case). Même portée que les réservations ; le serveur ne sert que les blocs du planning lu.
+  const { data: scopedBlocks = [] } = useSharedTrainingBlocks(periodMode ? periodAnchor.planId : null);
   // #8 PR-B — une période POSSÈDE désormais sa grille (elle n'est plus héritée en lecture
   // seule) : la règle « gymnase sans créneau » doit donc s'y appliquer AUSSI, mais sur les
   // créneaux de la PÉRIODE et en épargnant les gymnases explicitement désactivés (dont
@@ -181,7 +183,7 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   const constraintValidation = constraintQuery.data;
 
   // On first load the queries default to [], which would flash a false blocking
-  // error ("Ajoutez au moins une équipe") before the data arrives. Stay neutral
+  // error (no team) before the data arrives. Stay neutral
   // but mark pending so gates stay closed (isLoading = first load only).
   if (teamsQuery.isLoading || venuesQuery.isLoading || slotsQuery.isLoading || coachesQuery.isLoading || matchWindowsQuery.isLoading) {
     return { errors: [], warnings: [], pending: true };
@@ -194,14 +196,14 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   if ("failed" === periodAnchor.state) {
     return { errors: ["La période n'a pas pu être chargée — impossible de vérifier ses réglages."], warnings: [] };
   }
+  // Mode période SANS entrée résolue (store rehydraté partiellement) : aucune période n'est nommée. Sans ce blocage,
+  // le verdict sortait VERT — calculé sur le planning de saison — pendant que ConstraintsStep affichait « Aucune
+  // période sélectionnée » : deux vérités.
+  if (periodMode && null === periodEntryId) {
+    return { errors: ["Aucune période sélectionnée — revenez au calendrier et rouvrez la période."], warnings: [] };
+  }
   if (periodMode && "absent" === periodAnchor.state) {
     return { errors: ["Cette période n'a pas encore d'espace de travail — utilisez « Adapter » pour en créer un."], warnings: [] };
-  }
-  // Mode période SANS entrée résolue (store rehydraté partiellement) : l'ancre vaut
-  // `base`. Sans ce blocage, le verdict sortait VERT — calculé sur le socle — pendant
-  // que ConstraintsStep affichait « Aucune période sélectionnée » : deux vérités.
-  if (periodMode && "base" === periodAnchor.state) {
-    return { errors: ["Aucune période sélectionnée — revenez au calendrier et rouvrez la période."], warnings: [] };
   }
   // Ancre encore en vol : neutre mais bloquant, comme les autres premiers chargements.
   if (periodMode && "loading" === periodAnchor.state) {
@@ -241,8 +243,14 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
   const layerVenues = periodMode ? activeVenues(venues, periodOverrides) : venues;
   // Le message doit dire QUOI FAIRE : « ajoutez une équipe » sur une période dont les
   // équipes existent mais sont toutes en pause enverrait le gestionnaire au mauvais écran.
-  const noTeamError = periodMode && teams.length > 0 ? "Aucune équipe n'est active pour cette période — cochez-en au moins une." : "Ajoutez au moins une équipe.";
-  const noVenueError = periodMode && venues.length > 0 ? "Aucun gymnase n'est actif pour cette période — réactivez-en au moins un." : "Ajoutez au moins un gymnase.";
+  // Lot 11 (T16) : en saison, équipes, gymnases et coachs se saisissent dans « Structure du club » — le manque y renvoie.
+  const noTeamError = periodMode
+    ? (teams.length > 0 ? "Aucune équipe n'est active pour cette période — cochez-en au moins une." : "Ajoutez au moins une équipe.")
+    : WIZARD_TEXTS.seasonNoTeamGoToStructure;
+  const noVenueError = periodMode
+    ? (venues.length > 0 ? "Aucun gymnase n'est actif pour cette période — réactivez-en au moins un." : "Ajoutez au moins un gymnase.")
+    : WIZARD_TEXTS.seasonNoVenueGoToStructure;
+  const noCoachError = periodMode ? "Ajoutez au moins un coach." : WIZARD_TEXTS.seasonNoCoachGoToStructure;
 
   if ("teams" === stepId) {
     return { errors: 0 === layerTeams.length ? [noTeamError] : [], warnings: [] };
@@ -283,12 +291,12 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
     const linked = new Set([...teamCoaches.map((l) => l.coachId), ...coachPlayers.map((l) => l.coachId)]);
     const unlinked = coaches.filter((c) => !linked.has(c.id));
     return {
-      errors: 0 === coaches.length ? ["Ajoutez au moins un coach."] : [],
+      errors: 0 === coaches.length ? [noCoachError] : [],
       warnings: unlinked.length > 0 ? [`Coach(s) sans équipe : ${unlinked.map((c) => `${c.firstName} ${c.lastName}`.trim()).join(", ")}.`] : [],
     };
   }
   if ("constraints" === stepId) {
-    return { errors: [], warnings: computeReservationWarnings(reservations, teams, venues, slots, allSharedBlocks) };
+    return { errors: [], warnings: computeReservationWarnings(reservations, teams, venues, slots, scopedBlocks) };
   }
   if ("recap" === stepId) {
     const errors: string[] = [];
@@ -296,7 +304,7 @@ export function useStepValidation(stepId: WizardStepId): StepValidation {
       errors.push(noTeamError);
     }
     if (0 === coaches.length) {
-      errors.push("Ajoutez au moins un coach.");
+      errors.push(noCoachError);
     }
     if (0 === layerVenues.length) {
       errors.push(noVenueError);

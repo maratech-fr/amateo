@@ -138,14 +138,12 @@ final class VenueGeoCheckTest extends TestCase
         ?array $forwardFeature,
         bool $forwardThrows = false,
     ): array {
-        $venue = (new Venue)
+        $venue = new Venue()->setLatitude(self::VENUE_LAT)->setLongitude(self::VENUE_LON)
             ->setClubId('club-1')
             ->setSeasonId('season-1')
             ->setName('Zola')
             ->setSource('manual')
-            ->setExternalRef('166900001')
-            ->setLatitude(self::VENUE_LAT)
-            ->setLongitude(self::VENUE_LON);
+            ->setExternalRef('166900001');
 
         $repo = $this->createMock(EntityRepository::class);
         $repo->method('findBy')->willReturn([$venue]);

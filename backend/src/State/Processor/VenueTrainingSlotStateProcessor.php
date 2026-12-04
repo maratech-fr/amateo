@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\State\Processor;
 
 use App\ApiResource\VenueTrainingSlotResource;
+use App\Deletion\DeletionImpactCounter;
+use App\Deletion\StructureDeletionGate;
 use App\Dto\VenueTrainingSlotInput;
 use App\Entity\User;
 use App\Entity\Venue;
@@ -15,6 +17,7 @@ use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
 use App\Service\VenueGridConflict;
 use App\Service\VenueGridOverlap;
+use App\Support\WeeklySlot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -33,6 +36,8 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
         SeasonAccessGuard $seasonAccessGuard,
         ManagementAccessGuard $managementAccessGuard,
         private readonly VenueGridOverlap $gridOverlap,
+        private readonly StructureDeletionGate $deletionGate,
+        private readonly DeletionImpactCounter $deletionImpactCounter,
     ) {
         parent::__construct($entityManager, $requestStack, $seasonResolver, $seasonAccessGuard, $managementAccessGuard);
     }
@@ -42,9 +47,20 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
         return VenueTrainingSlot::class;
     }
 
+    /** Lot 6, Restes — la suppression tient les deux verrous du club, de la cascade à l'écriture ({@see StructureDeletionGate}). */
+    protected function processDelete(array $uriVariables, ?string $clubId): void
+    {
+        $this->deletionGate->underClubLocks($clubId, fn () => parent::processDelete($uriVariables, $clubId));
+    }
+
+    /**
+     * Lot 6, Restes — un créneau qui porte une séance verrouillée se supprime en confirmant l'annonce (jeton) : la cascade
+     * la retire de toutes les versions de son plan, celle en vigueur comprise.
+     */
     protected function cascadeBeforeDelete(object $entity): void
     {
         if ($entity instanceof VenueTrainingSlot) {
+            $this->deletionGate->assertConfirmed($this->deletionImpactCounter->forSlot($entity));
             $this->cascadeDeleter?->purgeChildrenOfSlot($entity);
         }
     }
@@ -115,10 +131,11 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
     protected function createEntityFromInput(object $input): VenueTrainingSlot
     {
         $entity = new VenueTrainingSlot;
-        // Period slot (schedulePlanId set) vs seasonal (null) — set only on create;
-        // a slot never migrates between the seasonal and a period layer.
-        $this->assertSchedulePlanExists($this->entityManager, $input->schedulePlanId);
-        $entity->setSchedulePlanId($input->schedulePlanId);
+        // La grille du planning nommé, planning de saison compris — posé à la création seulement : un créneau ne
+        // migre jamais d'un planning à l'autre.
+        $planId = $this->requiredPlan($input->schedulePlanId);
+        $this->assertSchedulePlanExists($this->entityManager, $planId);
+        $entity->setSchedulePlanId($planId);
         if (null !== $input->venueId) {
             $entity->setVenueId($input->venueId);
         }
@@ -190,7 +207,7 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
 
     /**
      * RGPD — écrit UNE ligne `grid.changed` pour un créneau de grille (création ou édition). Details
-     * sans PII : id du gymnase, plan de période (ou null = créneau de saison), jour/heure avant/après.
+     * sans PII : id du gymnase, planning du créneau, jour/heure avant/après.
      *
      * @param array{dayOfWeek: int, startTime: string}|null $before
      */
@@ -236,7 +253,7 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
         // `minutesOf` plutôt qu'un second calcul : `validateNoOverlap` lit déjà l'heure de
         // début par ce chemin, et deux façons de convertir la même valeur finissent par
         // diverger — c'est le motif de duplication que P4-37 a soldé côté front.
-        if ($this->minutesOf($entity) + $entity->getDurationMinutes() > 24 * 60) {
+        if ($this->minutesOf($entity) + $entity->getDurationMinutes() > WeeklySlot::MINUTES_PER_DAY) {
             $this->refuse('Un créneau doit se terminer dans sa journée : celui-ci déborderait après minuit.');
         }
     }
@@ -257,15 +274,15 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
     /**
      * Le libellé de groupe (« CEC3 ») appartient au planning de SAISON : c'est là qu'une
      * mutualisation se nomme, et la période hérite de son modèle sans libellé propre (la copie
-     * l'émet NULL, SchedulePlanProvisioner::copySeasonalSlotRows). Un créneau rattaché à un
-     * plan (schedulePlanId non null = créneau de période) ne peut donc pas en porter un — ni à la
+     * l'émet NULL, PlanBirth::copy). Un créneau d'un plan de
+     * période (c'est la nature du plan qui le dit, lot 4) ne peut donc pas en porter un — ni à la
      * création ni à l'édition. On refuse plutôt que d'accepter un libellé que l'écran et l'export
      * montreraient pour une période sans que personne l'ait voulu. Vérifié AVANT la garde de
      * capacité (validateGroupLabel) pour que le motif renvoyé soit bien celui-ci.
      */
     private function validateGroupLabelBelongsToSeason(VenueTrainingSlot $entity): void
     {
-        if (null !== $entity->getSchedulePlanId() && null !== $entity->getGroupLabel()) {
+        if (null !== $entity->getGroupLabel() && !$this->soclePlanService()->isSeasonPlan($entity->getSchedulePlanId())) {
             $this->refuse('Le libellé de groupe appartient au planning de saison.');
         }
     }
@@ -323,6 +340,6 @@ class VenueTrainingSlotStateProcessor extends AbstractStateProcessor
 
     private function minutesOf(VenueTrainingSlot $slot): int
     {
-        return (int) $slot->getStartTime()->format('H') * 60 + (int) $slot->getStartTime()->format('i');
+        return WeeklySlot::minutesOf($slot->getStartTime());
     }
 }

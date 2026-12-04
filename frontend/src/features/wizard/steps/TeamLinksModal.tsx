@@ -9,67 +9,69 @@ import { useCanManage } from "@/shared/session/queries";
 import { useTeamLinks } from "@/features/matches/queries";
 import { TeamLinksSection } from "@/features/matches/TeamLinksSection";
 
-import type { PriorityTier, Team } from "../api";
+import type { PriorityTier } from "../api";
+import { type Team, useUpdateTeam } from "@/shared/structure/teams";
 import { initialLinksTab } from "../lib/linksTab";
-import { blocksInScope } from "../lib/sharedTrainingBlock";
 import { payload } from "../lib/teamPayload";
-import { useSharedTrainingBlocks, useUpdateTeam } from "../queries";
+import { useSharedTrainingBlocks } from "../queries";
 import { TEAMS_TEXTS } from "../texts/teams";
 import { SharedTrainingBlockPanel } from "./SharedTrainingBlockPanel";
 import { TeamDailyCapPanel } from "./TeamDailyCapPanel";
 
 /**
- * Liens d'une équipe (P2-45) — l'écran unique par équipe : passerelles, mutualisation ET entente.
- * Ouvert depuis l'étape Équipes (saison via `TeamsEditor`, période via `PeriodTeamsPanel`).
+ * Liens d'une équipe (P2-45) — l'écran unique par équipe, ouvert depuis `TeamsEditor`. Ses onglets dépendent de
+ * l'endroit où on l'ouvre (lot 11, T17) : « Structure du club » (`linksMode="structure"`) = Passerelles et Entente ;
+ * le Wizard d'un planning (`linksMode="plan"`) = Passerelles, Mutualisation et Séances par jour.
  *
- * #10 (améliorations légères, retour Rillieux 2026-10-21) — les deux liens vivaient dans le MÊME
- * corps de modale, trop chargé : ils sont SÉPARÉS en onglets (primitive `Tabs`), « Passerelles »
- * à l'ouverture, ou « Mutualisation » si l'équipe a un groupe et aucune passerelle : décidé UNE fois,
- * les deux lectures finies (une lecture en échec ouvre Passerelles), jamais rejoué ensuite. Tous les
- * panneaux restent montés (l'inactif est `hidden`), chacun garde son propre état.
+ * #10 — les liens sont SÉPARÉS en onglets (primitive `Tabs`), « Passerelles » à l'ouverture, ou, dans un Wizard,
+ * « Mutualisation » si l'équipe a un groupe et aucune passerelle : décidé UNE fois, les deux lectures finies (une
+ * lecture en échec ouvre Passerelles), jamais rejoué ensuite. Tous les panneaux restent montés (l'inactif est
+ * `hidden`), chacun garde son propre état.
  *
- * Trois onglets :
- *  - les PASSERELLES sont de la structure de SAISON — éditables en saison, LECTURE SEULE en
- *    période/vacances (`readOnlyLinks`), filtrées à l'équipe d'ouverture ;
+ * Les onglets :
+ *  - les PASSERELLES sont celles du CLUB, filtrées à l'équipe d'ouverture : éditables depuis « Structure du
+ *    club » (`linksMode="structure"`) ; dans le Wizard d'un planning (`linksMode="plan"`), chacune porte la case de
+ *    ce planning (`linksPlanId`) et son intensité ;
  *  - la MUTUALISATION (rendue par `SharedTrainingBlockPanel` — « bloc » est l'image interne côté
  *    backend) est ancrée au PLAN (`schedulePlanId` : `null` = socle, un UUID = période), donc
  *    éditable partout. L'équipe d'ouverture y est pré-cochée (`initialTeamId`) ;
  *  - l'ENTENTE (CTC) (D4, décision fondateur 2026-10-25) est un REPÈRE de club valable toute la
  *    saison, sans effet moteur : elle se règle ici (case + partenaire) par un PUT d'équipe complet,
- *    sur l'équipe d'ouverture SEULE, et n'hérite PAS de `readOnlyLinks` (se règle même en période) ;
- *  - les SÉANCES PAR JOUR (`TeamDailyCapPanel`) : en saison sur l'équipe, en lecture seule sous
- *    planning de saison en vigueur (`dailyCapReadOnly`) ; en période, sur la surcharge du plan.
+ *    sur l'équipe d'ouverture SEULE ;
+ *  - les SÉANCES PAR JOUR (`TeamDailyCapPanel`) : en saison sur l'équipe (modifiable sous planning de
+ *    saison en vigueur, la modification attend la validation) ; en période, sur la surcharge du plan.
  */
 export function TeamLinksModal({
   team,
   teams,
   tiers,
   schedulePlanId,
+  linksMode,
+  linksPlanId,
   pausedTeamIds,
-  readOnlyLinks,
-  dailyCapReadOnly = false,
   onClose,
 }: {
   team: Pick<Team, "id" | "name">;
   teams: Team[];
   tiers: PriorityTier[];
-  /** `null` = socle (saison) ; un UUID = plan de période. Gouverne l'écriture de la mutualisation. */
+  /** `null` = socle (saison) ; un UUID = plan de période. Gouverne la mutualisation et les séances par jour. */
   schedulePlanId: string | null;
+  linksMode: "structure" | "plan";
+  /** Le planning ouvert (`linksMode="plan"`) : ses cases de passerelle. */
+  linksPlanId?: string;
   pausedTeamIds?: ReadonlySet<string>;
-  /** Passerelles en lecture seule (période/vacances) : la saison seule les déclare. */
-  readOnlyLinks: boolean;
-  /** Plafond de séances par jour en lecture seule (saison sous planning de saison en vigueur). */
-  dailyCapReadOnly?: boolean;
   onClose: () => void;
 }) {
   const linksRead = useTeamLinks();
   const blocksRead = useSharedTrainingBlocks(schedulePlanId);
   const pending = linksRead.isPending || blocksRead.isPending;
-  const openingTab = linksRead.isError || blocksRead.isError ? "passerelles" : initialLinksTab(team.id, linksRead.data ?? [], blocksInScope(blocksRead.data ?? [], schedulePlanId));
+  // Sans onglet Mutualisation (« Structure du club »), l'ouverture reste sur Passerelles.
+  const openingTab =
+    "structure" === linksMode || linksRead.isError || blocksRead.isError ? "passerelles" : initialLinksTab(team.id, linksRead.data ?? [], blocksRead.data ?? []);
 
   return (
     <Modal label={TEAMS_TEXTS.linksModalTitle(team.name)} title={TEAMS_TEXTS.linksModalTitle(team.name)} onClose={onClose} size="lg">
-      {pending ? <Spinner /> : <TeamLinksTabs openingTab={openingTab} team={team} teams={teams} tiers={tiers} schedulePlanId={schedulePlanId} pausedTeamIds={pausedTeamIds} readOnlyLinks={readOnlyLinks} dailyCapReadOnly={dailyCapReadOnly} />}
+      {pending ? <Spinner /> : <TeamLinksTabs openingTab={openingTab} team={team} teams={teams} tiers={tiers} schedulePlanId={schedulePlanId} linksMode={linksMode} linksPlanId={linksPlanId} pausedTeamIds={pausedTeamIds} />}
     </Modal>
   );
 }
@@ -81,51 +83,64 @@ function TeamLinksTabs({
   teams,
   tiers,
   schedulePlanId,
+  linksMode,
+  linksPlanId,
   pausedTeamIds,
-  readOnlyLinks,
-  dailyCapReadOnly,
 }: {
   openingTab: "passerelles" | "mutualisation";
   team: Pick<Team, "id" | "name">;
   teams: Team[];
   tiers: PriorityTier[];
   schedulePlanId: string | null;
+  linksMode: "structure" | "plan";
+  /** Le planning ouvert (`linksMode="plan"`) : ses cases de passerelle. */
+  linksPlanId?: string;
   pausedTeamIds?: ReadonlySet<string>;
-  readOnlyLinks: boolean;
-  dailyCapReadOnly: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<"passerelles" | "mutualisation" | "entente" | "seances">(openingTab);
   // L'onglet « Séances par jour » lit l'équipe FRAÎCHE (le PUT est complet), jamais le snapshot `team`.
   const fresh = teams.find((t) => t.id === team.id) ?? null;
+  const inStructure = "structure" === linksMode;
 
   return (
     <div className="flex flex-col gap-4">
       <Tabs
-        tabs={[
-          { id: "passerelles", label: TEAMS_TEXTS.passerellesTab },
-          { id: "mutualisation", label: TEAMS_TEXTS.mutualisationTab },
-          { id: "entente", label: TEAMS_TEXTS.ctcTabLabel },
-          { id: "seances", label: TEAMS_TEXTS.dailyCapTab },
-        ]}
+        tabs={
+          inStructure
+            ? [
+                { id: "passerelles", label: TEAMS_TEXTS.passerellesTab },
+                { id: "entente", label: TEAMS_TEXTS.ctcTabLabel },
+              ]
+            : [
+                { id: "passerelles", label: TEAMS_TEXTS.passerellesTab },
+                { id: "mutualisation", label: TEAMS_TEXTS.mutualisationTab },
+                { id: "seances", label: TEAMS_TEXTS.dailyCapTab },
+              ]
+        }
         activeTab={activeTab}
         onTabChange={(id) => setActiveTab(id as "passerelles" | "mutualisation" | "entente" | "seances")}
         ariaLabel={TEAMS_TEXTS.linkTypeAria}
         idPrefix="team-links"
       />
       <TabPanel tabId="passerelles" idPrefix="team-links" active={"passerelles" === activeTab}>
-        <TeamLinksSection teams={teams} tiers={tiers} filterTeamId={team.id} readOnly={readOnlyLinks} />
+        <TeamLinksSection mode={linksMode} planId={linksPlanId} teams={teams} tiers={tiers} filterTeamId={team.id} />
       </TabPanel>
-      <TabPanel tabId="mutualisation" idPrefix="team-links" active={"mutualisation" === activeTab}>
-        <SharedTrainingBlockPanel teams={teams} tiers={tiers} pausedTeamIds={pausedTeamIds} schedulePlanId={schedulePlanId} initialTeamId={team.id} />
-      </TabPanel>
-      <TabPanel tabId="entente" idPrefix="team-links" active={"entente" === activeTab}>
-        <TeamCtcPanel teamId={team.id} teams={teams} />
-      </TabPanel>
-      <TabPanel tabId="seances" idPrefix="team-links" active={"seances" === activeTab}>
-        {/* Monté à l'ouverture de l'onglet seulement : sans état local à garder, il ne lit la
-            surcharge de période que quand on le consulte. */}
-        {"seances" === activeTab && null !== fresh ? <TeamDailyCapPanel team={fresh} schedulePlanId={schedulePlanId} readOnly={null === schedulePlanId && dailyCapReadOnly} /> : null}
-      </TabPanel>
+      {inStructure ? (
+        <TabPanel tabId="entente" idPrefix="team-links" active={"entente" === activeTab}>
+          <TeamCtcPanel teamId={team.id} teams={teams} />
+        </TabPanel>
+      ) : (
+        <>
+          <TabPanel tabId="mutualisation" idPrefix="team-links" active={"mutualisation" === activeTab}>
+            <SharedTrainingBlockPanel teams={teams} tiers={tiers} pausedTeamIds={pausedTeamIds} schedulePlanId={schedulePlanId} initialTeamId={team.id} />
+          </TabPanel>
+          <TabPanel tabId="seances" idPrefix="team-links" active={"seances" === activeTab}>
+            {/* Monté à l'ouverture de l'onglet seulement : sans état local à garder, il ne lit la
+                surcharge de période que quand on le consulte. */}
+            {"seances" === activeTab && null !== fresh ? <TeamDailyCapPanel team={fresh} schedulePlanId={schedulePlanId} readOnly={false} /> : null}
+          </TabPanel>
+        </>
+      )}
     </div>
   );
 }

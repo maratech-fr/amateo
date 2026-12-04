@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Enum\TeamLinkIntensity;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamLinkType;
 use App\Repository\TeamLinkRepository;
+use App\Structure\Family;
+use App\Structure\Level;
+use App\Structure\OnDelete;
+use App\Structure\RefersTo;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -22,7 +26,12 @@ use Doctrine\ORM\Mapping as ORM;
  *
  * Cross-module by design (neutral name): matches consume it first, the
  * training solver later (vision). Copied on season transition.
+ *
+ * Objet de structure de la saison (lot 11) : aucun planning ne la range. Les matchs la lisent telle quelle
+ * ({@see TeamLinkRepository::ofSeason}) ; chaque planning porte sa case ({@see PlanTeamLink} : retenue ou non pour ses
+ * entraînements, son intensité), dont `trainingIntensity` est la valeur de départ.
  */
+#[Family(Level::SEASON, cold: [], copiedToNextSeason: true)]
 #[ORM\Entity(repositoryClass: TeamLinkRepository::class)]
 #[ORM\Table(name: 'team_link')]
 #[ORM\UniqueConstraint(name: 'uniq_team_link_couple', columns: ['club_id', 'season_id', 'team_a_id', 'team_b_id'])]
@@ -58,9 +67,11 @@ class TeamLink implements TenantOwnedInterface
      * `teamAId` as `team_aid`, not the `team_a_id` the migration creates.
      */
     #[ORM\Column(name: 'team_a_id', type: 'guid')]
+    #[RefersTo(Team::class, OnDelete::DELETE)]
     private string $teamAId;
 
     #[ORM\Column(name: 'team_b_id', type: 'guid')]
+    #[RefersTo(Team::class, OnDelete::DELETE)]
     private string $teamBId;
 
     #[ORM\Column(length: 20, enumType: TeamLinkType::class)]
@@ -71,8 +82,8 @@ class TeamLink implements TenantOwnedInterface
      * (créé avant ce champ, migration DEFAULT 'PREFERRED') devient PREFERRED. Ne
      * touche pas le rail matchs — arbitrage fondateur n°1.
      */
-    #[ORM\Column(name: 'training_intensity', length: 20, enumType: TeamLinkIntensity::class, options: ['default' => 'PREFERRED'])]
-    private TeamLinkIntensity $trainingIntensity = TeamLinkIntensity::PREFERRED;
+    #[ORM\Column(name: 'training_intensity', length: 20, enumType: RuleIntensity::class, options: ['default' => 'PREFERRED'])]
+    private RuleIntensity $trainingIntensity = RuleIntensity::PREFERRED;
 
     public function __construct()
     {
@@ -189,12 +200,12 @@ class TeamLink implements TenantOwnedInterface
         return $this;
     }
 
-    public function getTrainingIntensity(): TeamLinkIntensity
+    public function getTrainingIntensity(): RuleIntensity
     {
         return $this->trainingIntensity;
     }
 
-    public function setTrainingIntensity(TeamLinkIntensity $trainingIntensity): self
+    public function setTrainingIntensity(RuleIntensity $trainingIntensity): self
     {
         $this->trainingIntensity = $trainingIntensity;
 

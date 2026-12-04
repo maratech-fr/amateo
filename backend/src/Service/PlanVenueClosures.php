@@ -6,9 +6,10 @@ namespace App\Service;
 
 use App\Entity\CalendarEntry;
 use App\Entity\Constraint;
-use App\Entity\VenuePeriodOverride;
+use App\Entity\PlanVenue;
 use App\Enum\VenueDayState;
 use App\Enum\VenuePeriodMode;
+use App\Plans\PlanComposition;
 use App\Repository\ConstraintRepository;
 use App\State\Processor\FixtureStateProcessor;
 use DateInterval;
@@ -21,12 +22,11 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * P2-37/P2-38 — la MAISON UNIQUE de « ce que les fermetures s'appliquant à CE plan font ».
  *
  * Une indisponibilité de gymnase est une contrainte datée `venue_closed` portée par une entrée
- * de calendrier (ADR-0002 inv. 5 : la datée décrit le FAIT, elle reste au calendrier). Quatre
+ * de calendrier (ADR-0002 inv. 5 : la datée décrit le FAIT, elle reste au calendrier). Trois
  * consommateurs en dérivent la même chose et doivent le faire de LA MÊME façon :
- *  - `ScheduleConstraintBuilder::buildForPeriodPlan` (le payload : le gymnase perd ses créneaux
+ *  - `ScheduleConstraintBuilder::buildForPlan` (le payload : le gymnase perd ses créneaux
  *    les jours fermés) ;
  *  - `OrphanPinGuard` (fermé-total = gymnase inerte, à SKIPPER ; jour fermé partiel = bloquant) ;
- *  - `VenuePeriodOverrideStateProcessor` (pas de mode sur un gymnase fermé-total) ;
  *  - `ReservationStateProcessor` (pas de réservation sur un gymnase fermé-total ou un jour fermé).
  *
  * P2-38 — TRANSVERSALITÉ (décision fondateur R4, bornée aux FERMETURES) : une fermeture
@@ -41,7 +41,7 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  *
  * Indispo INFORMATIVE (décision fondateur 2026-08-18) — l'indisponibilité déclarée ne FERME plus
  * d'autorité : elle PRÉ-REMPLIT le défaut, et le réglage du plan décide. {@see effectiveStateForPlan}
- * COMPOSE l'incident (le défaut vivant) avec les réglages de `VenuePeriodOverride` (mode + masque
+ * COMPOSE l'incident (le défaut vivant) avec les réglages de `PlanVenue` (mode + masque
  * jour) et rend l'ÉTAT EFFECTIF que tous les consommateurs partagent : le payload
  * (`ScheduleConstraintBuilder`), le gate (`PeriodConstraintSelector`), le garde (`OrphanPinGuard`),
  * la garde de réservation (`ReservationStateProcessor`) et le radar (`CalendarEntryConflictsController`).
@@ -96,13 +96,9 @@ final class PlanVenueClosures
      * ET le rail batch de mutualisation ({@see GroupReservationController}) passent tous deux ici —
      * la copie du message et la logique de composition ne vivent qu'à un endroit.
      */
-    public function assertVenueOpenForPlan(?string $schedulePlanId, ?string $venueId, ?int $dayOfWeek): void
+    public function assertVenueOpenForPlan(string $schedulePlanId, ?string $venueId, ?int $dayOfWeek): void
     {
-        // Trois retours anticipés séparés (et non un `||` — que Rector réécrirait en `in_array`,
-        // perdant le narrowing non-null dont a besoin `effectiveStateForPlan(string)`).
-        if (null === $schedulePlanId) {
-            return;
-        }
+        // Le plan de saison n'a pas d'entrée de calendrier : son état effectif est vide, rien n'y est fermé.
         if (null === $venueId || null === $dayOfWeek) {
             return;
         }
@@ -150,7 +146,7 @@ final class PlanVenueClosures
      * P4-300 — le FAIT BRUT des fermetures d'un club+saison, pour les MATCHS : un intervalle par
      * fermeture `venue_closed` ({@see VenueClosureDays::rawIntervals}), lu dans le `config` de la
      * contrainte (repli legacy = fenêtre de l'entrée porteuse), SANS clip ni composition
-     * `VenuePeriodOverride` (décision fondateur D1 — un jour rouvert dans un plan d'entraînement NE
+     * `PlanVenue` (décision fondateur D1 — un jour rouvert dans un plan d'entraînement NE
      * rouvre PAS la salle aux matchs). C'est la MAISON UNIQUE des trois consommateurs matchs : le
      * payload de placement ({@see MatchPlacementPayloadBuilder}), le radar ({@see ConflictRadarLoader})
      * et le refus serveur ({@see FixtureStateProcessor}), ainsi que l'endpoint
@@ -173,7 +169,7 @@ final class PlanVenueClosures
     /**
      * Fermetures de gymnase (C2) — l'UNION de toutes les fermetures déclarées du club+saison, date
      * par date et gymnase par gymnase, en FAIT BRUT (mêmes intervalles que {@see closureIntervals} :
-     * config, repli legacy = fenêtre de l'entrée porteuse ; aucune composition `VenuePeriodOverride`
+     * config, repli legacy = fenêtre de l'entrée porteuse ; aucune composition `PlanVenue`
      * — la réouverture d'un plan se retranche chez le lecteur, {@see EffectiveScheduleResolver}).
      *
      * `$ignoredEntryId` écarte la FAMILLE de l'entrée interrogée — même prédicat que
@@ -227,10 +223,10 @@ final class PlanVenueClosures
             return [];
         }
         $reopened = [];
-        foreach ($this->entityManager->getRepository(VenuePeriodOverride::class)->findBy(['schedulePlanId' => array_values(array_unique($planIds))]) as $override) {
+        foreach ($this->venueSettingsOf(array_values(array_unique($planIds))) as $override) {
             $planId = $override->getSchedulePlanId();
             $venueId = $override->getVenueId();
-            if (VenuePeriodMode::BLANK === $override->getMode()) {
+            if (VenuePeriodMode::BLANK === $override->mode()) {
                 foreach (range(1, 7) as $day) {
                     $reopened[$planId][$venueId][$day] = true;
                 }
@@ -297,7 +293,7 @@ final class PlanVenueClosures
 
     /**
      * L'ÉTAT EFFECTIF d'un plan de période : l'incident (le défaut vivant) COMPOSÉ avec les
-     * réglages de `VenuePeriodOverride` (mode + masque jour). C'est la maison unique que tous
+     * réglages de `PlanVenue` (mode + masque jour). C'est la maison unique que tous
      * les consommateurs partagent — aucun ne redérive la composition.
      *
      * Le plan SEASON (ou introuvable) n'a pas de fenêtre datée → tout est vide (R1).
@@ -351,11 +347,11 @@ final class PlanVenueClosures
         $disabledVenueIds = [];
         $modeByVenue = [];
         $maskByVenue = [];
-        foreach ($this->entityManager->getRepository(VenuePeriodOverride::class)->findBy(['schedulePlanId' => $schedulePlanId]) as $override) {
+        foreach ($this->venueSettingsOf([$schedulePlanId]) as $override) {
             $venueId = $override->getVenueId();
-            $modeByVenue[$venueId] = $override->getMode();
+            $modeByVenue[$venueId] = $override->mode();
             $maskByVenue[$venueId] = $override->getDayOverrides() ?? [];
-            if (VenuePeriodMode::DISABLED === $override->getMode()) {
+            if (VenuePeriodMode::DISABLED === $override->mode()) {
                 $disabledVenueIds[$venueId] = true;
             }
         }
@@ -405,6 +401,23 @@ final class PlanVenueClosures
             'fullyClosedVenueIds' => $fullyClosedVenueIds,
             'summaries' => $incident['summaries'],
         ];
+    }
+
+    /**
+     * Les réglages de gymnase de ces plans : leurs lignes qui diffèrent du défaut (une ligne au défaut ne compose rien).
+     *
+     * @param list<string> $planIds
+     *
+     * @return list<PlanVenue>
+     */
+    private function venueSettingsOf(array $planIds): array
+    {
+        /** @var list<PlanVenue> $settings */
+        $settings = $this->entityManager->createQuery('SELECT e FROM App\Entity\PlanVenue e WHERE e.schedulePlanId IN (:plans) AND ' . PlanComposition::VENUE_DIFFERS_FROM_DEFAULT_DQL)
+            ->setParameter('plans', $planIds)
+            ->getResult();
+
+        return $settings;
     }
 
     /**

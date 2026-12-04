@@ -134,6 +134,35 @@ final class ConflictTruthContext extends BaseContext
 
     private string $matchAdjointLinkId = '';
 
+    /**
+     * Un coach principal et des équipes de la saison au planning EN VIGUEUR (pas des jetables, nées après la
+     * validation) ; ce que le scénario y change sans valider est défait au nettoyage.
+     */
+    private string $inForceSeasonId = '';
+
+    private string $inForceCoachId = '';
+
+    private string $inForceTeamAId = '';
+
+    private string $inForceTeamBId = '';
+
+    private string $inForceMatchAId = '';
+
+    private string $inForceMatchBId = '';
+
+    /** Le lien retiré : id|équipe|coach|saison|créé le — remis sous son identifiant au nettoyage. */
+    private string $inForceOriginalLink = '';
+
+    private string $inForceReplacingLinkId = '';
+
+    private string $inForceMembershipId = '';
+
+    private string $inForceUnavailabilityId = '';
+
+    private string $inForceAdjointCoachId = '';
+
+    private string $inForceAdjointLinkId = '';
+
     /** Décor du statut de traitement « joue/coache » (empreinte écrite + code HTTP obtenu). */
     private string $resolvedFingerprint = '';
 
@@ -289,32 +318,43 @@ final class ConflictTruthContext extends BaseContext
         $this->poserEnchainementMemePersonne($this->creerSecondGymnase(), '19:30');
     }
 
-    #[Given('une rencontre de championnat le samedi et un amical placé le dimanche du même week-end')]
-    public function unChampionnatEtUnAmicalLeMemeWeekend(): void
+    /**
+     * Lot 7, PR 4a : le week-end fixe du décor de ligue (`prepareCupTeamAndCategory`, samedi 16 janv. 2027, dimanche
+     * 17), hors des vacances scolaires seedées. Le championnat du samedi, à domicile à 18h00, sort de la fenêtre de
+     * ligue 10h00-10h30 et fait du week-end un « week-end de match ». L'amical est posé le dimanche à 15h00, jour sans
+     * fenêtre de ligue : jugé comme un championnat, il en sortirait. Deux arrivées d'un amical, une même nature :
+     * créé sans compétition (rangé dans « Amicaux »), ou rangé dans une compétition amicale créée par l'API.
+     */
+    #[Given('/^une rencontre de championnat à domicile le samedi, coup d\'envoi le soir hors de la fenêtre, et un amical (?P<friendly>posé à la main dans « Amicaux »|de la compétition amicale « AMICAL PNM ») placé le dimanche du même week-end$/u')]
+    public function unChampionnatHorsFenetreEtUnAmicalLeMemeWeekend(string $friendly): void
     {
-        // Week-end fixe et clair : 16 janv. 2027 (samedi) / 17 janv. (dimanche), hors
-        // des vacances scolaires seedées et des fenêtres des autres scénarios.
-        $saturday = '2027-01-16';
-        $sunday = '2027-01-17';
+        $saturday = $this->cupSaturday;
+        $sunday = new DateTimeImmutable($saturday)->modify('+1 day')->format('Y-m-d');
 
-        // Une compétition jetable → la rencontre du samedi n'est PAS un amical, elle fait
-        // du week-end un « week-end de match ».
         $this->competitionId = $this->idOf(
             $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => 'Championnat jetable (vérité conflits)', 'competitionType' => 'CHAMPIONSHIP'], $this->token),
             'compétition jetable',
         );
         $this->championshipFixtureId = $this->idOf(
-            $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $saturday, 'homeAway' => 'AWAY', 'opponentLabel' => 'Adversaire championnat', 'competitionId' => $this->competitionId], $this->token),
+            $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $saturday, 'homeAway' => 'HOME', 'opponentLabel' => 'Adversaire championnat', 'competitionId' => $this->competitionId, 'kickoffTime' => '18:00'], $this->token),
             'rencontre de championnat',
         );
 
-        // Amical à DOMICILE le dimanche du même week-end, puis posé (gymnase + heure).
+        $friendlyCompetitionId = null;
+        if (str_contains($friendly, 'AMICAL PNM')) {
+            $friendlyCompetitionId = $this->idOf(
+                $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => 'AMICAL PNM', 'competitionType' => 'FRIENDLY'], $this->token),
+                'compétition amicale « AMICAL PNM »',
+            );
+        }
         $this->friendlyId = $this->idOf(
-            $this->apiPost('fixtures', ['teamId' => $this->teamId, 'matchDate' => $sunday, 'homeAway' => 'HOME', 'opponentLabel' => 'Amical de gala'], $this->token),
+            $this->apiPost('fixtures', array_filter(['teamId' => $this->teamId, 'matchDate' => $sunday, 'homeAway' => 'HOME', 'opponentLabel' => 'Amical de gala', 'competitionId' => $friendlyCompetitionId], static fn (mixed $value): bool => null !== $value), $this->token),
             'amical',
         );
+        $current = $this->apiGet(\sprintf('fixtures/%s', $this->friendlyId), $this->token)['json'];
         $placed = $this->apiPut(\sprintf('fixtures/%s', $this->friendlyId), [
             'teamId' => $this->teamId,
+            'competitionId' => $current['competitionId'] ?? null,
             'matchDate' => $sunday,
             'homeAway' => 'HOME',
             'opponentLabel' => 'Amical de gala',
@@ -323,7 +363,27 @@ final class ConflictTruthContext extends BaseContext
             'status' => 'PLACED',
         ], $this->token);
         if (200 !== $placed['status']) {
-            throw new RuntimeException(\sprintf('placement manuel de l\'amical en échec (HTTP %d)', $placed['status']));
+            throw new RuntimeException(\sprintf('placement manuel de l\'amical en échec (HTTP %d) : %s', $placed['status'], json_encode($placed['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+        if ('FRIENDLY' !== ($placed['json']['competitionType'] ?? null)) {
+            throw new RuntimeException(\sprintf('décor : l\'amical %s est servi avec la nature « %s » au lieu de FRIENDLY', $friendly, \is_string($placed['json']['competitionType'] ?? null) ? $placed['json']['competitionType'] : 'absente'));
+        }
+    }
+
+    #[Then('le radar signale le championnat hors fenêtre de ligue')]
+    public function leRadarSignaleLeChampionnatHorsFenetre(): void
+    {
+        if ([] === $this->conflictTypesOf($this->championshipFixtureId, ['LEAGUE_WINDOW_VIOLATION'])) {
+            throw new RuntimeException('aucune violation de fenêtre de ligue ne porte le championnat du samedi à 18h00 : la fenêtre de ligue ne borne plus le championnat (témoin du décor)');
+        }
+    }
+
+    #[Then('le radar ne juge jamais l\'amical contre la fenêtre de ligue ni les règles du club')]
+    public function leRadarNeJugeJamaisLAmicalContreLaLigue(): void
+    {
+        $found = $this->conflictTypesOf($this->friendlyId, ['LEAGUE_WINDOW_VIOLATION', 'CLUB_RULE_VIOLATION']);
+        if ([] !== $found) {
+            throw new RuntimeException(\sprintf('l\'amical est jugé comme un championnat : %s', implode(', ', $found)));
         }
     }
 
@@ -353,28 +413,89 @@ final class ConflictTruthContext extends BaseContext
         ), admin: true);
     }
 
-    #[Given('une rencontre de coupe à domicile ce samedi, coup d\'envoi le soir hors de la fenêtre')]
-    public function uneRencontreDeCoupeADomicileHorsFenetre(): void
+    /**
+     * Lot 7, PR 4b : une rencontre à domicile, coupe ou championnat, posée par l'API avec son coup d'envoi et sans
+     * gymnase (le radar juge un domicile sur son coup d'envoi). Jours du décor : le samedi 16 janv. 2027 de la fenêtre
+     * de ligue, le dimanche 17, le mercredi 20 (aucune fenêtre ce jour-là), Noël 2026 (férié national seedé, après
+     * l'horloge épinglée). « Déplacée au dimanche » : posée le samedi, puis « Modifier le match », champ Date, comme
+     * le gestionnaire choisit son dimanche.
+     */
+    #[Given('/^une rencontre (?P<nature>de coupe|de championnat) à domicile (?P<day>un mercredi|le samedi|le dimanche|un jour férié|le samedi, déplacée au dimanche par « Modifier le match »), coup d\'envoi à (?P<hour>\d{2})h(?P<minute>\d{2})$/u')]
+    public function uneRencontreADomicileAvecSonCoupDEnvoi(string $nature, string $day, string $hour, string $minute): void
     {
-        // Une COUPE (competitionType CUP) → la rencontre PORTE une compétition, elle
-        // n'est jamais un amical (competitionId non null).
+        $cup = 'de coupe' === $nature;
         $this->cupCompetitionId = $this->idOf(
-            $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => 'Coupe du Rhône (vérité conflits)', 'competitionType' => 'CUP'], $this->token),
-            'compétition coupe',
+            $this->apiPost('competitions', ['teamId' => $this->teamId, 'name' => $cup ? 'Coupe du Rhône (vérité conflits)' : 'Championnat jetable (vérité conflits)', 'competitionType' => $cup ? 'CUP' : 'CHAMPIONSHIP'], $this->token),
+            $cup ? 'compétition coupe' : 'compétition championnat',
         );
-        // Coup d'envoi 18:00 le samedi → hors de la fenêtre 10:00-10:30 : violation
-        // de ligue (HOME + coup d'envoi suffisent au détecteur, sans placement).
-        $this->cupFixtureId = $this->idOf(
-            $this->apiPost('fixtures', [
-                'teamId' => $this->teamId,
-                'matchDate' => $this->cupSaturday,
-                'homeAway' => 'HOME',
-                'opponentLabel' => 'Adversaire coupe',
-                'competitionId' => $this->cupCompetitionId,
-                'kickoffTime' => '18:00',
-            ], $this->token),
-            'rencontre de coupe',
-        );
+        $saturday = new DateTimeImmutable($this->cupSaturday);
+        $date = match ($day) {
+            'un mercredi' => $saturday->modify('+4 days')->format('Y-m-d'),
+            'le dimanche' => $saturday->modify('+1 day')->format('Y-m-d'),
+            'un jour férié' => '2026-12-25',
+            default => $this->cupSaturday,
+        };
+        $body = [
+            'teamId' => $this->teamId,
+            'matchDate' => $date,
+            'homeAway' => 'HOME',
+            'opponentLabel' => $cup ? 'Adversaire coupe' : 'Adversaire championnat',
+            'competitionId' => $this->cupCompetitionId,
+            'kickoffTime' => $hour . ':' . $minute,
+        ];
+        $this->cupFixtureId = $this->idOf($this->apiPost('fixtures', $body, $this->token), 'rencontre ' . $nature);
+
+        if (!str_contains($day, 'déplacée au dimanche')) {
+            return;
+        }
+        $sunday = $saturday->modify('+1 day')->format('Y-m-d');
+        $moved = $this->apiPut(\sprintf('fixtures/%s', $this->cupFixtureId), ['matchDate' => $sunday] + $body, $this->token);
+        if (200 !== $moved['status'] || $sunday !== ($moved['json']['matchDate'] ?? null)) {
+            throw new RuntimeException(\sprintf('« Modifier le match » n\'a pas porté la coupe au dimanche (HTTP %d) : %s', $moved['status'], json_encode($moved['json'], \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('/^le radar porte sur ce match (?P<verdict>aucun conflit de règle|« coupe hors horaires », en gravité 3, entre 08:00 et 21:00|« hors fenêtre ligue »)$/u')]
+    public function leRadarPorteSurCeMatch(string $verdict): void
+    {
+        $league = $this->conflictTypesOf($this->cupFixtureId, ['LEAGUE_WINDOW_VIOLATION']);
+        $cupItems = array_values(array_filter(
+            $this->conflicts,
+            fn (mixed $conflict): bool => \is_array($conflict) && 'CUP_KICKOFF_OUT_OF_HOURS' === ($conflict['type'] ?? null) && \is_array($conflict['fixture'] ?? null) && $this->cupFixtureId === ($conflict['fixture']['fixtureId'] ?? null),
+        ));
+
+        if ('« hors fenêtre ligue »' === $verdict) {
+            if ([] === $league || [] !== $cupItems) {
+                throw new RuntimeException(\sprintf('un championnat hors de sa fenêtre de ligue doit porter « hors fenêtre ligue » et jamais « coupe hors horaires » (ligue : %d, coupe : %d)', \count($league), \count($cupItems)));
+            }
+
+            return;
+        }
+        if ([] !== $league) {
+            throw new RuntimeException('une coupe est jugée contre la fenêtre de ligue : « hors fenêtre ligue » porté par la coupe');
+        }
+        if ('aucun conflit de règle' === $verdict) {
+            if ([] !== $cupItems) {
+                throw new RuntimeException(\sprintf('une coupe dans ses horaires porte « coupe hors horaires » : %s', json_encode($cupItems, \JSON_UNESCAPED_UNICODE)));
+            }
+
+            return;
+        }
+        if (1 !== \count($cupItems)) {
+            throw new RuntimeException(\sprintf('« coupe hors horaires » attendu une fois sur la coupe, obtenu %d', \count($cupItems)));
+        }
+        $item = $cupItems[0];
+        if (3 !== ($item['severity'] ?? null) || '08:00' !== ($item['kickoffMin'] ?? null) || '21:00' !== ($item['kickoffMax'] ?? null)) {
+            throw new RuntimeException(\sprintf('« coupe hors horaires » attendu en gravité 3, bornes 08:00 et 21:00 : %s', json_encode($item, \JSON_UNESCAPED_UNICODE)));
+        }
+    }
+
+    #[Then('le radar ne signale jamais ce match comme un amical sur un créneau de match')]
+    public function leRadarNeSignaleJamaisCeMatchCommeUnAmical(): void
+    {
+        if ([] !== $this->conflictTypesOf($this->cupFixtureId, ['FRIENDLY_ON_MATCH_SLOT'])) {
+            throw new RuntimeException('le match est signalé comme un amical sur un créneau de match : une coupe ou un championnat est un vrai match');
+        }
     }
 
     #[Given('une rencontre à domicile un jour férié, cadrée par une fenêtre de ligue que son coup d\'envoi viole un jour ordinaire')]
@@ -636,6 +757,168 @@ final class ConflictTruthContext extends BaseContext
         throw new RuntimeException('aucun VENUE_TRAINING_OVERLAP ne porte ce match');
     }
 
+    // ── Le radar lit le coach principal et le coach-joueur DU JOUR (lot 12) : le décor part d'un lien de la
+    // structure d'une saison au planning en vigueur, pour prouver que le geste vaut sans attendre la validation ──
+
+    #[Given('un coach principal du planning en vigueur entraîne deux équipes dont les matchs à l\'extérieur se chevauchent')]
+    public function unCoachEnVigueurSurDeuxEquipes(): void
+    {
+        $row = $this->dbalScalar(
+            \sprintf(
+                'SELECT tc1.coach_id || \'|\' || tc1.team_id || \'|\' || tc2.team_id || \'|\' || tc1.id || \'|\' || tc1.season_id || \'|\' || tc1.created_at::text AS behatval'
+                . ' FROM team_coach tc1 JOIN team_coach tc2 ON tc2.coach_id = tc1.coach_id AND tc2.team_id <> tc1.team_id AND tc2.role = \'MAIN\''
+                . ' %s WHERE tc1.club_id = \'%s\' AND tc1.season_id = \'%s\' AND tc1.role = \'MAIN\''
+                . ' ORDER BY tc1.id, tc2.team_id LIMIT 1',
+                $this->inForcePlanJoin('tc1'),
+                $this->clubId,
+                $this->disposableSeasonId(),
+            ),
+            admin: true,
+        );
+        $parts = explode('|', $row);
+        if (6 !== \count($parts)) {
+            throw new RuntimeException('aucun coach principal sur deux équipes d\'une saison au planning en vigueur — la base est-elle seedée ?');
+        }
+        [$this->inForceCoachId, $this->inForceTeamAId, $this->inForceTeamBId] = $parts;
+        $this->inForceOriginalLink = implode('|', [$parts[3], $parts[1], $parts[0], $parts[4], $parts[5]]);
+        $this->poserLesDeuxMatchsEnVigueur();
+        // Témoin : avant tout geste, le radar porte bien le conflit de ce coach en double.
+        $this->jeDemandeLesConflits();
+        if (null === $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
+            throw new RuntimeException('témoin : le coach principal sur les deux équipes devrait mettre leurs deux matchs en conflit avant tout geste');
+        }
+    }
+
+    #[Given('un coach principal du planning en vigueur entraîne une équipe dont le match chevauche celui d\'une autre équipe')]
+    public function unCoachEnVigueurEtUneAutreEquipe(): void
+    {
+        $links = '(SELECT coach_id, team_id FROM team_coach UNION SELECT coach_id, team_id FROM coach_player_membership)';
+        $row = $this->dbalScalar(
+            \sprintf(
+                'SELECT tc.coach_id || \'|\' || tc.team_id || \'|\' || b.id AS behatval FROM team_coach tc %s'
+                . ' JOIN team b ON b.club_id = tc.club_id AND b.season_id = tc.season_id AND b.id <> tc.team_id'
+                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
+                . ' AND NOT EXISTS (SELECT 1 FROM %s l1 JOIN %s l2 ON l2.coach_id = l1.coach_id WHERE l1.team_id = tc.team_id AND l2.team_id = b.id)'
+                . ' ORDER BY tc.id, b.id LIMIT 1',
+                $this->inForcePlanJoin('tc'),
+                $this->clubId,
+                $this->disposableSeasonId(),
+                $links,
+                $links,
+            ),
+            admin: true,
+        );
+        $parts = explode('|', $row);
+        if (3 !== \count($parts)) {
+            throw new RuntimeException('aucun coach principal d\'une saison au planning en vigueur et aucune équipe sans personne commune — la base est-elle seedée ?');
+        }
+        [$this->inForceCoachId, $this->inForceTeamAId, $this->inForceTeamBId] = $parts;
+        $this->poserLesDeuxMatchsEnVigueur();
+    }
+
+    #[Given('le coach principal d\'une équipe du planning en vigueur est indisponible au coup d\'envoi de son match à domicile ce samedi')]
+    public function leCoachEnVigueurIndisponible(): void
+    {
+        $row = $this->dbalScalar(
+            \sprintf(
+                'SELECT tc.coach_id || \'|\' || tc.team_id AS behatval FROM team_coach tc %s'
+                . ' WHERE tc.club_id = \'%s\' AND tc.season_id = \'%s\' AND tc.role = \'MAIN\''
+                . ' AND (SELECT COUNT(*) FROM team_coach o WHERE o.team_id = tc.team_id) = 1 ORDER BY tc.id LIMIT 1',
+                $this->inForcePlanJoin('tc'),
+                $this->clubId,
+                $this->disposableSeasonId(),
+            ),
+            admin: true,
+        );
+        $parts = explode('|', $row);
+        if (2 !== \count($parts)) {
+            throw new RuntimeException('aucune équipe d\'une saison au planning en vigueur tenue par un seul coach principal, sans adjoint — la base est-elle seedée ?');
+        }
+        [$this->inForceCoachId, $this->inForceTeamAId] = $parts;
+        // Samedi 2026-12-05 (après l'horloge épinglée) : domicile à 15:00 ; indisponibilité du module Matchs 14:00-16:00.
+        $this->inForceMatchAId = $this->idOf($this->apiPost('fixtures', [
+            'teamId' => $this->inForceTeamAId,
+            'matchDate' => '2026-12-05',
+            'homeAway' => 'HOME',
+            'opponentLabel' => 'Adversaire (coach en vigueur)',
+            'kickoffTime' => '15:00',
+            'venueId' => $this->venueId,
+        ], $this->token), 'match à domicile');
+        $this->inForceUnavailabilityId = $this->idOf($this->apiPost('match_constraints', [
+            'scope' => 'COACH',
+            'scopeTargetId' => $this->inForceCoachId,
+            'ruleType' => 'PREFERRED',
+            'daysOfWeek' => [6],
+            'kickoffMin' => '14:00',
+            'kickoffMax' => '16:00',
+        ], $this->token), 'indisponibilité du coach (module Matchs)');
+    }
+
+    #[When('je confie la première équipe à un autre coach principal, sans valider le planning de saison')]
+    public function jeConfieLaPremiereEquipeAUnAutreCoach(): void
+    {
+        $other = $this->dbalScalar(
+            \sprintf(
+                'SELECT c.id AS behatval FROM coach c WHERE c.club_id = \'%s\' AND c.season_id = \'%s\' AND c.id <> \'%s\' AND NOT EXISTS (SELECT 1 FROM team_coach x WHERE x.coach_id = c.id AND x.team_id IN (\'%s\', \'%s\')) AND NOT EXISTS (SELECT 1 FROM coach_player_membership m WHERE m.coach_id = c.id AND m.team_id IN (\'%s\', \'%s\')) ORDER BY c.id LIMIT 1',
+                $this->clubId,
+                $this->disposableSeasonId(),
+                $this->inForceCoachId,
+                $this->inForceTeamAId,
+                $this->inForceTeamBId,
+                $this->inForceTeamAId,
+                $this->inForceTeamBId,
+            ),
+            admin: true,
+        );
+        if ('' === $other) {
+            throw new RuntimeException('aucun autre coach du club pour reprendre l\'équipe');
+        }
+        [$linkId] = explode('|', $this->inForceOriginalLink);
+        $removed = $this->apiDelete(\sprintf('team_coaches/%s', $linkId), $this->token);
+        if (204 !== $removed['status']) {
+            throw new RuntimeException(\sprintf('retirer le coach principal a répondu %d (204 attendu)', $removed['status']));
+        }
+        $this->inForceReplacingLinkId = $this->idOf($this->apiPost('team_coaches', ['teamId' => $this->inForceTeamAId, 'coachId' => $other, 'role' => 'MAIN'], $this->token), 'nouveau coach principal');
+    }
+
+    #[When('j\'inscris ce coach comme joueur de l\'autre équipe, sans valider le planning de saison')]
+    public function jInscrisCeCoachCommeJoueur(): void
+    {
+        $this->inForceMembershipId = $this->idOf(
+            $this->apiPost('coach_player_memberships', ['coachId' => $this->inForceCoachId, 'teamId' => $this->inForceTeamBId, 'isActive' => true], $this->token),
+            'coach-joueur',
+        );
+    }
+
+    #[When('j\'ajoute à cette équipe un adjoint disponible ce samedi, sans valider le planning de saison')]
+    public function jAjouteUnAdjointDisponible(): void
+    {
+        $this->inForceAdjointCoachId = $this->idOf($this->apiPost('coaches', ['firstName' => 'Lou', 'lastName' => 'Adjointe'], $this->token), 'adjoint');
+        $this->inForceAdjointLinkId = $this->idOf($this->apiPost('team_coaches', ['teamId' => $this->inForceTeamAId, 'coachId' => $this->inForceAdjointCoachId, 'role' => 'ASSISTANT'], $this->token), 'lien adjoint');
+    }
+
+    #[Then('le radar ne porte plus le conflit de ce coach en double')]
+    public function leRadarNePortePlusLeConflitEnDouble(): void
+    {
+        if (null !== $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
+            throw new RuntimeException('la structure se lit en direct : la première équipe a changé de coach principal, le conflit MATCH_MATCH de ces deux matchs devrait disparaître sans attendre la validation');
+        }
+    }
+
+    #[Then('le radar porte le conflit de ce coach entre ces deux matchs')]
+    public function leRadarPorteLeConflitEntreCesDeuxMatchs(): void
+    {
+        if (null === $this->conflictBetween($this->inForceMatchAId, $this->inForceMatchBId)) {
+            throw new RuntimeException('la structure se lit en direct : le coach-joueur inscrit vaut tout de suite pour les matchs, un conflit MATCH_MATCH devrait porter ces deux matchs');
+        }
+    }
+
+    #[Then('le radar signale ce coach principal indisponible, en orange')]
+    public function leRadarSignaleCeCoachEnOrange(): void
+    {
+        $this->assertCoachUnavailableSeverity(4, 'orange', $this->inForceCoachId);
+    }
+
     #[When('je demande les conflits des matchs')]
     public function jeDemandeLesConflits(): void
     {
@@ -700,36 +983,6 @@ final class ConflictTruthContext extends BaseContext
         $reasons = $found['reasons'] ?? null;
         if (!\is_array($reasons) || !\in_array('MATCH_WEEKEND', $reasons, true)) {
             throw new RuntimeException(\sprintf('l\'alerte n\'invoque pas MATCH_WEEKEND (raisons : %s)', \is_array($reasons) ? implode(',', array_map(strval(...), $reasons)) : 'aucune'));
-        }
-    }
-
-    #[Then('le radar signale la coupe hors fenêtre de ligue, et jamais comme un amical sur créneau')]
-    public function leRadarSignaleLaCoupeHorsFenetre(): void
-    {
-        $leagueViolation = null;
-        $friendlyOnCup = null;
-        foreach ($this->conflicts as $conflict) {
-            if (!\is_array($conflict)) {
-                continue;
-            }
-            $fixtureBlock = $conflict['fixture'] ?? null;
-            $fixtureId = \is_array($fixtureBlock) ? ($fixtureBlock['fixtureId'] ?? null) : null;
-            if ($fixtureId !== $this->cupFixtureId) {
-                continue;
-            }
-            if ('LEAGUE_WINDOW_VIOLATION' === ($conflict['type'] ?? null)) {
-                $leagueViolation = $conflict;
-            }
-            if ('FRIENDLY_ON_MATCH_SLOT' === ($conflict['type'] ?? null)) {
-                $friendlyOnCup = $conflict;
-            }
-        }
-
-        if (null === $leagueViolation) {
-            throw new RuntimeException('aucune violation de fenêtre de ligue ne porte la coupe — elle n\'a pas été soumise à l\'enveloppe (traitée en amical ?)');
-        }
-        if (null !== $friendlyOnCup) {
-            throw new RuntimeException('la coupe est signalée FRIENDLY_ON_MATCH_SLOT — une coupe est un VRAI match, jamais un amical');
         }
     }
 
@@ -835,10 +1088,40 @@ final class ConflictTruthContext extends BaseContext
             $this->apiDelete($this->resolutionPath($this->resolvedFingerprint), $this->token);
         }
 
-        foreach ([$this->fixtureId, $this->friendlyId, $this->championshipFixtureId, $this->cupFixtureId, $this->holidayCupFixtureId, $this->gymFixtureAId, $this->gymFixtureBId, $this->coachedMatchId, $this->playedMatchId, $this->personGymMatchAId, $this->personGymMatchBId, $this->matchCoachFixtureId] as $id) {
+        foreach ([$this->fixtureId, $this->friendlyId, $this->championshipFixtureId, $this->cupFixtureId, $this->holidayCupFixtureId, $this->gymFixtureAId, $this->gymFixtureBId, $this->coachedMatchId, $this->playedMatchId, $this->personGymMatchAId, $this->personGymMatchBId, $this->matchCoachFixtureId, $this->inForceMatchAId, $this->inForceMatchBId] as $id) {
             if ('' !== $id) {
                 $this->apiDelete(\sprintf('fixtures/%s', $id), $this->token);
             }
+        }
+        // Lot 5, PR 5 : ce qui a été changé sur des équipes en vigueur, défait ; le lien d'origine revient sous son identifiant.
+        if ('' !== $this->inForceUnavailabilityId) {
+            $this->apiDelete(\sprintf('match_constraints/%s', $this->inForceUnavailabilityId), $this->token);
+        }
+        if ('' !== $this->inForceMembershipId) {
+            $this->apiDelete(\sprintf('coach_player_memberships/%s', $this->inForceMembershipId), $this->token);
+        }
+        foreach ([$this->inForceAdjointLinkId, $this->inForceReplacingLinkId] as $id) {
+            if ('' !== $id) {
+                $this->apiDelete(\sprintf('team_coaches/%s', $id), $this->token);
+            }
+        }
+        if ('' !== $this->inForceAdjointCoachId) {
+            $this->apiDeleteConfirmed('coaches', $this->inForceAdjointCoachId, $this->token);
+        }
+        if ('' !== $this->inForceReplacingLinkId && '' !== $this->inForceOriginalLink) {
+            [$linkId, $teamId, $coachId, $seasonId, $createdAt] = explode('|', $this->inForceOriginalLink);
+            $this->dbalExec(
+                \sprintf(
+                    'INSERT INTO team_coach (id, version, created_at, updated_at, club_id, season_id, team_id, coach_id, role, wish_recipient) VALUES (\'%s\', 1, \'%s\', now(), \'%s\', \'%s\', \'%s\', \'%s\', \'MAIN\', false) ON CONFLICT (id) DO NOTHING',
+                    $linkId,
+                    $createdAt,
+                    $this->clubId,
+                    $seasonId,
+                    $teamId,
+                    $coachId,
+                ),
+                admin: true,
+            );
         }
         // Chantier H : l'indispo déclarée (contrainte du module Matchs) + le lien adjoint (avant
         // l'équipe/le coach qu'ils référencent).
@@ -871,17 +1154,17 @@ final class ConflictTruthContext extends BaseContext
         }
         foreach ([$this->teamId, $this->sisterTeamId, $this->coachedTeamId, $this->playedTeamId] as $teamId) {
             if ('' !== $teamId) {
-                $this->apiDelete(\sprintf('teams/%s', $teamId), $this->token);
+                $this->apiDeleteConfirmed('teams', $teamId, $this->token);
             }
         }
         foreach ([$this->coachId, $this->personCoachId, $this->matchAdjointCoachId] as $id) {
             if ('' !== $id) {
-                $this->apiDelete(\sprintf('coaches/%s', $id), $this->token);
+                $this->apiDeleteConfirmed('coaches', $id, $this->token);
             }
         }
         foreach ([$this->venueId, $this->secondVenueId] as $venueId) {
             if ('' !== $venueId) {
-                $this->apiDelete(\sprintf('venues/%s', $venueId), $this->token);
+                $this->apiDeleteConfirmed('venues', $venueId, $this->token);
             }
         }
 
@@ -909,12 +1192,83 @@ final class ConflictTruthContext extends BaseContext
         }
     }
 
-    private function assertCoachUnavailableSeverity(int $expected, string $colour): void
+    /**
+     * @param list<string> $types
+     *
+     * @return list<string> les types parmi `$types` que le radar porte sur ce match
+     */
+    private function conflictTypesOf(string $fixtureId, array $types): array
+    {
+        $found = [];
+        foreach ($this->conflicts as $conflict) {
+            if (!\is_array($conflict) || !\in_array($conflict['type'] ?? null, $types, true)) {
+                continue;
+            }
+            $fixtureBlock = $conflict['fixture'] ?? null;
+            if (\is_array($fixtureBlock) && ($fixtureBlock['fixtureId'] ?? null) === $fixtureId) {
+                $found[] = (string) $conflict['type'];
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * La jointure qui exige un planning de saison EN VIGUEUR (une version pointée) pour la saison des lignes `$alias`.
+     * Lot 12, PR 2 : la copie de la version ne porte plus la structure ; les liens se lisent dans la structure du jour.
+     */
+    private function inForcePlanJoin(string $alias): string
+    {
+        return \sprintf(
+            'JOIN schedule_plan p ON p.club_id = %1$s.club_id AND p.season_id = %1$s.season_id AND p.type = \'SEASON\' AND p.chosen_schedule_id IS NOT NULL',
+            $alias,
+        );
+    }
+
+    /** La saison des équipes jetables (la saison active du gestionnaire). */
+    private function disposableSeasonId(): string
+    {
+        if ('' === $this->inForceSeasonId) {
+            $this->inForceSeasonId = $this->dbalScalar(\sprintf('SELECT season_id AS behatval FROM team WHERE id=\'%s\'', $this->teamId), admin: true);
+        }
+
+        return $this->inForceSeasonId;
+    }
+
+    /** Deux matchs à l'extérieur, un samedi à venir, qui se chevauchent : 15:30 pour la première équipe, 16:00 pour l'autre. */
+    private function poserLesDeuxMatchsEnVigueur(): void
+    {
+        $saturday = new DateTimeImmutable(self::PINNED_NOW)->modify('next saturday')->format('Y-m-d');
+        $this->inForceMatchAId = $this->poserMatchExterieur($this->inForceTeamAId, $saturday, '15:30');
+        $this->inForceMatchBId = $this->poserMatchExterieur($this->inForceTeamBId, $saturday, '16:00');
+    }
+
+    /**
+     * Le conflit de personne (MATCH_MATCH) qui porte ces deux matchs, ou null.
+     *
+     * @return array<mixed>|null
+     */
+    private function conflictBetween(string $matchA, string $matchB): ?array
+    {
+        foreach ($this->conflicts as $conflict) {
+            if (!\is_array($conflict) || 'MATCH_MATCH' !== ($conflict['type'] ?? null)) {
+                continue;
+            }
+            $ids = [\is_array($conflict['left'] ?? null) ? ($conflict['left']['fixtureId'] ?? null) : null, \is_array($conflict['right'] ?? null) ? ($conflict['right']['fixtureId'] ?? null) : null];
+            if (\in_array($matchA, $ids, true) && \in_array($matchB, $ids, true)) {
+                return $conflict;
+            }
+        }
+
+        return null;
+    }
+
+    private function assertCoachUnavailableSeverity(int $expected, string $colour, ?string $coachId = null): void
     {
         foreach ($this->conflicts as $conflict) {
             if (\is_array($conflict)
                 && 'MATCH_COACH_UNAVAILABLE' === ($conflict['type'] ?? null)
-                && ($conflict['coachId'] ?? null) === $this->coachId
+                && ($conflict['coachId'] ?? null) === ($coachId ?? $this->coachId)
             ) {
                 if ((int) ($conflict['severity'] ?? 0) !== $expected) {
                     throw new RuntimeException(\sprintf('conflit « coach indisponible » attendu en %s (gravité %d), obtenu gravité %s', $colour, $expected, var_export($conflict['severity'] ?? null, true)));

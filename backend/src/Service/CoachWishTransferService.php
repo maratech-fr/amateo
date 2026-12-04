@@ -7,13 +7,16 @@ namespace App\Service;
 use App\Entity\Coach;
 use App\Entity\CoachWish;
 use App\Entity\Constraint;
+use App\Entity\PlanTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
-use App\Entity\TeamPeriodOverride;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Exception\ScheduleGenerationInProgressException;
+use App\Plans\PlanComposition;
+use App\Plans\SeasonSlotPhoto;
+use App\Plans\SoclePlan;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
@@ -27,9 +30,9 @@ use Symfony\Component\Uid\Uuid;
  * jamais la page publique à jeton, jamais automatique sur re-soumission (SEC §3bis).
  *
  * Ce qu'un transfert écrit, par doléance, DANS une transaction (tout-ou-rien) :
- *  - `slotsWanted > 0` → {@see TeamPeriodOverride} de la semaine : actif, `sessionsPerWeek`,
+ *  - `slotsWanted > 0` → la ligne de l'équipe dans le plan de la semaine ({@see PlanTeam}) : participe, séances,
  *    `source = coach_wish` (F — réactive une équipe hors périmètre, trace « via doléances ») ;
- *  - `slotsWanted = 0` → override `isActive = false` (décision 12) ;
+ *  - `slotsWanted = 0` → la ligne ne participe pas (décision 12) ;
  *  - `unavailableDays` → UNE contrainte DATÉE TEAM `forbiddenDays` HARD : l'équipe ne s'entraîne
  *    pas ces jours-là, pour l'équipe déclarante seule (aucune propagation à un groupe) ;
  *  - chaque ligne de `staffUnavailability` d'une personne du staff COURANT → UNE contrainte DATÉE
@@ -63,7 +66,9 @@ final class CoachWishTransferService
         private readonly EntityManagerInterface $entityManager,
         private readonly ClubGenerationLock $clubGenerationLock,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
-        private readonly PlanTeamSelectionSeeder $planTeamSelectionSeeder,
+        private readonly PlanComposition $planComposition,
+        private readonly SoclePlan $soclePlan,
+        private readonly SeasonSlotPhoto $seasonSlotPhoto,
     ) {}
 
     /**
@@ -179,18 +184,14 @@ final class CoachWishTransferService
         $seasonId = $wish->getSeasonId();
         $teamId = $wish->getTeamId();
 
-        // D-e — matérialiser le seed « Fanion + importantes » AVANT la 1re écriture d'override,
-        // sinon elle désarmerait le tri par défaut en silence. Les doléances n'existent que
-        // pour une période de VACANCES (holiday) : le seed de reprise (isClosure = false).
-        $this->planTeamSelectionSeeder->seed($planId, $clubId, $seasonId, false);
-
-        // Volume d'équipe de la semaine. slotsWanted > 0 : active + volume + provenance (F).
-        // slotsWanted = 0 : désactive l'équipe pour la semaine (décision 12).
-        $this->upsertOverride($planId, $teamId, $clubId, $seasonId, $wish->getSlotsWanted());
+        // Volume d'équipe de la semaine, sur sa ligne du plan (la pré-sélection « Fanion + importantes » est posée à la
+        // naissance du plan). slotsWanted > 0 : participe + volume + provenance (F). slotsWanted = 0 : ne participe pas
+        // la semaine (décision 12).
+        $this->writeTeamLine($planId, $teamId, $wish->getSlotsWanted());
 
         // Idempotence : on efface d'abord TOUTES les contraintes du précédent transfert de
         // cette doléance, puis on recrée le jeu courant (décision 7).
-        $this->removePriorTransferConstraints($clubId, $wish->getId());
+        $this->removePriorTransferConstraints($clubId, $seasonId, $wish->getId());
 
         $comment = $wish->getComment();
 
@@ -215,30 +216,20 @@ final class CoachWishTransferService
     }
 
     /**
-     * Override de période de la semaine (clé {schedulePlanId, teamId}) : créé s'il manque,
-     * relevé s'il existe (p.ex. désactivé par le seed — F réactive une Vétéran via doléances).
+     * La ligne de l'équipe dans le plan de la semaine (lot 4, PR 3a) : relevée si la pré-sélection l'avait écartée
+     * (F réactive une Vétéran via doléances), écartée pour la semaine sinon.
      */
-    private function upsertOverride(string $planId, string $teamId, string $clubId, string $seasonId, int $slotsWanted): void
+    private function writeTeamLine(string $planId, string $teamId, int $slotsWanted): void
     {
-        $override = $this->entityManager->getRepository(TeamPeriodOverride::class)
-            ->findOneBy(['schedulePlanId' => $planId, 'teamId' => $teamId]);
-        if (!$override instanceof TeamPeriodOverride) {
-            $override = (new TeamPeriodOverride)
-                ->setClubId($clubId)
-                ->setSeasonId($seasonId)
-                ->setSchedulePlanId($planId)
-                ->setTeamId($teamId);
-            $this->entityManager->persist($override);
-        }
-
+        $line = $this->planComposition->lineOf($planId, $teamId);
         if ($slotsWanted > 0) {
-            $override->setIsActive(true)->setSessionsPerWeek($slotsWanted);
+            $line->setParticipating(true)->setSessionsPerWeek($slotsWanted);
         } else {
-            // slotsWanted = 0 : l'équipe ne s'entraîne pas cette semaine ; le volume saison
-            // (null) est sans effet puisqu'inactive.
-            $override->setIsActive(false)->setSessionsPerWeek(null);
+            // slotsWanted = 0 : l'équipe ne s'entraîne pas cette semaine ; ses séances restent celles de la ligne,
+            // sans effet puisqu'elle ne participe pas.
+            $line->setParticipating(false);
         }
-        $override->setSource(self::SOURCE);
+        $line->setSource(self::SOURCE);
     }
 
     /** @param list<int> $days */
@@ -250,7 +241,7 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::COACH)
             ->setScopeTargetId($coachId)
             ->setFamily(ConstraintFamily::COACH_AVAILABILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['unavailableDays' => $days]);
         $this->entityManager->persist($constraint);
     }
@@ -264,7 +255,7 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::HARD)
+            ->setRuleType(RuleIntensity::HARD)
             ->setConfig(['forbiddenDays' => $days]);
         $this->entityManager->persist($constraint);
     }
@@ -277,15 +268,16 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::DAY)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['preferredDays' => $wish->getWishedDays()]);
         $this->entityManager->persist($constraint);
     }
 
     /**
-     * B (PR 6) — « Garder ses créneaux de saison » : TEAM, toujours PRÉFÉRÉE, sans config (un
-     * marqueur). Le moteur ne la lit jamais comme contrainte ; en génération pleine le backend
-     * émet pour l'équipe les placements de socle en `keep` (jour+heure+gymnase). HARD interdit
+     * B (PR 6) — « Garder ses créneaux de saison » : TEAM, toujours PRÉFÉRÉE. Le moteur ne la lit
+     * jamais comme contrainte ; en génération pleine le backend émet pour l'équipe, en `keep`
+     * (jour+heure+gymnase), la PHOTO prise ici, au transfert (bulle, PR 3b : les séances de la
+     * version en vigueur du planning de saison ce jour-là). HARD interdit
      * (ConstraintValidationService) : une préférence très forte, jamais un épinglage bloquant.
      */
     private function createSeasonSlotsConstraint(CoachWish $wish, string $entryId, string $clubId, string $seasonId): void
@@ -296,17 +288,21 @@ final class CoachWishTransferService
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($wish->getTeamId())
             ->setFamily(ConstraintFamily::SEASON_SLOTS)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
-            ->setConfig([]);
+            ->setRuleType(RuleIntensity::PREFERRED);
+        $this->seasonSlotPhoto->take($constraint);
         $this->entityManager->persist($constraint);
     }
 
-    /** Une contrainte DATÉE tracée « via doléances », pendue à l'entrée de la semaine/du bloc. */
+    /**
+     * Une contrainte DATÉE tracée « via doléances », pendue à l'entrée de la semaine/du bloc, rangée au planning de saison
+     * (une règle datée ne se range jamais dans le plan de sa période).
+     */
     private function newTransferConstraint(CoachWish $wish, string $clubId, string $seasonId, string $entryId, ?string $comment): Constraint
     {
         return (new Constraint)
             ->setClubId($clubId)
             ->setSeasonId($seasonId)
+            ->setSchedulePlanId($this->soclePlan->idOf($seasonId))
             ->setCalendarEntryId($entryId)
             ->setSource(self::SOURCE)
             ->setSourceOccurrenceId($wish->getId())
@@ -314,10 +310,11 @@ final class CoachWishTransferService
     }
 
     /** Efface les contraintes d'un transfert précédent de cette doléance (idempotence). */
-    private function removePriorTransferConstraints(string $clubId, string $wishId): void
+    private function removePriorTransferConstraints(string $clubId, string $seasonId, string $wishId): void
     {
         $prior = $this->entityManager->getRepository(Constraint::class)->findBy([
             'clubId' => $clubId,
+            'schedulePlanId' => $this->soclePlan->idOf($seasonId),
             'source' => self::SOURCE,
             'sourceOccurrenceId' => $wishId,
         ]);
@@ -340,7 +337,7 @@ final class CoachWishTransferService
     private function coachAvailabilityName(string $coachId, string $teamId): string
     {
         $coach = $this->entityManager->getRepository(Coach::class)->find($coachId);
-        $name = $coach instanceof Coach ? trim($coach->getFirstName() . ' ' . $coach->getLastName()) : '';
+        $name = $coach instanceof Coach ? $coach->identity()->fullName() : '';
         $team = $this->entityManager->getRepository(Team::class)->find($teamId);
         $source = $team instanceof Team ? \sprintf('doléances %s', $team->getName()) : 'doléances';
 

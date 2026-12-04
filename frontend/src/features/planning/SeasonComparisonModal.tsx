@@ -3,7 +3,10 @@ import { useMemo } from "react";
 import { Modal } from "@/shared/components/ui/modal";
 
 import { buildGrid, type Lookups, slotGroupKey } from "./lib/grid";
-import { useCoachPlayers, useCoaches, useSlots, useTeamCoaches, useTeams, useTrainingSlots, useVenues } from "./queries";
+import { useSlots, useTrainingSlots } from "./queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import type { ViewMode } from "./store";
 import { WeekGrid } from "./WeekGrid";
 
@@ -32,7 +35,7 @@ export function SeasonComparisonModal({ seasonScheduleId, viewMode, onClose }: S
   const { data: coaches = [] } = useCoaches();
   const { data: teamCoaches = [] } = useTeamCoaches();
   const { data: coachPlayers = [] } = useCoachPlayers();
-  // Le socle : la grille de saison (schedulePlanId null).
+  // Le socle : la grille du planning de saison (`null` = le planning de saison de la saison de travail).
   const { data: trainingSlots = [] } = useTrainingSlots(null);
 
   const lookups: Lookups = useMemo(() => {

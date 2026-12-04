@@ -8,7 +8,6 @@ use App\Tests\ChoosesPlanVersionTrait;
 use App\Tests\MemberReadOnlyDecorTrait;
 use App\Tests\StartsFreshBrowserSession;
 use App\Tests\VerifiesRegistration;
-use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -50,8 +49,6 @@ final class MemberWriteSweepTest extends WebTestCase
     use MemberReadOnlyDecorTrait;
     use StartsFreshBrowserSession;
     use VerifiesRegistration;
-
-    private const string DUMMY = '11111111-1111-4111-8111-111111111111';
 
     /**
      * Préfixes hors club, jamais joués : console superadmin (firewall séparé, un JWT club ne la
@@ -121,7 +118,6 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/clubs/{id}/parc-import' => ['/api/clubs/{club}/parc-import', null, 403],
         'POST /api/clubs/{id}/parc-import/analyze' => ['/api/clubs/{club}/parc-import/analyze', null, 403],
         'DELETE /api/reset-season' => ['/api/reset-season', null, 403],
-        'POST /api/seasons' => ['/api/seasons', '{"name":"Saison Membre","startDate":"2030-07-15","endDate":"2031-07-14"}', 403],
         'POST /api/seasons/{id}/transition' => ['/api/seasons/{season}/transition', '{}', 403],
         'POST /api/sport_categories' => ['/api/sport_categories', '{"name":"Catégorie Membre","sportId":"{sport}"}', 403],
         'PUT /api/sport_categories/{id}' => ['/api/sport_categories/{category}', '@get', 403],
@@ -137,9 +133,11 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/team_match_habits' => ['/api/team_match_habits', '{"teamId":"{team2}","dayOfWeek":6,"kickoffTime":"15:00"}', 403],
         'PUT /api/team_match_habits/{id}' => ['/api/team_match_habits/{team_match_habit}', '@get', 403],
         'DELETE /api/team_match_habits/{id}' => ['/api/team_match_habits/{team_match_habit}', null, 403],
-        'POST /api/team_period_overrides' => ['/api/team_period_overrides', '{"schedulePlanId":"{period_plan}","teamId":"{team2}"}', 403],
-        'PUT /api/team_period_overrides/{id}' => ['/api/team_period_overrides/{team_period_override}', '@get', 403],
-        'DELETE /api/team_period_overrides/{id}' => ['/api/team_period_overrides/{team_period_override}', null, 403],
+        'PUT /api/plan_teams/{id}' => ['/api/plan_teams/{plan_team}', '{"participates":false}', 403],
+        'PUT /api/plan_team_links/{id}' => ['/api/plan_team_links/{plan_team_link}', '{"participates":false}', 403],
+        'PUT /api/plan_venues/{id}' => ['/api/plan_venues/{plan_venue}', '{"participates":false}', 403],
+        'POST /api/plan_venues/{id}/reset-grid' => ['/api/plan_venues/{plan_venue}/reset-grid', '{}', 403],
+        'POST /api/plan_venues/{id}/clear-grid' => ['/api/plan_venues/{plan_venue}/clear-grid', '{}', 403],
         'POST /api/coaches' => ['/api/coaches', '{"firstName":"Membre","isEmployee":true}', 403],
         'PUT /api/coaches/{id}' => ['/api/coaches/{coach}', '{"firstName":"Membre","isEmployee":true}', 403],
         'DELETE /api/coaches/{id}' => ['/api/coaches/{coach}', null, 403],
@@ -162,11 +160,6 @@ final class MemberWriteSweepTest extends WebTestCase
         'DELETE /api/venue_occupancies/{id}' => ['/api/venue_occupancies/{venue_occupancy}', null, 403],
         'POST /api/venue_match_windows' => ['/api/venue_match_windows', '{"venueId":"{venue}","dayOfWeek":6,"startTime":"14:00","endTime":"18:00"}', 403],
         'DELETE /api/venue_match_windows/{id}' => ['/api/venue_match_windows/{venue_match_window}', null, 403],
-        'POST /api/venue_period_overrides' => ['/api/venue_period_overrides', '{"schedulePlanId":"{period_plan}","venueId":"{venue2}","mode":"BLANK"}', 403],
-        'PUT /api/venue_period_overrides/{id}' => ['/api/venue_period_overrides/{venue_period_override}', '@get', 403],
-        'DELETE /api/venue_period_overrides/{id}' => ['/api/venue_period_overrides/{venue_period_override}', null, 403],
-        'POST /api/venue_period_overrides/clear-grid' => ['/api/venue_period_overrides/clear-grid', '{"schedulePlanId":"{period_plan}","venueId":"{venue}"}', 403],
-        'POST /api/venue_period_overrides/reset-grid' => ['/api/venue_period_overrides/reset-grid', '{"schedulePlanId":"{period_plan}","venueId":"{venue}"}', 403],
         'POST /api/reservations' => ['/api/reservations', '{"teamId":"{team2}","venueId":"{venue}","dayOfWeek":3,"startTime":"18:00","durationMinutes":90}', 403],
         'PATCH /api/reservations/{id}' => ['/api/reservations/{reservation}', '{"coachLateToleranceMinutes":15}', 403],
         'DELETE /api/reservations/{id}' => ['/api/reservations/{reservation}', null, 403],
@@ -174,15 +167,12 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/venue_travel_times' => ['/api/venue_travel_times', '{"venueAId":"{venue2}","venueBId":"{venue3}","drivingMinutes":15}', 403],
         'PUT /api/venue_travel_times/{id}' => ['/api/venue_travel_times/{venue_travel_time}', '@get', 403],
         'POST /api/venue-travel-times/autofill' => ['/api/venue-travel-times/autofill', '{}', 403],
-        'PUT /api/venue_travel_rule_settings/{ruleKey}' => ['/api/venue_travel_rule_settings/travelTime', '{"intensity":"MANDATORY"}', 403],
+        'PUT /api/venue_travel_rule_settings/{ruleKey}' => ['/api/venue_travel_rule_settings/travelTime', '{"intensity":"HARD"}', 403],
 
         // ── Contraintes, règles, calendrier.
         'POST /api/constraints' => ['/api/constraints', '{"name":"Membre","scope":"CLUB","family":"DAY","ruleType":"HARD","config":{"forbiddenDays":[5]},"isActive":true,"sortOrder":2}', 403],
         'PUT /api/constraints/{id}' => ['/api/constraints/{constraint}', '{"name":"Membre","scope":"CLUB","family":"DAY","ruleType":"HARD","config":{"forbiddenDays":[5]},"isActive":true,"sortOrder":1}', 403],
         'DELETE /api/constraints/{id}' => ['/api/constraints/{constraint}', null, 403],
-        'POST /api/constraint_period_overrides' => ['/api/constraint_period_overrides', '{"schedulePlanId":"{holiday_plan}","constraintId":"{constraint}","isActive":false}', 403],
-        'PUT /api/constraint_period_overrides/{id}' => ['/api/constraint_period_overrides/{constraint_period_override}', '@get', 403],
-        'DELETE /api/constraint_period_overrides/{id}' => ['/api/constraint_period_overrides/{constraint_period_override}', null, 403],
         'PUT /api/implicit_rule_settings/{ruleKey}' => ['/api/implicit_rule_settings/{rule_key}', '{"intensity":"OFF"}', 403],
         'DELETE /api/implicit_rule_settings/{ruleKey}' => ['/api/implicit_rule_settings/{rule_key}', null, 403],
         'POST /api/shared_training_blocks' => ['/api/shared_training_blocks', '{"teamIds":["{team2}","{team3}"],"commonSessions":1,"schedulePlanId":null,"label":"Membre"}', 403],
@@ -202,11 +192,10 @@ final class MemberWriteSweepTest extends WebTestCase
         'DELETE /api/schedules/{id}' => ['/api/schedules/{schedule}', null, 403],
         'POST /api/schedules/{id}/generate' => ['/api/schedules/{schedule}/generate', null, 403],
         'POST /api/schedules/{id}/regenerate' => ['/api/schedules/{schedule}/regenerate', null, 403],
-        'POST /api/schedules/{id}/regenerate-from' => ['/api/schedules/{schedule}/regenerate-from', '{}', 403],
+        'POST /api/schedules/{id}/load' => ['/api/schedules/{schedule}/load', '{}', 403],
         'POST /api/schedules/{id}/fill' => ['/api/schedules/{schedule}/fill', null, 403],
         'POST /api/schedules/{id}/validate' => ['/api/schedules/{schedule}/validate', null, 403],
-        'POST /api/schedules/{id}/reopen' => ['/api/schedules/{schedule}/reopen', null, 403],
-        'POST /api/schedules/{id}/load-locks' => ['/api/schedules/{schedule}/load-locks', null, 403],
+        'POST /api/schedules/{id}/rework' => ['/api/schedules/{schedule}/rework', null, 403],
         'POST /api/schedules/{id}/place-slot' => ['/api/schedules/{schedule}/place-slot', '{}', 403],
         'POST /api/schedule_plans' => ['/api/schedule_plans', '{"calendarEntryId":"{unplanned_period}"}', 403],
         'PUT /api/schedule_plans/{id}' => ['/api/schedule_plans/{period_plan}', '@get', 403],
@@ -214,6 +203,8 @@ final class MemberWriteSweepTest extends WebTestCase
         'POST /api/schedule_plans/{id}/window' => ['/api/schedule_plans/{schedule_plan}/window', '{}', 403],
         'POST /api/schedule_plans/{id}/window-preview' => ['/api/schedule_plans/{schedule_plan}/window-preview', '{}', 403],
         'POST /api/schedule_plans/{id}/alert-seen' => ['/api/schedule_plans/{schedule_plan}/alert-seen', '{"kind":"auto_validated"}', 403],
+        'POST /api/schedule_plans/{id}/apply-pending-changes' => ['/api/schedule_plans/{schedule_plan}/apply-pending-changes', '{}', 403],
+        'POST /api/schedule_plans/{id}/retake-season-rules' => ['/api/schedule_plans/{period_plan}/retake-season-rules', '{}', 403],
         'POST /api/schedule-slots/{id}/manual-edit/lock' => ['/api/schedule-slots/{schedule_slot}/manual-edit/lock', '{}', 403],
         'POST /api/schedule-slots/{id}/move' => ['/api/schedule-slots/{schedule_slot}/move', '{}', 403],
         'POST /api/schedule-slots/{id}/mutualize' => ['/api/schedule-slots/{schedule_slot}/mutualize', '{}', 403],
@@ -362,70 +353,7 @@ final class MemberWriteSweepTest extends WebTestCase
 
     private function seedClubAndMember(): void
     {
-        $managerToken = $this->registerManager('sw');
-
-        $categoryId = $this->api($managerToken, 'GET', '/api/sport_categories')['member'][0]['id'];
-        $this->ids['category'] = $categoryId;
-        $this->ids['team'] = $this->create($managerToken, '/api/teams', ['name' => 'SW1', 'sportCategoryId' => $categoryId, 'priorityTierId' => 1]);
-        $this->ids['team2'] = $this->create($managerToken, '/api/teams', ['name' => 'SW2', 'sportCategoryId' => $categoryId, 'priorityTierId' => 1]);
-        $this->ids['venue'] = $this->create($managerToken, '/api/venues', ['name' => 'Gym SW', 'source' => 'manual']);
-        $this->ids['slot'] = $this->create($managerToken, '/api/venue_training_slots', ['venueId' => $this->ids['venue'], 'dayOfWeek' => 1, 'startTime' => '18:00', 'durationMinutes' => 90, 'capacity' => 1]);
-        $this->ids['coach'] = $this->create($managerToken, '/api/coaches', ['firstName' => 'Jean', 'isEmployee' => true]);
-        $this->ids['constraint'] = $this->create($managerToken, '/api/constraints', ['name' => 'SW', 'scope' => 'CLUB', 'family' => 'DAY', 'ruleType' => 'HARD', 'config' => ['forbiddenDays' => [6]], 'isActive' => true, 'sortOrder' => 1]);
-        $this->ids['draft_schedule'] = $this->create($managerToken, '/api/schedules', ['name' => 'Planning SW', 'status' => 'DRAFT']);
-        $this->pointValidatedSeasonPlan();
-        $this->ids['dummy'] = self::DUMMY;
-        $this->ids['match_date'] = new DateTimeImmutable('+10 days')->format('Y-m-d');
-        $this->ids['fixture'] = $this->create($managerToken, '/api/fixtures', [
-            'teamId' => $this->ids['team'], 'matchDate' => $this->ids['match_date'],
-            'homeAway' => 'HOME', 'opponentLabel' => 'Amical SW',
-        ]);
-
-        $this->seedEveryEditableResource($managerToken);
+        $this->seedSweepClub('sw');
         $this->addActiveMember();
-    }
-
-    /**
-     * Une ligne réelle par ressource éditable, créée par l'API gestionnaire : une écriture d'item
-     * jouée sur un id bidon tomberait en 404 au provider, AVANT la garde — elle ne prouverait rien.
-     */
-    private function seedEveryEditableResource(string $token): void
-    {
-        $monday = new DateTimeImmutable('monday next week +4 weeks');
-        $this->ids['venue2'] = $this->create($token, '/api/venues', ['name' => 'Gym SW 2', 'source' => 'manual']);
-        $this->ids['venue3'] = $this->create($token, '/api/venues', ['name' => 'Gym SW 3', 'source' => 'manual']);
-        $this->ids['team3'] = $this->create($token, '/api/teams', ['name' => 'SW3', 'sportCategoryId' => $this->ids['category'], 'priorityTierId' => 1]);
-        $this->ids['sport'] = (string) $this->api($token, 'GET', '/api/sport_categories/' . $this->ids['category'])['sportId'];
-        $this->ids['team_link'] = $this->create($token, '/api/team_links', ['teamAId' => $this->ids['team'], 'teamBId' => $this->ids['team2'], 'linkType' => 'NOT_SIMULTANEOUS']);
-        $this->ids['team_match_habit'] = $this->create($token, '/api/team_match_habits', ['teamId' => $this->ids['team'], 'dayOfWeek' => 7, 'kickoffTime' => '17:30']);
-        $this->ids['team_coach'] = $this->create($token, '/api/team_coaches', ['teamId' => $this->ids['team'], 'coachId' => $this->ids['coach'], 'role' => 'MAIN']);
-        $this->ids['coach_player_membership'] = $this->create($token, '/api/coach_player_memberships', ['coachId' => $this->ids['coach'], 'teamId' => $this->ids['team2'], 'isActive' => true]);
-        $this->ids['venue_match_window'] = $this->create($token, '/api/venue_match_windows', ['venueId' => $this->ids['venue'], 'openingDate' => $monday->modify('+5 days')->format('Y-m-d'), 'startTime' => '14:00', 'endTime' => '20:00', 'label' => 'Tournoi SW']);
-        $this->ids['venue_travel_time'] = $this->create($token, '/api/venue_travel_times', ['venueAId' => $this->ids['venue'], 'venueBId' => $this->ids['venue2'], 'drivingMinutes' => 15]);
-        $this->ids['venue_occupancy'] = $this->create($token, '/api/venue_occupancies', ['venueId' => $this->ids['venue'], 'dayOfWeek' => 2, 'startTime' => '14:00', 'durationMinutes' => 60, 'label' => 'École']);
-        $this->ids['reservation'] = $this->create($token, '/api/reservations', ['teamId' => $this->ids['team'], 'venueId' => $this->ids['venue'], 'dayOfWeek' => 2, 'startTime' => '18:00', 'durationMinutes' => 90]);
-        $this->ids['shared_training_block'] = $this->create($token, '/api/shared_training_blocks', ['teamIds' => [$this->ids['team'], $this->ids['team2']], 'commonSessions' => 1, 'schedulePlanId' => null, 'label' => 'Groupe SW']);
-        $this->ids['club_league_window'] = $this->create($token, '/api/club_league_windows', ['category' => 'Seniors', 'level' => 'REGIONAL', 'gender' => null, 'dayOfWeek' => 6, 'kickoffMin' => '14:00', 'kickoffMax' => '18:00']);
-        $this->ids['match_constraint'] = $this->create($token, '/api/match_constraints', ['ruleType' => 'HARD', 'daysOfWeek' => [6], 'kickoffMax' => '21:00']);
-        $this->ids['calendar_entry'] = $this->create($token, '/api/calendar_entries', ['kind' => 'event', 'title' => 'Événement SW', 'startDate' => $monday->format('Y-m-d'), 'endDate' => $monday->format('Y-m-d')]);
-
-        // Une période et son plan : les surcharges de période en dépendent.
-        $this->ids['period'] = $this->create($token, '/api/calendar_entries', ['kind' => 'period', 'periodType' => 'closure', 'title' => 'Fermeture SW', 'startDate' => $monday->format('Y-m-d'), 'endDate' => $monday->modify('+6 days')->format('Y-m-d')]);
-        $this->ids['period_plan'] = $this->create($token, '/api/schedule_plans', ['calendarEntryId' => $this->ids['period']]);
-        $this->ids['team_period_override'] = $this->create($token, '/api/team_period_overrides', ['schedulePlanId' => $this->ids['period_plan'], 'teamId' => $this->ids['team']]);
-        $this->ids['venue_period_override'] = $this->create($token, '/api/venue_period_overrides', ['schedulePlanId' => $this->ids['period_plan'], 'venueId' => $this->ids['venue'], 'mode' => 'BLANK']);
-        $this->ids['constraint_period_override'] = $this->create($token, '/api/constraint_period_overrides', ['schedulePlanId' => $this->ids['period_plan'], 'constraintId' => $this->ids['constraint'], 'isActive' => false]);
-        // Les doléances ne concernent que les vacances : une seconde période, de type vacances.
-        $this->ids['holiday'] = $this->create($token, '/api/calendar_entries', ['kind' => 'period', 'periodType' => 'holiday', 'title' => 'Vacances SW', 'startDate' => $monday->modify('+14 days')->format('Y-m-d'), 'endDate' => $monday->modify('+20 days')->format('Y-m-d')]);
-        $holidayMonday = $monday->modify('+14 days')->format('Y-m-d');
-        $this->ids['holiday_monday'] = $holidayMonday;
-        $this->ids['campaign_deadline'] = $monday->modify('+7 days')->format('Y-m-d');
-        $this->ids['unplanned_period'] = $this->create($token, '/api/calendar_entries', ['kind' => 'period', 'periodType' => 'custom', 'title' => 'Période SW sans plan', 'startDate' => $monday->modify('+28 days')->format('Y-m-d'), 'endDate' => $monday->modify('+30 days')->format('Y-m-d')]);
-        $this->ids['coach_wish'] = $this->create($token, '/api/coach_wishes', ['calendarEntryId' => $this->ids['holiday'], 'weekStart' => $holidayMonday, 'teamId' => $this->ids['team'], 'coachId' => $this->ids['coach'], 'slotsWanted' => 1]);
-        $this->ids['coach_wish_mutualization'] = $this->create($token, '/api/coach_wish_mutualizations', ['calendarEntryId' => $this->ids['holiday'], 'teamId' => $this->ids['team'], 'coachId' => $this->ids['coach'], 'partnerTeamIds' => [$this->ids['team2']], 'sharedSlots' => 1, 'done' => false]);
-        $this->ids['holiday_plan'] = $this->create($token, '/api/schedule_plans', ['calendarEntryId' => $this->ids['holiday']]);
-        $this->ids['coach_wish_campaign'] = $this->create($token, '/api/coach_wish_campaigns', ['calendarEntryId' => $this->ids['holiday'], 'deadline' => $monday->modify('+7 days')->format('Y-m-d'), 'weeks' => [$holidayMonday], 'teamIds' => [$this->ids['team']]]);
-        $this->ids['rule_key'] = 'coachRestDay';
-        $this->ids['season'] ??= self::DUMMY;
     }
 }

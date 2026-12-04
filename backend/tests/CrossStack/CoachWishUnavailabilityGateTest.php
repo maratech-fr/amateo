@@ -9,6 +9,7 @@ use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Coach;
 use App\Entity\CoachWish;
+use App\Entity\PlanVenue;
 use App\Entity\Reservation;
 use App\Entity\Season;
 use App\Entity\SharedTrainingBlock;
@@ -23,9 +24,12 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Service\CoachWishTransferService;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -37,7 +41,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 /**
  * NR BLOQUANT (axe §7.1 « constraint semantics ») : une disponibilité saisie dans une doléance puis
  * TRANSFÉRÉE est honorée par le VRAI moteur. Chaîne complète : doléance → vrai
- * `CoachWishTransferService` → vrai `ScheduleConstraintBuilder::buildForPeriodPlan` → vrai `/generate`.
+ * `CoachWishTransferService` → vrai `ScheduleConstraintBuilder::buildForPlan` → vrai `/generate`.
  *
  * Cinq variantes, sur le plan de période d'une semaine de vacances :
  *  (1) LIBRE — Karim absent jeudi : Emma tient la séance, placée jeudi ; les deux absents : pas de jeudi ;
@@ -60,6 +64,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('contract')]
 final class CoachWishUnavailabilityGateTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -248,10 +253,8 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
 
         $teamA = $this->team('A');
         $teamB = $this->team('B');
-        $sebastien = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Sébastien')->setLastName('Test')->setIsActive(true)->setIsVehicled(false);
-        $benoit = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName('Benoît')->setLastName('Roux')->setIsActive(true)->setIsVehicled(false);
+        $sebastien = $this->newCoach($this->club->getId(), $this->season->getId(), 'Sébastien', 'Test')->setIsActive(true)->setIsVehicled(false);
+        $benoit = $this->newCoach($this->club->getId(), $this->season->getId(), 'Benoît', 'Roux')->setIsActive(true)->setIsVehicled(false);
         $this->em->persist($sebastien);
         $this->em->persist($benoit);
         $this->em->flush();
@@ -259,9 +262,7 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
         $this->link($teamB, $sebastien, TeamCoachRole::MAIN);
         $this->link($teamB, $benoit, TeamCoachRole::ASSISTANT);
 
-        [$low, $high] = $gym1->getId() < $gym2->getId() ? [$gym1->getId(), $gym2->getId()] : [$gym2->getId(), $gym1->getId()];
-        $this->em->persist((new VenueTravelTime)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setVenueAId($low)->setVenueBId($high)->setWalkingMinutes(15));
+        $this->em->persist(VenueTravelTime::between($this->club->getId(), $gym1->getSeasonId(), $gym1->getId(), $gym2->getId())->setWalkingMinutes(15));
 
         $this->reservation($teamB, $gym2, self::TUESDAY, '20:00', tolerance: 30);
 
@@ -273,8 +274,12 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
 
     private function venue(string $name): Venue
     {
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name);
         $this->em->persist($venue);
+        $this->em->flush();
+        // Créé après la naissance des vacances, il y arrive décoché (ADR-0008) : le gestionnaire le coche.
+        self::getContainer()->get(PlanComposition::class)->ensureLines($venue->getSeasonId());
+        $this->em->getRepository(PlanVenue::class)->findOneBy(['schedulePlanId' => $this->planId, 'venueId' => $venue->getId()])?->setParticipating(true);
         $this->em->flush();
 
         return $venue;
@@ -292,8 +297,12 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
     private function team(string $name): Team
     {
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)
-            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
+        // Créée après la naissance des vacances, elle y arrive décochée (ADR-0008) : le gestionnaire la coche.
+        self::getContainer()->get(PlanComposition::class)->lineOf($this->planId, $team->getId())->setParticipating(true);
         $this->em->flush();
 
         return $team;
@@ -301,8 +310,7 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
 
     private function coach(string $firstName, string $lastName): Coach
     {
-        $coach = (new Coach)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName($firstName)->setLastName($lastName)->setIsActive(true);
+        $coach = $this->newCoach($this->club->getId(), $this->season->getId(), $firstName, $lastName)->setIsActive(true);
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -332,7 +340,7 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
         $this->em->persist($block);
         $this->em->flush();
         foreach ([$a, $b] as $team) {
-            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
+            $this->em->persist((new SharedTrainingBlockTeam)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))
                 ->setBlockId($block->getId())->setTeamId($team->getId()));
         }
         $this->em->flush();
@@ -379,7 +387,7 @@ final class CoachWishUnavailabilityGateTest extends KernelTestCase
     private function build(): array
     {
         return self::getContainer()->get(ScheduleConstraintBuilder::class)
-            ->buildForPeriodPlan($this->club->getId(), $this->season->getId(), $this->planId, $this->entry);
+            ->buildForPlan($this->planId);
     }
 
     /**

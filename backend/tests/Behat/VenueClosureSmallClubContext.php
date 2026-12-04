@@ -217,7 +217,7 @@ final class VenueClosureSmallClubContext extends BaseContext
         $block = $this->apiPost('shared_training_blocks', [
             'teamIds' => [$this->smallClubTeamIds['SM1'], $this->smallClubTeamIds['U13M1']],
             'commonSessions' => 1,
-            'schedulePlanId' => null,
+            'schedulePlanId' => $this->seasonPlanIdFor($this->smallClubToken),
         ], $this->smallClubToken);
         if (!\in_array($block['status'], [200, 201], true)) {
             throw new RuntimeException(\sprintf('la mutualisation des deux équipes de Camille a été refusée (HTTP %d) — %s', $block['status'], json_encode($block['json'], \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES)));

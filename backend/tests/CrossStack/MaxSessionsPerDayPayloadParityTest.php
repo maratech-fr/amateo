@@ -9,15 +9,17 @@ use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Season;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ScheduleConstraintBuilder;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +44,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('contract')]
 final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -76,7 +79,7 @@ final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $two = $this->team($club, $season, 'SM1');
-        $two->setMaxSessionsPerDay(2);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$two->getId()])[$two->getId()]->setMaxSessionsPerDay(2);
         $one = $this->team($club, $season, 'U15');
         $this->em->flush();
 
@@ -92,11 +95,11 @@ final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
     {
         [$club, $season] = $this->seed();
         $overridden = $this->team($club, $season, 'SM1');
-        $overridden->setMaxSessionsPerDay(2);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$overridden->getId()])[$overridden->getId()]->setMaxSessionsPerDay(2);
         $inherited = $this->team($club, $season, 'SF1');
-        $inherited->setMaxSessionsPerDay(2);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$inherited->getId()])[$inherited->getId()]->setMaxSessionsPerDay(2);
         $loweredToOne = $this->team($club, $season, 'U15');
-        $loweredToOne->setMaxSessionsPerDay(2);
+        self::getContainer()->get(PlanComposition::class)->socleLinesOf([$loweredToOne->getId()])[$loweredToOne->getId()]->setMaxSessionsPerDay(2);
         $this->em->flush();
         $entry = $this->holidayPeriod($club, $season);
         $this->em->flush();
@@ -106,7 +109,7 @@ final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
         $this->em->flush();
         $this->scheduleCache?->clear();
 
-        $payload = $this->builder->buildForPeriodPlan($club->getId(), $season->getId(), $planId, $entry);
+        $payload = $this->builder->buildForPlan($planId);
 
         self::assertSame(3, $this->teamOf($payload, $overridden->getId())['maxSessionsPerDay'] ?? null, 'la période l\'emporte');
         self::assertSame(2, $this->teamOf($payload, $inherited->getId())['maxSessionsPerDay'] ?? null, 'null = la saison');
@@ -127,7 +130,7 @@ final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
     {
         $this->scheduleCache?->clear();
 
-        return $this->builder->buildForClubSeason($club->getId(), $season->getId());
+        return $this->builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($season->getId()));
     }
 
     /**
@@ -160,18 +163,17 @@ final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
     private function periodCap(Club $club, Season $season, string $planId, string $teamId, int $cap): void
     {
         $this->scopeGucToClub($club->getId());
-        $override = $this->em->getRepository(TeamPeriodOverride::class)->findOneBy(['schedulePlanId' => $planId, 'teamId' => $teamId])
-            ?? (new TeamPeriodOverride)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId($planId)
-                ->setTeamId($teamId)->setIsActive(true)->setSessionsPerWeek(null);
-        $override->setMaxSessionsPerDay($cap);
-        $this->em->persist($override);
+        unset($season);
+        self::getContainer()->get(PlanComposition::class)->lineOf($planId, $teamId)->setParticipating(true)->setMaxSessionsPerDay($cap);
     }
 
     private function team(Club $club, Season $season, string $name): Team
     {
         $team = (new Team)->setClubId($club->getId())->setSeasonId($season->getId())->setName($name)
-            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1)->setSessionsPerWeek(2);
+            ->setSportCategoryId(self::SPORT_CATEGORY_ID)->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         return $team;
     }
@@ -208,11 +210,11 @@ final class MaxSessionsPerDayPayloadParityTest extends KernelTestCase
         $this->em->persist($season);
         $this->em->flush();
 
-        $venue = (new Venue)->setClubId($club->getId())->setSeasonId($season->getId())->setName('Gymnase Matéo')->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Gymnase Matéo');
         $this->em->persist($venue);
         $this->em->flush();
         foreach ([[1, '09:00'], [1, '18:00'], [3, '09:00'], [3, '18:00']] as [$day, $start]) {
-            $this->em->persist((new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setVenueId($venue->getId())
+            $this->em->persist((new VenueTrainingSlot)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setVenueId($venue->getId())
                 ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($start))->setDurationMinutes(90)->setCapacity(2));
         }
         $this->em->flush();

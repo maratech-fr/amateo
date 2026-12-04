@@ -10,6 +10,9 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use App\Access\Audience;
+use App\Access\ClubResource;
+use App\Access\Module;
 use App\Dto\SharedTrainingBlockInput;
 use App\Entity\SharedTrainingBlock;
 use App\State\Processor\SharedTrainingBlockStateProcessor;
@@ -20,7 +23,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 /**
  * Le bloc de mutualisation : déclarer un ensemble d'équipes qui se comporte comme UNE équipe,
  * avec son propre nombre de séances communes (``commonSessions``). Scopé club+saison, filtrable
- * par ``schedulePlanId`` (NULL = socle saison ; un UUID = plan de période). Écriture réservée au
+ * par ``schedulePlanId`` (le planning, planning de saison compris). Écriture réservée au
  * management.
  */
 // `?schedulePlanId=` est lu DANS le state provider, pas par un `ApiFilter` Doctrine
@@ -32,6 +35,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     new Put,
     new Delete,
 ], input: SharedTrainingBlockInput::class, paginationEnabled: false, provider: SharedTrainingBlockStateProvider::class, processor: SharedTrainingBlockStateProcessor::class)]
+#[ClubResource(module: Module::PLANNING, read: Audience::MEMBER, write: Audience::MANAGER)]
 class SharedTrainingBlockResource
 {
     #[Groups(['read'])]
@@ -47,7 +51,7 @@ class SharedTrainingBlockResource
     public DateTimeImmutable $updatedAt;
 
     #[Groups(['read'])]
-    public ?string $schedulePlanId = null;
+    public string $schedulePlanId = '';
 
     /** @var list<string> */
     #[Groups(['read'])]

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\CoachWishCampaign;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
@@ -11,7 +14,6 @@ use App\Service\CoachWishCampaignPresenter;
 use App\Service\CoachWishCampaignTokenSync;
 use App\Service\CoachWishPerimeter;
 use App\Service\CoachWishSeasonGuard;
-use App\Service\ManagementAccessGuard;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -31,13 +33,13 @@ use Symfony\Component\Uid\Uuid;
  * saison gelée en 409. Une campagne d'un autre club répond comme une campagne inconnue.
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
 final class CoachWishRecipientController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
 
     public function __construct(
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly EntityManagerInterface $entityManager,
         private readonly CoachWishPerimeter $perimeter,
         private readonly CoachWishCampaignTokenSync $tokenSync,
@@ -47,8 +49,6 @@ final class CoachWishRecipientController extends AbstractController
 
     public function __invoke(string $id, Request $request): JsonResponse
     {
-        $this->managementAccessGuard->assertManager();
-
         // Un identifiant malformé ne doit pas atteindre PostgreSQL : même réponse qu'une collecte inconnue.
         $campaign = Uuid::isValid($id) ? $this->entityManager->getRepository(CoachWishCampaign::class)->find($id) : null;
         $currentClubId = $this->resolveCurrentClubId($this->requestStack);

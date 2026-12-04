@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace App\Controller\Basketball;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Controller\ResolvesCurrentClubTrait;
 use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\Season;
 use App\Entity\Team;
+use App\Enum\CompetitionSource;
 use App\Enum\CompetitionType;
 use App\Enum\TeamLevel;
+use App\Matches\CompetitionClassifier;
+use App\Matches\CompetitionRegistry;
+use App\Matches\EngagementView;
 use App\Repository\ClubRepository;
 use App\Service\Basketball\EngagementLevelDeducer;
 use App\Service\Basketball\FbiDivisionSignature;
 use App\Service\Basketball\FfbbEngagementReader;
-use App\Service\ManagementAccessGuard;
 use App\Service\SeasonAccessGuard;
 use App\Service\SeasonResolver;
-use App\Service\SocleGuard;
 use App\Service\TeamTagService;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -49,12 +54,13 @@ use Throwable;
  *   re-read — never from the client. Not pairing a row = not sending it: the
  *   absence of a link IS the state (nothing modelled).
  *
- * Management-gated (SEC-07) + season writable + socle chosen (match-module
- * writes). Best-effort on the FFBB side: 502, never a broken gesture.
+ * Management-gated (SEC-07) + season writable ; the confirm is refused while the
+ * matches module is closed (no socle in force, `ClubAccessListener`). Best-effort on the FFBB side: 502, never a broken gesture.
  *
  * @phpstan-import-type Signature from FbiDivisionSignature
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER)]
 final class FfbbEngagementsController extends AbstractController
 {
     use ResolvesCurrentClubTrait;
@@ -64,20 +70,17 @@ final class FfbbEngagementsController extends AbstractController
         private readonly ClubRepository $clubRepository,
         private readonly RequestStack $requestStack,
         private readonly SeasonResolver $seasonResolver,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SeasonAccessGuard $seasonAccessGuard,
-        private readonly SocleGuard $socleGuard,
         private readonly FfbbEngagementReader $reader,
         private readonly FbiDivisionSignature $divisionSignature,
         private readonly EngagementLevelDeducer $levelDeducer,
         private readonly TeamTagService $teamTagService,
+        private readonly CompetitionRegistry $competitionRegistry,
     ) {}
 
     #[Route('/api/ffbb/engagements', name: 'api_ffbb_engagements', methods: ['GET'])]
     public function list(Request $request): JsonResponse
     {
-        $this->managementAccessGuard->assertManager(); // SEC-07
-
         [$clubCode, $seasonYear, $error] = $this->context($request);
         if ($error instanceof JsonResponse) {
             return $error;
@@ -92,6 +95,7 @@ final class FfbbEngagementsController extends AbstractController
 
         /** @var list<Competition> $competitions */
         $competitions = $this->entityManager->getRepository(Competition::class)->findBy([]);
+        $engagementsByCompetition = $this->competitionRegistry->engagementsByCompetition();
         $byFfbbId = [];
         $byCanonicalName = [];
         // FBI-signature bridge candidates (C1): the club's UNPAIRED xlsx
@@ -107,8 +111,9 @@ final class FfbbEngagementsController extends AbstractController
                 $byCanonicalName[$this->normalize($competition->getFfbbCompetitionName())] = $competition;
             }
             // Only an UNPAIRED xlsx competition feeds the bridge (a paired one is
-            // already reached by its ffbb id / canonical name above).
-            if (null === $competition->getFfbbCompetitionId()) {
+            // already reached by its ffbb id / canonical name above). A friendly one
+            // (« Amicaux », « Amical … ») never bridges, whatever its name parses to.
+            if (null === $competition->getFfbbCompetitionId() && !$competition->getCompetitionType()->isFriendly()) {
                 $signature = $this->divisionSignature->fromCode($competition->getName());
                 if (null !== $signature) {
                     $bridgeCandidates[] = ['competition' => $competition, 'signature' => $signature];
@@ -136,13 +141,13 @@ final class FfbbEngagementsController extends AbstractController
                 if ($suggested instanceof Competition) {
                     $source = 'canonical';
                 } else {
-                    $suggested = $this->bridgeSuggestion($bridgeCandidates, $row);
+                    $suggested = $this->bridgeSuggestion($bridgeCandidates, $row, $engagementsByCompetition);
                     $source = $suggested instanceof Competition ? 'fbi' : null;
                 }
             }
 
             $deduced = $this->levelDeducer->deduce($row['category'], $row['level'], $row['gender'], $row['competitionName']);
-            $suggestedTeamId = $suggested?->getTeamId();
+            $suggestedTeamId = $suggested instanceof Competition ? ($engagementsByCompetition[$suggested->getId()][0]->teamId ?? null) : null;
             $suggestedCompetitionId = $suggested?->getId();
             if (null !== $suggestedTeamId) {
                 $teamIds[$suggestedTeamId] = true;
@@ -223,12 +228,10 @@ final class FfbbEngagementsController extends AbstractController
     }
 
     #[Route('/api/ffbb/engagements/confirm', name: 'api_ffbb_engagements_confirm', methods: ['POST'])]
+    #[ClubFunction(module: Module::MATCHES, audience: Audience::MANAGER, refusedWhenModuleClosed: true)]
     public function confirm(Request $request): JsonResponse
     {
-        // SEC-07 first so 403 wins over the 409s (import idiom).
-        $this->managementAccessGuard->assertManager();
         $this->seasonAccessGuard->assertWritable($request);
-        $this->socleGuard->assertSeasonPlanChosen($request->attributes->get('_season_id') ?? $request->headers->get('X-Season-Id'));
 
         [$clubCode, $seasonYear, $error] = $this->context($request);
         if ($error instanceof JsonResponse) {
@@ -303,11 +306,10 @@ final class FfbbEngagementsController extends AbstractController
                     continue;
                 }
                 $other->setFfbbCompetitionId(null);
-                $other->setFfbbPouleId(null);
-                $other->setFfbbPouleName(null);
                 $other->setFfbbCompetitionName(null);
-                $other->setExpectedMatchdays(null);
-                $other->setFfbbPouleOpponents(null);
+                foreach ($this->competitionRegistry->engagementsOf($other) as $engagement) {
+                    $this->competitionRegistry->writePoule($other, $engagement->teamId, null, null, null, null);
+                }
                 if (!$this->competitionHasFixtures($other->getId())) {
                     $this->entityManager->remove($other);
                     unset($competitions[$index]);
@@ -316,18 +318,22 @@ final class FfbbEngagementsController extends AbstractController
             $competitions = array_values($competitions);
 
             $competition->setFfbbCompetitionId($row['ffbbCompetitionId']);
-            $competition->setFfbbPouleId($row['ffbbPouleId']);
-            $competition->setFfbbPouleName($row['pouleName']);
+            // Lot 7, PR 6b — une compétition appariée à la fédération : ses matchs sont suivis dans FBI.
+            $competition->markFromFederation();
             $competition->setFfbbCompetitionName($row['competitionName']);
             // P4-195 — une coupe n'a pas de complétude « 2×(N−1) » : le détecteur
             // resterait sur « 1 / 68 » (mesuré, Coupe du Rhône). Journées null si le
             // type EFFECTIF (après inférence ci-dessus) est CUP, sinon 2×(N−1).
-            $competition->setExpectedMatchdays(
+            $this->competitionRegistry->writePoule(
+                $competition,
+                $teamId,
+                $row['ffbbPouleId'],
+                $row['pouleName'],
+                $row['pouleOpponents'],
                 CompetitionType::CUP === $competition->getCompetitionType()
                     ? null
                     : FfbbEngagementReader::expectedMatchdays($row['pouleSize']),
             );
-            $competition->setFfbbPouleOpponents($row['pouleOpponents']);
             $confirmed[] = ['competitionId' => $competition->getId(), 'teamId' => $teamId, 'ffbbCompetitionId' => $row['ffbbCompetitionId']];
 
             // Niveau jeune déduit (D1/D3) : un engagement éligible nourrit l'arbitrage de
@@ -382,8 +388,9 @@ final class FfbbEngagementsController extends AbstractController
      *
      * @param list<array{competition: Competition, signature: Signature}>                                    $candidates
      * @param array{category: string|null, level: string|null, gender: string|null, competitionName: string} $row
+     * @param array<string, list<EngagementView>>                                                            $engagementsByCompetition
      */
-    private function bridgeSuggestion(array $candidates, array $row): ?Competition
+    private function bridgeSuggestion(array $candidates, array $row, array $engagementsByCompetition): ?Competition
     {
         $ffbbSignature = $this->divisionSignature->fromFfbbRow($row['category'], $row['level'], $row['gender'], $row['competitionName']);
 
@@ -392,7 +399,9 @@ final class FfbbEngagementsController extends AbstractController
         foreach ($candidates as $candidate) {
             if ($this->divisionSignature->bridges($candidate['signature'], $ffbbSignature)) {
                 $matches[] = $candidate['competition'];
-                $teamIds[$candidate['competition']->getTeamId()] = true;
+                foreach ($engagementsByCompetition[$candidate['competition']->getId()] ?? [] as $engagement) {
+                    $teamIds[$engagement->teamId] = true;
+                }
             }
         }
         if (1 !== \count($teamIds)) {
@@ -480,10 +489,11 @@ final class FfbbEngagementsController extends AbstractController
     {
         if (null !== $competitionId) {
             $byId = $this->entityManager->getRepository(Competition::class)->findOneBy(['id' => $competitionId]);
-            if ($byId instanceof Competition && $byId->getTeamId() === $teamId) {
-                $inferredType = $this->inferCompetitionType($canonicalName);
-                if ($inferredType instanceof CompetitionType) {
-                    $byId->setCompetitionType($inferredType);
+            // Jamais « Amicaux », la compétition d'office (lot 7, PR 6b) : elle ne porte aucune référence fédérale.
+            if ($byId instanceof Competition && !$byId->isDefaultFriendly() && $this->competitionRegistry->isEngaged($byId, $teamId)) {
+                $reclass = CompetitionClassifier::reclassOf($byId, $canonicalName);
+                if ($reclass instanceof CompetitionType) {
+                    $byId->setCompetitionType($reclass);
                 }
 
                 return $byId;
@@ -496,17 +506,16 @@ final class FfbbEngagementsController extends AbstractController
     /** @param list<Competition> $competitions */
     private function findOrCreateCompetition(array &$competitions, string $teamId, string $canonicalName, string $seasonId): Competition
     {
-        $inferredType = $this->inferCompetitionType($canonicalName);
         foreach ($competitions as $competition) {
-            if ($competition->getTeamId() === $teamId
+            if ($this->competitionRegistry->isEngaged($competition, $teamId)
                 && ($competition->getFfbbCompetitionName() === $canonicalName || $this->normalize($competition->getName()) === $this->normalize($canonicalName))
             ) {
-                // P4-195 — sur une compétition RÉUTILISÉE dont le NOM infère
-                // positivement coupe/brassage, on repose le type (répare une Coupe
-                // du Rhône stockée en championnat, mesuré 1/68). Un type posé à la
-                // main via le CRUD sur un nom qui n'infère RIEN reste respecté.
-                if ($inferredType instanceof CompetitionType) {
-                    $competition->setCompetitionType($inferredType);
+                // P4-195 — sur une compétition RÉUTILISÉE non amicale dont le NOM dit
+                // coupe/brassage, on repose le type (répare une Coupe du Rhône stockée en
+                // championnat, mesuré 1/68). Jamais vers ni depuis amical (lot 7, PR 4a).
+                $reclass = CompetitionClassifier::reclassOf($competition, $canonicalName);
+                if ($reclass instanceof CompetitionType) {
+                    $competition->setCompetitionType($reclass);
                 }
 
                 return $competition;
@@ -514,35 +523,11 @@ final class FfbbEngagementsController extends AbstractController
         }
 
         $clubId = $this->resolveCurrentClubId($this->requestStack) ?? '';
-        $competition = new Competition;
-        $competition->setClubId($clubId);
-        $competition->setSeasonId($seasonId);
-        $competition->setTeamId($teamId);
-        $competition->setName($canonicalName);
-        $competition->setCompetitionType($inferredType ?? CompetitionType::CHAMPIONSHIP);
-        $this->entityManager->persist($competition);
+        $competition = $this->competitionRegistry->create($clubId, $seasonId, $canonicalName, CompetitionClassifier::classify($canonicalName), CompetitionSource::FBI);
+        $this->competitionRegistry->engage($competition, $teamId);
         $competitions[] = $competition;
 
         return $competition;
-    }
-
-    /**
-     * Positive type inference from the federal name (P4-195) — « coupe » → CUP
-     * (checked BEFORE « brassage »), « brassage » → BRASSAGE. Null = no positive
-     * inference (default CHAMPIONSHIP on create; a hand-set CRUD type left alone
-     * on reuse).
-     */
-    private function inferCompetitionType(string $name): ?CompetitionType
-    {
-        $normalized = $this->normalize($name);
-        if (str_contains($normalized, 'coupe')) {
-            return CompetitionType::CUP;
-        }
-        if (str_contains($normalized, 'brassage')) {
-            return CompetitionType::BRASSAGE;
-        }
-
-        return null;
     }
 
     private function normalize(string $value): string

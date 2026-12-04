@@ -4,10 +4,19 @@ declare(strict_types=1);
 
 namespace App\Tests\Security;
 
+use App\Entity\Schedule;
+use App\Entity\Season;
+use App\Enum\ScheduleStatus;
+use App\Enum\SeasonStatus;
 use App\Repository\ClubUserRepository;
 use App\Service\TenantConnectionContext;
+use App\Structure\FamilyCatalog;
+use App\Structure\Level;
+use App\Tests\SeasonPlanOf;
+use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -25,6 +34,14 @@ final class RlsIsolationTest extends KernelTestCase
 {
     private const CLUB_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     private const CLUB_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+    /**
+     * Une équipe semée en SQL brut : `team` est l'étalon des tests de ce fichier (son prédicat
+     * `tenant_isolation` est le canon, et ses lignes portent les preuves de comportement). Saison et
+     * catégorie sont des guids nus, sans clé étrangère : un guid neuf suffit.
+     */
+    private const string INSERT_TEAM_SQL = 'INSERT INTO team (id, version, created_at, updated_at, club_id, season_id, sport_category_id, priority_tier_id, name, is_active)'
+        . ' VALUES (gen_random_uuid(), 1, now(), now(), ?, gen_random_uuid(), gen_random_uuid(), 1, ?, true)';
 
     /**
      * SQL prédicat identifiant les tables portant une colonne club_id, PARTAGÉ par
@@ -46,6 +63,33 @@ final class RlsIsolationTest extends KernelTestCase
         )
         SQL;
 
+    /**
+     * Tables de plateforme que l'application ÉCRIT par le rôle applicatif, chacune avec son écrivain —
+     * exclues de la règle « référentiel de plateforme en lecture seule ». Toute autre table de
+     * plateforme est en lecture seule pour lui.
+     *
+     * @var array<string, string>
+     */
+    private const array PLATFORM_TABLES_WRITTEN_BY_THE_APPLICATION = [
+        'app_user' => 'comptes : inscription (RegisterService), connexion (LoginSuccessListener), effacement (AccountErasureService)',
+        'club_creation_request' => 'demandes de création de club (ClubApprovalService, ClubApprovalDigestCommand)',
+        'email_change_token' => 'changement d\'e-mail (EmailChangeVerifier)',
+        'email_verification_token' => 'vérification d\'e-mail (EmailVerifier)',
+        'reset_password_request' => 'mot de passe oublié (PasswordController, bundle reset-password)',
+        'ffbb_committee' => 'comités FFBB, upsert à la population d\'un club (FfbbClubPopulator)',
+        'ffbb_league' => 'ligues FFBB, upsert à la population d\'un club (FfbbClubPopulator)',
+        'opponent_directory' => 'annuaire partagé des adversaires, upsert (OpponentDirectoryEntryRepository)',
+        'opponent_venue_suggestion' => 'suggestions de salle partagées, upsert et compteurs (OpponentVenueSuggestionRepository)',
+        'shared_competition_deadline' => 'dates limites d\'engagement partagées (CompetitionEntryDeadlinesController)',
+        'sport' => 'sport créé au provisionnement d\'un club ou à l\'import du parc (ClubProvisioner, ParcImportExecutor)',
+        'public_holiday' => 'jours fériés importés (ImportPublicHolidaysCommand, HolidaySeeder)',
+        'school_holiday_period' => 'vacances scolaires importées (ImportSchoolHolidaysCommand, HolidaySeeder)',
+        'league_match_window' => 'fenêtres de matchs des ligues (SeedLeagueWindowsCommand)',
+        'release_note' => 'notes de version écrites par la console SA par l\'ORM (AdminReleaseNoteController)',
+        'scheduled_deployment' => 'déploiements programmés, avancés par la commande de tic (DeploymentTickCommand, ORM)',
+        'priority_tier' => 'les cinq rangs, qu\'aucune migration ne sème : les seeders (LoadTestClubSeeder, BcclSeeder) et les décors de test les créent par le rôle applicatif — à fermer quand une migration les sèmera',
+    ];
+
     private Connection $connection;
 
     private TenantConnectionContext $guc;
@@ -59,6 +103,45 @@ final class RlsIsolationTest extends KernelTestCase
             'SELECT usesuper FROM pg_user WHERE usename = current_user',
         );
         self::assertFalse((bool) $superuser, 'runtime connection must NOT be a superuser');
+    }
+
+    /**
+     * Les rôles de sonde de `Integration/Command/EngineRequestsRecordConnectionGuardTest` (un SUPERUSER,
+     * un BYPASSRLS, un membre de `amateo_owner`, des policies `USING (true)`) vivent à l'échelle du
+     * CLUSTER, celui de la base de dev : une classe tuée avant son nettoyage ne laisse rien passer en
+     * silence — aucun rôle `engine_rec_probe_*`, aucune policy `engine_rec_probe*` ne survit à la suite.
+     */
+    public function testNoEngineRequestProbeRoleOrPolicyIsLeftBehind(): void
+    {
+        self::assertSame(
+            [],
+            $this->connection->fetchFirstColumn('SELECT rolname FROM pg_roles WHERE rolname LIKE \'engine\_rec\_probe%\' ORDER BY rolname'),
+            'rôle de sonde resté sur le cluster : le retirer (DROP OWNED BY puis DROP ROLE, connexion propriétaire)',
+        );
+        self::assertSame(
+            [],
+            $this->connection->fetchFirstColumn('SELECT tablename || \'.\' || policyname FROM pg_policies WHERE policyname LIKE \'engine\_rec\_probe%\' ORDER BY 1'),
+            'policy de sonde restée : la retirer (DROP POLICY, connexion propriétaire)',
+        );
+    }
+
+    /**
+     * Le rôle de l'application ne peut devenir (`SET ROLE`) aucun rôle qui contourne la sécurité par
+     * club : ni superuser, ni BYPASSRLS, ni membre de `amateo_owner` (la porte `admin_all`).
+     */
+    public function testTheApplicationRoleCannotBecomeARoleThatBypassesClubSecurity(): void
+    {
+        self::assertSame(
+            [],
+            $this->connection->fetchFirstColumn(
+                'SELECT r.rolname FROM pg_roles r '
+                . 'WHERE r.rolname <> current_user AND pg_has_role(current_user, r.oid, \'SET\') '
+                . 'AND (r.rolsuper OR r.rolbypassrls OR EXISTS ('
+                . 'SELECT 1 FROM pg_roles o WHERE o.rolname = \'amateo_owner\' AND pg_has_role(r.oid, o.oid, \'MEMBER\'))) '
+                . 'ORDER BY r.rolname',
+            ),
+            'le rôle de l\'application peut devenir un rôle qui contourne la RLS',
+        );
     }
 
     public function testEveryClubIdTableIsUnderForcedRls(): void
@@ -100,15 +183,15 @@ final class RlsIsolationTest extends KernelTestCase
         //    comportementaux voisins (testGucScoped* / testCrossTenant* / testInsert*),
         //    jamais par celui-ci.
 
-        // D1 : le canon est LU À L'EXÉCUTION depuis team_tag.tenant_isolation, jamais
+        // D1 : le canon est LU À L'EXÉCUTION depuis team.tenant_isolation, jamais
         // une chaîne en dur — PostgreSQL reformate les prédicats (casts ::text,
         // parenthèses ajoutées), donc pg_policies.qual ne ressemble pas à ce
-        // qu'écrivent les migrations. team_tag est l'étalon : son isolation est déjà
+        // qu'écrivent les migrations. team est l'étalon : son isolation est déjà
         // prouvée par les tests comportementaux de ce fichier.
         $canon = $this->connection->fetchOne(
-            'SELECT qual FROM pg_policies WHERE schemaname = \'public\' AND tablename = \'team_tag\' AND policyname = \'tenant_isolation\'',
+            'SELECT qual FROM pg_policies WHERE schemaname = \'public\' AND tablename = \'team\' AND policyname = \'tenant_isolation\'',
         );
-        self::assertIsString($canon, 'canon policy team_tag.tenant_isolation must exist');
+        self::assertIsString($canon, 'canon policy team.tenant_isolation must exist');
         self::assertNotSame('', $canon, 'canon predicate must not be empty — sinon le test se compare à du néant');
         self::assertNotSame('true', $canon, 'canon predicate must not be USING (true) — sinon le test ne prouve plus rien');
         // Le canon doit RÉELLEMENT scoper sur le GUC. Sans ça il pourrait dégénérer
@@ -321,7 +404,7 @@ final class RlsIsolationTest extends KernelTestCase
 
         $this->guc->setClubId(self::CLUB_A);
         /** @var list<string> $clubIds */
-        $clubIds = $this->connection->fetchFirstColumn('SELECT DISTINCT club_id FROM team_tag');
+        $clubIds = $this->connection->fetchFirstColumn('SELECT DISTINCT club_id FROM team');
 
         self::assertSame([self::CLUB_A], $clubIds, 'club A must only ever see its own rows');
     }
@@ -331,7 +414,7 @@ final class RlsIsolationTest extends KernelTestCase
         $this->seedTwoClubsWithOneTeamEach();
 
         $this->guc->clear();
-        self::assertSame(0, (int) $this->connection->fetchOne('SELECT count(*) FROM team_tag'), 'no GUC → fail-closed, zero rows, no error');
+        self::assertSame(0, (int) $this->connection->fetchOne('SELECT count(*) FROM team'), 'no GUC → fail-closed, zero rows, no error');
     }
 
     public function testClubMailboxMessageIsTenantIsolated(): void
@@ -339,7 +422,7 @@ final class RlsIsolationTest extends KernelTestCase
         // P4-16 — la boîte aux lettres d'un club à horloge simulée est une table tenant comme
         // les autres : sous le GUC d'un AUTRE club elle rend 0 ligne, et un UPDATE/DELETE
         // cross-club n'en touche aucune. Prouvé en SQL brut sur la connexion runtime (aucune
-        // couche applicative) — le même durcissement DB que team_tag.
+        // couche applicative) — le même durcissement DB que team.
         $this->seedTwoClubsWithOneTeamEach();
 
         $this->guc->setClubId(self::CLUB_A);
@@ -360,17 +443,49 @@ final class RlsIsolationTest extends KernelTestCase
         self::assertSame(1, (int) $this->connection->fetchOne('SELECT count(*) FROM club_mailbox_message'), 'la ligne de A est intacte');
     }
 
+    /**
+     * Lot 5, PR 2 (ligne 10 du plan, axe *tenant isolation*) — la copie du froid d'une version (`schedule_state`) est
+     * une table tenant comme les autres : sous le contexte d'un autre club elle rend 0 ligne, un UPDATE ou un DELETE
+     * venu de lui n'en touche aucune, une copie qui se dit d'un autre club est refusée. Prouvé en SQL brut sur la
+     * connexion de l'application, aucune couche applicative ; la liste des colonnes est le contrat du §5.
+     */
+    public function testAVersionCopyIsInvisibleToAnotherClub(): void
+    {
+        $this->seedTwoClubsWithOneTeamEach();
+        $this->guc->setClubId(self::CLUB_A);
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+        $season = (new Season)->setClubId(self::CLUB_A)->setName('2025-2026')->setStartDate(new DateTimeImmutable('2025-09-01'))
+            ->setEndDate(new DateTimeImmutable('2026-06-30'))->setStatus(SeasonStatus::ACTIVE);
+        $em->persist($season);
+        $em->flush();
+        $version = (new Schedule)->setClubId(self::CLUB_A)->setSeasonId($season->getId())->setName('V1')->setStatus(ScheduleStatus::COMPLETED)
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
+        $em->persist($version);
+        $em->flush();
+        $insert = 'INSERT INTO schedule_state (id, created_at, updated_at, club_id, season_id, schedule_id, data) VALUES (gen_random_uuid(), now(), now(), ?, ?, ?, ?)';
+        $this->connection->executeStatement($insert, [self::CLUB_A, $season->getId(), $version->getId(), '{"PlanTeam": []}']);
+
+        $this->guc->setClubId(self::CLUB_B);
+        self::assertSame(0, (int) $this->connection->fetchOne('SELECT count(*) FROM schedule_state'), 'le club B ne voit jamais la copie du club A');
+        self::assertSame(0, $this->connection->executeStatement('UPDATE schedule_state SET data = \'{}\' WHERE club_id = ?', [self::CLUB_A]), 'UPDATE venu d\'un autre club : zéro ligne');
+        self::assertSame(0, $this->connection->executeStatement('DELETE FROM schedule_state WHERE club_id = ?', [self::CLUB_A]), 'DELETE venu d\'un autre club : zéro ligne');
+        self::assertNotSame('', $this->sqlStateOf($this->connection, $insert, [self::CLUB_A, $season->getId(), $version->getId(), '{}']), 'une copie écrite sous le contexte de B au nom de A est refusée');
+
+        $this->guc->setClubId(self::CLUB_A);
+        self::assertSame(['{"PlanTeam": []}'], $this->connection->fetchFirstColumn('SELECT data::text FROM schedule_state'), 'la copie du club A est intacte');
+    }
+
     public function testCrossTenantUpdateAndDeleteAffectZeroRows(): void
     {
         $this->seedTwoClubsWithOneTeamEach();
 
         $this->guc->setClubId(self::CLUB_A);
         $updated = $this->connection->executeStatement(
-            'UPDATE team_tag SET name = ? WHERE club_id = ?',
+            'UPDATE team SET name = ? WHERE club_id = ?',
             ['pwned', self::CLUB_B],
         );
         $deleted = $this->connection->executeStatement(
-            'DELETE FROM team_tag WHERE club_id = ?',
+            'DELETE FROM team WHERE club_id = ?',
             [self::CLUB_B],
         );
 
@@ -505,7 +620,7 @@ final class RlsIsolationTest extends KernelTestCase
                     [$clubId, 'Admin Probe ' . $tag, 'admin-probe-' . strtolower($tag) . '-' . substr(md5($clubId), 0, 6), 'Europe/Paris', 'fr'],
                 );
                 $admin->executeStatement(
-                    'INSERT INTO team_tag (id, version, created_at, updated_at, club_id, name, is_system) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, false)',
+                    self::INSERT_TEAM_SQL,
                     [$clubId, 'Team ' . $tag],
                 );
             }
@@ -518,21 +633,21 @@ final class RlsIsolationTest extends KernelTestCase
             );
             self::assertSame(
                 2,
-                (int) $admin->fetchOne('SELECT count(*) FROM team_tag WHERE club_id IN (?, ?)', [$clubA, $clubB]),
+                (int) $admin->fetchOne('SELECT count(*) FROM team WHERE club_id IN (?, ?)', [$clubA, $clubB]),
                 'porte admin : le rôle propriétaire non-superuser voit les DEUX clubs sous FORCE RLS',
             );
             $admin->executeStatement(
-                'INSERT INTO team_tag (id, version, created_at, updated_at, club_id, name, is_system) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, false)',
+                self::INSERT_TEAM_SQL,
                 [$clubB, 'admin-cross-insert'],
             );
             self::assertSame(
                 1,
-                $admin->executeStatement('UPDATE team_tag SET name = ? WHERE club_id = ?', ['admin-cross-update', $clubA]),
+                $admin->executeStatement('UPDATE team SET name = ? WHERE club_id = ?', ['admin-cross-update', $clubA]),
                 'porte admin : UPDATE cross-club passe',
             );
             self::assertSame(
                 1,
-                $admin->executeStatement('DELETE FROM team_tag WHERE club_id = ? AND name = ?', [$clubB, 'admin-cross-insert']),
+                $admin->executeStatement('DELETE FROM team WHERE club_id = ? AND name = ?', [$clubB, 'admin-cross-insert']),
                 'porte admin : DELETE cross-club passe',
             );
 
@@ -540,7 +655,7 @@ final class RlsIsolationTest extends KernelTestCase
             $admin->executeStatement('SET LOCAL ROLE amateo_app');
             $admin->executeStatement('SELECT set_config(?, ?, true)', ['app.club_id', $clubA]);
             /** @var list<string> $visible */
-            $visible = $admin->fetchFirstColumn('SELECT DISTINCT club_id FROM team_tag WHERE club_id IN (?, ?)', [$clubA, $clubB]);
+            $visible = $admin->fetchFirstColumn('SELECT DISTINCT club_id FROM team WHERE club_id IN (?, ?)', [$clubA, $clubB]);
             self::assertSame([$clubA], $visible, 'amateo_app posé sur A ne voit que A — la porte admin n\'a pas ouvert amateo_app');
 
             // INSERT cross-club rejeté par WITH CHECK — contenu dans un savepoint pour
@@ -549,7 +664,7 @@ final class RlsIsolationTest extends KernelTestCase
             $admin->beginTransaction();
             try {
                 $admin->executeStatement(
-                    'INSERT INTO team_tag (id, version, created_at, updated_at, club_id, name, is_system) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, false)',
+                    self::INSERT_TEAM_SQL,
                     [$clubB, 'app-user-smuggle'],
                 );
                 $admin->commit();
@@ -565,11 +680,127 @@ final class RlsIsolationTest extends KernelTestCase
         }
     }
 
+    /**
+     * Abus (lot 8, PR 1) : l'abonnement n'a qu'un écrivain au sens de la BASE, la connexion
+     * propriétaire. Le rôle applicatif lit la ligne de SON club et la supprime (effacement du club),
+     * mais ne peut ni en créer ni en modifier une — locataire posé sur son propre club compris : une
+     * faille applicative (route oubliée, injection) ne peut pas s'offrir une saison réglée.
+     *
+     * Même mécanique que {@see self::testAdminDoorLetsOwnerCrossClubsWhileAppUserStaysScoped} : tout sur la
+     * connexion admin, `SET LOCAL ROLE amateo_app`, chaque tentative dans un savepoint. Le refus attendu
+     * est le refus de PRIVILÈGE (SQLSTATE 42501), jamais une autre erreur : la même requête, jouée par
+     * le propriétaire, passe (témoin que le SQL est bien formé).
+     */
+    public function testTheApplicationRoleCanNeitherCreateNorChangeASubscriptionLineEvenOnItsOwnClub(): void
+    {
+        $clubId = '33333333-3333-4333-8333-333333333333';
+        $insertLine = 'INSERT INTO club_subscription (id, club_id, season_year, plan_id, paid_at, origin, created_at, updated_at)'
+            . ' SELECT gen_random_uuid(), ?, ?, id, now(), \'support\', now(), now() FROM subscription_plan WHERE code = \'beta\'';
+        $admin = $this->adminConnection();
+
+        $admin->beginTransaction();
+        try {
+            $admin->executeStatement(
+                'INSERT INTO club (id, version, created_at, updated_at, name, slug, timezone, locale, onboarding_completed, generation_count_season) VALUES (?, 1, now(), now(), ?, ?, ?, ?, true, 0)',
+                [$clubId, 'Abonnement RLS', 'abonnement-rls-' . substr(md5($clubId), 0, 6), 'Europe/Paris', 'fr'],
+            );
+            // Témoin : le propriétaire écrit la ligne avec la requête même que le rôle applicatif tentera.
+            self::assertSame(1, $admin->executeStatement($insertLine, [$clubId, 2026]), 'le propriétaire écrit la ligne : la requête est bien formée');
+
+            $admin->executeStatement('SET LOCAL ROLE amateo_app');
+            $admin->executeStatement('SELECT set_config(?, ?, true)', ['app.club_id', $clubId]);
+
+            self::assertSame(1, (int) $admin->fetchOne('SELECT count(*) FROM club_subscription WHERE club_id = ?', [$clubId]), 'le rôle applicatif lit la ligne de son club (l\'offre se lit à chaque requête)');
+            self::assertSame('42501', $this->sqlStateOf($admin, $insertLine, [$clubId, 2027]), 'le rôle applicatif ne peut pas CRÉER une ligne, même pour son propre club');
+            self::assertSame('42501', $this->sqlStateOf($admin, 'UPDATE club_subscription SET season_year = season_year + 1, paid_at = now() WHERE club_id = ?', [$clubId]), 'le rôle applicatif ne peut pas MODIFIER une ligne, même de son propre club');
+            self::assertSame(1, $admin->executeStatement('DELETE FROM club_subscription WHERE club_id = ?', [$clubId]), 'le rôle applicatif supprime la ligne de son club : l\'effacement du club passe par lui');
+        } finally {
+            // Annuler d'abord (le SET LOCAL ROLE part avec), puis RESET : un RESET dans une
+            // transaction avortée masquerait la vraie erreur.
+            $admin->rollBack();
+            $admin->executeStatement('RESET ROLE');
+        }
+    }
+
+    /**
+     * Abus (lot 8, PR 2) : un référentiel de plateforme (`#[Family(Level::PLATFORM)]`, sans club_id,
+     * donc sans RLS) est lu par TOUS les clubs ; le rôle applicatif n'y écrit pas — ni INSERT, ni
+     * UPDATE, ni DELETE, ni TRUNCATE —, seul le propriétaire (migrations, support) l'écrit. Sinon une
+     * faille applicative (route oubliée, injection) réécrit l'offre ou le palier de tous les clubs
+     * d'un coup (un palier passé à 0 = illimité pour tous). Une table de plateforme que l'application
+     * écrit LÉGITIMEMENT est nommée dans {@see self::PLATFORM_TABLES_WRITTEN_BY_THE_APPLICATION} avec
+     * son écrivain ; toute autre, présente ou future, doit être en lecture seule.
+     *
+     * Sonde : `has_table_privilege` du rôle de la connexion runtime (current_user). Témoins : la liste
+     * nommée ne porte que des tables de plateforme existantes, et l'une d'elles (app_user) est bien vue
+     * inscriptible — la sonde distingue le droit de son absence.
+     */
+    public function testTheApplicationRoleNeverWritesAPlatformReferenceTable(): void
+    {
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+        $catalog = self::getContainer()->get(FamilyCatalog::class);
+        $platformTables = [];
+        foreach ($catalog->all() as $class) {
+            if (Level::PLATFORM === $catalog->of($class)->level) {
+                $platformTables[] = $em->getClassMetadata($class)->getTableName();
+            }
+        }
+        sort($platformTables);
+        self::assertContains('subscription_plan_tier', $platformTables, 'témoin : les paliers sont un référentiel de plateforme');
+
+        $stale = array_diff(array_keys(self::PLATFORM_TABLES_WRITTEN_BY_THE_APPLICATION), $platformTables);
+        self::assertSame([], array_values($stale), 'exclusions nommées qui ne sont plus des tables de plateforme : à retirer');
+        self::assertTrue($this->currentRoleMay('app_user', 'INSERT'), 'témoin positif : la sonde voit le droit d\'écriture sur app_user');
+
+        $writable = [];
+        foreach ($platformTables as $table) {
+            if (isset(self::PLATFORM_TABLES_WRITTEN_BY_THE_APPLICATION[$table])) {
+                continue;
+            }
+            foreach (['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as $privilege) {
+                if ($this->currentRoleMay($table, $privilege)) {
+                    $writable[] = $table . ' : ' . $privilege;
+                }
+            }
+        }
+
+        self::assertSame([], $writable, "Le rôle applicatif peut écrire un référentiel de plateforme lu par tous les clubs :\n  - "
+            . implode("\n  - ", $writable)
+            . "\nRetirer le droit (REVOKE … FROM le rôle applicatif, migration) ; si l'application l'écrit légitimement, "
+            . 'nommer la table et son écrivain dans PLATFORM_TABLES_WRITTEN_BY_THE_APPLICATION.');
+    }
+
     protected function setUp(): void
     {
         self::bootKernel();
         $this->connection = self::getContainer()->get(Connection::class);
         $this->guc = self::getContainer()->get(TenantConnectionContext::class);
+    }
+
+    private function currentRoleMay(string $table, string $privilege): bool
+    {
+        return (bool) $this->connection->fetchOne('SELECT has_table_privilege(current_user, ?, ?)', ['public.' . $table, $privilege]);
+    }
+
+    /**
+     * Joue une écriture dans un savepoint et rend le SQLSTATE de son refus ('' si elle passe) :
+     * l'abort PostgreSQL ne doit pas empoisonner la transaction externe.
+     *
+     * @param list<mixed> $params
+     */
+    private function sqlStateOf(Connection $connection, string $sql, array $params): string
+    {
+        $connection->beginTransaction();
+        try {
+            $connection->executeStatement($sql, $params);
+            $connection->commit();
+
+            return '';
+        } catch (DriverException $refused) {
+            $connection->rollBack();
+
+            return (string) $refused->getSQLState();
+        }
     }
 
     private function adminConnection(): Connection
@@ -636,10 +867,10 @@ final class RlsIsolationTest extends KernelTestCase
 
     private function insertTeam(string $clubId, string $name): void
     {
-        // team_tag is the leanest club-scoped table (no FK chain) — the policy
+        // team is a club-scoped table without foreign key (season, category: bare guids) — the policy
         // template is identical on every tenant table.
         $this->connection->executeStatement(
-            'INSERT INTO team_tag (id, version, created_at, updated_at, club_id, name, is_system) VALUES (gen_random_uuid(), 1, now(), now(), ?, ?, false)',
+            self::INSERT_TEAM_SQL,
             [$clubId, $name],
         );
     }

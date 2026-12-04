@@ -1,19 +1,32 @@
 import { api } from "@/shared/api/client";
 import { collectionAll } from "@/shared/api/collection";
 
+/** L'engagement d'une équipe dans une compétition : son libellé FBI, sa poule, ses journées attendues. */
+export interface CompetitionEngagement {
+  teamId: string;
+  /** FBI club-team label — set when two club teams share one division. */
+  fbiTeamLabel: string | null;
+  ffbbPouleId: string | null;
+  ffbbPouleName: string | null;
+  expectedMatchdays: number | null;
+}
+
 export interface Competition {
   id: string;
-  teamId: string;
   name: string;
   competitionType: string;
-  /** FBI club-team label — set when two club teams share one division. */
-  fbiTeamLabel?: string | null;
+  /**
+   * D'où viennent ses matchs : `FBI` = de la fédération, jamais créés à la main ; `MANUAL` = du club. Toujours servi ;
+   * optionnel côté TS (patron `defaultFriendly`).
+   */
+  source?: "FBI" | "MANUAL";
+  /** « Amicaux », la compétition d'office de la saison : un match posé sans compétition y est rangé. */
+  defaultFriendly?: boolean;
+  /** Les équipes engagées — une pour une compétition de division. */
+  engagements: CompetitionEngagement[];
   /** FFBB pairing refs (P1-4 PR F) — read-only, written by the pairing confirm. */
   ffbbCompetitionId?: string | null;
-  ffbbPouleId?: string | null;
-  ffbbPouleName?: string | null;
   ffbbCompetitionName?: string | null;
-  expectedMatchdays?: number | null;
   /**
    * RMM-6 — entry-deadline projection, read-only (written by the bulk endpoint
    * below, never the CRUD). `entryDeadline` is the club's OWN value; the backend
@@ -24,6 +37,9 @@ export interface Competition {
   effectiveEntryDeadline?: string | null;
   deadlineSource?: "club" | "community" | null;
 }
+
+/** La seule porte de l'écran vers l'équipe d'une compétition : ses engagements, servis par le serveur. */
+export const engagementsOf = (competition: Competition): CompetitionEngagement[] => competition.engagements;
 
 export interface LeagueWindow {
   id: string;
@@ -44,6 +60,9 @@ export interface LeagueWindowsResponse {
   /** P1-4 PR E2 (dette iv) — teamId → applicable window ids, resolved by the
    * SERVER with the same join as the solver ([] = unmapped → advisory only). */
   resolvedTeamWindows: Record<string, string[]>;
+  /** Null when the club league is catalogued; otherwise the club inherits the reference
+   * league windows (`clubLeague` null = FFBB code yields no league). Decided by the SERVER. */
+  leagueFallback: { clubLeague: string | null; referenceLeagueLabel: string } | null;
 }
 
 export const getCompetitions = (): Promise<Competition[]> => collectionAll<Competition>("competitions");

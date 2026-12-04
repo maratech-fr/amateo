@@ -1,6 +1,7 @@
 import { groupTeamsByTier, type TierLike } from "@/shared/lib/teamTiers";
 
-import type { Reservation, Team, TeamSoloBudget, VenueTrainingSlot } from "../api";
+import type { Reservation, TeamSoloBudget, VenueTrainingSlot } from "../api";
+import type { Team } from "@/shared/structure/teams";
 import { type BlockLike, completeBlockOnCase } from "./blockOccupancy";
 import { hhmm } from "./days";
 

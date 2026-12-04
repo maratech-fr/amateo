@@ -8,14 +8,15 @@ use App\ApiResource\ScheduleDiagnosticResource;
 use App\Dto\DiagnosticCause;
 use App\Entity\Coach;
 use App\Entity\Constraint;
+use App\Entity\PlanTeam;
 use App\Entity\Schedule;
 use App\Entity\ScheduleDiagnostic;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\Venue;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\TeamCoachRole;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
@@ -354,7 +355,7 @@ final class ContractSchemaTest extends TestCase
     /** @param list<TeamCoach> $teamCoaches */
     private function buildPayload(array $teamCoaches = []): array
     {
-        $venue = (new Venue)
+        $venue = new Venue()
             ->setId('venue-1')
             ->setClubId(self::CLUB_ID)
             ->setSeasonId(self::SEASON_ID)
@@ -362,12 +363,10 @@ final class ContractSchemaTest extends TestCase
             ->setSource('manual')
             ->setIsActive(true);
 
-        $coach = (new Coach)
+        $coach = new Coach()->setFirstName('Coach')->setLastName('One')
             ->setId('coach-1')
             ->setClubId(self::CLUB_ID)
             ->setSeasonId(self::SEASON_ID)
-            ->setFirstName('Coach')
-            ->setLastName('One')
             ->setIsActive(true);
 
         $team = (new Team)
@@ -377,7 +376,6 @@ final class ContractSchemaTest extends TestCase
             ->setSportCategoryId('sport-category-1')
             ->setPriorityTierId(1)
             ->setName('Team 1')
-            ->setSessionsPerWeek(2)
             ->setIsActive(true);
 
         $constraint = (new Constraint)
@@ -388,7 +386,7 @@ final class ContractSchemaTest extends TestCase
             ->setScope(ConstraintScope::TEAM)
             ->setScopeTargetId($team->getId())
             ->setFamily(ConstraintFamily::TIME)
-            ->setRuleType(ConstraintRuleType::PREFERRED)
+            ->setRuleType(RuleIntensity::PREFERRED)
             ->setConfig(['type' => 'preferred']);
 
         return new ScheduleConstraintBuilder(new NullLogger)->buildPayload(
@@ -399,6 +397,8 @@ final class ContractSchemaTest extends TestCase
             coaches: [$coach],
             teamCoaches: $teamCoaches,
             constraints: [$constraint],
+            // Les séances de l'équipe : sa ligne dans le plan construit (lot 4, PR 3a).
+            teamLines: ['team-1' => (new PlanTeam)->setTeamId('team-1')->setSessionsPerWeek(2)],
         );
     }
 

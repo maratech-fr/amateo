@@ -104,6 +104,41 @@ export async function registerAndVerify(page: Page, opts: RegisterOpts): Promise
   }
 }
 
+/** Les identifiants d'une structure posée par `seedStructure`, par nom. */
+export interface SeededStructure {
+  teamIds: Record<string, string>;
+  venueIds: Record<string, string>;
+  coachId: string;
+}
+
+/**
+ * Lot 11 — la structure d'abord : un club neuf n'entre dans le Wizard de saison qu'avec au moins une équipe, un gymnase et
+ * un coach (sinon `/wizard` renvoie à « Structure du club »). Pour une spec dont le SUJET est ailleurs (un écran du Wizard,
+ * un en-tête, un contraste), ce décor minimal se pose par l'API, avec les cookies de `page` ; le geste de saisie de la
+ * structure est prouvé par `journey.spec.ts` et `structure-du-club.spec.ts`. Équipes en catégorie « Senior », une séance
+ * par semaine ; aucun créneau (chaque spec pose les siens).
+ */
+export async function seedStructure(page: Page, opts: { teams: string[]; venues: string[] }): Promise<SeededStructure> {
+  const categories = (await (await page.request.get("/api/sport_categories?itemsPerPage=100")).json()) as { name: string; id: string }[] | { member?: { name: string; id: string }[] };
+  const senior = (Array.isArray(categories) ? categories : (categories.member ?? [])).find((c) => "Senior" === c.name);
+  expect(senior, "le catalogue sert la catégorie « Senior »").toBeTruthy();
+  const post = async (path: string, data: Record<string, unknown>): Promise<string> => {
+    const res = await page.request.post(path, { headers: { "Content-Type": "application/json" }, data });
+    expect(res.ok(), `décor : POST ${path} (HTTP ${res.status()})`).toBeTruthy();
+    return ((await res.json()) as { id: string }).id;
+  };
+  const teamIds: Record<string, string> = {};
+  for (const name of opts.teams) {
+    teamIds[name] = await post("/api/teams", { name, sportCategoryId: senior?.id, priorityTierId: 5, sessionsPerWeek: 1 });
+  }
+  const venueIds: Record<string, string> = {};
+  for (const name of opts.venues) {
+    venueIds[name] = await post("/api/venues", { name, color: "#3498DB", canSplit: false, source: "manual" });
+  }
+  const coachId = await post("/api/coaches", { firstName: "Coa", lastName: "Ch", isEmployee: false, isActive: true });
+  return { teamIds, venueIds, coachId };
+}
+
 /**
  * WCAG 2.2 AA colour-contrast gate (1.4.3) — real browser only. jsdom (vitest) has
  * no layout engine and cannot compute contrast; this runs axe-core inside Playwright
@@ -365,9 +400,9 @@ export function watchFailedApiCalls(page: Page): string[] {
  * créé par CE run laisse les résidus d'un run tué avant l'affectation de l'id, et une mère devenue
  * « découpée » (élargissement) n'a plus de plan : on la rate en balayant les plans seuls.
  *
- * Ordre : (1) dépointer les plans validés de ces entrées (la cascade refuse une fermeture aux plans
- * validés), (2) supprimer les semaines-enfants, (3) puis les racines. Chaque suppression est
- * VÉRIFIÉE (2xx ou 404 déjà parti) : un échec silencieux est ce qui laissait les résidus.
+ * Ordre : les semaines-enfants, puis les racines, chacune supprimée AVEC le jeton de son annonce
+ * (`deleteCalendarEntryConfirmed` — une période au planning validé se refuse 409 sans lui). Chaque
+ * suppression est VÉRIFIÉE (2xx ou 404 déjà parti) : un échec silencieux est ce qui laissait les résidus.
  */
 export async function sweepCalendarEntriesTitled(page: Page, title: string): Promise<void> {
   const today = new Date();
@@ -391,22 +426,28 @@ export async function sweepCalendarEntriesTitled(page: Page, title: string): Pro
   if (0 === mine.length) {
     return;
   }
-  const ids = new Set(mine.map((e) => e.id));
-  const plansRes = await page.request.get("/api/schedule_plans");
-  if (plansRes.ok()) {
-    const body = await plansRes.json();
-    const plans = (Array.isArray(body) ? body : (body.member ?? body["hydra:member"] ?? [])) as { calendarEntryId?: string | null; chosenScheduleId?: string | null }[];
-    for (const plan of plans) {
-      if (ids.has(plan.calendarEntryId ?? "") && "string" === typeof plan.chosenScheduleId && "" !== plan.chosenScheduleId) {
-        await page.request.post(`/api/schedules/${plan.chosenScheduleId}/reopen`, { headers: { "Content-Type": "application/json" }, data: { confirmDeleteOverlays: true } });
-      }
-    }
-  }
   const ordered = [...mine.filter((e) => null !== e.parentEntryId), ...mine.filter((e) => null === e.parentEntryId)];
   for (const entry of ordered) {
-    const res = await page.request.delete(`/api/calendar_entries/${entry.id}`);
-    expect([204, 200, 404], `suppression de « ${entry.title} » (${res.status()})`).toContain(res.status());
+    const status = await deleteCalendarEntryConfirmed(page, entry.id);
+    expect([204, 200, 404], `suppression de « ${entry.title} » (${status})`).toContain(status);
   }
+}
+
+/**
+ * Supprime une période comme la fenêtre de suppression le fait (lot 6, PR 9 — « Rouvrir » n'existe plus) : lit
+ * l'annonce (`GET /api/calendar_entries/{id}/deletion-impact`), puis supprime avec son jeton — une période au planning
+ * validé se refuse 409 `impact_to_confirm` sans lui. Rend le code de la suppression (404 = déjà partie).
+ */
+export async function deleteCalendarEntryConfirmed(page: Page, entryId: string): Promise<number> {
+  const impact = await page.request.get(`/api/calendar_entries/${entryId}/deletion-impact`);
+  if (404 === impact.status()) {
+    return 404;
+  }
+  const token = impact.ok() ? (((await impact.json()) as { confirmToken?: string }).confirmToken ?? "") : "";
+  const query = "" === token ? "" : `?confirm=${encodeURIComponent(token)}`;
+  const res = await page.request.delete(`/api/calendar_entries/${entryId}${query}`);
+
+  return res.status();
 }
 
 // ── P4-353 — fenêtres de calendrier FUTURES, calculées depuis aujourd'hui ───────────────────────

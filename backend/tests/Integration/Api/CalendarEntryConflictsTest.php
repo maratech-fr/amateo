@@ -8,22 +8,24 @@ use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
 use App\Entity\Constraint;
+use App\Entity\PlanVenue;
 use App\Entity\Schedule;
 use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\User;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +44,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class CalendarEntryConflictsTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -288,8 +291,9 @@ final class CalendarEntryConflictsTest extends WebTestCase
         // Fenêtre lun 05-04 → dim 05-10 ; incident venue X le mercredi 05-06.
         $entry = $this->closureWithIncident($club, $season, self::VENUE_X, '2026-05-04', '2026-05-10', '2026-05-06', '2026-05-06');
         $planId = $this->planIdOf($entry); // provisionne le plan de la période
+        $this->ensureVenueRow(self::VENUE_X, $club->getId(), $season->getId());
         // Masque : le samedi (jour 6) est décoché à la main.
-        $override = (new VenuePeriodOverride)
+        $override = (new PlanVenue)
             ->setClubId($club->getId())->setSeasonId($season->getId())
             ->setSchedulePlanId($planId)->setVenueId(self::VENUE_X)
             ->setDayOverrides([6 => 'CLOSED']);
@@ -356,6 +360,8 @@ final class CalendarEntryConflictsTest extends WebTestCase
 
     private function slot(Club $club, Season $season, Schedule $schedule, string $venueId, int $dayOfWeek, string $teamId): void
     {
+        $this->ensureTeamRow($teamId, $club->getId(), $season->getId());
+        $this->ensureVenueRow($venueId, $club->getId(), $season->getId());
         $slot = new ScheduleSlotTemplate;
         $slot->setClubId($club->getId());
         $slot->setSeasonId($season->getId());
@@ -383,11 +389,12 @@ final class CalendarEntryConflictsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName('Venue closed');
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setCalendarEntryId($entry->getId());
         $this->em->persist($constraint);
 
@@ -412,11 +419,12 @@ final class CalendarEntryConflictsTest extends WebTestCase
         $constraint = new Constraint;
         $constraint->setClubId($club->getId());
         $constraint->setSeasonId($season->getId());
+        $constraint->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()));
         $constraint->setName('Venue closed');
         $constraint->setScope(ConstraintScope::FACILITY);
         $constraint->setScopeTargetId($venueId);
         $constraint->setFamily(ConstraintFamily::FACILITY);
-        $constraint->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setRuleType(RuleIntensity::HARD);
         $constraint->setCalendarEntryId($entry->getId());
         $constraint->setConfig(['type' => 'venue_closed', 'startDate' => $incidentStart, 'endDate' => $incidentEnd]);
         $this->em->persist($constraint);

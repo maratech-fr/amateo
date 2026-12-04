@@ -13,7 +13,8 @@ import { NoticeBanner } from "@/shared/components/ui/notice-banner";
 import { formatDuration } from "@/shared/lib/duration";
 import { WizardStepLink } from "@/features/wizard/WizardStepLink";
 
-import type { Constraint, LockOrigin, MoveViolation, Slot, Venue } from "./api";
+import type { Constraint, LockOrigin, MoveViolation, Slot } from "./api";
+import type { Venue } from "@/shared/structure/venues";
 import { applicableConstraints, isClubWide } from "./lib/applicableConstraints";
 import { tagLabel } from "@/features/wizard/lib/tagLabels";
 import { describeConstraint } from "./lib/describeConstraint";
@@ -429,7 +430,7 @@ export function SlotDetail({ cell, slot, venues, categoryLabel, constraints, tag
               variant="outline"
               className="w-full"
               disabled={busy || readOnly || inBlock || gesturesBlocked}
-              disabledReason={readOnly ? "Planning validé — rouvrez-le pour mutualiser ce créneau." : inBlock ? "Cette séance fait déjà partie d'un groupe de mutualisation." : blockedReasonProp}
+              disabledReason={readOnly ? "Planning validé — retravaillez-le pour mutualiser ce créneau." : inBlock ? "Cette séance fait déjà partie d'un groupe de mutualisation." : blockedReasonProp}
               onClick={onMutualize}
             >
               <Users className="size-4" aria-hidden="true" />

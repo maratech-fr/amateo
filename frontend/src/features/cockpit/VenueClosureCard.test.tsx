@@ -42,7 +42,7 @@ const entry = (over: Record<string, unknown> = {}) => ({
 
 let entriesData: ReturnType<typeof entry>[] = [];
 let venueClosuresData: { id: string; venueId: string; title: string; startDate: string; endDate: string; calendarEntryId: string }[] = [];
-let plansData: { id: string; type: string; name: string; startDate: string; calendarEntryId: string | null; chosenScheduleId: string | null; teamSelectionInitialized: boolean }[] = [];
+let plansData: { id: string; type: string; name: string; startDate: string; calendarEntryId: string | null; chosenScheduleId: string | null }[] = [];
 let schedulesData: { id: string; schedulePlanId: string; status: string }[] = [];
 let entryImpactData: Record<string, unknown> | undefined;
 const deleteMutate = vi.fn();
@@ -51,6 +51,7 @@ vi.mock("./queries", () => ({
   useCalendarEntries: () => ({ data: entriesData, isLoading: false, isError: false }),
   useSchedulePlans: () => ({ data: plansData }),
   useDeleteEntry: () => ({ mutate: deleteMutate, isPending: false }),
+  useCalendarEntryDeletionImpact: () => ({ data: undefined, isLoading: false, isError: false }),
   useEntryImpact: (id: string | null) => ({ data: null === id ? undefined : entryImpactData }),
   useEntryImpactList: (ids: string[]) => ids.map(() => ({ data: entryImpactData, isPending: false })),
   useClosureImpactPreview: () => ({ data: undefined, isPending: true, isFetching: true, isError: false, isSuccess: false }),
@@ -58,11 +59,17 @@ vi.mock("./queries", () => ({
 }));
 vi.mock("@/features/matches/queries", () => ({
   useVenueClosures: () => ({ data: venueClosuresData }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
   useVenues: () => ({ data: [{ id: "v-mistral", name: "Mistral", color: null }] }),
 }));
 vi.mock("@/features/planning/queries", () => ({
-  useVenues: () => ({ data: [{ id: "v-mistral", name: "Mistral", color: null, canSplit: false, isActive: true }] }),
   useSchedules: () => ({ data: schedulesData }),
+}));
+vi.mock("@/shared/structure/venues", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/structure/venues")>()),
+  useVenues: () => ({ data: [{ id: "v-mistral", name: "Mistral", color: null, canSplit: false, isActive: true }] }),
 }));
 // Chantier Membre : `useCanManage` piloté par cas (gestionnaire par défaut).
 const session = vi.hoisted(() => ({ canManage: true }));
@@ -145,7 +152,7 @@ describe("VenueClosureCard — un gymnase qui ferme = un seul fait (C1, C8)", ()
 
   it("plan de période VALIDÉ (2 versions) : la confirmation dit qu'il part aussi", async () => {
     const user = userEvent.setup();
-    plansData = [{ id: "pl-e1", type: "CLOSURE", name: "Plan", startDate: FUTURE, calendarEntryId: "e1", chosenScheduleId: "s1", teamSelectionInitialized: true }];
+    plansData = [{ id: "pl-e1", type: "CLOSURE", name: "Plan", startDate: FUTURE, calendarEntryId: "e1", chosenScheduleId: "s1" }];
     schedulesData = [
       { id: "s1", schedulePlanId: "pl-e1", status: "COMPLETED" },
       { id: "s2", schedulePlanId: "pl-e1", status: "COMPLETED" },
@@ -157,7 +164,7 @@ describe("VenueClosureCard — un gymnase qui ferme = un seul fait (C1, C8)", ()
 
   it("plan de période EN COURS (1 version, rien de pointé) : la confirmation le dit", async () => {
     const user = userEvent.setup();
-    plansData = [{ id: "pl-e1", type: "CLOSURE", name: "Plan", startDate: FUTURE, calendarEntryId: "e1", chosenScheduleId: null, teamSelectionInitialized: true }];
+    plansData = [{ id: "pl-e1", type: "CLOSURE", name: "Plan", startDate: FUTURE, calendarEntryId: "e1", chosenScheduleId: null }];
     schedulesData = [{ id: "s1", schedulePlanId: "pl-e1", status: "COMPLETED" }];
     renderWithProviders(<VenueClosureCard />);
     await user.click(deleteButton());
@@ -216,7 +223,7 @@ describe("VenueClosureCard — un gymnase qui ferme = un seul fait (C1, C8)", ()
       // la version régénérée n'a plus (correction finale 2) — servis, jamais recalculés ici.
       governingPlans: [{ entryId: "e-mars", title: "Vacances de mars", startDate: "2999-03-02", endDate: "2999-03-22", chosenScheduleId: "s-mars", loadedScheduleId: "s-mars", hasVersions: true, sessions: [], toRemove: { locks: 0, reservations: [] }, regeneratedWithout: true, regeneratedWithoutWeekdays: [2] }],
     });
-    deleteMutate.mockImplementation((_id: string, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
+    deleteMutate.mockImplementation((_vars: { id: string; confirm?: string }, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
     renderWithProviders(<VenueClosureCard />);
     await user.click(deleteButton());
 
@@ -227,14 +234,14 @@ describe("VenueClosureCard — un gymnase qui ferme = un seul fait (C1, C8)", ()
     expect(dialog).toHaveTextContent(/retrouver le mardi/);
     await user.click(within(dialog).getByRole("button", { name: "Supprimer" }));
 
-    expect(deleteMutate).toHaveBeenCalledWith("e1", expect.anything());
+    expect(deleteMutate).toHaveBeenCalledWith({ id: "e1", confirm: undefined }, expect.anything());
     // Signature supposée : `closureDeletedToast(venue, planRegeneratedWithout?)`.
     expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(COCKPIT_TEXTS.closureDeletedToast("Mistral", "Vacances de mars"));
   });
 
   it("suppression sans plan régénéré sans le gymnase : toast « les séances reprennent le planning en vigueur »", async () => {
     const user = userEvent.setup();
-    deleteMutate.mockImplementation((_id: string, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
+    deleteMutate.mockImplementation((_vars: { id: string; confirm?: string }, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
     renderWithProviders(<VenueClosureCard />);
     await user.click(deleteButton());
     await user.click(within(confirmDialog()).getByRole("button", { name: "Supprimer" }));

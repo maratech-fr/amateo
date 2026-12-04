@@ -6,7 +6,6 @@ namespace App\Tests\CrossStack;
 
 use App\Controller\PublicHolidaysController;
 use App\Entity\Club;
-use App\Entity\Competition;
 use App\Entity\Fixture;
 use App\Entity\Season;
 use App\Entity\Sport;
@@ -20,8 +19,14 @@ use App\Enum\FixtureHomeAway;
 use App\Enum\FixturePlacementSource;
 use App\Enum\FixtureStatus;
 use App\Enum\SeasonStatus;
+use App\Matches\CompetitionRegistry;
+use App\Matches\FriendlyCompetitions;
+use App\Plans\PlanComposition;
 use App\Service\MatchPlacementPayloadBuilder;
 use App\Service\SeasonResolver;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
+use App\Tests\StagesFixturesTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -39,6 +44,8 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 #[Group('integration')]
 final class MatchPlacementContractSchemaTest extends KernelTestCase
 {
+    use CreatesPeopleAndPlacesTrait;
+    use StagesFixturesTrait;
     use TenantGucTrait;
 
     private const ENGINE_URL = 'http://engine:8000/place-matches';
@@ -192,7 +199,7 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
         [, $fixture, $club, $season, $builder, $venue] = $this->buildFromSeededClub();
         $em = self::getContainer()->get('doctrine.orm.entity_manager');
 
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setVenueId($venue->getId());
         $fixture->setKickoffTime(new DateTimeImmutable('15:30'));
         $fixture->setPlacementSource(FixturePlacementSource::SOLVER);
@@ -215,12 +222,13 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
     }
 
     /**
-     * NR P4-193 (§7.1 contrat backend↔engine) : un AMICAL (competitionId null)
-     * n'est jamais confié au solveur. Il n'est jamais TO_PLACE : non placé →
-     * ABSENT du payload ; placé et ancré → FIXED (son gymnase reste protégé) ;
-     * AWAY → footprint informatif comme un match de compétition. Un match de
-     * championnat, lui, reste TO_PLACE (inchangé). Si cette partition casse, le
-     * solveur se remet à déplacer/placer des amicaux.
+     * NR P4-193 (§7.1 contrat backend↔engine) : un AMICAL — un match d'une compétition
+     * AMICALE, « Amicaux » ou celle de la fédération (lot 7, PR 4a, Q6) — n'est jamais confié
+     * au solveur. Il n'est jamais TO_PLACE : non placé → ABSENT du payload ; placé et ancré →
+     * FIXED (son gymnase reste protégé) ; posé par le solveur → FIXED aussi (Q6 : il devient
+     * une ancre) ; AWAY → footprint informatif comme un match de compétition. Un match de
+     * championnat, lui, reste TO_PLACE (inchangé). Si cette partition casse, le solveur se
+     * remet à déplacer/placer des amicaux.
      */
     #[Group('phase1')]
     public function testFriendlyFixturesAreHandledApartFromCompetitionOnes(): void
@@ -231,11 +239,18 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
 
         $friendlyUnplaced = $this->makeFixture($em, $club, $season, $teamId, '2026-10-10', FixtureHomeAway::HOME);
         $friendlyPlaced = $this->makeFixture($em, $club, $season, $teamId, '2026-10-17', FixtureHomeAway::HOME);
-        $friendlyPlaced->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($friendlyPlaced, FixtureStatus::PLACED, new DateTimeImmutable);
         $friendlyPlaced->setVenueId($venue->getId());
         $friendlyPlaced->setKickoffTime(new DateTimeImmutable('15:30'));
         $friendlyPlaced->setPlacementSource(FixturePlacementSource::MANUAL);
         $friendlyAway = $this->makeFixture($em, $club, $season, $teamId, '2026-10-24', FixtureHomeAway::AWAY);
+        $federal = $this->federalFriendly($club, $season, $teamId);
+        $federalBySolver = $this->makeFixture($em, $club, $season, $teamId, '2026-10-31', FixtureHomeAway::HOME, $federal);
+        $this->stageFixture($federalBySolver, FixtureStatus::PLACED, new DateTimeImmutable);
+        $federalBySolver->setVenueId($venue->getId());
+        $federalBySolver->setKickoffTime(new DateTimeImmutable('15:30'));
+        $federalBySolver->setPlacementSource(FixturePlacementSource::SOLVER);
+        $federalUnplaced = $this->makeFixture($em, $club, $season, $teamId, '2026-11-07', FixtureHomeAway::HOME, $federal);
         $em->flush();
 
         $matches = $builder->build($club, $season->getId())['payload']['matches'];
@@ -256,6 +271,9 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
         // le radar calcule le trajet depuis l'entité, hors payload moteur.
         self::assertArrayNotHasKey('roundTripMinutes', $byId[$friendlyAway->getId()]);
         self::assertArrayNotHasKey('kickoffEstimated', $byId[$friendlyAway->getId()]);
+        // Amical de la fédération : posé par le solveur → ancre FIXED ; non placé → ABSENT (Q6).
+        self::assertSame('FIXED', $byId[$federalBySolver->getId()]['kind'] ?? null, 'un amical de la fédération posé par le solveur devient une ancre');
+        self::assertArrayNotHasKey($federalUnplaced->getId(), $byId, 'un amical de la fédération non placé ne va jamais au solveur');
         // Championnat (la rencontre seedée, UNPLACED) : TO_PLACE — inchangé.
         self::assertSame('TO_PLACE', $byId[$seededFixture->getId()]['kind'] ?? null);
     }
@@ -315,7 +333,7 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
     {
         [, $fixture, $club, $season, $builder, $venue] = $this->buildFromSeededClub();
         $em = self::getContainer()->get('doctrine.orm.entity_manager');
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setVenueId($venue->getId());
         $fixture->setKickoffTime(new DateTimeImmutable('10:00'));
         $fixture->setPlacementSource(FixturePlacementSource::MANUAL);
@@ -342,7 +360,7 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
         self::assertSame($venue->getId(), $match['importedVenueId'] ?? null);
         self::assertSame('15:10', $match['importedKickoff'] ?? null);
 
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setPlacementSource(FixturePlacementSource::SOLVER);
         $em->flush();
         $match = $builder->build($club, $season->getId())['payload']['matches'][0];
@@ -378,7 +396,7 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
         self::assertArrayNotHasKey('importedKickoff', $match, 'gymnase sans heure');
 
         $fixture->setKickoffTime(new DateTimeImmutable('15:00'));
-        $fixture->setStatus(FixtureStatus::PLACED, new DateTimeImmutable);
+        $this->stageFixture($fixture, FixtureStatus::PLACED, new DateTimeImmutable);
         $fixture->setPlacementSource(FixturePlacementSource::MANUAL);
         $em->flush();
         $match = $builder->build($club, $season->getId())['payload']['matches'][0];
@@ -424,18 +442,31 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
         $em->persist($opening);
     }
 
-    private function makeFixture(EntityManagerInterface $em, Club $club, Season $season, string $teamId, string $date, FixtureHomeAway $homeAway): Fixture
+    /** Un match de `$competitionId` ; sans compétition nommée, un amical de « Amicaux ». */
+    private function makeFixture(EntityManagerInterface $em, Club $club, Season $season, string $teamId, string $date, FixtureHomeAway $homeAway, ?string $competitionId = null): Fixture
     {
         $fixture = new Fixture;
         $fixture->setClubId($club->getId());
         $fixture->setSeasonId($season->getId());
         $fixture->setTeamId($teamId);
+        $fixture->setCompetitionId($competitionId ?? self::getContainer()->get(FriendlyCompetitions::class)->engageInDefault($club->getId(), $season->getId(), $teamId)->getId());
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway($homeAway);
         $fixture->setOpponentLabel('Amical');
         $em->persist($fixture);
 
         return $fixture;
+    }
+
+    /** Une compétition amicale de la fédération (« AMICAL PNM »), l'équipe engagée. */
+    private function federalFriendly(Club $club, Season $season, string $teamId): string
+    {
+        $registry = self::getContainer()->get(CompetitionRegistry::class);
+        $competition = $registry->create($club->getId(), $season->getId(), 'AMICAL PNM', CompetitionType::FRIENDLY);
+        $registry->engage($competition, $teamId);
+        self::getContainer()->get('doctrine.orm.entity_manager')->flush();
+
+        return $competition->getId();
     }
 
     /**
@@ -491,28 +522,22 @@ final class MatchPlacementContractSchemaTest extends KernelTestCase
         $team->setSportCategoryId($category->getId());
         $team->setPriorityTierId(3);
         $team->setName('SF3');
-        $team->setSessionsPerWeek(2);
         $team->setIsActive(true);
         $em->persist($team);
+        $em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
 
         // La rencontre seedée est un match de CHAMPIONNAT (competitionId non nul) :
         // un amical ne va plus au solveur (P4-193), il sortirait du payload et
         // viderait ce test — c'est la compétition qui prouve le kind TO_PLACE.
-        $competition = new Competition;
-        $competition->setClubId($club->getId());
-        $competition->setSeasonId($season->getId());
-        $competition->setTeamId($team->getId());
-        $competition->setName('D2-' . $uid);
-        $competition->setCompetitionType(CompetitionType::CHAMPIONSHIP);
-        $em->persist($competition);
+        $registry = self::getContainer()->get(CompetitionRegistry::class);
+        $competition = $registry->create($club->getId(), $season->getId(), 'D2-' . $uid, CompetitionType::CHAMPIONSHIP);
+        $registry->engage($competition, $team->getId());
 
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName('Mateo');
-        $venue->setSource('manual');
+        $venue = $this->newVenue($club->getId(), $season->getId(), 'Mateo');
         $em->persist($venue);
         $em->flush();
+        SeasonPlanOf::id(self::getContainer(), $season->getId());
 
         $window = new VenueMatchWindow;
         $window->setClubId($club->getId());

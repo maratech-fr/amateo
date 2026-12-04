@@ -19,12 +19,15 @@ use App\Entity\User;
 use App\Enum\FixtureHomeAway;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Repository\ConflictMailReceiptRepository;
 use App\Service\ConflictCoachMailing;
 use App\Service\ConflictMailingLock;
 use App\Service\SeasonResolver;
 use App\Service\SocleGuard;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesCompetitionsTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
 use App\Tests\TenantGucTrait;
 use App\Tests\Unit\Service\ConflictCoachMailBuilderTest;
 use App\Tests\Unit\Service\ConflictCoachMailingTest;
@@ -65,11 +68,16 @@ use Symfony\Component\Uid\Uuid;
 final class ConflictCoachMailApiTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesCompetitionsTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const string URL = '/api/fixtures/conflicts/mail-coaches';
 
     private const string PREVIEW_URL = '/api/fixtures/conflicts/mail-coaches/preview';
+
+    /** Le refus du contrôle central, écrit à la main. */
+    private const string MANAGER_ONLY = 'Cette action est réservée aux gestionnaires.';
 
     private KernelBrowser $client;
 
@@ -809,7 +817,11 @@ final class ConflictCoachMailApiTest extends WebTestCase
         self::assertResponseStatusCodeSame(403, 'l\'aperçu de l\'envoi reste réservé au gestionnaire');
     }
 
-    /** Un club de démonstration n'e-maille jamais un tiers : 403, message nommé, aucun mail. */
+    /**
+     * Un club de démonstration n'e-maille jamais un tiers : 403, message nommé, aucun mail. Le
+     * texte se lit en `detail` ou en `error` : le refus vient du contrôle central depuis le lot 2
+     * (PR 5), l'écran lit l'un ou l'autre.
+     */
     public function testDemoClubNeverMails(): void
     {
         $this->aiglons();
@@ -820,12 +832,12 @@ final class ConflictCoachMailApiTest extends WebTestCase
         $this->client->enableProfiler();
         $this->post();
         self::assertResponseStatusCodeSame(403);
-        self::assertSame('Envoi d\'e-mails indisponible en démonstration.', $this->json()['error'] ?? null);
+        self::assertSame('Envoi d\'e-mails indisponible en démonstration.', $this->json()['detail'] ?? $this->json()['error'] ?? null);
         self::assertQueuedEmailCount(0);
 
         $this->preview();
         self::assertResponseStatusCodeSame(403, 'l\'aperçu est refusé à la démo, comme l\'envoi');
-        self::assertSame('Envoi d\'e-mails indisponible en démonstration.', $this->json()['error'] ?? null);
+        self::assertSame('Envoi d\'e-mails indisponible en démonstration.', $this->json()['detail'] ?? $this->json()['error'] ?? null);
     }
 
     /** Sans planning de saison choisi, rien ne part : 409 du garde du socle, lu en `detail`. */
@@ -844,7 +856,12 @@ final class ConflictCoachMailApiTest extends WebTestCase
         self::assertSame(SocleGuard::SEASON_PLAN_REQUIRED_MESSAGE, $this->json()['detail'] ?? null);
     }
 
-    /** Saison archivée : 409 en lecture seule, AVANT le contrôle de rôle (même pour un Membre). */
+    /**
+     * Saison gelée à la main : le gestionnaire reçoit 409 « lecture seule » sur l'envoi et sur
+     * l'aperçu (sinon l'aperçu répondrait 200 sur une saison en lecture seule) ; le Membre, lui, est
+     * refusé par le contrôle central AVANT toute lecture de la saison : 403 et le message du
+     * contrôle (écart E2 voulu, PR 3b — jumeau : `ClubAccessListenerTest::testE2AMemberMailingCoachesOnAFrozenSeasonIsRefusedNot409`).
+     */
     public function testArchivedSeasonIsReadonly(): void
     {
         $this->aiglons();
@@ -860,33 +877,38 @@ final class ConflictCoachMailApiTest extends WebTestCase
         self::assertQueuedEmailCount(0);
 
         $this->post(as: $member);
-        self::assertResponseStatusCodeSame(409, 'le 409 du noyau passe avant le 403 du contrôleur');
+        self::assertResponseStatusCodeSame(403, 'le Membre est refusé par le contrôle central, avant la garde de saison');
+        self::assertSame(self::MANAGER_ONLY, $this->json()['detail'] ?? null);
+        self::assertQueuedEmailCount(0);
 
-        // Saison gelée À LA MAIN : l'aperçu refuse au même rang que l'envoi (409 avant le 403) —
-        // sinon il répondrait 200 sur une saison en lecture seule.
         $this->preview();
         self::assertResponseStatusCodeSame(409);
         self::assertSame('Cette saison est archivée — elle est en lecture seule.', $this->json()['detail'] ?? null);
         $this->preview(as: $member);
-        self::assertResponseStatusCodeSame(409, 'saison gelée : le 409 de l\'aperçu passe avant le 403 du Membre');
+        self::assertResponseStatusCodeSame(403, 'saison gelée : l\'aperçu reste refusé au Membre par le contrôle central');
+        self::assertSame(self::MANAGER_ONLY, $this->json()['detail'] ?? null);
     }
 
     /**
      * Saison archivée PAR LE CALENDRIER (une saison plus récente est en cours) : le garde du noyau
-     * refuse l'aperçu (GET compris) comme l'envoi, 409 avant le 403, même pour un Membre.
+     * refuse l'aperçu (GET compris) au gestionnaire en 409 « lecture seule » ; le Membre est refusé
+     * avant, par le contrôle central, en 403 (écart E2 voulu, PR 3b). La saison N-1 a son planning de
+     * saison en vigueur : sans lui, le module Matchs fermé répondrait le premier (409 du socle, écart
+     * E8 voulu, lot 2 PR 5 — `ClubAccessListenerTest::testE8EachClosedModuleFunctionOnAnArchivedSeasonAnswersTheSocle`).
      */
-    public function testACalendarArchivedSeasonRefusesThePreviewBeforeTheRole(): void
+    public function testACalendarArchivedSeasonRefusesThePreviewToTheManagerAndTheRoleToTheMember(): void
     {
         $this->aiglons();
         $member = $this->member('member');
         $this->scopeGucToClub($this->club->getId());
-        $past = $this->newSeason(SeasonResolver::seasonYear(new DateTimeImmutable('today')) - 1, false);
+        $past = $this->newSeason(SeasonResolver::seasonYear(new DateTimeImmutable('today')) - 1, true);
 
         $this->preview(season: $past);
         self::assertResponseStatusCodeSame(409);
         self::assertStringContainsString('lecture seule', (string) ($this->json()['detail'] ?? ''));
         $this->preview(season: $past, as: $member);
-        self::assertResponseStatusCodeSame(409, 'le 409 du noyau passe avant le 403 du contrôleur, aperçu compris');
+        self::assertResponseStatusCodeSame(403, 'le Membre est refusé par le contrôle central, avant la garde de saison');
+        self::assertSame(self::MANAGER_ONLY, $this->json()['detail'] ?? null);
     }
 
     /** Aucune saison résolue : 422 « Aucune saison sélectionnée. ». */
@@ -1066,8 +1088,8 @@ final class ConflictCoachMailApiTest extends WebTestCase
     private function coach(string $first, string $last, ?string $email): Coach
     {
         $this->scopeGucToClub($this->club->getId());
-        $coach = new Coach()->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setFirstName($first)->setLastName($last)->setEmail($email)->setIsActive(true);
+        $coach = $this->newCoach($this->club->getId(), $this->season->getId(), $first, $last)->setIsActive(true);
+        $this->managedCoach($coach)->setEmail($email);
         $this->em->persist($coach);
         $this->em->flush();
 
@@ -1093,8 +1115,10 @@ final class ConflictCoachMailApiTest extends WebTestCase
         $this->em->persist($category);
 
         $team = new Team()->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSportCategoryId($category->getId())->setPriorityTierId(3)->setName($name)->setSessionsPerWeek(2)->setIsActive(true);
+            ->setSportCategoryId($category->getId())->setPriorityTierId(3)->setName($name)->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         return $team;
@@ -1113,6 +1137,7 @@ final class ConflictCoachMailApiTest extends WebTestCase
         $fixture->setClubId($this->club->getId());
         $fixture->setSeasonId($this->season->getId());
         $fixture->setTeamId($team->getId());
+        $fixture->setCompetitionId($this->friendlyCompetitionIdFor($team->getId()));
         $fixture->setMatchDate(new DateTimeImmutable($date));
         $fixture->setHomeAway(FixtureHomeAway::HOME);
         $fixture->setOpponentLabel($opponent);

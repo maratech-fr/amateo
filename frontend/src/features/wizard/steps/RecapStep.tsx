@@ -24,7 +24,10 @@ import { WELLBEING_RULES } from "../lib/implicitRules";
 import { WizardStepLink } from "../WizardStepLink";
 
 import { SectionCountTitle, SummaryRow, TeamTierAccordion } from "./StructureSummary";
-import { useActiveTeams, useActiveVenues, useGridSlots, usePriorityTiers, useReservations, useSharedTrainingBlocks, useWizardCoachPlayers, useWizardCoaches, useWizardConstraints, useWizardTeamCoaches, useWizardTeams, useWizardTeamTags, useWizardVenues } from "../queries";
+import { useActiveTeams, useActiveVenues, useGridSlots, usePriorityTiers, useReservations, useSharedTrainingBlocks, useEntryConstraints, useWizardTeamTags } from "../queries";
+import { useCoaches, useCoachPlayers, useTeamCoaches } from "@/shared/structure/coaches";
+import { useTeams } from "@/shared/structure/teams";
+import { useVenues } from "@/shared/structure/venues";
 import { sharedGroupLabel } from "../lib/sharedTraining";
 import { WIZARD_TEXTS } from "../texts";
 import { useWizardStore } from "../store";
@@ -166,9 +169,9 @@ export function RecapStep() {
   // ACTIFS ; les équipes en pause restent visibles, BARRÉES, dans le détail dépliable —
   // le récap sert à vérifier ce qu'on va générer, y compris ce qu'on a mis en pause.
   // (Le `planId` vient de l'ancre plus bas ; l'ordre des hooks impose de la lire d'abord.)
-  const { data: coaches = [] } = useWizardCoaches();
-  const { data: coachPlayers = [] } = useWizardCoachPlayers();
-  const { data: teamCoaches = [] } = useWizardTeamCoaches();
+  const { data: coaches = [] } = useCoaches();
+  const { data: coachPlayers = [] } = useCoachPlayers();
+  const { data: teamCoaches = [] } = useTeamCoaches();
   const periodEntryId = useWizardStore((s) => (s.mode === "period" ? s.calendarEntryId : null));
   const periodAnchorEarly = usePeriodAnchor(periodEntryId);
   const layerPlanId = "period" === periodAnchorEarly.state ? periodAnchorEarly.planId : null;
@@ -184,8 +187,8 @@ export function RecapStep() {
   const { data: entryConflicts } = useEntryConflicts(periodEntryId);
   const { teams, pausedIds, layerRead: teamsRead } = useActiveTeams(layerPlanId);
   const { venues, disabledIds, layerRead: venuesRead } = useActiveVenues(layerPlanId, entryConflicts?.disabledVenueIds ?? [], entryConflicts?.fullyClosedVenueIds ?? []);
-  const { data: allTeams = [] } = useWizardTeams();
-  const { data: allVenues = [] } = useWizardVenues();
+  const { data: allTeams = [] } = useTeams();
+  const { data: allVenues = [] } = useVenues();
   const { data: slots = [] } = useGridSlots(layerPlanId);
   // P2-59 — union GENÈSES (datées de l'entrée) ∪ FAITS (datés de la mère), miroir de
   // `CalendarEntry::datedConstraintSourceIds()`. Read-only ici (le récap n'édite pas) : on ne
@@ -193,18 +196,18 @@ export function RecapStep() {
   // lira pour cette semaine. Une entrée RACINE n'a pas de mère (l'appel « faits » est coupé).
   const { data: recapEntry } = useCalendarEntry(periodEntryId);
   const motherEntryId = recapEntry?.parentEntryId ?? null;
-  const { data: genesisConstraints = [] } = useWizardConstraints(periodEntryId);
-  const factQuery = useWizardConstraints(motherEntryId, null !== motherEntryId);
+  const { data: genesisConstraints = [] } = useEntryConstraints(periodEntryId);
+  const factQuery = useEntryConstraints(motherEntryId, null !== motherEntryId);
   const factConstraints = useMemo(() => (null !== motherEntryId ? (factQuery.data ?? []) : []), [motherEntryId, factQuery.data]);
   const constraints = useMemo(() => [...genesisConstraints, ...factConstraints], [genesisConstraints, factConstraints]);
   // Les réservations pendent au PLAN (inv. 5, lot C3) — les contraintes, elles, restent
   // lues par l'entrée (elles décrivent le FAIT).
-  // `ready` faux = plan pas encore résolu : ne PAS lire, sinon on sert le socle.
-  const { data: reservations = [] } = useReservations(periodAnchorEarly.planId, anchorIsWritable(periodAnchorEarly));
-  // Mutualisation (P2-51) — même couche/garde que les réservations : en portée socle le provider
-  // renvoie socle ET périodes, on ne garde alors que le socle.
-  const { data: sharedBlocksAll = [] } = useSharedTrainingBlocks(periodAnchorEarly.planId, anchorIsWritable(periodAnchorEarly));
-  const sharedBlocks = null === layerPlanId ? sharedBlocksAll.filter((b) => null === b.schedulePlanId) : sharedBlocksAll;
+  // Période dont le plan n'est pas encore résolu : ne PAS lire, sinon on sert le planning de saison. Sans période
+  // nommée, le planning de saison est lu.
+  const layerReadable = null === periodEntryId || anchorIsWritable(periodAnchorEarly);
+  const { data: reservations = [] } = useReservations(periodAnchorEarly.planId, layerReadable);
+  // Mutualisation (P2-51) — même couche/garde que les réservations ; le serveur ne sert que les blocs du planning lu.
+  const { data: sharedBlocks = [] } = useSharedTrainingBlocks(periodAnchorEarly.planId, layerReadable);
   const { data: tiers = [] } = usePriorityTiers();
   const { data: tags = [] } = useWizardTeamTags();
   // D2/D3 (lot 2) — le verdict du récap est la source UNIQUE : blocages (`errors`), warnings du

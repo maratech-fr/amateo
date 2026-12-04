@@ -1,29 +1,19 @@
 import { useMemo, useState } from "react";
 import type { NavigateFunction } from "react-router";
 
-import type { SchedulePlan } from "@/features/cockpit/api";
 import { readFailed, readLoading } from "@/shared/lib/readState";
-import { useWizardStore } from "@/features/wizard/store";
 
-import { OverlaysExistError, type Schedule } from "../api";
-import { useReopenSchedule, useValidateImpact, useValidateSchedule } from "../queries";
-import { isSeasonPlanType } from "./versions";
+import { useValidateImpact, useValidateSchedule } from "../queries";
 
 /**
- * Validation et réouverture — le cœur du lifecycle : les états de la modale/des escalades 409, les
- * mutations, l'impact de dépointage et les fonctions `validate()` / `reopen()` (dont le passage en
- * mode période du wizard). Déplacement pur depuis la page, entrées en paramètres individuels.
+ * Validation — le cœur du lifecycle : l'état de la modale, la mutation, l'impact de dépointage et
+ * `validate()`. « Rouvrir » n'existe plus (lot 6) : la sortie de la version en vigueur est
+ * « Retravailler », porté par la page. Entrées en paramètres individuels.
  * ⚠ `actionBusy` est recomposé au CALL-SITE depuis les mutations retournées (deleteMutation et
  * regenerateFromMutation restent en page).
  */
-export function useValidateReopen(
-  validScheduleId: string | null,
-  displayed: Schedule | null,
-  allSchedulePlans: SchedulePlan[] | undefined,
-  navigate: NavigateFunction,
-) {
+export function useValidateReopen(validScheduleId: string | null, navigate: NavigateFunction) {
   const validateMutation = useValidateSchedule();
-  const reopenMutation = useReopenSchedule();
   const [validateOpen, setValidateOpen] = useState(false);
   // P2-52 — l'impact de dépointage de la validation, interrogé UNIQUEMENT quand la modale « Valider »
   // est ouverte (le geste est envisagé). N=0 → l'annonce ne s'affiche pas ; N>0 → le confirm gagne
@@ -39,84 +29,31 @@ export function useValidateReopen(
     }),
     [validateImpactQuery],
   );
-  // Reopening the baseline with period overlays → 409; confirm to delete them.
-  const [reopenOverlayCount, setReopenOverlayCount] = useState<number | null>(null);
-  // Q8bis (P2-63) — doléances des vacances à venir emportées avec la collecte, annoncées
-  // au même confirm que les plannings de période à refaire. 0 = rien à dire.
-  const [reopenWishCount, setReopenWishCount] = useState(0);
 
-  // Validating a non-baseline version with overlays → 409 escalation (same
-  // destructive idiom as reopen): confirm, then re-POST with the flag.
-  const [validateOverlayCount, setValidateOverlayCount] = useState<number | null>(null);
-  const [validateWishCount, setValidateWishCount] = useState(0);
-  const validate = (confirmDeleteOverlays?: boolean) => {
+  // Lot 5 — ce que la validation change par rapport au planning en vigueur, lu sur la même annonce, pour
+  // information : valider ne supprime aucun planning de période et n'exige aucun jeton (ADR-0008).
+  const announcement = useMemo(() => {
+    const data = validateImpactQuery.data;
+    return undefined === data ? null : { changes: data.changes ?? [], coachChanges: data.coachChanges ?? [] };
+  }, [validateImpactQuery.data]);
+  const validate = () => {
     if (!validScheduleId) {
       return;
     }
     validateMutation.mutate(
-      { id: validScheduleId, confirmDeleteOverlays },
+      { id: validScheduleId },
       {
         onSuccess: () => {
-          setValidateOverlayCount(null);
-          setValidateWishCount(0);
           setValidateOpen(false);
           // Validated → land on /planning, the screen of the version IN FORCE. Valider
           // est la SORTIE de l'espace de travail (l'étape Génération du wizard) : le socle
           // validé devient la version en vigueur, et /planning en porte le badge de statut
-          // et « Rouvrir » (symétrie stricte, 2026-08-20 — Valider ↔ Rouvrir).
+          // et « Retravailler » (lot 5).
           navigate("/planning");
         },
-        onError: (error) => {
-          if (error instanceof OverlaysExistError) {
-            setValidateOpen(false);
-            setValidateOverlayCount(error.count);
-            setValidateWishCount(error.coachWishCount);
-          }
-        },
       },
     );
   };
 
-  const reopen = (confirmDeleteOverlays?: boolean) => {
-    if (!validScheduleId) {
-      return;
-    }
-    reopenMutation.mutate(
-      { id: validScheduleId, confirmDeleteOverlays },
-      {
-        onSuccess: () => {
-          setReopenOverlayCount(null);
-          setReopenWishCount(0);
-          // RÈGLE : toute navigation vers /wizard DÉCLARE son mode — aucun héritage du mode
-          // ambiant du localStorage. Sans quoi rouvrir un overlay ouvrait la SAISON (ou la
-          // mauvaise période) : `jumpTo("generate")` SEUL laissait le mode persisté décider.
-          // On le dérive de la version rouverte : plan non-SEASON → mode période ancré sur SON
-          // entrée (schedulePlanId → plan → calendarEntryId) ; plan SEASON → mode saison.
-          const reopened = displayed; // === selectedSchedule ; `displayed` est en portée ici
-          const reopenedEntryId =
-            null !== reopened && !isSeasonPlanType(reopened.planType) && null !== reopened.schedulePlanId
-              ? ((allSchedulePlans ?? []).find((p) => p.id === reopened.schedulePlanId)?.calendarEntryId ?? null)
-              : null;
-          if (null !== reopenedEntryId) {
-            useWizardStore.getState().startPeriodMode(reopenedEntryId);
-          } else {
-            useWizardStore.getState().exitPeriodMode();
-          }
-          // Reopened to rework the plan → the wizard's generation step (mode already declared).
-          useWizardStore.getState().jumpTo("generate");
-          navigate("/wizard");
-        },
-        // Generic failures are toasted by the hook (unmount-safe); only the
-        // 409 escalation is UI state handled here.
-        onError: (error) => {
-          if (error instanceof OverlaysExistError) {
-            setReopenOverlayCount(error.count);
-            setReopenWishCount(error.coachWishCount);
-          }
-        },
-      },
-    );
-  };
-
-  return { validateOpen, setValidateOpen, reopenOverlayCount, setReopenOverlayCount, reopenWishCount, validateOverlayCount, setValidateOverlayCount, validateWishCount, validateMutation, reopenMutation, orphanImpact, validate, reopen };
+  return { validateOpen, setValidateOpen, validateMutation, orphanImpact, announcement, validate };
 }

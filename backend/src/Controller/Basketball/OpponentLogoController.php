@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller\Basketball;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\User;
 use App\Repository\OpponentDirectoryEntryRepository;
 use App\Service\Basketball\FfbbLogoFetcherInterface;
@@ -15,7 +18,6 @@ use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\AsController;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -43,6 +45,7 @@ use Symfony\Component\Routing\Attribute\Route;
  * (`MemberReadsAreSideEffectFreeTest`). Le logo arrivera au prochain affichage d'un gestionnaire.
  */
 #[AsController]
+#[ClubFunction(module: Module::MATCHES, audience: Audience::MEMBER)]
 final class OpponentLogoController extends AbstractController
 {
     /** TTL du marqueur d'échec (BCK-37) : un code dont le téléchargement a échoué n'est pas re-tenté pendant ce délai. */
@@ -87,9 +90,7 @@ final class OpponentLogoController extends AbstractController
     private function rehost(string $code): string|Response
     {
         // Seul un gestionnaire déclenche un téléchargement : un Membre n'appelle jamais l'extérieur.
-        try {
-            $this->managementAccessGuard->assertManager();
-        } catch (AccessDeniedHttpException) {
+        if (!$this->managementAccessGuard->isManager()) {
             return new Response('', Response::HTTP_NOT_FOUND);
         }
 

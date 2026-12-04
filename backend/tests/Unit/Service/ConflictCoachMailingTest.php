@@ -550,7 +550,7 @@ final class ConflictCoachMailingTest extends TestCase
 
     private function coach(string $first, string $last, ?string $email): Coach
     {
-        return new Coach()->setFirstName($first)->setLastName($last)->setEmail($email);
+        return new Coach()->setFirstName($first)->setLastName($last)->setEmail($email)->setClubId('club-1');
     }
 
     /** @return array<string, mixed> */

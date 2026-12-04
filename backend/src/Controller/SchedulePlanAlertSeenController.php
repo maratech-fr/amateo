@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Access\Audience;
+use App\Access\ClubFunction;
+use App\Access\Module;
 use App\Entity\Club;
 use App\Entity\SchedulePlan;
 use App\Service\ClubDay;
-use App\Service\ManagementAccessGuard;
 use App\Service\PeriodPlanAlertResolver;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\WriteTargetSeasonResolver;
@@ -25,9 +27,11 @@ use Throwable;
  * « J'ai vu » sur l'alerte d'un planning de période au radar (validé automatiquement / commencé
  * sans planning) : la vue vaut pour TOUT le club, datée du jour du club. Réservé aux gestionnaires
  * (403) ; un plan d'un autre club est introuvable (filtre tenant + RLS, 404) ; un type d'alerte
- * inconnu est refusé (422). SeasonScopedWriteInterface → 409 sur une saison archivée.
+ * inconnu est refusé (422). SeasonScopedWriteInterface → 409 sur une saison archivée. « La structure du club a changé »
+ * ne se voit pas : elle s'éteint par « Ne pas retravailler le planning » ou une version (son genre est refusé, 422).
  */
 #[AsController]
+#[ClubFunction(module: Module::PLANNING, audience: Audience::MANAGER)]
 final class SchedulePlanAlertSeenController extends AbstractController implements SeasonScopedWriteInterface
 {
     use ResolvesCurrentClubTrait;
@@ -35,7 +39,6 @@ final class SchedulePlanAlertSeenController extends AbstractController implement
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly RequestStack $requestStack,
-        private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly SchedulePlanProvisioner $schedulePlanProvisioner,
         private readonly WriteTargetSeasonResolver $writeTargetSeasonResolver,
         private readonly ClubDay $clubDay,
@@ -51,8 +54,6 @@ final class SchedulePlanAlertSeenController extends AbstractController implement
     #[Route('/api/schedule_plans/{id}/alert-seen', name: 'api_schedule_plan_alert_seen', methods: ['POST'])]
     public function __invoke(string $id, Request $request): JsonResponse
     {
-        $this->managementAccessGuard->assertManager();
-
         try {
             $plan = $this->entityManager->getRepository(SchedulePlan::class)->find($id);
         } catch (Throwable) {

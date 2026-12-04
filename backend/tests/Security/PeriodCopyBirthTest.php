@@ -7,6 +7,7 @@ namespace App\Tests\Security;
 use App\Entity\CalendarEntry;
 use App\Entity\Club;
 use App\Entity\ClubUser;
+use App\Entity\PlanVenue;
 use App\Entity\PriorityTier;
 use App\Entity\Reservation;
 use App\Entity\Schedule;
@@ -15,10 +16,8 @@ use App\Entity\Season;
 use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
-use App\Entity\TeamPeriodOverride;
 use App\Entity\User;
 use App\Entity\Venue;
-use App\Entity\VenuePeriodOverride;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
@@ -27,10 +26,12 @@ use App\Enum\LockOrigin;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\VenueDayState;
-use App\Enum\VenuePeriodMode;
+use App\Plans\PlanComposition;
 use App\Service\PeriodPlanTranscriber;
 use App\Service\SchedulePlanProvisioner;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\ProvisionsPeriodPlanTrait;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -64,6 +65,8 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class PeriodCopyBirthTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use ProvisionsPeriodPlanTrait;
     use TenantGucTrait;
 
@@ -224,7 +227,7 @@ final class PeriodCopyBirthTest extends WebTestCase
         $planId = $this->planIdOf($entry);
 
         // Rôle : un membre NON-management est refusé (403) avant tout effet.
-        $member = $this->member($club->getId(), 'editor');
+        $member = $this->member($club->getId(), 'member');
         $this->client->request('POST', '/api/schedule_plans/' . $planId . '/transcribe-from-socle', [], [], $this->headers($member, $club, $season));
         self::assertSame(403, $this->client->getResponse()->getStatusCode(), 'non-management → 403');
 
@@ -304,6 +307,7 @@ final class PeriodCopyBirthTest extends WebTestCase
             ->setStartTime(new DateTimeImmutable($start))
             ->setDurationMinutes(90)
             ->setLockLevel(LockLevel::NONE);
+        $this->ensureReferencedStructureOf($slot);
         $this->em->persist($slot);
     }
 
@@ -337,42 +341,37 @@ final class PeriodCopyBirthTest extends WebTestCase
         $reservation->setDayOfWeek($day);
         $reservation->setStartTime(new DateTimeImmutable($start));
         $reservation->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($reservation);
         $this->em->persist($reservation);
     }
 
     private function venueDayClosed(Club $club, Season $season, string $planId, Venue $venue, int $day): void
     {
-        $override = new VenuePeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setVenueId($venue->getId());
-        $override->setMode(null); // hérite : seule la journée masquée ferme
-        $override->setDayOverrides([$day => VenueDayState::CLOSED->value]);
-        $this->em->persist($override);
+        unset($club);
+        // hérite : seule la journée masquée ferme
+        $this->venueLineOf($season, $planId, $venue)->setDayOverrides([$day => VenueDayState::CLOSED->value]);
     }
 
     private function venueDisabled(Club $club, Season $season, string $planId, Venue $venue): void
     {
-        $override = new VenuePeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setVenueId($venue->getId());
-        $override->setMode(VenuePeriodMode::DISABLED);
-        $this->em->persist($override);
+        unset($club);
+        $this->venueLineOf($season, $planId, $venue)->setParticipating(false);
+    }
+
+    /** La ligne du gymnase dans le plan de période (lot 4, PR 3b), posée par la porte. */
+    private function venueLineOf(Season $season, string $planId, Venue $venue): PlanVenue
+    {
+        $composition = self::getContainer()->get(PlanComposition::class);
+        $composition->ensureLines($season->getId());
+
+        return $composition->venuesOf($planId)[$venue->getId()];
     }
 
     private function teamOverride(Club $club, Season $season, string $planId, Team $team, bool $active, ?int $sessionsPerWeek): void
     {
-        $override = new TeamPeriodOverride;
-        $override->setClubId($club->getId());
-        $override->setSeasonId($season->getId());
-        $override->setSchedulePlanId($planId);
-        $override->setTeamId($team->getId());
-        $override->setIsActive($active);
-        $override->setSessionsPerWeek($sessionsPerWeek);
-        $this->em->persist($override);
+        $override = self::getContainer()->get(PlanComposition::class)->lineOf($planId, $team->getId());
+        $override->setParticipating($active);
+        $override->setSessionsPerWeek($sessionsPerWeek ?? self::getContainer()->get(PlanComposition::class)->socleLinesOf([$team->getId()])[$team->getId()]->getSessionsPerWeek());
     }
 
     private function team(Club $club, Season $season, string $name): Team
@@ -383,9 +382,10 @@ final class PeriodCopyBirthTest extends WebTestCase
         $team->setSportCategoryId($this->category->getId());
         $team->setPriorityTierId(1);
         $team->setName($name . '-' . uniqid());
-        $team->setSessionsPerWeek(3);
         $team->setIsActive(true);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 3]]);
         $this->em->flush();
 
         return $team;
@@ -393,12 +393,7 @@ final class PeriodCopyBirthTest extends WebTestCase
 
     private function venue(Club $club, Season $season, string $name): Venue
     {
-        $venue = new Venue;
-        $venue->setClubId($club->getId());
-        $venue->setSeasonId($season->getId());
-        $venue->setName($name);
-        $venue->setSource('manual');
-        $venue->setCanSplit(false);
+        $venue = $this->newVenue($club->getId(), $season->getId(), $name)->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
 
@@ -473,6 +468,7 @@ final class PeriodCopyBirthTest extends WebTestCase
         $sport->setName('Basketball');
         $sport->setSlug('copy-' . $uid);
         $sport->setIsActive(true);
+        $this->ensureReferencedStructureOf($sport);
         $this->em->persist($sport);
         $this->em->flush();
 
@@ -482,6 +478,7 @@ final class PeriodCopyBirthTest extends WebTestCase
         $category->setName('U11');
         $category->setIsCustom(false);
         $category->setSortOrder(0);
+        $this->ensureReferencedStructureOf($category);
         $this->em->persist($category);
 
         $tier = $this->em->getRepository(PriorityTier::class)->find(1);
@@ -493,6 +490,7 @@ final class PeriodCopyBirthTest extends WebTestCase
             $tier->setColor('#FF0000');
             $tier->setOrToolsWeight(100);
             $tier->setDefaultMinSessions(2);
+            $this->ensureReferencedStructureOf($tier);
             $this->em->persist($tier);
         }
         $this->em->flush();

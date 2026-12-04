@@ -1,5 +1,5 @@
 import { Check, Route } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { useCanManage, useWorkingSeason } from "@/shared/session/queries";
 import { StatusPill } from "@/shared/components/ui/badge";
@@ -9,9 +9,10 @@ import { LoadErrorHint } from "@/shared/components/ui/load-error-hint";
 import { Select } from "@/shared/components/ui/select";
 import { isNeverMandatory } from "@/shared/lib/implicitRules";
 import { readState } from "@/shared/lib/readState";
+import type { RuleIntensity } from "@/shared/lib/ruleIntensity";
 import { cn } from "@/shared/lib/utils";
 
-import type { ImplicitRuleIntensity, ImplicitRuleKey, ImplicitRuleSetting, ImplicitRuleSettingPayload, VenueTravelRuleIntensity } from "../api";
+import type { ImplicitRuleKey, ImplicitRuleSetting, ImplicitRuleSettingPayload } from "../api";
 import { PRODUCT_RULES, WELLBEING_RULES, isWellbeingKey } from "../lib/implicitRules";
 import { IMPLICIT_RULES_TEXTS as T } from "../texts/implicitRules";
 import { useImplicitRuleSettings, useResetImplicitRuleSetting, useTravelRuleSetting, useUpdateImplicitRuleSetting, useUpdateTravelRuleSetting, useVenueTravelTimes } from "../queries";
@@ -39,19 +40,19 @@ import { useImplicitRuleSettings, useResetImplicitRuleSetting, useTravelRuleSett
  */
 /** Les trois crans d'intensité, libellés humains, dans l'ordre « Obligatoire · Souhaitée · Ignorée ».
  *  Les valeurs techniques (HARD/PREFERRED/OFF) restent celles du contrat — jamais affichées telles quelles. */
-const INTENSITY_CRANS: { value: ImplicitRuleIntensity; label: string }[] = [
+const INTENSITY_CRANS: { value: RuleIntensity; label: string }[] = [
   { value: "HARD", label: T.cranMandatory },
   { value: "PREFERRED", label: T.cranPreferred },
   { value: "OFF", label: T.cranIgnored },
 ];
 
-function cransFor(ruleKey: ImplicitRuleKey): { value: ImplicitRuleIntensity; label: string }[] {
+function cransFor(ruleKey: ImplicitRuleKey): { value: RuleIntensity; label: string }[] {
   return isNeverMandatory(ruleKey) ? INTENSITY_CRANS.filter((cran) => "HARD" !== cran.value) : INTENSITY_CRANS;
 }
 
 /** Le cran affiché : une règle jamais obligatoire servie HARD (son défaut non stocké) se lit Souhaitée,
  *  le moteur traitant les deux en un même objectif. */
-function displayedIntensity(setting: ImplicitRuleSetting): ImplicitRuleIntensity {
+function displayedIntensity(setting: ImplicitRuleSetting): RuleIntensity {
   return isNeverMandatory(setting.ruleKey) && "HARD" === setting.intensity ? "PREFERRED" : setting.intensity;
 }
 
@@ -89,7 +90,7 @@ function thresholdOf(setting: ImplicitRuleSetting): { field: "minRestDays" | "ma
  * plus, optionnellement, un seuil ; l'omettre le ferait retomber au défaut. On renvoie donc
  * toujours le seuil résolu de la règle (ou la nouvelle valeur quand c'est lui qu'on change).
  */
-function buildPayload(setting: ImplicitRuleSetting, intensity: ImplicitRuleIntensity, nextThreshold?: number): ImplicitRuleSettingPayload {
+function buildPayload(setting: ImplicitRuleSetting, intensity: RuleIntensity, nextThreshold?: number): ImplicitRuleSettingPayload {
   const threshold = thresholdOf(setting);
   const payload: ImplicitRuleSettingPayload = { intensity };
   if (null !== threshold) {
@@ -136,7 +137,7 @@ function WellbeingRuleRow({
   seasonSetting: ImplicitRuleSetting | null;
   readOnly: boolean;
   highlighted: boolean;
-  onIntensity: (setting: ImplicitRuleSetting, intensity: ImplicitRuleIntensity) => void;
+  onIntensity: (setting: ImplicitRuleSetting, intensity: RuleIntensity) => void;
   onThreshold: (setting: ImplicitRuleSetting, value: number) => void;
   onReset: (ruleKey: ImplicitRuleKey) => void;
 }) {
@@ -229,8 +230,8 @@ export function ProductRulesPanel() {
   );
 }
 
-const TRAVEL_INTENSITY_CRANS: { value: VenueTravelRuleIntensity; label: string }[] = [
-  { value: "MANDATORY", label: T.cranMandatory },
+const TRAVEL_INTENSITY_CRANS: { value: RuleIntensity; label: string }[] = [
+  { value: "HARD", label: T.cranMandatory },
   { value: "PREFERRED", label: T.cranPreferred },
   { value: "OFF", label: T.cranIgnored },
 ];
@@ -252,38 +253,45 @@ function clampMinutes(raw: string, bounds: { min: number; max: number }, fallbac
  * ⚠ Régime 1 (`.claude/rules/frontend.md`) : le front N'INVENTE aucune règle. L'ACTIVATION possible
  * est DÉRIVÉE serveur-side de la présence de matrice (`ScheduleConstraintBuilder` — ≥1 ligne) : cet
  * encart n'apparaît QUE si la matrice servie porte au moins une ligne. Le cran, le battement toléré
- * et le temps par défaut ne sont pas redérivés non plus — ils sont LUS du backend
- * (`venue_travel_rule_setting`, résolu défauts PREFERRED/20/20) et POSTÉS au choix du gestionnaire.
+ * et le temps par défaut ne sont pas redérivés non plus — ils sont LUS du backend (la règle du
+ * plan affiché, résolue défauts PREFERRED/20/20) et POSTÉS au choix du gestionnaire.
  *
  * Trois réglages (décision fondateur 2026-09-30) : le cran Obligatoire/Souhaitée/Ignorée, le
  * battement toléré (retranché du barème pour l'écart exigé) et le temps par défaut d'un couple sans
  * temps. Écriture management ; désactivé (lecture) sur une saison archivée, comme les règles
  * bien-être.
+ *
+ * Lot 9 : chaque planning a sa règle. `schedulePlanId` non-null (une période) : l'encart lit et règle
+ * celle de ce plan, et montre en repère celle du planning de saison ; `null` : le planning de saison.
  */
-export function TravelRuleNotice() {
+export function TravelRuleNotice({ schedulePlanId }: { schedulePlanId: string | null }) {
   const { data: matrix = [] } = useVenueTravelTimes();
   const hasMatrix = matrix.length > 0;
+  const periodMode = null !== schedulePlanId;
   // Le levier n'est lu QUE si une matrice existe (l'encart n'apparaît pas sinon) : `enabled`
   // évite une requête inutile chez un club sans matrice.
-  const settingQuery = useTravelRuleSetting(hasMatrix);
+  const settingQuery = useTravelRuleSetting(schedulePlanId, hasMatrix);
+  // La règle du planning de saison, en repère d'une période (même clé de cache hors période : aucun appel de plus).
+  const seasonQuery = useTravelRuleSetting(null, hasMatrix && periodMode);
   const update = useUpdateTravelRuleSetting();
   // Saison archivée OU Membre (consultation) : tout se lit, rien ne se règle.
   const canManage = useCanManage();
   const readOnly = true === useWorkingSeason()?.isReadonly || !canManage;
 
-  const intensity: VenueTravelRuleIntensity = settingQuery.data?.intensity ?? "PREFERRED";
+  const intensity: RuleIntensity = settingQuery.data?.intensity ?? "PREFERRED";
   const tolerance = settingQuery.data?.toleranceMinutes ?? 20;
   const defaultMinutes = settingQuery.data?.defaultMinutes ?? 20;
+  const season = periodMode ? seasonQuery.data : undefined;
 
   if (!hasMatrix) {
     return null;
   }
 
   const off = "OFF" === intensity;
-  const commit = (patch: Partial<{ intensity: VenueTravelRuleIntensity; toleranceMinutes: number; defaultMinutes: number }>) =>
-    update.mutate({ intensity, toleranceMinutes: tolerance, defaultMinutes, ...patch });
+  const commit = (patch: Partial<{ intensity: RuleIntensity; toleranceMinutes: number; defaultMinutes: number }>) =>
+    update.mutate({ intensity, toleranceMinutes: tolerance, defaultMinutes, ...patch, ...(null !== schedulePlanId ? { schedulePlanId } : {}) });
 
-  const applyIntensity = (next: VenueTravelRuleIntensity) => {
+  const applyIntensity = (next: RuleIntensity) => {
     if (next !== intensity) {
       commit({ intensity: next });
     }
@@ -342,6 +350,12 @@ export function TravelRuleNotice() {
           })}
         </div>
       </div>
+      {/* Le repère de la saison, collé au niveau qu'il compare (même style que les repères des règles de bien-être). */}
+      {undefined !== season ? (
+        <p className="text-xs italic text-muted-foreground">
+          {T.travelSeasonReference(TRAVEL_INTENSITY_CRANS.find((cran) => cran.value === season.intensity)?.label ?? season.intensity, season.toleranceMinutes, season.defaultMinutes)}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-end gap-4">
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -389,7 +403,16 @@ export function TravelRuleNotice() {
  * un diagnostic du planning) ouvre cet onglet — géré par `ConstraintsStep` —, surligne la règle
  * visée et l'amène à l'écran. Pas de titre de section : l'onglet le porte déjà.
  */
-export function WellbeingRulesPanel({ ruleTarget = null, schedulePlanId = null }: { ruleTarget?: string | null; schedulePlanId?: string | null }) {
+export function WellbeingRulesPanel({
+  ruleTarget = null,
+  schedulePlanId = null,
+  children = null,
+}: {
+  ruleTarget?: string | null;
+  schedulePlanId?: string | null;
+  /** Rendu sous la phrase de période (l'encart du trajet du plan affiché), au-dessus des règles. */
+  children?: ReactNode;
+}) {
   // PR2 — en période (`schedulePlanId` non-null) le panneau règle la COPIE du plan ; sinon la
   // saison (comportement historique). La portée entre dans les trois appels et dans le cache.
   const periodMode = null !== schedulePlanId;
@@ -426,7 +449,7 @@ export function WellbeingRulesPanel({ ruleTarget = null, schedulePlanId = null }
     requestAnimationFrame(() => el.scrollIntoView?.({ block: "center", behavior: "smooth" }));
   }, [ruleTarget, state]);
 
-  const applyIntensity = (setting: ImplicitRuleSetting, intensity: ImplicitRuleIntensity) => {
+  const applyIntensity = (setting: ImplicitRuleSetting, intensity: RuleIntensity) => {
     if (setting.intensity === intensity) {
       return;
     }
@@ -442,6 +465,7 @@ export function WellbeingRulesPanel({ ruleTarget = null, schedulePlanId = null }
       {periodMode ? (
         <p className="mb-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">{T.periodScope}</p>
       ) : null}
+      {children}
       <p className="mb-3 text-xs text-muted-foreground">{T.wellbeingIntro}</p>
 
       {"failed" === state ? (

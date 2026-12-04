@@ -99,17 +99,6 @@ final class PreSolvePreventionWarningsTest extends TestCase
         self::assertSame([], array_filter($found, static fn (string $w): bool => str_contains($w, 'aucun créneau : il ne servira')));
     }
 
-    /** Le gymnase IMPOSÉ de l'équipe n'offre rien : le placement est impossible, pas improbable. */
-    public function testATeamForcedIntoAnEmptyVenueIsFlagged(): void
-    {
-        $found = $this->warnings->detect($this->payload(
-            venues: [$this->venue('v1', 'Matéo', [1]), $this->venue('v2', 'Debarros', [])],
-            teams: [$this->team('t1', 'U13 F1', forcedVenueId: 'v2')],
-        ));
-
-        self::assertContains('U13 F1 est imposée dans un gymnase qui n\'a aucun créneau : elle ne pourra pas être placée.', $found);
-    }
-
     /** Ses jours autorisés ne croisent aucun créneau ouvert : même certitude, autre cause. */
     public function testATeamWhoseAllowedDaysMatchNoOpenSlotIsFlagged(): void
     {
@@ -610,25 +599,6 @@ final class PreSolvePreventionWarningsTest extends TestCase
             teams: [$this->team('t1', 'U11 A')],
             constraints: [
                 $this->dayRule('TEAM', 't1', ['forcedDays' => [2]]),
-                $this->facilityRule('t1', ['forcedVenueId' => 'v2']),
-            ],
-        ));
-
-        self::assertSame([], $found);
-    }
-
-    /**
-     * (c) PRÉCÉDENCE — le champ d'équipe l'emporte sur la contrainte FACILITY ({@see targeting.py}
-     * `_forced_venue_id`). Le champ pointe v1 (créneau le lundi), la contrainte v2 (pas de créneau
-     * lundi) : si le champ gagne, aucun bloqueur ; si la contrainte gagnait, un bloqueur.
-     */
-    public function testTeamFieldForcedVenueWinsOverConstraint(): void
-    {
-        $found = $this->warnings->detectBlockers($this->payload(
-            venues: [$this->venue('v1', 'Matéo', [1]), $this->venue('v2', 'Debarros', [2])],
-            teams: [$this->team('t1', 'U11 A', forcedVenueId: 'v1')],
-            constraints: [
-                $this->dayRule('TEAM', 't1', ['forcedDays' => [1]]),
                 $this->facilityRule('t1', ['forcedVenueId' => 'v2']),
             ],
         ));
@@ -1783,9 +1753,10 @@ final class PreSolvePreventionWarningsTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function team(string $id, string $name, int $sessions = 1, ?string $forcedVenueId = null): array
+    private function team(string $id, string $name, int $sessions = 1): array
     {
-        return ['id' => $id, 'name' => $name, 'sessionsPerWeek' => $sessions, 'forcedVenueId' => $forcedVenueId];
+        // La clé reste dans la demande, toujours nulle (lot 9, PR 6) : le gymnase imposé vient de la règle.
+        return ['id' => $id, 'name' => $name, 'sessionsPerWeek' => $sessions, 'forcedVenueId' => null];
     }
 
     /**

@@ -17,17 +17,19 @@ use App\Entity\SharedTrainingBlockTeam;
 use App\Entity\Team;
 use App\Entity\TeamCoach;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
+use App\Enum\RuleIntensity;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Enum\TeamCoachRole;
+use App\Plans\PlanComposition;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\Security\CoachDoubleBookingTest;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
@@ -54,6 +56,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -217,7 +220,7 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
     /** @param array{clubId: string, seasonId: string} $ctx */
     private function addMainCoach(array $ctx, string $firstName, string $teamName): void
     {
-        $coach = (new Coach)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setFirstName($firstName)->setLastName('Morel');
+        $coach = $this->newCoach($ctx['clubId'], $ctx['seasonId'], $firstName, 'Morel');
         $this->em->persist($coach);
         $this->em->flush();
         $team = $this->em->getRepository(Team::class)->findOneBy(['seasonId' => $ctx['seasonId'], 'name' => $teamName]);
@@ -229,12 +232,12 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
     /** @param array{clubId: string, seasonId: string} $ctx */
     private function makeCoachUnavailableFrom(array $ctx, string $firstName, string $from): void
     {
-        $coach = $this->em->getRepository(Coach::class)->findOneBy(['seasonId' => $ctx['seasonId'], 'firstName' => $firstName]);
+        $coach = $this->em->createQuery('SELECT c FROM App\Entity\Coach c WHERE c.seasonId = :season AND c.firstName = :first')->setParameters(['season' => $ctx['seasonId'], 'first' => $firstName])->getOneOrNullResult();
         self::assertInstanceOf(Coach::class, $coach);
         $constraint = new Constraint;
-        $constraint->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId']);
+        $constraint->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']));
         $constraint->setName('Indispo ' . $firstName)->setScope(ConstraintScope::COACH)->setScopeTargetId($coach->getId());
-        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(ConstraintRuleType::HARD);
+        $constraint->setFamily(ConstraintFamily::COACH_AVAILABILITY)->setRuleType(RuleIntensity::HARD);
         $constraint->setConfig(['unavailableDays' => [2], 'fromTime' => $from]);
         $constraint->setIsActive(true);
         $this->em->persist($constraint);
@@ -253,24 +256,26 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
         $repository = $this->em->getRepository(Team::class);
         $seniorsA = $repository->findOneBy(['seasonId' => $ctx['seasonId'], 'name' => 'Seniors A']);
         self::assertInstanceOf(Team::class, $seniorsA);
-        $seniorsC = (new Team)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Seniors C')->setSessionsPerWeek(1)
+        $seniorsC = (new Team)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setName('Seniors C')
             ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $this->em->persist($seniorsC);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($seniorsC->getSeasonId(), [$seniorsC->getId() => ['sessionsPerWeek' => 1]]);
         $this->em->flush();
         $this->addMainCoach($ctx, 'Bea', 'Seniors C');
 
         $reservationOfA = $this->em->getRepository(Reservation::class)->findOneBy(['teamId' => $seniorsA->getId()]);
         self::assertInstanceOf(Reservation::class, $reservationOfA);
-        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setTeamId($seniorsC->getId())
+        $this->em->persist((new Reservation)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setTeamId($seniorsC->getId())
             ->setVenueId($reservationOfA->getVenueId())->setDayOfWeek(2)
             ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
 
         if ($declaredGroup) {
-            $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setCommonSessions(1);
+            $block = (new SharedTrainingBlock)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setCommonSessions(1);
             $this->em->persist($block);
             $this->em->flush();
             foreach ([$seniorsA, $seniorsC] as $member) {
-                $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(null)->setBlockId($block->getId())->setTeamId($member->getId()));
+                $this->em->persist((new SharedTrainingBlockTeam)->setClubId($ctx['clubId'])->setSeasonId($ctx['seasonId'])->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $ctx['seasonId']))->setBlockId($block->getId())->setTeamId($member->getId()));
             }
         }
         $this->em->flush();
@@ -305,27 +310,29 @@ final class GenerationRefusesACoachInTwoPlacesTest extends WebTestCase
 
         $venues = [];
         foreach (['Gymnase Un', 'Gymnase Deux'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $venues[] = $venue;
         }
-        $coach = (new Coach)->setClubId($clubId)->setSeasonId($seasonId)->setFirstName('Ana')->setLastName('Berger');
+        $coach = $this->newCoach($clubId, $seasonId, 'Ana', 'Berger');
         $this->em->persist($coach);
         $this->em->flush();
 
         foreach (['Seniors A', 'Seniors B'] as $index => $name) {
-            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSessionsPerWeek(1)
+            $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)
                 ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
             $this->em->persist($team);
             $this->em->flush();
+            self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
+            $this->em->flush();
             $this->em->persist((new TeamCoach)->setClubId($clubId)->setSeasonId($seasonId)->setTeamId($team->getId())->setCoachId($coach->getId())->setRole(TeamCoachRole::MAIN));
-            $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setTeamId($team->getId())
+            $this->em->persist((new Reservation)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setTeamId($team->getId())
                 ->setVenueId($venues[$sameVenue ? 0 : $index]->getId())->setDayOfWeek(2)
                 ->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90));
         }
         // Une grille sous les réservations : sans elle, chacune serait orpheline et le refus viendrait d'ailleurs.
         foreach ($venues as $venue) {
-            $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setVenueId($venue->getId())
+            $this->em->persist((new VenueTrainingSlot)->setClubId($clubId)->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))->setVenueId($venue->getId())
                 ->setDayOfWeek(2)->setStartTime(new DateTimeImmutable('18:00'))->setDurationMinutes(90)->setCapacity(3));
         }
         $this->em->flush();

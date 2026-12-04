@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Behat;
 
+use Behat\Gherkin\Node\TableNode;
 use Behat\Hook\AfterScenario;
 use Behat\Step\Given;
 use Behat\Step\Then;
@@ -18,8 +19,11 @@ use RuntimeException;
  * son id (404 « introuvable » — jamais 403, l'existence n'est pas révélée), ni la supprimer ; même
  * cloison pour les occupations de ses gymnases (ni liste, ni lecture, ni modification, ni
  * suppression ; et ni pose ni déplacement d'une occupation dans un gymnase qui n'est pas le sien :
- * « Gymnase inconnu pour ce club. ») ; et qu'un membre sans rôle de gestion ne modifie rien, ni
- * équipe ni occupation (403, SEC-07).
+ * « Gymnase inconnu pour ce club. ») ; qu'une règle de planning ne vise jamais l'équipe, le coach ou le gymnase
+ * d'un autre club, ni l'équipe d'une saison passée du club (422 nommé par portée, rien d'écrit ni de déplacé — NR
+ * bloquant jumeau : `Security/ConstraintScopeTargetTenantIsolationTest`) ; et qu'un membre sans rôle de gestion ne modifie rien : chaque
+ * geste d'écriture du gestionnaire lui est refusé 403 avec son motif (SEC-07). Ce que le membre
+ * LIT et EXPORTE vit dans `un-membre-lit-le-gestionnaire-ecrit.feature` (MemberReadOnlyContext).
  *
  * Le second club et le membre simple sont SEMÉS en base (club + saison + gestionnaire pour l'un,
  * adhésion « membre » pour l'autre) plutôt que par le rail d'inscription : deux vrais tenants sous
@@ -80,7 +84,11 @@ final class TenantIsolationContext extends BaseContext
 
     private int $deleteStatus = 0;
 
-    private int $memberWriteStatus = 0;
+    // Règle de planning de l'autre club visant une cible interdite (lot 6, Restes A1).
+    private string $ruleTarget = '';
+
+    /** @var array{status: int, json: array<mixed>} */
+    private array $ruleResponse = ['status' => 0, 'json' => []];
 
     #[Given('le club de démonstration et un autre club, chacun connecté')]
     public function lesDeuxClubsConnectes(): void
@@ -172,7 +180,7 @@ final class TenantIsolationContext extends BaseContext
         $this->occupancyA = $id;
 
         // Ce que l'autre club voit / peut faire — mesuré une fois, asserté ensuite.
-        $list = $this->apiGet(\sprintf('venue_occupancies?venueId=%s', $this->venueA), $this->tokenB);
+        $list = $this->apiGet(\sprintf('venue_occupancies?venueId=%s&schedulePlanId=%s', $this->venueA, $this->seasonPlanIdFor($this->tokenB)), $this->tokenB);
         $this->occupancyListStatus = $list['status'];
         $this->occupancyVisibleToB = false;
         foreach ($this->members($list['json']) as $o) {
@@ -248,14 +256,46 @@ final class TenantIsolationContext extends BaseContext
         $this->assertUnknownVenue('déplacer une occupation dans le gymnase d\'un autre club', $moved, $message);
     }
 
-    #[When('ce membre tente de poser une occupation dans un gymnase du club')]
-    public function ceMembreTenteDePoserUneOccupation(): void
+    /**
+     * L'autre club crée une règle vers la cible interdite, ou corrige vers elle une règle qui visait son propre objet de
+     * même portée (semé dans sa saison en cours). « Sa saison passée » : une saison archivée de l'autre club, semée
+     * avec une équipe, que la requête (saison en cours) ne connaît pas.
+     */
+    #[When('/^l\'autre club (?P<geste>crée|corrige) une règle visant (?:l\'|le |son )(?P<objet>équipe|coach|gymnase) (?P<origine>du club de démonstration|de la saison passée)$/u')]
+    public function lautreClubVisePourUneRegle(string $geste, string $objet, string $origine): void
     {
-        // Corps VALIDE sur une plage libre (un membre lit tout) : c'est le refus de rôle (403) qu'on
-        // prouve, pas un 422 de forme ni de chevauchement.
-        $venue = $this->seasonVenueOfClubA();
-        $free = $this->plageLibre($this->memberToken, $venue, 60, [2, 1, 3, 4, 5, 6, 7]);
-        $this->memberWriteStatus = $this->poseOccupation($this->memberToken, $venue, $free['day'], $free['start'], 60, 'Écriture interdite')['status'];
+        $scope = ['équipe' => 'TEAM', 'coach' => 'COACH', 'gymnase' => 'FACILITY'][$objet];
+        $this->ruleTarget = 'du club de démonstration' === $origine
+            ? $this->objectOfClub($scope, $this->clubIdA)
+            : $this->seedPastSeasonTeamOfB();
+
+        if ('crée' === $geste) {
+            $this->ruleResponse = $this->apiPost('constraints', $this->ruleOf($scope, $this->ruleTarget), $this->tokenB);
+
+            return;
+        }
+
+        $own = $this->apiPost('constraints', $this->ruleOf($scope, $this->seedOwnObjectOfB($scope)), $this->tokenB);
+        $ruleId = $own['json']['id'] ?? null;
+        if (201 !== $own['status'] || !\is_string($ruleId) || '' === $ruleId) {
+            throw new RuntimeException(\sprintf('la règle de l\'autre club vers son propre objet a répondu %d (201 attendu) — %s', $own['status'], $this->messageDuRefus($own['json'])));
+        }
+        $this->ruleResponse = $this->apiPut(\sprintf('constraints/%s', $ruleId), $this->ruleOf($scope, $this->ruleTarget), $this->tokenB);
+    }
+
+    #[Then('/^la règle est refusée : « (?P<message>.+) »$/u')]
+    public function laRegleEstRefusee(string $message): void
+    {
+        $this->assertUnknownVenue('viser cette cible par une règle', $this->ruleResponse, $message);
+    }
+
+    #[Then('aucune règle de l\'autre club ne vise cette cible')]
+    public function aucuneRegleNeViseCetteCible(): void
+    {
+        $count = $this->dbalScalar(\sprintf('SELECT COUNT(*) AS behatval FROM "constraint" WHERE club_id=\'%s\' AND scope_target_id=\'%s\'', $this->clubIdB, $this->ruleTarget), admin: true);
+        if ('0' !== $count) {
+            throw new RuntimeException(\sprintf('%s règle(s) de l\'autre club visent la cible refusée — écrite à la création ou déplacée à la correction', $count));
+        }
     }
 
     #[Given('le club de démonstration et l\'un de ses membres sans rôle de gestion')]
@@ -277,27 +317,28 @@ final class TenantIsolationContext extends BaseContext
         $this->memberToken = $this->mintToken($email);
     }
 
-    #[When('ce membre tente de créer une équipe')]
-    public function ceMembreTenteDeCreerUneEquipe(): void
+    /**
+     * Chaque geste d'écriture du gestionnaire, tenté par un membre simple : refusé 403 ET avec son
+     * MESSAGE (un 403 sans le bon motif pourrait venir d'ailleurs — un crédit épuisé, une garde de
+     * démonstration). Les gestes qui visent un planning, une séance, une collecte, une équipe, une
+     * saison, une adhésion ou une invitation portent un identifiant inconnu : le contrôle central
+     * passe AVANT toute lecture (un Membre reçoit 403, jamais le 404 de la ligne absente), et s'il
+     * tombait, la réponse serait un 404, jamais une écriture sur le club de démonstration partagé. Le
+     * placement vise un week-end passé (rien à placer) pour la même raison.
+     */
+    #[Then('/^chacun de ces gestes lui est refusé \\(403\\), avec ce message :$/u')]
+    public function chacunDeCesGestesLuiEstRefuse(TableNode $table): void
     {
-        // Corps VALIDE (catégorie réelle) pour que la requête franchisse la validation du DTO et
-        // atteigne le gate de rôle : c'est le refus MANAGEMENT (403) qu'on veut prouver, pas un 422
-        // de forme. Un membre lit tout, donc il peut lire les catégories.
-        $categories = $this->apiGet('sport_categories', $this->memberToken);
-        $category = $this->members($categories['json'])[0]['id'] ?? null;
-        if (!\is_string($category) || '' === $category) {
-            throw new RuntimeException('aucune catégorie sportive lisible par le membre');
+        $failures = [];
+        foreach ($table->getColumnsHash() as $row) {
+            $response = $this->memberAttempts($row['geste']);
+            $served = $this->refusalText($response['json']);
+            if (403 !== $response['status'] || $served !== $row['message']) {
+                $failures[] = \sprintf('« %s » : %d « %s » (attendu 403 « %s »)', $row['geste'], $response['status'], $served, $row['message']);
+            }
         }
-
-        $result = $this->apiPost('teams', ['name' => 'Écriture interdite', 'sportCategoryId' => $category, 'priorityTierId' => 1, 'sessionsPerWeek' => 1], $this->memberToken);
-        $this->memberWriteStatus = $result['status'];
-    }
-
-    #[Then('la modification lui est refusée')]
-    public function laModificationLuiEstRefusee(): void
-    {
-        if (403 !== $this->memberWriteStatus) {
-            throw new RuntimeException(\sprintf('un membre sans rôle de gestion aurait dû se voir refuser l\'écriture (403), obtenu %d', $this->memberWriteStatus));
+        if ([] !== $failures) {
+            throw new RuntimeException("un membre sans rôle de gestion n'est pas refusé comme attendu :\n" . implode("\n", $failures));
         }
     }
 
@@ -310,7 +351,7 @@ final class TenantIsolationContext extends BaseContext
     public function nettoyer(): void
     {
         if ('' !== $this->teamA && '' !== $this->tokenA) {
-            $this->apiDelete(\sprintf('teams/%s', $this->teamA), $this->tokenA);
+            $this->apiDeleteConfirmed('teams', $this->teamA, $this->tokenA);
         }
 
         // Occupations : celle de l'autre club par son propre jeton, puis toutes celles posées par le
@@ -320,7 +361,7 @@ final class TenantIsolationContext extends BaseContext
         }
         $this->retireOccupationsPosees($this->tokenA);
         if ('' !== $this->venueB) {
-            $this->apiDelete(\sprintf('venues/%s', $this->venueB), $this->tokenB);
+            $this->apiDeleteConfirmed('venues', $this->venueB, $this->tokenB);
             $this->dbalExec(\sprintf('DELETE FROM venue WHERE id=\'%s\'', $this->venueB), admin: true);
         }
         if ('' !== $this->clubIdB) {
@@ -333,6 +374,11 @@ final class TenantIsolationContext extends BaseContext
         }
 
         if ('' !== $this->clubIdB) {
+            // Règles de planning et objets semés de l'autre club (Restes A1), avant sa saison.
+            // Lignes de plan d'abord : elles tiennent l'équipe et le gymnase par clé étrangère.
+            foreach (['"constraint"', 'plan_team', 'plan_venue', 'team', 'coach', 'venue'] as $table) {
+                $this->dbalExec(\sprintf('DELETE FROM %s WHERE club_id=\'%s\'', $table, $this->clubIdB), admin: true);
+            }
             $this->dbalExec(\sprintf('DELETE FROM club_user WHERE club_id=\'%s\'', $this->clubIdB), admin: true);
             $this->dbalExec(\sprintf('DELETE FROM season WHERE club_id=\'%s\'', $this->clubIdB), admin: true);
             $this->dbalExec(\sprintf('DELETE FROM club WHERE id=\'%s\'', $this->clubIdB), admin: true);
@@ -374,9 +420,104 @@ final class TenantIsolationContext extends BaseContext
             ),
             admin: true,
         );
+        // Une saison naît avec son plan de saison (lot 4) : le socle de l'autre club se lit sur lui.
+        $this->dbalExec(
+            \sprintf(
+                'INSERT INTO schedule_plan (id, version, created_at, updated_at, club_id, season_id, type, name, start_date, end_date, last_version_number)'
+                . ' VALUES (gen_random_uuid(), 1, now(), now(), \'%s\', \'%s\', \'SEASON\', \'Planning de la saison fonctionnelle\', \'%s\', \'%s\', 0)',
+                $this->clubIdB,
+                $this->seasonIdB,
+                $seasonStart,
+                $seasonEnd,
+            ),
+            admin: true,
+        );
         $this->insertUser($this->userIdB, $email);
         $this->insertMembership($this->userIdB, $this->clubIdB, 'admin');
         $this->tokenB = $this->mintToken($email);
+    }
+
+    /**
+     * Une règle de la portée, la plus simple que le solveur lise, vers la cible donnée.
+     *
+     * @return array<string, mixed>
+     */
+    private function ruleOf(string $scope, string $target): array
+    {
+        return ['name' => 'Règle visant une cible (fonctionnel)', 'scope' => $scope, 'scopeTargetId' => $target, 'isActive' => true] + match ($scope) {
+            'TEAM' => ['family' => 'TIME', 'ruleType' => 'HARD', 'config' => ['minStartTime' => '20:00']],
+            'COACH' => ['family' => 'COACH_AVAILABILITY', 'ruleType' => 'HARD', 'config' => ['unavailableDays' => [5]]],
+            default => ['family' => 'FACILITY', 'ruleType' => 'PREFERRED', 'config' => ['minAtVenueCount' => 1]],
+        };
+    }
+
+    /** Une équipe, un coach ou un gymnase du club donné, lu en base. */
+    private function objectOfClub(string $scope, string $clubId): string
+    {
+        $table = ['TEAM' => 'team', 'COACH' => 'coach', 'FACILITY' => 'venue'][$scope];
+        $id = $this->dbalScalar(\sprintf('SELECT id AS behatval FROM %s WHERE club_id=\'%s\' ORDER BY id LIMIT 1', $table, $clubId), admin: true);
+        if (1 !== preg_match('/^[0-9a-f-]{36}$/i', $id)) {
+            throw new RuntimeException(\sprintf('aucune ligne %s pour le club de démonstration — la base est-elle seedée ?', $table));
+        }
+
+        return $id;
+    }
+
+    /** L'équipe, le coach ou le gymnase de l'autre club, semé dans sa saison en cours. */
+    private function seedOwnObjectOfB(string $scope): string
+    {
+        return $this->seedObjectOfB($scope, $this->seasonIdB);
+    }
+
+    /** Une saison archivée de l'autre club, finie avant sa saison en cours, et son équipe. */
+    private function seedPastSeasonTeamOfB(): string
+    {
+        $pastSeasonId = $this->uuid();
+        $this->dbalExec(
+            \sprintf(
+                'INSERT INTO season (id, created_at, updated_at, club_id, name, start_date, end_date, status, transition_data)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'Saison passée fonctionnelle\', \'%s\', \'%s\', \'archived\', \'{}\')',
+                $pastSeasonId,
+                $this->clubIdB,
+                date('Y-m-d', (int) strtotime('-405 days')),
+                date('Y-m-d', (int) strtotime('-45 days')),
+            ),
+            admin: true,
+        );
+
+        return $this->seedObjectOfB('TEAM', $pastSeasonId);
+    }
+
+    private function seedObjectOfB(string $scope, string $seasonId): string
+    {
+        $id = $this->uuid();
+        $sql = match ($scope) {
+            'TEAM' => \sprintf(
+                'INSERT INTO team (id, created_at, updated_at, club_id, season_id, name, is_active, priority_tier_id, sport_category_id)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'%s\', \'Équipe de l\'\'autre club\', true, 1, (SELECT sport_category_id FROM team WHERE club_id=\'%s\' LIMIT 1))',
+                $id,
+                $this->clubIdB,
+                $seasonId,
+                $this->clubIdA,
+            ),
+            'COACH' => \sprintf(
+                'INSERT INTO coach (id, created_at, updated_at, club_id, season_id, first_name, last_name, is_active, is_employee)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'%s\', \'Anna\', \'Autreclub\', true, false)',
+                $id,
+                $this->clubIdB,
+                $seasonId,
+            ),
+            default => \sprintf(
+                'INSERT INTO venue (id, created_at, updated_at, club_id, season_id, name, is_active, source)'
+                . ' VALUES (\'%s\', now(), now(), \'%s\', \'%s\', \'Gymnase de l\'\'autre club\', true, \'manual\')',
+                $id,
+                $this->clubIdB,
+                $seasonId,
+            ),
+        };
+        $this->dbalExec($sql, admin: true);
+
+        return $id;
     }
 
     /** Un gymnase de la saison du club de démonstration qui porte des créneaux de saison (pointage). */
@@ -386,7 +527,7 @@ final class TenantIsolationContext extends BaseContext
             \sprintf(
                 'SELECT s.venue_id AS behatval FROM venue_training_slot s'
                 . ' JOIN schedule_plan p ON p.club_id = s.club_id AND p.season_id = s.season_id AND p.type = \'SEASON\''
-                . ' WHERE s.club_id = \'%s\' AND s.schedule_plan_id IS NULL ORDER BY s.venue_id LIMIT 1',
+                . ' WHERE s.club_id = \'%s\' AND s.schedule_plan_id IN (SELECT id FROM schedule_plan WHERE type = \'SEASON\') ORDER BY s.venue_id LIMIT 1',
                 $this->clubIdA,
             ),
             admin: true,
@@ -450,6 +591,77 @@ final class TenantIsolationContext extends BaseContext
         $members = $json['member'] ?? $json;
 
         return array_values(array_filter(\is_array($members) ? $members : [], 'is_array'));
+    }
+
+    /** @return array{status: int, json: array<mixed>} */
+    private function memberAttempts(string $gesture): array
+    {
+        $unknown = $this->uuid();
+
+        return match ($gesture) {
+            'créer une équipe' => $this->apiPost('teams', ['name' => 'Écriture interdite', 'sportCategoryId' => $this->memberReadableCategory(), 'priorityTierId' => 1, 'sessionsPerWeek' => 1], $this->memberToken),
+            'poser une occupation dans un gymnase du club' => $this->memberPosesOccupation(),
+            'générer un planning' => $this->apiPost(\sprintf('schedules/%s/generate', $unknown), [], $this->memberToken),
+            'régénérer un planning' => $this->apiPost(\sprintf('schedules/%s/regenerate', $unknown), [], $this->memberToken),
+            'combler un planning de période' => $this->apiPost(\sprintf('schedules/%s/fill', $unknown), [], $this->memberToken),
+            'valider un planning' => $this->apiPost(\sprintf('schedules/%s/validate', $unknown), [], $this->memberToken),
+            'retravailler un planning' => $this->apiPost(\sprintf('schedules/%s/rework', $unknown), [], $this->memberToken),
+            'verrouiller une séance' => $this->apiPost(\sprintf('schedule-slots/%s/manual-edit/lock', $unknown), ['lockLevel' => 'HARD'], $this->memberToken),
+            'placer les matchs' => $this->apiPost('fixtures/place', ['from' => '2020-01-04', 'to' => '2020-01-05'], $this->memberToken),
+            'importer les rencontres' => $this->apiPost('fixtures/import', [], $this->memberToken),
+            'importer des équipes' => $this->apiPost(\sprintf('clubs/%s/import-teams', $this->clubIdA), [], $this->memberToken),
+            'modifier une équipe' => $this->apiPut(\sprintf('teams/%s', $unknown), ['name' => 'Écriture interdite'], $this->memberToken),
+            'préparer la saison suivante' => $this->apiPost(\sprintf('seasons/%s/transition', $unknown), [], $this->memberToken),
+            'désactiver un membre' => $this->apiPost(\sprintf('memberships/%s/deactivate', $unknown), [], $this->memberToken),
+            'révoquer une invitation' => $this->apiDelete(\sprintf('invitations/%s', $unknown), $this->memberToken),
+            'exporter les données du club' => $this->apiGet('club/export', $this->memberToken),
+            'envoyer les conflits aux coachs' => $this->apiPost('fixtures/conflicts/mail-coaches', [], $this->memberToken),
+            'lancer une collecte de doléances' => $this->apiPost(\sprintf('coach_wish_campaigns/%s/send-links', $unknown), [], $this->memberToken),
+            'régler l\'horloge simulée' => $this->apiPost('club/clock', ['date' => '2027-01-04'], $this->memberToken),
+            default => throw new RuntimeException(\sprintf('geste « %s » inconnu du scénario', $gesture)),
+        };
+    }
+
+    /** Corps VALIDE (catégorie réelle) : c'est le refus de rôle qu'on prouve, pas un 422 de forme. */
+    private function memberReadableCategory(): string
+    {
+        $categories = $this->apiGet('sport_categories', $this->memberToken);
+        $category = $this->members($categories['json'])[0]['id'] ?? null;
+        if (!\is_string($category) || '' === $category) {
+            throw new RuntimeException('aucune catégorie sportive lisible par le membre');
+        }
+
+        return $category;
+    }
+
+    /**
+     * Corps VALIDE sur une plage libre (un membre lit tout) : c'est le refus de rôle qu'on prouve,
+     * pas un 422 de forme ni de chevauchement.
+     *
+     * @return array{status: int, json: array<mixed>}
+     */
+    private function memberPosesOccupation(): array
+    {
+        $venue = $this->seasonVenueOfClubA();
+        $free = $this->plageLibre($this->memberToken, $venue, 60, [2, 1, 3, 4, 5, 6, 7]);
+
+        return $this->poseOccupation($this->memberToken, $venue, $free['day'], $free['start'], 60, 'Écriture interdite');
+    }
+
+    /**
+     * Le motif d'un refus, où que la route le range : violations (API Platform), `detail`
+     * (exception HTTP) ou `error` (réponse JSON écrite par le contrôleur).
+     *
+     * @param array<mixed> $json
+     */
+    private function refusalText(array $json): string
+    {
+        $text = $this->messageDuRefus($json);
+        if ('' !== $text) {
+            return $text;
+        }
+
+        return \is_string($json['error'] ?? null) ? $json['error'] : '';
     }
 
     private function uuid(): string

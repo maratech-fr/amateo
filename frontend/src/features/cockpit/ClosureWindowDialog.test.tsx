@@ -69,25 +69,11 @@ const STARTED_PLAN = { ...PLAN, startDate: "2026-10-20", minEndDate: "2026-11-01
 const PREVIEW = {
   token: "tok-1",
   summary: "4 plannings, 1 pause de vacances.",
-  futurePlansWarning: false,
   effects: [
     { kind: "convert", startDate: "2026-08-31", endDate: "2026-10-11", label: "Planning de la fermeture conservé du 31 août au 11 octobre." },
     { kind: "birth_copy", startDate: "2026-10-12", endDate: "2026-10-17", label: "Nouveau planning repris du 12 au 17 octobre." },
     { kind: "holiday_pause", startDate: "2026-10-19", endDate: "2026-10-31", label: "Pause pendant les vacances de la Toussaint." },
     { kind: "birth_copy", startDate: "2026-11-02", endDate: "2026-12-18", label: "Nouveau planning repris du 2 novembre au 18 décembre." },
-  ],
-};
-
-const PREVIEW_WITH_WARNING = { ...PREVIEW, token: "tok-warn", futurePlansWarning: true };
-
-// Raccourcissement : au moins un plan DISPARAÎT (kind vanish) → « Confirmer » devient destructif.
-const PREVIEW_VANISH = {
-  token: "tok-vanish",
-  summary: "1 planning supprimé.",
-  futurePlansWarning: false,
-  effects: [
-    { kind: "convert", startDate: "2026-08-31", endDate: "2026-10-11", label: "Planning de la fermeture conservé du 31 août au 11 octobre." },
-    { kind: "vanish", startDate: "2026-11-02", endDate: "2026-12-18", label: "Le planning du 2 novembre au 18 décembre est supprimé." },
   ],
 };
 
@@ -180,15 +166,6 @@ describe("ClosureWindowDialog — annonce avant d'appliquer", () => {
 
     const section = screen.getByRole("region", { name: /Ce qui va changer/i });
     expect(within(section).getByText(PREVIEW.effects[0].label)).toBeInTheDocument();
-  });
-
-  it("affiche un bandeau quand des plans FUTURS seraient balayés (futurePlansWarning servi)", async () => {
-    const user = userEvent.setup();
-    open();
-    await loadPreview(user, PREVIEW_WITH_WARNING);
-    // NoticeBanner → un role status/alert OU un bandeau d'information ; on exige au moins qu'un avis
-    // distinct du résumé apparaisse (le texte précis vient du serveur/texts, pas recopié ici).
-    expect(screen.getByText(/futur|balay|valid|rouvr/i)).toBeInTheDocument();
   });
 });
 
@@ -293,15 +270,6 @@ describe("ClosureWindowDialog — « Confirmer » n'applique QUE l'aperçu vu", 
 
     const msg = await screen.findByText("La fenêtre sort de la saison.");
     expect(msg.closest("[aria-live]"), "le refus 422 s'annonce dans la région live").not.toBeNull();
-  });
-
-  // Raccourcir = au moins un plan DISPARAÎT (kind vanish) → « Confirmer » prend la variante destructive.
-  it("rend « Confirmer » destructif quand l'aperçu supprime un plan (raccourcissement)", async () => {
-    const user = userEvent.setup();
-    open();
-    await loadPreview(user, PREVIEW_VANISH, "2026-11-20");
-    const confirm = screen.getByRole("button", { name: "Confirmer" });
-    expect(confirm.className).toMatch(/destructive/);
   });
 
   /**

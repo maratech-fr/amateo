@@ -14,7 +14,6 @@ use App\Entity\Sport;
 use App\Entity\SportCategory;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\LockLevel;
 use App\Enum\ScheduleStatus;
@@ -23,6 +22,8 @@ use App\Exception\DurationMismatchException;
 use App\Exception\ScheduleGenerationInProgressException;
 use App\Exception\SlotUnavailableException;
 use App\Exception\TeamAlreadyAtCaseException;
+use App\Plans\PlanComposition;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\EngineClient;
 use App\Service\MoveSlotService;
@@ -33,6 +34,9 @@ use App\Service\SchedulePlanProvisioner;
 use App\Service\ScheduleProgressPublisher;
 use App\Service\TeamCaseOccupancyGuard;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\CreatesReferencedStructureTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -76,6 +80,8 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 final class SlotPlacementVerdictTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private const string ACCEPT = '{"valid":true,"violations":[],"metrics":{"solver_version":"cp-sat","nb_variables":0,"nb_constraints":0,"wall_time_ms":0}}';
@@ -383,6 +389,7 @@ final class SlotPlacementVerdictTest extends WebTestCase
             ->setDayOfWeek(4)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '20:00'))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($other, withPlanLines: true);
         $this->em->persist($other);
         $this->em->flush();
         $before = $this->countSlots($ctx['scheduleId']);
@@ -419,6 +426,7 @@ final class SlotPlacementVerdictTest extends WebTestCase
             new NullLogger,
             new TeamCaseOccupancyGuard($this->em),
             $container->get(PeriodConstraintSelector::class),
+            $container->get(SoclePlan::class),
         );
     }
 
@@ -458,42 +466,48 @@ final class SlotPlacementVerdictTest extends WebTestCase
 
         $venueIds = [];
         foreach (['Gymnase Un', 'Gymnase Deux'] as $name) {
-            $venue = (new Venue)->setClubId($clubId)->setSeasonId($seasonId)->setName($name)->setSource('manual');
+            $venue = $this->newVenue($clubId, $seasonId, $name);
             $this->em->persist($venue);
             $this->em->flush();
             $venueIds[] = $venue->getId();
         }
 
         // La fenêtre de gymnase cible : venue2, jour 4, 20:00, 90 min (schedulePlanId null = plan de
-        // base, exactement ce que `buildForClubSeason` charge). C'est ELLE qui fixe la durée d'un
+        // base, exactement ce que `buildForPlan` charge). C'est ELLE qui fixe la durée d'un
         // placement — le client ne peut pas l'imposer.
         $window = (new VenueTrainingSlot)
             ->setClubId($clubId)
-            ->setSeasonId($seasonId)
+            ->setSeasonId($seasonId)->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $seasonId))
             ->setVenueId($venueIds[1])
             ->setDayOfWeek(4)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', '20:00'))
             ->setDurationMinutes(self::WINDOW_DURATION)
             ->setCapacity(1);
+        $this->ensureReferencedStructureOf($window, withPlanLines: true);
         $this->em->persist($window);
         $this->em->flush();
 
         $sport = (new Sport)->setName('Basketball')->setSlug('bball-' . strtolower($suffix))->setIsActive(true);
+        $this->ensureReferencedStructureOf($sport, withPlanLines: true);
         $this->em->persist($sport);
         $this->em->flush();
         $category = (new SportCategory)->setClubId($clubId)->setSportId($sport->getId())->setName('U13')->setIsCustom(false)->setSortOrder(0);
+        $this->ensureReferencedStructureOf($category, withPlanLines: true);
         $this->em->persist($category);
         $this->em->flush();
 
         $tier = $this->em->getRepository(PriorityTier::class)->find(1);
         if (!$tier instanceof PriorityTier) {
             $tier = (new PriorityTier)->setId(1)->setLabel('S')->setName('Senior')->setColor('#FF0000')->setOrToolsWeight(100)->setDefaultMinSessions(2);
+            $this->ensureReferencedStructureOf($tier, withPlanLines: true);
             $this->em->persist($tier);
             $this->em->flush();
         }
 
-        $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName('U13')->setSessionsPerWeek(2);
+        $team = (new Team)->setClubId($clubId)->setSeasonId($seasonId)->setSportCategoryId($category->getId())->setPriorityTierId($tier->getId())->setName('U13');
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 2]]);
         $this->em->flush();
 
         $schedule = (new Schedule)->setClubId($clubId)->setSeasonId($seasonId)->setName('Plan')->setStatus(ScheduleStatus::COMPLETED)->setScore(80);
@@ -523,6 +537,7 @@ final class SlotPlacementVerdictTest extends WebTestCase
             ->setDayOfWeek($day)
             ->setStartTime(DateTimeImmutable::createFromFormat('!H:i', $startHi))
             ->setDurationMinutes(90);
+        $this->ensureReferencedStructureOf($slot, withPlanLines: true);
         $this->em->persist($slot);
         $this->em->flush();
 

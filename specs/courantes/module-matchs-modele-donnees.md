@@ -20,9 +20,26 @@ vigueur, il n'a rien à comparer.
 
 ### Entités season-scoped (tenant, RLS)
 
-- **`Competition`** (`teamId`, `name` = code/division FBI, `competitionType`
-  `CHAMPIONSHIP`/`CUP`/`BRASSAGE`, `entryDeadline` nullable, réfs FFBB — voir §4) — N par équipe.
-- **`Fixture`** (table `fixture`) : `teamId`, `competitionId` nullable = amical, `matchDate`,
+- **`Competition`** (`name` = code/division FBI, `competitionType`
+  `CHAMPIONSHIP`/`CUP`/`BRASSAGE`/`FRIENDLY`, `entryDeadline` nullable, réfs FFBB — voir §4) — plus aucune
+  unicité sur le nom : deux compétitions de même nom existent (une par équipe d'une division neuve).
+  La nature est écrite UNE fois, à la création, par `App\Matches\CompetitionClassifier::classify` (premier mot
+  « amical » → `FRIENDLY`, « coupe » ou début « crml »/« cmrl » → `CUP`, « brassage » → `BRASSAGE`) ; une compétition
+  existante ne devient jamais amicale et une amicale ne change jamais de nature (`reclassOf` ne propose que
+  championnat → coupe ou brassage). Chaque saison porte une compétition amicale d'office « Amicaux »
+  (`default_friendly`, unique par club et saison), créée à l'inscription, à la préparation de la saison suivante,
+  par les seeders et à la demande (`App\Matches\FriendlyCompetitions`) ; jamais supprimée (ni par `pruneEmpty`, ni
+  par la suppression d'une équipe) ; elle accepte plusieurs engagements.
+- **`Engagement`** (table `engagement`, une ligne par (compétition, équipe)) : `competitionId`, `teamId`,
+  `fbiTeamLabel` (ce qui distingue deux équipes du club dans une division), `ffbbPouleId`/`ffbbPouleName`/
+  `ffbbPouleOpponents`, `expectedMatchdays`. Lu et écrit par `App\Matches\CompetitionRegistry`, qui tient
+  « pas deux compétitions de même nom pour une même équipe » (comparaison sur le nom normalisé). Un match
+  de compétition exige l'engagement de son équipe (clé `fixture (competition_id, team_id, club_id)` et
+  refus 422 applicatif, sauf pour une compétition amicale, où l'engagement est créé au passage ; la clé composée
+  `engagement (team_id, club_id)` → `team (id, club_id)` refuse une équipe absente ou d'un autre club, sans effacement : la
+  suppression d'une équipe efface ses engagements d'abord, `TeamEngagementStep`). L'API des compétitions sert
+  `engagements[]`.
+- **`Fixture`** (table `fixture`) : `teamId`, `competitionId` obligatoire (colonne NOT NULL ; une compétition absente, nulle ou vide à la création range le match dans « Amicaux », en modification seule la chaîne vide le fait) ; l'amical = match d'une compétition `FRIENDLY`, `matchDate`,
   `homeAway`, `opponentLabel`, `opponentOrganismeCode`/`opponentTeamKey` (résolus serveur),
   `externalDivision` (nullable, interne — jamais servi par `FixtureResource` — le libellé de
   division FBI DU FICHIER d'origine, posé à la création à côté d'`externalRef`, non nul SSI lui l'est
@@ -34,18 +51,21 @@ vigueur, il n'a rien à comparer.
   et FBI réutilise ses numéros, sans la division dans la clé le n°X du 2ᵉ tour réécrivait le n°X de
   la 1ʳᵉ phase (bug M15, détail et procédure de réparation :
   [`module-matchs-import-fbi.md`](module-matchs-import-fbi.md) §7),
-  `status` (`FixtureStatus` : `UNPLACED → PLACED → SUBMITTED → VALIDATED`), `venueId`/`kickoffTime`
-  nullables, `fbiVenueLabel` (salle brute source, HOME et AWAY), `placementSource`
+  `placement` (`PlacementStatus`, seule valeur stockée sur le match : `UNPLACED`/`PLACED`, fermée par un
+  CHECK ; `Fixture::getPlacement`), `venueId`/`kickoffTime` nullables. Le STADE servi (`status`, `FixtureStatus` :
+  `UNPLACED → PLACED → SUBMITTED → VALIDATED`) se calcule (`FederalFollowUp::stageOf`) : validé si le suivi
+  fédéral du match est « validé », saisi s'il est « saisi », sinon le placement. `fbiTracked` (lecture seule,
+  `FixtureResource`) dit si le match est suivi. Le suivi fédéral vit dans `fixture_federal_tracking` (§ « Suivi
+  fédéral » ci-dessous), `fbiVenueLabel` (salle brute source, HOME et AWAY), `placementSource`
   (`MANUAL`/`SOLVER`/null legacy), `unplacedReason` (raison persistante : `venue_lost` — le gymnase
   n'est plus affilié au club — ou `NEUTRAL_GROUND` — domicile joué sur terrain neutre, § « Terrain
-  neutre » ci-dessous), `keptVenueLabel` (idempotence d'arbitrage salle),
-  `reviewState`/`reviewedAt`/`pendingDeviations` (workflow de traitement, §5). L'import FBI crée
+  neutre » ci-dessous), `reviewState`/`reviewedAt` (workflow de traitement, §5). L'import FBI crée
   **tout** en `UNPLACED` à la CRÉATION, domicile et extérieur — mais le MÊME dépôt enchaîne, après le
   flush, une passe séparée qui bascule « Déjà dans FBI » (`VALIDATED`, « validé ligue » en code) les
   domiciles validables des championnats déjà COMMENCÉS — passe rejouée à chaque lecture d'un
   gestionnaire (chantier A, décisions fondateur 2026-10-22 et 2026-11-10,
   [`module-matchs-import-fbi.md`](module-matchs-import-fbi.md) § « Déjà dans FBI ») ;
-  hors ce cas, seul un geste du gestionnaire pose un autre statut (`FixtureStatus` docblock).
+  hors ce cas, seul un geste du gestionnaire pose un autre stade (`FixtureStatus` docblock).
   `neutralGround` (champ additif en LECTURE seulement, `FixtureResource`, dérivé de
   `unplacedReason === NEUTRAL_GROUND`) : le front l'affiche, jamais une seconde copie de la règle.
   `awayTravel`
@@ -67,10 +87,10 @@ vigueur, il n'a rien à comparer.
   `modified` calculé SERVEUR par clé naturelle vs le seed. **Copie VIDE = zéro règle fédérale** :
   aucun HARD ligue au placement (§3), un seul diagnostic INFO `league_envelope_empty` pour tout le
   club (jamais un par équipe) ; une pose manuelle hors fenêtre reste PERMISE et SIGNALÉE (§5), le
-  radar continue de porter `LEAGUE_WINDOW_VIOLATION` sur une copie non vide.
+  radar continue de porter `LEAGUE_WINDOW_VIOLATION` sur une copie non vide, pour un championnat ou un brassage seulement : une coupe n'a pas de fenêtre de ligue (règle : `module-matchs-radar-et-placement.md` § Coupes).
 - **`MatchConstraint`** (table `match_constraint`, P4-272 ③+④+⑤) : une RÈGLE DE MATCH — `scope`
   `ConstraintScope` tranche la FORME (`CLUB`, `TEAM` et `COACH` sont saisis ; `FACILITY` seul reste
-  refusé — une règle inerte serait illisible), `ruleType` `ConstraintRuleType`, `daysOfWeek` (ISO
+  refusé — une règle inerte serait illisible), `ruleType` `RuleIntensity` (HARD/PREFERRED, `OFF` refusé 422), `daysOfWeek` (ISO
   1=lundi..7=dimanche) et une fourchette de coup d'envoi `kickoffMin`/`kickoffMax` (HH:MM). Trois
   formes :
   - **CLUB** (③) : `scopeTargetId`/`venueId` nuls, `daysOfWeek` + fourchette portent la règle
@@ -103,12 +123,12 @@ vigueur, il n'a rien à comparer.
   seules règles CLUB HARD ressort `club_rule_no_slot`, un domaine vidé par un gymnase interdit
   alors qu'un créneau licite y existait ressort `team_venue_forbidden` (précédence sur
   `club_rule_no_slot`, §3) ; une indisponibilité COACH ne vide JAMAIS de domaine — elle pénalise
-  seulement le candidat retenu (`W_COACH_UNAVAILABLE`, §3 SOFT ; valeur dans `match_placement/weights.py`) ; les amicaux (`competitionId`
-  nul) en sont exemptés structurellement, comme l'enveloppe ligue. Une pose MANUELLE hors d'une
+  seulement le candidat retenu (`W_COACH_UNAVAILABLE`, §3 SOFT ; valeur dans `match_placement/weights.py`) ; les amicaux (matchs d'une compétition
+  `FRIENDLY`) en sont exemptés structurellement, comme l'enveloppe ligue. Une pose MANUELLE hors d'une
   règle CLUB HARD ou dans un gymnase interdit à l'équipe reste PERMISE — le radar la SIGNALE
   (`CLUB_RULE_VIOLATION`/`TEAM_VENUE_FORBIDDEN`, §2), il ne la bloque pas ; **une indisponibilité
   COACH, elle, ne porte AUCUN radar** — une pénalité SOFT n'est pas un conflit à traiter (décision
-  fermée, `etat-des-lieux.md` §2). L'**alerte de cohérence** (lecture seule, rien stocké) croise
+  fermée, `etat-des-lieux.md` §2). Chaque sorte de règle de match se lit en UN endroit, `MatchConstraintRepository` (`kickoffRules`, `forbiddenVenuesByTeam`, `coachUnavailabilities`, triées par identifiant) : le placement (`MatchPlacementPayloadBuilder`), le radar (`ConflictRadarLoader`) et l'alerte de cohérence (`ClubRuleCoherenceController`) l'appellent, aucun ne relit la table. Les lectures sont écrites sur l'entité, donc club et saison viennent des filtres Doctrine, sans argument. L'**alerte de cohérence** (lecture seule, rien stocké) croise
   chaque règle CLUB avec les créneaux idéaux (`TeamMatchHabit`) qu'elle heurte
   (`ClubRuleCoherenceChecker`, `GET /api/match-constraints/coherence`, section Club seulement — les
   interdictions TEAM et les indisponibilités COACH n'y entrent pas), affichée sous la règle en
@@ -118,11 +138,12 @@ vigueur, il n'a rien à comparer.
   `forVenue`), un coach supprimé emporte ses indisponibilités (`CascadePlan::forCoach`), annoncées
   dans la modale d'impact (§ `deletion-impact`, `backend-controllers.md`) ; une règle CLUB ne porte
   aucun des trois, jamais concernée par ces étapes.
-- **`TeamLink`** (couple symétrique `teamAId < teamBId`, cap `MAX_TEAM_LINKS = 50`) : côté MATCHS
+- **`TeamLink`** (couple symétrique `teamAId < teamBId`, cap `MAX_TEAM_LINKS = 50` par saison ; objet de structure lu du
+  jour par le placement, `TeamLinkRepository::ofSeason`, sans copie figée ni bandeau) : côté MATCHS
   `TeamLinkType` `NOT_SIMULTANEOUS`/`BACK_TO_BACK` — rail SOFT **placement seul** ; le radar de
   conflits ne charge jamais `TeamLink` (décision fermée, `etat-des-lieux.md` §2 : « ça fait plus de
   bruit qu'autre chose » côté radar) — § « Détecteur de conflits » ci-dessous ; côté ENTRAÎNEMENT
-  `TeamLinkIntensity` `PREFERRED`/`MANDATORY` (honoré par le solveur d'entraînement — arbitrage :
+  `RuleIntensity` `PREFERRED`/`HARD` (émis `MANDATORY` au moteur ; honoré par le solveur d'entraînement — arbitrage :
   cette intensité ne gouverne jamais les matchs, `engine/docs/constraint-vocabulary.md` §Passerelles).
 - **`TeamMatchHabit.week`** (`MatchWeek` `A`\|`B`, P4-271) : le créneau idéal (ci-dessus)
   porte un tag de semaine d'alternance — **AIDE VISUELLE**, jamais une contrainte : il alimente la
@@ -133,11 +154,11 @@ vigueur, il n'a rien à comparer.
   `Version20260930100000`). Remplace l'ex-`MatchSlotRotation` +
   `MatchSlotRotationTeam` (créneau physique partagé par N équipes en alternance ordonnée, retirés
   par P4-271 — deux équipes qui alternent sur le même créneau déclarent désormais chacune LEUR
-  créneau idéal, tagué A ou B). L'habitude alimente aussi le solveur d'ENTRAÎNEMENT : `Team.matchDay`
+  créneau idéal, tagué A ou B). L'habitude alimente aussi le solveur d'ENTRAÎNEMENT : `teams[].matchDay`
   (`ScheduleConstraintBuilder::deriveMatchDay`, `POST /generate`) émet le DERNIER jour ISO de match
   de la semaine — le repos qui compte est celui d'après lui (`rest_day = match_day % 7 + 1`,
   `engine/app/solver/objective/terms/rhythm.py`) — pour le bonus SOFT « jour de repos après un match ».
-  Sans habitude, repli sur le champ déclaré `Team.matchDay` (0-based, converti en ISO à l'émission).
+  Sans habitude, aucun jour ne part (`null`) : l'habitude est le seul porteur du jour de match.
 - **`VenueMatchWindow`** (jour ISO + plage horaire, gymnase = « de match » ssi ≥ 1 fenêtre — aucun
   booléen sur `Venue`) (l'ancienne entité `VenueUnavailability` est retirée : une indisponibilité de gymnase est une fermeture du calendrier, voir plus bas ; sa table est supprimée par `Version20261108120000`, `docs/ops/deploy.md`). **8ᵉ ligne « Jours fériés » (PR2, Q1 option c,
   décision fondateur 2026-10-27, migration `Version20261027120000`)** : `dayOfWeek` devient
@@ -160,7 +181,7 @@ vigueur, il n'a rien à comparer.
   entrée de calendrier (§ « Gymnases » de `accueil-cockpit-temporel.md`). Elle s'applique AUSSI
   aux matchs : maison unique `PlanVenueClosures::closureIntervals` (le FAIT brut — dates du
   `config`, repli legacy = fenêtre de l'entrée porteuse, **jamais** la composition
-  `VenuePeriodOverride` d'un plan d'entraînement) consommée par `MatchPlacementPayloadBuilder`
+  des lignes `PlanVenue` d'un plan d'entraînement) consommée par `MatchPlacementPayloadBuilder`
   (fusionnée dans `venues[].unavailabilities` du payload `/place-matches`, sans bump de contrat),
   `ConflictRadarLoader` (famille radar `VENUE_UNAVAILABLE`), et
   `FixtureStateProcessor::assertVenueAccessAllowed` (refus 422, placement manuel).
@@ -256,8 +277,8 @@ recopiées dans le catalogue PARTAGÉ `OpponentVenueSuggestion` (donnée propre 
 **Le trajet n'y est PAS** : c'est une CONSTANTE lue depuis `ClubTravelCache` (siège du club →
 gymnase, § « Cache de trajets et calcul asynchrone » ci-dessous), jamais dupliquée par lien.
 **Purge** : club-scoped SANS saison → une purge de SAISON ne le touche jamais
-(`SeasonDataPurger::EXCLUDED_FROM_SEASON_PURGE`), sa seule porte de sortie est l'effacement RGPD du
-club (`ErasedClubPurger::PURGED_BY_CLUB`, qui décrémente d'abord le compteur partagé des liens
+(déclaration `#[Family(keptAtSeasonPurge: …)]`), sa seule porte de sortie est l'effacement RGPD du
+club (`ErasedClubPurger`, par `FamilyCatalog::purgedWithClub()`, qui décrémente d'abord le compteur partagé des liens
 MANUAL).
 
 **Auto-localisation depuis le libellé du fichier** (`OpponentVenueAutoLocator`, égalité STRICTE
@@ -410,7 +431,7 @@ Un domicile `UNPLACED` déjà rattaché à un gymnase (alias confirmé) dont un 
 AUTRE salle n'est **jamais** réécrit en silence — décision fermée (`etat-des-lieux.md` §2) : l'appli
 peut avoir raison, seul un arbitrage tranche. `FbiFixtureImporter::detectUnplacedVenueDeviation`
 détecte (scope `['venue']` du moteur partagé `processPerimeterFields`, jamais « FBI fait foi » sur
-ce champ) ; `Fixture.keptVenueLabel` mémorise le libellé « gardé » (idempotence — tant que la
+ce champ) ; le suivi fédéral du match (`keptVenueLabel`) mémorise le libellé « gardé » (idempotence — tant que la
 source répète ce libellé, la question ne revient pas) ; « Prendre le fichier » ne vide plus jamais
 `venueId` (chantier A PR 4, § ci-dessous « Arbitrage d'un écart de salle »). Le geste vit dans la
 file de traitement de l'onglet Importer (§4), pas dans le rapport de dépôt.
@@ -473,8 +494,8 @@ d'une entrée : un dépôt qui montre toujours l'ancienne valeur ne recrée pas 
 montre une TROISIÈME valeur la ferme ET rouvre un écart normal à arbitrer ; le gestionnaire peut
 aussi la cocher « Corrigé dans FBI » (`closed_by=manual`, réouvrable **< 24 h**, `POST
 …/{id}/reopen`, 409 au-delà ou sur une fermeture non manuelle). Une entrée FERMÉE reste en base
-(trace), jamais rendue par la liste — purgée avec la saison (`SeasonDataPurger::
-PURGED_BY_CLUB_SEASON`). **Registre à ZÉRO au départ** : les « garder l'appli » passés n'ont laissé
+(trace), jamais rendue par la liste — purgée avec la saison (`SeasonDataPurger`, par
+`FamilyCatalog::purgedWithSeason()`). **Registre à ZÉRO au départ** : les « garder l'appli » passés n'ont laissé
 aucune trace exploitable, il ne se peuple que par les arbitrages à VENIR (décision fermée,
 `etat-des-lieux.md` §2). API : `GET /api/fixtures/fbi-corrections` (membre, entrées ouvertes du
 club+saison) ; `POST …/{id}/close` (gestionnaire + saison écrivable) ; `POST …/{id}/reopen`.
@@ -508,9 +529,28 @@ se verraient pas l'un l'autre via `findOpen` (requête base) et violeraient l'in
 Tenu par la dédup EN AMONT des deux canaux (import xlsx : garde `$seenInFile` par `team|ref` ;
 canal API : garde `$consumed` par fixtureId), jamais par le ledger lui-même.
 
-`Fixture.fbiEcho` (colonne JSON nullable) : mémo `{field, value, at}` posé quand un « prendre le
-fichier » sur l'HEURE rétrograde un domicile `SUBMITTED`/`VALIDATED` à `PLACED` (la coche FBI
+`fbiEcho` (colonne JSON nullable du suivi fédéral) : mémo `{field, value, at}` posé quand un « prendre le
+fichier » sur l'HEURE ramène un domicile saisi ou validé à « à saisir » (la coche FBI
 portait une mauvaise heure) — dit ce que FBI affiche encore sur la ligne « à saisir » de la liste
-(§5). Effacé dès que le statut repasse `SUBMITTED`/`VALIDATED` (`Fixture::setStatus`, maison
-unique).
+(§5). Effacé dès que le match repasse saisi ou validé (`FederalFollowUp`, maison unique).
+
+### Suivi fédéral et source d'une compétition
+
+`fixture_federal_tracking` (`App\Entity\FederalTracking`, `#[Family(Level::SEASON)]`, RLS comme toute table de
+saison) : au plus une ligne par match, clé `(fixture_id, club_id)` → `fixture (id, club_id)` `ON DELETE CASCADE`.
+Colonnes : `state` (`FederalState` : `TO_ENTER`/`SUBMITTED`/`VALIDATED`), `pendingDeviations` (écarts ouverts
+source⇄app), `fbiEcho`, `keptVenueLabel`. Le seul lecteur et écrivain est `App\Matches\FederalFollowUp` ; un match
+suivi sans ligne est « à saisir ». `KeptVenueLabelListener` (onFlush) éteint le libellé gardé dès qu'une salle non
+nulle est posée sur le match, quel que soit l'écrivain.
+
+`Competition.source` (`CompetitionSource` : `FBI`/`MANUAL`, obligatoire) décide si ses matchs sont suivis : une
+compétition est FBI si elle porte un identifiant fédéral, OU un match venu de la fédération, OU un match saisi ou
+validé ; « Amicaux » est `MANUAL` d'office. Un match d'une compétition `MANUAL` s'arrête à « Placé » : jamais
+« à saisir dans FBI », jamais validé par le balayage, « saisi » et « validé » refusés en 422 (sa ligne de suivi, s'il
+en a une, ne porte que ses écarts). Une compétition `MANUAL` passe `FBI` quand l'import, l'appariement ou le canal API
+y rangent un match ; ces trois portes ne rangent jamais un match de la fédération dans « Amicaux »
+(`CompetitionRegistry::create` prend la source en 5ᵉ paramètre, `MANUAL` par défaut). Un match saisi ou validé ne
+quitte plus une compétition FBI pour une compétition hors FBI. Limites assumées : le repli `engageInDefault` de
+`FfbbRencontreReconciler::newFixture` (deux libellés tronqués au même nom) range encore un match fédéral dans
+« Amicaux » ; `FfbbEngagementsController::findOrCreateCompetition` ne protège pas « Amicaux ».
 

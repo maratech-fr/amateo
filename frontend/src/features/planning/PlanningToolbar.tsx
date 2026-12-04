@@ -32,11 +32,11 @@ interface PlanningToolbarProps {
   onViewMode: (mode: ViewMode) => void;
   onRegenerate: () => void;
   onValidate: () => void;
-  onReopen: () => void;
+  /** « Retravailler » la version en vigueur, planning de saison (lot 5) ou de période (lot 6) : la page confirme puis copie. */
+  onRework: () => void;
   onDelete: () => void;
-  onRegenerateFrom: () => void;
-  /** V1bis — « Charger » les verrous d'une version de PÉRIODE comme données en cours. */
-  onLoadLocks: () => void;
+  /** « Charger cette version », tout plan : la page confirme puis charge. */
+  onLoad: () => void;
   disableRegenerate?: boolean;
   /** P1-3 §4bis pt 2 — solde de crédits sur « Régénérer » (Découverte bridée) ;
    *  null = offre non bridée (payant/bêta/démo) : ni suffixe, ni blocage. La page
@@ -50,7 +50,7 @@ interface PlanningToolbarProps {
    *  current view mode, so the two belong together (P4-43). Owned by the page. */
   filterSlot?: ReactNode;
   /** Wizard-embedded (generation step) vs standalone /planning. Standalone /planning is
-   *  the screen of the version IN FORCE: it carries the status badge and « Rouvrir »
+   *  the screen of the version IN FORCE: it carries the status badge and « Retravailler »
    *  (which returns to the wizard's generation step). The work gestures — version
    *  selector, Valider, Régénérer, Supprimer — live only in the embedded wizard toolbar;
    *  Valider is that workspace's exit and lands on /planning. */
@@ -79,10 +79,9 @@ export function PlanningToolbar({
   onViewMode,
   onRegenerate,
   onValidate,
-  onReopen,
+  onRework,
   onDelete,
-  onRegenerateFrom,
-  onLoadLocks,
+  onLoad,
   disableRegenerate = false,
   outputCredits = null,
   isGenerating,
@@ -136,22 +135,19 @@ export function PlanningToolbar({
   const canDelete = true === selected?.capabilities?.canDelete;
   // `canValidate` porte à lui seul « terminée ET aucune sœur en vol » (le serveur
   // refuse la validation entière tant qu'une sœur solve). `isChosen` reste un choix
-  // d'UI (la version en vigueur montre « Rouvrir », pas « Valider » — geste no-op).
+  // d'UI (la version en vigueur montre « Retravailler », pas « Valider » — geste no-op).
   const canValidate = true === selected?.capabilities?.canValidate;
-  const canRegenerateFrom = true === selected?.capabilities?.canRegenerateFrom;
-  // V1bis — « Charger » les verrous d'une version de PÉRIODE : le serveur décide (version de période
-  // terminée, plan non validé, rien en cours, pas déjà la source). Fail-closed comme ses sœurs.
-  const canLoadLocks = true === selected?.capabilities?.canLoadLocks;
-  // Reloading the version that IS the live context (★) is a no-op when its
-  // snapshot already matches the current club structure — keep the button
-  // visible but greyed with a reason, so the state reads as deliberate. The
-  // page computes the actual comparison (snapshot hash vs current structure hash).
+  // « Charger cette version », tout plan : le serveur décide (terminée, plan non validé, rien en cours,
+  // chargeable, pas déjà la version chargée). Fail-closed comme ses sœurs.
+  const canLoad = true === selected?.capabilities?.canLoad;
+  // Recharger la version qui EST la chargée (★) ne changerait rien : le bouton reste visible, grisé avec
+  // son motif, pour que l'état se lise comme voulu.
   const isLiveContext = null !== selected && isSeasonPlanType(selected.planType) && selected.id === seasonLiveId;
   // Une version non chargée se consulte : « Valider » reste visible, grisé avec son motif, au lieu
   // de disparaître sans explication. Le serveur décide, capacité absente = aucun motif.
   const validateNeedsLoad = "COMPLETED" === selected?.status && "not_loaded_version" === selected.capabilities?.editBlockedReason;
   // Pourquoi « Charger » est impossible : le texte même du refus du serveur.
-  const loadBlockedReason = isLiveContext ? null : (selected?.capabilities?.regenerateFromBlockedReason ?? null);
+  const loadBlockedReason = isLiveContext ? null : (selected?.capabilities?.loadBlockedReason ?? null);
   // Le motif en clair, sans survol : une ligne pour tous les gestes grisés de la barre.
   const notLoadedLine = !validateNeedsLoad ? null : null !== loadBlockedReason ? PLANNING_TEXTS.cannotLoadLine(loadBlockedReason) : PLANNING_TEXTS.notLoadedToolbarLine;
   // D'où repartira « Régénérer » quand on regarde une autre version que la chargée.
@@ -213,7 +209,7 @@ export function PlanningToolbar({
           // Borné à `embedded` : Valider est un geste de TRAVAIL et la SORTIE de l'espace
           // de travail — il vit au wizard (où l'on choisit la version), et son succès
           // atterrit sur /planning. Sur /planning autonome (la version en vigueur), c'est
-          // « Rouvrir » qui prend le relais, pas Valider.
+          // « Retravailler » qui prend le relais, pas Valider.
           // D4 (lot 2) — « Valider » passe en accent PLEIN (`default`) : c'est l'action de SORTIE
           // de l'espace de travail, elle doit se lire comme le bouton principal. Même place, même
           // taille (`size="sm"`).
@@ -222,14 +218,14 @@ export function PlanningToolbar({
             {PLANNING_TEXTS.validate}
           </Button>
         ) : null}
-        {/* Rouvrir est le geste de l'écran /planning (la version EN VIGUEUR) : borné à
-            `!embedded`. Valider (embedded) et Rouvrir (standalone) sont les deux sorties
-            symétriques — Valider atterrit sur /planning, Rouvrir ramène au wizard étape
-            Génération. Dans le wizard, une version en vigueur ne montre donc plus Rouvrir. */}
+        {/* Retravailler est le geste de l'écran /planning (la version EN VIGUEUR) : borné à
+            `!embedded`. Valider (embedded) et lui (standalone) sont les sorties symétriques —
+            Valider atterrit sur /planning, Retravailler ramène au wizard étape Génération. Planning
+            de saison comme période : la version validée reste en vigueur pendant le travail. */}
         {canManage && !embedded && isChosen ? (
-          <Button size="sm" variant="outline" disabled={actionBusy} onClick={onReopen}>
+          <Button size="sm" variant="outline" disabled={actionBusy} onClick={onRework}>
             <LockOpen className="size-4" />
-            {PLANNING_TEXTS.reopen}
+            {PLANNING_TEXTS.rework}
           </Button>
         ) : null}
         {/* Vue et filtre, accolés (P4-43). Le filtre vivait en ligne 2 derrière l'export,
@@ -267,31 +263,15 @@ export function PlanningToolbar({
             <span className="text-xs text-muted-foreground">{null !== loadedLabel ? PLANNING_TEXTS.regenerateKeepsLoadedLocks(loadedLabel) : PLANNING_TEXTS.regenerateKeepsLocks}</span>
           </>
         )}
-        {canManage && (canRegenerateFrom || null !== loadBlockedReason) ? (
+        {canManage && (canLoad || null !== loadBlockedReason) ? (
           <Button
             size="sm"
             variant="ghost"
             disabled={actionBusy || isGenerating || isLiveContext || null !== loadBlockedReason}
             disabledReason={loadBlockedReason ?? undefined}
-            onClick={onRegenerateFrom}
+            onClick={onLoad}
             // Grisé pour un motif, le bouton pose ce motif en `title` : ne pas le recouvrir.
             {...(null === loadBlockedReason ? { title: isLiveContext ? PLANNING_TEXTS.loadVersionAlreadyCurrent : PLANNING_TEXTS.loadVersionHint } : {})}
-          >
-            <History className="size-4" />
-            {PLANNING_TEXTS.loadVersion}
-          </Button>
-        ) : null}
-        {/* V1bis — « Charger » pour une PÉRIODE : même libellé, même ton (ghost + History) que le
-            « Charger cette version » de la saison ci-dessus, mais il POSE les verrous de cette
-            version comme données en cours (il ne restaure aucune structure). Mutuellement exclusif :
-            canRegenerateFrom est socle-only, canLoadLocks est période-only. */}
-        {canManage && canLoadLocks ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={actionBusy || isGenerating}
-            onClick={onLoadLocks}
-            title={PLANNING_TEXTS.loadLocksHint}
           >
             <History className="size-4" />
             {PLANNING_TEXTS.loadVersion}

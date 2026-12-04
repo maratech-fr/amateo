@@ -19,17 +19,21 @@ use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
 use App\Enum\CalendarEntryStatus;
 use App\Enum\ConstraintFamily;
-use App\Enum\ConstraintRuleType;
 use App\Enum\ConstraintScope;
 use App\Enum\LockLevel;
 use App\Enum\LockOrigin;
+use App\Enum\RuleIntensity;
 use App\Enum\SchedulePlanType;
 use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
 use App\Service\SchedulePlanProvisioner;
 use App\Service\SeasonResolver;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\Integration\Api\SchedulePlanStructureHashTest;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -58,11 +62,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
  *      → 200 {
  *          token              : string,
  *          summary            : string,   // phrase FR courte servie (« 4 plannings, 1 pause… »)
- *          futurePlansWarning : bool,     // des plans à startDate > today seraient balayés par
- *                                         // valider/rouvrir le socle (inv. 14)
  *          effects            : list<{kind, startDate, endDate, label}>  // ORDRE CHRONOLOGIQUE
  *        }
- *      kinds : unchanged | convert | birth_copy | birth_empty | shift | vanish | holiday_pause |
+ *      kinds : unchanged | convert | birth_copy | birth_empty | shift | holiday_pause |
  *              holiday_takes_over  (NEO peut renommer : le test nomme ceux qu'il assère).
  *
  *  POST /api/schedule_plans/{id}/window            body {startDate, endDate, previewToken}  (APPLY)
@@ -109,6 +111,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class ClosureWindowExtendTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     /** Un vrai gymnase pour les séances copiées et la fermeture datée. */
@@ -160,7 +163,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // ── APERÇU : prolonger la fin jusqu'au vendredi fri(+6) (le début reste figé par le plancher).
         $preview = $this->preview($user, $srcPlanId, $this->mon(-2), $this->fri(6));
         self::assertNotSame('', $preview['summary'], 'un résumé FR est servi');
-        self::assertTrue($preview['futurePlansWarning'], 'les 3 segments futurs seraient balayés par valider/rouvrir le socle');
+        self::assertNotContains('futurePlansWarning', $preview['servedKeys'], 'aucun segment futur ne serait balayé par la validation du planning de saison : l\'aperçu ne l\'annonce plus (ADR-0008)');
 
         $byKind = $this->effectsByKind($preview['effects']);
         self::assertCount(1, $byKind['convert'] ?? [], 'le milieu est RÉ-ANCRÉ (convert), pas recopié');
@@ -339,7 +342,10 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertStringNotContainsString('votre planning de reprise reste tel quel', $pause['label'], 'sans reprise, jamais « votre planning de reprise reste tel quel »');
     }
 
-    /** ② Raccourcir : même geste, le passé ne bouge pas, verdicts annoncés == appliqués. */
+    /**
+     * ② Raccourcir une fermeture d'un bloc : l'aperçu annonce un glissement et rien d'autre (aucune disparition, ADR-0008 :
+     * le plan est conservé avec sa version), le passé ne bouge pas, verdicts annoncés == appliqués.
+     */
     public function testShrinkingKeepsThePastAndAppliesTheAnnouncedVerdicts(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
@@ -352,7 +358,8 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Rétrécir la fin de sun(+3) à sun(+1).
         $preview = $this->preview($user, $planId, $this->mon(-2), $this->sun(1));
         $kinds = array_keys($this->effectsByKind($preview['effects']));
-        self::assertTrue(\in_array('shift', $kinds, true) || \in_array('vanish', $kinds, true), 'raccourcir annonce un glissement/une disparition');
+        self::assertSame(['shift'], $kinds, 'raccourcir d\'un bloc annonce un glissement, jamais une disparition');
+        self::assertCount(1, $preview['effects'], 'un seul effet : le plan glisse, rien n\'est supprimé');
 
         $this->applyWindow($user, $planId, $this->mon(-2), $this->sun(1), $preview['token']);
 
@@ -361,6 +368,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         // Le passé est intact : la version du socle-de-période survit, la fenêtre du plan rétrécit,
         // son début reste figé.
         self::assertTrue($this->scheduleExists($club, $versionId), 'la version (passé) survit au raccourcissement');
+        self::assertTrue($this->planExists($club, $planId), 'le plan de la fermeture survit au raccourcissement');
         [$start, $end] = $this->planWindow($club, $planId);
         self::assertSame($this->mon(-2), $start, 'le début figé ne bouge pas');
         self::assertSame($this->sun(1), $end, 'la fin appliquée == la fin annoncée');
@@ -427,8 +435,12 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertSame($copyCountBefore, $this->slotCount($club, $copyChosen), 'la copie est FIGÉE : muter la source ne la touche pas');
     }
 
-    /** ⑤ inv. 14 : rouvrir le socle balaie les segments FUTURS nés du geste, l'entrée racine SURVIT. */
-    public function testReopeningSocleSweepsFutureSegmentsButKeepsStartedAndEntry(): void
+    /**
+     * ⑤ ADR-0008 (chantier « bulle », PR 1, ligne 7 du plan) : retravailler le socle ne balaie rien ; valider une copie
+     * de travail dont le froid change ne balaie rien non plus, sans jeton — les segments FUTURS nés du geste, le milieu
+     * commencé et l'entrée racine restent.
+     */
+    public function testValidatingAReworkedSocleKeepsFutureSegmentsStartedAndEntry(): void
     {
         [$user, $club, $season] = $this->createClubWithSeason();
         $socle = $this->settleSeasonPlan($season); // le socle est en vigueur (pointé).
@@ -449,13 +461,32 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertNotNull($futurePlan);
         self::assertNotNull($milieuChild);
 
-        // Rouvrir le socle (dépointer) — avec confirmation : les plans FUTURS sont balayés.
-        $this->client->request('POST', '/api/schedules/' . $socle->getId() . '/reopen', [], [], $this->authHeaders($user) + [
+        // Retravailler le socle ne balaie rien (lot 5) : la copie de travail n'a aucun effet tant qu'elle n'est pas validée.
+        $this->client->request('POST', '/api/schedules/' . $socle->getId() . '/rework', [], [], $this->authHeaders($user) + [
             'CONTENT_TYPE' => 'application/json',
-        ], json_encode(['confirmDeleteOverlays' => true], \JSON_THROW_ON_ERROR));
+        ], '{}');
+        self::assertResponseStatusCodeSame(201, (string) $this->client->getResponse()->getContent());
+        self::assertTrue($this->planExists($club, $futurePlan), 'retravailler le socle laisse le segment FUTUR en place');
+        $work = json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR)['id'];
+
+        // Lot 5, PR 6 : seul le froid supprime. Une règle de club ajoutée au socle, puis la copie de travail régénérée
+        // (sa copie du froid la porte, comme après une génération).
+        $this->scopeGucToClub($club->getId());
+        $this->em->persist((new Constraint)->setClubId($club->getId())->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))->setName('Plutôt après 17:00')
+            ->setScope(ConstraintScope::CLUB)->setFamily(ConstraintFamily::TIME)->setRuleType(RuleIntensity::PREFERRED)->setConfig(['minStartTime' => '17:00']));
+        $this->em->flush();
+        $workVersion = $this->em->getRepository(Schedule::class)->find($work);
+        self::assertInstanceOf(Schedule::class, $workVersion);
+        $states = self::getContainer()->get(PlanStates::class);
+        $states->store($workVersion, $states->capture($workVersion->getSchedulePlanId()));
+
+        // Valider la copie de travail, sans jeton : rien n'est balayé.
+        $this->client->request('POST', '/api/schedules/' . $work . '/validate', [], [], $this->authHeaders($user) + [
+            'CONTENT_TYPE' => 'application/json',
+        ], '{}');
         self::assertResponseIsSuccessful();
 
-        self::assertFalse($this->planExists($club, $futurePlan), 'le segment FUTUR né du geste est balayé par la réouverture du socle');
+        self::assertTrue($this->planExists($club, $futurePlan), 'le segment FUTUR né du geste reste après la validation d\'un autre socle');
         self::assertSame($srcPlanId, $this->planOf($club, $milieuChild), 'le milieu DÉJÀ commencé survit (le passé reste joué)');
         self::assertNotNull($this->rowWindow($club, $rootId), 'l’entrée de calendrier de l’incident SURVIT (à refaire)');
     }
@@ -525,7 +556,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         $planId = $this->adaptPeriod($user, $rootId);
         $this->seedPointedVersionWithLockedSlots($club, $season, $planId);
 
-        $coach = $this->addMember($club, 'coach');
+        $coach = $this->addMember($club, 'member');
         $this->client->request('POST', '/api/schedule_plans/' . $planId . '/window-preview', [], [], $this->authHeaders($coach) + [
             'CONTENT_TYPE' => 'application/json',
         ], json_encode(['startDate' => $this->mon(-2), 'endDate' => $this->fri(6)], \JSON_THROW_ON_ERROR));
@@ -768,9 +799,9 @@ final class ClosureWindowExtendTest extends WebTestCase
     }
 
     /**
-     * L'aperçu : POST /window-preview → {token, summary, futurePlansWarning, effects}.
+     * L'aperçu : POST /window-preview → {token, summary, effects} ; `servedKeys` : les clés servies.
      *
-     * @return array{token: string, summary: string, futurePlansWarning: bool, effects: list<array{kind: string, startDate: string, endDate: string, label: string}>}
+     * @return array{token: string, summary: string, servedKeys: list<string>, effects: list<array{kind: string, startDate: string, endDate: string, label: string}>}
      */
     private function preview(User $user, string $planId, string $start, string $end): array
     {
@@ -782,7 +813,6 @@ final class ClosureWindowExtendTest extends WebTestCase
         self::assertIsArray($payload);
         self::assertIsString($payload['token']);
         self::assertIsString($payload['summary']);
-        self::assertIsBool($payload['futurePlansWarning']);
         self::assertIsArray($payload['effects']);
 
         $effects = [];
@@ -799,7 +829,7 @@ final class ClosureWindowExtendTest extends WebTestCase
         return [
             'token' => $payload['token'],
             'summary' => $payload['summary'],
-            'futurePlansWarning' => $payload['futurePlansWarning'],
+            'servedKeys' => array_map(strval(...), array_keys($payload)),
             'effects' => $effects,
         ];
     }
@@ -868,18 +898,20 @@ final class ClosureWindowExtendTest extends WebTestCase
         $this->em->persist($version);
         self::getContainer()->get(SchedulePlanProvisioner::class)->linkSchedule($version);
 
-        $slots = [[1, '18:00', self::VENUE_ID], [3, '19:00', self::VENUE_ID]];
+        $venueId = $this->clubVenueId(self::VENUE_ID, $club->getId(), $season->getId());
+        $slots = [[1, '18:00', $venueId], [3, '19:00', $venueId]];
         if ($alsoOnAnotherVenue) {
             // Mêmes jours, AUTRE gymnase (ouvert) : ces verrous-là doivent survivre à l'élargissement.
-            $slots[] = [1, '20:00', self::OTHER_VENUE_ID];
-            $slots[] = [3, '20:30', self::OTHER_VENUE_ID];
+            $otherVenueId = $this->clubVenueId(self::OTHER_VENUE_ID, $club->getId(), $season->getId());
+            $slots[] = [1, '20:00', $otherVenueId];
+            $slots[] = [3, '20:30', $otherVenueId];
         }
         foreach ($slots as $slot) {
             $tpl = (new ScheduleSlotTemplate)
                 ->setClubId($club->getId())
                 ->setSeasonId($season->getId())
                 ->setScheduleId($version->getId())
-                ->setTeamId(self::TEAM_ID)
+                ->setTeamId($this->clubTeamId(self::TEAM_ID, $club->getId(), $season->getId()))
                 ->setVenueId($slot[2])
                 ->setDayOfWeek($slot[0])
                 ->setStartTime(new DateTimeImmutable($slot[1]))
@@ -942,12 +974,12 @@ final class ClosureWindowExtendTest extends WebTestCase
         $this->scopeGucToClub($club->getId());
         $constraint = (new Constraint)
             ->setClubId($club->getId())
-            ->setSeasonId($season->getId())
+            ->setSeasonId($season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $season->getId()))
             ->setName('Barros fermé')
             ->setScope(ConstraintScope::FACILITY)
             ->setFamily(ConstraintFamily::FACILITY)
-            ->setRuleType(ConstraintRuleType::HARD)
-            ->setScopeTargetId(self::VENUE_ID)
+            ->setRuleType(RuleIntensity::HARD)
+            ->setScopeTargetId($this->clubVenueId(self::VENUE_ID, $club->getId(), $season->getId()))
             ->setConfig(['type' => 'venue_closed', 'startDate' => $start, 'endDate' => $end]);
         $constraint->setCalendarEntryId($entryId);
         $this->em->persist($constraint);
@@ -1157,6 +1189,11 @@ final class ClosureWindowExtendTest extends WebTestCase
         $this->em->flush();
 
         $this->provisionSeasonPlanFor($season);
+        // L'équipe et les deux gymnases que les verrous désignent existent avant tout plan de période, comme dans un club.
+        $this->clubTeamId(self::TEAM_ID, $club->getId(), $season->getId());
+        $this->clubVenueId(self::VENUE_ID, $club->getId(), $season->getId());
+        $this->clubVenueId(self::OTHER_VENUE_ID, $club->getId(), $season->getId());
+        self::getContainer()->get(PlanComposition::class)->ensureLines($season->getId());
 
         return [$user, $club, $season];
     }

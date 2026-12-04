@@ -16,6 +16,7 @@ use App\Export\ScheduleExportData;
 use App\Export\ScheduleExportDataProvider;
 use App\State\Provider\AbstractStateProvider;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesReferencedStructureTrait;
 use App\Tests\TenantGucTrait;
 use App\Tests\Unit\Service\PdfGridCoachNameTest;
 use DateTimeImmutable;
@@ -33,7 +34,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
  * club+saison et ORDONNÉE comme l'endpoint que lit l'écran. L'écran reçoit `team_coaches` dans
  * l'ordre `e.id ASC` imposé par {@see AbstractStateProvider::provideCollection}
  * (« Deterministic order on the UUID PK ») et prend le 1er MAIN dans cet ordre
- * (`frontend/src/features/planning/PlanningPage.tsx:402-409`, consommé par `grid.ts::slotCoachId`).
+ * (`frontend/src/features/planning/lib/usePlanningView.ts:83-86`, consommé par `grid.ts::slotCoachId`).
  * L'export doit suivre le MÊME tri, sinon il nommerait un AUTRE coach que l'écran pour une équipe
  * à deux coachs principaux.
  *
@@ -61,6 +62,7 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 final class ScheduleExportCoachResolutionTest extends KernelTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesReferencedStructureTrait;
     use TenantGucTrait;
 
     private EntityManagerInterface $em;
@@ -179,14 +181,12 @@ final class ScheduleExportCoachResolutionTest extends KernelTestCase
 
     private function makeCoach(Club $club, Season $season, string $first, string $last, ?string $id = null): string
     {
-        $coach = new Coach;
+        $coach = new Coach()->setFirstName($first)->setLastName($last);
         if (null !== $id) {
             $coach->setId($id);
         }
         $coach->setClubId($club->getId());
         $coach->setSeasonId($season->getId());
-        $coach->setFirstName($first);
-        $coach->setLastName($last);
         $this->em->persist($coach);
 
         return $coach->getId();
@@ -194,6 +194,7 @@ final class ScheduleExportCoachResolutionTest extends KernelTestCase
 
     private function linkCoach(Club $club, Season $season, string $teamId, string $coachId, TeamCoachRole $role, ?string $id = null): void
     {
+        $this->ensureTeamRow($teamId, $club->getId(), $season->getId());
         $link = new TeamCoach;
         if (null !== $id) {
             $link->setId($id);

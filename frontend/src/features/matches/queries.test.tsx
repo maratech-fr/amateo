@@ -4,6 +4,8 @@ import { HTTPError, TimeoutError } from "ky";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { teamsKey } from "@/shared/structure/teams";
+import * as structureApi from "@/shared/structure/api";
 import * as matchesApi from "./api";
 import { MATCHES_EXPORT_TEXTS } from "./texts/export";
 import {
@@ -44,8 +46,12 @@ import {
   useUpdateSportCategoryDuration,
   useVenueMatchWindows,
   useVenueLabelInventory,
-  useVenues,
+  useCreateTeamLink,
+  usePlanTeamLinks,
+  useTeamLinks,
+  useUpdatePlanTeamLink,
 } from "./queries";
+import { useVenues } from "@/shared/structure/venues";
 
 // FRT-20 (2ᵉ tranche) — on n'exerce QUE `queries.ts` : le module voisin `./api` est le SEUL
 // double (patron vivant du dépôt, cf. wizard/queries.test.tsx & cockpit/queries.test.tsx). Les
@@ -54,7 +60,7 @@ import {
 // pas — il prouve l'appel, pas l'EFFET. Donc ici la majorité des cas montent le lecteur (la
 // query) ET la mutation sur le MÊME client, déclenchent la mutation, et assertent que le
 // lecteur REFETCHE (sa fn `./api` est rappelée une 2ᵉ fois). L'espion ne sert qu'aux clés
-// secondaires (p. ex. `['wizard','teams']`, dont aucun lecteur ne vit dans ce module).
+// secondaires (p. ex. `teamsKey`, dont aucun lecteur ne vit dans ce module).
 vi.mock("./api", () => ({
   getFixtures: vi.fn().mockResolvedValue([]),
   getConflicts: vi.fn().mockResolvedValue({ clubId: "c", seasonId: null, conflicts: [], seasonPlanChosen: true }),
@@ -64,7 +70,6 @@ vi.mock("./api", () => ({
   getLatestFbiIngestion: vi.fn().mockResolvedValue({ latest: null }),
   getVenueMatchWindows: vi.fn().mockResolvedValue([]),
   getSportCategoryDurations: vi.fn().mockResolvedValue([]),
-  getVenues: vi.fn().mockResolvedValue([]),
   listFfbbSalles: vi.fn().mockResolvedValue({ postalCode: null, salles: [] }),
   getVenueSuggestions: vi.fn().mockResolvedValue([]),
   getLeagueValidationOutlook: vi.fn().mockResolvedValue({ matured: [], toTreat: [], missingDeadline: [], totalValidatable: 0, swept: 0 }),
@@ -103,6 +108,13 @@ vi.mock("./api", () => ({
   putConflictResolution: vi.fn().mockResolvedValue({ fingerprint: "fp-1", resolution: { status: "DEROGATION_REQUESTED", note: null, updatedAt: "2026-10-03T20:45:00+02:00" } }),
   deleteConflictResolution: vi.fn().mockResolvedValue(undefined),
   exportFixturesPdf: vi.fn(),
+  getTeamLinks: vi.fn().mockResolvedValue([]),
+  createTeamLink: vi.fn().mockResolvedValue({ id: "l1", teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS", trainingIntensity: "PREFERRED" }),
+  getPlanTeamLinks: vi.fn().mockResolvedValue([]),
+  updatePlanTeamLink: vi.fn().mockResolvedValue({ id: "pl1", schedulePlanId: "plan-1", teamLinkId: "l1", participates: false, trainingIntensity: "PREFERRED" }),
+}));
+vi.mock("@/shared/structure/api", () => ({
+  listVenues: vi.fn().mockResolvedValue([]),
 }));
 
 // La barre de toasts est mockée pour ces cas (aucun autre test du fichier ne l'asserte) :
@@ -153,7 +165,7 @@ beforeEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("matches queries — le radar de conflits est réellement rafraîchi (effet, pas espion)", () => {
-  it("une écriture de rencontre (useDeleteFixture) refetche la LISTE ['fixtures'] ET le radar ['fixtures','conflicts'] (préfixe), + engage ['wizard','teams']", async () => {
+  it("une écriture de rencontre (useDeleteFixture) refetche la LISTE ['fixtures'] ET le radar ['fixtures','conflicts'] (préfixe), + engage la clé des équipes", async () => {
     const client = makeClient();
     const spy = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(
@@ -173,9 +185,9 @@ describe("matches queries — le radar de conflits est réellement rafraîchi (e
     // n'invalidait que le radar (ou une clé fantôme), l'un des deux resterait à 1.
     await waitFor(() => expect(matchesApi.getFixtures).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(matchesApi.getConflicts).toHaveBeenCalledTimes(2));
-    // L'engagement d'équipe (isEngaged) ne voyage QUE dans ['wizard','teams'] — aucun lecteur
+    // L'engagement d'équipe (isEngaged) ne voyage QUE dans la liste des équipes (`teamsKey`) — aucun lecteur
     // de ce module ne l'expose, donc c'est le seul cas où l'espion est la bonne preuve.
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["wizard", "teams"] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: teamsKey });
   });
 
   it("usePlaceMatches (rail async) invalide le RUN de placement — le lecteur du run refetche (l'écran passe en « en cours »)", async () => {
@@ -493,7 +505,7 @@ describe("matches queries — rattacher un libellé de salle (P4-187b)", () => {
     await waitFor(() => expect(result.current.fixtures.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.venues.isSuccess).toBe(true));
     expect(matchesApi.getFixtures).toHaveBeenCalledTimes(1);
-    expect(matchesApi.getVenues).toHaveBeenCalledTimes(1);
+    expect(structureApi.listVenues).toHaveBeenCalledTimes(1);
 
     result.current.attach.mutate({ venueId: "v1", label: "GYMNASE MATEO" });
 
@@ -501,7 +513,7 @@ describe("matches queries — rattacher un libellé de salle (P4-187b)", () => {
     // Les DEUX lecteurs vivants refetchent : un rattachement pose un venueId (fixtures)
     // ET ajoute un externalLabels (venues). Si l'un manquait, il resterait à 1.
     await waitFor(() => expect(matchesApi.getFixtures).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(matchesApi.getVenues).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listVenues).toHaveBeenCalledTimes(2));
   });
 
   it("useAttachVenueLabel refetche AUSSI l'inventaire ['venue-label-inventory'] (bandeau + écran d'appariement)", async () => {
@@ -565,14 +577,14 @@ describe("matches queries — retirer un libellé de salle (P4-196)", () => {
     await waitFor(() => expect(result.current.fixtures.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.venues.isSuccess).toBe(true));
     expect(matchesApi.getFixtures).toHaveBeenCalledTimes(1);
-    expect(matchesApi.getVenues).toHaveBeenCalledTimes(1);
+    expect(structureApi.listVenues).toHaveBeenCalledTimes(1);
 
     result.current.detach.mutate({ venueId: "v1", label: "gymnase mateo" });
 
     await waitFor(() => expect(result.current.detach.isError).toBe(true));
     // L'échec n'a PAS empêché le rafraîchissement des deux lecteurs vivants.
     await waitFor(() => expect(matchesApi.getFixtures).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(matchesApi.getVenues).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(structureApi.listVenues).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -861,5 +873,58 @@ describe("matches queries — une lecture qui a basculé « Déjà dans FBI » r
     await settle();
     expect(matchesApi.getFixtures).toHaveBeenCalledTimes(1);
     expect(matchesApi.getLeagueValidationOutlook).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Lot 11, tranche 1d — une passerelle appartient à la structure du club, jamais à un planning : la création n'envoie
+ * aucun planning, même quand la session connaît le planning de saison (le serveur refuse un plan envoyé, 422), et la
+ * liste des passerelles du club se relit après la création.
+ */
+describe("matches queries — une passerelle se crée pour le club, sans planning (lot 11)", () => {
+  it("useCreateTeamLink n'envoie aucun schedulePlanId, et le lecteur des passerelles du club refetche", async () => {
+    const client = makeClient();
+    client.setQueryData(["me"], { seasonPlan: { id: "plan-saison", hasFinishedVersion: true } });
+    const { result } = renderHook(() => ({ links: useTeamLinks(), create: useCreateTeamLink() }), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(result.current.links.isSuccess).toBe(true));
+    expect(matchesApi.getTeamLinks).toHaveBeenCalledTimes(1);
+
+    result.current.create.mutate({ teamAId: "t1", teamBId: "t2", linkType: "NOT_SIMULTANEOUS" });
+
+    await waitFor(() => expect(result.current.create.isSuccess).toBe(true));
+    expect(vi.mocked(matchesApi.createTeamLink).mock.calls[0][0]).not.toHaveProperty("schedulePlanId");
+    await waitFor(() => expect(matchesApi.getTeamLinks).toHaveBeenCalledTimes(2));
+  });
+});
+
+/**
+ * Lot 11, PR 2 — la case d'une passerelle appartient à UN planning : on lit les cases du planning ouvert, on écrit une
+ * case par son identifiant ; après l'écriture, les cases de ce planning se relisent (effet, pas espion) et les
+ * changements en attente du planning (`["pending-changes", …]`, bandeau du planning de saison validé) aussi.
+ */
+describe("matches queries — la case d'une passerelle s'écrit dans son planning (lot 11, PR 2)", () => {
+  it("usePlanTeamLinks lit les cases du planning nommé", async () => {
+    const client = makeClient();
+    const { result } = renderHook(() => usePlanTeamLinks("plan-1"), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(matchesApi.getPlanTeamLinks).toHaveBeenCalledWith("plan-1");
+  });
+
+  it("useUpdatePlanTeamLink écrit la case par son identifiant, puis les cases du planning et ses changements en attente se relisent", async () => {
+    const client = makeClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => ({ cases: usePlanTeamLinks("plan-1"), update: useUpdatePlanTeamLink("plan-1") }), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(result.current.cases.isSuccess).toBe(true));
+    expect(matchesApi.getPlanTeamLinks).toHaveBeenCalledTimes(1);
+
+    result.current.update.mutate({ id: "pl1", participates: false });
+
+    await waitFor(() => expect(result.current.update.isSuccess).toBe(true));
+    expect(matchesApi.updatePlanTeamLink).toHaveBeenCalledWith("pl1", { participates: false });
+    await waitFor(() => expect(matchesApi.getPlanTeamLinks).toHaveBeenCalledTimes(2));
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: expect.arrayContaining(["pending-changes"]) }));
   });
 });

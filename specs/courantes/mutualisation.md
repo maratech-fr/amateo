@@ -17,15 +17,15 @@ fichier/classe interne (`frontend/src/features/wizard/steps/SharedTrainingBlockP
   bloc qui vit à `NULL` — la grille de gymnase qu'il scope, le budget Σ, l'unicité de son ensemble
   d'équipes — exactement comme les blocs de saison existants.
 - **Copie socle → période** : un plan de **FERMETURE** (`CLOSURE`) hérite, À SA NAISSANCE, de tous
-  les blocs du socle (`SchedulePlanProvisioner::copySocleSharedBlocks`,
-  `backend/src/Service/SchedulePlanProvisioner.php:1031-1035`). Un plan de **VACANCES** (`HOLIDAY`)
+  les blocs du socle (`App\Plans\PlanBirth::copy`, selon `SchedulePlanType::copiesSharedBlocksAtBirth`),
+  sans le nom du groupe : le plan sœur, lui, copie le nom (`PlanBirth::copyAll`). Un plan de **VACANCES** (`HOLIDAY`)
   ne copie **jamais** rien — le gestionnaire mutualise une vacance à la main si besoin.
 - **Multi-appartenance** : une équipe peut être membre de **plusieurs** blocs à la fois (pas
   d'unicité un-bloc-par-équipe) — la garde qui borne le cumul n'est PAS un refus « déjà dans un
   groupe », c'est une somme (`backend/src/State/Processor/SharedTrainingBlockStateProcessor.php:28-30`) :
   pour chaque équipe, la **Σ** des `commonSessions` de tous ses blocs de MÊME portée (le bloc écrit
   compris) ne doit jamais dépasser son nombre de séances hebdomadaires EFFECTIVES
-  (`EffectiveTeamSessions`, override de période inclus) — gardé par
+  (la ligne `PlanTeam` du plan lu : socle ou période) — gardé par
   `SharedTrainingBlockStateProcessor::assertBlockValid`,
   `backend/src/State/Processor/SharedTrainingBlockStateProcessor.php:192-220`.
 - **Mort du bloc** : supprimer une équipe membre détruit le bloc **ENTIER** (toutes ses lignes
@@ -57,7 +57,7 @@ groupe **ANCRÉ à cette case** : `MutualizeSlotService::mutualize()`
 **Disponible au planning de SAISON (socle) comme sur un plan de PÉRIODE** — le socle se comporte
 comme la saison (décision fondateur 2026-10-13, §4). Front : `PlanningPage` fournit le geste dès
 qu'un planning est affiché (`mutualizeAvailable = null !== selectedSchedule`,
-`frontend/src/features/planning/PlanningPage.tsx:598-603`) ; `SlotDetail` l'affiche systématiquement
+`frontend/src/features/planning/lib/usePlanningView.ts:309`) ; `SlotDetail` l'affiche systématiquement
 quand la page le fournit — désactivé AVEC MOTIF (découvrable au clavier) si le planning est validé
 (lecture seule) ou si la séance fait déjà partie d'un groupe
 (`frontend/src/features/planning/SlotDetail.tsx:362-374`).
@@ -70,8 +70,8 @@ quand la page le fournit — désactivé AVEC MOTIF (découvrable au clavier) si
 - pour chaque équipe rejoignante **DÉJÀ placée** : la séance qu'elle désigne (`replacedSlotIds` —
   choix conscient du gestionnaire s'il y en a plusieurs) est DÉPLACÉE sur la case et verrouillée
   HARD/MANUAL ;
-- pour chaque équipe rejoignante **à 0 séance** dans le plan : un override de période l'ACTIVE
-  (`TeamPeriodOverride.isActive=true`, `sessionsPerWeek=1`, `source='mutualisation'`) et une séance
+- pour chaque équipe rejoignante **à 0 séance** dans le plan : la ligne `PlanTeam` de l'équipe dans ce plan l'ACTIVE
+  (`participates=true`, `sessionsPerWeek=1`, `source='mutualisation'`) et une séance
   NEUVE naît sur la case, verrouillée ;
 - toutes les séances liées au bloc (`ScheduleSlotTemplate.sharedTrainingBlockId`, FK CASCADE).
 

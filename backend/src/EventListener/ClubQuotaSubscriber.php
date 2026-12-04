@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\EventListener;
 
+use App\Access\AccessDeclarationResolver;
+use App\Access\ClubFunction;
+use App\Access\Output;
 use App\Service\ManagementAccessGuard;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
@@ -25,21 +27,22 @@ use Symfony\Component\RateLimiter\RateLimiterFactory;
  *    de CPU) et le worker Puppeteer. Un club ne doit pas obtenir **trois fois** le budget du
  *    solveur parce qu'il a trois gestionnaires : c'est le club qui consomme, pas la personne.
  *
- * ⚠ **Le cap de génération couvre les QUATRE routes qui déclenchent un solve**, pas seulement
- * `/generate`. `/regenerate`, `/regenerate-from` et `/fill` (le comblement d'une période, P2-44)
- * en lancent un tout autant — et c'est par elles que passe le work-loop, donc l'usage réel. Ne
- * capper que `/generate` aurait donné une borne qu'on contourne sans même le vouloir.
+ * ⚠ **Le seau se lit sur la sortie DÉCLARÉE de la fonction** (`ClubFunction::$output`), jamais sur
+ * une liste de routes : toute fonction qui déclare un solve (`/generate`, `/regenerate`, `/fill` —
+ * le work-loop passe par les deux dernières) puise dans le cap de génération, et une sortie
+ * déclarée demain ne peut pas y échapper. « Charger une version » (`/load`) ne lance
+ * aucun calcul : elle ne déclare pas de sortie et n'entame pas le cap.
  *
- * ⚠ L'export **XLSX n'est pas capté** : il se génère en mémoire, sans worker. Le PDF, lui,
- * mobilise Puppeteer. Le limiteur global suffit à borner un abus de XLSX ; lui coller un cap
- * horaire gênerait un usage légitime pour rien.
+ * ⚠ L'export **tableur** a son seau (`schedule_xlsx_export`, 10/h comme le PDF du planning) : il se
+ * génère en mémoire, sans worker, mais il est ouvert à tout Membre et prend un crédit Découverte du
+ * club — sans seau, un Membre viderait le pool du club en quelques secondes.
  *
  * ⚠ Le placement automatique des matchs a son PROPRE seau (`match_placement`) : un run mobilise le
  * solveur jusqu'à 45 min, et il ne doit ni manger le budget de génération ni l'inverse. Compté
  * avant le contrôleur : une demande refusée (409 compris) reste une demande.
  *
  * ⚠ Un solve — génération OU placement des matchs — n'est compté que pour un GESTIONNAIRE actif :
- * le refus 403 d'un Membre (garde du contrôleur, en aval) ne doit jamais entamer le cap du club —
+ * le refus 403 d'un Membre (contrôle central, priorité 4, en aval) ne doit jamais entamer le cap du club —
  * sinon dix clics d'un Membre priveraient le club de génération ou de placement
  * (`MemberReadsAreSideEffectFreeTest`). Les exports, ouverts à tout membre, restent comptés pour
  * tous.
@@ -49,26 +52,14 @@ use Symfony\Component\RateLimiter\RateLimiterFactory;
  */
 final class ClubQuotaSubscriber implements EventSubscriberInterface
 {
-    /** Les routes qui déclenchent un solve — toutes, pas seulement la première. */
-    private const array SOLVE_ROUTES = [
-        'generate_schedule',
-        'api_schedule_regenerate',
-        'api_schedule_regenerate_from',
-        'api_schedule_fill',
-    ];
-
-    private const string EXPORT_PDF_ROUTE = 'export_pdf';
-
-    private const string MATCHES_EXPORT_ROUTE = 'api_fixtures_export_pdf';
-
-    private const string PLACE_ROUTE = 'api_fixtures_place';
-
     public function __construct(
         private readonly RateLimiterFactory $scheduleGenerationLimiter,
         private readonly RateLimiterFactory $schedulePdfExportLimiter,
         private readonly RateLimiterFactory $fixturesPdfExportLimiter,
         private readonly ManagementAccessGuard $managementAccessGuard,
         private readonly RateLimiterFactory $matchPlacementLimiter,
+        private readonly AccessDeclarationResolver $resolver,
+        private readonly RateLimiterFactory $scheduleXlsxExportLimiter,
     ) {}
 
     /** @return array<string, array{0: string, 1: int}> */
@@ -84,14 +75,18 @@ final class ClubQuotaSubscriber implements EventSubscriberInterface
         }
 
         $request = $event->getRequest();
-        $route = (string) $request->attributes->get('_route');
+        $declaration = $this->resolver->for($request);
+        $output = $declaration instanceof ClubFunction && !\in_array($request->getMethod(), ['GET', 'HEAD'], true)
+            ? $declaration->output
+            : null;
 
-        $limiter = match (true) {
-            \in_array($route, self::SOLVE_ROUTES, true) => $this->scheduleGenerationLimiter,
-            self::EXPORT_PDF_ROUTE === $route => $this->schedulePdfExportLimiter,
-            self::MATCHES_EXPORT_ROUTE === $route => $this->fixturesPdfExportLimiter,
-            self::PLACE_ROUTE === $route => $this->matchPlacementLimiter,
-            default => null,
+        $limiter = match ($output) {
+            Output::SOLVE => $this->scheduleGenerationLimiter,
+            Output::PLANNING_PDF => $this->schedulePdfExportLimiter,
+            Output::MATCHES_PDF => $this->fixturesPdfExportLimiter,
+            Output::MATCH_PLACEMENT => $this->matchPlacementLimiter,
+            Output::PLANNING_XLSX => $this->scheduleXlsxExportLimiter,
+            null => null,
         };
 
         if (!$limiter instanceof RateLimiterFactory) {
@@ -105,8 +100,8 @@ final class ClubQuotaSubscriber implements EventSubscriberInterface
             return;
         }
 
-        if (($limiter === $this->scheduleGenerationLimiter || $limiter === $this->matchPlacementLimiter) && !$this->isManager()) {
-            return; // le contrôleur refusera (403) sans rien consommer du cap du club
+        if (($limiter === $this->scheduleGenerationLimiter || $limiter === $this->matchPlacementLimiter) && !$this->managementAccessGuard->isManager()) {
+            return; // le contrôle central refusera (403) sans rien consommer du cap du club
         }
 
         $limit = $limiter->create('club-' . $clubId)->consume(1);
@@ -114,17 +109,6 @@ final class ClubQuotaSubscriber implements EventSubscriberInterface
             $retryAfter = max(1, $limit->getRetryAfter()->getTimestamp() - time());
 
             throw new TooManyRequestsHttpException($retryAfter, \sprintf('Quota du club atteint pour cette opération. Réessayez dans %d minute(s).', (int) ceil($retryAfter / 60)));
-        }
-    }
-
-    private function isManager(): bool
-    {
-        try {
-            $this->managementAccessGuard->assertManager();
-
-            return true;
-        } catch (AccessDeniedHttpException) {
-            return false;
         }
     }
 }

@@ -13,7 +13,6 @@ use App\Entity\ScheduleSlotTemplate;
 use App\Entity\Season;
 use App\Entity\Team;
 use App\Entity\User;
-use App\Entity\Venue;
 use App\Entity\VenueTrainingSlot;
 use App\Enum\CalendarEntryKind;
 use App\Enum\CalendarEntryPeriodType;
@@ -23,9 +22,13 @@ use App\Enum\ScheduleStatus;
 use App\Enum\SeasonStatus;
 use App\Message\GenerateScheduleMessage;
 use App\MessageHandler\GenerateScheduleHandler;
+use App\Plans\PlanComposition;
+use App\Plans\PlanStates;
+use App\Plans\SoclePlan;
 use App\Service\ClubGenerationLock;
 use App\Service\DiagnosticMessageBuilder;
 use App\Service\EngineClient;
+use App\Service\OutputCreditLedger;
 use App\Service\RequestIdContext;
 use App\Service\ScheduleConstraintBuilder;
 use App\Service\ScheduleDiagnosticsRecorder;
@@ -35,9 +38,10 @@ use App\Service\ScheduleResultImporter;
 use App\Service\SeasonResolver;
 use App\Service\SolverMetricsMapper;
 use App\Service\SolverMetricsRecorder;
-use App\Service\StructureSnapshotter;
 use App\Service\TenantConnectionContext;
 use App\Tests\ChoosesPlanVersionTrait;
+use App\Tests\CreatesPeopleAndPlacesTrait;
+use App\Tests\SeasonPlanOf;
 use App\Tests\TenantGucTrait;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -66,7 +70,7 @@ use Symfony\Component\Mercure\HubInterface;
  * Contrat attendu de l'implémentation :
  *  - `SchedulePlanProvisioner::lockSourceScheduleIdOfPlan` : plan SEASON = `Season.liveContextScheduleId`
  *    si la version existe, est COMPLETED et du plan ; sinon la dernière COMPLETED ; sinon null ;
- *  - `buildForClubSeason(..., ?string $lockVersionId = null)` : null = la résolution ci-dessus ;
+ *  - `buildForPlan(..., ?string $versionId = null)` : null = la résolution ci-dessus ;
  *  - `cacheKey($clubId, $seasonId, ?string $lockVersionId)` : trois arguments obligatoires ;
  *  - 202 de regenerate : `{id, status, sourceScheduleId}` ; `sourceScheduleId` = la version chargée.
  */
@@ -75,6 +79,7 @@ use Symfony\Component\Mercure\HubInterface;
 final class LoadedVersionLocksOnlyTest extends WebTestCase
 {
     use ChoosesPlanVersionTrait;
+    use CreatesPeopleAndPlacesTrait;
     use TenantGucTrait;
 
     private const int MON = 1;
@@ -124,14 +129,19 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
     /** Une étoile périmée (version en échec, ou disparue) retombe sur la dernière terminée. */
     public function testAStaleStarFallsBackToTheLatestCompleted(): void
     {
+        $older = $this->version();
         $latest = $this->version();
         $failed = $this->version(ScheduleStatus::FAILED);
 
         $this->star($failed);
         self::assertSame($latest->getId(), $this->loaded(), 'étoile sur une version en échec');
 
-        $this->season->setLiveContextScheduleId('99999999-9999-4999-8999-999999999999');
-        $this->em->flush();
+        // Lot 4 : l'étoile vit sur le plan, avec une clé vers la version (`ON DELETE SET NULL`) ; la version
+        // étoilée disparaît vraiment, et le chargement retombe sur la dernière terminée.
+        $this->star($older);
+        self::assertSame($older->getId(), $this->loaded(), 'témoin : l\'étoile sur une version terminée la charge');
+        $this->em->getConnection()->executeStatement('DELETE FROM schedule WHERE id = ?', [$older->getId()]);
+        self::assertNull($this->em->getConnection()->fetchOne('SELECT lock_source_schedule_id FROM schedule_plan WHERE season_id = ? AND type = \'SEASON\'', [$this->season->getId()]), 'la version disparue ne laisse pas d\'étoile pendante');
         self::assertSame($latest->getId(), $this->loaded(), 'étoile sur une version disparue');
     }
 
@@ -142,7 +152,7 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
         $draft = $this->version(ScheduleStatus::DRAFT);
         $this->slot($draft, $team, $this->venueA, self::THU, '19:00', LockLevel::HARD);
         $reservation = (new Reservation)->setClubId($this->club->getId())->setSeasonId($this->season->getId())
-            ->setSchedulePlanId(null)->setTeamId($team->getId())->setVenueId($this->venueC)
+            ->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setTeamId($team->getId())->setVenueId($this->venueC)
             ->setDayOfWeek(self::TUE)->setStartTime(new DateTimeImmutable('19:00'))->setDurationMinutes(90);
         $this->em->persist($reservation);
         $this->em->flush();
@@ -195,8 +205,8 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
         $this->purge();
 
         $builder = self::getContainer()->get(ScheduleConstraintBuilder::class);
-        $byDefault = $builder->buildForClubSeason($this->club->getId(), $this->season->getId());
-        $explicit = $builder->buildForClubSeason($this->club->getId(), $this->season->getId(), lockVersionId: $v1->getId());
+        $byDefault = $builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($this->season->getId()));
+        $explicit = $builder->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($this->season->getId()), versionId: $v1->getId());
 
         self::assertSame([$this->place($t2, $this->venueA, self::THU, '19:00')], $this->hardPins($byDefault));
         self::assertSame([$this->place($t1, $this->venueA, self::MON, '19:00')], $this->hardPins($explicit));
@@ -382,7 +392,7 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
     {
         $this->purge();
 
-        return self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForClubSeason($this->club->getId(), $this->season->getId());
+        return self::getContainer()->get(ScheduleConstraintBuilder::class)->buildForPlan(self::getContainer()->get(SoclePlan::class)->idOf($this->season->getId()));
     }
 
     private function purge(): void
@@ -497,8 +507,9 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
             new SolverMetricsMapper,
             $container->get(ClubGenerationLock::class),
             $container->get(TenantConnectionContext::class),
-            $container->get(StructureSnapshotter::class),
             $container->get(SchedulePlanProvisioner::class),
+            $container->get(OutputCreditLedger::class),
+            $container->get(PlanStates::class),
             null,
             null,
             $container->get(SolverMetricsRecorder::class),
@@ -521,7 +532,8 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
 
     private function star(Schedule $schedule): void
     {
-        $this->season->setLiveContextScheduleId($schedule->getId());
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE schedule_plan SET lock_source_schedule_id = ? WHERE season_id = ? AND type = \'SEASON\'', [$schedule->getId(), $this->season->getId()]);
         $this->em->flush();
     }
 
@@ -544,8 +556,10 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
     private function team(string $name): Team
     {
         $team = (new Team)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)
-            ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1)->setSessionsPerWeek(1);
+            ->setSportCategoryId('cccccccc-cccc-4ccc-8ccc-cccccccccccc')->setPriorityTierId(1);
         $this->em->persist($team);
+        $this->em->flush();
+        self::getContainer()->get(PlanComposition::class)->ensureLines($team->getSeasonId(), [$team->getId() => ['sessionsPerWeek' => 1]]);
         $this->em->flush();
 
         return $team;
@@ -554,11 +568,11 @@ final class LoadedVersionLocksOnlyTest extends WebTestCase
     /** @param list<array{0:int,1:string}> $windows */
     private function venue(string $name, array $windows): string
     {
-        $venue = (new Venue)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setName($name)->setCanSplit(false)->setSource('manual');
+        $venue = $this->newVenue($this->club->getId(), $this->season->getId(), $name)->setCanSplit(false);
         $this->em->persist($venue);
         $this->em->flush();
         foreach ($windows as [$day, $time]) {
-            $this->em->persist((new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setVenueId($venue->getId())
+            $this->em->persist((new VenueTrainingSlot)->setClubId($this->club->getId())->setSeasonId($this->season->getId())->setSchedulePlanId(SeasonPlanOf::id(self::getContainer(), $this->season->getId()))->setVenueId($venue->getId())
                 ->setDayOfWeek($day)->setStartTime(new DateTimeImmutable($time))->setDurationMinutes(90)->setCapacity(1));
         }
 
