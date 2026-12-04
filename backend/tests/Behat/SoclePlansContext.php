@@ -1233,6 +1233,17 @@ final class SoclePlansContext extends BaseContext
         }
     }
 
+    /**
+     * Le cas « rien n'attend » de « Retravailler » : la copie n'est à jour que si le plan n'est pas « à revoir »
+     * (`ReworkScheduleController`, `$upToDate`). La marque survit à une écriture défaite (une équipe jetable créée puis
+     * supprimée, suite `match-federal`) : le scénario pose lui-même son point de départ, la marque d'entrée revient en fin.
+     */
+    #[Given('aucune écriture de structure passée ne marque le planning de saison « à revoir »')]
+    public function aucuneMarqueSurLePlanningDeSaison(): void
+    {
+        $this->dbalExec(\sprintf('UPDATE schedule_plan SET structure_changed_at = NULL WHERE id = \'%s\'', $this->soclePlanId()), admin: true);
+    }
+
     #[When('je retravaille le planning de saison')]
     public function jeRetravailleLePlanningDeSaison(): void
     {
