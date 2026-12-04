@@ -181,6 +181,7 @@ Fonctionnalité: Chaque planning vit dans sa bulle
   Scénario: Retravailler le planning de saison ne détruit rien
     Une copie de travail naît de la version en vigueur, chargée ; tant qu'elle n'est pas validée, rien d'autre ne change.
     Étant donné le club de démonstration, connecté, dont le planning de saison est en vigueur
+    Et aucune écriture de structure passée ne marque le planning de saison « à revoir »
     Et un planning de période à venir et un planning de période déjà commencé
     Et une collecte de doléances ouverte sur des vacances à venir
     Quand je retravaille le planning de saison
