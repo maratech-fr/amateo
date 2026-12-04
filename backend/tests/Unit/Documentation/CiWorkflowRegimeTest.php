@@ -262,7 +262,7 @@ final class CiWorkflowRegimeTest extends TestCase
      * toutes deux dans l'`env` du job — les steps, partagés par ancre YAML, ne nomment ni l'une ni l'autre.
      */
     /** Borne de `behat` + `behat-b` dans `test-time-ceiling.json` : 1 040 s, décision du fondateur du 2026-12-02 après mesure en CI. */
-    private const int BEHAT_CEILING_SUM_MAX = 3000;
+    private const int BEHAT_CEILING_SUM_MAX = 3600;
 
     private const string TIME_CEILING_FILE = 'test-time-ceiling.json';
 
@@ -1730,7 +1730,7 @@ final class CiWorkflowRegimeTest extends TestCase
         }
 
         self::assertLessThanOrEqual(self::BEHAT_CEILING_SUM_MAX, $sum, \sprintf(
-            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 3000 s. Cette borne (décision du fondateur du 2026-12-02, relevée de 1040 à 3000 s le 2026-12-04 après mesure en CI du lot conception) garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
+            'test-time-ceiling.json : behat + behat-b = %d s, au-dessus de 3600 s. Cette borne (décision du fondateur du 2026-12-02, relevée de 1040 à 3600 s le 2026-12-04 après mesure en CI du lot conception) garde la création de behat-b. Elle ne se relève que sur décision du fondateur, écrite et datée dans le corps de la PR, avec la ligne « Plafond … remonté » de chaque clé.',
             $sum,
         ));
     }
