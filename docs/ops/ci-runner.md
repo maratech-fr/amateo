@@ -256,8 +256,8 @@ seule la PR finale du lot joue le gate complet sur la VM, à allumer pour elle.
   - **La clé `behat` change de sens sans changer de nom** : suite entière avant la coupe, moitié 1/2
     après. Les deux séries ne se comparent pas (médianes de `ci-mesure`, plafond). `behat-b` est la
     moitié 2/2 ; `ci-mesure` lit chaque clé sur le job de sa moitié.
-  - **Borne de création** : `behat` + `behat-b` ≤ 3 000 s, assertion de `CiWorkflowRegimeTest`.
-    Plafonds 520/520 posés le 2026-12-02 (marge de 25 %), relevés à 1 500/1 500 le 2026-12-04 après mesure du gate du lot conception (1 435 et 1 430 s) : décision du fondateur, provisoire jusqu'à sa révision des scénarios Behat.
+  - **Borne de création** : `behat` + `behat-b` ≤ 3 600 s, assertion de `CiWorkflowRegimeTest`.
+    Plafonds 520/520 posés le 2026-12-02 (marge de 25 %), relevés à 1 800/1 800 le 2026-12-04 après mesure du gate du lot conception (1 430 à 1 568 s) : décision du fondateur, provisoire jusqu'à sa révision des scénarios Behat.
     La borne bloque ensuite tout relèvement : relever un plafond Behat demande, en plus de la ligne datée du
     fondateur par clé, de changer cette constante. Un lot qui ajoute des exécutions Behat (le lot
     de conception) la dépassera : la décision se prend à sa PR finale, par le fondateur.

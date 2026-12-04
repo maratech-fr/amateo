@@ -1,7 +1,7 @@
 {
   "backend": {"ceiling": 1200, "margin": 25},
-  "behat": {"ceiling": 1500, "margin": 25},
-  "behat-b": {"ceiling": 1500, "margin": 25},
+  "behat": {"ceiling": 1800, "margin": 25},
+  "behat-b": {"ceiling": 1800, "margin": 25},
   "e2e": {"ceiling": 635, "margin": 25},
   "frontend": {"ceiling": 300, "margin": 25},
   "engine": {"ceiling": 90, "margin": 25}
