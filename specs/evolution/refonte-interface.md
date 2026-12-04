@@ -4,7 +4,7 @@
 > **Ce fichier dit ce qui est VOULU, pas ce qui est livré.** Une maquette de tous les écrans existe ;
 > aucun code n'a été écrit. Les écrans se construiront depuis le code existant, la maquette et ce
 > fichier. Ce qui est livré vit dans `specs/courantes/` et `frontend/docs/` ; une partie livrée quitte
-> ce fichier (§5).
+> ce fichier (§4.5).
 >
 > Les citations `fichier:ligne` de ce fichier ont été relues dans le code au moment de l'écriture.
 
